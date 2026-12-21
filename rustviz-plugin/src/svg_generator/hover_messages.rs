@@ -1,0 +1,5435 @@
+use crate::facts::availability::EmptyCause;
+use crate::svg_generator::data::{InteriorAccess, LoopExits, ResourceAccessPoint, IF_LET_ARM};
+
+
+/* Event Dot messages: shows up when someone hovers over a dot */
+
+use crate::svg_generator::data::{AltRuntime, ArgTie, ChainUse, FailPath, RcCall, RcDrop, TryMove, TiedInputs, ViaCarrier};
+/// Escape a name (`s`, `p.x`, or an operator such as `<` or `&`) for a
+/// tooltip. A tooltip is HTML stored in an SVG attribute that is written
+/// without escaping (the span markup around names is already in its
+/// escaped form, `&lt;span …&gt;`), so a name needs two levels: `<`
+/// becomes `&lt;` in the HTML, which is `&amp;lt;` in the attribute. A
+/// bare `<` or `&` made the SVG invalid XML (#376).
+///
+/// bkfix3: spaces inside a string literal are part of its value (`"   "`
+/// is three spaces), but the page shows the tooltip as HTML, which
+/// collapses a run of spaces to one. Each space of such a run is written
+/// as `&nbsp;` (escaped twice, as above), so the literal reads as written.
+/// Spaces outside literals (an expression split over lines) still collapse.
+pub fn escape_tooltip_name(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len());
+    let mut in_str = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '&' => out.push_str("&amp;amp;"),
+            '<' => out.push_str("&amp;lt;"),
+            '>' => out.push_str("&amp;gt;"),
+            '"' => {
+                // (A char literal `'"'` opens no string.)
+                let char_lit = !in_str && i > 0 && chars[i - 1] == '\'' && chars.get(i + 1) == Some(&'\'');
+                if !char_lit { in_str = !in_str; }
+                out.push_str("&amp;quot;");
+            }
+            '\\' if in_str => {
+                out.push('\\');
+                // (An escaped character, `\"`, doesn't end the literal.)
+                if let Some(&next) = chars.get(i + 1) {
+                    match next {
+                        '"' => out.push_str("&amp;quot;"),
+                        '&' => out.push_str("&amp;amp;"),
+                        '<' => out.push_str("&amp;lt;"),
+                        '>' => out.push_str("&amp;gt;"),
+                        other => out.push(other),
+                    }
+                    i += 1;
+                }
+            }
+            ' ' if in_str => {
+                let run = chars[i..].iter().take_while(|&&c| c == ' ').count();
+                if run > 1 {
+                    for _ in 0..run { out.push_str("&amp;nbsp;"); }
+                } else {
+                    out.push(' ');
+                }
+                i += run;
+                continue;
+            }
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    out
+}
+
+// What a column holds, as named in tooltips (#274). A Copy type (`i32`,
+// `bool`, a `#[derive(Clone, Copy)]` struct) can't implement `Drop`
+// (rustc rejects `Copy` + `Drop`, E0184), so it has nothing to clean up
+// and nothing "owned" in the drop sense: its columns say "holds a
+// value", and the copy / borrow tooltips on them say "value" too.
+// A non-Copy type with no drop glue (#484: an iterator over borrowed data,
+// a struct of integers that doesn't derive `Copy`) holds a "value" too:
+// "resource" means something that needs cleaning up. Callers pass
+// `holds_value()` (Copy, or non-Copy with nothing to drop).
+// Everything else keeps RustViz's "resource".
+fn held(holds_value: bool) -> &'static str {
+    if holds_value { "value" } else { "resource" }
+}
+
+/* The Event dot does not connect to any arrows, we typically follow the following format:
+   ... happens
+ */
+
+// 1   0 （0 is initialized by let 0 = &1)
+//     |
+//     *   the star event
+// 
+// example: 
+// fn calculate_length(s: &String) -> usize { // s is a reference to a String
+//     s.len()      // a REF_GO_OUT_OF_SCOPE event
+// } // Here, s goes out of scope. But because it does not have ownership of what
+//   // it refers to, nothing happens.
+/// D27/D28: scope-end lead phrase for a column. A temporary has no scope the
+/// student can see, so it says "The temporary created by `X` ends here" or
+/// "`(temporary)`, a temporary value, ends here" instead of "`x` goes out of
+/// scope[ here]".
+pub fn scope_end_lead(name: &str, temp_creator: Option<&str>, here: bool) -> String {
+    if is_temporary_name(name) {
+        match temp_creator {
+            Some(what) if what.starts_with("the for loop over ") => format!(
+                "The temporary created by the {} loop over {} ends here",
+                code_html("for"),
+                code_html(&what["the for loop over ".len()..])
+            ),
+            Some(what) => format!("The temporary created by {} ends here", code_html(what)),
+            None => format!("{}, a temporary value, ends here", styled_name_html(name)),
+        }
+    } else if here {
+        format!("{} goes out of scope here", styled_name_html(name))
+    } else {
+        format!("{} goes out of scope", styled_name_html(name))
+    }
+}
+
+pub fn event_dot_closure_go_out_of_scope(lead: &str, move_capture_count: usize) -> String {
+    let (noun, verb) = if move_capture_count == 1 {
+        ("resource", "is")
+    } else {
+        ("resources", "are")
+    };
+    format!("{lead}. Its {move_capture_count} captured {noun} {verb} dropped.")
+}
+
+pub fn event_dot_box_contents_moved_go_out_of_scope(lead: &str, has_allocation: bool) -> String {
+    let hedge = box_allocation_hedge(has_allocation);
+    format!(
+        "{lead}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed."
+    )
+}
+
+/// K10 (lfG1): the hedge on a Box's heap allocation, only where the model
+/// doesn't know it has one (a zero-sized or generic payload, #1608).
+pub(crate) fn box_allocation_hedge(has_allocation: bool) -> &'static str {
+    if has_allocation { "" } else { ", if it has one," }
+}
+
+// A struct whose fields were partly moved out goes out of scope. Rust
+// drops only the fields that still hold a value (`dropped`); the
+// moved-out ones (`moved`) are already gone, and the struct as a whole
+// isn't dropped because it no longer holds a complete value. `dropped`
+// lists only non-Copy fields (a Copy field has nothing to drop).
+//
+// `maybe_moved` (#395): fields moved out in some branches of a
+// conditional above and not in others (a struct pattern in one `match`
+// arm, a field moved in one branch of an `if`). Whether they're
+// dropped here depends on the path, which Rust tracks with a runtime
+// drop flag (same wording as `event_dot_go_out_of_scope_maybe_moved`).
+// At least one of `moved` / `maybe_moved` is non-empty.
+//
+// `by_cond`: at least one of `maybe_moved` was moved out by a let-chain's
+// condition (#281) or by a `let` whose or-pattern binds a name from
+// different places (`let ((x, _) | (_, x)) = t;`, #597), which is no
+// branch: "nothing above", not "no branch above" (true of the
+// branch-moved ones too).
+pub fn event_dot_struct_partial_go_out_of_scope(
+    lead: &str,
+    moved: &[String],
+    maybe_moved: &[String],
+    dropped: &[String],
+    // The struct has nothing to drop at all (#484): no "resource" talk.
+    plain: bool,
+    // A let-chain's condition, not only a branch, may have moved one of
+    // `maybe_moved` (#281): "nothing above" instead of "no branch above".
+    by_cond: bool,
+    // A loop that moves one of `maybe_moved` on some time rounds only
+    // may have moved it (#1031): whether it's dropped isn't down to
+    // whether something above moved it, so "only if it still holds it".
+    kept: bool,
+    // A `Box` a field was moved out of (#602): Rust still frees the
+    // box's heap allocation (none for a zero-sized payload, #1608):
+    // Some(whether it surely has one).
+    boxed: Option<bool>,
+) -> String {
+    let freed = boxed.map(|a| format!(" The Box's heap allocation{} is freed.", box_allocation_hedge(a)));
+    fn join(names: &[String]) -> (String, bool) {
+        let fmt: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+        let s = match fmt.len() {
+            0 | 1 => fmt.concat(),
+            n => format!("{} and {}", fmt[..n - 1].join(", "), fmt[n - 1]),
+        };
+        (s, names.len() > 1)
+    }
+    if plain {
+        // Nothing here needs drop, so nothing is "dropped" whichever
+        // fields moved (#484).
+        let mut out = format!("{lead}.");
+        if !moved.is_empty() {
+            let (moved_s, moved_plural) = join(moved);
+            out.push_str(&format!(" {} {} moved out earlier.", moved_s, if moved_plural { "were" } else { "was" }));
+        }
+        if !maybe_moved.is_empty() {
+            let (maybe_s, maybe_plural) = join(maybe_moved);
+            if by_cond {
+                out.push_str(&format!(" {} may have been moved out above.", maybe_s));
+            } else {
+                out.push_str(&format!(" {} {} moved out in at least one branch above.", maybe_s, if maybe_plural { "were" } else { "was" }));
+            }
+        }
+        return out;
+    }
+    if !maybe_moved.is_empty() {
+        let mut out = format!("{lead}.");
+        if !moved.is_empty() {
+            let (moved_s, moved_plural) = join(moved);
+            out.push_str(&format!(" {} {} moved out earlier.", moved_s, if moved_plural { "were" } else { "was" }));
+        }
+        let (maybe_s, maybe_plural) = join(maybe_moved);
+        if kept && maybe_plural {
+            out.push_str(&format!(
+                " {} may have been moved out above, so each is dropped here only if it still holds \
+                 its value (Rust tracks this with runtime drop flags).",
+                maybe_s
+            ));
+        } else if kept {
+            out.push_str(&format!(
+                " {0} may have been moved out above, so it's dropped here only if {0} still holds \
+                 it (Rust tracks this with a runtime drop flag).",
+                maybe_s
+            ));
+        } else if by_cond {
+            out.push_str(&format!(
+                " {} may have been moved out above, so {} dropped here only if nothing above moved \
+                 it (Rust tracks this with {}).",
+                maybe_s,
+                if maybe_plural { "each is" } else { "it's" },
+                if maybe_plural { "runtime drop flags" } else { "a runtime drop flag" }
+            ));
+        } else if maybe_plural {
+            out.push_str(&format!(
+                " {} were moved out in some of the branches above; each is dropped here only if no \
+                 branch above moved it (Rust tracks this with runtime drop flags).",
+                maybe_s
+            ));
+        } else {
+            out.push_str(&format!(
+                " {} was moved out in at least one branch above, so it's dropped here only if no \
+                 branch above moved it (Rust tracks this with a runtime drop flag).",
+                maybe_s
+            ));
+        }
+        if !dropped.is_empty() {
+            let (dropped_s, dropped_plural) = join(dropped);
+            out.push_str(&format!(" {} {} dropped.", dropped_s, if dropped_plural { "are" } else { "is" }));
+        }
+        if let Some(freed) = &freed { out.push_str(freed); }
+        return out;
+    }
+    let (moved_s, moved_plural) = join(moved);
+    let rest = if dropped.is_empty() {
+        String::from(if boxed.is_some() { "no field is dropped" } else { "no resource is dropped" })
+    } else {
+        let (dropped_s, dropped_plural) = join(dropped);
+        format!("only {} {} dropped", dropped_s, if dropped_plural { "are" } else { "is" })
+    };
+    format!(
+        "{0}. {1} {2} moved out earlier, so {3}.{4}",
+        lead,
+        moved_s,
+        if moved_plural { "were" } else { "was" },
+        rest,
+        freed.as_deref().unwrap_or("")
+    )
+}
+
+pub fn state_manually_taken(name: &String, inner: &str, maybe: bool, copyable: bool) -> String {
+    let name_html = styled_name_html(name);
+    let wrapper = if copyable {
+        format!("{} of type ManuallyDrop", state_full_privilege_copyable(name))
+    } else {
+        format!("{name_html} still holds its ManuallyDrop wrapper")
+    };
+    if copyable {
+        // A Copy inner value is copied, not moved out: the wrapper's own copy stays usable.
+        return format!(
+            "{wrapper}. {} is Copy, so the unsafe ManuallyDrop::take call only copied it out; the wrapper still holds a usable copy.",
+            styled_name_html(inner),
+        );
+    }
+    let taken = if maybe { "may already have been taken out" } else { "was taken out" };
+    format!(
+        "{wrapper}. The {} {taken} by the unsafe ManuallyDrop::take call. The old contents must not be used or dropped again through the wrapper. The compiler does not track that the value was taken.",
+        styled_name_html(inner),
+    )
+}
+
+// An owned (non-ref) function parameter receives its resource from
+// whatever the caller passed. The L-shaped arrow on the param's
+// timeline visually anchors that "from outside this scope" origin;
+// this is its tooltip and the matching dot tooltip.
+pub fn event_dot_owner_init_from_caller_value(my_name: &String) -> String {
+    format!("{0} is bound to a value from the caller", styled_name_html(my_name))
+}
+
+// A Copy parameter (`n: i32`, `c: bool`, `a: Option<i32>`): the caller's
+// value is copied in; nothing is owned or moved (#505).
+pub fn event_dot_copy_init_from_caller(my_name: &String) -> String {
+    format!("{0} is a copy of the caller's value", styled_name_html(my_name))
+}
+
+// A field of a moved aggregate arrives with the whole MIR argument.
+// Even a Copy field is not separately copied by the caller.
+pub fn event_dot_param_part_moved_in(my_name: &String, arg: &String) -> String {
+    format!("{0} comes from the caller as part of {1}, which is moved in as a whole", styled_name_html(my_name), styled_name_html(arg))
+}
+
+pub fn event_dot_owner_init_from_caller(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!("{0} acquires ownership from the caller", my_name_fmt)
+}
+
+// A `static` item's column (#690), at the start and at the end of the
+// function that uses it: a static is one place in memory that exists
+// for the whole run of the program, so the function neither creates
+// nor drops it.
+pub fn event_dot_static(my_name: &String) -> String {
+    format!("{0} is a static: it lives for the whole program and is never dropped", styled_name_html(my_name))
+}
+
+// A reference function parameter receives a borrow from the caller.
+// Mirror message to `event_dot_owner_init_from_caller` for the ref
+// side: makes it clear that the lender lives outside this fn scope.
+pub fn event_dot_ref_init_from_caller(my_name: &String, is_mut: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    if is_mut {
+        format!("{0} is a mutable borrow from the caller", my_name_fmt)
+    } else {
+        format!("{0} is an immutable borrow from the caller", my_name_fmt)
+    }
+}
+
+/// S4: structured drop parenthetical so callers never parse `" (including "`
+/// back out of English (`split_drop_note` deleted).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DropNote {
+    /// Placed right after "resource", before "is dropped" (e.g. " (including every String it holds)").
+    pub holds: String,
+    /// Placed after "is dropped" (e.g. Rc/Arc/Weak reference-count note).
+    pub after: String,
+}
+
+impl DropNote {
+    pub fn is_empty(&self) -> bool { self.holds.is_empty() && self.after.is_empty() }
+    pub fn holds(text: String) -> Self { Self { holds: text, after: String::new() } }
+    pub fn after(text: String) -> Self { Self { holds: String::new(), after: text } }
+    pub fn as_suffix(&self) -> &str { if !self.holds.is_empty() { &self.holds } else { &self.after } }
+}
+
+/// Lead wording for a reassignment: `None` stores no payload, otherwise a new resource.
+pub fn reassign_lead(my_name: &str, assigned_none: bool) -> (String, &'static str) {
+    let n = styled_name_html(my_name);
+    if assigned_none {
+        (format!("{n} is assigned None, which holds no payload"), "previous value")
+    } else {
+        (format!("{n} acquires ownership of a new resource"), "previous resource")
+    }
+}
+
+pub fn event_dot_owner_drop_at_reassign(my_name: &String, note: &DropNote, assigned_none: bool) -> String {
+    let (lead, prev) = reassign_lead(my_name, assigned_none);
+    format!("{lead}; its {prev}{} is dropped{}", note.holds, note.after)
+}
+
+// lfN (R8): a second store into the same place on one row
+// (`p.r = one; …; p.r = three;`): what it drops is the resource the first
+// store gave it, not the value the place held before the row.
+pub fn event_dot_owner_drop_at_second_reassign(my_name: &String, note: &DropNote) -> String {
+    format!("Then {} acquires ownership of another new resource; the resource{} it acquired earlier on this row is dropped{}",
+        styled_name_html(my_name), note.holds, note.after)
+}
+
+// `b = Box::new(…)` after the old Box's whole contents were moved out
+// (`let s = *b;`): the old contents aren't the Box's to drop any more,
+// even when the payload has size zero (#1145, #1608).
+pub fn event_dot_owner_drop_at_reassign_box_contents_moved(my_name: &String, has_allocation: bool, assigned_none: bool) -> String {
+    let (lead, _) = reassign_lead(my_name, assigned_none);
+    format!(
+        "{lead}. Its previous contents were moved out earlier, \
+         so the previous Box doesn't drop them; only its heap allocation{} is freed here.",
+        box_allocation_hedge(has_allocation)
+    )
+}
+
+// `*b = v` on a Box whose old contents were moved out before (`let w =
+// *b;`, #928): `maybe` None when they were moved on every path (nothing
+// is dropped), `Some(by_cond)` when on some paths only (a drop flag
+// decides). This writes into the existing Box. `holds`: the
+// Box's `Owner::holds` (`the String it holds`).
+pub fn event_dot_box_contents_write_after_move(deref_name: &String, holds: Option<&str>, maybe: Option<(bool, bool)>) -> String {
+    let ty = holds.and_then(|h| h.strip_suffix(" it holds")).and_then(|t| t.strip_prefix("the "));
+    let what = ty.map_or_else(|| String::from("contents"), escape_tooltip_name);
+    let plural = ty.is_none();
+    let rest = match maybe {
+        None => format!(
+            "Its previous {} {} moved out earlier, so nothing is dropped.",
+            what, if plural { "were" } else { "was" }
+        ),
+        Some((_, false)) => format!(
+            "Its previous {} {} dropped here if still initialized.",
+            what, if plural { "are" } else { "is" }
+        ),
+        Some((by_cond, true)) => format!(
+            "Its previous {} {} dropped here only if {} moved {} out (Rust tracks this with a runtime drop flag).",
+            what, if plural { "are" } else { "is" }, moved_above(by_cond), if plural { "them" } else { "it" }
+        ),
+    };
+    format!("A value is stored at {}. {}", styled_name_html(deref_name), rest)
+}
+
+/// Who may have moved a maybe-moved variable, for the drop-flag
+/// wording: "no branch above", or, when a let-chain's condition may have
+/// moved it before failing (#281), "nothing above".
+pub fn moved_above(by_cond: bool) -> &'static str {
+    if by_cond { "nothing above" } else { "no branch above" }
+}
+
+// On the first dot of a `ref` / `ref mut` binding into a tuple
+// scrutinee's element (`a` in `(Some(ref a), _)` on `(x, y)`, #1363): it
+// borrows the part of the temporary tuple that holds x's value, not x,
+// whose value was moved into the tuple (#580); the tuple has no column.
+// `vars`: one per alternative of an or-pattern that binds it (txfix23 C059).
+pub fn approx_note_tuple_elem_borrow(name: &str, vars: &[String], tuple: &str, mutable: bool) -> String {
+    let tuple = if tuple.is_empty() { "the temporary tuple".to_owned() } else { format!("the temporary tuple {}", styled_name_html(tuple)) };
+    let held = vars.iter().map(|v| format!("{}'s value", styled_name_html(v))).collect::<Vec<_>>().join(" or ");
+    format!(
+        "({0} {1} borrows the part of {2} that holds {3}; the tuple has no column, so no arrow shows this borrow.)",
+        styled_name_html(name), if mutable { "mutably" } else { "immutably" }, tuple, held
+    )
+}
+
+
+// A drop of an `Rc` / `Arc` / `Weak` doesn't necessarily free the value
+// it points to: it lowers a count, and only the last `Rc` / `Arc` frees
+// the value (#373). Appended wherever a drop of such an owner is
+// stated; empty for any other owner. RustViz doesn't count references,
+// so it can't say whether this is the last one.
+
+pub fn rc_drop_note(rc: Option<RcDrop>) -> String {
+    match rc {
+        None => String::new(),
+        Some(RcDrop::Own(k)) if k.is_weak() => String::from(
+            " (a Weak doesn't keep the value alive)"),
+        Some(RcDrop::Own(k)) => format!(
+            " (for an {0}, that lowers the reference count; the shared value is dropped only if that was its last {0})",
+            k.strong_name()),
+        Some(RcDrop::Inside { kind, buffer: true, .. }) if kind.is_weak() => String::from(
+            " (a Weak doesn't keep its value alive; the collection's own buffer, if it has one, is freed)"),
+        Some(RcDrop::Inside { kind, buffer: true, .. }) => format!(
+            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0}; the collection's own buffer, if it has one, is freed)",
+            kind.strong_name()),
+        Some(RcDrop::Inside { kind, many: false, .. }) if kind.is_weak() => String::from(
+            " (a Weak doesn't keep its value alive)"),
+        Some(RcDrop::Inside { kind, many: true, .. }) if kind.is_weak() => String::from(
+            " (the Weaks inside don't keep their values alive)"),
+        Some(RcDrop::Inside { kind, many: false, .. }) => format!(
+            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0})", kind.strong_name()),
+        Some(RcDrop::Inside { kind, many: true, .. }) => format!(
+            " (dropping each {0} in it lowers that {0}'s reference count, and drops its shared value only if it was the last {0})", kind.strong_name()),
+        Some(RcDrop::Fields(k)) if k.is_weak() => String::from(
+            " (its Weak fields don't keep their values alive)"),
+        Some(RcDrop::Fields(k)) => format!(
+            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0})", k.strong_name()),
+    }
+}
+
+pub fn arrow_rc_call(fn_name: &String, to_name: &String, call: RcCall) -> String {
+    let (fn_fmt, to_fmt) = (styled_name_html(fn_name), styled_name_html(to_name));
+    match call {
+        RcCall::Clone(k) if k.is_weak() => format!(
+            "{0} clones the weak handle without copying the payload, now owned by {1}",
+            fn_fmt, to_fmt),
+        RcCall::Clone(k) => format!(
+            "{0} makes another {1} to the same value (the payload isn't copied), now owned by {2}",
+            fn_fmt, k.strong_name(), to_fmt),
+        RcCall::Downgrade(k) => format!(
+            "{0} makes a Weak pointing to the same value ({1}'s strong count is unchanged; the payload isn't copied), now owned by {2}",
+            fn_fmt, k.strong_name(), to_fmt),
+    }
+}
+
+// `r?` with `r` a non-`Copy` Result / Option moves `r`: `Try::branch`
+// takes it by value (#652). On success the value inside goes on to
+// `target` (the variable `r?` is bound to, "the caller", or `None`: the
+// expression `r?` itself); on failure the function returns early and
+// the error (converted with `From`) or the `None` goes to the caller.
+// `value`: what `r` holds needs no drop (#484).
+pub fn event_dot_move_into_try(my_name: &str, target: Option<&str>, kind: TryMove, value: bool, projected: bool) -> String {
+    let name = styled_name_html(my_name);
+    let gets = match target {
+        Some(t) => format!("{} gets the value inside it", styled_name_html(t)),
+        None if projected => format!("`({my_name})?` gives the value inside it"),
+        None => format!("`{my_name}?` gives the value inside it"),
+    };
+    let what = if value { "value" } else { "resource" };
+    match kind {
+        TryMove::Result => format!(
+            "{name}'s {what} is moved into the `?`. If {name} is `Ok`, {gets}. Otherwise the `?` returns early."
+        ),
+        TryMove::Option => format!(
+            "{name}'s {what} is moved into the `?`. If {name} is `Some`, {gets}. Otherwise the `?` returns early."
+        ),
+        TryMove::Other => format!(
+            "{name}'s {what} is moved into the `?`. The `?` either produces an output value or returns early."
+        ),
+    }
+}
+
+pub(crate) fn returned_value_containing(path: &[crate::facts::value_flow::ReturnPart], mut payload: String) -> String {
+    use crate::facts::value_flow::ReturnPart;
+    for part in path.iter().rev() {
+        payload = match part {
+            ReturnPart::Tuple(i) => match i {
+                0 => format!("a tuple whose first element is {payload}"),
+                1 => format!("a tuple whose second element is {payload}"),
+                2 => format!("a tuple whose third element is {payload}"),
+                _ => format!("a tuple with {payload} at index {i}"),
+            },
+            ReturnPart::Array(i) => format!("an array with {payload} at index {i}"),
+            ReturnPart::Variant(variant, _, 1) => format!("{} holding {payload}", ctor_value_phrase(variant)),
+            ReturnPart::Variant(variant, i, _) =>
+                format!("{} with {payload} in field {}", ctor_value_phrase(variant), styled_name_html(&i.to_string())),
+            ReturnPart::Field(_, ty, field) =>
+                format!("{} with {payload} in field {}", ctor_value_phrase(ty), styled_name_html(field)),
+        };
+    }
+    payload
+}
+
+pub(crate) fn callable_result(receiver: &str, f: &Function, acquired: Option<bool>) -> String {
+    callable_result_at(receiver, f, &f.result_path, acquired)
+}
+
+fn callable_result_at(receiver: &str, f: &Function, path: &[crate::facts::value_flow::ReturnPart], acquired: Option<bool>) -> String {
+    let callee = styled_name_html(&f.name);
+    let invocation = function_invocation(f);
+    let verb = if acquired.is_some() { "acquires ownership of" } else { "receives" };
+    if let Some(kind) = f.result_try {
+        let (condition, payload) = match kind {
+            TryMove::Result => (format!("{invocation} returns Ok"), "the value inside it"),
+            TryMove::Option => (format!("{invocation} returns Some"), "the value inside it"),
+            TryMove::Other => (format!("the `?` produces an output from the result of {invocation}"), "that output"),
+        };
+        let value = returned_value_containing(path, payload.to_owned());
+        return format!("If {condition}, {receiver} {verb} {value}. Otherwise the `?` exits early.");
+    }
+    let value = match f.inside.as_deref() {
+        Some("") => {
+            let what = if f.inline_closure { "value" } else { held(acquired.unwrap_or(true)) };
+            return format!("{receiver} {verb} a {what} from the call to {callee}");
+        }
+        Some(wrapper) => {
+            let what = if f.inline_closure { "value" } else { held(acquired.unwrap_or(true)) };
+            if f.written.is_some() { call_returns(f, &format!("a {what} inside the {wrapper}")) }
+            else { format!("a {what} inside the {wrapper} that {invocation} returns") }
+        }
+        None if acquired.is_some() && path.is_empty() && f.cast_to.is_none() =>
+            function_result(f, held(!f.result_is_resource)),
+        None => function_result_in_path(f, path),
+    };
+    format!("{receiver} {verb} {}", returned_value_containing(path, value))
+}
+
+
+
+/* The Event dot is the source of an arrow, we typically follow the following format: 
+   ... to <Resource Owner 1>
+ */
+
+// 1   0
+//     |
+// o<--*   the star event
+// |   |
+// Only Copy types are copied, so this always says "value" (#274); a
+// `&T` being copied has its own message (event_dot_ref_copied).
+pub fn event_dot_copy_to(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s value is copied",
+        my_name_fmt
+    )
+}
+
+// 1   0
+//     |
+// o<--*   the star event
+// |
+pub fn event_dot_move_to(my_name: &String, holds_value: bool) -> String {
+    format!("{0}'s {1} is moved", styled_name_html(my_name), held(holds_value))
+}
+
+// `drop(s);`: the value is moved into `std::mem::drop`, which drops it.
+pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, note: &DropNote) -> String {
+    format!(
+        "{0}'s {2} is moved into {1}, which drops it{3}",
+        styled_name_html(my_name),
+        styled_name_html(fn_name),
+        held(value),
+        if value && !note.after.is_empty() {
+            let mut explanation = note.after.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
+            if let Some(first) = explanation.get_mut(..1) { first.make_ascii_uppercase(); }
+            format!(". {explanation}")
+        } else { note.as_suffix().to_owned() }
+    )
+}
+
+/// r57k1 A1: a value moved into an aggregate that ends up in what drop
+/// takes, `drop((x, guard))`, `drop(vec![s])`: drop drops the aggregate,
+/// and with it the value. `into` is already styled.
+pub fn event_dot_move_into_part_dropped(my_name: &String, into: &str, value: bool, note: &DropNote) -> String {
+    let (n, res) = (styled_name_html(my_name), held(value));
+    if value && !note.is_empty() {
+        return format!("{n}'s value is moved to {into}. Calling drop drops the whole argument, including {n}'s value{}", note.as_suffix());
+    }
+    format!("{n}'s {res} is moved to {into}; drop drops the value it is part of, and with it {n}'s {res}{}", note.as_suffix())
+}
+
+// def fn(p):
+//  p
+//  |
+//  *-->   the return event
+//
+pub fn event_dot_move_to_caller(my_name: &String, holds_value: bool) -> String {
+    format!("{0}'s {1} is moved to the caller", styled_name_html(my_name), held(holds_value))
+}
+
+pub fn event_dot_copy_to_caller(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0}'s value is copied to the caller",
+        my_name_fmt
+    )
+}
+
+/// Returning a shared reference (`&T` is Copy) copies the reference,
+/// never the data behind it, so don't say "s's resource is copied".
+pub fn event_dot_copy_ref_to_caller(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "a reference from {0} is returned to the caller; the data it points to is not copied",
+        my_name_fmt
+    )
+}
+
+/// fx9: a Copy value (or a `&T`, `pointee_copy` says whether what it points
+/// to is a value) copied into an aggregate the call's operand is built from
+/// (`push((r, &c))`): the aggregate has no column of its own, so the source's
+/// dot says where the copy goes. The aggregate may itself sit inside the value
+/// the call receives (`extend([(r, &mut b)])`), so only "part of" is claimed.
+pub fn event_dot_copy_into_aggregate(my_name: &String, reference: Option<bool>, aggregate: Option<&str>, callee: &str) -> String {
+    let (name, callee) = (styled_name_html(my_name), styled_name_html(&callee.to_owned()));
+    // (The aggregate as written when the model knows it; else only that the
+    // copy ends up in what the call receives.)
+    let into = match aggregate {
+        Some(a) => format!("copied into {a}, part of what is passed to {callee}"),
+        None => format!("copied; the copy is part of what is passed to {callee}"),
+    };
+    match reference {
+        Some(pointee_copy) => format!("{name}'s reference is {into} (not the {0} it points to)", held(pointee_copy)),
+        None => format!("{name}'s value is {into}"),
+    }
+}
+
+// A reference variable is itself moved (`let r2 = r;` with r: `&mut T`,
+// or returned) or copied (`&T` is Copy). Only the reference moves or is
+// copied; the resource it points to stays where it is, still owned by
+// its lender (#178).
+// `pointee_copy`: the referent doesn't need drop, so it's a "value"
+// (`&i32`, `&str`), not a "resource" (#551). A `&T` is moved only as
+// a field of a struct that is moved (`let hold = other;`, #637):
+// `other.r` can't be used after that either.
+pub fn event_dot_ref_moved(my_name: &String, to_caller: bool, pointee_copy: bool, is_mut: bool) -> String {
+    format!(
+        "{0}'s {3} reference is moved{1} (not the {2} it points to)",
+        styled_name_html(my_name),
+        if to_caller { " to the caller" } else { "" },
+        held(pointee_copy),
+        if is_mut { "mutable" } else { "immutable" }
+    )
+}
+
+pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
+    format!(
+        "{0}'s reference is copied (not the {1} it points to)",
+        styled_name_html(my_name),
+        held(pointee_copy)
+    )
+}
+
+// 1   0
+//     |
+// o<--*   the star event (&)
+// |   |
+//
+// Source-side dot at the start of an immutable borrow. Names the
+// borrower so the tooltip ties back to the column the data is
+// flowing into. `&T` doesn't exclude further `&T`s but does prevent
+// mutating or moving X while the loan is live. The restriction is
+// phrased as "while the borrow is live" rather than "until Y's last
+// use": the loan can outlive Y (`let z = y;` copies/moves it on, and
+// for a function Y a returned reference can carry it past the call).
+//
+// The clause is omitted (`omit_read_only`) when X is itself a shared
+// reference (`&*r`, `&r`, `show(r)` with r: `&T`): X was already
+// read-only, so the borrow adds no restriction worth teaching. It is
+// also omitted when X has interior mutability (`c.borrow_mut()` on a
+// `RefCell`, `cell.set(..)`, `m.lock()`): those methods take `&self`
+// and mutate X through the shared borrow, so "read-only" would be
+// false.
+// `holds_value`: X is a Copy-typed owner, so its "value" is borrowed (#274).
+/// A borrower or projected place passed to hover-message builders: either a
+/// raw code identifier/expression or a structured [`PlacePhrase`].
+#[derive(Clone, Copy)]
+pub(crate) enum Borrower<'a> {
+    Code(&'a str),
+    Phrase(&'a crate::facts::place_wording::PlacePhrase),
+}
+
+impl<'a> From<&'a str> for Borrower<'a> {
+    fn from(s: &'a str) -> Self { Self::Code(s) }
+}
+
+impl<'a> From<&'a String> for Borrower<'a> {
+    fn from(s: &'a String) -> Self { Self::Code(s.as_str()) }
+}
+
+impl<'a> From<&'a crate::facts::place_wording::PlacePhrase> for Borrower<'a> {
+    fn from(p: &'a crate::facts::place_wording::PlacePhrase) -> Self { Self::Phrase(p) }
+}
+
+/// A borrower's name as a clause says it: a place or call in code font,
+/// a structured phrase rendered with only its code tokens styled, or the
+/// `for` loop's iterator as words (D22).
+pub(crate) fn borrower_html<'a>(borrower: impl Into<Borrower<'a>>) -> String {
+    match borrower.into() {
+        Borrower::Phrase(p) => p.to_html(),
+        Borrower::Code(name) => {
+            if name == LOOP_ITERATOR_HOLDER { return name.to_owned(); }
+            // (CR31: a slot the facts don't index, `arr[_]`, isn't Rust: "an
+            // element of `arr`".)
+            if let Some(base) = name.strip_suffix("[_]").filter(|b| !b.is_empty() && !b.contains(['[', ' '])) {
+                return format!("an element of {}", code_html(base));
+            }
+            styled_name_html(name)
+        }
+    }
+}
+
+pub(crate) fn event_dot_static_lend<'a>(my_name: &String, target_name: impl Into<Borrower<'a>>, omit_read_only: bool, holds_value: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let target_name_fmt = borrower_html(target_name);
+    if omit_read_only {
+        format!(
+            "{0}'s {2} is immutably borrowed by {1}",
+            my_name_fmt, target_name_fmt, held(holds_value)
+        )
+    } else {
+        format!(
+            "{0}'s {2} is immutably borrowed by {1}; {0} is read-only while the borrow is live",
+            my_name_fmt, target_name_fmt, held(holds_value)
+        )
+    }
+}
+
+// 1   0
+//     |
+// o<--*   the star event (&mut)
+// |
+//
+/// The new renderer supplies the borrowed MIR place's kind and exact type.
+/// A reference's binding slot and its referent have different restrictions.
+pub(crate) fn event_dot_lend_typed<'a>(
+    name: &str, dest: impl Into<Borrower<'a>>, kind: crate::facts::semantics::LoanKind,
+    target: crate::facts::semantics::BorrowTarget,
+    value_type: Option<crate::facts::semantics::ValueType>, staged_field: Option<bool>, part: Option<Borrower<'a>>, through_ref: bool,
+) -> String {
+    use crate::facts::semantics::{BorrowTarget, LoanKind};
+    let n = styled_name_html(name);
+    let d = borrower_html(dest);
+    let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
+        LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
+    let noun = if value_type.is_some_and(|t| t.resource) { "resource" } else { "value" };
+    let what = match target {
+        BorrowTarget::BindingSlot => format!("The reference stored in {n}"),
+        BorrowTarget::Referent => format!("The {noun} behind {n}"),
+        // (bkfix 6: the part as the loan's place names it, "The `Write`
+        // payload of `*self`", "An element of `*list`", `**b`; else part of
+        // the column's value, or, through a reference, which owns nothing,
+        // data behind it.)
+        BorrowTarget::Projected => part.map_or_else(|| if through_ref { format!("Data behind {n}") } else { format!("Part of {n}") }, |p| {
+            let p = borrower_html(p);
+            let mut c = p.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }),
+        BorrowTarget::Value => format!("{n}'s {noun}"),
+        BorrowTarget::Unknown => n.clone(),
+    };
+    let restriction = if kind == LoanKind::Unknown {
+        "the borrow checker restricts conflicting access while this loan is live".to_owned()
+    } else if kind == LoanKind::Reserved {
+        "shared reads are allowed until the call starts, but conflicting writes and moves are restricted".to_owned()
+    } else { match (target, kind.exclusive()) {
+        (BorrowTarget::BindingSlot, false) => format!("{n} cannot be replaced while the borrow is live"),
+        (BorrowTarget::BindingSlot, true) => format!("{n} cannot be used or replaced while the borrow is live"),
+        (BorrowTarget::Referent, true) => format!("the original reference held in {n} can't be used to access that data while the borrow is live"),
+        // (txfix13 item 1: a shared borrow leaves the data readable by
+        // anyone, through n or not: what it forbids is writing it.)
+        (BorrowTarget::Referent, false) => "the borrowed data is read-only while the borrow is live".to_owned(),
+        (BorrowTarget::Projected, true) => "the borrowed place cannot be used while the borrow is live".to_owned(),
+        (BorrowTarget::Projected, false) => "the borrowed place is read-only while the borrow is live".to_owned(),
+        (BorrowTarget::Unknown, _) => "the borrow checker restricts conflicting access while this loan is live".to_owned(),
+        (_, true) => format!("{n} can't be used while the borrow is live"),
+        (_, false) => format!("{n} is read-only while the borrow is live"),
+    }};
+    let action = if kind == LoanKind::Reserved { how.to_owned() } else { format!("{how} borrowed") };
+    if let Some(field)=staged_field {
+        let result=if field { "the reference" } else { "the result" };
+        let restriction=crate::svg_generator::svg_frontend::statement::upper_first_plain(&restriction);
+        return format!("{what} is {action} in this arm. After the branches join, {d} holds {result}. {restriction}");
+    }
+    format!("{what} is {action} by {d}; {restriction}")
+}
+
+/// tr3: a part with no column of its own lent where its column's dot is
+/// drawn: `p.a` reached through the reference `p` ("p.a is mutably
+/// borrowed by push_str through p"), or a part of an owner's value
+/// (`b.name` inside a Box). A shared loan says nothing about writes: the
+/// part may have interior mutability (`Cell`). `by` is already styled.
+pub(crate) fn event_dot_lend_unseen_part<'a>(part: impl Into<Borrower<'a>>, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, kept: &[String]) -> String {
+    use crate::facts::semantics::LoanKind;
+    let p = borrower_html(part);
+    let c = styled_name_html(column);
+    let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
+        LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
+    let action = if kind == LoanKind::Reserved { how.to_owned() } else { format!("{how} borrowed") };
+    let whose = if through_ref { format!(" through {c}") } else { format!(" (part of {c}'s value)") };
+    let restriction = if kind.exclusive() { format!("; {p} can't be used while the borrow is live") } else { String::new() };
+    // (`kept`: who keeps the loan after the call, already styled.)
+    let then = if kept.is_empty() { String::new() } else { format!(", then kept borrowed by {}", kept.join(" or ")) };
+    format!("{p} is {action} by {by}{whose}{then}{restriction}")
+}
+
+/// tr3: the call icon of a part with no column of its own passed to a
+/// call (`grow(&mut b.name)`, `p.a.push_str(..)` with `p: &mut S`): the
+/// part is what is passed, reached through the reference `column` or
+/// inside its value; `receiver`: as the method's `self`, borrowed
+/// implicitly (`Some(true)`) or not. `by` is already styled.
+pub(crate) fn call_title_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, receiver: Option<bool>) -> String {
+    let p = styled_name_html(part);
+    let c = styled_name_html(column);
+    let whose = if through_ref { format!(" (through {c})") } else { format!(" (part of {c}'s value)") };
+    let recv = match receiver { Some(true) => " (as self, implicitly borrowed)", Some(false) => " (as self)", None => "" };
+    if kind.exclusive() {
+        format!("{p}{whose} is passed to {by} by mutable reference{recv}, which may read or write it")
+    } else {
+        format!("{p}{whose} is passed to {by} by shared reference{recv}, which may read it")
+    }
+}
+
+/// sp1 A1: the icon of a part with no column of its own that a closure
+/// captures (`|x| { self.n += 1; .. }` passed to `find`): the closure
+/// captures the part; nothing passes it to the closure. `by` is the
+/// closure, already styled ("the closure passed to find").
+pub(crate) fn capture_title_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool) -> String {
+    let p = styled_name_html(part);
+    let c = styled_name_html(column);
+    let whose = if through_ref { format!(" (through {c})") } else { format!(" (part of {c}'s value)") };
+    let how = if kind.exclusive() { "mutable" } else { "shared" };
+    let subject = by.strip_prefix("the ").map_or_else(|| by.to_owned(), |rest| format!("The {rest}"));
+    format!("{subject} captures {p}{whose} by {how} reference")
+}
+
+/// S2: who gets a staged value where its `let` finishes, said after the
+/// value (`when`): the binding (`dest`), or, with a destructuring pattern,
+/// the bindings it takes the value apart into (each gets its part).
+pub(crate) fn staged_binding_when(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    let Some(names) = pattern else {
+        return match init {
+            LetInit::Branch => format!("{d} holds it after the branches join"),
+            LetInit::Block => format!("{d} is initialized with it when the block ends"),
+            LetInit::Loop => format!("{d} is initialized with it when the loop ends"),
+            LetInit::Expr => format!("{d} is initialized with it when the initializer finishes"),
+        };
+    };
+    let (who, get) = pattern_receivers(names);
+    match init {
+        LetInit::Branch => format!("after the branches join, {who} {get} from it"),
+        LetInit::Block => format!("{who} {get} from it when the block ends"),
+        LetInit::Loop => format!("{who} {get} from it when the loop ends"),
+        LetInit::Expr => format!("{who} {get} from it when the initializer finishes"),
+    }
+}
+
+/// A destructuring pattern's bindings as the receivers of its value's
+/// parts ("a and b", "get their values").
+fn pattern_receivers(names: &[String]) -> (String, &'static str) {
+    let styled: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+    let who = match styled.as_slice() {
+        [] => "its bindings".to_owned(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    (who, if names.len() == 1 { "gets its value" } else { "get their values" })
+}
+
+/// The arm writes the slot. At the join the binding holds the result.
+pub(crate) fn staged_observation(dest: &str) -> String {
+    format!("After the branches join, {} holds this value", styled_name_html(dest))
+}
+
+/// S2: a value MIR stores in a `let` binding's slot before the binding
+/// exists (E0425 inside its own initializer): the branch's, block's or
+/// loop's value, which the binding gets where its `let` finishes (a mark
+/// of its own there: G6, no later row named here).
+/// `what` says what the value is ("owns a resource").
+pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit, component: bool) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch => "This branch's value",
+        LetInit::Block => "The block's value",
+        LetInit::Loop => "The loop's value",
+        LetInit::Expr => "The initializer's value",
+    };
+    // A projected column describes just one component. The aggregate
+    // may own resources even when that component is Copy.
+    if component || pattern.is_some() && init == LetInit::Loop {
+        let whole = match init {
+            LetInit::Branch => "this branch's value",
+            LetInit::Block => "the block's value",
+            LetInit::Loop => "the loop's value",
+            LetInit::Expr => "the initializer's value",
+        };
+        let when = if pattern.is_some() { staged_binding_gets(dest, pattern, init) }
+            else { staged_binding_when(dest, pattern, init) };
+        return format!("The part of {whole} for {} {}; {when}", styled_name_html(dest), what.unwrap_or("is computed here"));
+    }
+    let when = staged_binding_when(dest, pattern, init);
+    if init == LetInit::Branch && pattern.is_none() {
+        return format!("{value} {}. {}", what.unwrap_or("is computed here"), staged_observation(dest));
+    }
+    match what {
+        Some(what) => format!("{value} {what}; {when}"),
+        None => format!("{value} is computed here; {when}"),
+    }
+}
+
+/// lfF: the no-value stroke from a staged value's mark down to where its
+/// `let` finishes: the binding doesn't exist yet (E0425); the initializer's value is
+/// held until it gets it (`staged_binding_when`), at `row`.
+pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit, row: usize, component: bool) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    let when = staged_binding_when(dest, pattern, init);
+    if init == LetInit::Branch && pattern.is_none() {
+        let what = if component { "its part of this branch's value" } else { "this branch's value" };
+        let d = styled_name_html(dest);
+        return format!("{d} doesn't exist yet. At L{}, {d} holds {what} after the branches join", crate::row_space::shown_line(row));
+    }
+    let part = if component && pattern.is_none() { "part of " } else { "" };
+    format!("{} doesn't exist yet: {part}{value} is held until {when}, at L{}", styled_name_html(dest), crate::row_space::shown_line(row))
+}
+
+/// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
+/// produce the value `dest`'s `let` is initialized with: `dest` doesn't
+/// exist yet (E0425 inside its own initializer), and `when` it gets the
+/// value (`staged_binding_when`; G6: no later row named). Nested exits can
+/// bypass a binding even in an arm with a normal edge into the join.
+/// For a field column (no separate binding), describe the selected
+/// arm's field without suggesting a write at the join.
+pub(crate) fn staged_fork(dest: &str, when: Option<&str>, simple_branch: bool) -> String {
+    if simple_branch {
+        let d = styled_name_html(dest);
+        return format!("{d} doesn't exist yet. After the branches join, {d} holds the chosen arm's value");
+    }
+    let Some(when) = when else {
+        return format!("The binding isn't in scope yet. After the branches join, {} holds the selected arm's field", styled_name_html(dest));
+    };
+    format!("{} doesn't exist yet. Each path reaching the join produces a value, and {when}", styled_name_html(dest))
+}
+
+/// D59: the no-value leg from that mark (`staged_fork`) into one arm: the
+/// arm's value, or, for an arm that never reaches the end of the branch,
+/// that `dest` gets no value on its path.
+pub(crate) fn staged_fork_leg(dest: &str, when: Option<&str>, leaves: bool) -> String {
+    let d = styled_name_html(dest);
+    if leaves {
+        format!("{d} doesn't exist yet: this arm never reaches the end of the conditional, so {d} is not initialized on its path")
+    } else if let Some(when) = when {
+        format!("{d} doesn't exist yet: this arm produces a value, and {when}")
+    } else {
+        format!("This arm supplies the field. After the branches join, {d} holds it")
+    }
+}
+
+/// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
+/// sentence of its own.
+pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    if let Some(names) = pattern {
+        let (who, get) = pattern_receivers(names);
+        return match init {
+            LetInit::Branch => format!("{who} {get} from this branch's value after the branches join"),
+            LetInit::Block => format!("{who} {get} from the block's value when the block ends"),
+            LetInit::Loop => format!("{who} {get} from the loop's value when the loop ends"),
+            LetInit::Expr => format!("{who} {get} from the initializer's value when it finishes"),
+        };
+    }
+    match init {
+        LetInit::Branch => format!("{d} holds this branch's value after the branches join"),
+        LetInit::Block => format!("{d} gets the block's value when the block ends"),
+        LetInit::Loop => format!("{d} gets the loop's value when the loop ends"),
+        LetInit::Expr => format!("{d} gets the initializer's value when it finishes"),
+    }
+}
+
+/// S2: a source moved into an initializer's value (`what`: "t's resource is
+/// moved into"), which `dest` gets where its `let` finishes.
+pub(crate) fn staged_binding_move(what: &str, dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch if pattern.is_none() => return format!("{what} this branch's value, which {} holds after the branches join", styled_name_html(dest)),
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    format!("{what} {value}; {}", staged_binding_when(dest, pattern, init))
+}
+
+// D1: the arm's dot on the destination's lane, where the arm's value takes
+// a loan of a lender (its place as MIR borrows it, `a`, `*r`). Arms on one
+// row share the dot: the selected arm's value borrows one of theirs.
+pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable: bool, component: bool) -> String {
+    let how = if mutable { "mutably" } else { "immutably" };
+    let names: Vec<String> = lenders.iter().map(|l| styled_name_html(l)).collect();
+    if component {
+        return format!("A reference supplied by this branch {how} borrows {}; {} holds it after the branches join.", names.join(" or "), styled_name_html(dest));
+    }
+    match names.as_slice() {
+        [one] => format!("This branch's value {how} borrows {one}; {} holds it after the branches join.", styled_name_html(dest)),
+        _ => format!("The selected branch's value {how} borrows {}; {} holds it after the branches join.", names.join(" or "), styled_name_html(dest)),
+    }
+}
+
+// Source-side dot at the start of a mutable borrow. The freeze
+// note is the pedagogical payload — `&mut T` is exclusive, so X
+// is unusable (not just read-only) while the loan is live. Same
+// "while the borrow is live" phrasing as `event_dot_static_lend`,
+// for the same reason, so a reader can spot the read-only-vs-unusable
+// distinction by hovering both kinds.
+pub(crate) fn event_dot_mut_lend<'a>(my_name: &String, target_name: impl Into<Borrower<'a>>, holds_value: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let target_name_fmt = borrower_html(target_name);
+    format!(
+        "{0}'s {2} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
+        my_name_fmt, target_name_fmt, held(holds_value)
+    )
+}
+
+/// CR12: the lend of a two-phase mutable borrow whose place is used before
+/// the borrow is activated (`v.push(v.len())`: rustc reserves `&mut v`,
+/// evaluates the arguments, then activates it at the call). While only
+/// reserved, the place can still be read (`readers`, already styled HTML),
+/// but not changed or moved; from the call on it can't be used.
+/// `through`: the borrow is of what the reference column points to, through
+/// `pointer` (the column, or `*slot` for `(**slot).push(..)`; empty for a
+/// borrow of the reference variable itself).
+pub(crate) fn event_dot_reserved_lend<'a>(my_name: &str, pointer: &str, by: impl Into<Borrower<'a>>, holds_value: bool, through: bool, repointed: bool, readers: &[String]) -> String {
+    let me = styled_name_html(my_name);
+    let ptr = styled_name_html(pointer);
+    let by = borrower_html(by);
+    let as_ = match readers {
+        [] => String::new(),
+        [one] => format!(" (as {one} does here)"),
+        many => format!(" (as {} do here)", join_names(many)),
+    };
+    if through && pointer.is_empty() {
+        // (The reference variable itself, `r.take(r.len())` with
+        // `take(&mut self)` on `&mut Vec`: as `event_dot_mut_lend_ref_var`.)
+        format!("{me} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live")
+    } else if through && repointed {
+        // (#1717: `q.push({ q = &mut b; q.len() })`. The arguments give
+        // the reference a new one before the call starts; after that, uses
+        // of it reach the new referent, not the reserved one. The store's
+        // own end says so, `event_dot_reserved_repoint_end`.)
+        // (`me`: the reference that is given a new one, the column, `r` of
+        // a reservation through `*r`.)
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until {me} is made to point elsewhere or that call starts, it can still be read through {ptr}{as_}, but not changed",
+            held(holds_value))
+    } else if through {
+        format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    } else if holds_value && !readers.is_empty() {
+        format!("{me}'s value is reserved for a mutable borrow by {by}. Until that call starts, {me} can still be read{as_}, but not changed or moved. Once it starts, {me} can't be used while the borrow is live")
+    } else {
+        format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",
+            held(holds_value))
+    }
+}
+
+/// #1717: where a reference reserved for a call's two-phase borrow is
+/// given a new reference before the call starts (`q = &mut b` inside
+/// `q.push({ q = &mut b; q.len() })`): borrowck stops checking the
+/// reservation against the reference (`by`: the call, styled).
+/// fubatch3 item 3: a two-phase borrow's reservation that ends on a path
+/// where the call that would take it never runs (`out.push(a.parse()?)`'s
+/// early return): no borrow started there. `target` and `by` are HTML;
+/// `kind` is " mutable" (with its leading space) or empty.
+pub fn reservation_ends(target: &str, by: Option<&str>, kind: &str) -> [String; 2] {
+    let first = match by {
+        Some(by) => format!("The reservation of {target} for {by}'s{kind} borrow ends: {by} is never called on this path, so that borrow never starts."),
+        None => format!("The reservation of {target} for a{kind} borrow ends: the borrow never starts on this path."),
+    };
+    [first, "The reservation no longer restricts access.".to_owned()]
+}
+
+pub fn event_dot_reserved_repoint_end(ref_name: &str, pointer: &str, by: Option<&str>, holds_value: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let ptr = styled_name_html(pointer);
+    let what = held(holds_value);
+    match by {
+        Some(by) => format!("{r} is given a new reference before {by} starts, so the reservation for {by} no longer restricts {r}; later uses of {r} go through the new reference. {} still gets a mutable reference to the {what} {ptr} pointed to before",
+            sentence_start(by)),
+        None => format!("{r} is given a new reference before the call starts, so the reservation for it no longer restricts {r}; later uses of {r} go through the new reference. The call still gets a mutable reference to the {what} {ptr} pointed to before"),
+    }
+}
+
+fn mutable_receiver_call(f: &Function) -> String {
+    let callee = styled_name_html(&f.name);
+    if f.receiver_has_empty_args { format!("the call {callee}()") } else { format!("the call to {callee}") }
+}
+
+// Lender dot when the lender r is itself a reference (#313): `let r2 =
+// &mut *r;`, `let r3 = &*r;`, `r.push('a')`, `add(r)`. r owns nothing,
+// so what's borrowed is what r points to (r's own lender's data),
+// reached through r. While a mutable borrow through r is live r can't
+// be used; during a shared one a `&mut` r is read-only. A `&T` r can't
+// hand out mutable access to its referent, so a mutable borrow from it
+// (`&mut r` on a `let mut r: &T`) borrows the reference r itself.
+// `pointee_copy`: r points to a Copy type, so it's a "value" (#312).
+pub(crate) fn event_dot_lend_through_ref<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+    let target_name = target_name.into();
+    let r = styled_name_html(ref_name);
+    let t = borrower_html(target_name);
+    let noun = held(pointee_copy);
+    match (mutable, ref_is_mut) {
+        (true, true) => format!(
+            "the {2} {0} points to is mutably borrowed by {1} through {0}; {0} can't be used while the borrow is live",
+            r, t, noun),
+        (true, false) => event_dot_mut_lend_ref_var(ref_name, target_name),
+        (false, true) => format!(
+            "the {2} {0} points to is immutably borrowed by {1} through {0}",
+            r, t, noun),
+        (false, false) => format!(
+            "the {2} {0} points to is immutably borrowed by {1}",
+            r, t, noun),
+    }
+}
+
+// Lender dot of a reborrow through r that r itself receives (`r = &mut
+// *r;`, `r = r;`, #1123, #1556): the loan is of what r points to, and its
+// holder is r, so r isn't kept from use; it is used through the new
+// reference.
+pub fn event_dot_self_reborrow_lend(ref_name: &String, mutable: bool, pointee_copy: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let how = if mutable { "mutably" } else { "immutably" };
+    format!("the {} {r} points to is {how} borrowed again through {r}, and {r} itself holds the new reference; {r} is used through it", held(pointee_copy))
+}
+
+// Lender dot of `&mut r` with r a reference variable: r itself is
+// borrowed (the borrower is a `&mut &mut T` / `&mut &T`), not what it
+// points to. Always so for a `&T` r, which can't hand out mutable
+// access to its referent; for a `&mut T` r only when written `&mut r`,
+// not `&mut *r` (#914).
+pub(crate) fn event_dot_mut_lend_ref_var<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>) -> String {
+    format!(
+        "{0} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
+        styled_name_html(ref_name), borrower_html(target_name))
+}
+
+// Where the borrow of event_dot_mut_lend_ref_var ends.
+pub fn event_dot_mut_reacquire_ref_var(ref_name: &String) -> String {
+    format!("{0} is no longer mutably borrowed", styled_name_html(ref_name))
+}
+
+// Lender dot of `&r` with r a reference variable: r itself is borrowed
+// (the borrower is a `&&T` / `&&mut T`), not what it points to (that's
+// `&*r`), so r can't be reassigned, nor a `&mut T` r written through,
+// while the borrow is live (#925). The shared counterpart of
+// event_dot_mut_lend_ref_var, worded like event_dot_static_lend.
+pub(crate) fn event_dot_static_lend_ref_var<'a>(ref_name: &String, target_name: impl Into<Borrower<'a>>) -> String {
+    format!(
+        "{0} is immutably borrowed by {1}; {0} is read-only while the borrow is live",
+        styled_name_html(ref_name), borrower_html(target_name))
+}
+
+// Where the borrow of event_dot_static_lend_ref_var ends.
+pub fn event_dot_static_reacquire_ref_var(ref_name: &String) -> String {
+    format!("{0} is no longer immutably borrowed", styled_name_html(ref_name))
+}
+
+// Lender dot where a borrow through the reference r ends (#313); the
+// counterpart of event_dot_lend_through_ref. `borrower` is the
+// reference / function / closure whose borrow ended, when known.
+// "the resource r points to is no longer borrowed" alone would be
+// false: r's own borrow of it is still live. No "r can be used
+// again": a call can consume r instead (`take(r)` with a generic
+// parameter moves it; #200), and the borrow can live on in the call's
+// result (`let w = first(r);`).
+pub(crate) fn event_dot_reacquire_through_ref<'a>(ref_name: &String, borrower: Option<Borrower<'a>>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let noun = held(pointee_copy);
+    if mutable && !ref_is_mut {
+        return event_dot_mut_reacquire_ref_var(ref_name);
+    }
+    match borrower {
+        Some(b) => format!("{1} no longer borrows the {2} {0} points to", r, sentence_start(&borrower_html(b)), noun),
+        None => format!("the {1} {0} points to is no longer borrowed through {0}", r, noun),
+    }
+}
+
+// Lender dot of a method call whose receiver r is a reference to a
+// reference (`r.len()` with `r: &&String`, `r.push('!')` with `r: &mut
+// &mut String`): the call borrows what `*r` points to (`**r`), not the
+// reference `*r` that r points to (#952). `derefs`: how many `*` name
+// the reference that points to the borrowed place (1 for `**r`).
+// Otherwise as event_dot_lend_through_ref.
+// `pointer`: the reference pointing to what's borrowed (`*r`, `*k`, or
+// an array element `k[0]`, #1319); `via`: what the call borrows through
+// (r, k, k[0]); `ref_name`: the column's variable, which can't be used
+// meanwhile (for `k[0]`, rustc's borrow checker counts any use of k's
+// elements as a conflict).
+pub(crate) fn event_dot_lend_deep<'a>(ref_name: &String, pointer: &str, via: &str, target_name: impl Into<Borrower<'a>>, mutable: bool, ref_is_mut: bool, holds_value: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let place = styled_name_html(pointer);
+    let via = styled_name_html(via);
+    let t = borrower_html(target_name);
+    let noun = held(holds_value);
+    match (mutable, ref_is_mut) {
+        (true, _) if pointer.starts_with('*') => format!(
+            "the {3} {0} points to is mutably borrowed by {1} through {4}; the original referent can't be accessed through {2} while the borrow is live",
+            place, t, r, noun, via),
+        (true, _) => format!(
+            "the {3} {0} points to is mutably borrowed by {1} through {4}; {2} can't be used while the borrow is live",
+            place, t, r, noun, via),
+        (false, true) => format!(
+            "the {2} {0} points to is immutably borrowed by {1} through {3}",
+            place, t, noun, via),
+        (false, false) => format!("the {2} {0} points to is immutably borrowed by {1}", place, t, noun),
+    }
+}
+
+// Where the borrow of event_dot_lend_deep ends.
+pub(crate) fn event_dot_reacquire_deep<'a>(pointer: &str, borrower: impl Into<Borrower<'a>>, holds_value: bool) -> String {
+    let place = styled_name_html(pointer);
+    format!("{1} no longer borrows the {2} {0} points to", place, sentence_start(&borrower_html(borrower)), held(holds_value))
+}
+
+/// A phrase that starts a sentence: "The pattern comparison …" (CR16).
+pub(crate) fn sentence_start(phrase: &str) -> String {
+    phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"))
+}
+
+
+// 0   1
+//     |
+// o<--o
+// |   |
+// *-->o   the star event (&)
+pub fn event_dot_static_return(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s immutable borrow ends",
+        my_name_fmt
+    )
+}
+
+// 0   1
+//     |
+// o<--o
+// |
+// *-->o   the star event (&mut)
+pub fn event_dot_mut_return(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s mutable borrow ends",
+        my_name_fmt
+    )
+}
+
+/* The Event dot is the destination of an arrow, we typically follow the following format: 
+   ... from <Resource Owner 1>
+ */
+
+// 1   0        1   0
+// |            |   
+// o-->*   or   o-->*     the star event
+// |   |            |
+pub fn event_dot_acquire_value(my_name: &String) -> String {
+    format!("{0} is bound to a value", styled_name_html(my_name))
+}
+
+// `for (s, k) in names` (#1390): "the `.0` of each element of names",
+// or "each element of v" for the whole element (`for &y in &v`).
+pub fn element_part(element: &str, path: &str, collection: &str) -> String {
+    if path.is_empty() {
+        format!("{} of {}", element, collection)
+    } else {
+        format!("the `{}` of {} of {}", path, element, collection)
+    }
+}
+
+pub fn event_dot_acquire(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+
+    format!(
+        "{0} acquires ownership of a resource",
+        my_name_fmt
+    )
+}
+
+// Same Acquire event shape, but the destination column holds a Copy
+// type (i32, bool, etc. — no heap, no ownership semantics) and the
+// source is Anonymous (a literal, an arithmetic expression, or a
+// macro-internal expansion). Avoids the misleading "ownership"
+// language for primitives. Used for both fresh `let n = 5;` bindings
+// and reassignments like `n += 1;`.
+pub fn event_dot_acquire_copyable(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+
+    format!(
+        "{0} is bound to a copyable value",
+        my_name_fmt
+    )
+}
+
+pub fn event_dot_copyable_assign(my_name: &String) -> String {
+    format!("{0} is assigned a new value", styled_name_html(my_name))
+}
+
+/// A store targets the referent. The assigned value can equal the old one.
+pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::ReferenceWrite, conditional: bool) -> String {
+    let place = styled_name_html(&write.place);
+    let reference = styled_name_html(&write.reference);
+    let target = write.referent.as_ref().map(|name| styled_name_html(name));
+    let mut text = if write.update && target.is_none() && write.passed_as.is_some() {
+        format!("{place} is modified through {reference}")
+    } else if write.update {
+        match target {
+            Some(name) => format!("{name} is modified through {reference} (at {place})"),
+            None => format!("The value at {place} is modified through {reference}"),
+        }
+    } else {
+        match target.filter(|_| write.referent.as_ref() != Some(&write.place)) {
+            Some(name) => format!("Assigning to {place} through {reference} writes to {name}"),
+            None => format!("{place} is assigned a new value through {reference}"),
+        }
+    };
+    match &write.passed_as {
+        // (A reference made from a parameter that has since been repointed
+        // still points where the parameter pointed then.)
+        Some((param, repointed)) => {
+            let param = styled_name_html(param);
+            text.push_str(&format!(", in the caller's value passed as {param}"));
+            if *repointed { text.push_str(&format!(" ({reference} still points there, not where {param} points now)")); }
+        }
+        None if write.caller_referent => text.push_str(" in the caller's value"),
+        None => {}
+    }
+    if write.drops_old {
+        text.push_str("; the old value is dropped and the new one stored there");
+    }
+    if conditional {
+        let word = text.split_whitespace().next().unwrap_or("").trim_end_matches([',', ':', ';', '.']);
+        let mut chars = text.chars();
+        let lowered = match chars.next() {
+            Some(c) if c.is_ascii_uppercase() && word.chars().skip(1).all(|c| c.is_ascii_lowercase()) => {
+                c.to_ascii_lowercase().to_string() + chars.as_str()
+            }
+            _ => text,
+        };
+        format!("When this assignment runs, {lowered}")
+    } else { text }
+}
+
+pub fn event_dot_copyable_assign_copy(my_name: &String, from_name: &String) -> String {
+    format!(
+        "{0} is assigned a copy of {1}",
+        styled_name_html(my_name),
+        styled_name_html(from_name)
+    )
+}
+
+// What a reference that may point into any of several variables'
+// resources points into (`for x in a.iter_mut().chain(b.iter_mut())`;
+// #1082): "the resource a or b points to", "a's or b's resource", or
+// each one in turn when they differ ("a's resource or the value b
+// points to"). Each holder: (name, is a reference, holds a value).
+fn one_of_holders(alts: &[(String, bool, bool)]) -> String {
+    fn or_join(items: &[String]) -> String {
+        match items {
+            [init @ .., last] if !init.is_empty() => format!("{} or {}", init.join(", "), last),
+            _ => items.join(""),
+        }
+    }
+    match alts {
+        [(_, is_ref, value), rest @ ..] if rest.iter().all(|(_, r, v)| r == is_ref && v == value) => {
+            let names: Vec<String> = alts.iter().map(|(n, ..)| n.clone()).collect();
+            if *is_ref {
+                format!("the {} {} points to", held(*value), or_list(&names))
+            } else {
+                let owners: Vec<String> = names.iter().map(|n| format!("{}'s", styled_name_html(n))).collect();
+                format!("{} {}", or_join(&owners), held(*value))
+            }
+        }
+        _ => {
+            let each: Vec<String> = alts.iter().map(|(n, is_ref, value)| holder_phrase(n, *is_ref, *value)).collect();
+            or_join(&each)
+        }
+    }
+}
+
+// "the resource a points to" / "a's resource".
+fn holder_phrase(holder: &String, holder_is_ref: bool, holds_value: bool) -> String {
+    if holder_is_ref {
+        format!("the {} {} points to", held(holds_value), styled_name_html(holder))
+    } else {
+        format!("{}'s {}", styled_name_html(holder), held(holds_value))
+    }
+}
+
+// `*x += 1` drawn on a's column with x from `a.iter_mut().chain(b.iter_mut())`
+// (#1082): x points into a's resource on the iterations over a and into
+// b's on the others, so the write goes into a's only on some of them.
+// vfix6: `via`, the reference the write goes through where x reaches it
+// through another (`**w += 10` with w from `refs.iter_mut()`, "a reference
+// stored in refs"): that reference, not x, points into a or b.
+pub fn event_dot_write_element_one_of(holder: &String, place: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)], via: Option<&str>) -> String {
+    match via {
+        Some(via) => format!(
+            "{} is modified through {} via {via}, when that reference points into it (that reference points into {})",
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(place),
+            one_of_holders(alts)
+        ),
+        None => format!(
+            "{} is modified through {} when {} points into it ({} points into {})",
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(place),
+            styled_name_html(ptr),
+            styled_name_html(ptr),
+            one_of_holders(alts)
+        ),
+    }
+}
+
+// An assignment through such an x (`*x = 0`), drawn on a's column: the
+// assignment's own text `msg`, and when it lands there (`via`, as above).
+pub fn event_dot_write_one_of(msg: String, holder: &String, holder_is_ref: bool, holds_value: bool, ptr: &String, alts: &[(String, bool, bool)], via: Option<&str>) -> String {
+    match via {
+        Some(via) => format!(
+            "{}, via {via}, when that reference points into {} (that reference points into {})",
+            msg,
+            holder_phrase(holder, holder_is_ref, holds_value),
+            one_of_holders(alts)
+        ),
+        None => format!(
+            "{}, when {} points into {} ({} points into {})",
+            msg,
+            styled_name_html(ptr),
+            holder_phrase(holder, holder_is_ref, holds_value),
+            styled_name_html(ptr),
+            one_of_holders(alts)
+        ),
+    }
+}
+
+// In-place update through a dereference: `*r += 1;`, `r.f += 1;`. The
+// place `*r` / `r.f` is (part of) what r points to (owned by r's lender,
+// or by the Box), so nothing is acquired; the existing resource is
+// modified. `ref_name` is r, `deref_name` is *r / r.f. `pointee_copy`:
+// r is a reference to a Copy type (`&mut i32`), so what it points to is
+// a "value", as on the lender's own column (#312). An assignment
+// `*r = v` / `r.f = v` reads like a plain assignment instead (the place
+// is the subject; see `event_dot_copyable_assign` and friends).
+pub fn event_dot_write_through_deref(ref_name: &String, deref_name: &String, pointee_copy: bool) -> String {
+    format!(
+        "the {2} {0} points to is modified through {1}",
+        styled_name_html(ref_name),
+        styled_name_html(deref_name),
+        held(pointee_copy)
+    )
+}
+
+pub fn aggregate_reference_return(direct: Option<(&String, &String)>, mutable: bool) -> String {
+    let what = if mutable { "a mutable reference" } else { "a reference" };
+    let reference = match direct {
+        Some((target, through)) => format!("{what} to {}, reborrowed through {}", styled_name_html(target), styled_name_html(through)),
+        None => what.to_owned(),
+    };
+    format!("If this operand reaches the returned value, the caller receives {reference}, not the resource it points to. The data it points to is not copied")
+}
+
+pub(crate) fn aggregate_reservation<'a>(through: &String, holder: impl Into<Borrower<'a>>) -> String {
+    format!("A mutable reborrow through {} is reserved for {}. Shared reads are allowed while the remaining operands are evaluated. Exclusive access begins at activation",
+        styled_name_html(through), borrower_html(holder))
+}
+
+// A Copy-typed variable initialized by a call's result: `let n = v.len();`
+// gets the value `len()` returns, not a copy of anything in the code. A
+// tuple-struct or enum constructor (`Some(5)`, `None`) builds a value of
+// that variant. `cast_to`: the call's result is cast (`v.len() as i32`).
+//
+// `inside`: the variable gets a value from inside what the call returns
+// (`Some(m) = f()`, `f()?`): the call returns the Option / Result, not
+// the variable's value. An unknown wrapper falls back to the neutral
+// "bound to a copyable value".
+// "a Some value" / "an Ok value" for a constructor's path (`Some`,
+// `Shape::Circle`).
+pub fn ctor_value_phrase(ctor: &str) -> String {
+    let last = ctor.rsplit("::").next().unwrap_or(ctor);
+    format!("{} {last} value", crate::facts::draw_model::transfers::article(last))
+}
+
+pub(crate) fn function_result_value(f: &Function) -> String {
+    function_result(f, "value")
+}
+
+fn function_result_in_path(f: &Function, path: &[crate::facts::value_flow::ReturnPart]) -> String {
+    function_result(f, held(path.is_empty() || !f.result_is_resource))
+}
+
+fn function_invocation(f: &Function) -> String {
+    if f.inline_closure {
+        f.name.clone()
+    } else if let Some(written) = &f.written {
+        styled_name_html(crate::facts::draw_model::operator_written(written).unwrap_or(written))
+    } else {
+        format!("{}()", styled_name_html(&f.name))
+    }
+}
+
+/// "the value f() returns", or, with the callee as written (D17), "the
+/// value returned by String::from": `noun` is what the call returns.
+fn call_returns(f: &Function, noun: &str) -> String {
+    match &f.written {
+        // (D19: an overloaded operator's result is named by its expression,
+        // `s1 + &s2`, not by the trait's method.)
+        Some(written) if !f.inline_closure && crate::facts::draw_model::operator_written(written).is_some() => {
+            let expression = styled_name_html(crate::facts::draw_model::operator_written(written).unwrap_or(written));
+            if noun.contains(" inside ") { format!("{noun} that {expression} produces") } else { format!("the result of {expression}") }
+        }
+        Some(written) if !f.inline_closure && crate::facts::draw_model::macro_creates(written) => format!("{noun} created by {}", styled_name_html(written)),
+        Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
+        _ => format!("{noun} {} returns", function_invocation(f)),
+    }
+}
+
+/// D19: the words naming a call's result in a sentence, "the result of
+/// `s + "!"`" for an operator's (see `function_result`).
+pub(crate) fn function_result_words(f: &Function) -> String {
+    function_result(f, "value")
+}
+
+fn function_result(f: &Function, what: &str) -> String {
+    // (D19: with the expression as written, single renderer, that is
+    // what names the result: "the result of `s1 + &s2`".)
+    if let Some(expression) = f.written.as_deref().and_then(crate::facts::draw_model::operator_written) {
+        return format!("the result of {}", styled_name_html(expression));
+    }
+    if f.operator {
+        let name = styled_name_html(&f.name);
+        return format!("the result of the {name} expression");
+    }
+    match f.cast_to.as_deref() {
+        Some(ty) => format!("{}, converted to {}", call_returns(f, "the value"), styled_name_html(ty)),
+        None => call_returns(f, &format!("the {what}")),
+    }
+}
+
+pub(crate) fn function_logo_title(f: &Function) -> String {
+    if f.inline_closure { return f.name.clone(); }
+    // (D19/D52: a call the student didn't write by name, by its construct:
+    // "The indexing `s[0..i]`". Only the single renderer names one so.)
+    if let Some(phrase) = &f.operator_phrase {
+        let styled: String = phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect();
+        let mut chars = styled.chars();
+        return chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    }
+    let name = styled_name_html(&f.name);
+    if f.operator { format!("The {name} operator") } else { name }
+}
+
+// 0   1
+//     |
+// *<--o   the star event (&mut)
+// |   |
+// `holds_value`: the lender is a Copy-typed owner (#274).
+pub fn event_dot_mut_borrow(my_name: &String, holds_value: bool) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0} mutably borrows a {1}",
+        my_name_fmt, held(holds_value)
+    )
+}
+
+// 0   1
+//     |
+// *<--o   the star event (&)
+// |   |
+pub fn event_dot_static_borrow(my_name: &String, holds_value: bool) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0} immutably borrows a {1}",
+        my_name_fmt, held(holds_value)
+    )
+}
+
+// ─── Closure capture variants ────────────────────────────────────
+//
+// Used when the `to`/`is` of an event is a closure binding. Wording
+// emphasizes that the move/borrow is happening because the closure
+// captured the upvar, not because the user wrote an explicit `let
+// y = x` / `let r = &x`.
+
+// Combined tooltip for the closure binding's Bind-Acquire dot
+// when one or more upvars are captured at the closure literal.
+// `captures` lists (upvar_name, capture_kind_label) pairs in the
+// order they were emitted by expr_visitor's Closure arm. Used in
+// place of the per-capture closure-side dots, which would
+// otherwise stack on the same (x,y) and mask each other.
+pub fn event_dot_closure_bind_with_captures(
+    my_name: &String,
+    captures: &[(String, &'static str)],
+) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    if captures.is_empty() {
+        // Closure with no captures (e.g. `let f = || println!("hi")`).
+        return format!("Closure {0} is bound", my_name_fmt);
+    }
+    let parts: Vec<String> = captures
+        .iter()
+        .map(|(name, kind)| format!("{} ({})", styled_name_html(name), kind))
+        .collect();
+    format!(
+        "Closure {0} captures: {1}",
+        my_name_fmt,
+        parts.join(", ")
+    )
+}
+
+// 1   0
+//     |
+// o<--o
+// |   |
+// o-->*   the star event (&)
+pub fn event_dot_static_reacquire(my_name: &String, holds_value: bool) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s {1} is no longer immutably borrowed",
+        my_name_fmt, held(holds_value)
+    )
+}
+
+// 1   0
+//     |
+// o<--o
+// |
+// o-->*   the star event (&mut)
+pub fn event_dot_mut_reacquire(my_name: &String, holds_value: bool) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s {1} is no longer mutably borrowed",
+        my_name_fmt, held(holds_value)
+    )
+}
+
+
+
+/* Arrow messages: shows up when someone hovers over an arrow */
+
+pub(crate) fn reference_slot_transfer(call: &str, source: &str, destination: &str, lender: Option<&str>) -> String {
+    let call = styled_name_html(call);
+    let source = styled_name_html(source);
+    let destination = styled_name_html(destination);
+    let into = lender.map_or_else(String::new, |name| format!(", which points into {},", styled_name_html(name)));
+    format!("{call} puts the reference from {source}{into} in {destination}.")
+}
+
+/// In a `BorrowVia`'s `passed_on`, the `?` operator (`v.first()?`,
+/// #1352), which passes the borrow on like `unwrap`.
+pub const TRY_PASSES_ON: &str = "\u{1d}?";
+
+// Appended to the "Immutable borrow from s to w" / "Mutable borrow
+// from s to w" arrow title when `w` is the reference a call returned
+// (`let w = first_word(&s);`, #171): says why, via the lifetimes in the
+// callee's signature. With several lenders the signature ties the
+// result to several arguments (`longest(&a, &b)`): the borrow checker
+// can't know which one it points into, so all of them stay borrowed
+// for as long as the result is used.
+fn arrow_borrow_via_call_suffix(to_name: &String, func: &String, lenders: &[String], also_unnamed: bool, tie: &ArgTie, carrier: ViaCarrier, passed_on: &[String], option_ref: bool, pending: bool) -> String {
+    let func_fmt = styled_name_html(func);
+    let to_fmt = styled_name_html(to_name);
+    if carrier == ViaCarrier::StoredBy {
+        // `refs.push(&s)` (#392): `func` is the method.
+        return format!(
+            ", stored in {0} by {1}; {0} isn't a reference, but its value now holds one",
+            to_fmt, func_fmt
+        );
+    }
+    if carrier == ViaCarrier::StoredThrough {
+        // `store_s(&mut r, &b)` (#1353): `func` is the call.
+        return format!(": {0}'s signature lets it store this reference in {1}", func_fmt, to_fmt);
+    }
+    if carrier == ViaCarrier::Part {
+        // `let (a, b) = &mut t;` (#1130): `func` is the part a points to.
+        let whole = lenders.first().map_or(String::new(), |l| styled_name_html(l));
+        return format!(
+            ": {3}{0} points to {1}, but the borrow is of all of {2}, which stays borrowed while {0} is in use",
+            to_fmt, func_fmt, whole, if pending { "once bound, " } else { "" }
+        );
+    }
+    if let ViaCarrier::ReturnedClosure { mutable, through_ref } = carrier {
+        // `let g = keep(|| s.len());` (#686): `func` is the call. The
+        // closure may hold the borrow because it captured s, or got it
+        // through a reference it captured (`|| r.len()`), so say only
+        // that it borrows s.
+        let how = if mutable { "mutably borrows" } else { "borrows" };
+        return match lenders.first() {
+            Some(l) if through_ref => format!(
+                ": {0} holds the closure {1} returned, which {3} what {2} points to, so that data stays borrowed while {0} is in use",
+                to_fmt, func_fmt, styled_name_html(l), how
+            ),
+            Some(l) => format!(
+                ": {0} holds the closure {1} returned, which {3} {2}, so {2} stays borrowed while {0} is in use",
+                to_fmt, func_fmt, styled_name_html(l), how
+            ),
+            None => String::new(),
+        };
+    }
+    if carrier == ViaCarrier::PatternRef {
+        // `Some(s)` on `pick(&a, &b)` (#1368): s points into the value
+        // the returned reference points to, so it may point into
+        // whatever that reference may.
+        let head = format!(": {0} points into what the reference {1} returned points to", to_fmt, func_fmt);
+        let names: Vec<String> = lenders.iter().map(|n| styled_name_html(n)).collect();
+        return if !tie.tied.is_empty() {
+            format!("{}; {}", head, signature_tie(&func_fmt, "that reference", to_name, &names, also_unnamed, tie))
+        } else if names.len() >= 2 {
+            format!("{}, so it may point into {}, and {} while {} is in use",
+                head, either_word(names.len()), kept_words(&names, false), to_fmt)
+        } else {
+            head
+        };
+    }
+    if let ViaCarrier::PatternBinding { from_call, moved, field_of } = carrier {
+        // `Some(x)` on `third` / on `v.get(2)` (#391): x is the
+        // reference stored in that value (copied, or moved for `&mut`).
+        // With `field_of`, the binding is a struct `x` and the borrower
+        // its reference field `x.part` (#692).
+        let how = if moved { "moved" } else { "copied" };
+        let bound = to_name.rsplit_once('.').map_or(to_name.as_str(), |(b, _)| b);
+        let head = match (field_of, from_call) {
+            (false, true) => format!(": {0} is a reference {1} out of the value {2} returned", to_fmt, how, func_fmt),
+            (false, false) => format!(": {0} is a reference {1} out of {2}", to_fmt, how, func_fmt),
+            (true, true) => format!(": {0} is a reference that came with the value {1} returned, {2} into {3}", to_fmt, func_fmt, how, styled_name_html(&bound.to_owned())),
+            (true, false) => format!(": {0} is a reference that came with the value {1} out of {2} into {3}", to_fmt, how, func_fmt, styled_name_html(&bound.to_owned())),
+        };
+        // Several lenders, or a signature that also ties the value to
+        // an argument with no column: rustc's lifetimes let the
+        // reference point into any of them (#681).
+        // `tie` is set only when every reference in the value has the
+        // lifetime it describes.
+        let names: Vec<String> = lenders.iter().map(|n| styled_name_html(n)).collect();
+        let tied = !tie.tied.is_empty();
+        return if tied && (names.len() >= 2 || tie.tied.len() >= 2 || also_unnamed) {
+            format!("{}; {}", head, signature_tie(&func_fmt, "that value", to_name, &names, also_unnamed, tie))
+        } else if names.len() < 2 {
+            head
+        } else if from_call {
+            format!("{}, so it may point into {}, and {} while {} is in use",
+                head, either_word(names.len()), kept_words(&names, false), to_fmt)
+        } else {
+            format!("{}; {} borrows from {}, so it may point into {}, and {} while {} is in use",
+                head, func_fmt, join_names(&names), either_word(names.len()), kept_words(&names, false), to_fmt)
+        };
+    }
+    // A value that isn't a reference (`let it = v.iter();`) or a
+    // struct with a reference field can carry the borrow too (#336).
+    let may_be_none = tie.enum_holds_reference.map_or_else(
+        || option_ref && (!tie.constructs_variant || !passed_on.is_empty()), |holds| !holds);
+    let (noun, not_ref) = match carrier {
+        ViaCarrier::Reference => ("reference", String::new()),
+        ViaCarrier::Value if may_be_none => ("value", format!("; {to_fmt}'s value can hold a reference ({to_fmt} isn't a reference itself)")),
+        ViaCarrier::Value => ("value", format!("; {0} isn't a reference, but its value holds one", to_fmt)),
+        ViaCarrier::StructField | ViaCarrier::TupleField if may_be_none =>
+            (if carrier == ViaCarrier::StructField { "struct" } else { "tuple" },
+                format!("; {to_fmt}'s value can hold a reference ({to_fmt} isn't a reference itself)")),
+        ViaCarrier::StructField => ("struct", String::new()),
+        ViaCarrier::TupleField => ("tuple", String::new()),
+        ViaCarrier::StoredBy | ViaCarrier::PatternBinding { .. } | ViaCarrier::PatternRef | ViaCarrier::ReturnedClosure { .. } | ViaCarrier::Part | ViaCarrier::StoredThrough => unreachable!(),
+    };
+    // A value can hold borrows of several of them at once (`map` over
+    // `v.iter()` with a closure that borrows `extra`).
+    let names: Vec<String> = lenders.iter().map(|n| styled_name_html(n)).collect();
+    // `Some(Pair { l: &s, r: &t })` / `Some([&s, &t])`: the one argument
+    // holds every borrow itself; the signature merges nothing.
+    if tie.holds_all && names.len() >= 2 && !also_unnamed && tie.unnamed == 0 {
+        return format!(
+            ": {0} holds the borrows its argument holds: {1}, and {2} while {0} is in use{3}",
+            to_fmt, join_names(&names), kept_words(&names, false), not_ref
+        );
+    }
+    // `w.last_mut().unwrap()` (#1266): the borrow is `last_mut`'s, whose
+    // result (an `Option`) isn't what `xw` holds; `unwrap` passes it on.
+    let (what, passed) = match passed_on {
+        [] => (format!("the {} it returns", noun), String::new()),
+        fs => {
+            let names: Vec<String> = fs.iter().map(|f| if f == TRY_PASSES_ON { "the `?`".to_owned() } else { styled_name_html(f) }).collect();
+            ("the value it returns".to_owned(), format!("; {} {} the borrow on", join_names(&names), if fs.len() == 1 { "passes" } else { "pass" }))
+        }
+    };
+    format!(": {}{}{}", signature_tie(&func_fmt, &what, to_name, &names, also_unnamed, tie), passed, not_ref)
+}
+
+/// `a and b` / `a, b, and c`.
+fn join_names(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
+        n => format!("{}, and {}", items[..n - 1].join(", "), items[n - 1]),
+    }
+}
+
+fn either_word(n: usize) -> &'static str {
+    if n == 2 { "either" } else { "any of them" }
+}
+
+/// `both stay borrowed` / `all of them stay borrowed`, or the names
+/// when some of the tied arguments have no column.
+fn kept_words(names: &[String], unnamed: bool) -> String {
+    match (names.len(), unnamed) {
+        (2, false) => "both stay borrowed".to_owned(),
+        (_, false) => "all of them stay borrowed".to_owned(),
+        (_, true) => format!("{} stay borrowed", join_names(names)),
+    }
+}
+
+/// Which of the call's arguments the signature
+/// ties its result to, and what that means for `to_name` when the
+/// result borrows from several variables (`names`, already styled).
+fn signature_tie(func_fmt: &str, what: &str, to_name: &String, names: &[String], also_unnamed: bool, tie: &ArgTie) -> String {
+    let join = join_names;
+    fn ordinal(i: usize) -> String {
+        const NAMES: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+        NAMES.get(i).map(|s| s.to_string()).unwrap_or_else(|| format!("{}th", i + 1))
+    }
+    fn count_word(n: usize) -> String {
+        const NAMES: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+        NAMES.get(n).map(|s| s.to_string()).unwrap_or_else(|| n.to_string())
+    }
+    // Which arguments the result's lifetime is the same as. A position
+    // in `tie.stored_in` is tied only through the references stored in
+    // that argument, not the argument itself (#1084).
+    let first_arg = usize::from(tie.receiver);
+    let n_args = tie.total.saturating_sub(first_arg);
+    let positions = |set: &[usize], receiver: &str| -> Option<String> {
+        let recv_tied = tie.receiver && set.contains(&0);
+        let args: Vec<usize> = set.iter().filter(|&&i| i >= first_arg).map(|i| i - first_arg).collect();
+        let arg_part = if args.is_empty() {
+            None
+        } else if args.len() == n_args && n_args == 1 {
+            Some("its argument".to_owned())
+        } else if args.len() == n_args && !recv_tied {
+            Some(match n_args {
+                2 => "both arguments".to_owned(),
+                n => format!("all {} arguments", count_word(n)),
+            })
+        } else if args.len() == 1 {
+            Some(format!("its {} argument", ordinal(args[0])))
+        } else {
+            let ords: Vec<String> = args.iter().map(|&i| ordinal(i)).collect();
+            Some(format!("its {} arguments", join(&ords)))
+        };
+        match (recv_tied, arg_part) {
+            (true, Some(a)) => Some(format!("{receiver} and {a}")),
+            (true, None) => Some(receiver.to_owned()),
+            (false, a) => a,
+        }
+    };
+    let direct: Vec<usize> = tie.tied.iter().copied().filter(|i| !tie.stored_in.iter().any(|st| st.index == *i)).collect();
+    // `the references stored in rows` (`&rows`; `... in a and b` for
+    // several), `t` (`&t` with `t` a reference), or the argument's
+    // position when it isn't a variable.
+    let receiver = if tie.receiver_is_ref { "the reference passed as its receiver" } else { "the references carried by its receiver" };
+    let mut parts: Vec<String> = positions(&direct, receiver).into_iter().collect();
+    let holders: Vec<String> = tie.stored_in.iter()
+        .filter(|st| !st.referent_is_ref)
+        .filter_map(|st| st.name.as_deref().map(styled_name_html))
+        .collect();
+    let mut holders_said = false;
+    for st in &tie.stored_in {
+        let pos = || positions(&[st.index], "the value it was called on").unwrap_or_else(|| "its argument".to_owned());
+        parts.push(match (&st.name, st.referent_is_ref) {
+            (Some(n), true) => styled_name_html(n),
+            (Some(_), false) if holders_said => continue,
+            (Some(_), false) => {
+                holders_said = true;
+                format!("the references stored in {}", join(&holders))
+            }
+            (None, true) => format!("the reference {} points to", pos()),
+            (None, false) => format!("the references stored in {}", pos()),
+        });
+    }
+    let mut tied = if parts.is_empty() { "its arguments".to_owned() } else { join(&parts) };
+    let tied_count = tie.tied.len().max(1);
+    if tie.unnamed > 0 && tied_count >= 2 {
+        tied.push_str(&match (tie.unnamed, tied_count) {
+            (1, 2) => " (the other is a value with no column here)".to_owned(),
+            (1, _) => " (one of them is a value with no column here)".to_owned(),
+            (k, _) => format!(" ({} of them are values with no column here)", count_word(k)),
+        });
+    }
+    let to_fmt = styled_name_html(to_name);
+    let unnamed_slots = tie.unnamed.max(usize::from(also_unnamed));
+    let tail = if names.len() >= 2 {
+        let kept = kept_words(names, unnamed_slots > 0);
+        if let Some((source, kind, either_input)) = &tie.reference_source {
+            let origin = styled_name_html(source);
+            let reference = kind.map_or_else(|| format!("the reference returned by {origin}"),
+                |k| format!("a {k} reborrow of the reference returned by {origin}"));
+            let flow = if *either_input { format!(" The code in {origin} has return paths from both inputs.") } else { String::new() };
+            format!(". {func_fmt} receives {reference}.{flow} At the caller, {kept} while {to_fmt} is in use")
+        } else if tie.returns_alternatives {
+            let inputs = if tie.tied.len() == 2 { "both tied inputs" } else { "all the tied inputs" };
+            format!(". The code in {func_fmt} has return paths from {inputs}. At the caller, {kept} while {to_fmt} is in use")
+        } else if let Some(lender) = &tie.proven_lender {
+            let lender = styled_name_html(lender);
+            format!(". At the caller, {kept} while {to_fmt} is in use. The reference {func_fmt} returns points into {lender}.")
+        } else if !tie.variant_lenders.is_empty() {
+            let cases = tie.variant_lenders.iter().map(|(variant, lender)| {
+                format!("If {func_fmt} returns {}, its result contains a reference into {}.",
+                    styled_name_html(variant), styled_name_html(lender))
+            }).collect::<Vec<_>>().join(" ");
+            format!(". {cases} At the caller, {kept} while {to_fmt} is in use")
+        } else {
+            format!(". At the caller, {kept} while {to_fmt} is in use")
+        }
+    } else if names.len() == 1 && (tied_count >= 2 || also_unnamed) {
+        format!(", so {} stays borrowed while {} is in use", names[0], to_fmt)
+    } else {
+        String::new()
+    };
+    if tie.via_outlives {
+        // `fn shorten<'a, 'b>(x: &'a str, _y: &'b str) -> &'b str where
+        // 'a: 'b`: x's lifetime isn't the result's, but outlives it (#1125).
+        return format!("{0}'s signature lets {1} point into {2} (a lifetime bound like `'a: 'b` lets a longer-lived reference stand in for a shorter one){3}", func_fmt, what, tied, tail);
+    }
+    format!("{0}'s signature gives {1} the same lifetime as {2}{3}", func_fmt, what, tied, tail)
+}
+
+
+
+// The end of a borrow whose lender has no column but is known to be
+// Call dot for a `&self` method whose receiver has interior mutability
+// (`Cell`, `RefCell`, `Mutex`, atomics, `Rc<RefCell<T>>`; #203). At
+// compile time this is an ordinary shared borrow: the borrow checker has
+// no special case for these types (they're built on `UnsafeCell`).
+// What's different is that the value inside can change through it, so
+// "reads from" would be false for `c.set(2)`. For `RefCell::borrow_mut`
+// the exclusivity a `&mut` would give is checked at runtime instead.
+// bkfix3: `RefCell::borrow` gets a `Ref` that only reads, also checked at
+// run time; a callee that only reads (`InteriorAccess::ReadOnly`) never
+// gets here.
+pub fn fn_dot_shared_borrow_interior_mut(fn_name: &String, my_name: &String, access: InteriorAccess) -> String {
+    let f = styled_name_html(fn_name);
+    let x = styled_name_html(my_name);
+    match access {
+        InteriorAccess::RefCellBorrowMut => format!(
+            "{0} borrows {1} immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second {0} while this one is live would panic)",
+            f, x
+        ),
+        InteriorAccess::RefCellBorrow => format!(
+            "{0} borrows {1} immutably (a shared borrow) and returns a {2} that can only read its contents; a {3} of {1} while that {2} is live would panic (checked at runtime)",
+            f, x, styled_name_html("Ref"), styled_name_html("borrow_mut")
+        ),
+        _ => format!(
+            "{0} borrows {1} immutably (a shared borrow); {1} has interior mutability, so its contents can change even through a shared borrow",
+            f, x
+        ),
+    }
+}
+
+// Call dot for a `&self` method called through a shared reference to a
+// value with interior mutability (`r.set(2)` with `r: &Cell<i32>`,
+// `r.borrow_mut()` with `r: &RefCell<T>`; #1149). "reads from r" would be
+// false: the call can change what r points to. A callee that only reads
+// (`Cell::get`) never gets here (bkfix3).
+pub(crate) fn fn_dot_shared_ref_interior_mut_clauses(fn_name: &String, my_name: &String, access: InteriorAccess) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+    use crate::svg_generator::svg_frontend::statement::Clause;
+    let f = styled_name_html(fn_name);
+    let r = styled_name_html(my_name);
+    match access {
+        InteriorAccess::RefCellBorrowMut => vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new(format!("Exclusive access to its contents is checked at runtime (a second {f} while this one is live would panic)")),
+        ],
+        InteriorAccess::RefCellBorrow => vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new(format!("It returns a {0} that can only read the contents; a {1} while that {0} is live would panic", styled_name_html("Ref"), styled_name_html("borrow_mut"))),
+        ],
+        _ => vec![
+            Clause::new(format!("{f} takes a shared borrow through {r}.")),
+            Clause::new("The borrowed value has interior mutability, so its contents can change"),
+        ],
+    }
+}
+
+pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, access: InteriorAccess) -> String {
+    crate::svg_generator::svg_frontend::statement::render_clauses(&fn_dot_shared_ref_interior_mut_clauses(fn_name, my_name, access))
+}
+
+/* State messages: shows up on the vertical lines for every value/reference */
+
+// The resource is transferred on this line or before this line due to move,
+// thus it is impossible to access this variable anymore. This is an invisible line in the timeline.
+// `mutable`: a `let mut` binding can be assigned again; an immutable one
+// never can (E0384).
+pub fn state_value_moved(my_name: &String, mutable: bool) -> String {
+    format!(
+        "{0}'s value was moved, so {0} can't be used{1}",
+        styled_name_html(my_name),
+        if mutable { " until it's assigned again" } else { " anymore" }
+    )
+}
+
+// Mutably borrowed, for a column holding a value with nothing to drop.
+pub fn state_value_revoked(my_name: &String) -> String {
+    format!("{0}'s value is mutably borrowed, so it cannot access the value", styled_name_html(my_name))
+}
+
+// `state_value_moved` for a reference variable whose reference was
+// moved out (`let q2 = q;` with q: `&mut T`). A reference never had
+// ownership, so there is none to lose; what's gone is the reference
+// itself. Only shown for `let mut` bindings (the segment isn't drawn
+// otherwise), which can be assigned a new reference (#292).
+pub fn state_ref_moved(my_name: &String, is_mut: bool) -> String {
+    format!(
+        "{0}'s {1} was moved out, so {0} can't be used until it's assigned again",
+        styled_name_html(my_name),
+        if is_mut { "mutable reference" } else { "reference" }
+    )
+}
+
+// temporarily no read or write access right to the resource, but eventually
+// the privilege will come back. Occurs when mutably borrowed. The timeline
+// draws `state_lent_out` on that segment instead (#722).
+pub fn state_resource_revoked(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s resource is mutably borrowed, so it cannot access the resource",
+        my_name_fmt,
+    )
+}
+
+// This ResourceOwner is the unique object that holds the ownership to the underlying resource.
+pub fn state_full_privilege(my_name: &String) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+
+    format!(
+        "{0} is the owner of the resource", //not necessarily write if let was used rather than let mut
+        my_name_fmt
+    )
+}
+
+// Dashed segment of a variable that has no value yet on this path:
+// before a `let s;` is assigned in a branch, or before the branch of
+// a `let s = if …` produces the value (#234).
+pub fn state_uninitialized(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    // A temporary a `let` extends through a branch (#1397).
+    if is_temporary_name(my_name.split('.').next().unwrap_or("")) {
+        return format!("{} hasn't been made yet: only the branch that borrows it makes it", my_name_fmt);
+    }
+
+    format!(
+        "{0} has no value yet",
+        my_name_fmt
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmKind { Conditional, Match }
+
+/// How the tooltips name an arm: "if" / "else" / "if let" for an `if`,
+/// the pattern for a `match` arm. `label` is the arm's label (see
+/// `BranchType`).
+fn arm_name_html(label: &str, kind: ArmKind) -> String {
+    if kind == ArmKind::Match { return styled_name_html(label); }
+    let name = match label {
+        "If" => "if".to_owned(),
+        "Else" => "else".to_owned(),
+        l if l == IF_LET_ARM => "if let".to_owned(),
+        l => l.to_owned(),
+    };
+    styled_name_html(&name)
+}
+
+/// A dashed arm stretch that has no other arm's code to underline.
+pub(crate) fn state_inactive_arm_unlit(label: &str, kind: ArmKind) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("This segment is for the path where {case}."); }
+    if kind == ArmKind::Match && matches!(label, "If" | "Else" | IF_LET_ARM) {
+        return format!("This segment is for the {} arm.", arm_name_html(label, kind));
+    }
+    format!("This segment is for the {} branch.", arm_name_html(label, kind))
+}
+
+// These are diagram locations, including on paths the example skips.
+fn arm_boundary(edge: &str, label: &str, kind: ArmKind) -> String {
+    match label {
+        "_" => format!("{edge} of the wildcard arm."),
+        _ if kind == ArmKind::Conditional => format!("{edge} of the {} branch.", arm_name_html(label, kind)),
+        _ => format!("{edge} of the {} arm.", arm_name_html(label, kind)),
+    }
+}
+
+/// The diagonal from the parent's column into an arm's column. It
+/// underlines nothing (#843).
+pub(crate) fn state_arm_split(label: &str, kind: ArmKind) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Entering the path where {case}."); }
+    arm_boundary("Start", label, kind)
+}
+
+fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
+    let mut out = String::new();
+    for part in no_else_parts(labels) {
+        let (first, next, body) = match part {
+            PathPart::Written(segs) => (written.0, written.1, segs.iter().map(|s| name(s)).collect::<Vec<_>>().join(" / ")),
+            // (A literal condition's path is said by what happens on it,
+            // never "If the if body is skipped".)
+            PathPart::Case(c) if c == crate::svg_generator::data::SKIPPED_BODY_CASE => (skipped.0, skipped.1, c),
+            PathPart::Case(c) => (case.0, case.1, case_code(&c, &name)),
+        };
+        if out.is_empty() { out = first.replace("{}", &body); } else { out += &next.replace("{}", &body); }
+    }
+    out
+}
+
+/// D71.3: "On the X path" for an arm's label (`labels` joined by " / ",
+/// each rendered by `name`), and for the path of an `if` with no `else`.
+pub fn on_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    format_arm_path(labels, name, ("On the {} path", ", on the {} path"), ("If {}", ", if {}"), ("On the path where {}", ", on the path where {}"))
+}
+
+/// D71.3: "the X path" inside a sentence ("on the X path").
+pub fn the_arm_path(labels: &str, name: impl Fn(&str) -> String) -> String {
+    format_arm_path(labels, name, ("the {} path", ", then the {} path"), ("the path where {}", " where {}"), ("the path where {}", ", then the path where {}"))
+}
+
+/// Code in a compiler-sourced condition label. The label stays plain in
+/// the model so the contract reads the same expression as the sentence.
+fn case_code(case: &str, name: &impl Fn(&str) -> String) -> String {
+    case.split('`').enumerate().map(|(i, p)| if i % 2 == 1 { name(p) } else { p.to_owned() }).collect()
+}
+
+/// One run of a path's labels: written arm labels or the implicit-else
+/// paths between them, said as a clause.
+enum PathPart { Written(Vec<String>), Case(String) }
+
+/// `labels` (joined by " / ") as runs of written labels and of
+/// implicit-else labels (`data::no_else_case`). A run of several
+/// implicit-else labels, nested `if`s without `else`, is one clause:
+/// "both conditions are false", "neither pattern matches".
+fn no_else_parts(labels: &str) -> Vec<PathPart> {
+    use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
+    fn case(run: &[&str]) -> String {
+        if run.iter().any(|l| {
+            l.starts_with("condition false: ")
+                || l.starts_with("condition true: ")
+                || *l == crate::svg_generator::data::LET_ELSE_MATCH_ARM
+        }) {
+            // (sp2: a run with a `let … else` whose pattern matches beside
+            // other patterns, nested: each pattern by its place, outermost
+            // first, "the first pattern doesn't match and the second
+            // pattern matches".)
+            let pattern = |l: &str| l == NO_ELSE_LET_ARM || l == crate::svg_generator::data::LET_ELSE_MATCH_ARM;
+            let numbered = run.iter().filter(|l| pattern(l)).count() > 1;
+            let ordinals = ["first", "second", "third", "fourth", "fifth"];
+            let mut k = 0;
+            return run.iter().filter_map(|l| {
+                let case = no_else_case(l)?;
+                if numbered && pattern(l) {
+                    let ord = ordinals.get(k).copied();
+                    k += 1;
+                    if let Some(ord) = ord { return Some(case.replacen("the pattern", &format!("the {ord} pattern"), 1)); }
+                }
+                Some(case.to_owned())
+            }).collect::<Vec<_>>().join(" and ");
+        }
+        let conds = run.iter().filter(|l| **l == NO_ELSE_ARM).count();
+        let pats = run.iter().filter(|l| **l == NO_ELSE_LET_ARM).count();
+        let cond = match conds { 0 => None, 1 => Some("the condition is false".to_owned()), 2 => Some("both conditions are false".to_owned()), n => Some(format!("all {n} conditions are false")) };
+        let pat = match pats { 0 => None, 1 => Some("the pattern doesn't match".to_owned()), 2 => Some("neither pattern matches".to_owned()), _ => Some("none of the patterns match".to_owned()) };
+        match (cond, pat) {
+            (Some(c), Some(p)) => format!("{c} and {p}"),
+            (Some(c), None) => c,
+            (None, Some(p)) => p,
+            (None, None) => no_else_case(run[0]).unwrap_or_default().to_owned(),
+        }
+    }
+    let mut parts = Vec::new();
+    // A division operator within the condition's code span is not a
+    // separator between path components.
+    let mut segs = Vec::new();
+    let mut start = 0;
+    let mut code = false;
+    for (i, c) in labels.char_indices() {
+        if c == '`' { code = !code; }
+        if !code && labels[i..].starts_with(" / ") {
+            segs.push(&labels[start..i]);
+            start = i + 3;
+        }
+    }
+    segs.push(&labels[start..]);
+    let mut i = 0;
+    while i < segs.len() {
+        let implicit = no_else_case(segs[i]).is_some();
+        let j = (i..segs.len()).find(|&j| no_else_case(segs[j]).is_some() != implicit).unwrap_or(segs.len());
+        parts.push(if implicit { PathPart::Case(case(&segs[i..j])) } else { PathPart::Written(segs[i..j].iter().map(|s| (*s).to_owned()).collect()) });
+        i = j;
+    }
+    parts
+}
+
+/// The diagonal from an arm's column to the join (#843).
+pub(crate) fn state_arm_join(label: &str, kind: ArmKind) -> String {
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Leaving the path where {case}."); }
+    arm_boundary("End", label, kind)
+}
+
+// FullPrivilege but the owner is a Copy type (i32 etc.), so the
+// "owner of the resource" framing doesn't fit — primitives are
+// values, not heap-backed resources. Used for the timeline-stripe
+// tooltip and the vertical lifeline.
+// A non-Copy owner with nothing to drop: also a value, not a resource (#484).
+// The line of a struct some of whose fields were moved out (#1157):
+// it can't be used as a whole any more, only the fields still in it.
+// `maybe`: on some paths through a conditional above only; Rust still
+// rejects using the struct as a whole after it.
+
+
+
+pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String {
+    let Some(mixed) = cell.mixed_init else {
+        if !cell.may && cell.init==crate::facts::table::Init::Maybe {
+            let n=styled_name_html(name);
+            return format!("{n} has no value here. It wasn't assigned on every path, so you can't use it here");
+        }
+        return state_maybe(name, cell.cause)
+    };
+    let moved = match (mixed.imaginary_move, mixed.whole_move) {
+        (true, true) => "also considers a path that never runs, on which it has no value",
+        (true, false) => "also considers a path that never runs, on which part of it has no value",
+        (_, true) => "also considers paths on which it may have been moved out",
+        (_, false) => "also considers paths on which part of it may have been moved out",
+    };
+    let me = styled_name_html(name);
+    // "Has no value" concerns paths that execute. Borrow checking can
+    // retain a value on a false edge even if every real path skipped
+    // initialization or consumed the value.
+    if !mixed.may_hold_value_at_runtime.unwrap_or(mixed.may_hold_value) {
+        let movement = match (mixed.imaginary_move, mixed.whole_move) {
+            (true, true) => "a path that never runs, on which it has no value",
+            (true, false) => "a path that never runs, on which part of it has no value",
+            (_, true) => "moves",
+            (_, false) => "partial moves",
+        };
+        return format!("{me} has no value here. The borrow checker considers both skipped assignments and {movement}, so {me} can't be used here");
+    }
+    let runtime = if mixed.imaginary_move && mixed.may_hold_value_at_runtime == Some(true) {
+        " It can still hold a value at runtime."
+    } else {
+        ""
+    };
+    format!("{me} may have no value here. Some paths the borrow checker considers never assigned it.{runtime} The borrow checker {moved}, so {me} can't be used here")
+}
+
+/// A scope end of an array some elements' payloads of which were moved
+/// out (`ScopeArray::empty_payload`): what each element still drops,
+/// after `base` ("a goes out of scope.").
+pub(crate) fn array_payload_scope_drop(mut title: String, parts: &crate::facts::schema::ScopeArray) -> String {
+    for element in &parts.moved_payload {
+        title.push_str(&format!(" The payload of {} was moved out.", styled_name_html(element)));
+    }
+    for (element, variant) in &parts.absent_variant {
+        title.push_str(&format!(" {} holds {}.", styled_name_html(element), styled_name_html(variant)));
+    }
+    for element in &parts.empty_payload {
+        title.push_str(&format!(" No payload remains to drop in {}.", styled_name_html(element)));
+    }
+    for element in &parts.left {
+        title.push_str(&format!(" {} is dropped.", styled_name_html(element)));
+    }
+    for element in &parts.moved {
+        title.push_str(&format!(" {} was moved out earlier.", styled_name_html(element)));
+    }
+    for element in &parts.conditional {
+        title.push_str(&format!(" {} is dropped only on paths that still hold it.", styled_name_html(element)));
+    }
+    title
+}
+
+pub(crate) fn event_dot_partial_scope_drop_clauses(
+    name: &String, lead: &str, lead_tag: crate::svg_generator::svg_frontend::statement::ClauseTag,
+    split: &crate::facts::schema::PartialDrop, plain: bool, boxed: Option<bool>,
+) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+    use crate::svg_generator::svg_frontend::statement::{Clause, ClauseTag};
+    if (plain || split.conditional.is_empty() || split.flag) && split.refilled.is_empty() && !split.one_of_two
+        && split.payloads_moved.is_empty() && split.payloads_conditional.is_empty()
+        && split.payloads_empty.is_empty() && !split.incomplete
+    {
+        return vec![Clause::tagged(
+            event_dot_struct_partial_go_out_of_scope(
+                lead, &split.moved, &split.conditional, &split.dropped, plain, true, true, boxed,
+            ),
+            lead_tag,
+        )];
+    }
+    let listed = |names: &[String]| join_and(&names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>());
+    let conditional: Vec<_> = split.conditional.iter().filter(|n| !split.refilled.contains(n)).cloned().collect();
+    let mut clauses = Vec::new();
+    let head = event_dot_struct_partial_go_out_of_scope(
+        lead, &split.moved, &conditional, &[], true, true, false, None,
+    );
+    clauses.push(Clause::tagged(head, lead_tag));
+    for field in &split.refilled {
+        let field = styled_name_html(field);
+        clauses.push(Clause::new(format!("The original value of {field} is gone.")));
+        clauses.push(Clause::new("A replacement is dropped here only on paths that assigned one."));
+    }
+    if split.one_of_two {
+        clauses.push(Clause::new(format!("Exactly one of {} still has a value, so only that field is dropped here.", listed(&split.conditional))));
+    }
+    if !split.payloads_moved.is_empty() {
+        let (values, verb) = if split.payloads_moved.len() == 1 { ("A value", "was") } else { ("Values", "were") };
+        let tag = if split.payloads_moved.len() == 1 { ClauseTag::ValueInsideMovedOut } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("{values} inside {} {verb} moved out earlier.", listed(&split.payloads_moved)), tag));
+    }
+    if !split.payloads_conditional.is_empty() {
+        let values = if split.payloads_conditional.len() == 1 { "A value" } else { "Values" };
+        // (txfix27 C083: a payload moved out on some paths only, that the
+        // definite clause named before, is still said by a variant's own
+        // statement where there is one, "For Ok, the String payload was
+        // moved out".)
+        let tag = if split.payloads_conditional.len() == 1 && split.payloads_moved_on_some_paths == split.payloads_conditional { ClauseTag::ValueInsideMovedOut } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("{values} inside {} may have been moved out above.", listed(&split.payloads_conditional)), tag));
+    }
+    if !split.payloads_empty.is_empty() {
+        let tag = if split.payloads_empty.len() == 1 { ClauseTag::NoValueInsideRemains } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("No value inside {} remains to drop here.", listed(&split.payloads_empty)), tag));
+    }
+    if !plain {
+        if !split.dropped.is_empty() {
+            let verb = if split.dropped.len() == 1 { "is" } else { "are" };
+            clauses.push(Clause::new(format!("{} {verb} dropped.", listed(&split.dropped))));
+        }
+        if !split.one_of_two && !conditional.is_empty() {
+            let fields = listed(&conditional);
+            if conditional.len() == 1 {
+                clauses.push(Clause::new(format!("{fields} is dropped here only on paths where it still holds a value.")));
+            } else {
+                clauses.push(Clause::new(format!("Of {fields}, only the fields that still hold a value are dropped here.")));
+            }
+        }
+        if split.flag && (!split.conditional.is_empty() || !split.payloads_conditional.is_empty()) {
+            clauses.push(Clause::new("Rust uses drop flags to drop the values that are still there."));
+        } else if split.incomplete && split.drops_resource {
+            clauses.push(Clause::new("Any remaining initialized fields that need dropping are dropped."));
+        }
+        if let Some(allocates) = boxed {
+            if !split.drops_resource || split.dropped.is_empty() && !split.incomplete
+                && split.payloads_conditional.is_empty() && split.conditional.is_empty()
+                && split.payloads_moved.iter().all(|name| split.payloads_empty.contains(name)) {
+                clauses.push(Clause::new("No field is dropped."));
+            }
+            clauses.push(Clause::new(format!("The Box's heap allocation{} is freed.", box_allocation_hedge(allocates))));
+        } else if !split.drops_resource {
+            clauses.push(Clause::tagged("No resource is dropped.", ClauseTag::NoResourceDropped));
+        }
+    }
+    for drop in &split.variant_drops {
+        use crate::facts::schema::VariantPayload;
+        let column = styled_name_html(&drop.column);
+        let variant_name = styled_name_html(&drop.variant);
+        let variant = if &drop.column == name {
+            variant_name.clone()
+        } else {
+            format!("{column}'s {variant_name} variant")
+        };
+        let (text, tag) = match &drop.payload {
+            VariantPayload::Empty => (format!("{variant} carries no payload."), ClauseTag::Normal),
+            VariantPayload::Copy(ty) => (format!("{variant} holds a value of type {} that needs no drop.", styled_name_html(ty)), ClauseTag::Normal),
+            VariantPayload::Moved(ty) => (format!("For {variant}, the {} payload was moved out.", styled_name_html(ty)), ClauseTag::PayloadMovedOut),
+            VariantPayload::Conditional(ty) if !drop.payload_flag => (
+                format!("For {variant}, the {} payload is dropped if it is still present.", styled_name_html(ty)), ClauseTag::Normal),
+            VariantPayload::Conditional(ty) => (
+                format!("For {variant}, a runtime drop flag tracks whether {column} still holds its {} payload.", styled_name_html(ty)),
+                ClauseTag::Normal,
+            ),
+        };
+        clauses.push(Clause::tagged(text, tag));
+        if drop.tracks_variant_init {
+            clauses.push(Clause::new("Rust tracks the move with a runtime drop flag."));
+        }
+    }
+    clauses
+}
+
+pub fn state_maybe(name: &str, cause: Option<EmptyCause>) -> String {
+    let me = styled_name_html(name);
+    match cause {
+        // (r57k4 C5: the path only the borrow checker counts is where the
+        // place has no value: a move made only there, or an assignment it
+        // skips (`for _ in 0..3 { s = … }` after `s` was moved). The move
+        // itself can be on every path.)
+        Some(EmptyCause::Imaginary) => format!("{me} still holds its value at runtime. The borrow checker also considers a path that never runs, on which {me} has no value, so {me} can't be used here"),
+        Some(EmptyCause::Moved) => format!("{me} may have been moved out, so it can't be used here"),
+        Some(EmptyCause::Unassigned) => format!("{me} may have no value here because it hasn't been assigned on every path"),
+        _ => format!("The borrow checker can't prove that {me} holds a value here"),
+    }
+}
+
+pub fn state_imaginary_unassigned(name: &str) -> String {
+    let me = styled_name_html(name);
+    format!("{me} is assigned on every path that runs. The borrow checker also checks an unreachable path that skips the assignment, so {me} can't be used here")
+}
+
+/// 2.x's "s's resource is being shared by one or more variables", and who
+/// holds the borrow where the state table knows one holder.
+pub fn state_shared_by(name: &String, holder: Option<&str>, value: bool) -> String {
+    match holder {
+        Some(h) => format!("{}. {} holds a shared borrow", state_partial_privilege(name, value), styled_name_html(h)),
+        None => state_partial_privilege(name, value),
+    }
+}
+
+/// RV3: a place several live shared loans restrict, each carried by one
+/// named variable: "… r1 and r2 hold shared borrows" when each is its
+/// loan's holder, else "… s stays borrowed while a and b are in use".
+pub fn state_shared_by_several(name: &String, holders: &[String], exact: bool, value: bool) -> String {
+    let names: Vec<Option<String>> = holders.iter().map(|h| Some(styled_name_html(h))).collect();
+    if exact {
+        format!("{}. {} hold shared borrows", state_partial_privilege(name, value), place_list(&names, "and"))
+    } else {
+        format!("{}. {} stays borrowed while {} are in use", state_partial_privilege(name, value), styled_name_html(name), place_list(&names, "and"))
+    }
+}
+
+/// Names for a list of places; `None`: a temporary 2.x draws no column for.
+pub(crate) fn place_list(names: &[Option<String>], conj: &str) -> String {
+    let fmt: Vec<String> = names.iter().map(|n| n.clone().unwrap_or_else(|| "a temporary value".to_owned())).collect();
+    match fmt.as_slice() {
+        [init @ .., last] if !init.is_empty() => format!("{} {conj} {last}", init.join(", ")),
+        _ => fmt.concat(),
+    }
+}
+
+/// RustViz 3: a column some part of which is borrowed (`p.a`, `v[_]`):
+/// the column can't be used as a whole meanwhile. `kind`: "shared",
+/// "mutable", "reserved" (a two-phase `&mut` of a method call's receiver,
+/// before the call) or "unique" (a closure's unique capture). `may`: on
+/// some paths only.
+pub fn state_lent_parts(name: &str, places: &[String], holder: Option<&str>, kind: &str, may: bool) -> String {
+    let by = holder.map_or_else(String::new, |h| format!(" by {}", styled_name_html(h)));
+    let (what, restricted) = match kind {
+        "mutable" => ("mutable borrow", "used"),
+        "unique" => ("unique borrow", "used"),
+        "reserved" => ("reservation for a mutable borrow", "changed or moved"),
+        _ => ("shared borrow", "changed or moved"),
+    };
+    let paths = if may { format!(" ({})", some_paths_why(false)) } else { String::new() };
+    let me = styled_name_html(name);
+    if places.len() == 1 {
+        let place = &places[0];
+        let is = if may { "may be" } else { "is" };
+        let done = if kind == "reserved" { "reserved for a mutable borrow by a method call" } else { "borrowed" };
+        format!("{place} {is} {done}{by} here{paths}. This {what} prevents {me} from being {restricted} as a whole until it ends")
+    } else {
+        let names = places.join(", ");
+        let names = names.rsplit_once(", ").map_or(names.clone(), |(a, b)| format!("{a} and {b}"));
+        format!("The borrow checker counts {what}s of {names} here{paths}. While they are in scope, {me} can't be {restricted} as a whole")
+    }
+}
+
+/// sk1: whether two places are one, or one is a part of the other (`h.r`
+/// and `h`, `v[_]` and `v`).
+pub(crate) fn same_or_part(a: &str, b: &str) -> bool {
+    let part = |x: &str, y: &str| x.strip_prefix(y).is_some_and(|rest| rest.starts_with(['.', '[']));
+    a == b || part(a, b) || part(b, a)
+}
+
+/// sk1: whether `text` names `place` in code font, or a part or a whole of
+/// it: a stroke that says "w stays borrowed while other.r is in use" has
+/// named the holder `other`.
+pub(crate) fn names_place(text: &str, place: &str) -> bool {
+    let place = escape_tooltip_name(place);
+    text.split(SPAN_BEGIN).skip(1).filter_map(|t| t.split(SPAN_END).next()).any(|n| same_or_part(n, &place))
+}
+
+/// sk1: a stroke's list of names, kept short: "a, b and c"; past three,
+/// "a, b and 2 others".
+pub(crate) fn short_list(names: &[String]) -> String {
+    if names.len() > 3 {
+        return format!("{}, {} and {} others", names[0], names[1], names.len() - 2);
+    }
+    place_list(&names.iter().cloned().map(Some).collect::<Vec<_>>(), "and")
+}
+
+/// sk1: what keeps `name` borrowed anywhere on a stroke that its other
+/// clauses don't say, in D2's borrow-checker wording: "s stays borrowed
+/// while r and t are in use", "… until `v.push` returns" for a call that
+/// holds the loan, "… while `assert_eq!` uses it" for a macro (D21: a
+/// macro doesn't return; `also`: after a clause naming another holder;
+/// `some_paths`: the cells lend on some paths only).
+pub fn state_stays_borrowed_while(name: &str, holders: &[String], calls: &[String], constructs: &[String], also: bool, some_paths: bool) -> String {
+    let me = styled_name_html(name);
+    let also = if also { "also " } else { "" };
+    let mut how = Vec::new();
+    if !holders.is_empty() {
+        how.push(format!("while {} {} in use", short_list(holders), if holders.len() == 1 { "is" } else { "are" }));
+    }
+    let (macros, calls): (Vec<String>, Vec<String>) = calls.iter().cloned().partition(|c| c.ends_with(&format!("!{SPAN_END}")));
+    if !calls.is_empty() {
+        how.push(format!("until {} {}", short_list(&calls), if calls.len() == 1 { "returns" } else { "return" }));
+    }
+    if !macros.is_empty() {
+        how.push(format!("while {} {} it", short_list(&macros), if macros.len() == 1 { "uses" } else { "use" }));
+    }
+    // (tr3: a `match`'s or `if let`'s scrutinee loan, D23.)
+    if !constructs.is_empty() {
+        how.push(format!("while {} {} it", short_list(constructs), if constructs.len() == 1 { "uses" } else { "use" }));
+    }
+    let text = format!("{me} {also}stays borrowed {}", how.join(" and "));
+    if some_paths { format!("On some paths, {text}") } else { text }
+}
+
+/// sk1: the places a value keeps borrowed anywhere on a stroke that its
+/// other clauses don't name, as the borrow checker counts them (G5: what
+/// the value holds is not claimed).
+pub fn state_value_keeps_borrowed(name: &str, lenders: &[String], also: bool) -> String {
+    format!("The borrow checker {}keeps {} borrowed while {} is in use", if also { "also " } else { "" },
+        short_list(lenders), styled_name_html(name))
+}
+
+/// When a value holds no reference on this branch (e.g., `None` of `Option<&T>`),
+/// its lifetime still tracks `lenders` in NLL/Polonius without claiming it holds
+/// a live reference here.
+pub fn state_lifetime_tracks_lenders(name: &str, lenders: &[String], also: bool) -> String {
+    format!("The borrow checker {}tracks {} in {}'s lifetime", if also { "also " } else { "" },
+        short_list(lenders), styled_name_html(name))
+}
+
+/// RustViz 3: added to a borrowed column's title where the loan is held
+/// by `holder` as the borrow checker counts it, but the facts can't say the
+/// holder points to it (`result` of `longest(a, b)` may point into either).
+pub(crate) fn state_kept_borrowed_by<'a>(name: &str, holder: impl Into<Borrower<'a>>) -> String {
+    format!(". {} stays borrowed while {} is in use", styled_name_html(name), borrower_html(holder))
+}
+
+/// RustViz 3: a column a `for` loop's iterator borrows, where 2.x had no
+/// loop title: 2.x's clause and who holds the borrow.
+pub fn state_borrowed_by_loop_iterator_holder(name: &String, holds_value: bool, mutable: bool) -> String {
+    let me = styled_name_html(name);
+    if mutable {
+        format!("{me}'s {} is mutably borrowed by the `for` loop's iterator. While the iterator or a reference it yielded keeps the borrow live, {me} can't be used", held(holds_value))
+    } else {
+        format!("{}. The `for` loop's iterator holds a shared borrow", state_partial_privilege(name, holds_value))
+    }
+}
+
+pub fn state_through(reference: &str) -> String {
+    format!(". This borrow was taken through {}", styled_name_html(reference))
+}
+
+pub fn state_unnamed_part(name: &str, maybe: bool) -> String {
+    let me = styled_name_html(name);
+    let moved = if maybe { "may have been" } else { "was" };
+    format!("Part of {me} {moved} moved out, so {me} can't be used as a whole")
+}
+
+/// Why a column is borrowed on some paths only (the state table's
+/// `may_lend`): a branch above took the borrow on some paths, or (each path
+/// took it but) on some the variable holding it was given another value.
+fn some_paths_why(overwritten: bool) -> &'static str {
+    if overwritten {
+        "on some paths, what held the borrow was given another value"
+    } else {
+        "the borrow checker considers loans from different paths"
+    }
+}
+
+/// RustViz 3: a column immutably borrowed on some paths only: the borrow
+/// checker treats it as borrowed on every path.
+pub fn state_maybe_shared(name: &str, holder: Option<&str>, value: bool, read_only: bool, ended: bool) -> String {
+    let me = styled_name_html(name);
+    let by = holder.map_or(String::new(), |h| format!(" by {}", styled_name_html(h)));
+    let restriction = if read_only { "is read-only" } else { "can't be changed or moved as a whole" };
+    let why = if ended { "the borrow ended on some paths" } else { some_paths_why(false) };
+    if value && !read_only {
+        format!("{me}'s value may be immutably borrowed{by} here ({why}). Until that borrow ends, {me} {restriction}")
+    } else {
+        format!("{me}'s {} may be immutably borrowed{by} here ({why}), so {me} {restriction} until that borrow ends", held(value))
+    }
+}
+
+/// RustViz 3: `state_maybe_lent_out` for a borrow that is a closure's
+/// unique capture on some paths.
+pub fn state_maybe_exclusive(name: &str, overwritten: bool) -> String {
+    let me = styled_name_html(name);
+    format!("{me} may be exclusively borrowed here ({}), so {me} can't be used until that borrow ends", some_paths_why(overwritten))
+}
+
+pub fn state_moved_out(name: &str, holds_value: bool) -> String {
+    format!("{}'s {} was moved out, so it can't be used here", styled_name_html(name), held(holds_value))
+}
+
+/// RustViz 3: a value that borrows (an iterator, a `Vec<&str>`, an
+/// `Option<&T>`), not a reference itself, with the places whose loans the
+/// borrow checker counts in it here.
+pub fn state_holder_borrows_from(name: &str, sources: &[Option<String>], value: bool) -> String {
+    let me = styled_name_html(name);
+    format!("{me} holds a {} that borrows from {} ({me} isn't a reference itself)", held(value), place_list(sources, "and"))
+}
+
+/// The borrow checker can count loans through a value such as an empty Option.
+pub fn state_value_holds_loans(name: &String, copy: bool, lenders: &[Option<String>], temporary: bool, value: bool) -> String {
+    let mut title = state_holder_starts_empty(name, value);
+    if copy {
+        title.push_str(". ");
+        title.push_str(&state_full_privilege_copyable(name));
+    }
+    if !lenders.is_empty() {
+        let me = styled_name_html(name);
+        let places = place_list(lenders, "and");
+        title.push_str(&format!(". The borrow checker keeps {places} borrowed while {me} is in use"));
+    }
+    if temporary {
+        title.push_str(". It can hold a reference that borrows from a temporary");
+    }
+    title
+}
+
+/// RustViz 3: added to the title of a value that holds references: the
+/// places whose loans its origins contain here.
+pub fn state_holder_tracks(name: &str, sources: &[Option<String>]) -> String {
+    // (No lender, a constant's only: nothing to say.)
+    if sources.is_empty() { return String::new(); }
+    format!(". The borrow checker tracks borrowed data from {} through {}", place_list(sources, "and"), styled_name_html(name))
+}
+
+pub fn state_imaginary_borrow(name: &str, exclusive: bool) -> String {
+    let n = styled_name_html(name);
+    let mut text = format!(
+        "The borrow checker treats {n} as {}borrowed here, even though the alternative that takes the borrow never runs",
+        if exclusive { "exclusively " } else { "immutably " }
+    );
+    // (t5b, single renderer: and what that leaves the place able to do, as
+    // the borrow checker sees it, E0499/E0502 on a use there.)
+    text.push_str(&format!(", so {n} {}", if exclusive { "can't be used here" } else { "is read-only here" }));
+    text
+}
+
+/// RustViz 3: added to the title of a column borrowed on some paths only:
+/// every place whose loans the holder's origins contain here (some may be
+/// held on every path, others on some).
+pub fn state_loan_sources(holder: &str, sources: &[Option<String>]) -> String {
+    state_holder_tracks(holder, sources)
+}
+
+pub fn state_parts_imaginary(name: &String, parts: &crate::facts::schema::Parts, imaginary: &[String]) -> String {
+    let mut title = if parts.moved.is_empty() && parts.maybe.is_empty() {
+        format!("{} can't be used as a whole", styled_name_html(name))
+    } else {
+        state_table_partly_moved(name, &parts.moved, &parts.maybe, &[], false)
+    };
+    for field in imaginary {
+        title.push_str(". ");
+        title.push_str(&state_maybe(field, Some(EmptyCause::Imaginary)));
+    }
+    title
+}
+
+// RustViz 3: the line of a Box whose contents were moved out (`let s =
+// *b;`, or every field of its payload): the Box itself wasn't moved and
+// still owns its heap allocation, freed when it is dropped, but it can't
+// be used as a whole (E0382) until it gets new contents. `maybe`: on some
+// paths only.
+pub fn state_box_contents_moved(my_name: &String, maybe: bool, has_allocation: bool) -> String {
+    let me = styled_name_html(my_name);
+    format!(
+        "{0}'s contents {1} moved out, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation{2} is freed when {0} is dropped",
+        me, if maybe { "may have been" } else { "were" }, box_allocation_hedge(has_allocation)
+    )
+}
+
+// mf7: `state_box_contents_moved` for a Box every field of whose payload
+// was moved out, part by part (`drop(b.0); drop(b.1);`): which parts.
+pub fn state_box_parts_moved(my_name: &String, parts: &[String], has_allocation: bool) -> String {
+    let fmt: Vec<String> = parts.iter().map(|m| styled_name_html(m)).collect();
+    let list = match fmt.as_slice() {
+        [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+        _ => fmt.concat(),
+    };
+    let me = styled_name_html(my_name);
+    format!("{me}'s contents were moved out ({list}), so {me} can't be used as a whole; the Box itself wasn't moved: its heap allocation{} is freed when {me} is dropped", box_allocation_hedge(has_allocation))
+}
+
+// RustViz 3: the line of a Box every field of whose payload was moved out,
+// some of them on some paths only (`surely` / `maybe`): it can't be used as
+// a whole (E0382), and it still owns its heap allocation.
+pub fn state_box_fields_maybe_gone(my_name: &String, surely: &[String], maybe: &[String], has_allocation: bool) -> String {
+    fn list(names: &[String]) -> String {
+        let fmt: Vec<String> = names.iter().map(|m| styled_name_html(m)).collect();
+        match fmt.as_slice() {
+            [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+            _ => fmt.concat(),
+        }
+    }
+    let moved = match surely.len() {
+        0 => format!("{} may have been moved out", list(maybe)),
+        n => format!("{} {} moved out and {} may have been", list(surely), if n > 1 { "were" } else { "was" }, list(maybe)),
+    };
+    format!(
+        "{0} {2} partially moved: {1}, so {0} can't be used as a whole; the Box itself wasn't moved: its heap allocation{3} is freed when {0} is dropped",
+        styled_name_html(my_name), moved, if surely.is_empty() { "may be" } else { "is" }, box_allocation_hedge(has_allocation)
+    )
+}
+
+// RustViz 3: the line of a struct some of whose fields were moved out, as
+// the state table (MIR) knows it: `surely` moved out on every path,
+// `maybe` on some, and `partly` fields with a part of them moved out that
+// has no name of its own (an array element). It can't be used as a whole
+// (E0382). `others_usable`: the facts show every other field whole and
+// usable on every path (not lent `&mut`), so it says they still can be
+// used; otherwise nothing is said about them.
+pub fn state_table_partly_moved(my_name: &String, surely: &[String], maybe: &[String], partly: &[String], others_usable: bool) -> String {
+    state_table_partly_moved_hedged(my_name, surely, maybe, partly, &[], others_usable)
+}
+
+/// `state_table_partly_moved` with `partly_maybe`: fields a part of which
+/// with no name (an enum payload) may have been moved out, on some paths
+/// only.
+pub fn state_table_partly_moved_hedged(my_name: &String, surely: &[String], maybe: &[String], partly: &[String], partly_maybe: &[String], others_usable: bool) -> String {
+    fn list(names: &[String]) -> String {
+        let fmt: Vec<String> = names.iter().map(|m| styled_name_html(m)).collect();
+        match fmt.as_slice() {
+            [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+            _ => fmt.concat(),
+        }
+    }
+    let mut clauses = Vec::new();
+    if !surely.is_empty() {
+        clauses.push(format!("{} {} moved out", list(surely), if surely.len() > 1 { "were" } else { "was" }));
+    }
+    if !maybe.is_empty() {
+        clauses.push(format!("{} may have been moved out", list(maybe)));
+    }
+    if !partly.is_empty() {
+        clauses.push(if partly.len() > 1 {
+            format!("parts of {} were moved out", list(partly))
+        } else {
+            format!("part of {} was moved out", list(partly))
+        });
+    }
+    if !partly_maybe.is_empty() {
+        clauses.push(if partly_maybe.len() > 1 {
+            format!("parts of {} may have been moved out", list(partly_maybe))
+        } else {
+            format!("part of {} may have been moved out", list(partly_maybe))
+        });
+    }
+    let said = match clauses.as_slice() {
+        [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+        _ => clauses.concat(),
+    };
+    format!(
+        "{0} {3} partially moved: {1}, so {0} can't be used as a whole{2}",
+        styled_name_html(my_name), said, if others_usable { "; its other fields still can" } else { "" },
+        if surely.is_empty() && partly.is_empty() { "may be" } else { "is" }
+    )
+}
+
+// RustViz 3: the line of a struct every field of which was moved out,
+// some of them on some paths only (`surely` / `maybe`): neither it nor any
+// field of it can be used (E0382). What happens to what may be left
+// depends on what follows (a new value, its scope end), so it isn't said.
+pub fn state_table_fields_maybe_gone(my_name: &String, surely: &[String], maybe: &[String]) -> String {
+    fn list(names: &[String]) -> String {
+        let fmt: Vec<String> = names.iter().map(|m| styled_name_html(m)).collect();
+        match fmt.as_slice() {
+            [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+            _ => fmt.concat(),
+        }
+    }
+    let moved = match surely.len() {
+        0 => format!("{} may have been moved out", list(maybe)),
+        n => format!("{} {} moved out and {} may have been", list(surely), if n > 1 { "were" } else { "was" }, list(maybe)),
+    };
+    format!(
+        "{0} {2} partially moved: {1}, so {0} can't be used as a whole, nor can any of its fields",
+        styled_name_html(my_name), moved, if surely.is_empty() { "may be" } else { "is" }
+    )
+}
+
+// The line of a struct every field of which was moved out (`let Pair { a,
+// b } = p;`) where it is drawn on: rustc calls it partially moved (the
+// struct's own place was never moved), but nothing of it can be used, and
+// nothing is left in it to drop.
+pub fn state_fields_all_moved(my_name: &String, moved: &[String]) -> String {
+    let names: Vec<String> = moved.iter().map(|m| styled_name_html(m)).collect();
+    let list = match names.as_slice() {
+        [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+        _ => names.concat(),
+    };
+    format!(
+        "{0} is partially moved: {1} {2} moved out, so neither {0} nor any of its fields can be used; nothing is left in {0} to drop",
+        styled_name_html(my_name), list, if names.len() > 1 { "were" } else { "was" }
+    )
+}
+
+// The line of an array a slice pattern moved some elements out of
+// (`[c, _] => …`, #1285): the elements `left` stay in it, and are dropped
+// at its scope end, but it can't be used as a whole any more. `maybe`:
+// moved on some paths through a conditional above only.
+pub fn state_elems_moved(my_name: &String, moved: &[String], left: &[String], maybe: bool) -> String {
+    fn list(names: &[String]) -> String {
+        let fmt: Vec<String> = names.iter().map(|m| styled_name_html(m)).collect();
+        match fmt.as_slice() {
+            [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+            _ => fmt.concat(),
+        }
+    }
+    let verb = match (moved.len() > 1, maybe) {
+        (_, true) => "may have been",
+        (true, false) => "were",
+        (false, false) => "was",
+    };
+    let rest = if left.is_empty() {
+        String::new()
+    } else {
+        format!("; {} {} still in it", list(left), if left.len() > 1 { "are" } else { "is" })
+    };
+    format!(
+        "{0} is partially moved: {1} {2} moved out, so {0} can't be used as a whole{3}",
+        styled_name_html(my_name), list(moved), verb, rest
+    )
+}
+
+pub fn state_full_privilege_value(my_name: &String) -> String {
+    format!("{0} holds a value", styled_name_html(my_name))
+}
+
+pub fn state_full_privilege_copyable(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+
+    format!(
+        "{0} holds a copyable value",
+        my_name_fmt
+    )
+}
+
+// FullPrivilege on a reference's lifeline. A reference never owns
+// the resource it points to, so the owner wording above would be
+// false; describe what the reference permits instead. `pointee_copy`:
+// the referent type is Copy (`&mut i32`), so it's "the borrowed
+// value", matching the lender's own column (#312).
+pub fn state_mut_ref_full_privilege(my_name: &String, pointee_copy: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} holds a mutable reference; it can read and write the borrowed {1}",
+        my_name_fmt, held(pointee_copy)
+    )
+}
+
+pub fn state_mut_ref_shared_slot(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} mutably borrows a shared reference. You can replace *{0}, but direct assignment to **{0} is forbidden",
+        my_name_fmt
+    )
+}
+
+pub fn state_static_ref_full_privilege(my_name: &String, pointee_copy: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} holds an immutable reference; it can read the borrowed {1}",
+        my_name_fmt, held(pointee_copy)
+    )
+}
+
+// A non-reference variable whose value holds a borrow (`let it =
+// v.iter();`, `let third = v.get(2);`; #336). It owns that value (an
+// iterator, an Option), but not the data the value borrows, so the
+// generic "is the owner of the resource" is avoided.
+pub fn state_holder_full_privilege(my_name: &String, value: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} holds a {1} that contains a reference ({0} isn't a reference itself)",
+        my_name_fmt, held(value)
+    )
+}
+
+// A holder whose value starts out without a reference (`let mut refs
+// = Vec::new();`, filled later by `refs.push(&s)`; #392). Its type can
+// hold references; whether it holds one depends on the line.
+pub fn state_holder_starts_empty(my_name: &String, value: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} owns a {1} that can hold references ({0} isn't a reference itself)",
+        my_name_fmt, held(value)
+    )
+}
+
+/// A holder that isn't a reference keeps a shared reference, stored by
+/// `method` when known, and through it the `kind` borrow of `place` (HTML).
+pub(crate) fn stored_shared_reference(method: Option<&str>, h: &str, kind: &str, place: &str) -> String {
+    let start = match method {
+        Some(f) => format!("{} stores a shared reference in {h}", styled_name_html(f)),
+        None => format!("{h} holds a shared reference"),
+    };
+    format!("{start} ({h} isn't a reference itself). While that reference is in use, the borrow checker keeps the {kind} borrow of {place} live")
+}
+
+// Scope end of a holder that still holds its value and needs drop (a
+// `Vec<&T>`, a `Box<dyn Fn() + '_>`): its resource is dropped (#484). A
+// holder with nothing to drop (an `Iter`) never gets this suffix: its
+// scope end claims no drop.
+pub fn event_dot_holder_drop_suffix(value: bool) -> String {
+    format!(". Its {} is dropped, but not the data it borrowed.", held(value))
+}
+
+pub fn state_closure_full_privilege_no_resource(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!("{0} owns a closure", my_name_fmt)
+}
+
+// A field's segment while the struct it is in is borrowed as a whole
+// (`let r = &mut p;`, `let (a, b) = &mut t;`; #1130, #1193): the field is
+// borrowed with it. `by`: the one holder of the borrow, if known.
+pub fn state_lent_with_parent(my_name: &str, parent: &str, by: Option<&str>, mutable: bool, read_only: bool) -> String {
+    let me = styled_name_html(my_name);
+    let by = by.map_or(String::new(), |b| format!(" by {}", styled_name_html(b)));
+    if mutable {
+        format!("{0} is mutably borrowed along with {1}{2}; {0} can't be used until the borrow ends", me, styled_name_html(parent), by)
+    } else {
+        let restriction = if read_only { "is read-only" } else { "can't be changed or moved as a whole" };
+        format!("{me} is immutably borrowed along with {}{by}; {me} {restriction} while the borrow is live", styled_name_html(parent))
+    }
+}
+
+/// RustViz 3 (P1-3b): the one live loan of a part of an owner, as the
+/// owner's title says it: "p.a is mutably borrowed by r" (`holder`: a
+/// variable the facts prove took this loan and holds nothing else).
+pub fn part_loan(place: &str, kind: &str, holder: Option<&str>) -> String {
+    let by = holder.map_or_else(String::new, |h| format!(" by {}", styled_name_html(h)));
+    format!("{} is {}{by}", place, part_loan_kind(kind))
+}
+
+/// RustViz 3 (P1-3b): the one loan of a part, taken on some paths only;
+/// the borrow checker counts it on every path.
+pub fn part_loan_maybe(place: &str, kind: &str, holder: Option<&str>) -> String {
+    let while_ = holder.map_or_else(String::new, |h| format!(" while {} is in use", styled_name_html(h)));
+    format!("{} may be {}; the borrow checker counts it as borrowed{while_}", place, part_loan_kind(kind))
+}
+
+/// RustViz 3 (P1-3b): live loans of parts of an owner as the borrow
+/// checker counts them (`groups`: the places by kind, strongest first).
+/// They need not all be taken on one path (an or-pattern's `t.0` and
+/// `t.1`), nor be what `holder` points to now (`r = &other` on some path):
+/// `holder` is only the variable whose use keeps them live.
+pub fn part_loans_counted(groups: &[(&str, Vec<String>)], holder: Option<&str>) -> String {
+    let each: Vec<String> = groups.iter().map(|(kind, places)| {
+        let names = match places.as_slice() {
+            [init @ .., last] if !init.is_empty() => format!("{} and {last}", init.join(", ")),
+            _ => places.concat(),
+        };
+        format!("{names} as {}", part_loan_kind(kind))
+    }).collect();
+    let while_ = holder.map_or_else(String::new, |h| format!(" while {} is in use", styled_name_html(h)));
+    format!("the borrow checker counts {}{while_}", each.join(" and "))
+}
+
+/// A lent part's name: a place (styled), or a phrase ("what the reference
+/// in s.v points to", "a part of s") with the places in it styled.
+pub(crate) fn part_name_html(place: &str) -> String {
+    if let Some(r) = place.strip_prefix("what the reference in ").and_then(|r| r.strip_suffix(" points to")) {
+        format!("what the reference in {} points to", styled_name_html(r))
+    } else if let Some(c) = place.strip_prefix("a part of ") {
+        format!("a part of {}", styled_name_html(c))
+    } else {
+        styled_name_html(place)
+    }
+}
+
+pub(crate) fn pair_permissions(shared: usize) -> &'static str {
+    if shared == 0 {
+        "In each pair, the first reference is shared and the second is mutable"
+    } else {
+        "In each pair, the first reference is mutable and the second is shared"
+    }
+}
+
+pub(crate) fn projected_place_html(place: &crate::facts::ProjectedPlace) -> String {
+    projected_steps_html(&place.base, &place.steps)
+}
+
+fn projected_steps_html(base: &str, steps: &[crate::facts::PlaceStep]) -> String {
+    use crate::facts::PlaceStep;
+    let mut shown = styled_name_html(base);
+    for step in steps {
+        shown = match step {
+            PlaceStep::Deref => format!("what {shown} points to"),
+            PlaceStep::Element => format!("an element of {shown}"),
+            PlaceStep::Subslice => format!("a slice of {shown}"),
+            PlaceStep::Payload => format!("the value inside {shown}"),
+            PlaceStep::Field(field) => format!("the `.{0}` of {shown}", escape_tooltip_name(field)),
+        };
+    }
+    shown
+}
+
+fn part_loan_kind(kind: &str) -> &'static str {
+    match kind {
+        "mut" => "mutably borrowed",
+        "unique" => "uniquely borrowed",
+        // (A two-phase borrow: a method's receiver, a free function's
+        // `&mut` argument, an overloaded `+=`'s left side.)
+        "reserved" => "reserved for a mutable borrow",
+        _ => "immutably borrowed",
+    }
+}
+
+/// RustViz 3 (P1-3b): an owner's title while a part of it is lent: its
+/// own clause (`teaching`: "p is the owner of the resource", or what was
+/// moved out of it), the loans, and what the borrow checker
+/// then forbids of the owner as a whole (`reason`: `part_loan` or
+/// `part_loans_counted`). `exclusive`: a mutable or unique
+/// loan; else a shared one or a reservation. `behind_ref`: every such loan
+/// is of a place behind a reference the owner holds (`*s.p`): giving the
+/// owner a new value doesn't touch it, so `s = ..` is still allowed (and so
+/// is reading `s`, for a shared loan). `moved`: part of the owner was moved
+/// out, which `teaching` says already keeps it from being used as a whole.
+pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: bool, behind_ref: bool, moved: bool, copy: bool, conditional_payload: bool) -> String {
+    let me = styled_name_html(owner);
+    if moved {
+        return format!("{teaching}. {}{}", reason[..1].to_uppercase(), &reason[1..]);
+    }
+    if copy && !exclusive && !behind_ref {
+        return format!("{teaching}; {reason}, so you can copy {me} but can't change it as a whole");
+    }
+    let restriction = match (exclusive, behind_ref) {
+        (true, false) => "use",
+        (true, true) => "read, borrow or move",
+        (false, false) => "change or move",
+        (false, true) => "move or mutably borrow",
+    };
+    if conditional_payload && !exclusive && !behind_ref && !copy {
+        return format!("{teaching}; {reason}. You can't {restriction} {me} as a whole");
+    }
+    format!("{teaching}; {reason}, so you can't {restriction} {me} as a whole")
+}
+
+pub fn state_partial_privilege(my_name: &String, holds_value: bool) -> String {
+    // update styling
+    let my_name_fmt = styled_name_html(my_name);
+    
+    format!(
+        "{0}'s {1} is being shared by one or more variables",
+        my_name_fmt, held(holds_value)
+    )
+}
+
+// The dot where a `for` loop's iterator borrows a variable whose loop
+// variables don't (`for &y in &v`, `for _ in &mut v`; #885).
+pub fn event_dot_lend_to_loop_iterator(my_name: &String, is_mut: bool, holds_value: bool) -> String {
+    if is_mut {
+        format!(
+            "{0}'s {1} is mutably borrowed by the `for` loop's iterator; {0} can't be used until the loop ends",
+            styled_name_html(my_name), held(holds_value)
+        )
+    } else {
+        state_borrowed_by_loop_iterator(my_name, holds_value)
+    }
+}
+
+/// The holder named, in `event_dot_reacquire_still_borrowed`, for a
+/// borrow only a `for` loop's iterator holds (#900). Not a variable, so
+/// not styled as one.
+pub const LOOP_ITERATOR_HOLDER: &str = "the `for` loop's iterator";
+
+/// Who holds the `&mut` borrow a column is lent out to, for
+/// `state_lent_out`.
+pub enum LentTo<'a> {
+    /// A variable (or field) holding the reference.
+    Var(&'a str),
+    /// A closure that captured it mutably.
+    Closure(&'a str),
+    /// A `for` loop's iterator, which has no column.
+    LoopIterator,
+    /// Nothing RustViz can name (several holders, or a call's result
+    /// that isn't bound).
+    Unknown,
+    /// RV3: a call the loan was passed to, or the closure passed to one,
+    /// already worded ("sort_by_key", "the closure passed to sort_by_key").
+    Phrase(&'a str),
+}
+
+/// RustViz 3: a column a closure borrows uniquely (it writes through a
+/// `&mut` reference stored in it: `*h.r += 1`), which is neither a shared
+/// nor a mutable borrow of the column: nothing else can use it until the
+/// borrow ends, but the closure doesn't change it, only what it points to.
+pub fn state_unique_lent(my_name: &String, to: LentTo) -> String {
+    let me = styled_name_html(my_name);
+    let by = match &to {
+        LentTo::Var(v) | LentTo::Closure(v) => format!(" by closure {}", styled_name_html(v)),
+        LentTo::Phrase(p) if p.starts_with("the closure ") => format!(" by {p}"),
+        _ => " by a closure".to_owned(),
+    };
+    format!(
+        "{0} is uniquely borrowed{1}, which writes through a reference stored in {0} (not to {0} itself); {0} can't be used until the borrow ends",
+        me, by
+    )
+}
+
+/// RustViz 3: a column mutably borrowed on some paths only (the borrow was
+/// taken in one arm of a branch): the borrow checker treats it as borrowed
+/// on every path, so it can't be used until that borrow ends.
+pub fn state_maybe_lent_out(my_name: &String, overwritten: bool) -> String {
+    let me = styled_name_html(my_name);
+    format!("{0} may be mutably borrowed here ({1}), so {0} can't be used until that borrow ends", me, some_paths_why(overwritten))
+}
+
+/// RustViz 3: a column reserved for a two-phase mutable borrow (a method
+/// call's `&mut self` receiver, `v.push(v.len())`, while the call's
+/// arguments run): it can still be read, not changed or moved, until the
+/// call starts and the mutable borrow begins. `call`: the method's name.
+pub fn state_reserved(my_name: &String, call: Option<&str>) -> String {
+    let me = styled_name_html(my_name);
+    let by = call.map_or(" by a method call".to_owned(), |c| format!(" by the call to {}", styled_name_html(&c.to_owned())));
+    format!("While {me} is reserved for a mutable borrow{by}, it can still be read, but not changed or moved")
+}
+
+/// A two-phase reservation on a reference column. Reserving the referent
+/// still allows shared access through the reference and can allow replacing
+/// the binding. A reservation on the binding itself restricts that too.
+pub fn state_ref_reserved(name: &str, mutable: bool, call: Option<&str>, binding_reserved: bool, binding_shared: bool) -> String {
+    let me = styled_name_html(name);
+    let kind = if mutable { "mutable" } else { "shared" };
+    // An aggregate can also reserve a reborrow while evaluating its operands.
+    let (by, until) = call.map_or_else(|| (String::new(), "Until activation"),
+        |c| (format!(" by the call to {}", styled_name_html(c)), "Until the call starts"));
+    let mut title = format!("{me} holds a {kind} reference. ");
+    if binding_reserved {
+        title.push_str(&format!("The reference {me} is reserved for a mutable borrow{by}. {until}, shared reads of {me} are allowed. The reservation blocks moving, replacing, or mutably borrowing the reserved reference"));
+    } else {
+        title.push_str(&format!("Access through {me} is reserved for a mutable borrow{by}. {until}, shared reads through {me} are allowed. The reservation blocks moving the reference or taking another mutable borrow of the reserved place"));
+    }
+    if binding_shared {
+        title.push_str(&format!(". The binding {me} is also shared and cannot be replaced while that shared borrow is live"));
+    }
+    title
+}
+
+/// lfJ (K16): what a shared borrow restricts on a place whose data may
+/// still change through interior mutability (a `Mutex`, a `Cell`, a
+/// closure capturing one, or a generic type that may hold one): no move
+/// and no direct write, but not "read-only".
+pub fn shared_borrow_interior_clause(n: &str) -> String {
+    format!("{n} can't be moved or changed directly while the borrow is live, though interior mutability may still change data inside it")
+}
+
+pub fn state_repointed_lender(name: &str, holder: &str, value: bool) -> String {
+    let me = styled_name_html(name);
+    let holder = styled_name_html(holder);
+    format!("On paths where {holder} still points to {me}, {me}'s {} is mutably borrowed by {holder}. The borrow checker restricts access to {me} until the borrow ends", held(value))
+}
+
+pub fn state_repointed_away_lender(name: &str, holder: &str, value: bool) -> String {
+    let me = styled_name_html(name);
+    let holder = styled_name_html(holder);
+    format!("{holder} no longer points to {me}, but the borrow checker still keeps {me}'s {} mutably borrowed while {holder} is in use, because {holder}'s single lifetime also covers the reference {holder} held before; {me} can't be used until the borrow ends", held(value))
+}
+
+/// txfix14: a shared loan whose holder points elsewhere now (`*w = &t`
+/// repointed `o` from `s`), kept live by the holder's single lifetime.
+pub fn state_repointed_away_shared_lender(name: &str, holder: &str, value: bool) -> String {
+    let me = styled_name_html(name);
+    let holder = styled_name_html(holder);
+    format!("{holder} no longer points to {me}, but the borrow checker still keeps {me}'s {} immutably borrowed while {holder} is in use, because {holder}'s single lifetime also covers the reference {holder} held before; {me} is read-only until the borrow ends", held(value))
+}
+
+/// What the exclusive loan on this segment restricts.
+pub enum LentPlace {
+    Owned { holds_value: bool },
+    RefBinding,
+    ThroughRef { pointee_copy: bool, binding_borrowed: bool },
+}
+
+/// A revoked-privilege segment. The source can be conditional even
+/// though borrowck restricts access on every path after the join.
+pub fn state_lent_out(name: &str, to: LentTo, place: LentPlace, alt: Option<&crate::svg_generator::data::BreakAlt>) -> String {
+    let me = styled_name_html(name);
+    let by = match &to {
+        LentTo::Var(v) => format!(" by {}", styled_name_html(v)),
+        LentTo::Closure(c) => format!(" by closure {}", styled_name_html(c)),
+        LentTo::LoopIterator => " by the `for` loop's iterator".to_owned(),
+        LentTo::Phrase(p) => format!(" by {p}"),
+        LentTo::Unknown => String::new(),
+    };
+    let condition = alt.map_or_else(String::new, break_alt_if_suffix);
+    let subject = match place {
+        LentPlace::ThroughRef { pointee_copy, binding_borrowed } => {
+            let pointee = held(pointee_copy);
+            let while_live = if matches!(to, LentTo::LoopIterator) {
+                "While the iterator or a reference it yielded keeps the borrow live"
+            } else {
+                "Until the borrow ends"
+            };
+            let reassign = if binding_borrowed {
+                format!("The binding {me} is also borrowed, so it cannot be assigned a new reference yet")
+            } else {
+                "A mutable binding can still be assigned a new reference if the binding itself is unborrowed".to_owned()
+            };
+            return format!("the {pointee} {me} points to is mutably borrowed{by} through {me}{condition}. {while_live}, the reference in {me} can't be read, moved, or used to access the {pointee}. {reassign}");
+        }
+        LentPlace::RefBinding => format!("{me} is mutably borrowed{by}"),
+        LentPlace::Owned { holds_value } => format!("{me}'s {} is mutably borrowed{by}", held(holds_value)),
+    };
+    let until = if matches!(to, LentTo::LoopIterator) { "the loop ends" } else { "the borrow ends" };
+    format!("{subject}{condition}; {me} can't be used until {until}")
+}
+
+// The dots of a `&mut` reference whose pointee a `for` loop's iterator
+// reborrows (`for e in v.iter_mut()` with `v: &mut Vec<_>`; #1046, or
+// `v.iter()`, shared; #1059): where the head's call lends it, and where
+// the loop ends. The iterator holds the reborrow until then, so v can't
+// be used (or is read-only) meanwhile, even after the last use of e.
+//
+// A `&T` passed as it is to the head's adapter (`a.iter_mut().zip(b)`
+// with `b: &Vec<_>`; #1076), or one whose pointee the head's call reads
+// (`v.iter()` with `v: &Vec<_>`; #1081), is copied into the iterator,
+// which reads through the copy until the loop ends. b is a shared
+// reference, so it was read-only all along: no "b is read-only until
+// the loop ends".
+pub fn event_dot_lend_through_ref_to_loop_iterator(ref_name: &String, is_mut: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+    if !ref_is_mut {
+        format!(
+            "the {1} {0} points to is immutably borrowed by the `for` loop's iterator, through a copy of {0}, until the loop ends",
+            styled_name_html(ref_name), held(pointee_copy)
+        )
+    } else if is_mut {
+        format!(
+            "the {1} {0} points to is mutably borrowed by the `for` loop's iterator through {0}; {0} can't be used until the loop ends",
+            styled_name_html(ref_name), held(pointee_copy)
+        )
+    } else {
+        format!(
+            "the {1} {0} points to is immutably borrowed by the `for` loop's iterator through {0} until the loop ends",
+            styled_name_html(ref_name), held(pointee_copy)
+        )
+    }
+}
+
+pub fn event_dot_loop_iterator_reacquire_through_ref(ref_name: &String, pointee_copy: bool) -> String {
+    format!(
+        "the `for` loop's iterator no longer borrows the {1} {0} points to",
+        styled_name_html(ref_name), held(pointee_copy)
+    )
+}
+
+// The same for a field reached through a `&mut` reference
+// (`for e in self.items.iter_mut()` with `self: &mut Self`; #1060),
+// drawn on the reference's column. Only that field is lent: `self.n
+// += 1` in the body compiles, `self.items.len()` doesn't. Through a
+// `&T` (`self.items.iter()` with `self: &Self`; #1081) the field was
+// read-only all along.
+pub fn event_dot_lend_field_through_ref_to_loop_iterator(place: &String, is_mut: bool, ref_is_mut: bool) -> String {
+    if !ref_is_mut {
+        format!(
+            "{0} is immutably borrowed by the `for` loop's iterator until the loop ends",
+            styled_name_html(place)
+        )
+    } else if is_mut {
+        format!(
+            "{0} is mutably borrowed by the `for` loop's iterator; {0} can't be used until the loop ends",
+            styled_name_html(place)
+        )
+    } else {
+        format!(
+            "{0} is immutably borrowed by the `for` loop's iterator until the loop ends",
+            styled_name_html(place)
+        )
+    }
+}
+
+pub fn event_dot_loop_iterator_reacquire_field_through_ref(place: &String) -> String {
+    format!("the `for` loop's iterator no longer borrows {0}", styled_name_html(place))
+}
+
+// PartialPrivilege of a variable that only a `for` loop's iterator
+// borrows (`for c in s.chars()`, `for (i, a) in v.iter().enumerate()`;
+// #871): the iterator has no column, so "being shared by one or more
+// variables" sent the reader looking for a variable that isn't there.
+pub fn state_borrowed_by_loop_iterator(my_name: &String, holds_value: bool) -> String {
+    format!(
+        "{0}'s {1} is immutably borrowed by the `for` loop's iterator; {0} is read-only until the loop ends",
+        styled_name_html(my_name), held(holds_value)
+    )
+}
+
+// PartialPrivilege on a `&mut` reference's lifeline: what it points to
+// is shared through it (`let r3 = &*r;`), so until those shared borrows
+// end r can only do what a shared reference could: read, or mutate
+// through interior mutability (`Cell::set`, #1655), but not `*r = …` or
+// `r.push(…)` (#313). r owns nothing, so the owner's "r's resource is
+// being shared" was wrong.
+pub fn state_mut_ref_partial_privilege(my_name: &String, pointee_copy: bool) -> String {
+    format!(
+        "{0} holds a mutable reference, but the {1} it points to is currently shared through it, so {0} can only use it the way a shared reference can",
+        styled_name_html(my_name), held(pointee_copy)
+    )
+}
+
+// The same while a `for` loop's iterator borrows only a field of what
+// r points to (`for e in self.items.iter()` with `self: &mut Self`;
+// #1060): the other fields can still be written through r.
+fn state_mut_ref_field_borrowed_by_loop_iterator_html(my_name: &String, place: &str, is_mut: bool) -> String {
+    let name = styled_name_html(my_name);
+    let kind = if is_mut { "mutably" } else { "immutably" };
+    let access = if is_mut { format!(". {place} can't be used directly during that borrow") } else { String::new() };
+    format!("{name} holds a mutable reference, but {place} is {kind} borrowed by the `for` loop's iterator while it or a yielded reference keeps the borrow live{access}")
+}
+
+// The same while a reference variable borrows only that field
+// (`let r = &mut self.items;`, `let first = self.items.first_mut()
+// .unwrap();`; #1073): the rest of what my_name points to can still
+// be used through it, so its line keeps its normal style.
+fn state_mut_ref_field_borrowed_by_html(my_name: &String, place: &str, borrower: &String, is_mut: bool) -> String {
+    if is_mut {
+        format!(
+            "{0} holds a mutable reference, but {1} is mutably borrowed by {2}, so {1} can't be used while the borrow is live",
+            styled_name_html(my_name), place, styled_name_html(borrower)
+        )
+    } else {
+        format!(
+            "{0} holds a mutable reference, but {1} is immutably borrowed by {2} while the borrow is live",
+            styled_name_html(my_name), place, styled_name_html(borrower)
+        )
+    }
+}
+
+// The same while a reference variable (or a value holding a borrow)
+// borrows several fields of what my_name points to (`let it =
+// self.items.iter().chain(self.other.iter());`, `let p =
+// r.other.iter_mut().zip(r.items.iter());`; #1080): the other fields
+// can still be used through it. `places` pairs each field with whether
+// it is borrowed mutably.
+pub(crate) fn state_mut_ref_fields_borrowed_by(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)], borrower: &String) -> String {
+    if let [(place, is_mut)] = places {
+        return state_mut_ref_field_borrowed_by_html(my_name, &place.to_html(), borrower, *is_mut);
+    }
+    fields_borrowed(my_name, places, &styled_name_html(borrower), "while the borrow is live")
+}
+
+// The same when a `for` loop's iterator took over that value (`for (o,
+// i) in pairs`; #1080).
+pub(crate) fn state_mut_ref_fields_borrowed_by_loop_iterator(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)]) -> String {
+    if let [(place, is_mut)] = places {
+        return state_mut_ref_field_borrowed_by_loop_iterator_html(my_name, &place.to_html(), *is_mut);
+    }
+    fields_borrowed(my_name, places, "the `for` loop's iterator", "while it or a yielded reference keeps the borrow live")
+}
+
+fn fields_borrowed(my_name: &String, places: &[(crate::facts::place_wording::PlacePhrase, bool)], borrower: &str, until: &str) -> String {
+    let names = |m: bool| -> Vec<String> {
+        places.iter().filter(|(_, x)| *x == m).map(|(p, _)| p.to_html()).collect()
+    };
+    let (muts, shared) = (names(true), names(false));
+    let me = styled_name_html(my_name);
+    if shared.is_empty() {
+        format!(
+            "{} holds a mutable reference, but {} are mutably borrowed by {}, so they can't be used {}",
+            me, join_and(&muts), borrower, until
+        )
+    } else if muts.is_empty() {
+        format!(
+            "{} holds a mutable reference, but {} are immutably borrowed by {} {}",
+            me, join_and(&shared), borrower, until
+        )
+    } else {
+        let verb = |v: &Vec<String>| if v.len() == 1 { "is" } else { "are" };
+        format!(
+            "{0} holds a mutable reference, but {1} {2} mutably borrowed and {3} immutably borrowed by {4} {5}, so {1} can't be used during that borrow",
+            me, join_and(&muts), verb(&muts), join_and(&shared), borrower, until
+        )
+    }
+}
+
+// ── Conditional join-point messages ────────────────────────────────
+//
+// Tooltip on the per-variable merge dot at the bottom of an `if` /
+// `match` / `if let`. Says what happened to the variable across the
+// branches, so the reader doesn't have to scan each branch's history
+// to figure out whether the resource is still owned. Wording follows
+// Rust's actual rule: "moved in any branch above" → unusable here,
+// no matter how many branches actually moved it. Resource ownership
+// at the join is binary (owned vs. not), and the messaging tracks
+// that, not the raw count.
+
+/// The end of a branch of type `!` (`return`, `panic!()`, `break`,
+/// `continue`, `unreachable!()`) on a variable's column: the path
+/// stops here and never reaches the code after the conditional (#317).
+/// The bar sits on the column, so the message doesn't name it.
+pub fn branch_never_reaches_merge(other_exit: bool) -> String {
+    if other_exit {
+        return "This branch stops here: it never reaches where the branches join".to_owned();
+    }
+    "This branch stops here: it returns, panics, breaks or continues, so it never \
+     reaches the end of the conditional"
+        .to_string()
+}
+
+fn join_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {}", init.join(", "), last),
+    }
+}
+
+/// `event_dot_branch_merge_move`, from the join's per-path facts: whether an
+/// arm moved the place (`moved_in_arm`; else it was moved above the
+/// branches, in a test or before them), and whether the scope-end clause
+/// can't be conditioned on "the branch that ran didn't move it" (`any_path`:
+/// every arm moved it, or a path moved it and assigned it again).
+#[expect(clippy::too_many_arguments, reason = "the join's facts")]
+pub fn event_dot_branch_merge_move_on_paths(
+    my_name: &String, drop_noun: Option<&str>, mutable: bool, note: &DropNote, by_cond: Option<&str>,
+    cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool, whole_moved: Option<&str>,
+) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let reassigned = cell.and_then(|c| c.reassigned);
+    // (`whole_moved`: a field whose binding was moved whole: assigning the
+    // field alone is rejected, E0382; the binding must be assigned again.)
+    let again = match whole_moved {
+        Some(whole) if reassigned.is_some() => format!(" until {} is assigned again", styled_name_html(whole)),
+        Some(whole) if mutable => format!(" (until {} is assigned again)", styled_name_html(whole)),
+        _ if reassigned.is_some() => " until it's assigned again".to_owned(),
+        _ if mutable => " (until it's assigned again)".to_owned(),
+        _ => String::new(),
+    };
+    if cell.is_some_and(|c| c.cause == Some(EmptyCause::Imaginary)) {
+        return format!("{my_name_fmt} keeps its value at runtime. The borrow checker also considers a path that never runs, on which {my_name_fmt} has no value, so {my_name_fmt} can't be used here{again}.");
+    }
+    let partial = cell.is_some_and(|c| c.init == crate::facts::table::Init::Partly || c.unnamed_maybe);
+    let moved = if partial {
+        let place = by_cond.unwrap_or("branches");
+        format!("{my_name_fmt} may be partially moved above, so it can't be used as a whole after the {place}")
+    } else if !moved_in_arm && by_cond.is_none() {
+        format!("{my_name_fmt} may have been moved above, so it can't be used after the branches")
+    } else {
+        branch_merge_moved(&my_name_fmt, by_cond)
+    };
+    let mut out = format!("{moved}{again}.");
+    let Some(noun) = drop_noun else { return out };
+
+    let (holds, rest) = (note.holds.as_str(), note.after.as_str());
+    if reassigned.is_some() {
+        let assigned = whole_moved.map_or_else(|| my_name_fmt.clone(), |w| styled_name_html(w));
+        if noun == "value" {
+            out.push_str(&format!(" If {assigned} is assigned again, Rust drops the old value{holds} if {my_name_fmt} still holds it{rest}."));
+        } else {
+            out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old {noun}{holds}, that {noun} is dropped{rest} when {assigned} is assigned again."));
+        }
+    }
+    if cell.is_some_and(|c| c.unwind_before_write) {
+        out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the {noun} {my_name_fmt} still holds."));
+    }
+    if reassigned != Some(true) {
+        let condition = if partial || by_cond.is_some() || any_path || !moved_in_arm {
+            format!("If execution reaches the end of {my_name_fmt}'s scope while it still holds its {noun}{holds}")
+        } else {
+            format!("If the branch that ran didn't move it, and execution reaches the end of {my_name_fmt}'s scope with the {noun}{holds} still held")
+        };
+        if noun == "value" {
+            out.push_str(&format!(" If {my_name_fmt} still holds its value{holds} at scope end, Rust drops it there."));
+            if let Some(why) = rest.strip_prefix(" (").and_then(|s| s.strip_suffix(')')) {
+                let mut chars = why.chars();
+                if let Some(initial) = chars.next() {
+                    out.push_str(&format!(" {}{}.", initial.to_uppercase(), chars.as_str()));
+                }
+            } else if !rest.is_empty() {
+                out.pop();
+                out.push_str(&format!("{rest}."));
+            }
+        } else {
+            out.push_str(&format!(" {condition}, it is dropped{rest} there."));
+        }
+    }
+    out
+}
+
+// The start of a join's text for a variable moved on some paths into it:
+// "s was moved in at least one branch above, so it can't be used after
+// the branches". `by_cond`: a let-chain's condition moved it, possibly
+// with no branch body moving it at all (#953): on the path where the
+// condition moves s and a later part fails, the branch that runs (the
+// else, or the skipped body) doesn't move s, yet s is gone. So it says
+// "s may have been moved above, so it can't be used after the if", the
+// wording of a Box's contents moved there (#940). A `match` arm's guard
+// that moves s and then fails is the same (#247): `by_cond` is the
+// conditional's keyword, "if" or "match".
+fn branch_merge_moved(name: &str, by_cond: Option<&str>) -> String {
+    if let Some(kw) = by_cond {
+        format!(
+            "{0} may have been moved above, so it can't be used after the {1}",
+            name, styled_name_html(&kw.to_owned())
+        )
+    } else {
+        format!("{} was moved in at least one branch above, so it can't be used after the branches", name)
+    }
+}
+
+// The first later write may be mandatory, optional, or absent.
+fn drop_time(name: &str, reassigned: Option<bool>) -> String {
+    match reassigned {
+        Some(true) => format!("when {name} is assigned again"),
+        Some(false) => format!("when {name} is assigned again (or, if {name} is never assigned again, when {name} goes out of scope)"),
+        None => format!("when {name} goes out of scope"),
+    }
+}
+
+/// Paths at this join can leave the place initialized after a move and store.
+/// `every_path`: every branch moved it, and only some gave it a new value
+/// (`if c { s = s; } else { drop(s); }`): no branch "didn't move it".
+pub fn event_dot_branch_merge_replaced_or_moved(
+    my_name: &String, drop_noun: Option<&str>, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &DropNote,
+) -> String {
+    let name = styled_name_html(my_name);
+    let mut text = if every_path && by_cond.is_none() {
+        format!("{name} was moved in every branch above, and only some of them gave it a new value, so it can't be used after the branches")
+    } else {
+        branch_merge_moved(&name, by_cond)
+    };
+    text.push_str(if mutable { " until it's assigned again." } else { "." });
+    if let Some(noun) = drop_noun {
+        let (holds, rest) = (note.holds.as_str(), note.after.as_str());
+        if noun == "value" && reassigned == Some(false) {
+            text.push_str(&format!(" If {name} still holds its value{holds}, Rust drops it{rest} on reassignment or at scope end."));
+        } else {
+            text.push_str(&format!(" If {name} still holds a value, its {noun}{holds} is dropped{rest} {}.", drop_time(&name, reassigned)));
+        }
+    }
+    text
+}
+
+// ── Maybe-initialized `let x;` locals (#244) ──────────────────────
+//
+// `let mut s; if c { s = String::from("a"); }`: after the `if`, s holds
+// a value on the path that assigned it and none on the other. rustc
+// rejects any read of s there (E0381, "possibly-uninitialized"), and
+// keeps a runtime drop flag for it, like for a maybe-moved variable: s's
+// next assignment, or else its scope end, drops the old value only if
+// there is one. The wording mirrors the maybe-moved messages above.
+
+// ── Temporaries a `let` extends through a branch (#1397) ─────────
+//
+// `let r = if c { &String::from("x") } else { &s };`: Rust extends the
+// String temporary the if branch borrows to the end of the enclosing
+// block (since 1.79), but only that path makes it, so a drop flag
+// decides whether it is dropped there. Drawn like a `let x;` assigned in
+// that branch only (#244). `made_at`: the line the branch makes it on.
+
+// ── `let x;` locals assigned in a loop (#786) ─────────────────────
+//
+// `let mut s; for … { s = String::from("x"); }`: the first time round,
+// the assignment initializes s; later times round, it first drops the
+// String an earlier iteration assigned, if s still holds it. After the
+// loop s holds a value only if the loop assigned it (a `while` / `for`
+// may not run at all, a `break` may come first): rustc rejects a read
+// there (E0381), and a drop flag decides what's dropped.
+
+// Where the loop ends. `value`, `mutable`: as for
+// `event_dot_branch_merge_maybe_init`. `reassigned`: s is assigned
+// again before its scope ends, on every path (`Some(true)`) or only in
+// a branch of a later conditional (`Some(false)`).
+//
+// `before_loop`: s only may have held a value as the loop started (a
+// branch above moved it on some paths, #1012), `Some(by_cond)` (see
+// `moved_above`): after the loop s holds one if the loop assigned it or
+// if nothing moved it before.
+pub fn event_dot_loop_maybe_init(my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, before_loop: Option<bool>, prior_assignment: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let mut out = format!(
+        "{0} may have no value after the loop: {2}the borrow checker allows for the loop ending before it assigns it, so it can't be \
+         used after the loop{1}.",
+        my_name_fmt,
+        if mutable { " (until it's assigned again)" } else { "" },
+        match before_loop {
+            Some(by_cond) => format!("{} may have moved it, and ", moved_above_maybe(by_cond)),
+            None if prior_assignment => "it may have been left unassigned before the loop, and ".to_owned(),
+            None => String::new(),
+        }
+    );
+    if !value {
+        let condition = if prior_assignment {
+            "it holds a resource after the loop".to_owned()
+        } else {
+            format!("the loop assigned it{}", or_not_moved_above(before_loop))
+        };
+        out.push_str(&format!(" If {condition}, its resource is dropped {}.", drop_time(&my_name_fmt, reassigned)));
+    }
+    out
+}
+
+// Where a loop inside another ends, for a variable declared before the
+// outer one that may hold nothing where this loop starts (on the outer
+// loop's first time round, a branch above may have moved it) and that
+// this loop may end before assigning (#1032). Whatever value it has
+// here, from this loop or from the outer loop's time round before, is
+// dropped by its next assignment (in the outer loop's body, or this
+// loop's next run), or at its scope end: nothing can move it before it
+// is assigned again.
+pub fn event_dot_loop_maybe_init_nested(my_name: &String, value: bool, mutable: bool) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let mut out = format!(
+        "{0} may have no value after the loop: it may have none where the loop starts, and the loop \
+         may end before assigning it, so it can't be used after the loop{1}.",
+        my_name_fmt,
+        if mutable { " (until it's assigned again)" } else { "" },
+    );
+    if !value {
+        out.push_str(&format!(
+            " If it has one, its resource is dropped {}.",
+            drop_time(&my_name_fmt, Some(false))
+        ));
+    }
+    out
+}
+
+pub fn event_dot_owner_drop_at_reassign_if_initialized(my_name: &str, note: &DropNote, assigned_none: bool) -> String {
+    let (lead, prev) = reassign_lead(my_name, assigned_none);
+    format!("{lead}. Its {prev}{} is dropped{} here if it still holds it.", note.holds, note.after)
+}
+
+// " or no branch above moved it" for `before_loop` (see
+// `event_dot_loop_maybe_init`).
+fn or_not_moved_above(before_loop: Option<bool>) -> String {
+    match before_loop {
+        Some(by_cond) => format!(" or {} moved it", moved_above(by_cond)),
+        None => String::new(),
+    }
+}
+
+// "A branch above" / "Something above": what may have moved a variable
+// before a loop (`moved_above`'s counterpart).
+fn moved_above_maybe(by_cond: bool) -> &'static str {
+    if by_cond { "something above" } else { "a branch above" }
+}
+
+// `slice = &mut slice[1..];` / `s = &s[1..];` (#1123): the reference now
+// points to part of what it pointed to. The new reference is a reborrow
+// through the old one, so the loan of `lender` goes on until the
+// reference's last use; nothing is given back here.
+pub fn event_dot_resliced_in_place(my_name: &String, lender: &String, mutable: bool, part: bool) -> String {
+    format!(
+        "{0} now points to {3} (a reborrow through {0} itself). \
+         It still borrows from {1}, so {1} stays {2} borrowed while {0} is in use",
+        styled_name_html(my_name), styled_name_html(lender), if mutable { "mutably" } else { "immutably" },
+        if part { "part of the data it pointed to" } else { "the same data again" }
+    )
+}
+
+/// A reference parameter a returned `if` / `match` doesn't return on
+/// this path, tied to the result by the signature's lifetime (#775).
+/// A struct's field on the row a call borrows the whole struct (#1311):
+/// the field is borrowed with it, for the call, and may be changed
+/// through a mutable borrow (`reset(&mut self)` writes `self.n`).
+pub fn event_dot_lent_with_parent(my_name: &String, parent: &str, to: &str, mutable: bool) -> String {
+    let (me, p, t) = (styled_name_html(my_name), styled_name_html(parent), styled_name_html(to));
+    if mutable {
+        format!("{0} is mutably borrowed along with {1} by {2}, which may change {0}; the borrow ends here", me, p, t)
+    } else {
+        format!("{me} is immutably borrowed along with {p} by {t}. This read-only borrow ends here")
+    }
+}
+
+pub fn event_dot_tied_param_note(my_name: &String, lifetime: &str, inputs: TiedInputs) -> String {
+    let name = styled_name_html(my_name);
+    let input = if inputs.reassigned { format!("The reference originally passed as {name}") } else { name };
+    if inputs.nested {
+        return format!("{input} isn't returned on this path. The signature ties references carried by the inputs to the result lifetime {lifetime}, so the caller keeps their referents borrowed while it uses the result.");
+    }
+    // (txp2: some of several inputs, by name where the signature binds
+    // each: "ties x and y", not only "two input references".)
+    let named = (inputs.names.len() == inputs.count).then(|| join_names(&inputs.names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>()));
+    let (which, kept) = match (inputs.count, inputs.total, named) {
+        (1, ..) => ("this input".to_owned(), "it"),
+        (2, 2, _) => ("both inputs".to_owned(), "both"),
+        (2, _, Some(names)) => (names, "both"),
+        (2, _, None) => ("two input references".to_owned(), "both"),
+        (_, _, Some(names)) if inputs.count < inputs.total => (names, "them"),
+        _ => ("these inputs".to_owned(), "them"),
+    };
+    format!(
+        "{input} isn't returned on this path. The signature ties {which} to the result lifetime {lifetime}, so the caller keeps {kept} borrowed while it uses the result."
+    )
+}
+
+/// D15: the note on a stroke drawn beside rows that never run (dead code
+/// the borrow checker still checks): the path that runs jumps over them.
+/// `rows`: the dead rows it goes around, as `(first, last)` ranges.
+/// `unreachable`: the rows among them (panel lines) holding code no path
+/// reaches even in the borrow checker's CFG (after a `return`, `break`,
+/// `panic!`, …), which it doesn't check.
+pub fn jump_stroke_note(rows: &[(usize, usize)], unreachable: &[(usize, usize)]) -> String {
+    let ranges: Vec<String> = rows.iter().map(|&(first, last)|
+        if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") }).collect();
+    let rows = match ranges.as_slice() {
+        [.., last] if ranges.len() > 1 => format!("{} and {last}", ranges[..ranges.len() - 1].join(", ")),
+        _ => ranges.concat(),
+    };
+    let except = if unreachable.is_empty() { String::new() } else { format!(", except the unreachable code {}", rows_phrase(unreachable)) };
+    format!("This path goes around {rows}, code that never runs (the borrow checker still checks it{except}).")
+}
+
+/// Rows as a phrase: "on L9", "from L9 to L10", "on L9 and from L12 to
+/// L13".
+fn rows_phrase(rows: &[(usize, usize)]) -> String {
+    let parts: Vec<String> = rows.iter().map(|&(lo, hi)| if lo >= hi { format!("on L{lo}") } else { format!("from L{lo} to L{hi}") }).collect();
+    match parts.as_slice() {
+        [.., last] if parts.len() > 1 => format!("{} and {last}", parts[..parts.len() - 1].join(", ")),
+        _ => parts.concat(),
+    }
+}
+
+/// vfix7: what the borrow checker checks of code that never runs. Code a
+/// constant or an irrefutable pattern skips is in its CFG and checked;
+/// code after a diverging expression (`unreachable`, panel rows) is code
+/// no path reaches, which rustc removes before borrow checking.
+fn checked_sentence(unreachable: &[(usize, usize)]) -> String {
+    if unreachable.is_empty() { return "The borrow checker still checks it as if it could run.".to_owned(); }
+    format!("The borrow checker still checks it as if it could run, except the unreachable code {}: no path can reach it, so the compiler doesn't borrow-check it.",
+        rows_phrase(unreachable))
+}
+
+/// A write to `lender` drawn inside its borrow by `borrower`, on a path
+/// where that loan is already dead (#796): `let mut c = &x; if cond { x
+/// = 2; c = &y; } println!("{}", c);`. The diagram gives a loan one end,
+/// the latest over the paths, as the borrow checker does; on the write's
+/// path `borrower` gets a new reference (`repoint`: its line, and whether
+/// that is before the write) before it is used again, or isn't used
+/// again (None). Starts with DEAD_LOAN_NOTE_START (see merged_dot_title).
+/// `unused_after` (txfix28 C084): some of the paths on from here skip the
+/// new reference and don't use `borrower` again, so "paths that skip line
+/// n" would include paths where the lender is free. `lent_on` (txfix28
+/// C011): the write lends `lender` again (`let m2 = &mut s2;`), so it is
+/// still borrowed on this path, only not by `borrower`.
+pub fn event_dot_dead_loan_note(lender: &String, borrower: &String, repoint: Option<(usize, bool)>, unused_after: bool, lent_on: bool) -> String {
+    let (x, c) = (styled_name_html(lender), styled_name_html(borrower));
+    let stays = |paths: &str| if lent_on { format!("{c} keeps {x} borrowed only on {paths}") } else { format!("{x} stays borrowed only on {paths}") };
+    match repoint {
+        Some((n, true)) => format!(
+            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s borrow of {x} is already over here; {}", stays(&format!("paths that skip line {n}"))
+        ),
+        Some((n, false)) if unused_after => format!(
+            "{DEAD_LOAN_NOTE_START} {c} is either given a new reference on line {n} before it is used again or not used again, so {c}'s borrow of {x} is already over here; {}", stays("the other paths")
+        ),
+        Some((n, false)) => format!(
+            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s borrow of {x} is already over here; {}", stays(&format!("paths that skip line {n}"))
+        ),
+        None => format!(
+            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s borrow of {x} is already over here; {}", stays("the other paths")
+        ),
+    }
+}
+
+pub const DEAD_LOAN_NOTE_START: &str = "On this path";
+
+
+// Extra text for a column label: for a subscript (`s₂`), a variable
+// that shadows an earlier one of the same name (`let s` while the first
+// `s` is in scope, see `binding_name`); for a column of a variable whose
+// same-named variables in separate scopes are a different kind of value
+// and have columns of their own (#598), that it is a different variable
+// from those. Empty for any other name.
+pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::data::ShadowNote>) -> String {
+    let Some(note) = note else { return String::new() };
+    let mut out = String::new();
+    // nfix1 (F2): declarations of differing mutability, each named.
+    let mixed = mixed_mutability_words(&note.mutability);
+    if let (Some((base, _)), Some(shadowed)) = (crate::expr_visitor_utils::split_numbered_name(name), &note.shadows) {
+        let base = String::from(crate::expr_visitor_utils::written_name(base));
+        let declared = match note.lines.as_slice() {
+            _ if !mixed.is_empty() => format!(
+                "a column for distinct variables named {}, declared {mixed} (in different branches or blocks, so only one exists at a time)",
+                styled_name_html(&base)),
+            [one] => format!("a new variable named {}, declared on line {}", styled_name_html(&base), one),
+            many => {
+                let (last, init) = many.split_last().unwrap();
+                let init: Vec<String> = init.iter().map(|l| l.to_string()).collect();
+                format!(
+                    "a column for distinct variables named {}, declared on lines {} and {} (in different branches or blocks, so only one exists at a time)",
+                    styled_name_html(&base), init.join(", "), last
+                )
+            }
+        };
+        out += &format!(". {0} shadows {1}: it is {2}", styled_name_html(name), styled_name_html(shadowed), declared);
+    } else if !mixed.is_empty() {
+        out += &format!(". Declared {mixed} (in different branches or blocks, so only one exists at a time)");
+    }
+    if let Some((last, init)) = note.apart_from.split_last() {
+        // (txfix18 C026: each line is a declaration of its own variable,
+        // `if let Some(z) = a` and `let z = 3`: "the z declared on lines 4
+        // and 9" would make them one.)
+        let (lines, which) = if init.is_empty() {
+            (format!("line {}", last), "the")
+        } else {
+            let init: Vec<String> = init.iter().map(|l| l.to_string()).collect();
+            (format!("lines {} and {}", init.join(", "), last), "each")
+        };
+        out += &format!(
+            ". A different variable from {which} {0} declared on {1} (separate scopes, so only one exists at a time)",
+            styled_name_html(name), lines
+        );
+    }
+    out
+}
+
+/// nfix1 (F2): "immutable on line 5 and mutable on line 9", for a column
+/// whose declarations differ in mutability (`ShadowNote::mutability`).
+/// Empty when they don't.
+pub fn mixed_mutability_words(declarations: &[(usize, bool)]) -> String {
+    if !declarations.iter().any(|&(_, m)| m != declarations[0].1) { return String::new(); }
+    let lines = |mutable: bool| -> Vec<String> {
+        let mut ls: Vec<usize> = declarations.iter().filter(|&&(_, m)| m == mutable).map(|&(l, _)| l).collect();
+        ls.sort_unstable();
+        ls.dedup();
+        ls.iter().map(|l| l.to_string()).collect()
+    };
+    let group = |mutable: bool| {
+        let ls = lines(mutable);
+        let word = if mutable { "mutable" } else { "immutable" };
+        match ls.split_last() {
+            Some((last, [])) => format!("{word} on line {last}"),
+            Some((last, init)) => format!("{word} on lines {} and {last}", init.join(", ")),
+            None => String::new(),
+        }
+    };
+    let first_mutable = declarations.iter().min_by_key(|&&(l, _)| l).is_some_and(|&(_, m)| m);
+    let (a, b) = (group(first_mutable), group(!first_mutable));
+    let comma = if lines(first_mutable).len() > 1 { "," } else { "" };
+    format!("{a}{comma} and {b}")
+}
+
+// Merge dot for a reference whose branches above leave it in different
+// states (its borrow ended in some, `let r;` assigned in some, #1612;
+// re-pointed in one, #1615). It says only where the conditional ends:
+// not which paths get here (an arm may return, break or panic), nor
+// what each left in the reference.
+pub fn event_dot_branch_merge_conditional_ends() -> String {
+    String::from("The conditional above ends here")
+}
+
+// At the end of a bare `loop` (#1000), for a variable declared before
+// it that owns a value at every `break` out of it, although the body
+// may leave it moved where it goes round again: `loop { s = …; if c {
+// break; } drop(s); }`. Only a `break` reaches the code after the
+// loop. `reassigned`: every `break` comes after the body gives it a
+// new value. `value`: a value with nothing to drop is a "value", not
+// a "resource" (#484).
+pub fn event_dot_loop_exit_kept(my_name: &String, reassigned: bool, value: bool) -> String {
+    let name = styled_name_html(my_name);
+    let brk = styled_name_html(&"break".to_owned());
+    let what = if value { "value" } else { "resource" };
+    if reassigned {
+        format!(
+            "{0} owns a {2} here: the code after the loop is reached only through a {1}, and every {1} comes after {0} gets a new {2}",
+            name, brk, what
+        )
+    } else {
+        format!(
+            "{0} owns a {2} here: the code after the loop is reached only through a {1}, and {0} owns one at every {1}",
+            name, brk, what
+        )
+    }
+}
+
+// At the start of a loop's body, for a variable that holds its value
+// where the loop starts but that the body may leave moved where it
+// comes back round (#992): `loop { if n >= k { break; } s = …;
+// drop(s); }`. The body is drawn once, for every time round (#853), so
+// the first time round s still holds its value here, a later one it
+// may not. rustc rejects a use before s gets a new value ("value moved
+// here, in previous iteration of loop").
+pub fn event_dot_loop_head_maybe_moved(my_name: &String) -> String {
+    format!(
+        "{0} may have been moved: the loop can come back here after {0} is moved further down, so {0} can't be used until it gets a new value",
+        styled_name_html(my_name)
+    )
+}
+
+// geo7d: at the start of a loop's body, for a struct the loop is entered
+// with whole and part of which the body moves out on its way round
+// (`loop { …; drop(p.name); }`): the first time round it is whole here, a
+// later one comes back with that part moved out. The sentence that follows
+// names what may have been moved out and what it still owns.
+pub fn event_dot_loop_head_part_moved(my_name: &String) -> String {
+    format!(
+        "The loop can come back here after part of {0} is moved out further down.",
+        styled_name_html(my_name)
+    )
+}
+
+// At the start of a loop's body, for a variable the loop is entered
+// without (moved, or not yet assigned) and that the body gives a value on
+// its way round: `drop(s); loop { if n >= k { break; } s = …; }`. The
+// first time round s has no value here, a later one it may; rustc rejects
+// a use before s gets a new value.
+pub fn event_dot_loop_head_maybe_given(my_name: &String) -> String {
+    format!(
+        "{0} may have no value here: the loop starts without one, and only a time round that gives {0} a value further down comes back here holding it, so {0} can't be used until it gets a new value",
+        styled_name_html(my_name)
+    )
+}
+
+// What failed: "the condition" of an `if`, or "the guard on line N"
+// of a `match` arm (#247).
+fn fail_subject(path: FailPath) -> String {
+    match path {
+        FailPath::Guard(line) => format!("the guard on line {}", line),
+        FailPath::Else | FailPath::NoElse => "the condition".to_owned(),
+    }
+}
+
+// "t.0 or t.1", "t.0, t.1 or t.2": the places an or-pattern binds a
+// name from (#533).
+pub(crate) fn or_list(sources: &[String]) -> String {
+    let names: Vec<String> = sources.iter().map(|n| styled_name_html(n)).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} or {}", init.join(", "), last),
+    }
+}
+
+// ── A new reference assigned by a failing condition (#603) ─────────
+//
+// `if let Some(_n) = y && { r = &s; r.len() > 3 } { … } else { … }`:
+// when the condition assigns `&s` to `r` and then turns out false, the
+// else branch (or the path that skips the body, or a later arm after a
+// failed guard) runs after that assignment; when it fails before it,
+// `r` still points to `t`. Which one happened is decided at run time, so
+// the borrow checker treats both `s` and `t` as borrowed while `r` is
+// live there (an `ExternalEvent::OrAltBorrow` with `chain`). `sources`
+// is [s, t]: the new lender, then the old one.
+
+// At the start of the `else` branch (`path`: or the path that skips the
+// body, or a later arm after a failed guard, #248) of an `if` whose
+// let-chain condition lends the variable in a part
+// before one that can still be false (#688): `if let Some(a) = &x && let
+// Some(b) = y.take()` lends `y` to `take`, and `x` to `a`. The borrows
+// have ended by the time the else branch runs: a call's when it returns,
+// a binding's when the failed condition ends its scope. `definite`: as
+// for event_dot_chain_fail_move. `is_ref`: the variable is a reference,
+// and it's the resource it points to that is lent (a value when
+// `pointee_value`, #1163).
+pub fn event_dot_chain_fail_use(
+    my_name: &String,
+    uses: &[ChainUse],
+    definite: bool,
+    path: FailPath,
+    is_ref: bool,
+    pointee_value: bool,
+) -> String {
+    fn join(names: &[String]) -> String {
+        let fmt: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+        match fmt.len() {
+            0 | 1 => fmt.concat(),
+            n => format!("{} and {}", fmt[..n - 1].join(", "), fmt[n - 1]),
+        }
+    }
+    let name = styled_name_html(my_name);
+    let (what, obj) = if is_ref {
+        (format!("the {} {} points to", held(pointee_value), name), "it".to_owned())
+    } else {
+        (name.clone(), name.clone())
+    };
+    let kind = if uses.iter().all(|u| u.mutable) {
+        "mutably "
+    } else if uses.iter().all(|u| !u.mutable) {
+        "immutably "
+    } else {
+        ""
+    };
+    let cond = fail_subject(path);
+    let then = match path {
+        FailPath::NoElse => "the body is skipped",
+        FailPath::Else => "the else branch runs",
+        FailPath::Guard(_) => "matching goes on with the next pattern",
+    };
+    let mut out = if !definite && uses.iter().any(|u| u.binding) && uses.iter().any(|u| !u.binding)
+    {
+        // Failure need not reach every test or every borrower.
+        let bound: Vec<_> = uses
+            .iter()
+            .filter(|u| u.binding && !u.to.is_empty())
+            .map(|u| u.to.clone())
+            .collect();
+        let mut note = format!("{what} may have been {kind}borrowed while evaluating {cond}. When {cond} turns out false, {then}");
+        for u in uses.iter().filter(|u| !u.binding && !u.to.is_empty()) {
+            let call = styled_name_html(&u.to);
+            note.push_str(&format!(". The condition may borrow {obj} for {call}"));
+        }
+        for binding in bound {
+            let to = styled_name_html(&binding);
+            note.push_str(&format!(". If {to} was bound, it goes out of scope"));
+        }
+        note
+    } else if uses.iter().any(|u| u.call_receiver)
+        || definite && uses.iter().any(|u| u.binding && !u.definite)
+    {
+        // The receiver and other uses may occur on different iterations of
+        // a guard or on disjoint paths through its condition.
+        let mut descriptions = Vec::new();
+        for u in uses {
+            let kind = if u.mutable { "mutably" } else { "by shared reference" };
+            let to = styled_name_html(&u.to);
+            let use_ = if u.call_receiver {
+                let borrow = if u.mutable { "mutable" } else { "shared" };
+                format!("{what} may have been borrowed for this call. The call takes a {borrow} reference as its receiver")
+            } else if u.binding {
+                if u.definite {
+                    format!("{to} borrows {obj} {kind}, and {to} goes out of scope when {cond} turns out false")
+                } else {
+                    format!("If {to} was bound, it borrowed {obj} {kind} and goes out of scope when {cond} turns out false")
+                }
+            } else if u.to.is_empty() {
+                format!("{what} may have been borrowed {kind}")
+            } else {
+                format!("{to} may have received a borrow of {obj} {kind}")
+            };
+            descriptions.push(use_);
+        }
+        format!("{}. When {cond} turns out false, {then}", descriptions.join(". "))
+    } else {
+        let named: Vec<String> = uses.iter().filter(|u| !u.to.is_empty()).map(|u| u.to.clone()).collect();
+        let lends = if named.is_empty() {
+            format!("{cond} borrows {obj}")
+        } else {
+            format!("{cond} lends {obj} to {}", join(&named))
+        };
+        let bound: Vec<String> = uses.iter().filter(|u| u.binding && !u.to.is_empty()).map(|u| u.to.clone()).collect();
+        let gos = match bound.len() {
+            0 => String::new(),
+            1 => format!("{} goes out of scope, and ", join(&bound)),
+            _ => format!("{} go out of scope, and ", join(&bound)),
+        };
+        if definite {
+            format!("{what} was {kind}borrowed: {lends} before it can turn out false; when it does, {gos}{then}")
+        } else {
+            let purpose = if named.is_empty() { String::new() } else { format!(" by {}", join(&named)) };
+            let scope = match bound.len() {
+                0 => String::new(),
+                1 => format!("any binding of {} ends and ", join(&bound)),
+                _ => format!("any bindings of {} end and ", join(&bound)),
+            };
+            format!("During {cond}, {what} may be {kind}borrowed{purpose}. If {cond} fails, {scope}{then}")
+        }
+    };
+    // A write may precede a later failed test, even if it writes the old value.
+    let writes: Vec<_> = uses.iter().filter(|u| u.changes && !u.to.is_empty()).map(|u| {
+        let to = styled_name_html(&u.to);
+        if u.binding {
+            format!("The condition may already have written to {what} through {to}")
+        } else {
+            format!("{to} may already have written to {what}")
+        }
+    }).collect();
+    if !writes.is_empty() {
+        out.push_str(&format!(". {}.", writes.join(". ")));
+    }
+    out
+}
+
+// At the start of the `else` branch of an `if` whose let-chain
+// condition assigns the variable a new value in one part and can still
+// be false in a later one (`if let Some(a) = y && { z = a; z > 0 }`,
+// #579): the assignment lasts, so on that path the variable holds its
+// new value, and on the paths where the condition failed before the
+// assignment its old one. `drops_old`: the assignment drops the old
+// value (`rc`: what that drop does for an Rc). `path`: the else branch,
+// the path where the body is skipped (no `else`), or a later arm of a
+// `match` whose guard assigned it (#247).
+pub fn event_dot_chain_fail_assign(
+    my_name: &String,
+    drops_old: bool,
+    rc: Option<RcDrop>,
+    path: FailPath,
+) -> String {
+    let name = styled_name_html(my_name);
+    let what = if drops_old { "resource" } else { "value" };
+    let mut out = if let FailPath::Guard(line) = path {
+        format!(
+            "If the guard on line {line} assigns a new {what} to {name} and then fails, matching continues with later arms. \
+             The assignment still takes effect.")
+    } else if path == FailPath::NoElse {
+        format!(
+            "{0} may have been assigned a new {1}: when the condition assigns to {0} and then \
+             turns out false, the body is skipped but the assignment has happened, so after the \
+             {2} {0} holds either its previous {1} or the new one.",
+            name, what, styled_name_html(&"if".to_owned()))
+    } else {
+        format!(
+            "{0} may have been assigned a new {1}: when the condition assigns to {0} and then \
+             turns out false, the else branch runs after that assignment, so here {0} holds \
+             either its previous {1} or the new one.",
+            name, what)
+    };
+    if drops_old {
+        out.push_str(&format!(
+            " When the assignment runs, it drops {}'s previous resource{}.",
+            name, rc_drop_note(rc)));
+    }
+    out
+}
+
+// ── Several `break`s that carry a value (#561) ─────────────────────
+//
+// `let r = loop { if c { break a; } else { break b; } };`: every
+// `break` value is paired with `r` where the loop ends, but only the
+// `break` that ended the loop ran. `brk` is that `break` as written
+// (`break a`), `None` when it is too long to quote.
+
+fn quoted_break(brk: &Option<String>) -> String {
+    match brk {
+        Some(b) => styled_name_html(b),
+        None => "the break that carries it".to_owned(),
+    }
+}
+
+/// What ended: "loop" or "block" (a labeled block, #1134).
+fn alt_noun(alt: &crate::svg_generator::data::BreakAlt) -> &'static str {
+    match alt.end {
+        crate::svg_generator::data::AltEnd::Loop => "loop",
+        _ => "block",
+    }
+}
+
+/// How it ended: the `break` as written, or a labeled block's last
+/// expression (#1134).
+fn alt_how(alt: &crate::svg_generator::data::BreakAlt) -> String {
+    match (alt.end, &alt.brk) {
+        (crate::svg_generator::data::AltEnd::BlockTail, Some(t)) => format!("its last expression, {}", styled_name_html(t)),
+        (crate::svg_generator::data::AltEnd::BlockTail, None) => "its last expression".to_owned(),
+        _ => quoted_break(&alt.brk),
+    }
+}
+
+
+/// Appended to the source's dot and to the arrow: the copy or move
+/// happened only if this `break` ended the loop.
+pub fn skipped_break_alt(alt: &crate::svg_generator::data::BreakAlt) -> Option<String> {
+    (alt.runtime == AltRuntime::Skipped)
+        .then(|| format!("At runtime, the {} skips {}", alt_noun(alt), alt_how(alt)))
+}
+
+pub fn break_alt_if_suffix(alt: &crate::svg_generator::data::BreakAlt) -> String {
+    match alt.runtime {
+        AltRuntime::Selected => format!(", when the {} ends with {}", alt_noun(alt), alt_how(alt)),
+        AltRuntime::Skipped => format!(". This exit is skipped at runtime"),
+        AltRuntime::Possible => format!(", if the {} ended with {}", alt_noun(alt), alt_how(alt)),
+    }
+}
+
+/// The lender's dot when a `break` borrows from it for the receiver
+/// (`break &e`, or `break rb` reborrowing a `&mut`, #657): the borrow
+/// was made only if this `break` ended the loop. The qualifier goes on
+/// the borrow, before what it means for the lender ("; rb can't be
+/// used while the borrow is live"): rustc rejects that use while the
+/// receiver is live whichever `break` ran.
+pub fn with_break_alt_lend(title: &str, alt: &crate::svg_generator::data::BreakAlt) -> String {
+    if let Some(skipped) = skipped_break_alt(alt) { return skipped; }
+    let suffix = break_alt_if_suffix(alt);
+    // The clauses' "; ", not the end of an escaped entity (`&gt; `)
+    // in a styled name.
+    let is_entity = |i: usize| title[..i].rfind('&')
+        .is_some_and(|a| title[a + 1..i].chars().all(|c| c.is_ascii_alphanumeric() || c == '#'));
+    match title.match_indices("; ").map(|(i, _)| i).find(|&i| !is_entity(i)) {
+        Some(i) => format!("{}{suffix}{}", &title[..i], &title[i..]),
+        None => format!("{title}{suffix}"),
+    }
+}
+
+/// A closure's unique capture (MIR `MutBorrowKind::ClosureCapture`). `referent`
+/// is the captured place's label when it is a deref (`*r`): rustc's capture
+/// analysis says `r[Deref] -> Mutable` and the closure is built from `&mut
+/// (*r)`, so the closure mutably reborrows what r points to (maintainer
+/// decision 12-13: no "unique immutable borrow of r" for it). Otherwise the
+/// capture is of a non-reference place holding a `&mut` (`h[] ->
+/// UniqueImmutable` for `|| *h.r += 1`), which rustc does borrow uniquely
+/// and immutably (E0506 on `h = …`).
+pub fn unique_closure_capture(from: &ResourceTy, to: &ResourceTy, referent: Option<&str>) -> String {
+    let closure = styled_name_html(&to.name());
+    if let Some(referent) = referent { return closure_reborrows_referent(&closure, referent); }
+    let reference = styled_name_html(&from.name());
+    format!("{closure} captures {reference} by unique immutable borrow. The closure can write through {reference}, and other code cannot use {reference} while the capture is live")
+}
+
+/// Maintainer decision (12-13), closure capture wording: a closure that
+/// writes through a `&mut` binding `r` it captures by reference mutably
+/// reborrows `*r` (MIR `&mut (*r)`, `r[Deref] -> Mutable`); rustc rejects
+/// reading, borrowing or moving `r` while the closure is live (E0501 "previous
+/// closure requires unique access", E0505). `closure` is HTML; `referent` is
+/// the captured place's label (`*r`).
+pub fn closure_reborrows_referent(closure: &str, referent: &str) -> String {
+    let reference = referent.strip_prefix('*').unwrap_or(referent);
+    let (deref, r) = (styled_name_html(&format!("*{reference}")), styled_name_html(reference));
+    format!("{closure} mutably reborrows {deref} (the value {r} points to); {r} can't be used until this reborrow ends")
+}
+
+// `f()` of a closure rustc inferred to be `FnOnce` (#271): `f` is
+// moved into the call, and each value it captured by value is dropped
+// or moved out of it inside the call. `fates` comes from the closure
+// body's MIR.
+pub fn event_dot_closure_call_once(
+    my_name: &String,
+    fates: Option<&[crate::svg_generator::data::CapturedFate]>,
+    timing: crate::svg_generator::data::CallTiming,
+) -> String {
+    use crate::facts::call_relationships::CaptureFate::*;
+    let f = styled_name_html(my_name);
+    use crate::svg_generator::data::CallTiming;
+    let prefix = match timing {
+        CallTiming::Never => return format!("{f} is moved before the arguments are evaluated. The call never starts."),
+        CallTiming::AfterArguments => format!("{f} is moved before the arguments are evaluated. If they finish, "),
+        CallTiming::Direct => String::new(),
+    };
+    let mut msg = format!(
+        "{prefix}{f} is moved into the call (FnOnce::call_once takes its receiver by value). After the move, {f} cannot be called again unless it is reinitialized");
+    for fate in fates.into_iter().flatten() {
+        let s = styled_name_html(&fate.name);
+        let outcomes = &fate.outcomes;
+        let known: Vec<_> = outcomes.iter().filter_map(|outcome| match outcome {
+            Dropped if fate.needs_drop => Some("dropped during the call"),
+            Dropped => Some("consumed during the call (it has nothing to drop)"),
+            Returned => Some("moved out as the call's result"),
+            Transferred => Some("transferred out of the closure during the call"),
+            ScopeEnd => Some("kept until it goes out of scope (it has nothing to drop)"),
+            NoExit | Unknown => None,
+        }).collect();
+        if known.is_empty() { continue; }
+        let after_arguments = timing == CallTiming::AfterArguments;
+        let (condition, verb, tail) = match known.as_slice() {
+            [_] if outcomes.contains(&Returned) && outcomes.contains(&NoExit) && !outcomes.contains(&Unknown) =>
+                ("If the call returns, ", "is", "moved out of the closure as the call's result".to_owned()),
+            [_] if outcomes.len() == 1 => (
+                if after_arguments { "If the call starts, " } else { "" },
+                "is",
+                if outcomes.contains(&Returned) { "moved out of the closure as the call's result".to_owned() } else { known[0].to_owned() },
+            ),
+            _ => (if after_arguments { "If the call starts, " } else { "" }, "may be", known.join(" or ")),
+        };
+        let subject = if fate.borrowed {
+            let the = if condition.is_empty() { "The" } else { "the" };
+            format!("{the} value held in {f}'s capture of {s}")
+        } else {
+            format!("{s}, which {f} captured,")
+        };
+        msg.push_str(&format!(". {condition}{subject} {verb} {tail}"));
+    }
+    msg
+}
+
+/// At a conditional drop, rustc tests whether the binding currently holds
+/// a closure. Calls and moves can explain why the slot is empty.
+pub fn event_dot_closure_go_out_of_scope_maybe_moved(lead: &str, my_name: &String, count: usize, called: bool, moved: bool) -> String {
+    let name = styled_name_html(my_name);
+    let capture = if count == 1 { "resource is" } else { "resources are" };
+    let reason = match (called, moved) {
+        (true, true) => " A consuming call or a move takes the closure out of the binding.",
+        (true, false) => " A consuming call takes the closure out of the binding.",
+        (false, true) => " A move takes the closure out of the binding.",
+        _ => "",
+    };
+    format!("{lead}. Its captured {capture} dropped here if {name} still holds the closure (Rust tracks this with a runtime drop flag).{reason}")
+}
+
+
+/* Arrow titles, and the other tooltip prose the renderers used to build
+ * inline. The renderers (`data.rs`, `timeline_panel.rs`) choose
+ * geometry; the words live here, so every message can be checked
+ * against Rust's semantics in one file. */
+
+use crate::svg_generator::data::{DeepPlace, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
+
+// set style for code string
+pub(crate) static SPAN_BEGIN : &'static str = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
+pub(crate) static SPAN_END : &'static str = "&lt;/span&gt;";
+
+/// A name in code font for a tooltip, escaped (see `escape_tooltip_name`).
+/// Structured place/value phrases render via `PlacePhrase::to_html` instead.
+pub fn styled_name_html(name: &str) -> String {
+    code_html(name)
+}
+
+pub(crate) fn code_html(name: &str) -> String {
+    SPAN_BEGIN.to_string() + &escape_tooltip_name(name) + SPAN_END
+}
+
+/// Whether `r` is a function (a call's result comes from it).
+fn is_fn_rap(r: &ResourceTy) -> bool {
+    r.extract_rap().is_some_and(|rap| rap.is_fn())
+}
+
+pub fn arrow_title(e: &crate::svg_generator::data::GivenArrow) -> String {
+    use crate::svg_generator::data::GivenArrow;
+    match e {
+        GivenArrow::Copy{ is_partial, from, to, closure_value, .. } => {
+            if *is_partial { String::from("Partial copy") }
+            // `let g = keep(|| s.len());`: the call returns the closure
+            // (#686); nothing is captured from `keep`.
+            else if to.is_closure() && is_fn_rap(from) { String::from("Closure returned") }
+            else if to.is_closure() && !*closure_value { String::from("Closure capture (copy)") }
+            else { String::from("Copy") }
+        },
+        // Move/StaticBorrow/MutableBorrow into a closure binding are
+        // closure captures — the renderer's `from … to …` template
+        // (in render_arrow, via `arrow_full_title`) reads e.g. "Closure capture (move)" as
+        // "Closure capture (move) from s to f", which scans more
+        // clearly than a bare "Move" arrow into a closure.
+        GivenArrow::Move{ is_partial, from, to, closure_value, .. } => {
+            if *is_partial { String::from("Partial move") }
+            else if to.is_closure() && is_fn_rap(from) { String::from("Closure returned") }
+            else if to.is_closure() && !*closure_value { String::from("Closure capture (move)") }
+            else { String::from("Move") }
+        },
+        GivenArrow::StaticBorrow{ is_partial, is_reborrow, to, via, .. } => {
+            if *is_partial { String::from("Partial immutable borrow") }
+            // A closure capturing `*r` through a reference r (#277).
+            // A closure a call returned keeps the borrow (#686); its
+            // suffix says why (`arrow_borrow_via_call_suffix`).
+            else if to.is_closure() && *is_reborrow && !returned_closure(via) { String::from("Closure capture (immutable reborrow)") }
+            else if to.is_closure() && !returned_closure(via) { String::from("Closure capture (immutable borrow)") }
+            else if *is_reborrow { String::from("Immutable reborrow") }
+            else { String::from("Immutable borrow") }
+        },
+        GivenArrow::MutableBorrow{ is_partial, is_reborrow, to, via, .. } => {
+            if *is_partial { String::from("Partial mutable borrow") }
+            else if to.is_closure() && *is_reborrow && !returned_closure(via) { String::from("Closure capture (mutable reborrow)") }
+            else if to.is_closure() && !returned_closure(via) { String::from("Closure capture (mutable borrow)") }
+            // Reborrow: `let r2 = &mut *r;` with r: `&mut T` borrows
+            // *through* r — r can't be used while r2 is live and usable
+            // again afterwards. Distinct from `&mut r`, which is a
+            // fresh borrow of the variable r itself (r2: `&mut &mut T`).
+            else if *is_reborrow { String::from("Mutable reborrow") }
+            else { String::from("Mutable borrow") }
+        },
+        // Reached only when the callee isn't a Function RAP — a call
+        // through a closure variable (`f(&x)`, `g(r)`); calls to real
+        // fns get their reference-passing title from render_arrow's
+        // function-target arm instead. Deliberately no "reborrow"
+        // wording here: whether `g(r)` reborrows or moves `r` depends
+        // on the callee's parameter type, which this event doesn't
+        // carry for the closure case, and passing a `&T` is a copy.
+        GivenArrow::PassByMutableReference{ .. } => {
+            String::from("Pass by mutable reference")
+        },
+        GivenArrow::PassByStaticReference{ .. } => {
+            String::from("Pass by immutable reference")
+        },
+        _ => panic!("internal state: given arrow has no pass-by-reference title"),
+    }
+}
+
+/// The title of the arrow from a function to the caller (`f` returns a
+/// value): `copy` for a Copy-typed value, `named_call` when the callee is
+/// a real function rather than a constructor or macro. An overloaded
+/// operator's result (D19) is named by its expression, `a + b`, never by
+/// the operator's symbol or method.
+pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &Function) -> String {
+    // (txfix19: a result the function builds into what it returns,
+    // `Tag { label: s + "!" }`, `Some(String::from("x"))`: the value flow's
+    // `returned_paths` says where. The caller receives the enclosing value,
+    // never the result itself.)
+    if f.mir_result && !f.result_path.is_empty() {
+        return format!("{} becomes part of the value returned to the caller", crate::svg_generator::svg_frontend::statement::upper_first_plain(&function_result_in_path(f, &f.result_path)));
+    }
+    if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) || w_is_method_call(f) {
+        let result = function_result(f, "value");
+        return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };
+    }
+    match (copy, named_call) {
+        // (lfQ, R7: "the value the inline closure returns", never "the
+        // inline closure()".)
+        (true, _) if f.inline_closure => format!("Copy of {} to the caller", call_returns(f, "the value")),
+        (true, true) => format!("Copy of the value {}() returns to the caller", styled_fn),
+        (true, false) => format!("Copy from {} to the caller", styled_fn),
+        _ => format!("Move from {} to the caller", styled_fn),
+    }
+}
+
+/// D19: the borrower an operator's call is, in the student's words: the
+/// expression as written (`a == b`, `v[i]`, `*r`), never the trait's
+/// method (`eq`, `index`, `deref`). With no expression written (a deref
+/// coercion), the operation alone.
+pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
+    operator_borrower_phrase(method, expression).to_plain()
+}
+
+pub(crate) fn operator_borrower_phrase(method: &str, expression: Option<&str>) -> crate::facts::place_wording::PlacePhrase {
+    use crate::facts::place_wording::PlacePhrase;
+    match (method, expression) {
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => PlacePhrase::lead("the comparison ", PlacePhrase::code(e)),
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => PlacePhrase::plain("a comparison"),
+        ("index" | "index_mut", Some(e)) => PlacePhrase::lead("the indexing ", PlacePhrase::code(e)),
+        ("index" | "index_mut", None) => PlacePhrase::plain("an index expression"),
+        ("deref" | "deref_mut", Some(e)) => PlacePhrase::code(e),
+        ("deref" | "deref_mut", None) => PlacePhrase::plain("an implicit dereference"),
+        (m, Some(e)) if m.ends_with("_assign") => PlacePhrase::lead("the compound assignment ", PlacePhrase::code(e)),
+        (_, Some(e)) => PlacePhrase::lead("the expression ", PlacePhrase::code(e)),
+        (_, None) => PlacePhrase::plain("an operator expression"),
+    }
+}
+
+pub fn field_carried_with(field: &str, into: &str, parent: &str, dest: &str) -> String {
+    format!("{} travels with {} when the whole value moves into {}, becoming {}",
+        styled_name_html(field), styled_name_html(parent), styled_name_html(dest), styled_name_html(into))
+}
+
+pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
+    use crate::facts::semantics::LoanKind;
+    match LoanKind::from(loan.kind) {
+        // (rtfix1 F11: a unique borrow of `*r`, a closure's capture through
+        // an immutable `&mut` binding, is a mutable reborrow of what r points
+        // to; rustc's unique immutable borrow is of the binding r.)
+        LoanKind::Unique if loan.lender.starts_with('*') => Some("mutable"),
+        LoanKind::Mutable => Some("mutable"), LoanKind::Shared => Some("shared"), LoanKind::Unique => Some("unique immutable"), _ => None,
+    }
+}
+
+/// A release arrow whose end the drawing model proves (single-source
+/// renderer): the holder holds this loan where it ends, so no "If … holds"
+/// hedge (G5's hedge is for loans it only may hold). `place` is the
+/// borrowed place as the lender's column shows it.
+pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value: &str, on_path: bool) -> String {
+    let path = if on_path { "On this path, " } else { "" };
+    format!("{path}{}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {place}. Ending the borrow doesn't move the {value}",
+        styled_name_html(holder))
+}
+
+pub(crate) enum ReleaseLink {
+    Field(String),
+    Call,
+    Option,
+    Direct,
+    Tracked,
+}
+
+/// D78: the end of a loan the holder's region contains beside others,
+/// one of several lenders it could refer to (`longest(&string1,
+/// &string2)`): the borrow checker kept each borrowed until the holder's
+/// last use. This is a restriction on the lender, not proof of which
+/// reference reached the holder at run time.
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, still_live: bool, downgraded: bool, link: ReleaseLink) -> String {
+    // (`lender` is the place as words, already styled.)
+    let holder = styled_name_html(holder);
+    let end = if downgraded {
+        format!("On paths where {holder}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here")
+    } else if conditional && still_live {
+        format!("On paths where this {kind} borrow of {lender} is still live, it ends here")
+    } else if conditional {
+        format!("On paths where this {kind} borrow of {lender} was made, it ends here")
+    } else {
+        format!("The {kind} borrow of {lender} ends")
+    };
+    let why = match link {
+        ReleaseLink::Field(field) => format!("Using {holder} to access {field} kept {lender} borrowed"),
+        ReleaseLink::Call if conditional => format!("The borrow checker includes {lender} among the possible sources of {holder}"),
+        ReleaseLink::Call => format!("The borrow checker kept {lender} borrowed while {holder} was in use"),
+        ReleaseLink::Option => format!("Rust tracks this loan through the reference that {holder} can hold in Some"),
+        ReleaseLink::Direct => format!("The borrow checker kept {lender} borrowed because {holder} could refer to it"),
+        ReleaseLink::Tracked => format!("The borrow checker tracked this loan through {holder}"),
+    };
+    format!("{end}. {why}. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
+}
+
+/// An end arrow is anchored on the lender's column. Only an identified
+/// loan supplies its kind and borrowed place. A holder can carry different
+/// loans on different incoming paths.
+pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy,
+    of_ref_var: bool, loan: Option<&crate::facts::LoanInfo>, kind: Option<&str>,
+    payload: Option<&(String, &'static str)>, named_end: Option<bool>,
+    from_places: &[crate::facts::PlaceId], to_places: &[crate::facts::PlaceId]) -> String {
+    let holder = styled_name_html(&from.name());
+    if from.is_same_underlying(to) {
+        return format!("{holder}'s borrow ends (what it borrows from isn't shown)");
+    }
+    if let Some((parent, kind)) = payload {
+        let parent = styled_name_html(parent);
+        return format!("{holder}'s {kind} borrow of the value inside {parent} ends. This borrow no longer restricts access to {parent}");
+    }
+    let column = styled_name_html(&to.name());
+    let box_payload = loan.is_some_and(|l| l.box_payload && to_places.iter().any(|p| l.whole.contains(p)) && l.lender != to.name());
+    let place = match loan {
+        Some(l) if of_ref_var && l.lender == to.name() => crate::facts::place_wording::reference_slot(&column),
+        Some(l) if to.is_ref() && l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()) =>
+            crate::facts::place_wording::data_behind(&column),
+        Some(_) if box_payload => crate::facts::place_wording::contents_of(&column),
+        Some(l) if l.lender == to.name() =>
+            styled_name_html(&l.lender),
+        _ if of_ref_var => crate::facts::place_wording::reference_slot(&column),
+        _ if matches!(to, ResourceTy::Value(r) if r.is_ref()) => crate::facts::place_wording::data_behind(&column),
+        _ => column.clone(),
+    };
+    if let (Some(kind), Some(l)) = (kind, loan) {
+        let temporary = l.temp_borrow.filter(|(binding, _)| l.issuance_path.is_empty()
+            && from.extract_rap().and_then(|r| r.ref_local()) == Some(*binding)
+            && l.lender_local.is_some() && to.extract_rap().and_then(|r| r.owner_local()) == l.lender_local);
+        let named = from_places.iter().any(|p| l.direct_holder.as_ref() == Some(p)
+                || l.kind == crate::facts::schema::FactBorrowKind::Unique && l.direct_holders.contains(p))
+            && (l.lender == to.name() || l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()));
+        if l.runs && l.issued_on.is_none() && (temporary.is_some() || named) {
+            let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::holds_copy_value(to), |(_, glue)| !glue);
+            let value = if plain { "value" } else { "resource" };
+            let access = if box_payload { &column } else { &place };
+            return format!("{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
+        }
+        let same_owner = to.extract_rap().and_then(|r| r.scope_local())
+            .is_some_and(|local| l.lender_local == Some(local));
+        if l.runs && same_owner && to_places.iter().any(|p| l.whole.contains(p)) && named_end == Some(true)
+        {
+            let path = if l.issued_on.is_some() || !l.issuance_path.is_empty() {
+                "On this path, "
+            } else { "" };
+            let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
+            let access = if box_payload { &column } else { &place };
+            return format!("{path}{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
+        }
+    }
+    let borrow = kind.map_or_else(|| "borrow".to_string(), |kind| format!("{kind} borrow"));
+    let downgraded_holder = kind == Some("mutable")
+        && !from.extract_rap().is_some_and(|r| r.is_mutref())
+        && loan.is_some_and(|l| {
+            let mut_store = from_places.iter().any(|p| {
+                l.holder_stores.iter().any(|s| {
+                    s.place.local == p.local.index() && s.kind == crate::facts::FactBorrowKind::Mut
+                })
+            });
+            !mut_store
+                && !from_places
+                    .iter()
+                    .any(|p| l.direct_holders.iter().any(|h| h.local == p.local))
+        });
+    let mut title = if downgraded_holder {
+        format!("If {holder} keeps a {borrow} affecting {place} live, that borrow ends here. It no longer restricts access to {place}")
+    } else {
+        format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}")
+    };
+    // (lfQ, 1888: a reference slot's possible end states only the slot's
+    // restriction. The slot's reference was never moved into the holder,
+    // and the movement clause is per-kind boilerplate (teaching contract §2).)
+    if named_end == Some(false) && !of_ref_var && loan.is_some_and(|l| l.runs && to_places.iter().any(|p| l.whole.contains(p)))
+    {
+        let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
+        title.push_str(&format!(". Ending the borrow doesn't move the {value}"));
+    }
+    title
+}
+
+pub fn event_dot_copy_field_returned(field: &str, parent: &str) -> String {
+    format!("{} moves as a whole to the caller, carrying {} with it. The field is still Copy",
+        styled_name_html(parent), styled_name_html(field))
+}
+
+/// The copy transfers the shared reference in the element. The borrow
+/// checker may retain extra restrictions from the array's common lifetime.
+pub(crate) fn array_reference_copy(
+    holder: &str, element: &str, lender: &str, mutable: bool, read_only: bool,
+    restrictions: &std::collections::BTreeSet<String>,
+) -> String {
+    let holder = styled_name_html(holder);
+    let element = styled_name_html(element);
+    let mut title = format!("{holder} is a reference copied out of {element}. It points to {lender}");
+    if mutable {
+        title.push_str(&format!(". {holder} gives shared access. The borrow checker keeps the mutable borrow of {lender} live while {holder} is in use"));
+    } else {
+        title.push_str(&format!(". {holder} immutably borrows a resource and can read it"));
+        if read_only {
+            title.push_str(&format!(". {lender} is read-only while the borrow is live"));
+        }
+    }
+    if !restrictions.is_empty() {
+        let names: Vec<_> = restrictions.iter().cloned().collect();
+        title.push_str(&format!(". Through the array's common lifetime, the borrow checker also keeps {} borrowed while {holder} is in use", join_names(&names)));
+    }
+    title
+}
+
+/// The full title of an arrow between two columns: `arrow_title`, then
+/// where it comes from and goes to, then the special cases (a returned
+/// call result, an `Rc` call, a borrow ending, a `break` alternative, a
+/// borrow a call result keeps).
+pub fn arrow_full_title(arrow: &crate::svg_generator::data::GivenArrow, from: &ResourceTy, to: &ResourceTy, option_ref: bool) -> String {
+    use crate::svg_generator::data::GivenArrow;
+    if let GivenArrow::Move { carried_with: Some((parent, dest)), .. } = arrow {
+        if !matches!(to, ResourceTy::Caller | ResourceTy::Anonymous) {
+            return field_carried_with(&from.name(), &to.name(), parent, dest);
+        }
+    }
+    let mut title = arrow_title(arrow);
+    // complete title
+    let styled_from_string = styled_name_html(&from.name());
+    title = format!("{} from {}", title, styled_from_string);
+    let styled_to_string = styled_name_html(&to.name());
+    // A by-value capture of a closure literal passed to a call
+    // goes into the closure, which is then passed to the callee.
+    let into_closure = matches!(arrow,
+        GivenArrow::Move { into_closure: true, .. } | GivenArrow::Copy { into_closure: true, .. });
+    title = if into_closure {
+        format!("{} into the closure passed to {}", title, styled_to_string)
+    } else {
+        format!("{} to {}", title, styled_to_string)
+    };
+    // `for w in words`: the arrow into the loop variable moves one
+    // element out of the collection, not the collection (#850).
+    if let GivenArrow::Move { loop_head: LoopHead::Collection, .. } = arrow {
+        title = format!("Move of each element of {} to {}", styled_from_string, styled_to_string);
+    }
+    // `for y in ys` with Copy elements: each is copied (#1372).
+    if let GivenArrow::Move { loop_head: LoopHead::CollectionCopy, .. } = arrow {
+        title = format!("Copy of each element of {} to {}", styled_from_string, styled_to_string);
+    }
+    // `for (s, k) in names`: one arrow per binding, for the part of each
+    // element it gets (#1390).
+    if let GivenArrow::Move { loop_head: LoopHead::Part { path, copy, .. }, .. } = arrow {
+        let what = if *copy { "Copy" } else { "Move" };
+        title = format!("{} of {} to {}", what, element_part("each element", path, &styled_from_string), styled_to_string);
+    }
+    if let (GivenArrow::Move { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (arrow, from) {
+        if f.mir_result && f.callable_result && !to.is_closure() {
+            title = arrow_callable_result(f, &styled_to_string);
+        } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()
+            // (D17/D22: a method the source calls on a receiver, `s1.clone`,
+            // is named whole, never by the bare method.)
+            || w_is_method_call(f) || f.chained_method) {
+            // (D19: an overloaded operator's result, by its expression as
+            // written, never the operator's symbol or method alone. Only the
+            // single renderer sets `written`.)
+            title = format!("Move from {} to {}", function_result(f, "value"), styled_to_string);
+        }
+    }
+    // A Copy-typed value a call returns (`let n = v.len();`): the
+    // source is the call's result, not a variable (or anything)
+    // named like the callee (#737). Constructors (`Some(5)`) and
+    // macros keep the plain label.
+    if let (GivenArrow::Copy { into_closure: false, .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (arrow, from) {
+        let is_call = f.call_kind.map_or(f.mir_result || !f.mir_constructor && !f.name.ends_with('!'),
+            |kind| kind == crate::facts::semantics::CallKind::Function);
+        if is_call && title.starts_with("Copy from ") {
+            // When `to` gets only part of the result (a pattern or
+            // `?`), mirror the dot's wording (#733): never claim the
+            // call returns the copied value itself.
+            let inside = f.inside.as_deref();
+            // `let x = Some(one());`: the value goes into a Some value
+            // that x holds (#1183).
+            let wrapped = match arrow {
+                GivenArrow::Copy { into_ctor: Some(c), .. } => Some(ctor_value_phrase(c)),
+                _ => None,
+            };
+            let value = function_result_value(f);
+            title = match (inside, wrapped) {
+                (None, Some(w)) if f.mir_result => format!("{styled_to_string} receives {w} holding {value}"),
+                // (agg2: a result the function returns inside what it builds,
+                // `Some(m())`: the caller receives the wrapper.)
+                (None, None) if f.mir_result && matches!(to, ResourceTy::Caller) && !f.result_path.is_empty() =>
+                    format!("{styled_to_string} receives {}", returned_value_containing(&f.result_path, function_result_in_path(f, &f.result_path))),
+                (None, None) if f.mir_result => format!("{styled_to_string} receives {value}"),
+                (None, Some(w)) if f.written.is_some() => format!("Copy of {} into {} held by {}", call_returns(f, "the value"), w, styled_to_string),
+                (None, None) if f.written.is_some() => format!("Copy of {} to {}", call_returns(f, "the value"), styled_to_string),
+                (None, Some(w)) => format!("Copy of the value {}() returns into {} held by {}", styled_from_string, w, styled_to_string),
+                (None, None) => format!("Copy of the value {}() returns to {}", styled_from_string, styled_to_string),
+                (Some(""), _) => format!("Copy to {}", styled_to_string),
+                (Some(w), _) if f.written.is_some() => format!("Copy of {} to {}", call_returns(f, &format!("the value inside the {w}")), styled_to_string),
+                (Some(w @ ("Ok" | "Some")), _) => format!("Copy of the value inside the {} that {}() returns to {}", w, styled_from_string, styled_to_string),
+                (Some(w), _) => format!("Copy of the value inside the {} {}() returns to {}", w, styled_from_string, styled_to_string),
+            };
+        }
+    }
+    // `Rc::clone(&a)` / `a.clone()` / `Rc::downgrade(&a)` make
+    // another owner of the same value; the value isn't moved
+    // or copied (#373).
+    if matches!(arrow, GivenArrow::Move { .. }) {
+        if let Some(f) = from.callable_result() {
+            let acquired = match to {
+                ResourceTy::Value(binding) if !binding.is_fn() && !binding.is_ref() && !binding.is_copy_owner() =>
+                    Some(binding.holds_value()),
+                _ => None,
+            };
+            title = callable_result(&styled_to_string, f, acquired);
+        } else if let Some(call) = rc_call_of(from) {
+            title = arrow_rc_call(&from.name(), &to.name(), call);
+        }
+    }
+    arrow_qualifiers(arrow, title, to, option_ref, false)
+}
+
+/// A deferred store changes the destination wording, not the selected
+/// break, the extent of a borrow, or its relationship to a call.
+pub(crate) fn arrow_qualifiers(arrow: &crate::svg_generator::data::GivenArrow, mut title: String,
+    to: &ResourceTy, option_ref: bool, pending: bool) -> String {
+    use crate::svg_generator::data::GivenArrow;
+    if let GivenArrow::Move { break_alt: Some(alt), .. }
+         | GivenArrow::Copy { break_alt: Some(alt), .. }
+         | GivenArrow::StaticBorrow { break_alt: Some(alt), .. }
+         | GivenArrow::MutableBorrow { break_alt: Some(alt), .. } = arrow {
+        if let Some(skipped) = skipped_break_alt(alt) {
+            return skipped;
+        }
+        title.push_str(&break_alt_if_suffix(alt));
+    }
+    if let GivenArrow::StaticBorrow { via: Some(via), .. }
+         | GivenArrow::MutableBorrow { via: Some(via), .. } = arrow {
+        title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed,
+            &via.tie, via.carrier, &via.passed_on, option_ref, pending));
+    }
+    title
+}
+
+/// A call written on a receiver (`s1.clone`, `iter.collect`).
+fn w_is_method_call(f: &Function) -> bool {
+    !f.inline_closure && f.written.as_deref().is_some_and(|w| w.contains('.') && w != f.name)
+}
+
+pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
+    let call = function_invocation(f);
+    match f.inside.as_deref() {
+        Some("Ok" | "Some") => {
+            let variant = f.inside.as_deref().unwrap();
+            format!("If {call} returns {variant}, move its payload to {destination}")
+        }
+        Some("") if f.inline_closure => format!("Move of a value from the result of {call} to {destination}"),
+        Some("") => format!("Move of part of the result of {call} to {destination}"),
+        Some(wrapper) => format!("Move of the value inside the {wrapper} {call} returns to {destination}"),
+        None => format!("Move of the result of {call} to {destination}"),
+    }
+}
+
+/// The title of the call icon on the dot of an argument passed by
+/// reference (`f(&s)`, `f(&mut s)`): `from_variable` is lent to
+/// `function`.
+pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy, shared_argument: bool) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+    use crate::svg_generator::data::GivenArrow;
+    use crate::svg_generator::svg_frontend::statement::Clause;
+    let styled_from_name = styled_name_html(&from_variable.name());
+    if function.call_receiver == Some(true) {
+        let call = mutable_receiver_call(function);
+        return vec![Clause::new(format!("{styled_from_name} is passed to {call} by mutable reference. The call may read or write it"))];
+    }
+    let styled_fn_name = match &function.operator_phrase {
+        Some(phrase) => phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect(),
+        // (D19: an operator named as one, "passed to the + operator", never
+        // as a call to its symbol.)
+        None if function.operator => format!("the {} operator", styled_name_html(&function.name)),
+        None => styled_name_html(&function.name),
+    };
+    // (A sentence that starts with the operator's words: "The comparison ...".)
+    let fn_subject = match styled_fn_name.strip_prefix("the ") {
+        Some(rest) => format!("The {rest}"),
+        None => styled_fn_name.clone(),
+    };
+    // `k[0].push('!')` with k an array of `&mut String` (#1319): push
+    // writes through the reference in k[0], not through k's value.
+    let styled_via = match arrow {
+        GivenArrow::PassByMutableReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. }
+        | GivenArrow::PassByStaticReference { deep: Some(d @ DeepPlace { elem: Some(_), .. }), .. } =>
+            styled_name_html(&d.via(&from_variable.name())),
+        _ => styled_from_name.clone(),
+    };
+
+        let (implicit, of_ref_var, mutable, reborrow, part) = match arrow {
+            GivenArrow::PassByStaticReference { implicit, of_ref_var, part, .. } => (implicit, *of_ref_var, false, false, part.as_deref()),
+            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, part, .. } => (implicit, *of_ref_var, !shared_argument, *is_reborrow, part.as_deref()),
+            _ => unreachable!("expected a pass-by-reference arrow"),
+        };
+        let reborrow_suffix: String = match arrow {
+            // (D19: an operator's expression doesn't return; it is evaluated.)
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, repointed_reborrow: true, .. } if !(function.operator || function.operator_phrase.is_some()) => format!(
+                " (mutable reborrow — the reference {} held can't be used until {} returns, but {} itself can be given a new reference)",
+                styled_from_name, styled_fn_name, styled_from_name,
+            ),
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
+                " (mutable reborrow — {} can't be used until {} has been evaluated)",
+                styled_from_name, styled_fn_name,
+            ),
+            // (r57k3 B4: only reserved while the arguments run,
+            // `a.push_str(&b.len().to_string())`: a can still be read there.)
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, reserved: true, .. } => format!(
+                " (mutable reborrow — until {1} is called, {0} can still be read; after that, {0} can't be used until {1} returns)",
+                styled_from_name, styled_fn_name,
+            ),
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
+                " (mutable reborrow — {} can't be used until {} returns)",
+                styled_from_name, styled_fn_name,
+            ),
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: false, repointed_reborrow: true, .. } => format!(
+                " (mutable reborrow — the reference {} holds can't be used while the borrow is live, but {} itself can be given a new reference)",
+                styled_from_name, styled_from_name,
+            ),
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: false, .. } => format!(
+                " (mutable reborrow — {} can't be used while the reborrow is live)",
+                styled_from_name,
+            ),
+            _ => String::new(),
+        };
+        // `&self` method on a value with interior mutability
+        // (`c.set(2)` on a Cell, `cell.borrow_mut()`,
+        // `m.lock()`, atomics): the borrow checker sees a
+        // shared borrow, but the value inside can change,
+        // so "reads from" would be false (#203). Not for a callee
+        // that only reads it (`Rc::clone`, `Cell::get`; bkfix3).
+        let interior = match arrow { GivenArrow::PassByStaticReference { interior, .. } => *interior, _ => InteriorAccess::MayChange };
+        let interior_mut = matches!(arrow, GivenArrow::PassByStaticReference { implicit: ImplicitRef::No | ImplicitRef::Autoref | ImplicitRef::Receiver { .. }, .. })
+            && interior != InteriorAccess::ReadOnly
+            && from_variable.extract_rap().map_or(false, |r| r.has_interior_mut());
+        // The same through a shared reference to such a value (`r.set(2)`
+        // with `r: &Cell<i32>`, #1149).
+        let interior_mut_through_ref = matches!(arrow, GivenArrow::PassByStaticReference { pointee_interior_mut: true, .. });
+        // The callee's signature lets it store the reference
+        // (`point(&mut hold, &t)`, #513): the borrow lasts past
+        // the call, until the borrow checker ends it.
+        let stored_suffix: String = match arrow {
+            GivenArrow::PassByStaticReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. }
+            | GivenArrow::PassByMutableReference { stored_in: StoredIn(Some(place), moved_to, copied_to, alternatives, cloned_to, moves_of_clone, made_to), .. } => {
+                let styled_place = styled_name_html(&place.slot);
+                let holder = styled_name_html(&place.holder);
+                // The place's value moves on while the borrow is live
+                // (`let w = hold;`, `let w = pass(hold);`): the borrow
+                // goes with it (#990).
+                let moved_on = match moved_to.as_slice() {
+                    [] => String::new(),
+                    [one] => format!(
+                        ", and after the borrow moves on to {0}, while {0} is in use",
+                        styled_name_html(one),
+                    ),
+                    // Moves in different arms: only one happens (#997).
+                    many if *alternatives => {
+                        let names: Vec<String> = many.iter().map(|n| styled_name_html(n)).collect();
+                        let (last, rest) = names.split_last().expect("two or more");
+                        format!(
+                            ", and after the borrow moves on to {}{} or {} (whichever branch runs), while that variable is in use",
+                            rest.join(", "), if rest.len() > 1 { "," } else { "" }, last,
+                        )
+                    }
+                    many => format!(
+                        ", and after the borrow moves on to {}, while each of them is in use",
+                        many.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>().join(", then "),
+                    ),
+                };
+                // A copy of the place's value (`let w = hold;` with
+                // `hold: Option<&String>`) holds the borrow too (#997),
+                // and so does a clone (`let w = hold.clone();`, #1003):
+                // its references are copies of hold's. (It is called a
+                // clone, not a copy: hold's type needn't be Copy.) So
+                // does another value made from hold's whose type rustc
+                // ties to the borrow (`let w: Vec<&String> =
+                // hold.iter().copied().collect();`, #1015).
+                let also = |names: &[String], one: &str, many: &str| match names {
+                    [] => String::new(),
+                    [n] => format!(", and while {}, {} {}, is in use", styled_name_html(n), one, styled_place),
+                    names => format!(
+                        ", and while {}, {} {}, are in use",
+                        join_names(&names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>()),
+                        many, styled_place,
+                    ),
+                };
+                let copied = also(copied_to, "a copy of", "copies of");
+                let cloned = also(cloned_to, "a clone of", "clones of");
+                // Each value made from another is named with its source
+                // (`x`, made from w, after `let w = hold.clone();`).
+                let mut made = String::new();
+                let mut rest: &[(String, String)] = made_to;
+                while let Some((_, src)) = rest.first() {
+                    let n = rest.iter().take_while(|(_, s)| s == src).count();
+                    let names: Vec<String> = rest[..n].iter().map(|(d, _)| styled_name_html(d)).collect();
+                    made.push_str(&format!(
+                        ", and while {}, made from {}, {} in use",
+                        join_names(&names), styled_name_html(src), if n == 1 { "is" } else { "are" },
+                    ));
+                    rest = &rest[n..];
+                }
+                // A move of a clone's value comes after the clone.
+                let later = if *moves_of_clone { [copied, cloned, made, moved_on] } else { [moved_on, copied, cloned, made] };
+                let sibling_use = if place.sibling_use {
+                    format!(". Use of another field of {holder} can keep this borrow live.")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "; {}'s signature lets it store this reference in {}, so {} stays borrowed while {} is in use{}{}",
+                    styled_fn_name, styled_place, styled_from_name, holder, later.concat(), sibling_use,
+                )
+            }
+            _ => String::new(),
+        };
+        // The argument is one of several `break` values of a
+        // `loop` (`take(loop { if c { break ra; } else {
+        // break rb; } })`, #662): passed only if that `break`
+        // ended the loop. Said right after the argument, as
+        // the reborrow note holds whichever `break` ran.
+        let alt = match arrow {
+            GivenArrow::PassByStaticReference { break_alt: Some(alt), .. }
+            | GivenArrow::PassByMutableReference { break_alt: Some(alt), .. } => Some(alt),
+            _ => None,
+        };
+        let alt_suffix = alt.map_or(String::new(), break_alt_if_suffix);
+        if interior_mut_through_ref {
+            if alt.is_none() && stored_suffix.is_empty() {
+                fn_dot_shared_ref_interior_mut_clauses(&function.name, &from_variable.name(), interior)
+            } else {
+                let msg = fn_dot_shared_ref_interior_mut(&function.name, &from_variable.name(), interior);
+                vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
+            }
+        } else if interior_mut {
+            let msg = fn_dot_shared_borrow_interior_mut(&function.name, &from_variable.name(), interior);
+            vec![Clause::new(alt.map_or(msg.clone(), |a| with_break_alt_lend(&msg, a)) + &stored_suffix)]
+        } else {
+            let kind = if mutable { "mutable" } else { "shared" };
+            let receiver = match implicit {
+                ImplicitRef::Receiver { autoref: true, .. } => " (as self, implicitly borrowed)",
+                ImplicitRef::Receiver { autoref: false, .. } => " (as self)",
+                ImplicitRef::Autoref | ImplicitRef::Comparison { .. } => " (implicitly borrowed)",
+                _ => "",
+            };
+            let access = if mutable { "read or write" } else { "read" };
+            let tail_suffix = format!("{reborrow_suffix}{stored_suffix}");
+            let two = |s1: String, s2: String| {
+                if tail_suffix.is_empty() {
+                    vec![Clause::new(format!("{s1}.")), Clause::new(s2)]
+                } else {
+                    vec![Clause::new(format!("{s1}. {s2}{tail_suffix}"))]
+                }
+            };
+            if let ImplicitRef::ArgumentParts(parts) = implicit {
+                let text = parts
+                    .iter()
+                    .map(|(source, part, part_mut)| {
+                        let part_kind = if *part_mut { "mutable" } else { "shared" };
+                        format!("A {part_kind} reference to {source} goes into {part}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                let has_mut = parts.iter().any(|(_, _, m)| *m);
+                let has_shared = parts.iter().any(|(_, _, m)| !*m);
+                let access_clause = match (has_mut, has_shared) {
+                    (true, true) => format!("{fn_subject} may read or write through the mutable reference and read through the shared reference"),
+                    (true, false) => format!("{fn_subject} may read or write through the reference"),
+                    (false, _) => format!("{fn_subject} may read through the reference"),
+                };
+                two(format!("{text}{alt_suffix}"), access_clause)
+            } else if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
+                vec![Clause::new(format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}{tail_suffix}"))]
+            } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
+                // (rtfix1 F11: a unique capture of `*r` is the closure's
+                // mutable reborrow through `r`, MIR `&mut (*r)`: the closure
+                // writes through it. The unique immutable borrow is of `r`,
+                // the binding, which the capture's arrow states.)
+                let how = if *unique && !place.starts_with('*') { "unique immutable reference" } else if mutable || *unique { "mutable reference" } else { "reference" };
+                let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
+                vec![Clause::new(format!("{fn_subject} captures {} by {how}{alt_suffix}{access}{tail_suffix}", styled_name_html(place)))]
+            } else if let ImplicitRef::MacroArg { place, written, copy } | ImplicitRef::FormatArg { place, written, copy } = implicit {
+                let purpose = if matches!(implicit, ImplicitRef::FormatArg { .. }) { " for formatting" } else { "" };
+                let operand = place.as_deref().map(styled_name_html).unwrap_or_else(|| "its argument".into());
+                // (clfix1, maintainer 12-10; txfix16: a Copy operand, a shared
+                // reference or an `i32` such as `*y` behind `&mut i32`, could
+                // never be moved: no "isn't moved" for it.)
+                let kept = if *copy { String::new() }
+                    else if place.is_some() { format!(", so {operand} isn't moved") }
+                    else { ", so the borrow doesn't move the argument".into() };
+                match (written, place) {
+                    // (txfix2: the operand is a borrow the student wrote, `&s`:
+                    // the macro is handed that reference; nothing implicit.)
+                    (Some((w, m)), Some(_)) => {
+                        let how = if *m { "mutable" } else { "shared" };
+                        vec![Clause::new(format!("The {how} reference {} is passed to {styled_fn_name}{purpose}{alt_suffix}{kept}{tail_suffix}", styled_name_html(w)))]
+                    }
+                    _ => vec![Clause::new(format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}{kept}{tail_suffix}"))],
+                }
+            } else if let ImplicitRef::Comparison { place } | ImplicitRef::Receiver { place, .. } = implicit {
+                if matches!(implicit, ImplicitRef::Receiver { .. }) && from_variable.is_ref()
+                    && !of_ref_var && place.as_deref() == Some(&format!("*{}", from_variable.name())) {
+                    two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                } else if let Some(part) = part.filter(|_| place.as_deref().is_some_and(|p| p == from_variable.name().as_str())) {
+                    // (sp1 A3: the receiver is a part of the column, by MIR.)
+                    two(format!("A {kind} reference to {part} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
+                } else if let Some(p) = place {
+                    let operand = styled_name_html(p);
+                    two(format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
+                } else {
+                    two(format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}"), format!("It may {access} through that reference"))
+                }
+            } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
+                if let Some(part) = part.filter(|_| styled_via == styled_from_name) {
+                    two(format!("A {kind} reference to {part} (through {styled_via}) is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                } else {
+                    two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                }
+            } else if let Some(part) = part.filter(|_| styled_via == styled_from_name) {
+                // (sp1 A3: the operand is a part of the column, by MIR,
+                // `&mut slots[0]`: never "slots is passed".)
+                two(format!("A {kind} reference to {part} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
+            } else {
+                two(format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
+            }
+        }
+}
+
+pub(crate) fn mem_transfer(effect: crate::facts::call_wording::ReferenceArgument, destination: Option<&str>) -> &'static str {
+    use crate::facts::call_wording::ReferenceArgument::*;
+    match (effect, destination.is_some()) {
+        (Replace, true) => "The call stores the replacement in the borrowed place and returns the old value to ",
+        (Replace, false) => "The call stores the replacement in the borrowed place and returns the old value.",
+        (Take, true) => "The call stores the type's default value in the borrowed place and returns the old value to ",
+        (Take, false) => "The call stores the type's default value in the borrowed place and returns the old value.",
+        (Swap, _) => "The values in the two borrowed places exchange places.",
+    }
+}
+
+/// The end of a column at the closing `}` of a `loop` that nothing
+/// breaks out of (#1057): the code never gets past it, but the variable
+/// isn't dropped here. It is still in scope (and an owner still owns its
+/// resource) on every path that keeps looping, and leaves only where the
+/// loop is left: at the exits drawn above it (`return`, `?`, a panic),
+/// or never. `owns`: it holds a resource that would be dropped; `moved`:
+/// the loop moves it, at one of those exits.
+pub fn event_dot_loop_runs_on(my_name: &str, owns: bool, exits: LoopExits, moved: bool, overwritten: bool) -> String {
+    let n = styled_name_html(my_name);
+    let head = if owns {
+        format!("{n} is still alive while the loop keeps running")
+    } else {
+        format!("{n} is still in scope while the loop keeps running")
+    };
+    // (`overwritten`: an assignment in the loop also drops what it held,
+    // on a later pass.)
+    match (exits, owns) {
+        (LoopExits::Dropping, true) if overwritten && moved => format!("{head}; it's moved or dropped at the exits above, or dropped by an assignment in the loop that gives {n} a new value"),
+        (LoopExits::Dropping, true) if overwritten => format!("{head}; what it holds is dropped at the exits above, or by an assignment in the loop that gives {n} a new value"),
+        (LoopExits::Dropping, true) if moved => format!("{head}; it's moved or dropped only at the exits above"),
+        (LoopExits::Dropping, true) => format!("{head}; it's dropped only at the exits above"),
+        (LoopExits::Dropping, false) => format!("{head}; it goes out of scope only at the exits above"),
+        (LoopExits::None, true) => format!("{head}; this loop never ends, so {n} is never dropped"),
+        (LoopExits::None, false) => format!("{head}; this loop never ends, so {n} never goes out of scope"),
+        (LoopExits::Other, _) => head,
+    }
+}
+
+/// A scope end after the resource was moved out on every path that
+/// reaches it: there is nothing left to drop.
+pub fn event_dot_no_resource_dropped_suffix() -> String {
+    ". No resource is dropped.".to_owned()
+}
+
+/// A scope end that drops the column's resource; `drop_note` is the
+/// column's own addition (see `ResourceAccessPoint::drop_note`).
+pub fn event_dot_resource_dropped_suffix(drop_note: &DropNote) -> String {
+    format!(". Its resource is dropped{}.", drop_note.as_suffix())
+}
+
+
+/// The title of the line drawn while a reference column is live and can
+/// write (`mutable`) or only read what it points to.
+pub fn ref_line_holds_reference(styled_name: &str, mutable: bool) -> String {
+    if mutable {
+        format!("{} holds a mutable reference", styled_name)
+    } else {
+        format!("{} holds a reference", styled_name)
+    }
+}
+
+/// The title of the line drawn while a reference column is live and its
+/// referent can't be written through it.
+pub fn ref_line_holds_immutable_reference(styled_name: &str) -> String {
+    format!("{} holds an immutable reference", styled_name)
+}
+
+/* Approximation notes (`ApproxNote`): what a figure simplifies, added to
+   the tooltip of a dot drawn on the construct anyway. Each is one
+   sentence in parentheses that says what RustViz doesn't draw, never
+   that what it draws is complete. */
+
+// On a loop's first dot drawn for a pass (#853), one per loop. The
+// figure shows the body once; the loop may run it any number of times
+// (also none, or once before a `break`), so this says no more than that.
+// `declares`: the loop declares variables (its pattern, a `let` in its
+// body, a `while let` binding), which every pass that gets there
+// makes anew. `at_most_once`: every pass leaves the loop (#1467), so it
+// never runs more than once, but a `while` / `for` may not run at all.
+pub fn approx_note_loop(declares: bool, at_most_once: bool) -> String {
+    if at_most_once {
+        let fresh = if declares { " Each pass gets fresh local variables." } else { "" };
+        format!("(RustViz shows one pass. The body runs at most once.{fresh})")
+    } else if declares {
+        "(RustViz shows one pass. Each pass gets fresh local variables.)".to_owned()
+    } else {
+        "(RustViz draws one pass through this loop.)".to_owned()
+    }
+}
+
+// A `loop` (or an irrefutable `while let`) no back edge of which runs:
+// no pass comes back to its start, so the pass drawn is all of it.
+// (r57k4 E3a: not "every path through its body leaves the loop": a path
+// can also stay in it for ever, an endless inner `loop`.)
+pub fn approx_note_loop_once() -> String {
+    "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)".to_owned()
+}
+
+/// Why a region never runs (`facts::notes::DeadCause`), with its panel row.
+pub enum DeadWhy { Pattern(Option<usize>), Unreachable, Unknown }
+
+// On the strokes beside code that never runs (answer 4, N2): rows `lo`
+// to `hi` (panel lines) are checked by the borrow checker but no path
+// that runs reaches them. `None`: the code just below the stroke (which
+// names no row past its own).
+// `within`: the function or closure the code is in, where another one's
+// code shares its rows.
+// `unreachable`: the rows in the region (panel lines) holding code no
+// path reaches at all, which the borrow checker doesn't check.
+pub(crate) fn note_dead_region_clauses(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Clause>) {
+    use crate::svg_generator::svg_frontend::statement::Clause;
+    let all_unreachable = matches!(&why, DeadWhy::Unreachable);
+    let code = match rows {
+        Some((lo, hi)) if lo == hi => format!("the code on L{lo}"),
+        Some((lo, hi)) => format!("the code from L{lo} to L{hi}"),
+        None => "the code just below this".to_owned(),
+    };
+    let code = match within {
+        Some(body) => format!("In {body}, {code}"),
+        None => format!("T{}", &code[1..]),
+    };
+    let why = match why {
+        DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
+        DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
+        DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
+    };
+    let first = format!("{code} never runs{why}.");
+    let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
+        else { checked_sentence(unreachable) };
+    let text = format!("{first} {checked}");
+    (text, vec![Clause::new(first), Clause::new(checked)])
+}
+
+/// lfI (K13): code that never runs on a row whose other code runs (a
+/// one-line `else { … }` after a pattern that always matches), on the
+/// marks of that row.
+pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, unreachable: &[(usize, usize)]) -> String {
+    let all_unreachable = matches!(&why, DeadWhy::Unreachable);
+    let code = match row {
+        Some(row) => format!("some of the code on L{row}"),
+        None => "some of the code on this line".to_owned(),
+    };
+    let code = match within {
+        Some(body) => format!("In {body}, {code}"),
+        None => format!("S{}", &code[1..]),
+    };
+    let why = match why {
+        DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
+        DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
+        DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
+    };
+    let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
+        else { checked_sentence(unreachable) };
+    format!("{code} never runs{why}. {checked}")
+}
+
+// On the marks at a join only the borrow checker reaches, where no code
+// that never runs is drawn beside it (N2): the path into it never runs.
+pub fn note_checked_join(why: DeadWhy) -> String {
+    match why {
+        DeadWhy::Pattern(Some(row)) => format!("The path on which the pattern at L{row} fails never runs: it always matches. The borrow checker still checks that path as if it could run."),
+        _ => "The borrow checker also checks a path that reaches this point but never runs.".to_owned(),
+    }
+}
+
+// On the receiver's dot of `c.borrow()` / `c.borrow_mut()` (c a RefCell;
+// #685). The compile-time shared borrow is what's drawn; RefCell's own
+// run-time borrow lasts until the Ref / RefMut is dropped (whose drop
+// may itself be drawn, as a temporary's).
+pub fn approx_note_refcell(method: &str) -> String {
+    let guard = if method == "borrow_mut" { "RefMut" } else { "Ref" };
+    format!(
+        "(RefCell also tracks this borrow at run time, until the {} that {} returns is dropped; RustViz doesn't draw run-time borrows.)",
+        guard, styled_name_html(method)
+    )
+}
+
+// On the receiver's dot of `m.lock()` (Mutex), `l.read()` / `l.write()`
+// (RwLock; #685). `reading`: Some for an RwLock.
+pub fn approx_note_lock(kind: &str, method: &str, reading: Option<bool>) -> String {
+    let how = match reading {
+        Some(true) => " for reading",
+        Some(false) => " for writing",
+        None => "",
+    };
+    format!(
+        "(The {} stays locked{} until the guard that {} returns is dropped; RustViz doesn't draw the lock.)",
+        kind, how, styled_name_html(method)
+    )
+}
+
+// On p's dot where `*p` reads or writes through the raw pointer p
+// (#194): it's drawn on p's column only.
+pub fn approx_note_raw_deref(name: &str) -> String {
+    format!(
+        "({0} is a raw pointer; RustViz doesn't show this on what {0} points to.)",
+        styled_name_html(name)
+    )
+}
+
+// On the first binding's dot at the end of the block of `let r = if c {
+// &String::from("x") } else { &s };` (#1383): the temporary a branch
+// borrows, which Rust extends to the end of the block, has no column.
+pub fn approx_note_branch_extended_temp(name: &str, code: Option<&str>, line: usize) -> String {
+    let what = match code {
+        Some(c) => format!("{} on line {}", styled_name_html(c), line),
+        None => format!("the borrow of a temporary on line {}", line),
+    };
+    format!(
+        "(If {} ran, the temporary it borrows is dropped here: The original binding of {} extended the temporary’s lifetime to the end of this block. RustViz doesn't draw a column for this temporary.)",
+        what,
+        styled_name_html(name)
+    )
+}
+
+// On p's first dot for `let p = &mut x as *mut T;` (#194): x's column
+// draws no borrow for p. (txfix18 C083: it does draw the reference borrow
+// `&mut x` that the cast converts, a loan the cast alone uses, so the
+// note doesn't say x's column "shows nothing here".)
+pub fn approx_note_raw_cast(name: &str, lender: &str) -> String {
+    format!(
+        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows: the reference to {1} that the cast converts is used only by the cast, and nothing on {1}'s column stands for {0}.)",
+        styled_name_html(name), styled_name_html(lender)
+    )
+}
+
+// On the collection's dot for `*slots[0]` with slots[0] a reference
+// (#689): which variable it borrows from isn't known statically.
+pub fn approx_note_element_ref(place: &str) -> String {
+    format!(
+        "(RustViz doesn't follow {} to what it points to, so this isn't drawn on the variable it borrows from.)",
+        styled_name_html(place)
+    )
+}
+
+// On the first dot of a closure with captures (#133, #278, #347).
+pub fn approx_note_closure(name: &str) -> String {
+    format!(
+        "(RustViz draws {0}'s captures here; the uses in {0}'s body aren't drawn where {0} is called.)",
+        styled_name_html(name)
+    )
+}
+
+// clos1: the same, for a closure whose body is drawn inline, in a frame
+// over the rows it is written on (`closure_inline`).
+pub fn approx_note_closure_inline(name: &str) -> String {
+    format!(
+        "(RustViz draws {0}'s captures here and {0}'s body in the frame where it is written; that code runs each time {0} is called.)",
+        styled_name_html(name)
+    )
+}
+
+// On the first dot of a variable holding an async block (#135).
+pub fn approx_note_async_block(name: &str) -> String {
+    format!(
+        "(RustViz doesn't draw the async block's body, which runs when {} is polled.)",
+        styled_name_html(name)
+    )
+}
+
+// On the first dot of a variable holding the future an async fn call
+// returns (#135).
+pub fn approx_note_async_call(name: &str, fn_name: &str) -> String {
+    format!(
+        "({1} is an async fn; RustViz doesn't draw its body, which runs when {0} is polled.)",
+        styled_name_html(name), styled_name_html(fn_name)
+    )
+}
+
+// On the first dot of each parameter of an async fn (#135).
+pub fn approx_note_async_fn(fn_name: &str) -> String {
+    format!(
+        "({} is an async fn; RustViz doesn't draw its body, which runs when the future it returns is polled.)",
+        styled_name_html(fn_name)
+    )
+}
+
+/// Whether `name` is a temporary's column label (`temporary_label`).
+pub fn is_temporary_name(name: &str) -> bool {
+    name == "(temporary)" || (name.starts_with("(temporary ") && name.ends_with(')'))
+}
+
+/// Present an exact call-result place. Names and offsets come from typed MIR
+/// projections, never from the destination's name or an `inside` string.
+pub(crate) fn projected_call_result(
+    origin: &crate::facts::draw_model::CallResultOrigin, callee: &str, destination: &str, copied: bool,
+) -> String {
+    use crate::facts::draw_model::ResultProjection;
+    let mut value = crate::facts::draw_model::result_words(callee, &|n: &str| styled_name_html(n));
+    for step in &origin.projection {
+        value = match step {
+            ResultProjection::Deref => format!("the value pointed to by {value}"),
+            ResultProjection::Payload { variant, field } => {
+                let payload = format!("the {} payload of {value}", styled_name_html(variant));
+                match field { Some(field) => format!("field {} of {payload}", styled_name_html(field)), None => payload }
+            }
+            ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
+            ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),
+            ResultProjection::Element { offset: Some(offset), from_end: true } => crate::facts::place_wording::from_end_element(*offset, &value),
+            ResultProjection::Element { offset: None, .. } => format!("an element of {value}"),
+            ResultProjection::Subslice { from, to, from_end } => {
+                let end = if *from_end { if *to == 0 { String::new() } else { format!("len - {to}") } } else { to.to_string() };
+                format!("the subslice [{from}..{end}] of {value}")
+            }
+        };
+    }
+    let destination = styled_name_html(destination);
+    match origin.borrow {
+        Some("mut") => format!("{destination} receives a mutable reference to {value}; the data is not copied"),
+        Some(_) => format!("{destination} receives a shared reference to {value}; the data is not copied"),
+        None if copied => format!("Copy of {value} to {destination}"),
+        None => format!("Move of {value} to {destination}"),
+    }
+}
+
+#[cfg(test)]
+mod implicit_else_path_tests {
+    use super::{on_arm_path, the_arm_path};
+    use crate::svg_generator::data::{NO_ELSE_ARM, NO_ELSE_LET_ARM};
+
+    fn n(s: &str) -> String { s.to_owned() }
+
+    #[test]
+    fn implicit_else_names_each_condition() {
+        let path = "condition false: stop() is false / condition false: done() is false";
+        assert_eq!(on_arm_path(path, n), "If stop() is false and done() is false");
+        assert_eq!(the_arm_path(path, n), "the path where stop() is false and done() is false");
+        assert_eq!(on_arm_path("If / condition false: stop() is false", n), "On the If path, if stop() is false");
+        assert_eq!(on_arm_path("condition false: `n / 2 == 0` is false / condition false: `stop()` is false", n),
+            "If n / 2 == 0 is false and stop() is false");
+    }
+
+    // D71.3 (crfix3): an implicit-else label anywhere in a path is said
+    // as its clause, never by its internal token ("condition false").
+    #[test]
+    fn implicit_else_labels_are_said_as_clauses_wherever_they_sit() {
+        let path = |ls: &[&str]| ls.join(" / ");
+        assert_eq!(on_arm_path(NO_ELSE_ARM, n), "If the condition is false");
+        assert_eq!(on_arm_path(NO_ELSE_LET_ARM, n), "If the pattern doesn't match");
+        assert_eq!(on_arm_path(&path(&["If", NO_ELSE_ARM]), n), "On the If path, if the condition is false");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, "If"]), n), "If the condition is false, on the If path");
+        assert_eq!(on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM]), n), "If both conditions are false");
+        assert_eq!(on_arm_path(&path(&["Else", "If"]), n), "On the Else / If path");
+        assert_eq!(the_arm_path(&path(&["If let", NO_ELSE_ARM]), n), "the If let path where the condition is false");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_ARM, "If let"]), n), "the path where the condition is false, then the If let path");
+        assert_eq!(the_arm_path(&path(&[NO_ELSE_LET_ARM, NO_ELSE_LET_ARM]), n), "the path where neither pattern matches");
+        for s in [on_arm_path(&path(&[NO_ELSE_ARM, NO_ELSE_ARM, "If"]), n), the_arm_path(&path(&["Else", NO_ELSE_LET_ARM, "0"]), n)] {
+            assert!(!s.contains(NO_ELSE_ARM) && !s.contains(NO_ELSE_LET_ARM), "{s}");
+        }
+    }
+
+    // fubatch2 item 4: `if false { … }`'s other path is said by what
+    // happens on it, never "If false is false".
+    #[test]
+    fn literal_condition_path_says_the_body_is_skipped() {
+        let label = format!("condition false: {}", crate::svg_generator::data::SKIPPED_BODY_CASE);
+        assert_eq!(on_arm_path(&label, n), "On the path where the if body is skipped (its condition is false)");
+        assert_eq!(the_arm_path(&label, n), "the path where the if body is skipped (its condition is false)");
+        assert_eq!(on_arm_path(&format!("If / {label}"), n), "On the If path, on the path where the if body is skipped (its condition is false)");
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::escape_tooltip_name;
+
+    // bkfix3 (m_01): a run of spaces in a string literal survives HTML's
+    // whitespace collapsing; spaces in code outside literals don't change.
+    #[test]
+    fn literal_space_runs_are_non_breaking() {
+        let nb = "&amp;nbsp;";
+        let q = "&amp;quot;";
+        assert_eq!(escape_tooltip_name("\"   \""), format!("{q}{nb}{nb}{nb}{q}"));
+        assert_eq!(escape_tooltip_name("\"a b\""), format!("{q}a b{q}"));
+        assert_eq!(escape_tooltip_name("f(a,  b)"), "f(a,  b)");
+        assert_eq!(escape_tooltip_name("\"x\\\"  y\""), format!("{q}x\\{q}{nb}{nb}y{q}"));
+        assert_eq!(escape_tooltip_name("'\"'  == c"), format!("'{q}'  == c"));
+        assert_eq!(escape_tooltip_name("a < b && c"), "a &amp;lt; b &amp;amp;&amp;amp; c");
+    }
+}

@@ -1,0 +1,402 @@
+# fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)
+# sp2 (cx-rv3-sp2.report.md): a `let … else`'s arms now have path labels ("If the pattern matches" / "doesn't match"), so
+# LANE.R1 can ask a let-else lane to name its path. Rows added: a scrutinee temporary's inactive lane on the `else` path says the
+# temporary's state, not its path (the same gap as `if_let_temp_exit_fork_1360`'s `if let` lane, already listed); the lanes' text is unchanged.
+# vfix14b (cx-rv3-vfix14b.report.md): rows lowered, none raised. A borrow's at-issue holder is the place it is stored in, not every
+# local whose region holds the loan (NC15): cons_walks_2026 L21 and cursor_cons_ref_2023 L7, L9 now draw next->cur / cur->next
+# (CENSUS.TRANSFER 4->2, 3->1); rv3_part_loan_titles L12 `pick` no longer lists b as a holder of the returned `&*a` (LEND.R2 1->0).
+# str5d (cx-rv3-str5d, S5 layer 4): per-mark records are built from the final SVG's marks (`data-rv-mark`), not renderer hooks.
+# Rows raised here (night2/codexfix-cx-rv3-str5d.md lists each): a stroke's bevel joint is judged as its first piece's mark, so a
+# piece's missing fact counts again on it (OWN.C2/C3/C5, REF.R2); three fork/release dots whose detail the hook recorded before
+# later events were added are now judged (DROP.F2: an exit fold's scope end); S4's retarget hook is gone (DROP.R2 on two braces).
+# And each record names its element's `#n` ordinal: marks sharing a key are judged by their own records, not pooled with a
+# sibling's text (OWN.C2/C3/C4/C5, REF.R2 rows: facts the sibling stated and this mark doesn't).
+# str5b (cx-rv3-str5b, S5 layer 2): CENSUS.DROP is judged by the drop's tag on the final SVG's statements (`data-rv-stmt`), not by
+# the renderer's drop targets, and tags are per clause. Rows raised here (str5b report, night2/codexfix-cx-rv3-str5b.md, lists each
+# with why): clauses whose own words don't state the drop that the old check took from a neighbouring clause or mark.
+# intU10 (cx-rv3-intU10: intU9 + cal1o, mf4, tx1, sel1, tx2o (partial); D19, D20). Regenerated with cal1o's check,
+# the line's measure from here on (cal1o's own calibration notes: its report and branch). intU9 drawings, cal1o check:
+# missing 6,015, forbidden 500 (Book 45 / 7); intU10: missing 5,440, forbidden 56 (Book 35 / 0). The check gained two
+# robustness fixes for intU10's wording: a borrow end's "this is the borrow of X" qualifier is read without the D20
+# sentence period, and G1 `enum_field` flags only positional fields (`o.0`), not a D17 method callee ("x.is_some").
+# Per-rule before/after: night2/codexfix-cx-rv3-intU10.md. This is counted debt, not an allowance.
+# mf5 (cx-rv3-mf5: ver9 must-fix items 1, 2, 4, 6, 7, 8, 9, 11). cal1o's check: missing 5,440 -> 5,437, forbidden
+# 56 -> 48 (Book 35 / 0 unchanged). One fixture rises: ref_borrow_end_in_arm_1292 REL.R2 +1, where intU10's false
+# "lifetime carried by r constrains this loan there" clause (ver9 must-fix 1) supplied the name.
+# fx1 (cx-rv3-fx1, on intU10): intU10's follow-ups: Box element moves, exact holder lists, D19 operators, D17 closures.
+# Same check (cal1o's): missing 5,440 -> 5,420 (includes the new fixture fx1_intu10_followups' 6), forbidden 56 -> 55 (Book 35 / 0 -> 34 / 0).
+# intG (cx-rv3-intG: mf5 + fx1, st1, st2 (D21), geometry B/B2/C). cal1o's check: missing 5,437 -> 5,629, forbidden 48 -> 46
+# (Book 35 / 0 -> 37 / 0). Rises: B2 re-cuts strokes at every site (192,482 carrying marks, was 189,529), so stroke rules OWN.*/REF.R*
+# rise with the mark count; st1's temporary drop dots lack DROP.R1's 'goes out of scope'. Per rule: night2/codexfix-cx-rv3-intG.md.
+# fx4 (cx-rv3-fx4, on intG): D26 `?` qualifier, D27 temporary drops. cal1o's check: missing 5,629 -> 5,587 (temporary drop dots owe no scope-end sentence),
+# forbidden 46 -> 46 (Book 37 / 0 unchanged). Per rule: night2/codexfix-cx-rv3-fx4.md.
+# intT (cx-rv3-intT: fx4 + fx2, fx3; D25 wording, D28). Regenerated: missing 5,587 -> 5,410, forbidden 46 -> 21 (Book 37 / 0).
+# 82 fixtures rise by 149 in all (mostly LEND.R2 / CENSUS.TRANSFER / OWN.C1: a clause re-homed or reworded by fx2's D17/D23 naming);
+# 326 fall (REL.C3 300). A rise is bookkeeping unless a clause turns false; none did.
+# intH (cx-rv3-intH: geoT (geoD + geoT geometry) + intT text; D30.1 loop-end column ends). Regenerated: missing 5,410 -> 5,388, forbidden 21 -> 21
+# (Book 37 / 0). One rise, accepted (D29): let_else_borrow_ends_in_else_1573 REF.R2 12 -> 13 (geoD's slant in the lent state); 14 falls from geoD/geoT's re-cut strokes.
+# geoM (cx-rv3-geoM: T1, merges and loop exits become joins). Regenerated: forbidden 21 -> 25: G6.F1 +4 on the entry
+# joins' else lanes (chain_assigns_ref/_mut_ref/_call_ref, rv3_1916): the stroke from the else's entry join states the
+# borrow merged from every failing test, as rustc does (E0502 on `t.push` at the else's first line, night2/codexfix-cx-
+# rv3-geoM.md); the check reads the row's cell of one incoming edge. Needs a decision. Missing rises: OWN.C1/REF.R2 on
+# the `break` jump strokes of joined_call_histories_1884 (holder not named), OWN.C3 +1, CENSUS.TRANSFER +1.
+# fx7 (cx-rv3-fx7, on geoM): the check judges a stroke leaving an entry join on the join's merged state (the union of every
+# edge entering it), not on one incoming edge's cell. Forbidden 25 -> 21: G6.F1 -4 (chain_assigns_ref_603, _mut_ref_603,
+# chain_assigns_call_ref_1068, rv3_1916_drop_holder_short_circuit_release: geoM's decision 1; rustc agrees with the strokes,
+# E0502 at the else's first line). Missing 5,391 -> 5,392: +1 is the new control fixture entry_join_unborrowed_fx7
+# (OWN.C3 on its own maybe-moved stroke), no existing fixture changed. Drawings are byte-identical to geoM.
+# intG2 (cx-rv3-intG2: geoR + fx7 + geoF1, D37 items 2-3). Regenerated (D37.1: geoR's merged and removed dots carry
+# fewer requirements, accepted provisionally; ver11 samples them). cal1o's check, geoR -> intG2: missing 4,779 -> 4,776,
+# forbidden 25 -> 21 (fx7's four G6.F1 strokes leaving entry joins), Book 27 / 0 unchanged.
+# xc1 (cx-rv3-xc1, on intH: where a reference a call returns points, from the callee's signature). Regenerated: missing 5,388 -> 5,389,
+# forbidden 21 -> 21 (Book 37 / 0). Falls: REL.R2 in borrow_call_result_no_drop_1155, ref_to_call_temp_1209, p4_replay_review (the holder
+# through a call's result is now named), REF.R1 in progen_1906_2711_01_late_copy. Rises: REF.R2 +6 in 5 fixtures (progen_1906_2711_01, _38,
+# rv3_1907_2711_36, 1694_nested_overlapping_loans, loan_returned_in_one_arm_1417): the model now knows the referent (an element of v), so the
+# contract asks for it on strokes where the renderer names no lender (the reference is dead on one of the paths there). No clause turned false.
+# sk1 (cx-rv3-sk1, on intH): stroke text from the loans live on all of a stroke's rows (every holder bound on the stroke's
+# path, every place a value keeps borrowed, every referent; strokes cut where those change); reference slants carry kind and
+# use. Regenerated: (mark kinds) missing 4,795 -> 1,436, forbidden 21 -> 21 (Book 27 / 0 -> 14 / 0); OWN.C1 1,771 -> 89,
+# REF.R2 840 -> 62, OWN.C4 503 -> 34, REF.R1 260 -> 0, REF.C1 70 -> 0. Five fixtures rise in REF.R2 (advanced_deref,
+# advanced_deref3, borrow_end_nll_loop, borrow_stored_by_call, rv3_1957_shared_payload_swap): intH named the first row's
+# referent over rows where a write through another reference or `mem::swap` changed it (false); the value flow doesn't
+# know the new one there, so the stroke says less (G5). Per rule: cx-rv3-sk1.report.md.
+# mf6 (cx-rv3-mf6: ver10 must-fix items 1-3, 5-9; Book misses). Regenerated: missing 5,388 -> 4,714, forbidden 21 -> 12
+# (Book 37 / 0 -> 11 / 0). No fixture rises against intH's baseline. The check reads a closure passed to a call (`closure
+# apply`) as "the closure passed to apply", the renderer's phrase; the release now says it.
+# intJ (cx-rv3-intJ: intI + fx6, xc1, sk1, mf6; D33 "each pass that gets this far", D34 static data, D36 `x = y` copies). Regenerated:
+# missing 5,388 -> 1,767, forbidden 21 -> 12 (Book 37 / 0 -> 5 / 0). sk1 + mf6 alone add up to 1,770. Rises against intI's file: sk1's
+# five accepted REF.R2 (advanced_deref, advanced_deref3, borrow_end_nll_loop, borrow_stored_by_call, rv3_1957_shared_payload_swap) and
+# intj_d33_pass_guard CENSUS.RESULT 1 (new fixture: `vec!` into a call, the known not_drawn:macro class). The check owes no holder
+# clause for a reborrow of static data (D34), reads a D36 copy arrow as a copy, and reads a move filed under "deref" (`s1 + &s2`) as the move.
+# tr3 (cx-rv3-tr3: sk1 + part transfers drawn on their column, field stores into their container, `?` payload notes, Deref clauses, D34, sk1 follow-ups 1 and 3). Regenerated: (mark kinds) missing 1,436 -> 1,399, forbidden 21 -> 21 (Book 14 / 0 -> 14 / 0); no fixture's count rose.
+# intK (cx-rv3-intK: intG2 geometry + intJ text (fx6, xc1, sk1, mf6; D33, D34, D36) + fx8 + tr3; D37 follow-ups). Regenerated.
+# cal1o's check, all records: intG2 5,370 / 21 (Book 37 / 0), intJ 1,767 / 12 (5 / 0) -> intK 1,596 / 12 (5 / 0); mark kinds
+# 4,776 / 21 and 1,379 / 12 -> 1,333 / 12. No fixture-rule rises above both its intG2 and its intJ/tr3 counts: two stay at
+# intG2's level, not intJ's (loop_always_breaks_1467 OWN.C3 3, loop_break_value_cond_receivers CENSUS.TRANSFER 1, geometry-side).
+# tr3's static-data predicate was folded into intJ's `StateTable::static_data` (one D34 rule).
+# geoX (cx-rv3-geoX, T3: dead regions and ending arms). Missing 5,373 -> 5,370, forbidden 25 -> 25 (Book 37 / 0 unchanged).
+# Two fixtures rise, both on strokes that are new, true and less specific: basic_if12 REF.R2 +5 (`if true` divides
+# nothing, so c's runtime stretch L8-L15 is now drawn on its own line, where it had no stroke; those strokes of a
+# reference overwritten before any use don't name y, z: dead-reference lenders, D12); closure_never_call_1562 OWN.C5
+# +1 (the new fork of h at L50, M4: its slant into the `if` arm gets the generic fork-slant state, not the capture list).
+# fx9 (cx-rv3-fx9: tr3 + OWN.C1 credits `the match`, the census skips undrawn variables, aggregate copies stated on the source's dot). Regenerated: (mark kinds) missing 1,399 -> 1,341, forbidden 21 -> 21 (Book 14 / 0 unchanged); OWN.C1 89 -> 37, CENSUS.TRANSFER 127 -> 117, COPY.R3 35 -> 29. Counted debt, not an allowance.
+# intL (cx-rv3-intL: intK + geoX (T3) + geoE (T4, arrows only) + fx9). Regenerated: this file's totals 1,596 / 12 -> 1,527 / 12
+# (Book 5 / 0 unchanged); mark kinds 1,333 / 12 -> 1,274 / 12. One fixture-rule rises above intK: geoX's accepted
+# closure_never_call_1562 OWN.C5 1 (above). The falls are fx9's (OWN.C1, CENSUS.TRANSFER, COPY.R3) and geoX's removed forks.
+# bk1 (D18): PART.R2 0 -> 1 in for_head_moved_1129_1164 (h.hr@L34) and operator_result_struct_fields (self.label@L10): the parent's "partially moved" fact was carried by its stroke, which W6 removes (every field moved: nothing usable, nothing to drop); a field column's own move dot doesn't name the parent. Accepted; follow-up: say it on the field's move dot.
+# intM (cx-rv3-intM: intL + bk1 (Book pass W1-W6, themed diamonds, restored arrows) + the tests-only chain mg1 -> rt1 -> rt2).
+# Regenerated: this file's totals 1,527 / 12 -> 1,518 / 12 (Book 5 / 0 unchanged); mark kinds 1,274 / 12 -> 1,265 / 12 (Book 2 / 0).
+# No fixture-rule rises above intL except bk1's two accepted PART.R2 rows (above). The falls are bk1's (OWN.C2 on W6's removed lines, REL.C2).
+# mf7 (cx-rv3-mf7, on mg1): F fixes and R-required causes (REASSIGN.R2 nothing_to_drop, OWN.C3 connector causes, OWN.C2 split strokes, REL.R2 holder at reasonless ends, drop-reason ends). Same check: missing 1,333 -> 1,014, forbidden 12 -> 12 (Book 2 / 0 unchanged). Regenerated from mf7's run.
+# intN (cx-rv3-intN: intM + mf7 + gd1 (short-circuit forks, no "underlined code", part loans keep a reference's stroke, unreached closing braces) + gm1 (tests only)).
+# Regenerated: this file's totals 1,518 / 12 -> 1,205 / 12 (Book 5 / 0 unchanged); mark kinds 1,265 / 12 -> 952 / 12 (Book 2 / 0). No fixture-rule rises
+# above intM. The falls (mf7's mechanisms, and gd1's 7 on intL) by rule: (OWN.C3 -175, OWN.C2 -82, REL.R2 -40, REL.H1 -8, OWN.C4 -5, REASSIGN.R2 -3).
+# vis3 (cx-rv3-vis1 -> vis2 -> vis3, on intL: D41 unwind notes optional, D42 rv3's visual elements, D43 call->call results on the
+# receiving call, D44 no margin glyphs; D40.1/D40.2). vis3 regenerated without this history; its totals: missing 2,587, forbidden 10 (Book 13 / 0).
+# Rises it accepted: CENSUS.RESULT (call->call results whose receiving call has no mark), CENSUS.STORE (receipts in bodies with no column), CENSUS.DROP
+# (closures with no body model; drops D44 moved), small G3 / NOTE.* from D44 homes. Per rule: codexfix-cx-rv3-vis3.md.
+# intO (cx-rv3-intO: intN + vis3 + gd2 (gm1's three false texts, writes through get_mut / v[0] / *r, D45 migrations)). Regenerated: this file's
+# totals 1,205 / 12 -> 2,220 / 10 (Book 5 / 0 -> 13 / 0); mark kinds 952 / 12 -> 910 / 10 (Book 2 / 0). Against intN, 472 fixture-rule rows rise, all
+# vis3's (CENSUS.RESULT +647, CENSUS.STORE +297, CENSUS.DROP +109, G3 +8, NOTE.UNREACHABLE +8, NOTE.CHECKED +4, ARROW.R1 +3, ARROW.R2 +1, REL.H1 +1);
+# forbidden G6.F1 -2. Against vis3's file, 3 rows rise: bk1's two accepted PART.R2 rows (above) and borrow_through_aggregate_1340 G3 +1 (hv@L67's
+# release doesn't name its early-return `?` path; nothing false). Per rule: codexfix-cx-rv3-intO.md.
+# hm1 (cx-rv3-hm1: D46, a home for every statement on its row in its function: a mark there, else a call's logo there, else the
+# function's header, "At L<n>: …"; never another function's mark; intO §5.2, one dot ending several loans names each). Regenerated: this
+# file's totals 2,220 / 10 -> 1,113 / 10 (Book 13 / 0 -> 5 / 0). No fixture-rule row rises. Falls: CENSUS.RESULT -654, CENSUS.STORE -331,
+# CENSUS.DROP -109, NOTE.UNREACHABLE -8, NOTE.CHECKED -4, REL.R2 -1. The census items record each statement's home (`Home`) and the check
+# reads it there (a header only by its "At L<n>:" sentence). Per rule: cx-rv3-hm1.report.md.
+# t5b (cx-rv3-t5b, on intO: geometry closure T5 part B). One row rises, accepted (D18): ref_write_through_local_mut_ref_1361
+# REF.R2 0 -> 1. hold.r's line L31-L33 is newly drawn (it stays lent to rh after its last use, until rh's at L33); rh.r = &t at L32
+# repoints it from s to t on that line, so the stroke names no referent rather than s for both rows. Nothing false; missing 2,220 -> 2,221.
+# mf8 (cx-rv3-mf8, on intO: ver11's text must-fix items N1, N2, N4-N6, P01, D22, D41, the Book D42 regressions, 1742/1743,
+# and the "If ... holds" hedge for single-loan reference holders). Same check: missing 2,220 -> 2,222, forbidden 10 -> 10
+# (Book 13 / 0 unchanged). Rises, each true text the check doesn't credit (D18): CENSUS.STORE +4 in issue_1909_skipped_tail,
+# issue_1909_review_exits, rv3_1969_00009 (N2: a store in code that never runs is no runtime fact of a jump stroke or
+# a running lane; the checked-only note covers it); REL.C1 +3 call_in_iter_loop (D22: the remaining holder is "the `for`
+# loop's iterator", not into_iter); OWN.C2 +1 if_let_chain_box_move (an else lane after a maybe entry join says "Part of y
+# may have been moved out", without the part); COPY.R1 +1 struct_update_return (u's new part-move dot at L6 states
+# u.active as returned, not copied). Falls: nested_sibling_exit_1876 CENSUS.TRANSFER -2 and MOVE.R3 -2 (N5 arrows), CENSUS.DROP -1 in
+# dead_else_987 and rv3_temporary_places, operator_result_struct_fields PART.R2 -1.
+# t5a (cx-rv3-t5a, on intO: geometry closure T5 part A) did not regenerate this file; its run measured 2,220 -> 2,215 (REF.R2 -4, REL.H1 -1).
+# intP (cx-rv3-intP: intO + hm1 + t5b + t5a + mf8; D46.1 "At L<n>:" on multi-row strokes). Regenerated: this file's totals
+# 1,113 / 10 (hm1) -> 1,114 / 10 (Book 5 / 0). Against hm1's file, 8 fixture-rule rows rise, each a branch's accepted row: mf8's
+# CENSUS.STORE +4 (N2), REL.C1 +3, OWN.C2 +1, COPY.R1 +1, t5b's REF.R2 +1 (1361), and one composed row, rv3_1955_04 CENSUS.STORE
+# +1 (L11 never runs: hm1 homed "move from p.a to s5" on main's header, mf8's N2 states a dead row's store only on that row's own
+# marks, and there is none, so it is stated nowhere). Falls: t5a's REF.R2 -4 / REL.H1 -1, mf8's TRANSFER -2 / MOVE.R3 -2 / PART.R2 -1.
+# No forbidden rule rises. Per rule: cx-rv3-intP.report.md.
+# cn1 (cx-rv3-cn1, on hm1): the census of the 1,113 missing rows, then fixes by producer cause: macro results homed through D43/D46
+# (D21 "created by"), else-path loan ends name the call's borrow, a tuple part moved only where that field goes, hand-offs name the
+# lender and who keeps it, temporaries named by their creator (D28), closure lanes keep the capture clause, a let-else binding keeps
+# its call's loan, the `for` iterator holds loans only inside its loop. Check: a whole's dot reads its parts' marks on the row (G4),
+# D21's "created by" for a macro's result. File's totals 1,113 / 10 -> 553 / 10 (Book 5 / 0 -> 3 / 0, 2 of them closure-body
+# drops). No fixture-rule row rises. Per rule: MOVE.R3 -98, CENSUS.RESULT -90, REL.C2 -79, REL.R2 -68, REL.H1 -34, LEND.R2 -31, OWN.C5 -30, OWN.C1 -25, COPY.R3 -23, HOLD.R2 -23, COPY.R1 -21, PART.R3 -14, CENSUS.TRANSFER -7, LEND.R1 -6, LEND.R3 -3, DROP.R2 -2, COPY.R2 -2, PART.R1 -1, REL.R1 -1, ARROW.R2 -1, REL.C3 -1. Per cause: cx-rv3-cn1.report.md.
+# intQ (cx-rv3-intQ: intP + cn1 (cut from hm1, applied as hm1 -> cn1); D46.2). Regenerated: this file's totals 1,114 / 10 (intP)
+# and 579 / 10 (cn1) -> 572 / 10 (Book 3 / 0). intP + (cn1 - hm1) predicts 580; then D46.2 (a store in code that never runs is
+# `exempt:not_runtime`, as the transfer census's) CENSUS.STORE -5: rv3_1955_04, rv3_1969_00009, issue_1909_review_exits (2),
+# issue_1909_skipped_tail; the check names the `for` loop's iterator for a remaining loan it holds inside its loop (D22, as
+# OWN.C1's) REL.C1 -3: call_in_iter_loop, mf8's accepted rise; cn1's G4 part reading credits mf8's struct_update_return COPY.R1
+# -1; straight_display_windows_1966 REL.H1 was a fall in both t5a and cn1 (+1 against the sum). No fixture-rule row rises above
+# both intP's and cn1's files (mf8's OWN.C2 +1 and t5b's REF.R2 +1 stay at intP's level). No forbidden rule rises. New fixture
+# edition2024/d462_runtime_store_control (D46.2's control) adds no missing row. Per rule: cx-rv3-intQ.report.md.
+# cx-rv3-cn2w1 (cn2 W1.0-W1.6): missing 572 -> 417
+# 0, forbidden 10 -> 10, Book 3 -> 0. Checker noise closed by the facts the rules have (N1 E0381 row cause,
+# N2 closure-body unwind drops optional under D41, N3 a Box whole payload, N4 argument slot / no-payload words, N5 D51 Copy into `?`);
+# F2 a guard's false edge (TestFails) and its RefForGuard binding; F3 ComponentDest; F4 ResultKeeper (`?` / pattern keepers, exit dots
+# owe only the end); F8 closure-body drops on the closure row (D46.3); W1.6 end naming (macro-made loans kept by a binding, the call a
+# comparison reads). No fixture-rule row rises; no forbidden rule rises. Per step: cx-rv3-cn2w1.report.md.
+# cn2w2 (cx-rv3-cn2w2, on intQ: cn2 W2.0, producer batch B: move destinations, `?` results into calls, field init sources,
+# reassign `how`, reference referents, T293). Regenerated: missing 572 -> 509, forbidden 10 -> 10 (Book 3 / 0 unchanged). No fixture-rule
+# row rises; the new fixture edition2024/cn2w2_producers_batch_b adds none. Per rule: cx-rv3-cn2w2.report.md.
+# intR1 (cx-rv3-intR1: intQ + cn2w1 + cn2w2, both cut from intQ). Regenerated: this file's totals 572 / 10 (intQ),
+# 417 / 10 (cn2w1) and 509 / 10 (cn2w2) -> 354 / 10 (Book 0 / 0), exactly intQ + (cn2w1 - intQ) + (cn2w2 - intQ). No
+# fixture-rule row rises above both branches' files; no forbidden rule rises. Per rule: cx-rv3-intR1.report.md.
+# tr1 (cx-rv3-tr1, D53: the transfer census owns its statements). Regenerated: missing 354 -> 375, forbidden 10 -> 10
+# (Book 0 / 0). Every rise is CENSUS.TRANSFER (5 -> 26): the census now types every runtime transfer (move, copy,
+# store, borrow, end, param) and owes each a statement; dest_unknown is no longer exempt. 13 fixtures rise (+21), none
+# fall. The 21 are the round's known gaps (its report; TRANSFER_UNSTATED in corpus.rs pins them by class). Unstated
+# try_value (unnamed destination), union_field and caller_hold_unmarked transfers are listed limitations (plugin
+# contract.rs TRANSFER_LIMITATIONS), reported as such and not counted here.
+# tr2 (cx-rv3-tr2, D53): regenerated with the census typed by effect identity and role; CENSUS.TRANSFER rows rise where tr1 credited a phrase on a nearby mark (see the tr2 report).
+# hdr2 (cx-rv3-hdr2, D46.4: no function header; a statement with no mark on its row goes on its receiving call's ƒ, drawn on the row
+# as rv3 marks a call, else its producing call's; results named by callee and type, never by a quoted call chain). Totals 498 / 9 ->
+# 503 / 9 (Book 0 / 0). The header's 577 statements: 422 now on a call's ƒ (2 on thread::spawn's, "At L<n>:"), 155 with no home, listed
+# as the `no_home` limitation (TRANSFER_LIMITATIONS; the census reports them, not as missing). Rises, accepted (D18, a true clause less
+# specific): MOVEIN.R2 +5 in exit_if_let_scrutinee_move_return, if_let_scrutinee_move, match_scrutinee_move (2), iter_mut_holder_1399:
+# "the value returned by v.into_iter().next" is now "the value returned by next" (D46.4 forbids quoting the chain), which no longer
+# names the iterator's source v (it6). Per rule: cx-rv3-hdr2.report.md.
+# lfG1 (cx-rv3-lfG1, on intR5: K1/K2/K3/K10 wording, D46.4 no new ƒ). Regenerated: mark kinds missing 244 -> 239, forbidden 9 -> 9.
+# Three fixtures rise by one CENSUS.TRANSFER each (borrow_call_result_no_drop_1155, element_box_field_borrow_1176, extended_temporary):
+# a println! argument's hand-off now sits on its own column's dot (a whole-word lender match; it went to the column whose name was a
+# substring), and the census misses the end clause beside it there; the end is still stated, no clause turned false (D18).
+# intR6 (cx-rv3-intR6: intR5 + lfG1 + lfG2). Rows merged: lfG1's regenerated table plus lfG2's rv3_1957_shared_payload_swap
+# OWN.C4 +1 (its note is beside that row); lfG1 had already removed that fixture's REF.R2 4. Two rows lfG2's None-lane rule cleared but
+# did not record are removed: iter_mut_holder_1399 OWN.C4 1 -> 0, known_bugs/1662_arm_loan_kinds OWN.C1 1 -> 0. Mark kinds missing 238.
+# lfG1's new row two_field_borrow_through_ref_1080 REL.H1 1 (not in its note above): l@L41's two per-lender ends are now one G5 line,
+# "l can refer to self.items or self.other; none of them stays borrowed through l after this", which REL.H1 doesn't read as a release.
+# It is true: pick returns one of its two arguments (D18).
+# lfI (cx-rv3-lfI, on lfH: K17 receipts before the store, K11 edges into an else, K13 partly-dead rows). Two fixtures rise by one
+# MOVE.R3 each (or_pattern_tuple_scrutinee, or_pattern_tuple_scrutinee_struct): `match (a, b) { (x, _) | (_, x) => … }` drew "Move
+# from b to x" on the scrutinee row, at a dot of x where x has no value yet (K17: dropped). The first alternative always matches,
+# so b is never moved into x: the census asks b's dot to name a destination it never reaches. No clause turned false (D18).
+# lfJ (cx-rv3-lfJ, on lfI: D60, the census over-ask, D42 arrows, K15, K14, K16, K2 keepers). Falls: or_pattern_tuple_scrutinee and
+# or_pattern_tuple_scrutinee_struct MOVE.R3 -1 each: a binding read in a block that never runs (an or-pattern's alternative after an
+# irrefutable one) is no destination of a scrutinee tuple's part, so b's move names none (lfJ probes/orpat_dead_alt.rs: b is dropped
+# with the tuple, never bound); the mutation control probes/orpat_live_alt.rs, whose second alternative can match, still asks b's dot
+# to name x. No fixture-rule row rises.
+# intR7 (cx-rv3-intR7: intR6 + lfK + geoW2 + D61). try_in_loop_two_on_a_line CENSUS.TRANSFER +1: D61 words a `for` loop iterator's
+# exhaustion end "When the iterator runs out of items, the `for` loop's borrow of items ends" and no longer adds "last used at L11 by
+# its holder, the `for` loop's iterator". The census at the pair>items fold on L11 (holder: the `for` loop's iterator) looks for the
+# holder's name beside the end clause and the new sentence names the loop, not the iterator. The end is stated, and true (D18).
+# nrfix4 (CR48): new fixture nrfix4_index_fn_in_index CENSUS.RESULT 1: in `v[index(&v)]` the usize the student's index
+# returns is copied into the indexing as its index; that Move (index -> Index::index) is folded as a protocol transfer and stated
+# nowhere, as on the base build (the same skip; an omission, not false text). Follow-up: say it as "Copy from the value returned by
+# index into the indexing", as `v[i]` says for a variable.
+# vfix3 (cx-rv3-vfix3, #2023): rows for the new cursor_*_2023 fixtures (five crashed on intR11). Their REL.H1 / REL.F2 / REL.F4 rows
+# and "end folded:statement" census rows are NC3's false "cur's mutable borrow ends" at the end of a pass (vfix2 fixes it);
+# cursor_cons_ref_2023's are #2025 (the `cur = next` coercion) and #2026 ("A borrow of cur ends here").
+# (vfix4: cursor_cons_ref_2023's #2025/#2026 text is fixed; its rows stay: the census finds no drawn endpoint for next's loan
+# or for the `cur = next` coercion, and the loop-exit release names no holder of next's loan.)
+# vfix4 (cx-rv3-vfix4, #2024-#2026): cons_walks_2026 is new; vfix3 draws it the same. Its CENSUS.TRANSFER rows are the cons
+# walk's undrawn borrows (as cursor_cons_ref_2023's) and NC3's "end folded" rows; REL.H1 is NC3's "cur's mutable borrow ends"
+# (L13), the loop-exit release naming no holder of next's loan (L22, as cursor_cons_ref_2023's), and v's release (L11).
+# lfG2 (D18): the `_ => return` arm's lane of right (L20) is drawn in its entry edge's state, where no loan
+# right holds stays live (right is never used on that path); its leading segment no longer names b. +1 OWN.C4.
+# nh2 (cx-rv3-nh2, D58.4): a loop that draws nothing (no dot on its rows, no code that never runs in it) is exempt from NOTE.LOOP
+# (`exempt:draws_nothing`): 7 rows go (inline_exit_nested_body, loop_runs_on_1057, nested_sibling_exit_1876, never_fn_call_1553,
+# rv3_temporary_review, unreachable_loop_1935, vec_closure_cleanup_1779). Missing 474 -> 467, forbidden 9 -> 9 (Book 0 / 0). Statements the
+# caller's mark for the call implies are `omitted:implied_by <mark>`, checked against that drawn mark; no other row moves.
+# crfix3 (cx-rv3-crfix3): new fixture crfix3_guard_arm_label (CR18) carries one pre-existing gap, the same on intR9: the arm
+# value arrow of `s + "!"` names its call "+", not the expression (ARROW.R2 +1). Missing 238 -> 238 otherwise; CENSUS.FOLD 139 / 0 (Book 4 / 0).
+# nrfix3 (#2020): new control fixture iter_loop_break_2020 adds CENSUS.TRANSFER 1 and REL.R2 2 (also missing on crfix1's plugin) and
+# OWN.C1 1; p4_owner_segments_review OWN.C1 +1 (items@L19-21). Both OWN.C1 rows are head-row strokes now split at the loop's end row;
+# their text is unchanged from crfix1 and true, but the cell holds the item's reborrow so the title doesn't name the iterator. Needs a decision.
+# bkfix2 (D78): rv3_call_holder_review G3 2 -> 4. gamma@L75 and gamma@L110 owe "On the If path" for the end of the `&gamma`
+# borrow inside `if set { &gamma } else { &alpha }`. Neither dot says it on base either; base was credited only because the
+# hedged release arrow on that dot began "If right holds ..." (the word "If" matched the label "If"). D78 makes that release
+# definite ("right's shared borrow of gamma ends. The borrow checker kept gamma borrowed because right could refer to it"),
+# which removes the false credit. The dots' missing path is a pre-existing gap, filed as a follow-up in the bkfix2 report.
+# vfix5 (cx-rv3-vfix5): rv3_mf2_staging_occurrences CENSUS.TRANSFER 1 -> 0 (t's end in the `&&` part is now stated with its
+# condition). New fixture vfix5_chain_operand_conditions carries pre-existing gaps, the same shapes on intR12: OWN.C3 x3, the
+# maybe-moved stroke after a conditional move (L27, L32, L37) says the borrow checker can't prove s/t holds a value without the
+# 'moved' reason; CENSUS.TRANSFER x2, the match guard's RefForGuard borrow of o (L54) and its end. Counted debt, not text it adds.
+# vfix8 (cx-rv3-vfix8): vfix7's 4 counted NOTE.LOOP misses (vfix7_constant_dead_code_checked 1, vfix7_unreachable_in_dead_region 3)
+# are gone: a loop whose body lies wholly in code that never runs is exempt (`exempt:never_runs`, as D58.4's loops that draw nothing).
+# The same exemption takes p4_loop_review NOTE.LOOP 1 -> 0 (`constant_condition`'s `while false` at L91).
+# intR29 (cx-rv3-intR29, merge rtfix1 onto intR28/str5e): regenerated from intR29 actuals (253 rows, missing 382, forbidden 7, Book 0/0).
+#   Actual movement vs intR28 (364/7 -> 382/7, +18 missing, 0 forbidden, 0 fell): 6 rows raised, all rtfix1 F16
+#   (assign_block_reborrow_1486 OWN.C1 0->2 / OWN.C4 1->2, assign_branch_reborrow_holder_1482 OWN.C1 0->8 / OWN.C4 1->4,
+#   rtfix1_rt18_iter_mut_break_keep_ref OWN.C1 0->2 / OWN.C4 0->2): after `if let Some(x) = y` moves y's reference into x,
+#   y is never used again so strokes omit y, while the contract check still requires y from the facts. (rtfix1_rt06
+#   CENSUS.TRANSFER is 0 here under str5e's SVG-derived homes.) 89 stale rows from pre-intR28 ceilings tightened to intR28 actuals.
+# intR30 (cx-rv3-intR30, merge fubatch1 + smallx onto intR29): regenerated from intR30 actuals (263 rows, missing 401, forbidden 7, Book 0/0).
+#   Actual movement vs intR29 (253 rows, 382/7 -> 401/7, +24 missing across 15 rows, -5 missing across 5 rows, 0 forbidden, 0 smallx moves):
+#   - Down 5 (fubatch1 item 7, let-chain/guard failure-path drop now stated): CENSUS.DROP 1->0 in edition2024/chain_multiline_split_1291,
+#     edition2024/match_if_let_guard_moves_247, edition2024/scrutinee_temp_split_chain_1386, known_bugs/1711_struct_inner_move_chain,
+#     known_bugs/1724_try_and_or_pattern_let_chains.
+#   - Up 13 REF.R2 (+22 missing, fubatch1 item 1 `slot_writes`): borrow_end_nll_call_deref (0->3), borrow_stored_through_local_ref (0->2),
+#     exchange_two_mut_refs_1249 (0->1), fubatch1_rt38_shared_of_mut_vs_mut_of_shared (0->1), mut_ref_to_ref_write_end_904 (0->3),
+#     p4_indexed_review (0->1), ref_copy_outlives_scope_913 (0->1), ref_reassigned_other_ref_dead_1439 (0->1),
+#     ref_write_through_local_mut_ref_1361 (0->4), rv3_1957_shared_payload_swap (0->2), rv3_facts_review_1854 (0->1),
+#     write_through_mut_ref_to_ref_897 (0->1), y2_owner_value (0->1). The stroke ending on a store-through-`&mut` row states the pre-store
+#     referent (true before the write), while the check reads the row's post-store contents.
+#   - Up 2 in ref_copy_outlives_scope_913 (fubatch1 item 1): REF.R1 0->1 (x3's stroke names its referents instead of "holds a shared reference")
+#     and REL.C2 0->1 (the model now names x3 as the continuing holder; r3's dot text is unchanged).
+# intR31 (cx-rv3-intR31, merge fubatch2 onto intR30): two new guard fixtures add one REF.R2 row each (r's bracket over the rows before
+#   the guard says "r is a shared reference to t", true before the guard runs; the check also reads the match row's merged contents where
+#   the failed guard's `s` meets). Same miss on base for fubatch2_guard_ref_arm_lanes (`r = &s`); `r = q` twin is drawn since fubatch2.
+# clos1 (cx-rv3-clos1): closure bodies drawn inline add census items of their own; two have no home yet (night2/codexfix-cx-rv3-clos1.md):
+# 1736's `|| Some(a?)` (the `?`'s value returned to the closure's caller, a closure with no column) and vfix6's `|p| &**p as *const i32` (a raw-pointer cast's reborrow end).
+# chk1 (cx-rv3-chk1, coordinator decision 12-11): CONTRACT_CONVENTIONS / CONTRACT_TRUE_TEXT (common/contract.rs) take 102 items out:
+# missing 404 -> 307, forbidden 7 -> 2 (night2/codexfix-cx-rv3-chk1.md lists each convention with its count). From chk1 on, a count
+# above this run's fails as stale, like one below it as a regression.
+# txp1 (cx-rv3-txp1, on intR39): the student-visible text classes (night2/codexfix-cx-rv3-txp1.md). Missing 307 -> 249, forbidden 2 -> 1: partly moved strokes name the part (OWN.C2/C4), maybe strokes say why (OWN.C3), arm-entry slants name the loans their value carries (OWN.C4), the Box contents move dot (PART.F1/R3). 25 lines deleted, 0 risen.
+# txp2 (cx-rv3-txp2, on lv1): the remaining missing names (night2/codexfix-cx-rv3-txp2.md). Missing 250 -> 198, forbidden 1 -> 1: a call's or an indexing's own borrow of what a Box or reference holds ends on that column's mark (CENSUS.TRANSFER end), a copy through a reference names its aggregate, a tail-returned parameter names the inputs the signature ties (LEND.R2/REL.C2), the `effect_call_mark` check rule and the `end_names_reborrowing_variable` convention. 33 lines deleted, 5 lowered, 0 risen.
+# hfix1 (cx-rv3-hfix1, on orc2): holder sentences checked against rustc's NLL facts. Missing 196 -> 186, forbidden 1 -> 1: OWN.C1 no
+# longer owes a holder name rustc doesn't count as using the loan after the row (`single::nll_stale_keeper`), the false "A stays
+# borrowed while X is in use" the orc2 holder oracle flagged (assign_block_reborrow_1486 1, assign_branch_reborrow_holder_1482 8,
+# rtfix1_rt18_iter_mut_break_keep_ref 1).
+# intR46 (cx-rv3-intR46: txfix11, txfix12, orc2, hfix1, txfix13, txfix14, vfix14b, vfix14c merged): one row raised, none lowered.
+# unwind_paths_1884 OWN.C4 0 -> 1: w@L29-30 (inside `if let Some(q) = w { panic!("{}", q) }`) no longer says "The borrow checker
+# keeps text borrowed while w is in use": w's last use is the copy at L29 (q holds the reference after it), so the clause was false
+# there; the contract still owes text's name on that stroke. No single round drops it; the merged plugin does (cx-rv3-intR46.report.md).
+# intR47 (cx-rv3-intR47: vfix14a2, fubatch4, geo9 merged): regenerated, rows identical to intR46 plus vfix14a2's vfix14a2_nc5_break_if_value MOVE.R3 6 0 (its report). None rose.
+# txfix16 (cx-rv3-txfix16.report.md): rows lowered, none raised. OWN.C5 progen_1906_closure_branch 3->0 and rv3_call_relationships 1->0 (both rows removed); their SVGs are byte-identical to intR47 or change only the C037 parameter arrow text.
+# intR48 (cx-rv3-intR48: geo10, txfix17, txfix15, txfix16, txfix19, bkcrop1 merged): regenerated; one row lowered and removed, none rose. vfix14a2_nc5_break_if_value MOVE.R3 6 -> 0: geo10 states a value `break`'s move on its own row, and intR47's per-break condition (vfix14a2 NC5) now names that row's `break` (geo10 lowered loop_break_ref_lender and 1794 the same way). The rows geo10, txfix15 and txfix16 removed or lowered stay as they left them.
+# intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as intR48, none rose or fell.
+# intR50 (cx-rv3-intR50: forO (item 2 on forA's pure-MIR mechanism), sbsA minus its C083 closure-frame rewording): regenerated; the writer gives the same rows as intR49, none rose or fell.
+# d46r1 (cx-rv3-d46r1, maintainer 12-12: a statement whose subject has no column goes on its own call's ƒ or the return's mark):
+# regenerated on intR47 + d46r1: missing 188 -> 202, forbidden 1 -> 1, no row fell. The 14 rises are COPY.R3 +1 each: an operand's
+# copy dot (x in `x + 1`) named its operator expression only through the misplaced "The result of x + 1 is returned to the caller",
+# which now sits on the operator's own return ƒ (`+>caller`). Follow-up: the copy dot should name its operator destination itself.
+# intR51 (d46r1, d46r2, txfix21) Missing 175 -> 189, forbidden 1 -> 1. Each COPY.R3 rise is an operand whose copy dot lost the operator destination when the result moved to its own return mark.
+# intR53 (txfix23, txfix24) Missing and forbidden counts unchanged after regeneration.
+# intR54 (txfix25, txfix26) Missing 189 -> 175, forbidden 1 -> 1. Copy dots name the operator expression, clearing 14 COPY.R3 misses.
+# intR58 (r57k3, r57k6, r57k5, r57k4, r57k1, r57k2) Missing 176 -> 176, forbidden 1 -> 0: r57k5 clears branch_holder_1435 G6.F1. No row rose.
+# intR59 (sp2, sp3, sp1, sp4, geo12) Missing 176 -> 186, forbidden 0 -> 0: only sp2's 7 LANE.R1 rows (10 missing, its own comment above). No other row changed.
+# txfix29 (cx-rv3-txfix29.report.md): fx5_try_in_heads LEND.R2 0->1, raised. The `?`'s own `Continue(val)` binding is no longer a nameable holder (C044), so the contract's keeper for v@L9 (`match v.last()? { n => … }`) resolves past it to n, which the dot doesn't name; the dot's text is unchanged from intR56 (it named no keeper there before either).
+aggregate_operand_loans_1657	G3	1	0
+approx_loop_nested_853	CENSUS.TRANSFER	1	0
+arm_join_boundaries_1966	CENSUS.TRANSFER	1	0
+arm_ref_binding_passed_on_1327	CENSUS.TRANSFER	1	0
+arm_ref_binding_passed_on_1327	G3	1	0
+array_elem_mut_ref_1319	REL.H1	1	0
+assign_block_reborrow_1486	CENSUS.TRANSFER	1	0
+assign_block_reborrow_1486	REL.R2	1	0
+assign_branch_reborrow_holder_1482	OWN.C4	2	0
+block_break_local_1288	PART.R2	2	0
+borrow_through_aggregate_1340	CENSUS.TRANSFER	2	0
+borrow_through_aggregate_1340	G3	1	0
+borrow_wording_review_1909	REL.C2	2	0
+box_payload_whole_move_898	CENSUS.TRANSFER	1	0
+branch_destructure_lenders_1405	OWN.C1	1	0
+branch_extended_temp_1397	CENSUS.TRANSFER	1	0
+code_panel_colours_1189_1190	CENSUS.TRANSFER	1	0
+cons_walks_2026	CENSUS.TRANSFER	2	0
+cons_walks_2026	REL.H1	2	0
+cursor_cons_ref_2023	CENSUS.TRANSFER	1	0
+cursor_cons_ref_2023	REL.H1	1	0
+cursor_nested_option_box_2023	CENSUS.TRANSFER	2	0
+cursor_nested_option_box_2023	REL.H1	1	0
+drop_exit_sites_1904	PART.R2	1	0
+drop_flag_payload_1904	CENSUS.TRANSFER	2	0
+edition2024/assignment_review_p4	CENSUS.TRANSFER	1	0
+edition2024/box_write_in_condition_1391	CENSUS.TRANSFER	1	0
+edition2024/chain_multiline_split_1291	CENSUS.TRANSFER	1	0
+edition2024/dead_else_review_1873	CENSUS.TRANSFER	1	0
+edition2024/if_let_chain_else_try	DROP.R1	1	0
+edition2024/if_let_chain_else_try	DROP.R2	1	0
+edition2024/progen_1906_1127_01_copied_parameter	REF.R2	5	0
+edition2024/progen_1906_1127_remaining_04	OWN.C4	1	0
+edition2024/progen_1906_edge_holders	REL.H1	4	0
+edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
+edition2024/rv3_1954_short_circuit	OWN.C5	2	0
+edition2024/rv3_1955_08	REL.C3	1	0
+for_element_move_forms	CENSUS.TRANSFER	1	0
+for_head_moved_1129_1164	PART.R2	1	0
+fx5_try_in_heads	LEND.R2	1	0
+guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
+if_let_inside_for	CENSUS.TRANSFER	1	0
+if_let_inside_for	REL.H1	1	0
+if_let_temp_exit_fork_1360	LANE.R1	1	0
+known_bugs/1626_repoint_return_let_else	LANE.R1	2	0
+known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
+known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
+known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
+known_bugs/1732_stored_loan_kinds	CENSUS.TRANSFER	1	0
+known_bugs/1736_try_call_arguments	CENSUS.TRANSFER	2	0
+known_bugs/1761_try_field_and_whole_assignment	CENSUS.TRANSFER	2	0
+known_bugs/call_slot_transfers_1898	OWN.C4	1	0
+let_else_borrow_ends_in_else_1573	JOIN.R1	1	0
+let_else_holder_1446	JOIN.R1	1	0
+let_else_holder_return_1458	OWN.C4	1	0
+let_else_repoint_unused_1579	REL.R2	3	0
+let_else_temp_fork_1481	JOIN.R1	1	0
+let_else_temp_fork_1481	LANE.R1	2	0
+loan_returned_in_one_arm_1417	OWN.C5	4	0
+loop_break_borrow_alt	INIT.R2	1	0
+loop_break_ref_lender	INIT.R2	3	0
+loop_exhaustion_paths_1864	G3	1	0
+match_guard_borrow	CENSUS.TRANSFER	1	0
+match_guard_lends_mut_248	CENSUS.TRANSFER	1	0
+match_if_let_guard	CENSUS.TRANSFER	1	0
+nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
+or_pattern_arms	CENSUS.TRANSFER	2	0
+or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
+or_pattern_join_review	MOVE.R3	2	0
+or_pattern_join_review	PART.R2	2	0
+or_pattern_tuple_scrutinee_nested	MOVE.R3	1	0
+p4_arm_identity	CENSUS.TRANSFER	1	0
+p4_arm_review	CENSUS.TRANSFER	1	0
+p4_indexed_holders	INIT.R2	1	0
+p4_loop_review	CENSUS.TRANSFER	1	0
+pattern_fixes_1169_1181_1177	CENSUS.TRANSFER	1	0
+pattern_ref_several_lenders	REL.R2	1	0
+pattern_struct_ref_field	REL.R2	1	0
+reborrow_outlives_repoint_1182	REL.H1	2	0
+ref_column_styles_1860	INIT.R2	1	0
+ref_column_styles_1860	REL.H1	1	0
+ref_copy_outlives_scope_913	REF.R1	1	0
+ref_copy_outlives_scope_913	REL.C2	1	0
+ref_copy_outlives_scope_913	REL.R2	1	0
+ref_into_adapter_1076	REL.C2	2	0
+reference_arm_privileges_1962	REF.R2	1	0
+reference_arm_privileges_1962	REL.C2	1	0
+rv3_1935_field_alternatives	REL.C2	1	0
+rv3_1954_inline_calls	CENSUS.TRANSFER	1	0
+rv3_1957_shared_payload_swap	CENSUS.TRANSFER	2	0
+rv3_1957_shared_payload_swap	OWN.C4	1	0
+rv3_1957_shared_payload_swap	REL.C2	5	0
+rv3_1969_review	REL.C2	4	0
+rv3_call_holder_review	CENSUS.TRANSFER	1	0
+rv3_closure_review	CENSUS.TRANSFER	2	0
+rv3_facts_review_1833	CENSUS.RESULT	1	0
+rv3_facts_review_1851	LANE.R1	1	0
+rv3_facts_review_1854	REL.C2	1	0
+rv3_issues/1626_let_else_repoint_return	LANE.R1	2	0
+rv3_issues/1705_copy_assign_twice	REASSIGN.R1	1	0
+rv3_issues/1760_try_in_push_str_arg	CENSUS.TRANSFER	4	0
+rv3_issues/1761_field_assign_then_whole_then_try	CENSUS.TRANSFER	1	0
+rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
+rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
+rv3_issues/1816_letelse_receiver_temp	LANE.R1	1	0
+rv3_review_value_arguments	CENSUS.TRANSFER	1	0
+rv3_review_value_results	CENSUS.RESULT	1	0
+rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
+rv3_v2_iterator_contents	MOVE.C1	1	0
+scrutinee_literal_temps_954	LANE.R1	1	0
+shadow_match_arm	CENSUS.TRANSFER	1	0
+skip_field_move_fresh_loop_1869	REASSIGN.R1	1	0
+stored_borrow_end_in_arms_997	CENSUS.TRANSFER	1	0
+stored_borrow_holder_moved_990	CENSUS.TRANSFER	1	0
+stored_inputs_1888	CENSUS.TRANSFER	1	0
+stored_ref_var_arg_960	CENSUS.TRANSFER	1	0
+straight_display_windows_1966	CENSUS.TRANSFER	2	0
+straight_display_windows_1966	LANE.R1	1	0
+struct_refilled_partial_drop_1577	G3	1	0
+temporary_drop_early_exit	LANE.R1	1	0
+temporary_drop_if_while_for	JOIN.R1	1	0
+try_block_drops_1656	INIT.R2	1	0
+try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
+tuple_scrutinee_nested	MOVE.R3	1	0
+unwind_paths_1884	OWN.C4	1	0
+vfix5_chain_operand_conditions	CENSUS.TRANSFER	1	0

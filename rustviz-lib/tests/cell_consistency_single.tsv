@@ -1,0 +1,30 @@
+# fixture	function	place	kind	cause	row	path	lane (corpus_cells_consistent_with_lanes: where the drawn strokes disagree with the cell table; geo7's drawing work)
+# intR48 (cx-rv3-intR48: six rounds merged): regenerated; the writer gives the same rows as before (intR47's plus geo10's five, judged in the geo10 report), so the file keeps its order and comments.
+# intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as before, so the file keeps its order and comments.
+# intR50 (cx-rv3-intR50: forO, sbsA minus C083 frame): regenerated; one row fell and is removed with its note, none rose: geo10_after_loop_partly for_loop p.name cell-without-stroke (#2022, the maybe-moved line past the `for` loop that started at no dot). forO item 1 forks the head there: the None edge's exit lane runs to the loop-exit join at L40, and the line past the loop starts at that join.
+# intR51 (d46r1, d46r2, txfix21) The cell consistency rows are unchanged.
+# intR53 (txfix23, txfix24) Cell consistency rows unchanged after regeneration.
+# intR54 (txfix25, txfix26) Cell consistency rows unchanged after regeneration.
+# intR58 (r57k3, r57k6, r57k5, r57k4, r57k1, r57k2) Cell consistency rows unchanged after regeneration.
+# intR59 (sp2, sp3, sp1, sp4, geo12) Cell consistency rows unchanged after regeneration.
+let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
+match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
+return_if_value	either	b	cell-without-stroke	A	7	[]x0	
+return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
+return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
+rv3_issues/1692_for_collect_through_shared_ref_b	main	(temporary)	cell-without-stroke	C	4	[107.1]	
+rv3_issues/1743_return_if_rebox	f	q	exit-end-off-lane	A	8	[26.0]x0	
+rv3_issues/1787_box_emptied_return_if	returns_other	q	exit-end-off-lane	A	8	[28.0]x0	
+scope_drop_review	early	plain.0	cell-without-stroke	A	56	[15.0]x0	
+scrutinee_temp_split_1386	in_loop	(temporary)	exit-end-off-lane	C	112	[]x0	
+staged_residual_drop_1911	extracted	(temporary)	exit-end-off-lane	C	41	[18.0]x0	
+temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.0]	81.0
+temporary_scrutinee_partly_moved	main	(temporary 4)	exit-end-off-lane	C	33	[183.0/197.0]x0	183.0
+try_block_drops_1656	loops	(temporary)	exit-end-off-lane	C	50	[196.1/156.0]x1	
+# geo10 (geo9b's per-place forks): a binding declared in a loop body before a `break`ing branch now forks there; the arm that goes on bevels back into the pass-end dot at the closing brace, drawn at the trunk's x (judged correct at 2x: crops/w7/1280-in_match.png in the geo10 report).
+break_field_out_1280	in_match	m	exit-end-off-lane	B	51	[26.0]x0	
+break_field_out_1280	in_match	m.bio	exit-end-off-lane	B	51	[26.0]x0	
+# geo10: both arms leave the pass (`5 => break`, `_ => continue`), so v's line now ends at each arm's drop (L26, L27) instead of running on to L29 as base drew it; the L29 dot ("No path reaches this closing brace") stands on no stroke (crops/w7/exit_loop_body_all_exit-g.png).
+exit_loop_body_all_exit	g	v	exit-end-off-lane	B	29	[32.0]x0	
+# geo10: the `break k` move is now stated on its own row (L42), where MIR moves k; k's L42-43 stroke (unchanged, true: the pass that goes round still holds the reference) no longer has the move's cell at L43.
+loop_break_ref_lender	in_loop	k	stroke-without-cell	B	43	[]	
