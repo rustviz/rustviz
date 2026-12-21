@@ -11,6 +11,7 @@ use rustc_span::Span;
 #[derive(Default)]
 pub(super) struct Extents {
     bindings: Vec<(Span, Span)>,
+    initialized: Vec<Span>,
     labelled: Vec<Span>,
     blocks: Vec<Span>,
     assigns: Vec<(Span, Span)>,
@@ -31,6 +32,9 @@ impl<'tcx> Visitor<'tcx> for Extents {
         if let hir::StmtKind::Let(l) = s.kind {
             if !s.span.from_expansion() {
                 self.bindings.push((l.pat.span, s.span));
+                if l.init.is_some() && !l.pat.span.from_expansion() {
+                    self.initialized.push(l.pat.span);
+                }
             }
         }
         intravisit::walk_stmt(self, s)
@@ -451,6 +455,22 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     .push_str(&format!("; {kind} at {origin:?}, lexical dot, L{row}"));
             }
         }
+        // Do not call a jump "the break at L..." if the same source
+        // row has a second jump. The destination, unique jump write
+        // and normal path to this local's StorageDead were proved above.
+        if p.execution.jump.is_none() && p.execution.jump_dot.is_none()
+            && matches!(p.fact(), Fact::Drop { temporary: false, scope_resource: Some(_), .. })
+            && self.tcx.row_of(span) == self.tcx.end_row_of(span)
+            && nodes.get(p.node).is_some_and(|n| n.attribute("data-rv-kind") == Some("dot")
+                && n.attribute("data-rv-line").and_then(|s| s.parse().ok()) == Some(row))
+            && self.extents.jumps.iter().filter(|&&id| {
+                let site = self.tcx.hir_span(id).source_callsite();
+                self.tcx.row_of(site) == self.tcx.row_of(span)
+            }).count() == 1
+        {
+            p.execution.jump_here = Some((row, kind));
+        }
+        p.execution.jump_origin = Some(origin);
         Some(())
     }
 
@@ -616,7 +636,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         &self,
         facts: &mut Vec<Proven>,
         nodes: &[roxmltree::Node<'_, '_>],
-        extra: &marks::Extra<'_>,
+        extra: &mut marks::Extra<'_>,
     ) {
         let rows=extra.rows;
         let Some(id) = self.mir.source.def_id().as_local() else {
@@ -644,6 +664,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 // let, e.g. when rustc dates a later borrow at a dummy
                 // span. The root has the same lexical boundary.
                 pending.insert(l, (lo, hi));
+                if lo < hi && extents.initialized.iter().any(|pat| pat.contains(d.source_info.span)) {
+                    extra.alternatives.initializer(
+                        (id.local_def_index.as_u32(), l),
+                        (lo, hi),
+                        self.tcx.end_row_of(*s).0,
+                        matches!(d.ty.kind(), ty::Closure(..)),
+                    );
+                }
             }
         }
         facts.retain_mut(|p| {
@@ -695,6 +723,32 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 return true;
             };
             match &mut p.fact {
+                Fact::ReferenceType { place } => {
+                    // This is a type fact for the destination of a let.
+                    // Until its initializer completes the name cannot
+                    // denote this binding, even on an arm that stored it.
+                    let l = place.id.local;
+                    let Some(&(first, last)) = pending.get(&l) else { return true };
+                    let end = node.attribute("data-rv-line-end")
+                        .and_then(|x|x.parse().ok()).unwrap_or(line);
+                    let decl = &self.mir.local_decls[l];
+                    if (first..last).contains(&line) && (line..=last).contains(&end)
+                        && place.id.projection.is_empty()
+                        && self.named(Place::from(l)).as_ref() == Some(place)
+                        && extents.initialized.iter().any(|s|s.contains(decl.source_info.span))
+                    {
+                        if let ty::Ref(_, inner, mutability) = decl.ty.kind() {
+                            if !mutability.is_mut() {
+                                let str_slice = matches!(inner.kind(), ty::Str);
+                                p.execution.pending_reference =
+                                    Some(Box::new(PendingReference { first, last, str_slice }));
+                                p.evidence.push_str(&format!(
+                                    "; HIR let L{first}–{last}, binding unavailable across L{line}–{end}"
+                                ));
+                            }
+                        }
+                    }
+                }
                 Fact::Access {
                     place, access, gap, holder, ..
                 } => {
@@ -781,6 +835,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             return false;
                         };
                         *gap = None;
+                        p.execution.crosses_binding = lo <= line && hi < end
+                            && place.id.projection.is_empty()
+                            && matches!(self.mir.local_decls[place.id.local].ty.kind(), ty::Closure(..))
+                            && extents.initialized.iter().any(|pat| {
+                                pat.contains(self.mir.local_decls[place.id.local].source_info.span)
+                            });
                         *access = Access::BeforeBinding {
                             binding: root.name,
                             first: lo,

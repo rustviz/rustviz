@@ -1148,6 +1148,10 @@ fn a_mutable_holder_names_a_lender_only_if_the_source_is_fixed() {
 fn a_branch_in_the_initializer_precedes_the_result_even_on_the_same_line() {
     // Both x declarations occur on row two. The enclosing let's _3
     // takes its value after the branch, while _5 is the then-arm ref.
+    // Declaring the outer pattern does not bind its usize inside the RHS.
+    super::brief_conditions::edit(SAME_LINE, "x.len()", "let _: usize = x; x.len()", Some("E0308"));
+    super::brief_conditions::edit(SAME_LINE, "drop(x);", "let _: usize = x; drop(x);", Some("E0308"));
+    super::brief_conditions::edit(SAME_LINE, "let n = x + 1;", "let _: usize = x; let n = x + 1;", None);
     let svg = draw("same_line_branch", SAME_LINE);
     let d = Document::parse(&svg).unwrap();
     for (rows, occurrence, arm) in [
@@ -1156,7 +1160,10 @@ fn a_branch_in_the_initializer_precedes_the_result_even_on_the_same_line() {
         ("6-7", "#2", "else"),
     ] {
         for part in ["", "/side1", "/side2"] {
-            let id = format!("x₂@b3_p0@L{rows}:branch_line:full_privilege{occurrence}{part}");
+            let id = format!("x₂@b3_p0@L{rows}:branch_line:full_privilege_uninit{occurrence}{part}");
+            if !part.is_empty() {
+                assert_eq!(mark(&d, &id).attribute("style"), Some("stroke-dasharray: 4 4;"));
+            }
             both(
                 mark(&d, &id),
                 &[

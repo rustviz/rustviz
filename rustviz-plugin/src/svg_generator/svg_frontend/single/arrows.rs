@@ -481,14 +481,30 @@ fn prepare_body_arrow_inputs<'b>(
             if to.place().is_some_and(|p| p.local.index() == t.local && p.projection.is_empty()) && *row == t.row)))
         .filter_map(|(t, c, call_at)| {
             let temp_place = PlaceId::local(rustc_middle::mir::Local::from_usize(t.local));
-            body_cols.column_for_synthetic(body.function.body, &temp_place)?;
-            Some((Arrow::Move { from: body.model.call_endpoint(call_at), to: Endpoint::Temporary(temp_place), row: t.row }, c.clone()))
+            let (_, column) = bound_endpoint(&Endpoint::Temporary(temp_place.clone()))?;
+            // A temporary can hold an earlier call's result because a
+            // place moved into it. Only a store by the call itself gets
+            // a result arrow. Anchor that arrow to the call's own Init,
+            // even when the enclosing expression ends at a later drop.
+            let mut row = t.row;
+            if crate::text_oracle::v2::enabled() {
+                if !t.created_at.contains(&call_at) { return None; }
+                if let Some(place) = column {
+                    let mut receipts = place.boundaries.iter()
+                        .filter(|b| b.at == Some(call_at) && b.effects.contains(&Fx::Init))
+                        .map(|b| b.row);
+                    if let Some(first) = receipts.next().filter(|r| receipts.all(|s| s == *r)) {
+                        row = first;
+                    }
+                }
+            }
+            Some((Arrow::Move { from: body.model.call_endpoint(call_at), to: Endpoint::Temporary(temp_place), row }, c.clone()))
         }).collect();
     // (vfix5: the `&&`/`||` part each such temporary is made in, by
     // where it is given its value.)
     let synth_parts: Vec<(Arrow, String)> = synth.iter().filter_map(|(a, _)| {
-        let Arrow::Move { to: Endpoint::Temporary(p), row, .. } = a else { return None };
-        let t = body.model.temporaries.get(&p.local.index()).filter(|t| t.row == *row)?;
+        let Arrow::Move { to: Endpoint::Temporary(p), .. } = a else { return None };
+        let t = body.model.temporaries.get(&p.local.index())?;
         let words: BTreeSet<&String> = t.created_at.iter().map(|at| body.condition_parts.get(at)).collect::<Option<_>>()?;
         (words.len() == 1).then(|| (a.clone(), words.first().map(|w| (*w).clone()))).and_then(|(a, w)| Some((a, w?)))
     }).collect();
@@ -944,6 +960,91 @@ fn resolve_arrow_raw_endpoints<'b>(
     })
 }
 
+/// If a second arrow takes a field out of a drawn aggregate into
+/// the binding, the input stops at the aggregate's own receipt.
+/// A different-row staging dot still needs its original arrow.
+fn aggregate_receipt(
+    bctx: &BodyArrowCtx<'_>,
+    st: &ArrowEmitState<'_>,
+    arrow: &Arrow,
+    recs: &[&crate::facts::draw_model::ArrowRecord],
+    to: &Endpoint,
+    y: i64,
+) -> Option<(Endpoint, SiteId)> {
+    if !crate::text_oracle::v2::enabled() { return None; }
+    let body = bctx.body;
+    let model = &body.model;
+    let at_receipt = |endpoint: Endpoint, receipt| {
+        let column = bctx.dot_key_ep(st.vd, st.body_cols, &endpoint)?;
+        let dots = st.site_dots.get(&(body.function.body.index, column))?;
+        let mut sites = dots.iter().filter_map(|(&site, points)| {
+            let SiteOrigin::Effect { effect, .. } = model.sites.get(site).origin else { return None };
+            let id = &model.effect_ids[effect.0 as usize].0;
+            (id.role == Fx::Init && id.occurrence.at == receipt
+                && points.iter().any(|&(_, _, row, _)| row == y)).then_some(site)
+        });
+        let site = sites.next()?;
+        sites.next().is_none().then_some((endpoint, site))
+    };
+    // The drawn destination can be the whole temporary. A record
+    // following a field to its consumption on just one later match
+    // arm cannot supply that common endpoint.
+    if let Arrow::Move { from: Endpoint::Place(_), to: Endpoint::Temporary(dest), .. } = arrow {
+        if !dest.projection.is_empty() || to.place() != Some(dest) || recs.is_empty() { return None; }
+        let temp = model.temporaries.get(&dest.local.index())?;
+        let &[receipt] = temp.created_at.as_slice() else { return None };
+        let extracted = |store| model.arrow_instances.iter().any(|i| matches!(&model.arrows[i.arrow],
+            Arrow::Move { from: Endpoint::Temporary(p), .. }
+            if p.local == dest.local && !p.projection.is_empty()
+                && i.records.iter().any(|&idx| model.arrow_records[idx].at == Some(store))));
+        if !recs.iter().all(|r| r.effect.as_ref().is_some_and(|e|
+            body.drops.temps_from(e.occurrence.at).contains(&dest.local))
+            && r.destination_stores.iter().copied().any(extracted)) {
+            return None;
+        }
+        return at_receipt(to.clone(), receipt);
+    }
+    let Arrow::Move { from: Endpoint::Place(_), to: Endpoint::Place(dest), .. } = arrow else { return None };
+    if to.place() != Some(dest) { return None; }
+    let via = |r: &crate::facts::draw_model::ArrowRecord| {
+        let effect = r.effect.as_ref()?;
+        let holder = body.drops.temps_from(effect.occurrence.at).into_iter().find(|&l|
+            st.body_cols.column_for_synthetic(body.function.body, &PlaceId::local(l)).is_some())?;
+        let temp = model.temporaries.get(&holder.index())?;
+        let &[receipt] = temp.created_at.as_slice() else { return None };
+        let mut stores = model.transfers.iter().filter(|t| t.staged
+            && t.proof.store.as_ref() == Some(dest) && t.proof.effects.contains(effect))
+            .filter_map(|t| t.proof.final_at);
+        let store = stores.next()?;
+        if !stores.all(|at| at == store) { return None; }
+        let outgoing = model.arrow_instances.iter().any(|i| matches!(&model.arrows[i.arrow],
+            Arrow::Move { from: Endpoint::Temporary(p), to: binding, .. }
+            if p.local == holder && !p.projection.is_empty() && binding == to
+                && i.records.iter().any(|&idx| model.arrow_records[idx].at == Some(store))));
+        if !outgoing { return None; }
+
+        // Only redirect an input that already reaches this binding
+        // on the same physical row. In particular, different match
+        // arms may take different fields on a later row.
+        let binding = bctx.dot_key_ep(st.vd, st.body_cols, to)?;
+        let receives = st.site_dots.get(&(body.function.body.index, binding))?;
+        if !receives.iter().any(|(&site, points)| {
+            let SiteOrigin::Effect { effect, .. } = model.sites.get(site).origin else { return false };
+            let id = &model.effect_ids[effect.0 as usize].0;
+            id.role == Fx::Init && id.occurrence.at == store
+                && points.iter().any(|&(_, _, row, _)| row == y)
+        }) { return None; }
+
+        // The same dot can carry both Init and Move. The target of
+        // this input is the Init, never the later extraction.
+        let endpoint = Endpoint::Temporary(PlaceId::local(holder));
+        at_receipt(endpoint, receipt)
+    };
+    let (first, rest) = recs.split_first()?;
+    let target = via(first)?;
+    rest.iter().all(|r| via(r).as_ref() == Some(&target)).then_some(target)
+}
+
 /// Stage 3b: checks endpoint dot presence and macro/tied-only filters, constructs
 /// `ResourceTy` endpoints (annotating call/capture/constructor/Rc metadata), and
 /// computes arrow identity attributes and endpoint sites.
@@ -966,6 +1067,10 @@ fn resolve_arrow_dots_and_types<'b>(
     let temp_column = |local: rustc_middle::mir::Local| -> Option<Endpoint> {
         let p = PlaceId::local(local);
         bctx.bound_endpoint(st.vd, st.body_cols, &Endpoint::Temporary(p.clone())).map(|_| Endpoint::Temporary(p))
+    };
+    let (to, receipt) = match aggregate_receipt(bctx, st, arrow, &recs, &to, y) {
+        Some((holder, site)) => (holder, Some(site)),
+        None => (to, None),
     };
     let coercion = rec.and_then(|r| r.loan).and_then(|loan| vd.state_table.loan(body.function, loan))
         .is_some_and(|info| info.deref_coercion);
@@ -1276,7 +1381,7 @@ fn resolve_arrow_dots_and_types<'b>(
         .unwrap_or(t2_projected || rec.is_some_and(|r| r.projected));
     let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
         bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))), bctx.bound_endpoint(st.vd, st.body_cols, &to_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))),
-        matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function);
+        matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function, receipt);
     // Synthesized temporary arrows have no model ArrowRecord.
     // Retain their drawing identity only. The checker verifies the
     // actual call, destination and return edge from MIR.

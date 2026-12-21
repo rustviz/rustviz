@@ -558,7 +558,20 @@ struct VerticalLineData {
 }
 
 #[derive(Serialize, Clone, Debug)]
+struct HollowPaint {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    x3: f64,
+    y3: f64,
+    x4: f64,
+    y4: f64,
+}
+
+#[derive(Serialize, Clone, Debug)]
 struct HollowLineData {
+    paint: HollowPaint,
     line_class: String,
     hash: u64,
     x1: f64,
@@ -749,7 +762,7 @@ fn prepare_registry(registry: &mut Handlebars) {
     // wrapping `<g>`'s tooltip + glow. Without it, the cursor had
     // to land on one of the 1.5px line strokes to highlight.
     // (Same hover-capture pattern as branch strips in render_branch_run.)
-    let new_hollow_line_template = "<g class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{x1}}\" y1=\"{{y1}}\" x2=\"{{x2}}\" y2=\"{{y2}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{x4}}\" y1=\"{{y4}}\" x2=\"{{x3}}\" y2=\"{{y3}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <polygon data-hash=\"{{hash}}\" points=\"{{x1}},{{y1}} {{x2}},{{y2}} {{x3}},{{y3}} {{x4}},{{y4}}\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n        </g>\n";
+    let new_hollow_line_template = "<g class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x1}}\" y1=\"{{paint.y1}}\" x2=\"{{paint.x2}}\" y2=\"{{paint.y2}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x4}}\" y1=\"{{paint.y4}}\" x2=\"{{paint.x3}}\" y2=\"{{paint.y3}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <polygon data-hash=\"{{hash}}\" points=\"{{x1}},{{y1}} {{x2}},{{y2}} {{x3}},{{y3}} {{x4}},{{y4}}\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n        </g>\n";
     // Borrow-region trapezoids — visible as outlines (fill is
     // transparent), but `pointer-events:all` makes the fill area
     // hit-test too so hovering anywhere inside the trapezoid fires
@@ -2585,9 +2598,14 @@ impl ArrowLanes {
                 if !fan.windows(2).any(|w| (w[0].1 || w[1].1) && w[1].0 - w[0].0 < HEAD_WIDTH_DEG) {
                     continue;
                 }
+                let outgoing = level.len() == 1 && !level[0].1 && crate::text_oracle::v2::enabled();
                 let level = !level.is_empty();
                 let angles: &[f64] = match (level, side.len()) {
                     (true, 1) => &[42.0],
+                    // Heads beside a level outgoing shaft
+                    // can use its narrower clearance. Leave more
+                    // than one head width between the incoming legs.
+                    (true, 2..=3) if outgoing && side.iter().all(|l| l.1) => &[31.0, 69.0],
                     (true, _) => &[32.0, 65.0],
                     (false, 2) => &[28.0, 72.0],
                     _ => &[20.0, 55.0, 85.0],
@@ -5718,7 +5736,7 @@ fn lent_line_string(data: &VerticalLineData) -> String {
     )
 }
 
-fn compute_hollow_line_data(v_data: VerticalLineData, w: f64) -> HollowLineData{
+fn compute_hollow_line_data(v_data: VerticalLineData, w: f64, ends: layout::HollowEnds) -> HollowLineData{
     // Direction vector components
     let x1 = v_data.x1 as f64;
     let x2 = v_data.x2 as f64;
@@ -5759,7 +5777,21 @@ fn compute_hollow_line_data(v_data: VerticalLineData, w: f64) -> HollowLineData{
     let x4 = x2 + px;
     let y4 = y2 + py;
 
+    let mut paint = HollowPaint {x1,y1,x2,y2,x3:x4,y3:y4,x4:x3,y4:y3};
+    if let Some((dx,dy))=ends.start {
+        paint.x1=v_data.x1+dx;
+        paint.y1=v_data.y1 as f64+dy;
+        paint.x4=v_data.x1-dx;
+        paint.y4=v_data.y1 as f64-dy;
+    }
+    if let Some((dx,dy))=ends.end {
+        paint.x2=v_data.x2+dx;
+        paint.y2=v_data.y2 as f64+dy;
+        paint.x3=v_data.x2-dx;
+        paint.y3=v_data.y2 as f64-dy;
+    }
     HollowLineData {
+        paint,
         line_class: v_data.line_class,
         hash: v_data.hash,
         x1: x1, x2: x2, x3: x4, x4: x3,
@@ -5777,6 +5809,7 @@ fn create_owner_line_string(
     state: &State,
     data: &mut VerticalLineData,
     registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> String {
     // TODO: prevent creating line when function dot already exists
     let style = determine_owner_line_styles(rap, state);
@@ -5809,7 +5842,7 @@ fn create_owner_line_string(
         },
         OwnerLine::Hollow => {
             let hollow_line_data = data.clone();
-            let new_hollow_line_data = compute_hollow_line_data(hollow_line_data, 3.5);
+            let new_hollow_line_data = compute_hollow_line_data(hollow_line_data, 3.5, ends);
             registry.render("new_hollow_line_template", &new_hollow_line_data).unwrap()
         },
         OwnerLine::Dotted => lent_line_string(data),
@@ -5823,6 +5856,7 @@ fn create_reference_line_string(
     state: &State,
     data: &mut VerticalLineData,
     registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> String {
     // Gray-state segments: render at full opacity so they read as
     // the same line as the active solid segments, just textured
@@ -5843,12 +5877,12 @@ fn create_reference_line_string(
         },
         (State::FullPrivilege{..}, false) => {
             let hollow_line_data = data.clone();
-            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5)).unwrap()
+            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5, ends)).unwrap()
         },
         (State::PartialPrivilege{ .. }, _muta) => {
             data.line_class = String::from("solid");
             let hollow_line_data = data.clone();
-            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5)).unwrap()
+            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5, ends)).unwrap()
         },
         // Mutably reborrowed (`let r2 = &mut *r;`) or, for a `&T`
         // binding, itself borrowed `&mut` (#722).
@@ -5865,13 +5899,14 @@ fn append_line(
     rap: &ResourceAccessPoint,
     timeline_data: &TimelineColumnData,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> bool {
     data.title = super::statement::serialize_plain(&data.title);
     let line = match rap {
         ResourceAccessPoint::Function(_) => return false, // Don't do anything
-        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry),
-        ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_) => create_reference_line_string(rap, state, data, registry),
+        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry, ends),
+        ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_) => create_reference_line_string(rap, state, data, registry, ends),
     };
     match rap {
         ResourceAccessPoint::Function(_) => {},
