@@ -12,6 +12,7 @@ mod continuations;
 mod exits;
 mod expressions;
 mod inputs;
+mod invalidation;
 mod latches;
 mod outcomes;
 mod parts;
@@ -112,7 +113,6 @@ impl<'tcx> State<'_, 'tcx> {
                 || !c.names.contains_key(&borrowed.local)
                 || !matches!(&borrowed.projection[..], [] | [ProjectionElem::Deref])
                 || !matches!(loan.kind(), BorrowKind::Shared | BorrowKind::Mut { .. })
-                || !issue.dominates(at, c.mir.basic_blocks.dominators())
                 || self.in_scope(token.index(), at, false)
             {
                 continue;
@@ -152,11 +152,30 @@ impl<'tcx> State<'_, 'tcx> {
                 let Some(defs) = c.definitions.get(&local) else {
                     continue;
                 };
-                let reassigned = defs.len() > 1;
+                let Some(node) = nodes.get(p.node) else {
+                    continue;
+                };
+                let line = |key| node.attribute(key)?.parse::<usize>().ok();
+                let (Some(lo), Some(hi)) = (line("data-rv-line"), line("data-rv-line-end")) else {
+                    continue;
+                };
+                if lo >= hi || row >= hi {
+                    continue;
+                }
+                let dom = c.mir.basic_blocks.dominators();
+                let alternate = !issue.dominates(at, dom)
+                    || matches!(defs.as_slice(), &[one] if c.run(issue, one).is_none());
+                let reassigned = defs.len() > 1 && !alternate;
                 // For a reassigned binding only name the old value on
                 // the crossing itself, and require its exact reaching
                 // definition on the same straight-line visit.
                 let def = match defs.as_slice() {
+                    _ if alternate => {
+                        let Some(def) = c.alternate_holder(local, issue, defs, at) else {
+                            continue;
+                        };
+                        def
+                    }
                     &[one] => one,
                     many => {
                         let Some((_, def)) =
@@ -167,21 +186,11 @@ impl<'tcx> State<'_, 'tcx> {
                         def
                     }
                 };
-                let Some(node) = nodes.get(p.node) else {
-                    continue;
-                };
-                let line = |key| node.attribute(key)?.parse::<usize>().ok();
-                let (Some(lo), Some(hi)) = (line("data-rv-line"), line("data-rv-line-end")) else {
-                    continue;
-                };
                 // Locate the conflicting operation on this visit. Keep the
                 // first conflict, even if rustc lists a later one first.
-                let dom = c.mir.basic_blocks.dominators();
-                if lo >= hi
-                    || row >= hi
-                    || (reassigned && row < lo)
-                    || c.run(issue, def).is_none()
-                    || !def.dominates(at, dom)
+                if (reassigned && row < lo)
+                    || (reassigned && c.run(issue, def).is_none())
+                    || (!alternate && !def.dominates(at, dom))
                     || p.execution
                         .holder_conflict
                         .as_ref()
@@ -189,35 +198,59 @@ impl<'tcx> State<'_, 'tcx> {
                 {
                     continue;
                 }
-                let Some((run, _)) = Self::sampling_points(c, &p.domain.witness) else {
+                let Some((run, span)) = Self::sampling_points(c, &p.domain.witness) else {
                     continue;
                 };
+                let mut replay = |q| {
+                    *replays
+                        .entry((local, token, at, q))
+                        .or_insert_with(|| c.conflicting_use(local, token, at, q))
+                };
+                let mut joined = None;
                 if row >= lo {
                     if !(run.contains(&event) && run.contains(&after)) {
                         continue;
                     }
                 } else {
-                    // A later piece of the same line still describes the
-                    // same value. The earlier operation must dominate every
-                    // visible cut on this visit, not merely precede it in text.
+                    // Text order alone does not show that the same
+                    // value reaches the later piece. At a join replay
+                    // the use at every non-dominated visible cut too.
+                    // An arm-local glyph can use a fallback union of
+                    // cuts from other arms. A single dominated cut at
+                    // the merge cannot authorize an earlier sibling.
+                    if node.attribute("data-rv-kind") == Some("branch_line")
+                        && !run.iter().all(|&q| after.dominates(q, dom))
+                    {
+                        continue;
+                    }
                     let cuts = cuts.get_or_insert_with(|| Self::visible_cuts(c, c.rows));
                     let mut visible = cuts
                         .range(lo..hi)
                         .flat_map(|(_, points)| points)
                         .filter(|q| run.contains(q))
                         .peekable();
-                    if visible.peek().is_none() || !visible.all(|&q| after.dominates(q, dom)) {
+                    if visible.peek().is_none()
+                        || !visible.all(|&q| {
+                            if after.dominates(q, dom) {
+                                return true;
+                            }
+                            if span.cyclic || defs.len() != 1 || !c.carries(after, q, defs) {
+                                return false;
+                            }
+                            let Some(origin) = replay(q) else {
+                                return false;
+                            };
+                            joined = Some((q, origin));
+                            true
+                        })
+                    {
                         continue;
                     }
                 }
-                let Some(origin) = *replays
-                    .entry((local, token, at))
-                    .or_insert_with(|| c.conflicting_use(local, token, at, after))
-                else {
-                    continue;
-                };
+                let Some(now) = replay(after) else { continue };
+                let (sample, origin) = joined.unwrap_or((after, now));
                 p.evidence.push_str(&format!(
-                    "; use of {local:?} at {after:?} keeps bw{} from {issue:?} in origin {origin} at {at:?}, conflicting with {event:?}",
+                    "; use of {local:?} at {sample:?} keeps bw{} from {issue:?} in origin {origin} at {at:?}, conflicting with {event:?}",
                     token.index()
                 ));
                 p.execution.holder_conflict = Some(Box::new(Conflict {

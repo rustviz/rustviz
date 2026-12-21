@@ -56,7 +56,11 @@ fn exit(name: &str, src: &str, decision: usize, tail: usize) {
     // example can still read the whole t there.
     inspect(name, src, |doc| {
         let before = at(doc, &format!("x@L{decision}:dot:exit_path_drop"));
-        let after = at(doc, &format!("x@L{tail}:dot:acquire+owner_go_out_of_scope"));
+        // At the loop tail x no longer exists, even as a bare receipt.
+        let late = format!("x@L{tail}:dot:");
+        assert!(!doc.descendants().any(|n| n
+            .attribute("data-rv-id")
+            .is_some_and(|id| id.starts_with(&late))));
         let subject = at(doc, &format!("t@L{decision}:dot:exit_path_scope_end"));
         let parent = at(
             doc,
@@ -76,10 +80,12 @@ fn exit(name: &str, src: &str, decision: usize, tail: usize) {
                     && partial.contains("use t as a whole"),
                 "{partial}"
             );
-            assert!(!after
-                .attribute(key)
-                .unwrap_or("")
-                .contains("moved from the String in t"));
+            assert!(!doc
+                .descendants()
+                .any(|n| n.attribute("data-rv-var") == Some("x")
+                    && n.attribute("data-rv-line").and_then(|s| s.parse().ok()) == Some(tail)
+                    && n.attribute(key)
+                        .is_some_and(|s| s.contains("moved from the String in t"))));
             assert!(!parent
                 .attribute(key)
                 .unwrap_or("")
@@ -127,6 +133,147 @@ fn bare_break_refers_back_to_the_assignment() {
             );
         }
     });
+}
+
+fn guard_link(name: &str, src: &str, binding: &str, decision: usize, loan: bool) {
+    inspect(name, src, |doc| {
+        let end = at(doc, &format!("t@L{decision}:dot:exit_path_scope_end"));
+        let receipt = at(doc, &format!("{binding}@L{decision}:dot:exit_path_drop"));
+        let number = |n: roxmltree::Node<'_, '_>, key: &str| {
+            n.attribute(key).unwrap().parse::<f64>().unwrap()
+        };
+        let x = number(end, "cx");
+        let y = number(end, "cy");
+        if loan {
+            // The guard holds a shared loan up to this exact exit.
+            // Neither side of the last interval is a fresh pointer.
+            let last = at(
+                doc,
+                &format!(
+                    "t@L{}-{}:branch_line:partial_privilege/side1",
+                    decision - 2,
+                    decision - 1
+                ),
+            );
+            let right = at(
+                doc,
+                &format!(
+                    "t@L{}-{}:branch_line:partial_privilege/side2",
+                    decision - 2,
+                    decision - 1
+                ),
+            );
+            let (a, b) = (number(last, "x2"), number(right, "x2"));
+            let from = number(last, "y2");
+            assert!(from < y && a < x && x < b);
+            assert_eq!(number(right, "y2"), from);
+            let d = format!("M {a} {from} V {y} M {b} {from} V {y}");
+            let links: Vec<_> = doc
+                .descendants()
+                .filter(|n| {
+                    n.has_tag_name("path")
+                        && n.attribute("d") == Some(d.as_str())
+                        && n.attribute("class") == Some("hollow")
+                        && n.attribute("data-hash") == end.attribute("data-hash")
+                })
+                .collect();
+            let [joint] = links.as_slice() else {
+                panic!("the two guard rails must meet the release")
+            };
+            assert!(joint
+                .attribute("style")
+                .unwrap()
+                .contains("pointer-events: none"));
+            for k in ["data-rv-id", "data-rv-mark", replay::TEXT, replay::BRIEF] {
+                assert!(joint.attribute(k).is_none());
+            }
+            return;
+        }
+        // The same transfer ends at the only binding dot, with the
+        // same drop and the original store attached to it.
+        let item = receipt
+            .descendants()
+            .find(|n| n.has_tag_name("circle"))
+            .unwrap();
+        let dx = number(item, "cx");
+        assert_eq!(number(item, "cy"), y);
+        let arrow = at(doc, &format!("t>{binding}@L{decision}:arrow:move"));
+        let points = |tag: &str| {
+            arrow
+                .descendants()
+                .find(|n| n.has_tag_name(tag))
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split([',', ' '])
+                .filter(|s| !s.is_empty())
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let [a, y1, c, y2] = points("polyline")[..] else {
+            panic!("expected a horizontal transfer")
+        };
+        let [u, lo, tip, y3, v, hi] = points("polygon")[..] else {
+            panic!("expected a triangular head")
+        };
+        assert_eq!([y1, y2, y3], [y; 3]);
+        assert!(
+            x < a
+                && a - x < 6.
+                && a < c
+                && c == u
+                && c == v
+                && c < tip
+                && tip < dx
+                && dx - tip < 6.
+        );
+        assert!(lo < y && y < hi);
+        let effects = receipt.attribute("data-rv-effect").unwrap();
+        assert!(effects
+            .split_whitespace()
+            .any(|s| Some(s) == arrow.attribute("data-rv-effect")));
+        assert_eq!(effects.matches("Init@").count(), 1);
+        assert_eq!(effects.matches("Drop@").count(), 1);
+        assert_eq!(
+            receipt
+                .attribute("data-rv-mark")
+                .unwrap()
+                .split_whitespace()
+                .count(),
+            2
+        );
+        assert_eq!(
+            doc.descendants()
+                .filter(|n| n.attribute("data-rv-var") == Some(binding)
+                    && n.attribute("data-rv-kind") == Some("dot"))
+                .count(),
+            1
+        );
+    });
+}
+#[test]
+fn while_transfer_reaches_its_drop() {
+    guard_link("while_transfer", GUARDLOOP, "x", 7, false);
+}
+#[test]
+fn for_transfer_reaches_its_drop() {
+    guard_link("for_transfer", GUARDJUMP, "x", 9, false);
+}
+#[test]
+fn guard_loan_runs_to_the_while_break() {
+    guard_link("while_loan", GUARDLOOP, "x", 7, true);
+}
+#[test]
+fn guard_loan_runs_to_the_labeled_break() {
+    let src = GUARDJUMP.replace("=> break,", "=> break 'outer,");
+    guard_link("labeled_loan", &src, "x", 9, true);
+}
+#[test]
+fn a_renamed_binding_keeps_the_stored_value() {
+    let src = GUARDLOOP
+        .replace("Some(x)", "Some(inner)")
+        .replace("x.", "inner.");
+    guard_link("renamed_receipt", &src, "inner", 7, false);
 }
 
 const GUARDBARE: &str = r#"pub fn f(mut a: String, b: bool) {
@@ -202,6 +349,163 @@ const CHOOSE: &str = r#"pub fn f(mut v: Vec<String>, mut s: String) -> String {
 }
 "#;
 
+// The body first borrows _7 in bb10[4], ends loan 3 on return from
+// bb10[5], then moves _7 into _18 at bb11[3] and _18 to _2 in bb12[0].
+// At bb14[1] reading x is E0382. Reading s succeeds. bb21[0] ends x.
+// The opposite edge goes to bb15[0] and still permits reading x.
+fn recheck_assignment() -> String {
+    CHOOSE.replace("s = x;", "let _n = x.len(); s = x;")
+}
+fn recheck_dot<'a, 'b>(doc: &'a roxmltree::Document<'b>, line: &str) -> roxmltree::Node<'a, 'b> {
+    let mut dots = doc.descendants().filter(|n| {
+        n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-var") == Some("x")
+            && n.attribute("data-rv-line") == Some(line)
+    });
+    let dot = dots.next().expect("missing x dot");
+    assert!(dots.next().is_none(), "more than one x dot on L{line}");
+    dot
+}
+
+#[test]
+fn recheck_call_release_precedes_the_qualified_move() {
+    inspect("before_break", &recheck_assignment(), |doc| {
+        let moved = recheck_dot(doc, "8");
+        for key in [replay::TEXT, replay::BRIEF] {
+            let words = moved.attribute(key).unwrap();
+            let head = "When matching Some and x == old, ";
+            let clauses = words
+                .strip_prefix(head)
+                .unwrap()
+                .split(head)
+                .collect::<Vec<_>>();
+            assert_eq!(clauses.len(), 4, "{words}");
+            assert!(clauses[0].contains("len") && clauses[0].contains("borrow"));
+            assert!(clauses[1].contains("borrow of x ends") && clauses[1].contains("len"));
+            assert_eq!(
+                clauses[2].trim(),
+                if key == replay::TEXT {
+                    "x’s resource has moved. You can’t use x."
+                } else {
+                    "x moved. Unusable."
+                }
+            );
+            assert!(clauses[3].contains("value moved from x") && clauses[3].ends_with(" s."));
+        }
+    });
+}
+#[test]
+fn recheck_break_remembers_the_assignment() {
+    inspect("at_break", &recheck_assignment(), |doc| {
+        let end = recheck_dot(doc, "9");
+        for key in [replay::TEXT, replay::BRIEF] {
+            let head = "When matching Some and x == old, ";
+            let scope = if key == replay::TEXT {
+                "x goes out of scope."
+            } else {
+                "x leaves scope."
+            };
+            assert_eq!(
+                end.attribute(key).unwrap(),
+                format!("{head}x already moved to s on L8. {head}{scope}")
+            );
+        }
+    });
+}
+#[test]
+fn recheck_join_keeps_only_the_bypass_anchor() {
+    inspect("past_break", &recheck_assignment(), |doc| {
+        let join = recheck_dot(doc, "10");
+        for key in [
+            replay::TEXT,
+            replay::BRIEF,
+            "data-rv-effect",
+            "data-rv-loan",
+        ] {
+            assert!(
+                join.attribute(key).unwrap_or("").is_empty(),
+                "unexpected {key} on the surviving leg"
+            );
+        }
+        assert_eq!(join.attribute("data-rv-event"), Some("branch_join"));
+        let early = recheck_dot(doc, "8");
+        let effects = early.attribute("data-rv-effect").unwrap();
+        assert!(
+            effects.contains("BorrowEnd@bb10[5]~bb11[0]/loan3")
+                && effects.contains("Move@bb11[3]/_7"),
+            "{effects}"
+        );
+    });
+}
+#[test]
+fn recheck_owner_reaches_the_move_on_the_exit_arm() {
+    inspect("exit_leg", &recheck_assignment(), |doc| {
+        let earlier = recheck_dot(doc, "8");
+        let end = recheck_dot(doc, "9");
+        assert_eq!(earlier.attribute("cx"), end.attribute("cx"));
+        assert_ne!(
+            earlier.attribute("cx"),
+            recheck_dot(doc, "7").attribute("cx")
+        );
+        let leg = earlier.attribute("data-rv-leg").unwrap();
+        assert!(
+            !leg.is_empty()
+                && end
+                    .attribute("data-rv-mark")
+                    .unwrap()
+                    .contains(&format!(";g={leg};"))
+        );
+        let paint = doc
+            .descendants()
+            .find(|n| {
+                n.has_tag_name("path")
+                    && n.attribute("data-hash") == earlier.attribute("data-hash")
+                    && n.attribute("class") == Some("hollow")
+                    && n.attribute("style")
+                        .is_some_and(|s| s.contains("pointer-events: none"))
+            })
+            .expect("arm continues to move");
+        assert!(paint.attribute("data-rv-id").is_none());
+        let bounds = paint
+            .attribute("d")
+            .unwrap()
+            .split_whitespace()
+            .filter_map(|p| p.parse::<f64>().ok())
+            .collect::<Vec<_>>();
+        assert_eq!(bounds.len(), 10);
+        let x = earlier.attribute("cx").unwrap().parse::<f64>().unwrap();
+        let y = earlier.attribute("cy").unwrap().parse::<f64>().unwrap();
+        assert_eq!((bounds[2] + bounds[7]) / 2., x);
+        assert!(
+            bounds[2] < x
+                && bounds[7] > x
+                && (1.0..=5.0).contains(&(y - bounds[4]))
+                && bounds[4] == bounds[9]
+        );
+    });
+}
+#[test]
+fn recheck_vec_receipt_states_its_path() {
+    // The Vec moves in the same direction. As with String the write
+    // initializes an empty slot, so the old binding has no destructor.
+    let source = recheck_assignment().replace("String", "Vec<u8>");
+    inspect("owned_buffer", &source, |doc| {
+        let receipt = at(doc, "s@L8:dot:acquire");
+        for key in [replay::TEXT, replay::BRIEF] {
+            let words = receipt.attribute(key).unwrap();
+            let topic = if key == replay::TEXT {
+                "s receives the value moved from x."
+            } else {
+                "store the value moved from x in s."
+            };
+            assert!(
+                words.starts_with(&format!("When matching Some and x == old, {topic}")),
+                "{words}"
+            );
+            assert!(words.contains("destructor"), "{words}");
+        }
+    });
+}
 fn alternative(src: &str, line: usize) {
     // Each success block first releases the view then assigns _6.
     // The other edge goes to the wildcard without such a copy.

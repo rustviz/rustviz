@@ -7,14 +7,181 @@ import re
 from rv3_arguments import sole
 from rv3_calls import call
 from rv3_borrows import erased, issued
-from rv3_contact import column, on_site, qualifier, ref_kind, resolved_use
+from rv3_contact import column, lane, on_site, qualifier, ref_kind, resolved_use
 from rv3_inventory import region_points
 from rv3_link_issuance import reference
 from rv3_link_phases import reservation, input_call
 from rv3_observe import Body, only, pointer_targets, quote
-from rv3_receivers import origin
+from rv3_receivers import iterator_loan, iterator_receipt, origin
 from rv3_results import nested
 from rv3_transfers import noncopy
+
+
+def followed_by_method(b,use,m,question):
+    """The isolated fn glyph has no destination column if the
+    successful payload becomes another method receiver directly."""
+    from rv3_link_try import operator,alternatives
+    from rv3_link_success import forward
+    from rv3_borrows import issue_store
+    if (m.endpoints!=(None,None) or m.symbols!=(use.function,"") or m.lane or not m.hit
+            or not use.written or use.written[2]!=use.written[3]
+            or only(t.m for t in b.lines[m.line] if t.m.role=="fn"
+                    and t.m.symbols[0]==use.function)!=m):
+        return False
+    matches=[app for app in b.d.hir["application"] if app[4]==b.owner
+             and app[2]<=m.line<=app[3] and b.d.source[slice(*app[6:8])].decode()==use.function]
+    if matches!=[use.written]:
+        return False
+    data=operator(b,question)
+    both=data and alternatives(b,data[0])
+    delivery=both and forward(b,data[0],both[0])
+    if not delivery:
+        return False
+    dest=delivery[1]
+    n=sole(b,dest,{"Borrow"})
+    if (n is None or b.events[n]["kind"]!="Shared" or b.events[n]["place"]["projection"]!=["deref"]
+            or b.site(n)["span"]!=data[0].site["span"]):
+        return False
+    store=issue_store(b,n)
+    arg=sole(b,store,{"Move"}) if store is not None else None
+    outer=call(b,arg) if arg is not None else None
+    return (outer and outer.written and outer.written[-1]=="method" and outer.args.get(1)==arg
+            and b.definition(arg)==store and outer.argument(0)
+            and list(outer.argument(0)[:2])==data[0].site["span"])
+
+
+def iterator_question(b, use, moved, loan):
+    """The success projection identifies the column, the residual the return."""
+    from rv3_link_try import operator
+    from rv3_question_paths import branches, chain, return_site
+
+    op = call(b, moved)
+    if not op or not b.events[moved]["copy_type"]:
+        return
+    data = operator(b, op.result)
+    if not data or data[1:] != (moved, use.result):
+        return
+    exit = only(t for t in branches(b) if t.call == op.result and not t.success)
+    history = exit and chain(b, exit)
+    if not history or len(history) > 2:
+        return
+    cue = ("If the option is None, ", "When one ? succeeds and the next fails, ")[len(history) - 1]
+    method = use.function
+    for t in b.lines[exit.row]:
+        m = t.m
+        if (m.role != "fn" or m.endpoints[0] or m.symbols[0] != method
+                or not (m.endpoints[1] or followed_by_method(b,use,m,op.result))
+                or not on_site(b, use.result, m) or not on_site(b, moved, m)
+                or any(len(seq) != 3 or seq[2][0] != cue or not return_site(b, exit, m, s, seq[2][1])
+                       for s, seq in enumerate(t.words))):
+            continue
+        hit = t.match([loan, quote(f"The result of {method} goes to the ? operator.")],
+                      [loan, quote(f"Transfer of {method}’s result to the ? operator.")],
+                      context=qualifier(b, use.result))
+        if hit and hit[1:] == ([0, 2], [0, 2]):
+            yield t.target, op.result
+
+
+def at_receipt(b, use, ids, m):
+    """Multiline method calls deliver on the closing row of the HIR call.
+
+    The function token is on the starting row. Tie it to the arrow via
+    the function glyph, and require the input, issue, invocation and end
+    to be inside this very call, on its lane.
+    """
+    a, z, first, last = use.written[:4]
+    if m.line != m.end or m.line != last or m.role != "arrow" or m.endpoints[0]:
+        return False
+    if first == last:
+        return origin(b, use, m) and all(on_site(b, i, m) for i in ids)
+    # The icon on a closing brace may have no caption of its own.
+    # Check the drawn icon independently. The arrow still needs its
+    # own hit and a fully checked pair of readings. Require agreement
+    # with the linked declaration, the HIR method and every MIR cut.
+    if (not m.hit or use.written[8:10] != (first, first)
+            or m.symbols[0] != use.function or use.target() not in use.names()
+            or tuple(b.d.symbol_handles.get(s) for s in m.symbols) != m.endpoints):
+        return False
+    def matches(e):
+        if e.get("data-rv-kind") != "fn":
+            return False
+        line = int(e.get("data-rv-line", 0))
+        end = int(e.get("data-rv-line-end", line))
+        return (line == end and b.d.physical.get(line, line) == last
+                and (e.get("data-rv-var", ""), e.get("data-rv-to", "")) == m.symbols
+                and e.get("data-rv-leg", "") == m.lane
+                and use.written[6:8] in b.d.tokens.get(e.get("data-hash"), ()))
+    if only(e for e in b.d.panel.iter() if matches(e)) is None:
+        return False
+    for i in ids:
+        x, y = b.site(i)["span"]
+        if not (a <= x < y <= z and lane(b, i, m)):
+            return False
+    return True
+
+
+def iterator_results(b):
+    """Read complete captions for temporary iterator receivers.
+
+    Resolve the receiver before looking at any target. A method name
+    or an Option result alone does not identify an Iterator borrow.
+    These observations do not grant additional event credits.
+    """
+    for n in b.kind["Reservation"]:
+        phase = reservation(b, n)
+        if not phase or not phase.method() or phase.end is None:
+            continue
+        use = phase.invoke
+        method = use.function
+        i = b.definition(n)
+        maker = call(b, i) if i is not None else None
+        if (not maker or maker.result != i or not maker.written or maker.target() not in maker.names()
+                or b.events[i]["place"] != b.events[n]["place"] or b.site(i) != b.site(n)
+                or b.site(i)["macros"] or sole(b, i, {"Borrow", "Reservation"}) != n
+                or use.block["callee"] != "std::iter::Iterator::" + method
+                or (method == "next") != (use.block.get("lang") == "IteratorNext")
+                or not use.argument(0) or list(use.argument(0)[:2]) != b.site(i)["span"]):
+            continue
+        loan = iterator_loan(b, maker, method)
+        dest = b.events[use.result]["place"]
+        if not loan or dest["projection"]:
+            continue
+        ids = [i, *phase.cuts(), phase.end]
+        l = dest["local"]
+        if l == 0 or b.root(l):
+            for t in b.lines[use.written[3]]:
+                m = t.m
+                if (m.symbols[0] != method or not at_receipt(b, use, [*ids, use.result], m)
+                        or any(len(seq) != 2 for seq in t.words)):
+                    continue
+                if l == 0:
+                    if (m.symbols[1] != "caller" or m.endpoints[1] or
+                            b.raw["kind"] not in ("Fn", "AssocFn")):
+                        continue
+                    long = f"The call to {method} supplies this function’s return value."
+                    short = f"{method}’s result is returned."
+                else:
+                    name = column(b, l, m, 1)
+                    if not name or m.symbols[1].partition("@")[0] != name:
+                        continue
+                    long = f"{name} receives the value returned by {method}."
+                    short = f"{name} gets {method}’s result."
+                if t.match([loan, quote(long)], [loan, quote(short)], context=qualifier(b, use.result)):
+                    yield t.target, [*ids, use.result]
+            continue
+        moved = sole(b, use.result, {"Move"})
+        if moved is None or b.definition(moved) != use.result:
+            continue
+        for target, branch in iterator_question(b, use, moved, loan):
+            yield target, [*ids, use.result, moved, branch]
+        outer = call(b, moved)
+        if (not outer or not outer.written or outer.written[-1] != "method" or outer.site["macros"]
+                or outer.args.get(1) != moved or outer.block["arguments"][0]["span"] != use.site["span"]):
+            continue
+        for evidence, hit in iterator_receipt(b, maker, use, ids, outer, moved):
+            t = b.by_target[hit[0]]
+            if hit[1:] == ([0, 2], [0, 2]) and all(len(seq) == 2 for seq in t.words):
+                yield t.target, evidence
 
 
 def compact_iterator(b):

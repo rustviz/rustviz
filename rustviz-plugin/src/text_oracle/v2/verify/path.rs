@@ -6,6 +6,10 @@ use rustc_hir::{
     Expr, ExprKind, MatchSource, PatKind,
 };
 use rustc_span::Span;
+mod repeated;
+mod opposed;
+mod conditional_break;
+mod pass_end;
 
 #[derive(Default)]
 struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>,Vec<(rustc_hir::HirId,Span)>);
@@ -272,20 +276,73 @@ impl Compiler<'_, '_> {
         }
     }
 
-    // Several normal predecessors can close the same block inside
-    // the success arm of a ?. Identify the last necessary choice
-    // *before* that completed diamond. A second entrance (including
-    // a different return) prevents attributing this end to the arm.
-    fn scope_choice(&self, p:&Proven) -> Option<Edge> {
-        let Fact::StorageEnd {parameter:false, ..} = &p.fact else { return None };
+    // A break or return can select its value in a nested conditional.
+    // The inner choice controls which slot is still initialized. The
+    // outer choice controls *when* we check it and leave the scope.
+    // Require the same local on two distinct normal epilogues, one
+    // forced by each leg, before qualifying a drop or its StorageDead.
+    fn paired_exit(&self, p: &Proven, at: Location, (split, leg): Edge) -> Option<()> {
+        let (place, storage) = match &p.fact {
+            Fact::StorageEnd { place, parameter: false, .. } => (place, true),
+            Fact::Drop {
+                place, decision: DropDecision::Direct, flag: true,
+                temporary: false, exit: None, leg: None, ..
+            } => (place, false),
+            _ => return None,
+        };
+        if !place.id.projection.is_empty() {
+            return None;
+        }
+        let local = place.id.local;
+        let drops = scope_exit::direct_drops(self.mir, local);
+        if drops.len() != 2 {
+            return None;
+        }
+        let mut selected = false;
+        let mut opposite = false;
+        for drop in drops {
+            let end = self.scope_after_drop(local, drop)?;
+            if (if storage { end } else { drop }) == at {
+                selected = self.forces_test(leg.block, drop.block);
+            } else {
+                let (test, other) = self.branch(drop)?;
+                opposite = test == split && other != leg && self.real_edge(test, other)
+                    && self.forces_test(other.block, drop.block);
+            }
+        }
+        (selected && opposite).then_some(())
+    }
+
+    // Identify the last necessary choice before a completed diamond.
+    // A second entrance prevents attributing the exit to just one arm.
+    fn scope_choice(&self, p: &Proven) -> Option<Edge> {
+        let storage = matches!(p.fact, Fact::StorageEnd { parameter: false, .. });
+        if !storage && !matches!(p.fact, Fact::Drop { flag: true, .. }) {
+            return None;
+        }
         let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
-        if self.mir[at.block].is_cleanup || p.departure.is_some() || p.contrast.is_some() ||
-            p.both.is_some() || p.capture.is_some() || p.approach.is_some() { return None }
-        let (split,leg) = self.incoming_choice(at.block)??;
-        if !self.forces_test(leg.block,at.block) { return None }
-        matches!(self.cue(split,leg)?,Cue::Enum {
-            choice:Choice::Continue|Choice::Residual,..
-        }).then_some((split,leg))
+        if self.mir[at.block].is_cleanup || p.departure.is_some() || p.contrast.is_some()
+            || p.both.is_some() || p.capture.is_some() || p.approach.is_some() {
+            return None;
+        }
+        let edge @ (split, leg) = self.incoming_choice(at.block)??;
+        if !self.forces_test(leg.block, at.block) {
+            return None;
+        }
+        match self.cue(split, leg)? {
+            Cue::Enum { choice: Choice::Continue | Choice::Residual, .. } if storage => {}
+            Cue::Boolean { .. } => {
+                self.paired_exit(p, at, edge)?;
+                // A named return is more precise than its outer condition.
+                // Use the same MIR return writes and written exits as the
+                // scope caption. The physical dots are not placed yet.
+                if storage && self.retiring_sites(at, |r| self.rows.get(&r).map(|v| v.0)).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(edge)
     }
 
     pub(super) fn selected_operation(&self, p:&Proven, (split,leg):Edge)->Option<Location>{
@@ -343,8 +400,9 @@ impl Compiler<'_, '_> {
         for p in facts {
             if p.arm.is_none() && p.cue.is_none() {
                 if let Some(edge) = self.scope_choice(p) {
+                    let cue = self.cue(edge.0, edge.1);
                     p.arm = Some(edge);
-                    p.cue = self.cue(edge.0,edge.1);
+                    p.cue = cue;
                 }
             }
             let Some((split, leg)) = p.arm else { continue };
@@ -456,6 +514,7 @@ impl Compiler<'_, '_> {
 #[derive(Default)]
 struct Forms {
     bindings: Vec<Span>,
+    references: Vec<(Span, rustc_hir::HirId)>,
     choices: Vec<(Span, Vec<Span>)>,
     arms: Vec<(Span, Span, ArmLabel)>,
     depth: usize,
@@ -519,7 +578,12 @@ pub(super) fn binding_effects(out: &mut [Proven]) {
 impl<'v> Visitor<'v> for Forms {
     fn visit_pat(&mut self, p: &'v rustc_hir::Pat<'v>) {
         if self.depth != 0 && matches!(p.kind, PatKind::Binding(..)) {
-            self.bindings.push(p.span)
+            self.bindings.push(p.span);
+            if let PatKind::Binding(mode, id, _, None) = p.kind {
+                if matches!(mode.0, rustc_hir::ByRef::Yes(..)) {
+                    self.references.push((p.span, id));
+                }
+            }
         }
         if let PatKind::Or(parts) = p.kind {
             self.choices.push((p.span, parts.iter().map(|p| p.span).collect()));
@@ -562,6 +626,25 @@ impl Compiler<'_, '_> {
         );
         Some(v)
     }
+    // Both stores must be occurrences of one HIR binding on opposite
+    // sides of the same disjunction. Equal display names are insufficient.
+    pub(super) fn reference_choices(&self, stores: [Location; 2]) -> Option<()> {
+        let forms = self.forms()?;
+        let identify = |at| {
+            let span = self.mir.source_info(at).span;
+            if span.is_dummy() || span.is_empty() || span.from_expansion() {
+                return None;
+            }
+            let ordinal = forms.alternative(span)?;
+            let &(binding, id) = forms.references.iter().find(|(s, _)| s.contains(span))?;
+            let (whole, parts) = forms.choices.iter().find(|(s, _)| s.contains(binding))?;
+            (parts.len() == 2).then_some((id, *whole, ordinal))
+        };
+        let (id, whole, first) = identify(stores[0])?;
+        let (other, pattern, second) = identify(stores[1])?;
+        (id == other && whole == pattern && first != second).then_some(())
+    }
+
     pub(super) fn or_binding(&self, at: Location) -> Option<(String, Option<usize>)> {
         let (target, r) = self.assignment(at)?;
         match r {
@@ -856,7 +939,7 @@ impl Compiler<'_, '_> {
             !self.repeats_test(head,at)
     }
 
-    fn repeats_test(&self,head:Location,at:Location)->bool {
+    pub(super) fn repeats_test(&self,head:Location,at:Location)->bool {
         let mut seen=BTreeSet::new();
         let mut work=vec![at];
         while let Some(t)=work.pop(){
@@ -1265,6 +1348,15 @@ impl Compiler<'_, '_>{
         let mut endings = BTreeMap::new();
         for p in proofs {
             let Some((split,leg))=p.arm else{continue};
+            let pass = match &p.cue {
+                Some(Cue::ForPass { test, arrival, item: true, .. }) => Some((*test, *arrival)),
+                Some(Cue::Enum { choice: Choice::Next(item), .. }) if item == "Some" => Some((split, leg)),
+                _ => None,
+            };
+            if let Some(into) = pass.and_then(|edge| self.single_item_iteration(edge)) {
+                p.execution.terminal_pass = true;
+                p.evidence.push_str(&format!(" | iterator from {into:?} yields at most one item"));
+            }
             // Keep the two choices in the proof. Only the actual final
             // test edge can rule out another pass through this test.
             if matches!(&p.cue, Some(Cue::All(terms)) if matches!(terms.as_slice(),

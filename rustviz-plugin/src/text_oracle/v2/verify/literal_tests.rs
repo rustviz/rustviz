@@ -65,14 +65,14 @@ fn end(p: &Proven) -> Option<&Loan> {
 /// The result produced by a particular eq, including both outcomes.
 /// Do not infer this from a label or a shared drawing coordinate.
 #[derive(Clone, Copy)]
-struct Outcomes {
-    split: Location,
-    yes: Location,
-    no: Location,
+pub(super) struct Outcomes {
+    pub(super) split: Location,
+    pub(super) yes: Location,
+    pub(super) no: Location,
 }
 
 impl Compiler<'_, '_> {
-    fn tested_outcomes(&self, call: Location) -> Option<Outcomes> {
+    pub(super) fn tested_outcomes(&self, call: Location) -> Option<Outcomes> {
         let TerminatorKind::Call {
             destination,
             target: Some(block),

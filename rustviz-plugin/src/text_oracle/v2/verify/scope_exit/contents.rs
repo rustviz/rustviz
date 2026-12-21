@@ -63,14 +63,15 @@ fn tested(c: &Compiler<'_, '_>, dst: Local) -> bool {
     })
 }
 
-// A match on &o can read the discriminant through a fresh reference.
-// Only follow a single, direct shared borrow in this block. A reference
+// A match on &o or &mut o can read the tag through a fresh borrow.
+// Only a read-only suffix permits the exclusive case. A reference
 // obtained by a call or chosen between owners cannot identify the tag.
-fn shared_tag<'tcx>(
+fn borrowed_tag<'tcx>(
     c: &Compiler<'_, 'tcx>,
     owner: Local,
     place: Place<'tcx>,
     read: Location,
+    exclusive: bool,
 ) -> Option<Location> {
     if !matches!(place.projection[..], [ProjectionElem::Deref])
         || c.mir.local_decls[place.local].is_user_variable()
@@ -83,9 +84,12 @@ fn shared_tag<'tcx>(
     if borrow.block != read.block || borrow.statement_index >= read.statement_index {
         return None;
     }
-    let (dst, Rvalue::Ref(_, BorrowKind::Shared, root)) = c.assignment(borrow)? else {
+    let (dst, Rvalue::Ref(_, kind, root)) = c.assignment(borrow)? else {
         return None;
     };
+    if !matches!(kind, BorrowKind::Shared) && !(exclusive && matches!(kind, BorrowKind::Mut { .. })) {
+        return None;
+    }
     if dst.as_local() != Some(place.local) || root.as_local() != Some(owner) {
         return None;
     }
@@ -98,6 +102,83 @@ fn shared_tag<'tcx>(
             _ => false,
         })
         .then_some(borrow)
+}
+
+// A test after the last possible mutation supplies fresh evidence even
+// for a previously borrowed owner. Verify the read-only suffix on every
+// real predecessor of the destructor, including a join of early returns.
+fn exit_test<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    owner: Local,
+    at: Location,
+) -> Option<(VariantIdx, BTreeSet<Location>)> {
+    let mut pending = vec![at];
+    let mut seen = BTreeSet::new();
+    let mut variant = None;
+    let mut evidence = BTreeSet::new();
+    while let Some(end) = pending.pop() {
+        let block = end.block;
+        if !seen.insert(end) {
+            continue;
+        }
+        if block.index() == 0 || c.mir[block].is_cleanup {
+            return None;
+        }
+        for s in c.mir[block].statements.get(..end.statement_index)? {
+            match &s.kind {
+                StatementKind::StorageDead(l) | StatementKind::StorageLive(l) if *l != owner => {}
+                StatementKind::Nop | StatementKind::FakeRead(_) | StatementKind::PlaceMention(_) => {}
+                StatementKind::Assign(a)
+                    if a.0.as_local().is_some_and(|l| l != owner)
+                        && matches!(a.1, Rvalue::Use(Operand::Constant(_))) => {}
+                _ => return None,
+            }
+        }
+        let start = block.start_location();
+        let mut preds = c.prev.get(&start)?.iter().copied()
+            .filter(|&p| c.real_edge(p, start)).peekable();
+        preds.peek()?;
+        for prev in preds {
+            if c.mir[prev.block].is_cleanup {
+                return None;
+            }
+            match c.term(prev)? {
+                TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } => pending.push(prev),
+                TerminatorKind::SwitchInt { discr, targets } => {
+                    let read = Location {
+                        block: prev.block,
+                        statement_index: prev.statement_index.checked_sub(1)?,
+                    };
+                    let Some((dst, Rvalue::Discriminant(place))) = c.assignment(read) else {
+                        // A nested switch on a distinct scalar can choose which
+                        // return is taken, but cannot change this enum.
+                        if !discr.place()?.as_local().is_some_and(|l| l != owner) {
+                            return None;
+                        }
+                        pending.push(prev);
+                        continue;
+                    };
+                    if discr.place() != Some(*dst) {
+                        return None;
+                    }
+                    if place.as_local() != Some(owner) {
+                        evidence.insert(borrowed_tag(c, owner, *place, read, true)?);
+                    }
+                    let mut choices = adt.discriminants(c.tcx)
+                        .filter(|(_, d)| targets.target_for_value(d.val) == block);
+                    let (idx, _) = choices.next()?;
+                    if choices.next().is_some() || !adt.variant(idx).fields.is_empty()
+                        || variant.replace(idx).is_some_and(|old| old != idx) {
+                        return None;
+                    }
+                    evidence.insert(prev);
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some((variant?, evidence))
 }
 
 fn active<'tcx>(
@@ -145,7 +226,7 @@ fn active<'tcx>(
                         statement_index: i,
                     };
                     if let Some((dst, Rvalue::Discriminant(p))) = c.assignment(read) {
-                        let reference = shared_tag(c, l, *p, read);
+                        let reference = borrowed_tag(c, l, *p, read, false);
                         if (p.as_local() == Some(l) || reference.is_some())
                             && discr.place() == Some(*dst)
                         {
@@ -224,11 +305,10 @@ fn active<'tcx>(
     Some((variant?, evidence))
 }
 
-// A nested enum, such as the field of Some(None::<String>), may
-// itself have no active field to drop. Only keep the stronger wording
-// when at least one field needs cleanup for every nested variant.
-// Bound work on deeply nested types. Exhaustion only withholds the
-// resource wording. The independent no-glue check below uses rustc.
+// A nested enum such as Some(None::<String>) need not have an
+// active field to drop. Bound the walk that justifies additional
+// field detail. Exhaustion leaves that detail unknown. The scope
+// noun always follows the drop requirement of the whole type.
 const FIELD_DEPTH: u8 = 8;
 
 fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {
@@ -249,8 +329,42 @@ fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {
     }
 }
 
+pub(in super::super) fn selected_field(c:&Compiler<'_, '_>,field:&PlaceId,entry:Location)->Option<()> {
+    use crate::facts::EndProjection::{Downcast,Field};
+    let [Downcast(v),Field(i)]=field.projection.as_slice() else{return None};
+    let ty::Adt(adt,args)=*c.mir.local_decls[field.local].ty.kind() else{return None};
+    if !adt.is_enum() || adt.has_dtor(c.tcx){return None}
+    let (idx,_)=active(c,adt,field.local,entry)?;
+    let def=adt.variant(idx);
+    if idx.index()!=*v || *i>=def.fields.len(){return None}
+    guaranteed(c,def.fields.iter().nth(*i)?.ty(c.tcx,args),FIELD_DEPTH).then_some(())
+}
+
+pub(in super::super) fn concrete_part(c:&Compiler<'_, '_>,p:&Proven)->Option<()>{
+    let Fact::Drop{decision,flag:false,place,..}=p.fact() else{return None};
+    let key=match decision{
+        DropDecision::Partial{parts}=>&parts.retained.id,
+        DropDecision::Fields{retained}|DropDecision::Runtime{how:Lowering::Parts,retained,..}=>retained,
+        DropDecision::Direct|DropDecision::Replacement{..}|DropDecision::Runtime{how:Lowering::Whole,..}=>&place.id,
+        _=>return None,
+    };
+    concrete_field(c,key).then_some(())
+}
+
+pub(in super::super) fn concrete_field(c:&Compiler<'_, '_>,key:&PlaceId)->bool{
+    state::State::product_place(c,key).is_some_and(|field|guaranteed(c,field.ty(c.mir,c.tcx).ty,FIELD_DEPTH))
+}
+
 pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
     for p in proofs {
+        if let (Fact::Drop{decision:DropDecision::Replacement{..},flag:false,temporary:false,place,exit:None,..},
+                MarkWitness::Point(Cut::At(at)))=(p.fact(),&p.domain.witness){
+            if let Some((name,sites))=empty_before_write(c,&place.id,*at){
+                p.evidence.push_str(&format!("; replaced {name} from {sites:?} has no resource"));
+                p.execution.empty_replacement=true;
+            }
+            continue
+        }
         let Fact::Drop {
             place,
             decision: DropDecision::Direct,
@@ -304,8 +418,8 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
             Contents::Custom
         } else if guaranteed(c, t, FIELD_DEPTH) {
             continue;
-        } else if let Some((idx, sites)) =
-            anchor(c, p, local, at).and_then(|start| active(c, adt, local, start))
+        } else if let Some((idx, sites)) = anchor(c, p, local, at)
+            .and_then(|start| active(c, adt, local, start).or_else(|| exit_test(c, adt, local, at)))
         {
             let v = adt.variant(idx);
             if needs(v) {
@@ -341,4 +455,15 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
         };
         p.execution.scope_contents = Some(Box::new(what));
     }
+}
+
+fn empty_before_write(c:&Compiler<'_, '_>,place:&PlaceId,at:Location)->Option<(String,BTreeSet<Location>)>{
+    let TerminatorKind::Drop{place:root,replace:true,..}=*c.term(at)? else{return None};
+    let l=root.as_local()?;
+    let ty::Adt(adt,args)=*c.mir.local_decls[l].ty.kind() else{return None};
+    if place!=&PlaceId::local(l) || !adt.is_enum() || adt.has_dtor(c.tcx) || c.mir[at.block].is_cleanup{return None}
+    let (idx,sites)=active(c,adt,l,at)?;
+    let v=adt.variant(idx);
+    if v.fields.iter().any(|f|f.ty(c.tcx,args).needs_drop(c.tcx,c.mir.typing_env(c.tcx))){return None}
+    Some((v.name.to_string(),sites))
 }

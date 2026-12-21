@@ -83,18 +83,30 @@ impl<'tcx> State<'_, 'tcx> {
 
     pub(in super::super) fn occupancy(
         &mut self,
-        c: &Compiler<'_, 'tcx>,
+        c: &mut Compiler<'_, 'tcx>,
         requests: &[Request],
         proofs: &mut Vec<Proven>,
         nodes: &[roxmltree::Node<'_, '_>],
-        rows: &marks::Rows,
+        extra: &mut marks::Extra<'_>,
     ) {
+        let rows = extra.rows;
         let mut covered: BTreeSet<_> = proofs.iter().map(|p| p.node).collect();
         let cuts = Self::visible_cuts(c, rows);
+        if extra.timeline {
+            self.writable_fields(c, nodes, extra, &cuts);
+        }
         let mut storage = None;
         for r in requests {
             if covered.contains(&r.node) {
                 continue;
+            }
+            if extra.timeline {
+                if let Some(p)=self.entry_denial(c,nodes,r,extra,&cuts)
+                    .or_else(||nodes.get(r.node).and_then(|&n|self.column_partial(c,n,r,extra,&cuts))){
+                    proofs.push(p);
+                    covered.insert(r.node);
+                    continue;
+                }
             }
             let subject = match &r.question {
                 Question::Access(p) | Question::MergedAccess(p, _) => p,
@@ -112,6 +124,11 @@ impl<'tcx> State<'_, 'tcx> {
                 continue;
             };
             let Some(q) = Self::product_place(c, subject) else {
+                if let Some(proof) = self.returned_field(c, r, *n, proofs, a, z) {
+                    proofs.push(proof);
+                    covered.insert(r.node);
+                    continue;
+                }
                 // A reference field column denotes a *place*. Retain
                 // its declaration even when a direct use of the field
                 // would extend a region or the reference was repointed.
@@ -286,6 +303,11 @@ impl<'tcx> State<'_, 'tcx> {
                 }
             } else if temporary {
                 let Some(access)=self.partial_temporary(c,&place,&paths,&run) else{continue};
+                if extra.timeline && r.domain.view==View::Borrowck {
+                    // The field has gone on every live part of the stroke.
+                    // Only the whole owner loses its unbroken rails.
+                    let _ = extra.partial_owner(nodes,*n,c.mir.source.def_id().index.as_u32(),&place.id);
+                }
                 access
             } else if empty && q.as_local().is_some() {
                 if run.iter().all(|&p| self.not_assigned(c, q.local, p)) {

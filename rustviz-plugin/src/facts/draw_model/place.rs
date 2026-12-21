@@ -4,6 +4,7 @@
 use crate::facts::availability::EmptyCause;
 use super::*;
 use crate::facts::table::ObservedCell;
+mod break_loans;
 
 /// Shared read-only inputs and precomputed row-mapping tables for building
 /// one `PlaceModel` across the stages of `build_place`.
@@ -1517,6 +1518,13 @@ fn build_cells_and_plan_branches(
     let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &one_pass_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells,
         table.place_value_type(function, column.places).is_some_and(|t| t.copy || t.reference.is_some()), &p.exit_arms,
         &|at| i.ctx.writes.get(&at).is_some_and(|w| w.contains(&rustc_middle::mir::RETURN_PLACE)));
+    if crate::text_oracle::v2::enabled() {
+        for (key, branch) in &mut plan_branches {
+            if let Some(site) = break_loans::divide(i, *key, branch, lane_points, boundaries) {
+                join_sites.insert(*key, BTreeSet::from([site]));
+            }
+        }
+    }
     // intG2 (D37.2): a loop test's own join on the loop's closing row
     // (a `while` whose test divides the place, joined at the compiler's
     // join row) is where the loop's exits meet: the test's false edge
