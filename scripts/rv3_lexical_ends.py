@@ -309,10 +309,20 @@ def inspect(d):
                     m=t.m
                     if m.handle not in homes or m.column!=name:
                         continue
+                    if "If the guard fails on L" in m.words[s] and m.binding == key:
+                        from rv3_guard_ends import pair
+                        if (retired := pair(b, m)) and i in retired[s]:
+                            phrase, _ = retired[s][i]
+                            matches.append((m, phrase, False))
+                    if (" is bound and the condition finishes without returning early, " in m.words[s]
+                            and not b.v[l]["needs_drop"] and b.v[l]["copy_type"]):
+                        from rv3_scope_exits import let_outcomes
+                        if i in (let_outcomes(b,m) or ()):
+                            matches.append((m,"condition",False))
                     if " goes out of scope on both paths." in m.words[s]:
-                        from rv3_scope_exits import receipt
+                        from rv3_scope_exits import receipt, after_question
                         proof=receipt(b,t)
-                        if proof and i in proof[0]:
+                        if (proof and i in proof[0]) or i in (after_question(b,t) or ()):
                             matches.append((m,"both",False))
                     from rv3_contact import declaration_name
                     display=declaration_name(b,key,m.handle,name)
@@ -333,7 +343,11 @@ def inspect(d):
                     d.stats["lexical "+kind+" result"]+=1
                     selected.append(hit)
                     display=name if hit[1]=="both" else declaration_name(b,key,hit[0].handle,name)
-                    receipts.append((hit[0].id,s,hit[1],kind,k,i,l,plain if hit[2] else display+ending))
+                    visible = plain if hit[2] else display+ending
+                    if "If the guard fails on L" in hit[0].words[s] and hit[1].startswith("If the guard"):
+                        from rv3_guard_ends import pair
+                        visible = pair(b,hit[0])[s][i][1]
+                    receipts.append((hit[0].id,s,hit[1],kind,k,i,l,visible))
                 else:
                     mark=next((m for m,p,_,_ in found if m.binding==key),None)
                     if mark is None:

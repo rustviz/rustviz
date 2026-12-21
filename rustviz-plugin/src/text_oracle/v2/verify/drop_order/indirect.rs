@@ -5,7 +5,7 @@ use crate::row_space::RowOf;
 
 struct Input<'tcx> {
     owner: Named,
-    value: String,
+    value: WrittenValue,
     reference: (Place<'tcx>, String),
     path: Vec<Location>,
     question: bool,
@@ -59,7 +59,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         Some(Input {
-            value: owner.name.clone(),
+            value: WrittenValue::Returned(owner.name.clone()),
             owner,
             reference: (ptr, via),
             path: vec![copy, rhs, producer],
@@ -131,10 +131,67 @@ impl<'tcx> Compiler<'_, 'tcx> {
         route.push(producer);
         Some(Input {
             owner,
-            value,
+            value: WrittenValue::Returned(value),
             reference: (*ptr, callee),
             path: route,
             question: true,
+        })
+    }
+
+    // In pair(x).1 = next, rustc saves the moved input before
+    // evaluating the destination. Only a single normal continuation
+    // connects this source dot to the destruction of the old field.
+    fn replacement_move_input(
+        &self,
+        saved: Place<'tcx>,
+        [rhs, producer, drop]: [Location; 3],
+    ) -> Option<Input<'tcx>> {
+        let (out, Rvalue::Use(op @ Operand::Move(source))) = self.assignment(rhs)? else {
+            return None;
+        };
+        let slot = saved.as_local()?;
+        let TerminatorKind::Call {
+            func,
+            call_source: CallSource::Normal,
+            ..
+        } = self.term(producer)?
+        else {
+            return None;
+        };
+        // Methods have their own receiver proof and, where available,
+        // their own replacement caption. Never duplicate that caption.
+        if *out != saved
+            || self.mir.local_decls[slot].is_user_variable()
+            || self.names.contains_key(&slot)
+            || self.definitions.get(&slot)?.as_slice() != [rhs]
+            || self.passing(op)? != Pass::Move
+            || !self.names.contains_key(&source.local)
+            || !source
+                .projection
+                .iter()
+                .all(|e| matches!(e, ProjectionElem::Field(..)))
+            || self
+                .tcx
+                .opt_associated_item(func.const_fn_def()?.0)
+                .is_some_and(|m| m.is_method())
+            || self.mir.source_info(producer).span.from_expansion()
+            || self.mir.source_info(producer).span.lo() != self.mir.source_info(drop).span.lo()
+            || self.run(rhs, producer)? == 0
+            || self.run(producer, drop)? == 0
+            || self.branch(rhs) != self.branch(drop)
+        {
+            return None;
+        }
+        let (ItemOrigin::Call { callee, .. }, ptr) = self.from_call(producer)? else {
+            return None;
+        };
+        let owner = self.named(*source)?;
+        Some(Input {
+            value: WrittenValue::Moved(owner.clone()),
+            owner,
+            reference: (ptr, callee),
+            path: vec![rhs, producer],
+            question: false,
         })
     }
 
@@ -155,10 +212,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         else {
             return None;
         };
-        if !matches!(
-            place.projection[..],
-            [ProjectionElem::Deref, ProjectionElem::Field(..)]
-        ) || !matches!(self.mir.local_decls[place.local].ty.kind(),ty::Ref(_,_,m) if m.is_mut())
+        let [ProjectionElem::Deref, ProjectionElem::Field(..), tail @ ..] = &place.projection[..]
+        else {
+            return None;
+        };
+        if !tail.iter().all(|e| matches!(e, ProjectionElem::Field(..)))
+            || !matches!(self.mir.local_decls[place.local].ty.kind(),ty::Ref(_,_,m) if m.is_mut())
             || self.mir[drop.block].is_cleanup
             || !self.reachable.contains(&drop)
         {
@@ -211,7 +270,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         let steps = [rhs, producer, drop];
-        let mut input = if self.assignment(producer).is_some() {
+        let mut input = if self.assignment(rhs).is_some() {
+            self.replacement_move_input(*saved, steps)?
+        } else if !tail.is_empty() {
+            return None;
+        } else if self.assignment(producer).is_some() {
             self.question_input(*saved, steps)?
         } else {
             self.replacement_fn_input(*saved, steps)?
@@ -226,6 +289,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             replay,
         )?;
         old.question = input.question;
+        if let WrittenValue::Moved(source) = &input.value {
+            // The store transfers the saved value. The named source
+            // has already moved before the left-hand call.
+            old.staged = Some(source.name.clone());
+        }
         let label = if old.question {
             format!("the target of the reference in {}’s result", old.via)
         } else {
@@ -236,7 +304,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             drop,
             block: old.block,
             lhs,
-            value: WrittenValue::Returned(input.value),
+            value: input.value,
         };
         let fact = Fact::IndirectWrite {
             slot,

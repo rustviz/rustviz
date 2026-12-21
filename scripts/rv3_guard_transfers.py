@@ -281,10 +281,13 @@ def moving(b, h):
                 taken = (f"The {src.removeprefix('the ')} moved out." if style else
                          f"Moving {src} out means you can’t use {name} as a whole.")
                 exit_text = name + (" leaves scope." if style else " goes out of scope.")
-                expected = [("", taken)]
+                # A successful transfer and the conditional scope
+                # end each state their own condition. Preserve the
+                # unqualified continuation within the same clause.
+                expected = [(SUCCESS, taken[0].lower()+taken[1:])]
                 if style:
                     expected.append(("", f"You can’t use {name} as a whole."))
-                expected.append(("", exit_text))
+                expected.append((SUCCESS, exit_text))
                 ok = next_words[:len(expected)] == expected
             else:
                 moved = (f"{src} moved to {h.name}." if style else
@@ -310,7 +313,7 @@ def moving(b, h):
             drop = "Resource dropped." if style else "Its resource is dropped."
             ok = (seen and seen[0].m.line == jump[2] and selected_lane(b, g, seen[0].m, g[6])
                   and seen[0].words[style][seen[1]:seen[1]+3] ==
-                  [(SUCCESS, received), ("", h.name + " goes out of scope."), ("", drop)])
+                  [(SUCCESS, received), (SUCCESS, h.name + " goes out of scope."), ("", drop)])
             judge(b, h.local, style, "receipt before guarded exit",
                   [h.read, h.write, jump, src], ok)
 

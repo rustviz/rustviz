@@ -421,6 +421,11 @@ def point(b, m, t, jmp, word):
 
 def validate(b, branches, m, style, prefix, words):
     h,jmp=split(prefix)
+    if not jmp and " goes out of scope" in words and "?" in h:
+        from rv3_scope_exits import matched_operand
+        if (which := matched_operand(b,m,h,words)) and which in branches:
+            yield which,"condition"
+            return
     assigned = re.fullmatch((r"this assignment moves the success value from \? to (\w+)\.",
                              r"move the success value from \? to (\w+)\.")[style],words)
     direct = re.fullmatch((r"(?:this copies the success value from \?|\? returns None to the caller)\.",
