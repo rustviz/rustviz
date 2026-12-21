@@ -1775,6 +1775,22 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 let (a, z) = (ids(n, "data-rv-from-site")?, ids(n, "data-rv-to-site")?);
+                // A loop latch can end at a brace with no outgoing
+                // drawing site. Request only the input identity. A
+                // permission needs a separate compiler cut at the end
+                // of the body, not an invented second endpoint.
+                if let ([(owner, from)], []) = (a.as_slice(), z.as_slice()) {
+                    if *owner == b && n.attribute("data-rv-rule") == Some("latch")
+                        && n.attribute("data-rv-state") == Some("full_privilege_uninit")
+                    {
+                        let site=SiteId(*from);
+                        let p=subject(model,site)?.clone();
+                        self.requests.push(Request{node,domain:self.domain(MarkRef::JoinSummary(site)),
+                            question:Question::Access(p),folded:vec![],anchors:vec![],
+                            ends:vec![],arm_edge:None,terminal_edge:None,departure:None,after_join:None});
+                        return Some(());
+                    }
+                }
                 let ([(x, i)], [(y, j)]) = (a.as_slice(), z.as_slice()) else {
                     return None;
                 };

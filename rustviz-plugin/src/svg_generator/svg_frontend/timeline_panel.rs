@@ -2585,9 +2585,14 @@ impl ArrowLanes {
                 if !fan.windows(2).any(|w| (w[0].1 || w[1].1) && w[1].0 - w[0].0 < HEAD_WIDTH_DEG) {
                     continue;
                 }
+                let outgoing = level.len() == 1 && !level[0].1 && crate::text_oracle::v2::enabled();
                 let level = !level.is_empty();
                 let angles: &[f64] = match (level, side.len()) {
                     (true, 1) => &[42.0],
+                    // Heads beside a level outgoing shaft
+                    // can use its narrower clearance. Leave more
+                    // than one head width between the incoming legs.
+                    (true, 2..=3) if outgoing && side.iter().all(|l| l.1) => &[31.0, 69.0],
                     (true, _) => &[32.0, 65.0],
                     (false, 2) => &[28.0, 72.0],
                     _ => &[20.0, 55.0, 85.0],

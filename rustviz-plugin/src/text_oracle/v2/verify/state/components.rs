@@ -360,6 +360,104 @@ impl<'tcx> State<'_, 'tcx> {
         self.moved_on_stroke(c, path, run, lo, hi, rows, &actual)
     }
 
+    // The trace of a statement can start before it evaluates its
+    // result. A may-move at entry does not describe the field moved
+    // unconditionally later on this line. Require a single normal
+    // path from every selected arrival to the same aggregate drop.
+    pub(super) fn closing_move(
+        &mut self,
+        c: &Compiler<'_, 'tcx>,
+        p: &mut Proven,
+        lo: usize,
+        hi: usize,
+        rows: &marks::Rows,
+    ) -> Option<()> {
+        use crate::row_space::RowOf;
+        let Fact::Access {
+            place,
+            access: Access::PartMoved { missing: None, readable: None },
+            readable_fields,
+            ..
+        } = &p.fact else { return None };
+        if hi != lo + 1 || !place.id.projection.is_empty() || !readable_fields.is_empty()
+            || p.execution.real_partial.is_some() || p.execution.field_gap.is_some()
+            || !p.execution.moved_elements.is_empty() || !p.execution.conditional_fields.is_empty()
+            || !p.execution.exclusive_moves.is_empty() || p.cue.is_some()
+        {
+            return None;
+        }
+        let root = Self::product_place(c, &place.id)?;
+        if !matches!(root.ty(c.mir, c.tcx).ty.kind(), ty::Tuple(items) if items.len() == 2) {
+            return None;
+        }
+        let MarkWitness::Union(parts) = &p.domain.witness else { return None };
+        let mut common = None;
+        for part in parts {
+            let MarkWitness::DrawnSpan { from: Cut::OnEdge(a, b), to, .. } = part else {
+                return None;
+            };
+            let &[Cut::Before(end)] = to.as_slice() else { return None };
+            if !c.real_edge(*a, *b) || common.replace((*b, end)).is_some_and(|pair| pair != (*b, end)) {
+                return None;
+            }
+        }
+        let (mut at, stop) = common?;
+        if !matches!(c.term(stop)?, TerminatorKind::Drop { place, .. } if *place == root) {
+            return None;
+        }
+        let written = |q| {
+            let span = c.mir.source_info(q).span;
+            if span.is_dummy() || span.from_expansion() { return None }
+            Some((rows.get(&c.tcx.row_of(span).0)?.0, rows.get(&c.tcx.end_row_of(span).0)?.0))
+        };
+        if written(stop)? != (hi, hi) { return None }
+        let mut visited = BTreeSet::new();
+        let mut moved = None;
+        while at != stop {
+            if !visited.insert(at) || c.mir[at.block].is_cleanup {
+                return None;
+            }
+            for &idx in &self.md.loc_map[at] {
+                let path = self.md.moves[idx].path;
+                let field = self.md.move_paths[path].place;
+                if field.local == root.local && (!matches!(field.projection[..], [ProjectionElem::Field(..)])
+                    || written(at)? != (lo, lo) || moved.replace((at, path)).is_some())
+                {
+                    return None;
+                }
+            }
+            let mut next = c.next.get(&at)?.iter().copied()
+                .filter(|&q| c.real_edge(at, q) && !c.mir[q.block].is_cleanup);
+            let one = next.next()?;
+            if next.next().is_some() { return None }
+            at = one;
+        }
+        let (issue, primary) = moved?;
+        let paths = self.field_paths(root)?;
+        let mut others = paths.iter().copied().filter(|&k| k != primary
+            && matches!(self.md.move_paths[k].place.projection[..], [ProjectionElem::Field(..)]));
+        let other = others.next()?;
+        if others.next().is_some() { return None }
+        self.seek(stop, false);
+        if self.init.get().contains(primary) || !self.uninit.get().contains(primary)
+            || !self.init.get().contains(other) || !self.uninit.get().contains(other)
+            || !self.definitely_moved(c, primary, stop)
+            || self.histories(c, primary, other, stop) != BTreeSet::from([[true, true], [true, false]])
+        {
+            return None;
+        }
+        let first = c.named(self.md.move_paths[primary].place)?;
+        let second = c.named(self.md.move_paths[other].place)?;
+        p.evidence.push_str(&format!(
+            "; {:?} moves at {issue:?} before drop {stop:?}, {:?} moved on only some paths",
+            first.id, second.id
+        ));
+        p.execution.closing_move = Some((lo, issue, stop));
+        p.execution.real_partial = Some(first);
+        p.execution.conditional_fields.push(second);
+        Some(())
+    }
+
     // When sampling picks a different first child after a later
     // move, recover a named *possible* move common to the entire
     // stroke. A partially empty ancestor alone cannot name a child.

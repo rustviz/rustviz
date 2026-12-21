@@ -93,7 +93,34 @@ fn two_empty_option_outcomes_explain_one_function_exit() {
     let dir = tempfile::tempdir().unwrap();
     let (svg, _) = render(dir.path(), "c6_08_let_else");
 
-    scope(&svg,"s",6,"Parameter s goes out of scope when the function returns. Nothing is left to drop: if s matches Some(x), its String moved to x; if not, the function returned at L3 and s held no String.","s goes out of scope on return. Nothing to drop: Some’s String moved to x; None returned at L3.");
+    scope(
+        &svg,
+        "s",
+        6,
+        "Parameter s goes out of scope when the function returns. Nothing is left to drop. \
+         If s matches Some(x), its String moved to x. \
+         If s was None, it held no String and the function returned at L3.",
+        "s goes out of scope on return. Nothing to drop. Some’s String moved to x. \
+         On None, the function returned at L3.",
+    );
+}
+
+#[test]
+fn none_is_the_input_variant_and_the_return_value_is_an_integer() {
+    // bb0 tests _1. bb1 writes 0_usize to _0 on L4. On the
+    // other edge bb3 moves ((_1 as Some).0) into the binding s.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render(dir.path(), "shapes/cr_p16_let_else");
+    scope(
+        &svg,
+        "o",
+        6,
+        "Parameter o goes out of scope when the function returns. Nothing is left to drop. \
+         If o matches Some(s), its String moved to s. \
+         If o was None, it held no String and the function returned at L4.",
+        "o goes out of scope on return. Nothing to drop. Some’s String moved to s. \
+         On None, the function returned at L4.",
+    );
 }
 
 #[test]
@@ -304,8 +331,9 @@ fn main() {
 "##,
         true,
     );
-    assert!(svg.contains("if record matches Some(name), its String moved to name;"));
-    assert!(svg.contains("Some’s String moved to name; None returned at L3."));
+    assert!(svg.contains("If record matches Some(name), its String moved to name."));
+    assert!(svg.contains("If record was None, it held no String and the function returned at L3."));
+    assert!(svg.contains("Some’s String moved to name. On None, the function returned at L3."));
     assert!(
         !svg.contains("Some’s String moved to borrowed")
             && !svg.contains("input matches Some(borrowed)")
