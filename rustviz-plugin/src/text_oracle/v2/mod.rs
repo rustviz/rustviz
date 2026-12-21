@@ -677,6 +677,8 @@ enum Cue {
         value: String,
         #[serde(skip)]
         selected: rustc_hir::def_id::DefId,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subjects: Option<Box<(Named, Named)>>,
         choice: Choice,
     },
     Boolean {
@@ -1132,6 +1134,8 @@ enum EndLink {
         replacement: Option<Named>,
         conditional: bool,
         states: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        through_line: Option<usize>,
     },
     Unwind {
         cleanup: String,
@@ -1803,6 +1807,8 @@ enum WriteRoute {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    StaticReadDenied,
+    ConditionalTemporary,
     BeforeBinding{binding:String,first:usize,last:usize},
     LoopBack{head:usize},
     ArmValue{arm:String},
@@ -1909,7 +1915,7 @@ pub(crate) fn finish<'tcx>(
         }
     }
     let report = json!({"mir_bodies":symbols,"legacy_store_checks":extra,"records":audit.records,"gaps":audit.gaps,"unproved":audit.unproved,"errors":audit.errors,
-                        "internal":audit.internal,"components":components::required(tcx,facts,&audit),
+                        "internal":audit.internal,"field_writes":audit.field_writes,"components":components::required(tcx,facts,&audit),
                         "cohorts":census::cohorts(tcx,facts),"obligations":obligations});
     if let Some(path) = std::env::var_os("RV3_TOOLTIP_LOG") {
         if let Err(e) = std::fs::write(path, report.to_string()) {

@@ -224,6 +224,8 @@ pub(crate) const BRANCH_HALF_W: f64 = 1.75;
 /// rendering style via `determine_owner_line_styles`.
 #[derive(Clone)]
 pub(crate) struct BranchSeg {
+    /// A continuation between two existing dots has no separate text or hit area.
+    pub paint_only: bool,
     pub p1: (f64, f64),
     pub p2: (f64, f64),
     pub state: State,
@@ -366,6 +368,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         let svg = &mut lines[chunk_of[i]];
         let dasharray = if *dashed { "4 4" } else { "none" };
         let title = &seg_titles[i];
+        let start = svg.len();
         match style {
             OwnerLine::Solid => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
@@ -389,6 +392,10 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                 hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
             )),
             OwnerLine::Empty => {} // unreachable: filtered before push
+        }
+        if seg.paint_only {
+            let extension = svg.split_off(start);
+            svg.push_str(&untargeted(&extension));
         }
     }
 
@@ -431,6 +438,8 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         let svg = &mut lines[chunk_of[wi]];
         let (prev_style, prev_dashed, prev_seg) = &window[0];
         let (curr_style, _, curr_seg) = &window[1];
+        // A release dot already covers the turn into a continuation.
+        if prev_seg.paint_only || curr_seg.paint_only { continue; }
         if !matches!(prev_style, OwnerLine::Hollow) { continue; }
         if !matches!(curr_style, OwnerLine::Hollow) { continue; }
         let prev_perp = perp_unit(prev_seg.p1, prev_seg.p2);
@@ -474,6 +483,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // (`seg_underline_y`); a diagonal, a segment beside another arm's
     // code, or an arm with no lines of its own, nothing (#369).
     for (si, seg) in run.iter().enumerate() {
+        if seg.paint_only { continue; }
         let svg = &mut polys[chunk_of[si]];
         let (dx, dy) = (seg.p2.0 - seg.p1.0, seg.p2.1 - seg.p1.1);
         if dx.abs() < 1e-6 && dy.abs() < 1e-6 { continue; }
@@ -512,13 +522,20 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // they are an exit's stub, `data-rv-exit-stub`, for the checks.)
     if decorative {
         for l in &mut lines {
-            *l = strip_attr(&strip_attr(&l.replace(" tooltip-trigger\"", "\""), "data-tooltip-text"), "data-rv-mark")
-                .replace("style=\"", "style=\"pointer-events: none; ").replace("<line ", "<line data-rv-exit-stub=\"true\" ");
+            *l = untargeted(l).replace("<line ", "<line data-rv-exit-stub=\"true\" ");
         }
         for p in &mut polys { p.clear(); }
     }
     let stretches = lines.iter().zip(&polys).map(|(l, p)| format!("{}{}", l, p)).collect();
     (svg, stretches)
+}
+
+/// Pure paint. Keep coordinates and stroke provenance, without a pointer
+/// target, caption or claim on the event ledger.
+fn untargeted(lines: &str) -> String {
+    let plain = lines.replace(" tooltip-trigger\"", "\"");
+    strip_attr(&strip_attr(&plain, "data-tooltip-text"), "data-rv-mark")
+        .replace("style=\"", "style=\"pointer-events: none; ")
 }
 
 /// Every ` name="…"` attribute removed from `svg` (values are escaped: no

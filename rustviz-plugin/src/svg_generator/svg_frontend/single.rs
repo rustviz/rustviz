@@ -90,6 +90,7 @@ pub(crate) struct SingleBody {
     variants: BTreeSet<rustc_middle::mir::Local>,
     closures: BTreeSet<rustc_middle::mir::Local>,
     named_shared_returns:BTreeSet<Location>,
+    fallback_bounds: BTreeMap<Location, Location>,
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     // A signature can keep a container borrowed while the receiving
     // reference has an entirely different referent type.
@@ -2903,6 +2904,31 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     out
 }
 
+/// The two comparisons for a remaining range can fall on different
+/// model legs. A false edge to the lower test does not execute. Group
+/// the reads only when both misses go straight to the same unreachable
+/// block and the upper comparison is the lower one's success edge.
+fn fallback_bounds(body: &rustc_middle::mir::Body<'_>, switch: Location) -> Option<(Location, Location)> {
+    use rustc_middle::mir::{BinOp, Operand, Rvalue, StatementKind, TerminatorKind};
+    let lower = Location { statement_index: switch.statement_index.checked_sub(1)?, ..switch };
+    let StatementKind::Assign(first) = &body[lower.block].statements.get(lower.statement_index)?.kind else { return None };
+    let Rvalue::BinaryOp(BinOp::Le | BinOp::Lt, args) = &first.1 else { return None };
+    let (Operand::Constant(_), Operand::Copy(place)) = &**args else { return None };
+    let TerminatorKind::SwitchInt { discr, targets } = &body[lower.block].terminator().kind else { return None };
+    let miss = targets.target_for_value(0);
+    if discr.place()? != first.0 || !matches!(body[miss].terminator().kind, TerminatorKind::Unreachable) {
+        return None;
+    }
+    let upper = targets.target_for_value(1).start_location();
+    let [test] = body[upper.block].statements.as_slice() else { return None };
+    if test.source_info.span != body.source_info(lower).span { return None; }
+    let StatementKind::Assign(second) = &test.kind else { return None };
+    let Rvalue::BinaryOp(BinOp::Le | BinOp::Lt, args) = &second.1 else { return None };
+    let (Operand::Copy(other), Operand::Constant(_)) = &**args else { return None };
+    let TerminatorKind::SwitchInt { discr, targets } = &body[upper.block].terminator().kind else { return None };
+    (place == other && discr.place()? == second.0 && targets.target_for_value(0) == miss).then_some((lower, upper))
+}
+
 /// A body's model and the renderer's inputs beside it, built once the walk
 /// has registered the body's columns (`shared`: the columns that draw
 /// several MIR locals, which the model binds exactly).
@@ -2957,6 +2983,8 @@ pub(crate) fn single_body<'tcx>(
         named_shared_returns:if crate::text_oracle::v2::enabled(){
             crate::facts::semantics::named_shared_returns(tcx,body)
         }else{BTreeSet::new()},
+        fallback_bounds: facts.switches.iter().filter(|s| s.arm.is_some())
+            .filter_map(|s| fallback_bounds(body, s.edge.switch)).collect(),
         metadata_copies,
         shared_ref_slots: {
             use crate::facts::EndProjection;

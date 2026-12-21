@@ -3421,6 +3421,56 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
     route_setup.exit_storage_ends = exit_storage_ends;
 }
 
+/// rustc can scope a pattern assignment to its match, especially on
+/// the last fallback. The destination is the declared local of this
+/// pattern. Only its assignment from the matched place selects this
+/// arm. The tests of the pattern still belong to the decision.
+fn committed_binding_arm<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    facts: &BodyFacts,
+    at: rustc_middle::mir::Location,
+    id: rustc_hir::HirId,
+) -> Option<SourceArm> {
+    let stmt = body[at.block].statements.get(at.statement_index)?;
+    let StatementKind::Assign(a) = &stmt.kind else {
+        return None;
+    };
+    let local = a.0.as_local()?;
+    let Rvalue::Use(op) = &a.1 else { return None };
+    op.place()?;
+    let span = stmt.source_info.span;
+    if is_macro_expansion(span) {
+        return None;
+    }
+    let ancestry = std::iter::once((id, tcx.hir_node(id))).chain(tcx.hir_parent_iter(id));
+    for (branch, node) in ancestry {
+        let rustc_hir::Node::Expr(expr) = node else {
+            continue;
+        };
+        let rustc_hir::ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) = expr.kind else {
+            continue;
+        };
+        if is_macro_expansion(expr.span) {
+            return None;
+        }
+        for (index, arm) in arms.iter().enumerate() {
+            if arm.guard.is_some() || !arm.pat.span.contains(span) {
+                continue;
+            }
+            let mut bound = false;
+            arm.pat.each_binding(|_, binding, _, _| {
+                bound |= facts.bindings.declarations.get(&binding) == Some(&local);
+            });
+            if bound {
+                return Some(SourceArm { branch, index });
+            }
+        }
+        return None;
+    }
+    None
+}
+
 /// Stage 9a: initializes `Routes` with branch exits, continuing/returning arm flags,
 /// early-exit paths, loop exit targets, and `for`-loop head metadata.
 fn populate_route_exits_and_loops<'a, 'tcx>(
@@ -3542,6 +3592,15 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         // macro's, `matches!(v, P if g)`.)
         if let Some(arm) = crate::facts::control::guarded_arm_attempt(tcx, hir, body.source_info(at).span).filter(|arm| decided.contains(&arm.branch)
             && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
+        if let Some(arm) = committed_binding_arm(tcx, body, facts, at, hir).filter(|arm| {
+            // The exit of a loop can continue as the parent leg.
+            // Its committed pattern transfer still runs on the
+            // selected arm, before the break leaves the match.
+            decided.contains(&arm.branch) && (!sample.leg.iter().chain(&kept).any(|a| a.branch == arm.branch)
+                || (continuations.contains(arm) && written(arm) && sample.leg.contains(arm) && !kept.contains(arm)))
+        }) {
+            routes.committed_arms.insert(at, (branch_key(arm.branch), arm.index));
+        }
         if !kept.is_empty() { routes.in_arm.insert(index, kept); }
     }
     for (index, sample) in samples.iter().enumerate() {
@@ -6254,6 +6313,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
+        committed_arms: routes.committed_arms,
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
         arrival_cfgs: facts.cfgs.clone(),
         nll_rows: facts.nll_rows.clone(),
@@ -6274,6 +6334,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),
         return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
+        while_tests: routes.while_tests.clone(),
         transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, reborrow_kills, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),

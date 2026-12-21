@@ -322,6 +322,51 @@ def bound_access(b, pair, op, start, ref, use, expr, support):
         yield style, valid
 
 
+def argument_access(b,pair,op,start,ref,use,expr,support):
+    """A slice can also go through an explicit & and a shared
+    reborrow to a formal parameter. Recover all three loan ends."""
+    from rv3_results import parameter
+    from rv3_arguments import sole
+    dot,icon=pair
+    store=issue_store(b,use)
+    if store is None:
+        return
+    arg=sole(b,store,{"Move"})
+    c=call(b,arg) if arg is not None else None
+    if (not c or not c.written or c.written[-1]!="call" or c.written[2]!=c.written[3]
+            or c.block.get("method") or not c.target() or c.target()!=c.function
+            or c.args!={1:arg} or b.definition(arg)!=store or not c.argument(0)
+            or not b.events[arg]["move_out"] or not b.reaches(store,arg)):
+        return
+    a,z=c.argument(0)[:2]
+    name=parameter(c,1)
+    param=only(v for v in b.d.bodies.values() if v["name"]==c.block["callee"])
+    if (not name or not param or not param["vars"][1]["immutable_ref"]
+            or erased(b.events[arg]["type"])!=param["vars"][1]["ty"]
+            or not a<op[0]<op[1]==z or b.site(ref)["span"]!=b.site(use)["span"]
+            or b.site(use)["span"]!=[a,z] or c.block["arguments"][0]["span"]!=[a,z]
+            or not only(x for x in b.d.hir["address"] if x[4]==b.owner and x[:2]==(a,z))):
+        return
+    result=b.events[c.result]
+    ends=[only(i for i in b.peers(result["at"],"LoanEnd",b.events[j]["place"])
+               if b.events[i]["successor"]==result["successor"] and edge_matches(b,j,i))
+          for j in (start,ref,use)]
+    if any(i is None for i in ends) or not result["successor"]:
+        return
+    support.extend([store,arg,c.result,*ends])
+    source=dot.m.column
+    for style,seq in enumerate(dot.words):
+        want=([f"Immutable borrow of {source} for {expr}.",
+               f"Immutable reborrow of {expr} for {name} in {c.function}.",
+               f"The immutable borrow of {source} ends on return from {c.function}."] if style else
+              [f"Rust borrows {source} immutably for {expr}.",
+               f"{name} in {c.function} receives an immutable reborrow of {expr}.",
+               f"The immutable borrow of {source} ends when {c.function} returns."])
+        ok=(seq==icon.words[style]==[("",s) for s in want]
+            and all(check_path(b,j,dot.m,"") for j in (start,ref,use,c.result)))
+        yield style,ok
+
+
 def selected(b, n, report):
     if not (chain := indexed(b,n)):
         return
@@ -366,6 +411,8 @@ def selected(b, n, report):
                for lane in filter(None, dot.m.lane.split("/")))
     support = [op[:4], start, store, c.args[1], n, ref, use]
     bound = dict(bound_access(b, pair, op, start, ref, use, expr, support)) if nested else {}
+    if nested and not bound:
+        bound = dict(argument_access(b,pair,op,start,ref,use,expr,support))
     for style in range(2):
         seq = dot.words[style]
         head = seq[0][0] if seq else ""

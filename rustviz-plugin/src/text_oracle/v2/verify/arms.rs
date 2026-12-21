@@ -374,6 +374,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             def: format!("{def:?}"),
             value: d.val.to_string(),
             selected: v.def_id,
+            subjects: None,
             choice,
         })
     }

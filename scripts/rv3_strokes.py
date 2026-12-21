@@ -339,13 +339,188 @@ class Cuts:
 
     def points(self,m):
         where,points=self.raw_points(m)
+        if where=="next" and not points:
+            from rv3_alternative_fields import nested_match
+            if joint:=nested_match(self,m):
+                return "inner match",joint
         return where,self.before_merge(self.d.leg(m),points)
+
+    def guard_cut(self,m,leg):
+        # Match legs include the source rows of the guard *before*
+        # the arm body. A cut there is after evaluation of the
+        # preceding guard statement, not at pattern entry. Include
+        # every MIR copy of the guard (notably for or-patterns).
+        if leg[-1]!="match":
+            return []
+        matches=[g for g in self.d.hir["guard"] if g[4]==self.owner
+                 and f"{g[5]}.{g[6]}"==m.lane and g[7:9]==leg[8:10]
+                 and g[1]<=leg[0] and g[2]<m.line<m.end<=g[3]]
+        if len(matches)!=1:
+            return []
+        a,z=matches[0][:2]
+        return sorted((t,False) for q,t in self.gaps[m.line]
+                      if self.site[t][2]==m.end and all(
+                          a<=self.site[k][0]<self.site[k][1]<=z for k in (q,t)))
+
+    def guard_slots(self,b):
+        # A single HIR let in a repeated guard can have a different
+        # MIR slot on each visit. Resolve by *definition* and matching
+        # user-local assignments, never by the expected paint.
+        peers=self.d.equivalent.get((b.body,b.start,b.stop),())
+        if len(peers)<2 or b not in self.d.decls:
+            return {}
+        a,z,_,_=self.d.decls[b]
+        if (sum(g[4]==self.owner and g[0]<=a<z<=g[1] for g in self.d.hir["guard"])!=1
+                or sum(t[:2]==(b.start,b.stop) for t in self.f.defs[b.name])!=1):
+            return {}
+        writes={}
+        for v in peers:
+            var=self.r["vars"][v.local]
+            if (not var.get("user") or var.get("guard_ref") or v.name!=b.name
+                    or var["ty"]!=self.r["vars"][b.local]["ty"]
+                    or var["source"]["span"]!=[b.start,b.stop]):
+                return {}
+            assigned=[q for q,ops in self.ops.items() if q in self.site
+                      and a<=self.site[q][0]<self.site[q][1]<=z and any(
+                          op["k"]=="Assignment" and op["place"]==dict(local=v.local,projection=[])
+                          for op in ops)]
+            if len(assigned)!=1:
+                return {}
+            writes[v.local]=assigned[0]
+        if len({self.site[q][:2] for q in writes.values()})!=1:
+            return {}
+        return writes
+
+    def predictions(self,m,p,points,*,fields=()):
+        writes=self.guard_slots(m.binding)
+        if not writes:
+            return {self.predict(p,*pt,fields=fields) for pt in points}
+        values=set()
+        for pt in points:
+            q,after=pt[:2]
+            roots=[l for l,s in writes.items() if self.dominates(s,q) and (s!=q or after)]
+            dead=self.f.at(q,after)[2]
+            if len(roots)!=1 or any(not dead & (1<<l) for l in writes if l!=roots[0]):
+                values.add("ambiguous guard local")
+            else:
+                values.add(self.predict((str(roots[0]),)+p[1:],*pt))
+        return values
+
+    def nested_turn(self,m):
+        # A for-loop test can leave without executing its body. At
+        # adjacent closing braces of nested for loops take the inner
+        # completion reaching the next outer test. The outer None
+        # edge, though also mapped to the outer brace, skips this cut.
+        if m.lane or m.end!=m.line+1:
+            return []
+        closing={t[:4] for t in self.f.legs.values() if t[-1]=="for"
+                 and t[:2]==t[4:6] and t[3] in (m.line,m.end) and t[:4] in self.loops}
+        pairs=[(i,o) for i in closing for o in closing if i[3]==m.line and o[3]==m.end
+               and o[0]<i[0]<i[1]<o[1]]
+        if len(pairs)!=1:
+            return []
+        inner,outer=pairs[0]
+        cuts=[]
+        for q in self.end[m.line]:
+            if self.site[q]!=inner or len(self.edges[q])!=1:
+                continue
+            t,=self.edges[q]
+            if self.site[t]!=outer:
+                continue
+            seen=set()
+            at=t
+            while at not in seen and self.site[at]==outer and len(self.edges[at])==1:
+                seen.add(at)
+                nxt,=self.edges[at]
+                if self.dominates(nxt,q) and self.site[nxt]==outer:
+                    cuts.append((t,False))
+                    break
+                at=nxt
+        return cuts
+
+    def aggregate_cut(self,m,member):
+        # An aggregate's MIR assignment spans the *whole* initializer.
+        # The last operand is available before the closing delimiter.
+        # In particular the reservation of an earlier operand has not
+        # yet been activated. Identify the consumed last operand and
+        # the activation in that same aggregate, on a single edge.
+        pts=[]
+        for k,t in self.activation.items():
+            if t not in self.site or member is not None and t not in member:
+                continue
+            q,kind,source,_=self.f.loans[k]
+            if kind!="reserved" or source[0]!=str(m.binding.local) or q not in self.site:
+                continue
+            x,y,lo,hi=self.site[t]
+            a,z,first,last=self.site[q]
+            if not (lo<=first<=last<m.line<hi==m.end and x<=a<z<=y):
+                continue
+            if (len(self.incoming[t])!=1 or not any(v["k"]=="Assignment" for v in self.ops[t])
+                    or not any(v["k"]=="Activation" and v.get("loan")==k for v in self.ops[t])):
+                continue
+            prev,=self.incoming[t]
+            u,v,l,h=self.site[prev]
+            if not (z<=u<v<=y and l==h==m.line and self.edges[prev]=={t} and
+                    any(r["k"]=="Assignment" and s["k"]=="Move" and r["place"]==s["place"]
+                        for r in self.ops[prev] for s in self.ops[t])):
+                continue
+            pts.append((prev,True,t))
+        return sorted(set(pts))
+
+    def return_drop(self,m):
+        """The diagonal to a return's own drop dot has no HIR arm.
+        Match both ends of the physical segment, then the HIR return,
+        result store and unique normal continuation to this local's drop.
+        """
+        if m.role != "branch_line" or not m.lane or self.d.leg(m) or m.line != m.end:
+            return
+        b=m.binding
+        spans=[(a,z) for a,z,lo,hi,owner in self.d.hir["leave"]
+               if owner==self.owner and lo==hi==m.line]
+        if len(spans)!=1:
+            return
+        a,z=spans[0]
+        dots=[x for x in self.d.marks if x.role=="dot" and x.handle==m.handle
+              and x.line==m.line and x.lane==m.lane and (not x.binding or x.binding==b)]
+        if len(dots)!=1 or m.handle not in self.d.axes:
+            return
+        circles=[k for j in self.d.panel.iter() if j.get("data-rv-id")==dots[0].id
+                 for k in j.iter() if k.get("cx") and k.get("cy") and k.get("r")]
+        members=[e for x,e in self.d.strokes if x.handle==m.handle and x.id==m.id]
+        if len(circles)!=1 or len(members)!=1 or not members[0].get("x2"):
+            return
+        x,y,u,v=[float(members[0].get(k)) for k in ("x1","y1","x2","y2")]
+        cx,cy,r=[float(circles[0].get(k)) for k in ("cx","cy","r")]
+        if (y>=v or (u-cx)**2+(v-cy)**2>r**2 or abs(self.d.axes[m.handle]-x)>r
+                or abs(self.d.axes[m.handle]-cx)<=r):
+            return
+        stores=[q for q,(i,j,*_) in self.site.items() if a<=i<j<=z
+                and any(op["place"]=={"local":0,"projection":[]}
+                        and op["k"] in ("CallResult","Assignment") for op in self.ops[q])]
+        if len(stores)!=1:
+            return
+        at=stores[0]
+        seen=set()
+        while at not in seen:
+            seen.add(at)
+            if any(op["place"]=={"local":b.local,"projection":[]} and op["k"]=="DropSite"
+                   for op in self.ops[at]):
+                return at
+            if len(self.edges[at])!=1:
+                return
+            at=next(iter(self.edges[at]))
 
     def raw_points(self,m):
         leg = self.d.leg(m)
         row=m.line
         member=None
         binding=m.binding
+        if m.lane and not leg and (drop:=self.return_drop(m)):
+            return "return drop", [(drop,False)]
+        if self.loops and m.role == "line" and not m.lane:
+            from rv3_loop_exits import prove
+            if proof := prove(self.d, m):
+                return "loop result", [(proof["join"], False)]
         if branch:=self.side(m):
             return branch
         if binding.name=="iter" and binding.start<binding.stop and any(
@@ -362,6 +537,8 @@ class Cuts:
             a,z,lo,hi=leg[:4]
             member,head,tail = self.arm(leg)
             if row < lo or row==m.end==leg[6] and row<=lo:
+                if pts:=self.guard_cut(m,leg):
+                    return "guard",pts
                 return "entry",self.outer_entry(leg,binding)
             if row >= hi and member:
                 # Guard failure can carry the start byte of an arm
@@ -372,6 +549,10 @@ class Cuts:
                          not any(x in member for x in self.incoming[q]))]
                 visits=[p for q in sorted(leaving) for p in self.cross(q,self.edges[q]-member)]
                 return "exit",visits
+        if len(self.loops)>1 and (pts:=self.nested_turn(m)):
+            return "inner loop end",pts
+        if self.activation and (pts:=self.aggregate_cut(m,member)):
+            return "aggregate",pts
         # Captures are held during the inner body. Inspect the outer
         # call before the return edge, not a point inside the callee.
         for a,z,l,h in self.inners:
@@ -487,6 +668,21 @@ class Cuts:
                 return True
         return False
 
+    def active(self,k,q,after):
+        # rustc_borrowck::path_utils::is_active. Entry at activation
+        # counts. On a path where the loan is live but the reservation
+        # does not dominate (e.g. a join), it is also active. Only the
+        # interior of the reservation is exempt. An after-effect at
+        # issuance precedes entry at the next instruction.
+        a=self.activation.get(k)
+        if a is None:
+            return False
+        site=self.f.loans[k][0]
+        if after and q==site:
+            return False
+        successor=site[0],site[1]+1
+        return self.dominates(a,q) or not self.dominates(successor,q)
+
     def variant_moves(self,m,p,points):
         # Reconstruct the selected variant and field from rustc before
         # the arm merges. Another arm can lose another field at the same
@@ -554,7 +750,7 @@ class Cuts:
                 if slot not in absent and re.search(expr,words):
                     self.d.flag(m,"wrong variant field",[name,fields,sorted(absent),points],i)
 
-    def predict(self, p, q, after, into=None):
+    def predict(self, p, q, after, into=None, *, fields=()):
         init,gone,dead,loans = self.f.at(q,after)
         if into is not None:
             loans &= self.f.at(into)[3]
@@ -586,9 +782,9 @@ class Cuts:
             # #1073 keeps the *reference slot* in its ordinary style,
             # even though borrowing the entire referent is forbidden.
             if (len(p)==1 and self.f.shape.get(p) in ("ref","mut") and
-                    len(source)>2 and source[1]=="*" and source[2]!="*"):
+                    len(source)>2 and source[1]=="*" and (source[2]!="*" or k in fields)):
                 continue
-            if kind in ("unique","exclusive") or kind=="reserved" and self.dominates(self.activation.get(k),q):
+            if kind in ("unique","exclusive") or kind=="reserved" and self.active(k,q,after):
                 return "revoked"
             shared = True
         if shared or self.f.shape.get(p)=="ref":
@@ -699,11 +895,22 @@ def actual_binding(d,m,exported):
 
 
 def inspect(d, work):
+    from rv3_stroke_joins import inspect as inside_row
+    from rv3_reference_fields import holder_state, returned_state
     exported = rv3_cuts.load(work,d.source,d.bodies)
     for owner, facts in exported.items():
         d.legs.update({(owner,tag):leg for tag,leg in facts.legs.items()})
     d.anonymous=anonymous(d,exported)
     bodies={}
+    # Distinguish a dot within one row from a gap between two rows.
+    # Reconstruct the two different cuts before grouping rail copies.
+    sides=inside_row(d,exported,bodies,Cuts)
+    from rv3_loan_connectors import inspect as check_connectors
+    from rv3_match_lifetime import inspect as check_match_arm
+    from rv3_inactive import inspect as check_inactive
+    def resolve(m):
+        return m if m.binding else replace(m,binding=actual_binding(d,m,exported))
+    check_connectors(d,exported,bodies,Cuts,resolve)
     seen=set()
     associated={}
     notes = defaultdict(list)
@@ -725,6 +932,8 @@ def inspect(d, work):
             m=replace(m,binding=binding)
         label=e.get("data-rv-state")
         state=NAMES.get(label)
+        if state=="gray":
+            check_inactive(d,m)
         d.stats["shapes "+str(state)]+=1
         if not painted(e,state) or not re.search(":"+str(label)+r"(?:[#/]|$)",m.id):
             d.flag(m,"paint",[label,e.get("class"),e.get("style")])
@@ -732,10 +941,20 @@ def inspect(d, work):
         group = (m.column,m.line,m.end,m.lane)
         if associated.setdefault(stem,(label,group)) != (label,group):
             d.flag(m,"paint members",[label,associated[stem]])
-        key = (*group,m.binding,state)
+        # A main stroke and an unlabelled branch piece can share both
+        # endpoints but refer to a merge and one predecessor respectively.
+        # Comparing just the first would hide a repaint of the other.
+        key = (*group,m.binding,m.role,state,sides.get(id(e),(None,))[0])
         # Reuse a state comparison for an identical interval only.
         # Each different tooltip on a side or bevel needs its own
         # interpretation, even when both have the very same paint.
+        if m.role=="branch_line" and m.binding and m.binding.body in exported and any(m.words):
+            owner=m.binding.body
+            if owner not in bodies:
+                bodies[owner]=Cuts(d,owner,exported[owner])
+            axis=bodies[owner]
+            if subject:=axis.identity(m):
+                check_match_arm(axis,m,subject)
         if m.words in notes[key]:
             continue
         notes[key].append(m.words)
@@ -744,7 +963,7 @@ def inspect(d, work):
                 reader=bodies[m.binding.body]
                 p=reader.identity(m)
                 if p:
-                    _,points=reader.points(m)
+                    _,points=sides.get(id(e)) or reader.points(m)
                     if any(reader.f.shape.get(q)=="enum" for q in (p,p+("*",))):
                         reader.variant_moves(m,p,points)
                     rv3_component_moves.inspect(reader,m,p,points)
@@ -763,7 +982,7 @@ def inspect(d, work):
             d.flag(m,"no projection",m.column)
             continue
         leg=d.leg(m)
-        if m.lane and not leg:
+        if m.lane and not leg and not reader.return_drop(m):
             d.flag(m,"no arm",m.lane)
             continue
         if state=="gray":
@@ -817,11 +1036,16 @@ def inspect(d, work):
                 else:
                     d.stats["checked staged uninit"]+=1
                 continue
-        kind,points=reader.points(m)
+        kind,points=sides.get(id(e)) or reader.points(m)
         if any(reader.f.shape.get(q)=="enum" for q in (p,p+("*",))):
             reader.variant_moves(m,p,points)
         rv3_component_moves.inspect(reader,m,p,points)
-        preds={reader.predict(p,*pt) for pt in points}
+        returned_state(reader,m,p,e,state)
+        # #1073 also applies through a chain of Box dereferences.
+        # Distinguish slot and referent only for independently verified
+        # field loans at these same points and both restrictions.
+        fields=holder_state(reader,m,p,state,points,e)
+        preds=reader.predictions(m,p,points,fields=fields or ())
         preds={"full" if t=="part" else t for t in preds}
         if preds!={state}:
             d.flag(m,"cut "+kind,[state,sorted(preds),p,points[:7],leg])

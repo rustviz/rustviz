@@ -275,7 +275,10 @@ impl Columns {
                 let Some(header) = self.entries.get(&(body, local)) else {
                     return;
                 };
-                if (header.site.inline && alias.is_none()) || !handled.insert((p.node, body, local))
+                if (header.site.inline && alias.is_none())
+                    || matches!(&action.fact, Fact::Access{place,..} if &place.id == id &&
+                        place.name == header.site.qualified(&header.printed))
+                    || !handled.insert((p.node, body, local))
                 {
                     return;
                 }
@@ -635,6 +638,7 @@ fn keep_branch_sides(nodes: &[Node<'_, '_>], proofs: &mut Vec<Proven>, first: us
             name: name.clone(),
             arm: arm.clone(),
             gray: false,
+            inactive: None,
         };
         notes.push(caption(domain, p.node, label, START_BLOCK.start_location()));
     }

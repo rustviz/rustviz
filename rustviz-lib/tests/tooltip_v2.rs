@@ -1,11 +1,19 @@
 //! V2 pins run against the installed binaries, in fresh scratch crates.
 //! Only child processes opt in. V1 wording tests keep their environment.
+#[path = "tooltip_v2/arm_occurrences.rs"]
+mod arm_occurrences;
+#[path = "tooltip_v2/staged_geometry.rs"]
+mod staged_geometry;
 #[path = "tooltip_v2/shadow_identity.rs"]
 mod shadow_identity;
 #[path = "tooltip_v2/constructed_members.rs"]
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]
 mod replay;
+#[path = "tooltip_v2/argument_read.rs"]
+mod argument_read;
+#[path = "tooltip_v2/fallback_bounds.rs"]
+mod fallback_bounds;
 #[path = "tooltip_v2/brief_conditions.rs"]
 mod brief_conditions;
 
@@ -13,6 +21,8 @@ mod brief_conditions;
 mod drop_order;
 #[path = "tooltip_v2/iterator_holders.rs"]
 mod iterator_holders;
+#[path = "tooltip_v2/loop_connections.rs"]
+mod loop_connections;
 
 #[path = "tooltip_v2/transfer_order.rs"]
 mod transfer_order;
@@ -41,6 +51,28 @@ use roxmltree::Document;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
+#[path = "tooltip_v2/guarded_exits.rs"]
+mod guarded_exits;
+#[path = "tooltip_v2/field_nouns.rs"]
+mod field_nouns;
+#[path = "tooltip_v2/field_arms.rs"]
+mod field_arms;
+#[path = "tooltip_v2/guard_retries.rs"]
+mod guard_retries;
+#[path = "tooltip_v2/paint_paths.rs"]
+mod paint_paths;
+#[path = "tooltip_v2/guarded_moves.rs"]
+mod guarded_moves;
+#[path = "tooltip_v2/iterator_cardinality.rs"]
+mod iterator_cardinality;
+#[path = "tooltip_v2/reference_payload.rs"]
+mod reference_payload;
+#[path = "tooltip_v2/contrast.rs"]
+mod contrast;
+#[path = "tooltip_v2/historical_claims.rs"]
+mod historical_claims;
+#[path = "tooltip_v2/conditional_exits.rs"]
+mod conditional_exits;
 #[path = "tooltip_v2/scope_conditions.rs"]
 mod scope_conditions;
 #[path = "tooltip_v2/book_scope.rs"]
@@ -74,6 +106,11 @@ fn render_with_census(dir: &Path, fixture: &str, census: bool) -> (String, Value
 }
 
 fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String, Value) {
+    let (panels, side) = render_panels(dir, fixture, src, census);
+    (panels["timeline_panel"].as_str().unwrap().into(), side)
+}
+
+fn render_panels(dir: &Path, fixture: &str, src: &str, census: bool) -> (Value, Value) {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/lib.rs"), src).unwrap();
     fs::write(
@@ -133,7 +170,7 @@ fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String,
         fs::write(target.with_extension("json"),serde_json::to_vec(&side).unwrap()).unwrap();
     }
     assert_eq!(side["errors"], json!([]));
-    (svg.into(), side)
+    (panels, side)
 }
 
 fn check(fixture: &str, expect: &[(&str, &str, &str)], reject: &[&str]) {
@@ -1544,7 +1581,8 @@ fn unused_caller_parameter_has_no_last_read() {
         .find(|r| r["fact"]["kind"] == "CallerBoundary" && r["fact"]["boundary"] == "Unused")
         .unwrap();
     assert_eq!(r["fact"]["holder"]["name"], "self");
-    assert!(r["brief"].as_str().unwrap().contains("unused"));
+    assert_eq!(r["witness"], "Point(Before(bb1[0]))");
+    assert_eq!(r["brief"], "self isn’t used.");
     assert!(rows
         .iter()
         .all(|other| other["body"] != r["body"] || other["fact"]["kind"] != "LastUse"));
@@ -8011,15 +8049,16 @@ fn a_nested_read_requires_the_reservation_explanation(){
     let to=phases.iter().find(|p|p["fact"]["kind"]=="Activate").unwrap();
     assert_eq!(from["node"],to["node"]);
     assert!(from["phrase"].is_null() && to["phrase"].is_null());
-    assert!(from["explain"].as_str().unwrap().contains("read s.n first because set borrows s mutably only when called"));
+    assert_eq!(from["explain"],"set reserves a mutable borrow of s. Until the call starts, you can read s.n, but another mutable borrow is blocked (requires mut on s).");
+    assert_eq!(from["brief"],"set reserves a mutable borrow of s. You can still read s.n (requires mut on s).");
     let (_,a)=render_source(d.path(),"reservation_read",
         "fn f(mut v: Vec<usize>){ v.push(v.len()); }",true);
     let ps=a["records"].as_array().unwrap();
     let r=ps.iter().find(|p|p["fact"]["kind"]=="Reserve").unwrap();
-    assert!(r["explain"].as_str().unwrap().contains("v.len() can read v because push borrows v mutably only when called"));
+    assert_eq!(r["explain"],"push reserves a mutable borrow of v. Until the call starts, v.len() can read v, but another mutable borrow is blocked (requires mut on v).");
     let call=ps.iter().find(|p|p["fact"]["kind"]=="Activate" && p["fact"]["loan"]==r["fact"]["loan"]).unwrap();
     assert!(call["phrase"].is_null());
-    assert_eq!(r["brief"],"v.len() reads v before push borrows it mutably (requires mut on v).");
+    assert_eq!(r["brief"],"push reserves a mutable borrow of v. v.len() can still read v (requires mut on v).");
     assert!(r["evidence"].as_str().unwrap().contains("argument read"));
     let (_,other)=render_source(d.path(),"different_receiver",
         "fn f(mut v:Vec<usize>, other:Vec<usize>){ v.push(other.len()); }",true);
@@ -8309,15 +8348,15 @@ fn both_outcomes_of_a_let_else_account_for_the_drop_of_the_input() {
     assert_eq!(some["witness"], "Point(At(bb4[1]))");
     assert_eq!(some["moved_string"], true);
     assert_eq!(some["phrase"]["Scope"]["Present"]["binding"]["id"]["local"], 3);
-    assert_eq!(some["explain"], "Nothing is left to drop: if s matches Some(x), its String moved to x;");
-    assert_eq!(some["brief"], "Nothing to drop: Some’s String moved to x;");
+    assert_eq!(some["explain"], "Nothing is left to drop. If s matches Some(x), its String moved to x.");
+    assert_eq!(some["brief"], "Nothing to drop. Some’s String moved to x.");
     let none=ends.iter().find(|r|r["arm"]=="bb0[2] -> bb1[0]").unwrap();
     assert_eq!(none["cue"]["Enum"]["choice"]["Variant"], "None");
     assert_eq!(none["witness"], "Point(At(bb5[0]))");
     assert_eq!(none["early_exits"], serde_json::json!([[3, false, "bb1[0]"]]));
     assert!(none["evidence"].as_str().unwrap().contains("fieldless None input"));
-    assert_eq!(none["explain"], "if not, the function returned at L3 and s held no String.");
-    assert_eq!(none["brief"], "None returned at L3.");
+    assert_eq!(none["explain"], "If s was None, it held no String and the function returned at L3.");
+    assert_eq!(none["brief"], "On None, the function returned at L3.");
     assert!(audit["records"].as_array().unwrap().iter().any(|r|
         r["mark"]==some["mark"] && r["body"]==some["body"] &&
         r["fact"]["kind"]=="StorageEnd" && r["witness"]=="Point(At(bb6[0]))" &&
@@ -9419,8 +9458,8 @@ fn two_phase_read_through_parameter_names_receiver_and_referent() {
     let (_,audit)=render_source(d.path(),"reborrow_receiver",
         "fn f(v: &mut Vec<usize>){ v.push(v.len()); }",true);
     let r=audit["records"].as_array().unwrap().iter().find(|p|p["fact"]["kind"]=="Reserve").unwrap();
-    assert_eq!(r["explain"],"v.len() can read *v because push borrows *v mutably only when called.");
-    assert_eq!(r["brief"],"v.len() reads *v before push borrows it mutably.");
+    assert_eq!(r["explain"],"push reserves a mutable borrow of *v. Until the call starts, v.len() can read *v, but another mutable borrow is blocked.");
+    assert_eq!(r["brief"],"push reserves a mutable borrow of *v. v.len() can still read *v.");
 }
 
 #[test]
@@ -11379,8 +11418,8 @@ fn source_path_several_break_values() {
 fn source_path_direct_method_condition_and_prerequisite() {
     paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_test.rs"), &[
         ("o@L3:dot:exit_path_drop",
-         "When o.is_none() is true, o goes out of scope. Its value is dropped.",
-         "When o.is_none() is true, o goes out of scope. Value dropped."),
+         "When o.is_none() is true, o goes out of scope. Its resource is dropped.",
+         "When o.is_none() is true, o goes out of scope. Resource dropped."),
         ("make>(temporary)@L4:arrow:",
          "When o.is_none() is false, this temporary receives the value returned by make.",
          "When o.is_none() is false, this temporary holds make’s result."),
@@ -11665,7 +11704,8 @@ fn literal_transfer_payload_in_one_arm() {
          "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary.",
          "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary."),
         ("e@L34:dot:acquire",
-         "e receives the value from the String in w.", "Store the value from the String in w in e."),
+         "When Rust matches Some, e receives the value from the String in w.",
+         "When Rust matches Some, store the value from the String in w in e."),
     ]);
 }
 
@@ -11969,8 +12009,8 @@ fn vector_loan_single_element_keeps_both_issuances() {
     // bb1[2] _6 = &mut _1, bb1[3] _5 = &mut (*_6). Only _5
     // is moved into the array at bb1[4]. bb2[1] builds slots.
     check("approx_element_ref_689", &[
-        ("x@L8:dot:", "The mutable borrow of x starts here (requires mut on x). Rust reborrows x mutably for element 0 of the new vector.",
-            "x borrowed (mutable, requires mut on x). Mutable reborrow of x for vector element 0."),
+        ("x@L8:dot:", "The mutable borrow of x starts here (requires mut on x). Element 0 of the new vector holds this reference.",
+            "x borrowed (mutable, requires mut on x). Vector element 0 holds this reference."),
         ("slots@L8:dot:", "slots[0] receives a mutable reference to x.", "Store a mutable reference to x in slots[0]."),
     ], &["This provides a mutable reference to x for element", "reference to x supplies element"]);
 }
@@ -11982,10 +12022,10 @@ fn vector_loan_second_element_is_not_the_first() {
     check("for_ref_holder_1389", &[
         ("a@L9:dot:", "This provides a mutable reference to a for element 0 of the new vector.",
             "a mutable reference to a supplies element 0 of the new vector."),
-        ("b@L9:dot:", "Rust reborrows b mutably for element 1 of the new vector.",
-            "Mutable reborrow of b for vector element 1."),
-        ("d@L16:dot:", "Rust reborrows d immutably for element 1 of the new vector.",
-            "Immutable reborrow of d for vector element 1."),
+        ("b@L9:dot:", "Element 1 of the new vector holds this reference.",
+            "Vector element 1 holds this reference."),
+        ("d@L16:dot:", "Element 1 of the new vector holds this reference.",
+            "Vector element 1 holds this reference."),
     ], &["reborrows a mutably for element", "reborrows c immutably for element"]);
 }
 
@@ -12003,8 +12043,8 @@ fn vector_loan_repeated_source_has_two_independent_elements() {
 fn vector_loan_both_steps_on_one_arm() {
     // bb22[2] &_2 then bb22[3] &(*_59), inside the else arm.
     check("assign_branch_holder_1455", &[
-        ("b@L28:dot:", "In the else branch, the immutable borrow of b starts here. Rust reborrows b immutably for element 0 of the new vector.",
-            "In the else branch, b borrowed (immutable). Immutable reborrow of b for vector element 0."),
+        ("b@L28:dot:", "In the else branch, the immutable borrow of b starts here. Element 0 of the new vector holds this reference.",
+            "In the else branch, b borrowed (immutable). Vector element 0 holds this reference."),
     ], &["immutable reference to b supplies element 0"]);
 }
 
@@ -12023,14 +12063,14 @@ fn vector_loan_fields_keep_both_component_ordinals() {
     // bb5[3..4] &_9 then &(*_15). _14 moves into Holder.r at
     // bb5[5] before the whole Holder moves into the array at bb5[7].
     check("read_through_element_ref", &[("a@L16:dot:",
-        "Rust reborrows a immutably for field r of element 0 of the new vector.",
-        "Immutable reborrow of a for field r of vector element 0.")],
+        "Field r of element 0 of the new vector holds this reference.",
+        "Field r of vector element 0 holds this reference.")],
         &["This provides an immutable reference to a for field r of element"]);
     // bb28[3..4] &mut _54 then &mut (*_60). _59 goes into
     // Holder.r at bb28[5] and the Holder enters slot zero at bb28[7].
     check("write_through_element_ref", &[("z@L27:dot:",
-        "Rust reborrows z mutably for field r of element 0 of the new vector.",
-        "Mutable reborrow of z for field r of vector element 0.")],
+        "Field r of element 0 of the new vector holds this reference.",
+        "Field r of vector element 0 holds this reference.")],
         &["This provides a mutable reference to z for field r of element"]);
 }
 
@@ -12038,9 +12078,22 @@ fn vector_loan_fields_keep_both_component_ordinals() {
 fn vector_loan_replay_requires_one_exact_reborrow_and_allocation() {
     let dir = tempfile::tempdir().unwrap();
     let (svg, rows) = render(dir.path(), "approx_element_ref_689");
-    let a = rows.iter().position(|r|r["phrase"]=="VectorReborrow").unwrap();
+    let a = rows.iter().position(|r|r["phrase"]=="VectorPosition").unwrap();
     let b = a+1;
-    assert_eq!(rows[b]["phrase"],"VectorElement");
+    assert_eq!(rows[b]["phrase"],"VectorHolds");
+    let start=rows.iter().position(|r|r["mark"]==rows[a]["mark"] && r["fact"]["kind"]=="Borrow").unwrap();
+    let doc=Document::parse(&svg).unwrap();
+    for (id, key, bad) in [
+        (start, "/fact/loan/issue", json!("bb1[3]")),
+        (start, "/fact/loan/source/id/local", json!(2)),
+        (start, "/fact/loan/kind", json!("Shared")),
+        (a, "/explain", json!("Element 1 of the new vector")),
+        (b, "/brief", json!("holds a copy.")),
+    ] {
+        let mut edited=rows.clone();
+        *edited[id].pointer_mut(key).unwrap()=bad;
+        assert!(replay::audit(&doc,&svg,&edited,&edited).is_err(),"{key}");
+    }
     assert_eq!(rows[a]["route"],json!(["bb1[2]","bb1[3]","bb1[4]","bb1[6]","bb2[1]"]));
     assert_eq!(rows[a]["fact"]["delivery"]["reborrow"],"bb1[3]");
     assert_eq!(rows[b]["fact"]["delivery"]["input"],json!({"local":6,"projection":["deref"]}));
@@ -13582,14 +13635,14 @@ fn jump_end_after_an_earlier_loop() {
     assert_eq!(jump[1]["fact"]["kind"], "StorageEnd");
     assert_eq!(jump[1]["witness"], "Point(At(bb15[0]))");
     assert_eq!(jump[1]["label"], when);
-    assert_eq!(jump[1]["explain"], "j goes out of scope.");
-    assert_eq!(jump[1]["brief"], "j leaves scope.");
+    assert_eq!(jump[1]["explain"], format!("{when}j goes out of scope."));
+    assert_eq!(jump[1]["brief"], format!("{when}j leaves scope."));
     let doc = Document::parse(&svg).unwrap();
     let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(mark)).unwrap();
     assert_eq!(dot.attribute(replay::TEXT).unwrap(),
-        format!("{when}j’s resource has moved to q. You can’t use j. j goes out of scope."));
+        format!("{when}j’s resource has moved to q. You can’t use j. {when}j goes out of scope."));
     assert_eq!(dot.attribute(replay::BRIEF).unwrap(),
-        format!("{when}j moved to q. Unusable. j leaves scope."));
+        format!("{when}j moved to q. Unusable. {when}j leaves scope."));
     check_loop_drop(
         &data,
         "j@L23:dot:",
@@ -13650,13 +13703,13 @@ fn jump_end_conditional_drop_and_uninitialized_scope() {
         &[
             (
                 "s@b6_p2@L43:dot:",
-                "The scope for s ends here.",
-                "End of scope for s.",
+                "When x &gt; 2, the scope for s ends here.",
+                "When x &gt; 2, end of scope for s.",
             ),
             (
                 "s@b6_p2@L46:dot:",
-                "The scope for s ends here.",
-                "End of scope for s.",
+                "In the if x &gt; 3 branch, the scope for s ends here.",
+                "In the if x &gt; 3 branch, end of scope for s.",
             ),
             (
                 "s@b6_p2@L46:dot:",
@@ -17206,3 +17259,27 @@ mod converted_argument;
 
 #[path = "tooltip_v2/tracking_cut.rs"]
 mod tracking_cut;
+
+#[path = "tooltip_v2/geometry_routes.rs"]
+mod geometry_routes;
+
+#[path = "tooltip_v2/active_paths.rs"]
+mod active_paths;
+
+#[path = "tooltip_v2/source_occurrences.rs"]
+mod source_occurrences;
+
+#[path = "tooltip_v2/opposed_choices.rs"]
+mod opposed_choices;
+
+#[path = "tooltip_v2/write_gaps.rs"]
+mod write_gaps;
+
+#[path = "tooltip_v2/inactive_paths.rs"]
+mod inactive_paths;
+
+#[path = "tooltip_v2/closing_gaps.rs"]
+mod closing_gaps;
+
+#[path = "tooltip_v2/scope_glyphs.rs"]
+mod scope_glyphs;

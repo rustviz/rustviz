@@ -33,6 +33,8 @@ rules("calls",
     r"Coercion from &String to &str via Deref",
     r"Rust reborrows @obj @how for (?:field @id of )?element \d+ of the new vector",
     r"@perm reborrow of @obj for (?:field @id of )?vector element \d+",
+    r"(?:Element|Field @id of element) \d+ of the new vector holds this reference",
+    r"(?:Vector|Field @id of vector) element \d+ holds this reference",
     r"(?:Move|Copy) from (?:the @perm reference in )?@obj to \+",
     r"The (?:closure|function) returns the result of \+",
     r"@obj gets the result of \+@timing",
@@ -88,7 +90,13 @@ rules("track",
     r"No reassignment",
 )
 rules("state",
+    r"Once bound, @item holds &str",
+    r"The value for @item is an immutable reference",
+    r"Immutable reference for @item",
+    r"@item isn’t in scope (?:until the let ends|yet)",
     r"This temporary owns its @type",
+    r"Only some paths create this temporary",
+    r"Rust won’t let you read @obj here",
     r"This temporary now owns an? @type",
     r"This temporary now holds (?:a tuple with \d+ fields?|an array with \d+ elements?)",
     r"This temporary holds (?:a tuple \(\d+ fields?\)|an array \(\d+ elements?\))",
@@ -135,8 +143,9 @@ rules("drop",
     r"@id\.@id was moved out, so only @id\.@id is dropped",
     r"@id\.@id dropped \(@id\.@id moved out\)",
     r"Nothing is left to drop: @id\.@id moved to @id, and @id\.@id is an? (?:bool|char|[iu](?:size|8|16|32|64|128)|f(?:16|32|64|128))",
-    r"Nothing is left to drop: if @id matches Some\(@id\), its String moved to @id; if not, the function returned at @line and @id held no String",
-    r"Nothing to drop: Some’s String moved to @id; None returned at @line",
+    r"Nothing to drop",
+    r"Some’s String moved to @id",
+    r"On None, the function returned at @line",
     r"(?:The value in )?@obj (?:is )?dropped(?: here)?",
     r"Rust drops @list(?: here)?",
     r"Rust drops @obj(?: here)?",
@@ -168,6 +177,7 @@ rules("trait",
 )
 rules("move",
     r"@alternatives may have been moved out",
+    r"@obj may have been moved out, so you can’t read it",
     r"Either @obj or @obj (?:was )?moved out",
     r"Both fields of @id\(…\) or both fields of @id\(…\) (?:were )?moved out",
     r"@id\(…\)’s (?:first|second) field or @id\(…\)’s (?:first|second) field moved out, possibly both fields of that variant",
@@ -222,13 +232,21 @@ rules("borrow",
 )
 rules("permission",
     r"(?:(?:You )?can |)(?:read, (?:copy, )?borrow(?:, change)? or (?:move|change)|(?:read|borrow|move|change)) (?:@obj|it)(?: here)?",
+    r"@item mutably borrows the String in @item\.0 or @item\.1",
+    r"@item borrows from @item\.0 or @item\.1 mutably",
+    r"You can’t use @item as a whole during this borrow",
+    r"No whole-@item use",
     r"You can still read @list",
     r"@list still usable",
-    r"(?:No whole use of @obj|No read here|Unusable|No direct (?:access|use)(?: to @obj)?)",
+    r"(?:No whole use of @obj|No read (?:here|there)|Unusable|No direct (?:access|use)(?: to @obj)?)",
     r"You can’t (?:read|use|move|reassign|change|assign to|access) @obj(?: here| as a whole| directly(?: here)?)?",
     r"You can read @obj, but can’t (?:move it, )?(?:assign to it|change it) or borrow it mutably",
     r"(?:While|During) (?:the |an? )?@kind of @obj(?: from @line)?(?: lasts)?, you can’t (?:move @obj, )?(?:change it|assign to it) or borrow it mutably",
     r"@obj is read-only (?:while borrowed through @list|during the immutable borrow)",
+    r"This borrow allows (?:reads and calls|reads, copies and calls) through &@obj",
+    r"(?:Reads and calls|Reads, copies and calls) through &@obj (?:are )?allowed",
+    r"You can’t move @obj, assign to it or borrow it mutably",
+    r"You can’t assign to @obj or borrow it mutably",
     r"No move, assignment or mutable borrow",
     r"Copies allowed", r"No assignment or mutable borrow",
 )
@@ -295,6 +313,11 @@ rules("permission",
     r"During @obj’s @kind(?: from @line)?, you can’t @deny",
     r"While the @kind of @obj(?: in @obj)?(?: from @line)? lasts, you can’t @deny",
     r"While @obj is borrowed @how through @obj, you can’t @deny",
+    r"While @obj(?: and @obj are| is) mutably borrowed, you can’t use (?:either|@obj) through @obj or borrow the whole target",
+    r"Mutable borrows of @obj and @obj",
+    r"No use of (?:either|@obj) through @obj or borrow of the whole target",
+    r"Through @obj, you can’t use mutably borrowed @obj, assign to immutably borrowed @obj or borrow the whole target",
+    r"Through @obj, no use of mutably borrowed @obj, assignment to immutably borrowed @obj or borrow of the whole target",
     r"(?:Before|After the assignment on) @line, (?:you can still read @list|@list still usable)",
 )
 rules("borrow",
@@ -405,6 +428,8 @@ rules("end",
     r"A possible @kind of @obj(?: created for @item)? ends",
     r"(?:The )?@kind of @obj(?: (?:created|used) for @item)? ends(?: here| on return in @call| when @call returns)?(?: on both paths)?",
     r"The @kind of @obj ends for @id and continues for @id",
+    r"At the test on @line, the @kind of @obj ends for None",
+    r"For Some it lasts past that test",
     r"The @kind of @obj ends when the comparison @item [=<>!]+ @item finishes",
 )
 rules("permission",
@@ -451,7 +476,8 @@ rules("borrow",
     r"Rust uses a temporary @perm reference to access @obj",
     r"Temporary @perm reference for @obj",
 )
-rules("track", r"Gray lines skip code outside @arm")
+rules("track", r"This line skips code outside @arm",
+      r"This path skips the (?:if body|else branch|loop body|right operand)")
 rules("capture",r"(?:The closure in )?@obj captures @ref to @obj")
 rules("state",
     r"@obj (?:now holds|gets) the @noun copied through the iterator’s next reference",
@@ -474,7 +500,7 @@ rules("move",
 )
 rules("use",
     r"Borrowing the reference slot is the last direct use of parameter @obj",
-    r"(?:This function returns without using the caller’s reference in @obj|Leave @obj unused)",
+    r"(?:This function returns without using the caller’s reference in @obj|@obj isn’t used)",
     r"This test reads @obj by copying it",
 )
 rules("store",r"@obj is written here")
@@ -538,6 +564,7 @@ rules("move",
     r"Move from a call in @id!’s result to argument \d+ of @id",
     r"The value extracted by \? moves to @obj, leaving its old location empty",
     r"@obj receives ownership of the payload from @call’s result",
+    r"@obj (?:receives|gets) the @perm reference moved from (?:the @ord field of |field @id of ){0,3}(?:the payload|field @id|the @ord field) of @call’s result",
     r"@fn takes ownership of @fn’s result for @obj",
 )
 rules("permission",
@@ -695,6 +722,8 @@ rules("borrow",
     r"@item refers to the result of @fn in a temporary",
     r"@target receives an? @kind of @fn’s result for @obj",
     r"@kind of @fn’s result for @obj for @target",
+    r"@target reborrows @fn’s result @how",
+    r"@kind of @fn’s result for @target",
     r"@obj (?:gets|holds) @ref to (?:the (?:value|String) in @item’s @tag variant|the next element of @obj)",
     r"@obj starts this branch borrowed",
     r"@fn borrows @obj @how and copies (?:its value for )?the @side operand",
@@ -749,7 +778,7 @@ rules("drop",
 )
 rules("use",
     r"This function returns without using the caller’s reference in parameter \d+",
-    r"Leave parameter \d+ unused",
+    r"parameter \d+ isn’t used",
 )
 rules("state",
     r"Every path that repeats the loop leaves @obj initialized for the next iteration",
@@ -803,6 +832,7 @@ rules("move",
     r"This restores @obj with the value moved out of it",
     r"The original value moves back into @obj",
     r"The (?:new|inner) @type moves into @tag, which (?:is passed to|moves into the outer) @fn",
+    r"The Box::new result moves into the (?:first|second) field of @tag, which is passed to Box::new",
     r"(?:This moves @obj|@obj moved) out for reuse in the assignment",
     r"This moves @obj to @obj",
     r"Moving the whole value puts the original value back in @obj",
@@ -827,8 +857,6 @@ rules("write",
 rules("use",
     r"The function needs no further direct use of the reference originally passed as @item",
     r"Last direct use of the incoming reference in @item",
-    r"@item\(\) can read @obj because @fn borrows @obj mutably only when called",
-    r"@item\(\) reads @obj before @fn borrows it mutably",
 )
 rules("return",
     r"This function returns the @type that @fn builds",r"The formatted @type is returned",
@@ -873,8 +901,11 @@ rules("permission",
     r"The guard’s @kind prevents moving or reassigning @obj",
 )
 rules("reserve",
-    r"@call can read @obj because @fn borrows @obj mutably only when called@req",
-    r"@call reads @obj before @fn borrows it mutably@req",
+    r"@fn reserves a mutable borrow of @obj",
+    r"Until the call starts, (?:@item\((?:…)?\) can read @obj|you can read @obj), but another mutable borrow is blocked@req",
+    r"(?:@item\((?:…)?\) can still read @obj|You can still read @obj)@req",
+    r"(?:@item\((?:…)?\) can read @obj|You can read @obj)",
+    r"Another mutable borrow is blocked@req",
     r"Mutable borrow of @obj for @call@req",
     r"The mutable borrow of @obj takes effect as the reference enters the new value",
     r"Mutable borrow of @obj during construction",
@@ -938,8 +969,6 @@ rules("write",
 )
 
 rules("reserve",
-    r"@item\(\) can read @obj because @fn borrows @obj mutably only when called@req",
-    r"@item\(\) reads @obj before @fn borrows it mutably@req",
     r"@fn needs to borrow @obj mutably",
     r"@fn on @line needs to borrow @obj mutably",
     r"@fn uses the (?:mutable reference prepared earlier|earlier mutable reference) from @obj",
@@ -1128,6 +1157,7 @@ rules("end",
     r"On paths that reborrowed @obj through the temporary, that @perm reborrow ends here",
     r"The temporary’s @perm reborrow of @obj ends where present",
     r"Reassigning @obj ends tracking of this @perm reborrow",
+    r"Reassigning @obj ends tracking of the reborrow through @obj from @line",
     r"Tracking ends for the @perm reborrow through @obj",
     r"The @perm borrow of @obj and its @perm reborrow for @obj end on return in @fn",
     r"The @perm borrow of @obj ends (?:after that drop|when @test and continues when @test)",
@@ -1285,6 +1315,7 @@ rules("receive",
     r"This prepares @obj for @obj before binding",
     r"This supplies @obj for @obj before the let finishes",
     r"@obj gets @obj at binding(?: \(@line\))?",
+    r"@obj gets Some\(String\) on @line",
     r"The success value from \? prepared for @obj",
     r"This prepares the success value from \? in a temporary",
     r"The success value from \? prepared in a temporary for @obj",
@@ -1677,7 +1708,7 @@ def returned_write_forms():
     ref = r"through the reference in @fn’s result"
     question = pair(rf"{start} in {slot} reached {ref}{take}",
                     rf"{end} in {slot} {ref}{moved}")
-    field = rf"@fn\(\)\.{member}"
+    field = rf"(?:@fn\(\)\.{member}|{ident}(?:\.{member})*)"
     saved = pair(rf"{start} in {slot} {via}(?: if needed)?, then stores the value moved from {field}",
                  rf"{end} in {slot} {via}, then the value from {field} moved there")
     return plain,question,saved
@@ -1714,8 +1745,22 @@ def recognize(role,s):
     if prefix.startswith("If ") and ((re.fullmatch(pattern(r"If Rust binds @item, "),prefix) and body=="it gets that value")
             or (prefix=="If bound, " and re.fullmatch(pattern(r"@item gets that value"),body))):
         return "move",prefix,body
+    if role=="dot" and prefix.startswith("If "):
+        # Keep the binding in the conditional and the destination paired.
+        present = re.fullmatch(pattern(r"If @id matches Some\((@id)\), "),prefix)
+        if present and body==f"its String moved to {present[1]}":
+            return "drop",prefix,body
+        if (re.fullmatch(pattern(r"If @id was None, "),prefix)
+                and re.fullmatch(pattern(r"it held no String and the function returned at @line"),body)):
+            return "drop",prefix,body
     if returned_predicate(role,prefix,body):
         return "drop",prefix,body
+    if role=="line" and not prefix and re.fullmatch(r"Parameter [1-9]\d* owns its String",body):
+        return "state",prefix,body
+    if role=="dot" and body in ("Rust moves the Vec that vec! creates into the for loop",
+                                "Move from the vec! result to the for loop",
+                                "move from the vec! result to the for loop"):
+        return "move",prefix,body
     for kind,productions in grammar.items():
         if any(rule.fullmatch(body) for rule in productions):
             return kind,prefix,body
@@ -1804,10 +1849,79 @@ def reborrow_restriction(m, drawing):
     return len(set(matches)) == 1 and drawing.probe(m, b, value, "mut") == "E0502"
 
 
+def qualified_argument(s, m, drawing):
+    """The qualification covers the entire effect on this parameter.
+    Require the complete pair in both styles, on the bound column."""
+    if m.role != "dot" or not m.binding or m.binding.name != m.column:
+        return False
+    name = m.column
+    full = (f"If the function reaches the end without returning early, any String in {name} "
+            "has moved out, so nothing is left to drop.")
+    short = "Without an early return, no String is left to drop."
+    if s not in (full, short) or not m.words[0].startswith(
+            f"Parameter {name} goes out of scope when the function returns. {full}") or not (
+            m.words[1].startswith(f"{name} goes out of scope on return. {short}")):
+        return False
+    body = drawing.bodies[m.binding.body]
+    local = m.binding.local
+    slot = body["vars"][local]
+    if not slot["arg"] or slot["ty"] != "std::option::Option<std::string::String>":
+        return False
+    part = dict(local=local, projection=[dict(downcast=1), dict(field=0)])
+    root = dict(local=local, projection=[])
+    sites = set()
+    moved = False
+    for e in body["events"]:
+        if body["blocks"][e["at"][0]]["cleanup"]:
+            continue
+        if e["k"] == "Move" and e["place"] == part and e.get("move_out"):
+            moved = True
+        if e["k"] == "DropSite" and e["place"] == root and not e["replace"]:
+            sites.add(tuple(e["at"]))
+    return moved and len(sites) > 1
+
+
 def parse(s,m,drawing):
+    if "! copies " in s:
+        from rv3_guard_positions import macro_copies
+        if kind := macro_copies(drawing,m,s):
+            return kind
+    if m.id in getattr(drawing, "bypass_results", ()):
+        from rv3_bypasses import caption
+        if m.words == caption(m.column) and any(s in w.split(". ") or s.removesuffix(".") in w.split(". ")
+                                              for w in m.words):
+            return "assignment jump"
+    if note := getattr(drawing, "conditional_notes", {}).get((id(m), s)):
+        return note[0]
+    if m.id in getattr(drawing, "loop_results", ()):
+        from rv3_loop_exits import caption
+        expected = caption(m.column)
+        if m.words == expected and (s == expected[0].split(". ")[0] + "." or
+                                      s in [w.split(". ")[1] for w in expected]):
+            return "loop postcondition"
+    if m.role in ("dot","branch_line") and "If the guard fails on L" in m.words[0] and s.endswith((" scope then.", " scope here.")):
+        from rv3_guard_ends import read_clause
+        return read_clause(s,m,drawing)
+    if s.startswith(("If the function reaches the end without returning early, ", "Without an early return, ")):
+        return "drop" if qualified_argument(s, m, drawing) else None
     kind,prefix,body=recognize(m.role,s)
     if kind:
         return kind
+    if (("!(" in s and (" returns early" in s or "inside " in s
+            or " finishes without returning early, " in s
+            or " succeeds and Rust matches Some, " in s or " reaches the ? operator, " in s)) or s.startswith("There's nothing left in ")):
+        from rv3_scope_exits import invocation_clause
+        if kind := invocation_clause(s,m,drawing):
+            return kind
+    if (s.startswith("Then ") and "scope." in s or "? is true, " in s
+            or "? is false, " in s or " is bound and the condition finishes " in s
+            or " is bound and the condition is false, " in s or " is bound and the function reaches " in s
+            or ".is_empty() is true, " in s or s.startswith(("If it is false, ", "When the condition is true, "))
+            or "the first " in s and "?" in s or "the second " in s and "?" in s
+            or "the third " in s and "?" in s or s.startswith(("If either ", "If any "))):
+        from rv3_scope_exits import condition_clause
+        if kind := condition_clause(s,m,drawing):
+            return kind
     if "you can’t assign to *" in s and s in m.words and reborrow_restriction(m, drawing):
         return "restriction"
     # Reuse the ordinary predicate grammar for a qualified identifier.
@@ -1816,6 +1930,16 @@ def parse(s,m,drawing):
     text = _inline.sub(r"\1",s)
     if text!=s and (kind:=recognize(m.role,text)[0]):
         return kind
+    if m.role == "dot" and " scope after the move on L" in s and m.binding:
+        from rv3_outcome_claims import chains, named_chain
+        b = m.binding
+        for bid, local, subject, brace, _, proof in chains(drawing.hir, drawing.bodies):
+            if (bid, local, subject, brace) != (b.body, b.local, m.column, m.line):
+                continue
+            pair = named_chain(drawing.source, drawing.hir, drawing.bodies[bid],
+                               local, proof, subject, drawing.physical)
+            if pair and tuple(m.words) == pair and any(s in clauses(word) for word in pair):
+                return "scope"
     if m.role in ("dot","call") and _guard.fullmatch(s):
         return "guard"
     if m.role=="header" and _head.fullmatch(text):
