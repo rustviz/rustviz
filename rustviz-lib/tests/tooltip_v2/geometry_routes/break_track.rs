@@ -3,10 +3,10 @@
 //! stop bar is for a value nothing after the exit uses.
 use super::*;
 
-type Pos = (f64, f64);
+pub(super) type Pos = (f64, f64);
 
 /// The centre line of every hit area of a column, with its state.
-fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a str)> {
+pub(super) fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a str)> {
     d.descendants()
         .filter(|n| {
             n.has_tag_name("polygon")
@@ -31,7 +31,7 @@ fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a str)> {
         .collect()
 }
 
-fn dots(d: &Document<'_>, var: &str, row: usize) -> Vec<Pos> {
+pub(super) fn dots(d: &Document<'_>, var: &str, row: usize) -> Vec<Pos> {
     let row = row.to_string();
     d.descendants()
         .filter(|n| {
@@ -53,7 +53,7 @@ fn bar(d: &Document<'_>, var: &str, row: usize) -> bool {
 /// The one line that leaves the `break`'s dot on `from`: down to a dot of
 /// the column on `to`, in `state` all the way, clear of the column's other
 /// lines.
-fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state: &str) {
+pub(super) fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state: &str) {
     assert!(!bar(d, var, from), "{var} seems finished on L{from}");
     let start = decision_point(d, &format!("{var}@L{from}:dot:break_jump"));
     let ends = dots(d, var, to);

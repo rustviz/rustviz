@@ -4787,7 +4787,69 @@ pub(crate) fn plan_branches(
             deferred: false, arms: vec![arm], join_cell: None, compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell,
             live_arm: None, loop_test: false });
     }
+    if crate::text_oracle::v2::enabled() { leave_by_nested(&mut out, routes); }
     out
+}
+
+/// An arm every path of which leaves through a branch nested in it (`if a {
+/// if b { break; } else { break; } }`) leaves the outer branch too, though no
+/// exit is written in the arm itself: its exits are the nested arms'.
+fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
+    // The exits (`Routes::exits`) the arm's paths leave `outer` by, when all do.
+    fn ways_out(out: &BTreeMap<BranchId, PlaceBranch>, routes: &Routes, outer: &BranchId, key: &BranchId, index: usize,
+        within: &mut Vec<BranchId>) -> Option<Vec<usize>> {
+        let branch = out.get(key)?;
+        let arm = branch.arms.iter().find(|a| a.index == index)?;
+        if arm.rejoins || arm.latch_row.is_some() { return None; }
+        let written: Vec<usize> = (0..routes.exits.len()).filter(|&e| routes.exits[e].0.arm
+            .is_some_and(|a| branch_key(a.branch) == *key && a.index == index)).collect();
+        if !written.is_empty() {
+            return (arm.exit.is_none() && written.iter().all(|&e| routes.route_of(e).leaves(outer))).then_some(written);
+        }
+        // (A `break` in it that stays inside the outer arm, out of a labeled
+        // block or a loop written there: that path goes on in the arm.)
+        let stays = |e: usize| routes.exits[e].0.arm.is_some_and(|a| arm.legs.iter().any(|l| l.0.contains(&(branch_key(a.branch), a.index))))
+            && !routes.route_of(e).leaves(outer);
+        if (0..routes.exits.len()).any(stays) { return None; }
+        if arm.cut { return Some(Vec::new()); }
+        // (A guarded arm's attempt reached through its sibling, `k.0/k.1`,
+        // lists the branch in itself.)
+        within.push(key.clone());
+        // (Nested directly in the arm: on every path through it that goes on
+        // to it. Nothing after it runs, so it isn't one that comes later.)
+        let nested: Vec<&BranchId> = arm.nested.iter().filter(|n| !within.contains(n) && out.get(*n).is_some_and(|b| !b.arms.is_empty())).collect();
+        let ways = nested.into_iter().find_map(|n| {
+            let ways: Option<Vec<Vec<usize>>> = out[n].arms.iter().map(|a| ways_out(out, routes, outer, n, a.index, within)).collect();
+            ways.map(|w| w.concat())
+        });
+        within.pop();
+        ways
+    }
+    let mut found: Vec<(BranchId, usize, Vec<usize>)> = Vec::new();
+    for (key, branch) in out.iter() {
+        for arm in branch.arms.iter().filter(|a| a.observed && a.exits.is_empty() && !a.leaves_branch()) {
+            if let Some(ways) = ways_out(out, routes, key, key, arm.index, &mut Vec::new()).filter(|w| !w.is_empty()) { found.push((key.clone(), arm.index, ways)); }
+        }
+    }
+    for (key, index, ways) in found {
+        let kinds = |k: ExitKind| ways.iter().all(|&e| routes.exits[e].0.kind == k);
+        let (goes_round, returns) = (kinds(ExitKind::Continue), kinds(ExitKind::Return));
+        let ends: BTreeSet<usize> = ways.iter().filter_map(|&e| routes.break_ends.get(&Leg(vec![(
+            branch_key(routes.exits[e].0.arm?.branch), routes.exits[e].0.arm?.index)])).copied()).collect();
+        if std::env::var_os("RV3_NESTED_EXITS").is_some() {
+            eprintln!("RV3_NESTED_EXITS {key} {index} forks {} rows {:?} ends {ends:?} round {goes_round} returns {returns}",
+                out[&key].forks, ways.iter().map(|&e| routes.exits[e].0.row).collect::<Vec<_>>());
+        }
+        let Some(arm) = out.get_mut(&key).and_then(|b| b.arms.iter_mut().find(|a| a.index == index)) else { continue };
+        arm.exits = ways.iter().map(|&e| routes.exits[e].0.row).collect();
+        arm.exits.sort_unstable();
+        arm.exits.dedup();
+        arm.goes_round = goes_round;
+        arm.returns = returns;
+        arm.breaks_to = ends.first().copied().filter(|_| ends.len() == 1 && kinds(ExitKind::Break));
+        // (`exit`: read at the arm's last observed points, its nested exits.)
+        arm.exit = None;
+    }
 }
 
 /// The cover rule: a leg's intervals, less the rows a dividing branch's

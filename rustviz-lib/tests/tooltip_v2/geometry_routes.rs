@@ -5873,3 +5873,5 @@ mod never_call;
 mod box_tail;
 #[path = "geometry_routes/break_track.rs"]
 mod break_track;
+#[path = "geometry_routes/nested_exits.rs"]
+mod nested_exits;

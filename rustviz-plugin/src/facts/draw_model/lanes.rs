@@ -875,6 +875,9 @@ fn build_lane_spans(
         // the same way out.)
         if sites.rule == "break_port" && crate::text_oracle::v2::enabled() && jumps.get(&lane).is_some_and(|js| js.iter()
             .any(|(a, b, s, _, r)| r.rule == "break_port" && (*a, *b) == (from, to) && *s == state)) { continue; }
+        // (Nor twice where the arm's path is read both by itself and as
+        // nested in the arms before it.)
+        if sites.rule == "break_port" && own_route.iter().any(|(l, a, b)| *a == from && *b == to && extends(l, &leg)) { continue; }
         if sites.rule == "loop_exit" && own_route.iter().any(|(l, a, b)| *a == from && *b == to && extends(l, &leg)) { continue; }
         jumps.entry(lane).or_default().push((from, to, state, leg, sites));
     }
