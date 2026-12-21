@@ -236,7 +236,9 @@ pub fn theme_css() -> String {
     css.push_str("    @media (prefers-color-scheme: dark) {\n        :root:not([data-rv-theme]) {\n");
     css.push_str(&declarations(DEFAULT_DARK_THEME, "            "));
     css.push_str("        }\n    }\n");
-    for t in THEMES.iter().filter(|t| !std::ptr::eq(**t, DEFAULT_THEME)) {
+    // LIGHT is a const. Its occurrences need not have the same address.
+    // The selector is identified by its name in both build profiles.
+    for t in THEMES.iter().filter(|t| t.name != DEFAULT_THEME.name) {
         css.push_str(&format!("    [data-rv-theme=\"{}\"] {{\n", t.name));
         css.push_str(&declarations(t, "        "));
         css.push_str("    }\n");
@@ -285,7 +287,8 @@ mod tests {
                 "#ff6cce", "#00d6fc", "#b99f35", "#15a710", "#000000", "#463ae9",
             ]
         );
-        assert!(std::ptr::eq(DEFAULT_THEME, &LIGHT));
+        assert_eq!(DEFAULT_THEME.name, LIGHT.name);
+        assert_eq!(DEFAULT_THEME.vars(), LIGHT.vars());
     }
 
     #[test]
@@ -317,6 +320,16 @@ mod tests {
                 let min = if dark { 4.5 } else { 3.0 };
                 assert!(r >= min, "{}: column {} {c} is {r:.2}:1 on {}", t.name, i + 1, t.bg);
             }
+        }
+    }
+
+    #[test]
+    fn every_named_theme_has_one_rule() {
+        let css = theme_css();
+        assert_eq!(css.matches(r#"[data-rv-theme="light"] {"#).count(), 1);
+        for t in THEMES {
+            let selector = format!(r#"[data-rv-theme="{}"] {{"#, t.name);
+            assert_eq!(css.matches(&selector).count(), 1, "{}", t.name);
         }
     }
 

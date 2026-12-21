@@ -162,6 +162,11 @@ def supply(b, maker, n, src, j, idx):
                            for (owner, _), leg in b.d.legs.items()):
             continue
         hits = sentences(b, t, cue, src, j, idx, name)
+        if not hits and src != j:
+            from rv3_link_vector_holds import holding
+            pair = holding(b, t, maker, idx, src, j)
+            if pair:
+                hits = [pair]
         if not hits:
             continue
         if b.scratch(b.events[maker]["place"]["local"]):

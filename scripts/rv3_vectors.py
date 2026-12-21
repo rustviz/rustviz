@@ -145,6 +145,46 @@ def members(b,n,w,span,fields=()):
         yield from members(b,operand,child,part[:2],(name,*fields))
 
 
+def shared_field(b, operand, writer, span):
+    """A shared borrow through a shared reference can lack a BorrowSet
+    index. For a written field, prove both Ref assignments, their unique
+    uses, and the original parameter or binding. Do not infer a loan
+    interval or give the link reader an unindexed loan.
+    """
+    part = b.events[operand]
+    if (not part["copy_type"] or part["op"] != "Aggregate"
+            or not any(h[:2] == span and h[4] == b.owner for h in b.d.hir["address"])):
+        return
+    second = issued(b, writer)
+    if second is None:
+        return
+    use = b.events[second]
+    tmp = use["place"]["local"]
+    if (not b.scratch(tmp) or use["place"]["projection"] != ["deref"]
+            or use["kind"] != "Shared" or use["loan"] is not None
+            or use["store"] != part["place"] or part["place"]["projection"]):
+        return
+    store = only(b.defs[tmp])
+    if store is None or sole(b, store) != second:
+        return
+    first = issued(b, store)
+    if first is None:
+        return
+    start = b.events[first]
+    source = start["place"]["local"]
+    if (start["place"]["projection"] != ["deref"] or start["kind"] != "Shared"
+            or start["loan"] is not None or start["region"] == use["region"]
+            or start["store"] != dict(local=tmp, projection=[])
+            or not b.root(source) or not b.v[source]["immutable_ref"]
+            or b.v[source]["ty"] != b.v[tmp]["ty"] or b.v[tmp]["ty"] != erased(part["type"])
+            or not resolved_use(b, source, list(span), False)):
+        return
+    path = [first, store, second, writer]
+    if any(tuple(b.site(i)["span"]) != span or b.site(i)["macros"] for i in path):
+        return
+    return path, [], first, "immutable"
+
+
 def source_note(b,maker,idx,path,via,actor,kind,fields):
     root=b.events[actor]["place"]
     i=path[0]
@@ -165,6 +205,12 @@ def source_note(b,maker,idx,path,via,actor,kind,fields):
         pos=str(idx)
         subject=quote(name)
         if len(path)==4:
+            if not via:
+                from rv3_link_vector_holds import holding
+                pair = holding(b, t, maker, idx, actor, path[2], fields)
+                if pair:
+                    yield pair
+                    continue
             how="immutably" if kind=="immutable" else "mutably"
             full=r"Rust reborrows "+subject+" "+how+" for "+part+"element "+pos+r" of the new vector\."
             short=("[Ii]mmutable" if kind=="immutable" else "[Mm]utable")
@@ -193,7 +239,8 @@ def inspect(d):
     """Catch a repeated vector sentence and a misplaced reborrow,
     including a changed ordinal in just one style."""
     candidates={k for k,m in enumerate(d.marks) if m.hit and any(
-        "of the new vector" in s or "for vector element" in s for s in m.words)}
+        "of the new vector" in s or "for vector element" in s
+        or "vector element" in s.lower() and "holds this reference" in s for s in m.words)}
     if not candidates:
         return
     targets=list(pointer_targets(d))
@@ -213,6 +260,8 @@ def inspect(d):
             for _,idx,n,w,span in elements(b,c):
                 for operand,writer,part,fields in members(b,n,w,span):
                     route=loan(b,writer,part)
+                    if not route and fields:
+                        route=shared_field(b,operand,writer,part)
                     if not route:
                         continue
                     path,via,actor,kind=route
@@ -220,7 +269,9 @@ def inspect(d):
                         continue
                     for k,full,brief in source_note(b,j,idx,path,via,actor,kind,fields):
                         for style,where in enumerate((full,brief)):
-                            text=by_target[k].words[style][where[0]]
+                            # A pronoun requires its preceding start in the
+                            # ledger. The last sentence is the receipt.
+                            text=by_target[k].words[style][sum(where)-1]
                             found[k,style,text].add((b.body,tuple(b.site(j)["callsite"])))
     for t in targets:
         if t.target not in candidates:
@@ -231,14 +282,16 @@ def inspect(d):
                 _,body=text
                 reborrow=("reborrow" in body and
                           ("vector element" in body or "of the new vector" in body))
+                holding=("holds this reference" in body and
+                         ("vector element" in body.lower() or "of the new vector" in body))
                 repeated=(" reference to " in body and "of the new vector" in body and count>1)
-                if not reborrow and not repeated:
+                if not reborrow and not repeated and not holding:
                     continue
                 # Multiple vec! expressions on the same line can legitimately
                 # describe the same position. Require distinct constructions.
                 n=len(found[t.target,style,text])
                 if n!=count:
-                    reason="vector reborrow" if reborrow else "repeated vector input"
+                    reason="vector reborrow" if reborrow or holding else "repeated vector input"
                     d.flag(t.m,reason,[body,n,count],style)
-                elif reborrow:
+                elif reborrow or holding:
                     d.stats["verified vector reborrow"]+=count

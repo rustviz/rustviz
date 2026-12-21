@@ -20,6 +20,9 @@ mod source_path;
 pub(super) mod scope_exit;
 mod attachment;
 mod guarded;
+mod guard_exits;
+mod guard_departure;
+mod departed;
 mod literal_tests;
 mod message;
 mod arguments;
@@ -101,6 +104,8 @@ pub(super) struct Contrast {
     pub other: Location,
     pub ended: Cue,
     pub continues: Cue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain_test_line: Option<usize>,
     pub use_at: Option<String>,
     pub recipient: Option<(Named, String)>,
 }
@@ -133,7 +138,9 @@ pub(super) enum NestedLoop {
 
 #[derive(Clone, Copy)]
 pub(super) enum PassHeading {
+    AfterExitTest,
     Where,
+    GuardFailed(usize),
     Neither,
     Iterator { row: usize, item: bool },
     After,
@@ -163,15 +170,41 @@ pub(super) enum ReceiverLimit {
     New(String),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum ChainStep {
     Failed,
     Moved,
     LeftAfterMove(usize),
+    WithNamedEnd(Location),
+    LeftOnFalse(usize, Box<(String, Location)>),
+}
+
+#[derive(Serialize)]
+pub(super) struct PendingReference {
+    first: usize,
+    last: usize,
+    pub str_slice: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct PatternLoan {
+    // Sorted by the actual field index, independent of arm and MIR order.
+    pub alternatives: [Loan; 2],
+    #[serde(serialize_with = "location")]
+    join: Location,
+}
+
+pub(super) struct LoopJoin {
+    pub lines: [usize; 2],
+    // Two Gotos to one join and a skipped return, or the item
+    // route, its break, the join and the loop's next-item switch.
+    pub points: [Location; 4],
+    pub proof: String,
 }
 
 #[derive(Default)]
 pub(super) struct Execution {
+    pub pattern_loan: Option<Box<PatternLoan>>,
     book_scope: Option<Box<book_scope::Candidate>>,
     // Connected linear visit, instruction offset, then the outgoing edge.
     visit: Option<(Location, isize, bool)>,
@@ -206,17 +239,25 @@ pub(super) struct Execution {
     pub brief_empty_variant: bool,
     pub brief_whole_only: bool,
     pub pending_let:Option<usize>,
+    pub pending_reference: Option<Box<PendingReference>>,
     pub scope_end:Option<Location>,
     pub break_values:Option<[Location;2]>,
     // Rendered source row, true for a ? residual, and the MIR
     // location of the write to the function result on that exit.
     pub early_exits:Vec<(usize,bool,Location)>,
+    pub return_operand: Option<Box<source_path::ReturnOperand>>,
     // On a shared StorageDead, returns after binding have their own clause.
     pub bound_returns: Option<Box<scope_exit::BoundReturns>>,
     pub question_exit: bool,
+    // Keep the checked jump even when the exit and scope end
+    // already have the same row and no relocation is needed.
+    pub jump_origin: Option<Location>,
     // The only jump that reaches a lexical end whose own row has
     // no separate dot at that exit. The number is a panel line.
     pub jump: Option<(usize, &'static str)>,
+    // A drop on the row of its own jump. If the full path has no
+    // short caption, the jump itself still names the departing arm.
+    pub jump_here: Option<(usize, &'static str)>,
     // Once the owner moves to an exit dot, its field may still
     // have only a lexical dot. Keep both verified panel lines.
     pub jump_dot: Option<(usize, &'static str, usize)>,
@@ -226,6 +267,8 @@ pub(super) struct Execution {
     // A discriminant or literal test proves a choice. Claim a
     // location only if the particular occurrence is in a branch.
     pub in_arm:bool,
+    // A binding declared and retired in the same HIR arm.
+    pub arm_local_exit: Option<Local>,
     pub else_branch:bool,
     pub written:Option<Written>,
     pub operator_place:Option<String>,
@@ -278,7 +321,11 @@ pub(super) struct Execution {
     pub argument_read: Option<ArgumentRead>,
     pub receiver_limit: Option<ReceiverLimit>,
     pub borrow_assignment: Option<String>,
+    // Number of actual operands on the call that produced the
+    // reborrowed reference, not the later call that receives it.
+    pub relay_inputs: Option<usize>,
     pub packed_type:Option<&'static str>,
+    pub boxed_fields: Option<[Location; 2]>,
     pub component_move:Option<components_in_call::Transfer>,
     pub mutable_input:Option<MutableInput>,
     pub pointer_input:Option<PointerInput>,
@@ -294,12 +341,18 @@ pub(super) struct Execution {
     pub guard_pattern: Option<(usize,Option<bool>,Location,Location)>,
     pub guard_argument: Option<guarded::PassedView>,
     pub guard_writes: Option<(Location,String)>,
+    pub retired_column: Option<u64>,
+    pub empty_after_break: Option<(usize,usize)>,
+    pub repeated_test: bool,
+    pub guard_departure: Option<Box<guard_departure::Departure>>,
     pub guard_attempt: Option<crate::facts::SourceArm>,
+    pub guard_exits: Option<Box<guard_exits::GuardExits>>,
     pub expanded_try:Option<ExpandedTry>,
     pub supplied:Option<EmptyInput>,
     pub called:Option<invoked::CalledResult>,
     pub drop_regions:Vec<u32>,
     pub moved_string:bool,
+    pub argument_end:Option<Box<(Location, Vec<Location>)>>,
     pub capture_moved:Option<Location>,
     pub(super) drop_step: Option<Box<drop_order::Step>>,
     pub(super) through: Option<Box<drop_order::Replacement>>,
@@ -307,6 +360,7 @@ pub(super) struct Execution {
     // unconditional on this particular incoming path.
     pub parts:Vec<RetainedPart>,
     pub definite_drop:Option<bool>,
+    pub return_resource: bool,
     pub scope_contents: Option<Box<scope_exit::Contents>>,
     pub dispatch:Option<TagDispatch>,
     pub retained_slice:Option<RetainedPart>,
@@ -336,6 +390,10 @@ pub(super) struct Execution {
     pub exclusive:Option<Named>,
     pub capture_loan:Option<(usize,LoanKind)>,
     pub completed_method:Option<CompletedMethod>,
+    // Separately proved from the call's historical contact.
+    pub connector_loan: Option<LoanKind>,
+    pub owner_after_call: Option<Location>,
+    pub field_borrows: Option<Box<FieldBorrows>>,
     pub test_borrow:bool,
     pub moved_elements:Vec<Named>,
     pub exclusive_moves:Vec<Vec<Named>>,
@@ -348,6 +406,12 @@ pub(super) struct Execution {
     pub asserted_equality: Option<(&'static str,Location,bool)>,
     pub assertion_end:Option<&'static str>,
     pub real_partial:Option<Named>,
+    // A final field move occurs inside the interval, before its only
+    // exit at the drop of the aggregate. Name the outgoing state.
+    pub closing_move: Option<(usize, Location, Location)>,
+    pub block_join: Option<[Location; 4]>,
+    pub bypass_assignment: Option<[Location; 6]>,
+    pub loop_join: Option<Box<LoopJoin>>,
     pub field_gap:Option<(usize,bool,Vec<Named>)>,
     pub initializer:Option<String>,
     pub poll:Option<String>,
@@ -359,6 +423,13 @@ pub(super) struct Execution {
     pub(super) reborrow: Option<reborrow::Binding>,
     pub(super) horizons: Vec<lifetimes::Horizon>,
     pub(super) construction: Option<Box<constructed_members::Detail>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct FieldBorrows {
+    pub loans: Vec<Loan>,
+    #[serde(serialize_with = "locations")]
+    pub cuts: Vec<Location>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -576,12 +647,47 @@ pub(super) fn common_empty_drops(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::
     }
 }
 
+// The verifier sees distinct requests before placement. Compare
+// physical dots only after layout has assigned their final nodes.
+// Keep the original wording unless the matching witness survived.
+fn placed_chain_steps(proofs: &mut [Proven]) {
+    for i in 0..proofs.len() {
+        let p = &proofs[i];
+        let (end, name, split) = match (p.execution.chain_step.as_ref(), p.fact()) {
+            (Some(ChainStep::WithNamedEnd(at)), Fact::Drop { place, .. }) => (*at, place, None),
+            (Some(ChainStep::LeftOnFalse(line, info)), Fact::StorageEnd { place, .. }) => {
+                (info.1, place, Some((*line, info.0.as_str())))
+            }
+            _ => continue,
+        };
+        let mut peers=proofs.iter().filter(|q|{
+            q.domain.body==p.domain.body && q.node==p.node
+                && q.domain.witness==MarkWitness::Point(Cut::At(end))
+                && matches!(q.fact(), Fact::StorageEnd{place,parameter:false,initialized:Some(true)} if place==name)
+                && match split {
+                    Some((_,text))=> matches!(q.execution.jump,Some((_,"break")))
+                        && matches!(q.cue(),Some(Cue::ExitBranch{written,..}) if written==text),
+                    None=>matches!(q.cue(),Some(Cue::Evaluated{..})),
+                }
+        });
+        let together = peers.next().is_some() && peers.next().is_none();
+        match split {
+            None => proofs[i].execution.chain_step = together.then_some(ChainStep::Failed),
+            Some((line, _)) if !together => {
+                proofs[i].execution.chain_step = Some(ChainStep::LeftAfterMove(line))
+            }
+            _ => {}
+        }
+    }
+}
+
 // One lexical scope can have several StorageDead points, e.g. break,
 // return and the loop backedge. Combine only after binding each proof,
 // after layout, on the same physical dot and the same closing brace.
 // Every normal StorageDead of this local must be accounted for.
 pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::def_id::LocalDefId>,
     proofs:&mut Vec<Proven>){
+    placed_chain_steps(proofs);
     // Layout has now folded the separately proved endpoints onto their
     // physical dots. Keep exact arm labels where possible. When several
     // routes share a tail, name the proven binding history of that tail.
@@ -995,7 +1101,7 @@ pub(super) fn prove<'tcx>(
                     order: (r.folded.len() + 1, 5, slot),
                     context: r.folded.iter().chain(&r.anchors).copied().collect(),
                 });
-            } else if let Some(pair) = c.contrast(r) {
+            } else if let Some(pair) = c.contrast(r, nodes) {
                 out.push(pair)
             } else {
                 omit(r, "no common normal path", None);
@@ -1146,7 +1252,13 @@ pub(super) fn prove<'tcx>(
                             .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
                             .collect::<Vec<_>>()
                             .join(" → ");
+                        let inputs = match (&fact, c.term(at)) {
+                            (Fact::Relay { mode: RelayMode::Reborrow { .. }, .. },
+                                Some(TerminatorKind::Call { args, .. })) => Some(args.len()),
+                            _ => None,
+                        };
                         answer(fact, 1, 0, evidence);
+                        out[before].execution.relay_inputs = inputs;
                         out[before].route = route;
                         out[before].domain = result.domain;
                         out[before].order.0 = rank;
@@ -1749,10 +1861,28 @@ pub(super) fn prove<'tcx>(
         }
     }
     state.conflicts(&c,requests,&mut out,nodes,extra.rows);
-    state.occupancy(&c,requests,&mut out,nodes,extra.rows);
+    state.occupancy(&c,requests,&mut out,nodes,extra);
+    // Include the incoming restrictions, initialization and scope
+    // drops before separating strokes on opposite sides of a dot.
+    state.cleanup_slopes(&mut c,&mut out,nodes,extra.rows);
     c.assignment_paths(&mut out);
     c.name_selected_paths(&mut out);
     c.name_shared_breaks(&mut out);
+    for p in &mut out {
+        if let Some(node) = nodes.get(p.node) {
+            if let Some(points) = state.bypass_assignment(&mut c, p, *node) {
+                let [test, other, store, exit, tail, join] = points;
+                p.execution.bypass_assignment = Some(points);
+                p.evidence.push_str(&format!("; if let at {test:?}, String assigned at {store:?} before {exit:?}, unassigned from {other:?} through {tail:?}, mixed at {join:?}"));
+            } else if let Some(sites) = state.block_join(&c, p, *node, extra.rows) {
+                p.execution.block_join = Some(sites);
+                p.evidence.push_str(&format!("; fieldless move in labelled break at {:?}, Gotos {:?} and {:?} join at {:?}", sites[0], sites[1], sites[2], sites[3]));
+            } else if let Some(join) = state.loop_join(&c, p, *node, extra.rows) {
+                p.evidence.push_str(&format!("; loop exit {:?}, {}", join.points[2], join.proof));
+                p.execution.loop_join = Some(Box::new(join));
+            }
+        }
+    }
     for p in &mut out {
         if let Some(cue) = c.fallthrough(p) {
             p.cue = Some(cue);
@@ -1827,7 +1957,10 @@ pub(super) fn prove<'tcx>(
                 if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{p.execution.parts.clear()}
             }
         }else{
-            p.execution.definite_drop=definite;
+            p.execution.return_resource = matches!(p.fact(),
+                Fact::Drop { decision: DropDecision::Direct, flag: true, temporary: false, .. })
+                && definite.is_some_and(|(returns,q)|returns && c.resource_type(q));
+            p.execution.definite_drop=definite.map(|(returns,_)|returns);
             p.execution.empty_drop=empty;
         }
         if p.execution.parts.is_empty() && matches!(p.fact,
@@ -1866,6 +1999,7 @@ pub(super) fn prove<'tcx>(
         if let Fact::Relay{mode:RelayMode::Packed{..},..}=p.fact(){
             if let Some(TerminatorKind::Call{destination,..})=p.route().first().and_then(|at|c.term(*at)){
                 let t=destination.ty(c.mir,c.tcx).ty;
+                p.execution.boxed_fields = c.boxed_fields(p);
                 p.execution.packed_type=if t.is_box(){Some("Box")}else if t.ty_adt_def().is_some_and(|d|
                     c.tcx.is_lang_item(d.did(),rustc_hir::LangItem::String)){Some("String")}else{None};
             }
@@ -1963,7 +2097,13 @@ pub(super) fn prove<'tcx>(
     if extra.timeline && wanted.detached.is_none(){
         state.held_lines(&c,wanted,nodes,extra,&mut out);
     }
-    if extra.timeline {c.source_intervals(&mut out,nodes,extra);}
+    if extra.timeline {
+        c.source_intervals(&mut out,nodes,extra);
+        state.alternative_fields(&mut c, &mut out, requests, nodes, extra);
+        state.returned_owners(&mut c, &mut out, nodes, extra.rows);
+        state.fields_of_held_references(&c, &mut out, nodes, extra.rows);
+        scope_exit::returning::endings(&c, &mut out);
+    }
     // In particular, an origin can be live before its multiline let
     // has introduced a visible name. Classify only surviving holders.
     state.iterator_holders(&c, &mut out, nodes);
@@ -1998,6 +2138,7 @@ pub(super) fn prove<'tcx>(
     if extra.timeline {
         c.message_actions(&mut out, nodes);
         c.guarded_transfers(&mut out, nodes, extra.rows);
+        c.guarded_scope_ends(&mut out, extra.rows);
         c.distinguish_assertions(&mut out);
         c.earlier_exit_moves(&mut out, nodes, extra.rows);
     }
@@ -2142,6 +2283,19 @@ pub(super) fn prove<'tcx>(
     }
     c.describe_conversions(&mut out,&pointers,&md);
     c.pointer_destinations(&mut out,&md);
+    if extra.timeline {
+        c.guard_departures(&mut out, nodes, extra);
+        c.repeated_tests(&mut out);
+        c.departing_columns(&mut out, extra.columns);
+        state.empty_continuations(&c,&mut out);
+        state.connector_loans(&c,&mut out,nodes);
+        state.covered_loans(&mut c,&mut out,nodes);
+        for i in 0..out.len() {
+            if !out[i].execution.early_exits.is_empty() {
+                out[i].execution.return_operand = c.return_copy_end(&out[i], &out);
+            }
+        }
+    }
     out
 }
 

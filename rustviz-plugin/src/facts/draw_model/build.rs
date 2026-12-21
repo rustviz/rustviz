@@ -6274,6 +6274,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),
         return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
+        while_tests: routes.while_tests.clone(),
         transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, reborrow_kills, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),

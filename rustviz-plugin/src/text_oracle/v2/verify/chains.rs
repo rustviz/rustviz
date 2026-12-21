@@ -5,6 +5,38 @@ use super::*;
 type Link = (Location, Location, Vec<Location>, Fact);
 
 impl<'tcx> Compiler<'_, 'tcx> {
+    // In a recursively boxed expression an "outer" Box can be a
+    // different call. Recover both independently moved operands of
+    // the same constructor and their common immediate consumer.
+    pub(super) fn boxed_fields(&self, p: &Proven) -> Option<[Location; 2]> {
+        let Fact::Relay { mode: RelayMode::Packed { parts, how: Pass::Move },
+            argument: 1, passed, .. } = p.fact() else { return None };
+        let [Component::Variant { index, arity: 2, .. }] = parts.as_slice() else { return None };
+        let &[from, build, call] = p.route() else { return None };
+        let (slot, Rvalue::Aggregate(kind, operands)) = self.assignment(build)? else { return None };
+        let new = self.tcx.get_diagnostic_item(rustc_span::sym::box_new)?;
+        let constructor = |at| {
+            let TerminatorKind::Call { func, destination, target: Some(next), .. } = self.term(at)?
+            else { return None };
+            (func.const_fn_def()?.0 == new && self.real_edge(at, next.start_location()) &&
+                destination.ty(self.mir, self.tcx).ty.is_box()).then_some(*destination)
+        };
+        constructor(call)?;
+        let TerminatorKind::Call { args, .. } = self.term(call)? else { return None };
+        if operands.len() != 2 || args.len() != 1 || !matches!(args[0].node, Operand::Move(q) if q == *slot)
+            || *passed != PlaceId::new(self.tcx, *slot) || self.consumer(build, *slot)? != call
+            || self.component(kind, *index, operands.len())? != parts[0]
+        { return None }
+        let origin = |operand: &Operand<'tcx>| {
+            let Operand::Move(src) = operand else { return None };
+            let &[at] = self.definitions.get(&src.as_local()?)?.as_slice() else { return None };
+            (constructor(at)? == *src && self.consumer(at, *src)? == build).then_some(at)
+        };
+        let mut fields = operands.iter();
+        let origins = [origin(fields.next()?)?, origin(fields.next()?)?];
+        (origins[0] != origins[1] && *origins.get(*index)? == from).then_some(origins)
+    }
+
     pub(super) fn handoff(&self, call: Location) -> Option<Link> {
         let TerminatorKind::Call {
             func,

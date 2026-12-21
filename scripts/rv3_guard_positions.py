@@ -221,6 +221,47 @@ def compact_pair(b,i,t,k):
     return match
 
 
+def retry_pair(b,i,g,t,k):
+    """A guard can be drawn at the centre of a reused column.
+
+    Establish the assignment and lender in evidence(). Require a unique
+    earlier guard in the same match, the earlier failure in both styles,
+    and a code link to the actual declaration on this attempt.
+    """
+    from rv3_contact import qualifier
+    m=t.m
+    key=m.binding
+    if (not m.hit or not key or m.lane or m.role!="dot" or not m.handle
+            or not m.symbols[0] or m.symbols[1]
+            or b.d.symbol_handles.get(m.symbols[0])!=m.handle
+            or not m.id.startswith(m.symbols[0]+"@L")
+            or key!=b.binding(m,m.handle) or key.local!=b.events[i]["place"]["local"]
+            or k>=len(t.words[1]) or t.words[0][k]!=t.words[1][k]):
+        return
+    prior=only(x for x in b.d.hir["guard"] if x[4:6]==g[4:6] and x[6]+1==g[6])
+    if not prior or not prior[8]<=prior[0]<prior[1]<=g[7]:
+        return
+    prefix,text=t.words[0][k]
+    comparison=b.d.source[prior[0]:prior[1]].decode()
+    if (not prefix.startswith("On each pass where ")
+            or not prefix.endswith(" and ("+comparison+") is false, ")
+            or not all(qualifier(b,i,distinguish=True)(m,seq,k,1) for seq in t.words)):
+        return
+    # The displayed subject can be the input enum or the local
+    # reference bound by the pattern. Only that exact input or binding
+    # can be used to verify the repeated dot.
+    if b.events[i]["place"]["projection"]:
+        if (b.d.chosen.get(m.handle)!=key or not column(b,key.local,m)
+                or not any((a,z) in b.d.tokens[m.handle] and (owner,x,y)==(b.owner,key.start,key.stop)
+                           for a,z,_,_,owner,x,y,*_ in b.d.hir["use"])):
+            return
+    elif (not g[7]<=key.start<key.stop<=g[8] or key.line!=m.line
+            or (key.start,key.stop) not in b.d.tokens[m.handle]
+            or column(b,key.local,m)!=f"{m.column}(L{m.line})"):
+        return
+    return short.fullmatch(text)
+
+
 def evidence(b,n,t,*,diagnostic=False):
     x=identity(b,n)
     if not x:
@@ -237,7 +278,7 @@ def evidence(b,n,t,*,diagnostic=False):
     for k,(prefix,s) in enumerate(t.words[0]):
         a=full.fullmatch(s)
         if not a and diagnostic:
-            a=compact_pair(b,i,t,k)
+            a=compact_pair(b,i,t,k) or retry_pair(b,i,g,t,k)
         if not a:
             a=plain.fullmatch(s)
             if (not a or k+1>=len(t.words[0]) or t.words[0][k+1][1]!=

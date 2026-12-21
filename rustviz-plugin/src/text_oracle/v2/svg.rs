@@ -77,6 +77,38 @@ impl Print {
     }
 }
 
+// An end on an early return or jump can share a mark with an
+// earlier operation. Even a proven common heading on the first
+// sentence can then sound unconditional on the scope-end sentence.
+// Keep the exit's own qualifier in each style. An iterator item alone
+// describes a pass, not a conditional departure within that pass.
+fn separate_exit(p: &verify::Proven) -> bool {
+    if !matches!(p.fact(), Fact::StorageEnd { .. } | Fact::NoPayload { .. }
+        | Fact::Drop { scope_resource: Some(_), .. })
+    {
+        return false;
+    }
+    if p.execution.jump_origin.is_some() {
+        return true;
+    }
+    if p.execution.return_operand.is_some() {
+        return false;
+    }
+    let exits = &p.execution.early_exits;
+    if exits.iter().any(|&(_, question, _)| question) || p.execution.bound_returns.is_some() {
+        return true;
+    }
+    if matches!(p.cue(), Some(Cue::Enum { choice: Choice::Next(item), .. }) if item == "Some") {
+        return false;
+    }
+    // The local may be wholly inside one arm, yet its caption can
+    // carry an earlier, independent condition too. A successful ?
+    // before a Ready match is one example. Repeat the whole chain.
+    !exits.is_empty() || p.execution.arm_local_exit.is_none()
+        || !matches!(p.cue(), Some(Cue::Enum { choice: Choice::Variant(_), .. }
+            | Cue::Pattern { otherwise: false, .. }))
+}
+
 pub(super) fn emit<'tcx>(
     tcx: TyCtxt<'tcx>,
     xml: &str,
@@ -490,7 +522,7 @@ pub(super) fn emit<'tcx>(
         let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
         verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
         verify::end_origin::guard_ends(tcx,&ids,&mut log.printed[first..]);
-        verify::scope_exit::pair(tcx,&ids,&mut log.printed[first..]);
+        verify::scope_exit::pair(tcx,&ids,&mut log.printed,first);
         verify::book_scope::arrange(&nodes,&mut log.printed[first..]);
     }
     if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
@@ -514,7 +546,7 @@ pub(super) fn emit<'tcx>(
         let a=&log.printed[head];
         if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
             || p.domain().body.def_index()!=a.domain().body.def_index()
-            || p.cue().is_none()
+            || p.cue().is_none() || (id != head && separate_exit(p))
             || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
             mixed.insert(p.node());
         }
@@ -567,8 +599,9 @@ pub(super) fn emit<'tcx>(
         let anchor=if *a!=0 && !copied.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
             && p.cue().is_some() {
             let same=|r:&verify::Proven|r.node()==p.node();
-            let mut all=log.printed[first..].iter().filter(|r|same(r));
-            if all.all(|r|r.domain().body.def_index()==p.domain().body.def_index()
+            let mut all=log.printed[first..].iter().filter(|r|same(r)).enumerate();
+            if all.all(|(pos,r)| (pos == 0 || !separate_exit(r))
+                && r.domain().body.def_index()==p.domain().body.def_index()
                 && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
                 log.printed[first..i].iter().position(same).map(|n|first+n)
             }else{None}
@@ -631,6 +664,24 @@ fn record<'a>(
     }
     if short_label!=label.as_deref(){row["brief_label"]=json!(short_label)}
     if let Some(end)=p.execution.scope_end {row["scope_end"]=json!(format!("{end:?}"))}
+    if let Some(verify::PassHeading::GuardFailed(line)) = p.execution.pass_heading {
+        row["retry_guard"] = json!(line);
+    }
+    if let Some(d) = &p.execution.guard_departure {
+        row["guard_departure"] = json!(d);
+    }
+    if let Some(pair) = &p.execution.guard_exits {
+        row["guard_exits"] = json!(pair);
+    }
+    if let Some(local) = p.execution.arm_local_exit {
+        row["arm_local_exit"] = json!(local.as_u32());
+    }
+    if let Some(at) = p.execution.jump_origin {
+        row["jump_origin"] = json!(format!("{at:?}"));
+    }
+    if let Some(here) = p.execution.jump_here {
+        row["jump_here"] = json!(here);
+    }
     if let Some(jump) = p.execution.jump_dot {
         row["jump_dot"] = json!(jump);
         row["owner_row"] = json!(n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()));
@@ -647,6 +698,9 @@ fn record<'a>(
     if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
     if let Some(receipt)=&p.execution.called {row["called"]=json!(receipt)}
     if let Some(input)=&p.execution.supplied {row["supplied"]=json!(input)}
+    if let Some(fields) = p.execution.boxed_fields {
+        row["boxed_fields"] = json!(fields.map(|at| format!("{at:?}")));
+    }
     if let Some(ty)=p.execution.packed_type {row["packed_type"]=json!(ty)}
     if let Some(link)=&p.execution.component_move {row["component_move"]=json!(link)}
     if let Some(link)=&p.execution.pointer_input {row["pointer_input"]=json!(link)}
@@ -678,11 +732,20 @@ fn record<'a>(
     if let Some(e)=&p.execution.cleanup_end{row["cleanup_end"]=json!(e)}
     if let Some(e)=&p.execution.input_drop{row["input_drop"]=json!(e)}
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
+    if let Some(pending) = &p.execution.pending_reference { row["pending_reference"] = json!(pending); }
+    if let Some(pair) = &p.execution.pattern_loan { row["pattern_loan"] = json!(pair); }
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
+    if let Some(end) = p.execution.owner_after_call {
+        row["owner_after_call"] = json!(format!("{end:?}"));
+    }
+    if let Some(v) = &p.execution.field_borrows {
+        row["field_borrows"] = json!(v);
+    }
     if let Some(c)=&p.execution.completed_method{row["completed_method"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
     if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
     if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if let Some(v) = &p.execution.return_operand { row["return_operand"] = json!(v); }
     if !p.execution.early_exits.is_empty() || p.execution.bound_returns.is_some(){
         // A short caption can label arrivals by stage rather than by line.
         // Preserve the complete set of return writes in the structured log.
@@ -700,6 +763,20 @@ fn record<'a>(
         row["on_exit_row"]=json!(p.execution.on_exit_row);
     }
     if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
+    if let Some(join) = &p.execution.loop_join {
+        row["loop_join"] = json!({
+            "rows": join.lines, "points": join.points.map(|q| format!("{q:?}"))
+        });
+    }
+    if let Some(sites) = p.execution.bypass_assignment {
+        row["bypass_assignment"] = json!(sites.map(|q|format!("{q:?}")));
+    }
+    if let Some(sites) = p.execution.block_join {
+        row["block_join"] = json!(sites.map(|q|format!("{q:?}")));
+    }
+    if let Some((line, at, stop)) = p.execution.closing_move {
+        row["closing_move"] = json!([line, format!("{at:?}"), format!("{stop:?}")]);
+    }
     if !p.execution.exclusive_moves.is_empty(){row["exclusive_moves"]=json!(p.execution.exclusive_moves)}
     if p.execution.one_moved {row["one_moved"]=json!(true)}
     if p.execution.retained_box {row["retained_box"]=json!(true)}

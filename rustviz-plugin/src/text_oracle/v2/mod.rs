@@ -677,6 +677,8 @@ enum Cue {
         value: String,
         #[serde(skip)]
         selected: rustc_hir::def_id::DefId,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subjects: Option<Box<(Named, Named)>>,
         choice: Choice,
     },
     Boolean {
@@ -1132,6 +1134,8 @@ enum EndLink {
         replacement: Option<Named>,
         conditional: bool,
         states: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        through_line: Option<usize>,
     },
     Unwind {
         cleanup: String,

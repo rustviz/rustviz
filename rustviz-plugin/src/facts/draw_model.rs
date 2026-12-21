@@ -5599,6 +5599,9 @@ pub(crate) struct BodyModel {
     /// loop (`continuations`): `if n == 6 { …; break j; }`. Code written in
     /// such an arm runs only on the pass that leaves the loop.
     pub loop_exit_arms: BTreeSet<(BranchId, usize)>,
+    /// Switches resolved to a written while or while let in HIR.
+    #[serde(skip)]
+    pub while_tests: BTreeSet<BranchId>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.

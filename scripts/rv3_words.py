@@ -63,7 +63,7 @@ path=re.compile(pattern(
     r"(?:(?:When \? returns early on @lines|On return at @lines|In (?:either arm|@arm|the @id! macro|the if [\w.: '\"()&<>!=*+-]{1,52} branch)|On (?:this path|either path|the other path|the first pass|each pass(?: where [^,\n]{1,120})?)"
     r"|On the (?:break|continue) at L\d+|(?:Before|After) the @ord reassignment"
     r"|After (?:the move on @line|both iterators run out|the loop ends on @tag|the paths rejoin|the loop|the match|the if|the join|initialization|(?:two|three|four|five) \? operations succeed)"
-    r"|With the @ord pattern(?: in @arm)?|When @patternarm runs|When \.await completes|On either break|On unwind|Inside the (?:inner )?closure|While polling (?:@item(?:’s future)?|this future)|On the failure branch|On failure|At the join"
+    r"|With the @ord pattern(?: in @arm)?|When @patternarm runs|When \.await completes|On either break|On unwind|Inside the (?:inner )?closure|While polling (?:@item(?:’s future)?|this future)|On the failure branch|On failure|At the join|At the block’s exit|By the end of @line"
     r"|When [\w.:*()?&<>, \x22]{1,41}\?(?: on L\d+)? (?:succeeds|fails|returns early on L\d+)"
     r"|For values other than [^,\n]{1,80}|(?:If|When) [^,\n]{1,168}|On (?:the |early )?return at @lines)"
     r", )"

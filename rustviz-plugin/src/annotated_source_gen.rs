@@ -126,7 +126,7 @@ struct BodyAnnotator<'a, 'tcx> {
     annotated_lines: &'a mut BTreeMap<usize, Vec<String>>,
     id_map: &'a HashMap<String, usize>,
     cols: &'a BodyColumnIndex,
-    drawing: &'a DrawingColumns,
+    drawing: &'a mut DrawingColumns,
     dead_code: &'a HashSet<HirId>,
     bindings: &'a BindingNameCache,
 }
@@ -141,7 +141,7 @@ pub fn annotate_body<'tcx>(
     annotated_lines: &mut BTreeMap<usize, Vec<String>>,
     id_map: &HashMap<String, usize>,
     cols: &BodyColumnIndex,
-    drawing: &DrawingColumns,
+    drawing: &mut DrawingColumns,
     dead_code: &HashSet<HirId>,
     bindings: &BindingNameCache,
 ) {
@@ -183,7 +183,63 @@ pub(crate) fn macro_token(tcx: TyCtxt<'_>, span: Span) -> Option<(String, Span)>
 }
 
 impl<'tcx> BodyAnnotator<'_, 'tcx> {
+    // Columns reached through a reference are separate from the
+    // ownership name index. Look up the field's exact typed place and
+    // the declared reference it belongs to. A different parameter of
+    // the same type can have a column with the same final field name.
+    fn borrowed_field(&self, expr: &'tcx Expr<'tcx>) -> Option<u64> {
+        use crate::facts::{EndProjection, PlaceId};
+        use crate::svg_generator::data::ResourceAccessPoint;
+        use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
+
+        if !crate::body_columns::event_fields() {
+            return None;
+        }
+        let typeck = self.tcx.typeck(expr.hir_id.owner);
+        let mut e = expr;
+        let mut path = Vec::new();
+        while let ExprKind::Field(base, _) = e.kind {
+            path.push(EndProjection::Field(typeck.opt_field_index(e.hir_id)?.index()));
+            for step in typeck.expr_adjustments(base).iter().rev() {
+                if !matches!(step.kind, Adjust::Deref(DerefAdjustKind::Builtin)) {
+                    return None;
+                }
+                path.push(EndProjection::Deref);
+            }
+            e = base;
+        }
+        let ExprKind::Path(QPath::Resolved(None, path_expr)) = e.kind else {
+            return None;
+        };
+        let hir::def::Res::Local(id) = path_expr.res else { return None };
+        if !typeck.expr_ty(e).is_ref() || path.last() != Some(&EndProjection::Deref) {
+            return None;
+        }
+        let (parent, _) = self.cols.binding(id)?;
+        let local = *self.cols.declarations.get(&id)?;
+        path.reverse();
+        let field = PlaceId { local, projection: path };
+        let mut candidates = self.drawing.column_places.iter().filter_map(|(&hash, places)| {
+            if !places.contains(&field) {
+                return None;
+            }
+            let ResourceAccessPoint::Owner(owner) =
+                &self.drawing.timelines.get(&hash)?.resource_access_point else {
+                return None;
+            };
+            (owner.borrowed_via == Some(parent)).then_some(hash)
+        });
+        let only = candidates.next()?;
+        candidates.next().is_none().then_some(only)
+    }
+
     fn annotate_src(&mut self, name: String, s: Span, is_func: bool, hash: u64) {
+        self.annotate_token(name, s, is_func, hash, None);
+    }
+
+    fn annotate_token(
+        &mut self, name: String, s: Span, is_func: bool, hash: u64, field: Option<(HirId, bool)>,
+    ) {
         // A `// rustviz: skip` variable has no column, so a colour for it
         // would match nothing on the timeline (#1313): leave it plain.
         let skipped = !is_func
@@ -217,6 +273,23 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
         let Some(v) = self.annotated_lines.get_mut(&line) else {
             return;
         };
+        // A closure's name-only fallback must not nest another colour
+        // inside its enclosing body's typed annotation. Either visit
+        // may happen first. Keep the exact HIR field in its own slot.
+        if let Some((id, resolved)) = field {
+            if let Some((row, slot, typed)) = self.drawing.field_tokens.get_mut(&id) {
+                if *row == line && !*typed && resolved {
+                    v[*slot] = line_contents;
+                    *typed = true;
+                }
+                return;
+            }
+            if !v.contains(&line_contents) {
+                self.drawing.field_tokens.insert(id, (line, v.len(), resolved));
+                v.push(line_contents);
+            }
+            return;
+        }
         if !v.contains(&line_contents) {
             v.push(line_contents);
         }
@@ -473,7 +546,13 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         _ => self.cols.by_name.get(&rcvr_name).copied(),
                     };
                     if let Some(hash) = hash {
-                        self.annotate_src(rcvr_name, rcvr.span, false, hash);
+                        // The field can be the whole method receiver
+                        // in one traversal and an individual field in
+                        // another. Both refer to the same expression.
+                        let field = (crate::body_columns::event_fields()
+                            && matches!(rcvr.kind, ExprKind::Field(..)))
+                            .then_some((rcvr.hir_id, true));
+                        self.annotate_token(rcvr_name, rcvr.span, false, hash, field);
                     } else {
                         self.annotate_expr(rcvr);
                     }
@@ -525,14 +604,17 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 }
             }
             ExprKind::Field(exp, ident) => {
-                let column = self
-                    .cols
-                    .place_name(expr, self.tcx)
-                    .and_then(|n| self.cols.by_name.get(&n).copied());
+                let typed = self.borrowed_field(expr);
+                let column = typed.or_else(|| {
+                    self.cols.place_name(expr, self.tcx)
+                        .and_then(|n| self.cols.by_name.get(&n).copied())
+                });
                 if let Some(hash) =
                     column.or_else(|| self.id_map.get(ident.as_str()).map(|h| *h as u64))
                 {
-                    self.annotate_src(ident.to_string(), ident.span, false, hash);
+                    let field = crate::body_columns::event_fields()
+                        .then_some((expr.hir_id, column.is_some()));
+                    self.annotate_token(ident.to_string(), ident.span, false, hash, field);
                 }
                 self.annotate_expr(exp);
             }

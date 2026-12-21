@@ -322,6 +322,19 @@ def branch(b,n,q,m,lead):
     tests = decisions(b,n,q)
     if not tests:
         return True
+    # A named jump is independently checkable, both at its own
+    # row and on a lexical closing dot. The former needs a statement
+    # on this chosen arm. A continue must return to the chosen loop.
+    # A break needs a matching result assignment on the exit path.
+    link = re.fullmatch(r"On the (break|continue) at L(\d+), ",lead)
+    if link and q[-1]==link[1]:
+        from rv3_link_jumps import taken, break_value
+        loop=destination(b,n,q)
+        return bool(loop and m.line in (written_row(b,n),q[2])
+            and b.d.physical.get(int(link[2]))==q[2]
+            and [v for v in b.d.hir["jump"] if v[4]==b.owner and v[2]==q[2]
+                 and v[-1]==q[-1]]==[q]
+            and (taken(b,n,q,loop) if link[1]=="continue" else break_value(b,n,q)) is not None)
     # An if selecting a whole loop is not the test of a break
     # inside it. Its outcome, if printed, was checked above.
     _, scope = arm(b,q)

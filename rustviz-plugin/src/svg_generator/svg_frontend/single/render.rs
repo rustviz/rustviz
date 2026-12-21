@@ -3463,13 +3463,35 @@ fn draw_column_fork_and_join_geometry(
                     }
                 }
                 for (p, q, state) in pieces {
-                    let gray = match state_of(rap, &state) {
+                    // A while body starts on the true edge of its test.
+                    // The gap into the first observed operation is part
+                    // of this pass. Only the other edge skips the body.
+                    let body_edge = crate::text_oracle::v2::enabled()
+                        && body.model.while_tests.contains(*key) && arm.index == 0
+                        && arm.observed && p == fork && own.is_some_and(|(lo, _)| lo == q)
+                        && q < join;
+                    // The pattern may have taken a loan or a field since
+                    // the fork. Read each leg on arrival at its first
+                    // operation, before any effect of that operation.
+                    let incoming = body_edge.then(|| {
+                        let points = arm.legs.iter().filter_map(|l| place.observations.get(l))
+                            .filter_map(|leg| leg.iter().find(|o| o.row == q && o.at.is_some()))
+                            .collect::<Vec<_>>();
+                        let states = points.iter().map(|o| o.state.clone()).collect::<Option<Vec<_>>>()?;
+                        let first = points.first()?;
+                        let site = points.iter().all(|p| p.site == first.site).then_some(first.site);
+                        Some((merge(states)?, site))
+                    }).flatten();
+                    let entering = incoming.is_some();
+                    let (state, destination) = incoming.unwrap_or((state, None));
+                    let shown = match state_of(rap, &state) {
+                        active if entering => active,
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
                         _ => State::FullPrivilege { s: LineState::Gray },
                     };
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
-                    let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!label.is_empty()).then_some(label.as_str()));
+                    let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!entering && !label.is_empty()).then_some(label.as_str()));
                     let title = if label.is_empty() {
                         // The skipped arm cannot exercise a reference permission.
                         if rap.is_mutref() && rap.is_mut() && !rap.is_member() && branch.loop_test {
@@ -3515,14 +3537,14 @@ fn draw_column_fork_and_join_geometry(
                     let route = crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() };
                     let control = |role| body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role, point: None }, &route);
                     let from_site = (p == fork).then(|| control("fork")).flatten();
-                    let to_site = to_join.and_then(|_| control("join"));
+                    let to_site = destination.or_else(|| to_join.and_then(|_| control("join")));
                     let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
-                        from: from_site, to: to_site, through: Vec::new(), rules: vec!["inactive_arm"] });
+                        from: from_site, to: to_site, through: Vec::new(), rules: vec![if entering { "entry" } else { "inactive_arm" }] });
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
                         arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                             seg: layout::BranchSeg {
-                                p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
+                                p1: (sx, sy as f64), p2: (ex, ey as f64), state: shown.clone(), title: title.clone(),
                                 inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}{mark}"),
                             },
                             is_jump: false,
@@ -3622,6 +3644,16 @@ fn flush_column_lines_and_runs(
     }
     let prep_ends: Vec<(Leg, usize, usize)> = prep_strokes.iter().map(|(l, p, q, _)| (l.clone(), *p, *q)).collect();
     for (lane, from, to, title) in prep_strokes {
+        // Mutually exclusive preparations can wait for the same store on
+        // this lane. End each earlier run at the next preparation. Painting
+        // both runs through to the store can fill the gaps in the dashes.
+        let to = if crate::text_oracle::v2::enabled() {
+            prep_ends.iter()
+                .filter(|(other, start, store)| *other == lane && from < *start && *start < to && *store == to)
+                .map(|(_, start, _)| *start)
+                .min()
+                .unwrap_or(to)
+        } else { to };
         let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(from), y_of(to)) else { continue };
         let (y1, y2) = (cc.stroke_end_y(anchors, &lane, from, row_y1, true, None), cc.stroke_end_y(anchors, &lane, to, row_y2, false, None));
         if y2 <= y1 { continue; }

@@ -2,6 +2,7 @@
 //! Rust evaluates the guard through a borrowed view. A by-value
 //! assignment runs on the successful edge only. The arm may exit
 //! immediately, without reaching a trailing loop brace.
+mod retry;
 use super::*;
 use crate::row_space::RowOf;
 use rustc_hir::{self as hir, ExprKind};
@@ -18,6 +19,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
         nodes: &[roxmltree::Node<'_, '_>],
         rows: &marks::Rows,
     ) {
+        self.clone_retries(out, nodes, rows);
+        let mut retries = Vec::new();
         let mut edits = Vec::new();
         let mut alternatives = Vec::new();
         let mut arguments = Vec::new();
@@ -213,6 +216,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 continue;
             }
+            if row(p, "move") && finish.node == p.node {
+                if let Some(i) = self.retry_take(out, p, finish, edge, at) {
+                    retries.push((i, why.clone()));
+                }
+            }
             let cue = Cue::GuardCommit {
                 branch: which.branch.local_id.as_u32(),
                 arm: which.index,
@@ -380,6 +388,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             out[i].execution.guard_pattern = Some(alt);
             out[i].evidence.push_str(&why);
+        }
+        for (i, why) in retries {
+            let q = &mut out[i];
+            q.execution.pass_heading = Some(PassHeading::Where);
+            let (text, brief) = templates::render(q);
+            if [text, brief].iter().any(|s| s.split_whitespace().count() > 25) {
+                q.execution.pass_heading = None;
+            } else {
+                q.evidence.push_str(&why);
+                q.evidence.push_str("; separate length ranges on the same payload, full guard path retained");
+            }
         }
         for (i, target, why, cue) in edits {
             let q = &mut out[i];
