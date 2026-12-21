@@ -100,6 +100,73 @@ fn shared_tag<'tcx>(
         .then_some(borrow)
 }
 
+// An earlier &mut can invalidate any inference from the constructor.
+// A new discriminant read after it is independent evidence. Require a
+// fresh shared borrow, one incoming tag test and no intervening call,
+// write through a reference, storage change of the owner or join.
+fn exit_test<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    owner: Local,
+    at: Location,
+) -> Option<(VariantIdx, BTreeSet<Location>)> {
+    let mut block = at.block;
+    let mut end = at.statement_index;
+    let mut seen = BTreeSet::new();
+    while seen.insert(block) {
+        for s in c.mir[block].statements.get(..end)? {
+            match &s.kind {
+                StatementKind::StorageDead(l) if *l != owner => {}
+                StatementKind::Nop | StatementKind::FakeRead(_) => {}
+                StatementKind::Assign(a)
+                    if a.0.as_local() == Some(rustc_middle::mir::RETURN_PLACE)
+                        && matches!(a.1, Rvalue::Use(Operand::Constant(_))) => {}
+                _ => return None,
+            }
+        }
+        let point = block.start_location();
+        let mut preds = c
+            .prev
+            .get(&point)?
+            .iter()
+            .copied()
+            .filter(|&p| c.real_edge(p, point));
+        let prev = preds.next()?;
+        if preds.next().is_some() || c.mir[prev.block].is_cleanup {
+            return None;
+        }
+        match c.term(prev)? {
+            TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } => {
+                block = prev.block;
+                end = prev.statement_index;
+            }
+            TerminatorKind::SwitchInt { discr, targets } => {
+                let read = Location {
+                    block: prev.block,
+                    statement_index: prev.statement_index.checked_sub(1)?,
+                };
+                let (dst, Rvalue::Discriminant(place)) = c.assignment(read)? else {
+                    return None;
+                };
+                if discr.place() != Some(*dst) {
+                    return None;
+                }
+                let shared = shared_tag(c, owner, *place, read)?;
+                let mut choices = adt
+                    .discriminants(c.tcx)
+                    .filter(|(_, d)| targets.target_for_value(d.val) == block);
+                let (idx, _) = choices.next()?;
+                if choices.next().is_some() || !adt.variant(idx).fields.is_empty() {
+                    return None;
+                }
+                return Some((idx, BTreeSet::from([shared, prev])));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn active<'tcx>(
     c: &Compiler<'_, 'tcx>,
     adt: ty::AdtDef<'tcx>,
@@ -224,11 +291,10 @@ fn active<'tcx>(
     Some((variant?, evidence))
 }
 
-// A nested enum, such as the field of Some(None::<String>), may
-// itself have no active field to drop. Only keep the stronger wording
-// when at least one field needs cleanup for every nested variant.
-// Bound work on deeply nested types. Exhaustion only withholds the
-// resource wording. The independent no-glue check below uses rustc.
+// A nested enum such as Some(None::<String>) need not have an
+// active field to drop. Bound the walk that justifies additional
+// field detail. Exhaustion leaves that detail unknown. The scope
+// noun always follows the drop requirement of the whole type.
 const FIELD_DEPTH: u8 = 8;
 
 fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {
@@ -249,8 +315,42 @@ fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {
     }
 }
 
+pub(in super::super) fn selected_field(c:&Compiler<'_, '_>,field:&PlaceId,entry:Location)->Option<()> {
+    use crate::facts::EndProjection::{Downcast,Field};
+    let [Downcast(v),Field(i)]=field.projection.as_slice() else{return None};
+    let ty::Adt(adt,args)=*c.mir.local_decls[field.local].ty.kind() else{return None};
+    if !adt.is_enum() || adt.has_dtor(c.tcx){return None}
+    let (idx,_)=active(c,adt,field.local,entry)?;
+    let def=adt.variant(idx);
+    if idx.index()!=*v || *i>=def.fields.len(){return None}
+    guaranteed(c,def.fields.iter().nth(*i)?.ty(c.tcx,args),FIELD_DEPTH).then_some(())
+}
+
+pub(in super::super) fn concrete_part(c:&Compiler<'_, '_>,p:&Proven)->Option<()>{
+    let Fact::Drop{decision,flag:false,place,..}=p.fact() else{return None};
+    let key=match decision{
+        DropDecision::Partial{parts}=>&parts.retained.id,
+        DropDecision::Fields{retained}|DropDecision::Runtime{how:Lowering::Parts,retained,..}=>retained,
+        DropDecision::Direct|DropDecision::Replacement{..}|DropDecision::Runtime{how:Lowering::Whole,..}=>&place.id,
+        _=>return None,
+    };
+    concrete_field(c,key).then_some(())
+}
+
+pub(in super::super) fn concrete_field(c:&Compiler<'_, '_>,key:&PlaceId)->bool{
+    state::State::product_place(c,key).is_some_and(|field|guaranteed(c,field.ty(c.mir,c.tcx).ty,FIELD_DEPTH))
+}
+
 pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
     for p in proofs {
+        if let (Fact::Drop{decision:DropDecision::Replacement{..},flag:false,temporary:false,place,exit:None,..},
+                MarkWitness::Point(Cut::At(at)))=(p.fact(),&p.domain.witness){
+            if let Some((name,sites))=empty_before_write(c,&place.id,*at){
+                p.evidence.push_str(&format!("; replaced {name} from {sites:?} has no resource"));
+                p.execution.empty_replacement=true;
+            }
+            continue
+        }
         let Fact::Drop {
             place,
             decision: DropDecision::Direct,
@@ -304,8 +404,8 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
             Contents::Custom
         } else if guaranteed(c, t, FIELD_DEPTH) {
             continue;
-        } else if let Some((idx, sites)) =
-            anchor(c, p, local, at).and_then(|start| active(c, adt, local, start))
+        } else if let Some((idx, sites)) = anchor(c, p, local, at)
+            .and_then(|start| active(c, adt, local, start).or_else(|| exit_test(c, adt, local, at)))
         {
             let v = adt.variant(idx);
             if needs(v) {
@@ -341,4 +441,15 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
         };
         p.execution.scope_contents = Some(Box::new(what));
     }
+}
+
+fn empty_before_write(c:&Compiler<'_, '_>,place:&PlaceId,at:Location)->Option<(String,BTreeSet<Location>)>{
+    let TerminatorKind::Drop{place:root,replace:true,..}=*c.term(at)? else{return None};
+    let l=root.as_local()?;
+    let ty::Adt(adt,args)=*c.mir.local_decls[l].ty.kind() else{return None};
+    if place!=&PlaceId::local(l) || !adt.is_enum() || adt.has_dtor(c.tcx) || c.mir[at.block].is_cleanup{return None}
+    let (idx,sites)=active(c,adt,l,at)?;
+    let v=adt.variant(idx);
+    if v.fields.iter().any(|f|f.ty(c.tcx,args).needs_drop(c.tcx,c.mir.typing_env(c.tcx))){return None}
+    Some((v.name.to_string(),sites))
 }

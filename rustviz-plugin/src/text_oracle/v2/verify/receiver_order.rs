@@ -5,19 +5,34 @@
 use super::*;
 pub(in super::super) mod joint;
 
+// A verified resource drop decorates the receiver with a notch.
+// The listener belongs to the group, centred on its one circle.
+fn receiver<'a,'s>(n:roxmltree::Node<'a,'s>)->Option<roxmltree::Node<'a,'s>>{
+    if n.has_tag_name("circle"){return Some(n)}
+    if !n.has_tag_name("g") || n.attribute("data-rv-kind")?!="dot" ||
+        !n.attribute("data-rv-event")?.split_whitespace().any(|role|role=="write_through_ref"){return None}
+    let mut shapes=n.children().filter(|e|e.is_element());
+    let circle=shapes.next()?;
+    let notch=shapes.next()?;
+    if shapes.next().is_some() || !circle.has_tag_name("circle") || circle.attribute("r")?!="5" ||
+        circle.has_attribute("transform") || notch.has_attribute("transform") || !notch.has_tag_name("polygon") ||
+        notch.attribute("style")?!="fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"{return None}
+    Some(circle)
+}
+
 fn centre<'a>(point: roxmltree::Node<'a, '_>) -> Option<(&'a str, &'a str, &'a str)> {
     if point.has_attribute("transform") {
         return None;
     }
-    let (x, y) = match point.attribute("data-rv-kind")? {
-        "dot" if point.has_tag_name("circle") => ("cx", "cy"),
-        "call" if point.has_tag_name("use") => ("x", "y"),
+    let (anchor,x, y) = match point.attribute("data-rv-kind")? {
+        "dot" => (receiver(point)?,"cx", "cy"),
+        "call" if point.has_tag_name("use") => (point,"x", "y"),
         _ => return None,
     };
     Some((
         point.attribute("data-hash")?,
-        point.attribute(x)?,
-        point.attribute(y)?,
+        anchor.attribute(x)?,
+        anchor.attribute(y)?,
     ))
 }
 
@@ -486,7 +501,7 @@ pub(in super::super) fn shared_calls(
         if joint::trigger(p) || p.execution.before_local_end && nodes[p.node].has_tag_name("use")
             || (p.execution.after_issue.is_some() || !p.execution.write_steps.is_empty()
                 || indexed_return(p).is_some() || deref_receipt(p))
-                && nodes[p.node].has_tag_name("circle")
+                && receiver(nodes[p.node]).is_some()
         {
             if let Some(key) = centre(nodes[p.node]) {
                 groups.entry(key).or_insert_with(Vec::new);

@@ -439,6 +439,7 @@ pub(crate) fn render_crate(
   // Pass information to svg-generator via explicit RenderCtx
   let mut v2_columns=std::collections::BTreeMap::new();
   if v2 {
+    drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
     for (&hash,places) in &drawing_columns.column_places {
       if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
         v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));

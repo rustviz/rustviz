@@ -4,6 +4,7 @@
 //! Replay rustc with unique source scopes, retaining the *graph* of
 //! operations generated from each specific NLL Drop. Built lazily.
 use super::*;
+mod aggregate;
 
 pub(super) struct Replay<'tcx> {
     body: Body<'tcx>,

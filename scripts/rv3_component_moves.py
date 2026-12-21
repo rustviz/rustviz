@@ -316,7 +316,76 @@ def block_exit(reader,m,points):
         return q,body,cases[0]
 
 
+def mixed_payload(reader, m, p):
+    """Read every exit of a nested tail decision on this outer lane.
+
+    The last source gap can be shared by several different result
+    edges. Select them by HIR containment and the common successor,
+    without using the producer's interval or the words on the stroke.
+    """
+    if m.role != "branch_line" or len(p) < 2 or reader.f.shape.get(p) != "enum":
+        return
+    leg = reader.d.leg(m)
+    if not leg or leg[-1] not in ("if", "else", "match") or m.end != leg[3]:
+        return
+    tails = {v[4:8] for v in reader.f.legs.values()
+             if v[-1] in ("if", "match") and v[7] == m.line
+             and leg[0] <= v[4] < v[5] <= leg[1] and v[4:8] in reader.d.hir["tail"]}
+    if len(tails) != 1:
+        return
+    (lo, hi, _, _), = tails
+    groups = []
+    for join, incoming in reader.incoming.items():
+        if len(incoming) < 3:
+            continue
+        ours = {q for q in incoming if inside(reader.site[q][:2], leg[:2])}
+        if (len(ours) >= 2 and incoming - ours and all(
+                reader.edges[q] == {join} and inside(reader.site[q][:2], (lo, hi))
+                and q == tuple(reader.r["blocks"][q[0]]["end"]) for q in ours)):
+            groups.append((join, sorted(ours)))
+    if len(groups) != 1:
+        return
+    (join, exits), = groups
+    moves = []
+    for op in reader.d.events(m.binding, ("Move",)):
+        q = tuple(op["at"])
+        if (q not in reader.site or op["copy_type"] or not op["move_out"]
+                or not inside(reader.site[q][:2], (lo, hi))):
+            continue
+        meta = component(m, op)
+        if meta and meta[0][:len(p)] == p:
+            moves.append((q, op, meta))
+    if len(moves) != 1:
+        return
+    (q, op, (key, name, variant)), = moves
+    if (not variant or key[len(p):] != ("v1", "0") or name != m.column
+            or reader.f.variants.get(key[:-1]) != ("Some", ["0"])):
+        return
+    points = [(v, True, join) for v in exits]
+    visits = histories(reader, m.binding.local, [op["place"]["projection"]], points)
+    if {frozenset(v) for v in visits} != {frozenset([0]), frozenset([1])}:
+        return
+    bit = reader.f.places.get(key)
+    if not bit or not reader.f.at(join)[1] & bit:
+        return
+    for at, mask in zip(exits, visits):
+        ready, gone, dead, _ = reader.f.at(at, True)
+        if (dead & 1 << m.binding.local or bool(gone & bit) != (mask == {1})
+                or ready & gone & bit or (mask == {1} and not reader.dominates(q, at))):
+            return
+    return name, op["type"], q, join, exits, [sorted(x) for x in visits]
+
+
 def inspect(reader,m,p,points):
+    if result := mixed_payload(reader, m, p):
+        name, ty = result[:2]
+        reader.d.stats["mixed payload exits"] += 1
+        part = "String in " if ty == "std::string::String" else "Some part of "
+        wanted = (f"The {part}{name} may have been moved out. You can’t use {name} as a whole.",
+                  f"Possible move of the {part}{name}. No whole use of {name}.")
+        for style, words in enumerate(m.words):
+            if words != wanted[style]:
+                reader.d.flag(m, "mixed payload exit", [result, wanted[style]], style)
     if not points or not all(m.words) or m.end<=m.line or not any(
             w in s for s in m.words for w in ("moved out","partial move","whole","ossible move")):
         return

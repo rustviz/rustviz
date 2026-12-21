@@ -79,7 +79,18 @@ def initial(b, i):
         c = call(b,i)
         if (c and c.written and c.written[:2]==(a,z) and c.target() in c.names()
                 and not b.blocks[e["successor"][0]]["cleanup"]):
-            return "the result of " + c.target()
+            name = c.target()
+            # An associated constructor on a qualified result type is
+            # shown with the type and member. The resolved callee must
+            # be exactly that inherent method of the returned ADT.
+            root = ty.split("<",1)[0]
+            if (c.written[-1]=="call" and c.written[-2]==0 and e.get("arity")==0
+                    and not c.args and not e.get("callable") and c.block.get("call_source")=="Normal"
+                    and name==root+"::"+c.function and "::" in root
+                    and re.fullmatch(re.escape(root)+r"::(?:<[A-Z](?:, [A-Z])*>::)?"+re.escape(c.function),
+                                     e["callee"])):
+                name=root.rsplit("::",1)[-1]+"::"+c.function
+            return "the result of " + name
         return
     if e["k"]!="Assignment":
         return

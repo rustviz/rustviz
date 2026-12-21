@@ -110,6 +110,9 @@ def inspect(rows, body, raw, record, lo, hi, stats, flag):
     access = fact["access"]
     tag = access if isinstance(access, str) else next(iter(access))
     detail = {} if isinstance(access, str) else access[tag]
+    from rv3_reference_fields import inspect_record, inspect_return_record
+    inspect_record(body,raw,record,lo,hi,stats,flag)
+    inspect_return_record(body,record,hi,stats,flag)
     claimed = record.get("capture_loan")
     done = record.get("completed_method")
     if tag not in ("ExclusiveLoan", "Constraint", "Contact", "CheckedLoan", "Crossing"):
@@ -190,6 +193,8 @@ def inspect_live(d):
     for m in d.marks:
         if not m.hit or not m.binding or m.role not in ("line", "branch_line") or m.line >= m.end:
             continue
+        from rv3_reference_fields import inspect_mark
+        inspect_mark(d,m)
         words = " ".join(m.words).lower()
         specific = "outside the closure" in words or "closure access" in words or any(
             s in words for s in ("closure borrows", "closure reborrows", "closure has unique access"))
@@ -249,10 +254,20 @@ def inspect_live(d):
                 else:
                     options[0].add(f"The closure borrows {subject} mutably.")
                     options[1].add(f"Closure borrows {subject} mutably.")
-                    verb = "reborrows" if count == 1 and not fields else "borrows"
+                    # Built-in dereference can be through an owned Box.
+                    # Its precise capture borrows the pointee. Only a
+                    # reference base can supply the stated reborrow.
+                    base = body["vars"][b.local]
+                    boxed = (count==1 and not fields and not base["ref"]
+                             and base["ty"].startswith("std::boxed::Box<")
+                             and ref["place"]==dict(local=b.local,projection=["deref"])
+                             and mode[1]=="Mutable" and ref["kind"].startswith("Mut {"))
+                    verb = "reborrows" if count == 1 and not fields and not boxed else "borrows"
                     long = f"The closure {verb} {subject} mutably on L{at}. During this borrow,"
                     short = f"Closure {verb} {subject} mutably on L{at}."
-                if count:
+                if mode[1]=="Mutable" and boxed and m.column==b.name:
+                    action = f"use {b.name} as a whole"
+                elif count:
                     action = f"use {subject} through " + "*"*(count-1) + b.name
                 elif fields and m.column == b.name:
                     action = f"use {b.name} as a whole"

@@ -693,10 +693,10 @@ fn main() {}
             .find(|n| n.attribute("data-rv-id") == x["mark"].as_str())
             .unwrap();
         assert!(dot.attribute(replay::TEXT).unwrap().starts_with(
-            "In the Some arm, x now holds an immutable reference. The immutable borrow of *x starts here."
+            "In the Some arm, x now holds an immutable reference. In the Some arm, the immutable borrow of *x starts here."
         ));
         assert!(dot.attribute(replay::BRIEF).unwrap().starts_with(
-            "In the Some arm, x gets an immutable reference. *x borrowed (immutable)."
+            "In the Some arm, x gets an immutable reference. In the Some arm, *x borrowed (immutable)."
         ));
         let y = binding(
             &svg,

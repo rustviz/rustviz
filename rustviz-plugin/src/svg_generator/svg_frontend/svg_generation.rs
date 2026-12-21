@@ -387,6 +387,15 @@ pub(crate) fn render_svg(
         &synthetic_blank_rows,
     );
 
+    if crate::text_oracle::v2::enabled() {
+        let code = format!("<svg>{code_panel_string}</svg>");
+        ctx.source_functions = roxmltree::Document::parse(&code).ok().map(|doc| {
+            doc.descendants()
+                .filter(|n| n.attribute("class") == Some("fn"))
+                .filter_map(|n| n.attribute("hash")?.parse().ok())
+                .collect()
+        });
+    }
     visualization_data.rows = SvgRows::new(
         row_lines
             .iter()

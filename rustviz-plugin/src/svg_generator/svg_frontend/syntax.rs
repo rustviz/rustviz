@@ -115,9 +115,7 @@ pub fn highlight(line: &str, in_block_comment: &mut bool) -> String {
         // so a quote inside the string doesn't terminate it early.
         if bytes[i] == b'"' {
             let end = scan_string_body(bytes, i, /*is_raw=*/ false);
-            out.push_str("<tspan class=\"string\">");
-            out.push_str(&line[i..end]);
-            out.push_str("</tspan>");
+            emit_string(&mut out, &line[i..end]);
             i = end;
             continue;
         }
@@ -142,9 +140,7 @@ pub fn highlight(line: &str, in_block_comment: &mut bool) -> String {
             {
                 let is_raw = word.contains('r');
                 if let Some(end) = try_prefixed_string(bytes, j, is_raw) {
-                    out.push_str("<tspan class=\"string\">");
-                    out.push_str(&line[i..end]);
-                    out.push_str("</tspan>");
+                    emit_string(&mut out, &line[i..end]);
                     i = end;
                     continue;
                 }
@@ -170,6 +166,26 @@ pub fn highlight(line: &str, in_block_comment: &mut bool) -> String {
     out
 }
 
+// The source has already been escaped. Literal '<' can only begin
+// markup here. Keep the annotations flat so the capture has its own
+// colour and the surrounding braces keep the string colour.
+fn emit_string(out: &mut String, mut literal: &str) {
+    const START: &str = "<tspan class=\"string\">";
+    out.push_str(START);
+    if literal.contains("<tspan data-hash=") && crate::text_oracle::v2::enabled() {
+        while let Some(pos) = literal.find("<tspan data-hash=") {
+            let Some(len) = find_close_tspan(&literal[pos..]) else { break };
+            out.push_str(&literal[..pos]);
+            out.push_str("</tspan>");
+            out.push_str(&literal[pos..pos + len]);
+            out.push_str(START);
+            literal = &literal[pos + len..];
+        }
+    }
+    out.push_str(literal);
+    out.push_str("</tspan>");
+}
+
 /// Scan a non-raw string body starting at `start` (which points at the
 /// opening `"`). Honors `\"` and `\\` escapes. On an unterminated
 /// literal returns the end of the slice — the highlighter then just
@@ -179,6 +195,13 @@ fn scan_string_body(bytes: &[u8], start: usize, is_raw: bool) -> usize {
     debug_assert_eq!(bytes[start], b'"');
     let mut j = start + 1;
     while j < bytes.len() {
+        // Quotes delimiting an annotation attribute are not source.
+        if bytes[j..].starts_with(b"<tspan data-hash=") && crate::text_oracle::v2::enabled() {
+            if let Some(end) = bytes[j..].iter().position(|&b| b == b'>') {
+                j += end + 1;
+                continue;
+            }
+        }
         if !is_raw && bytes[j] == b'\\' && j + 1 < bytes.len() {
             j += 2;
             continue;
