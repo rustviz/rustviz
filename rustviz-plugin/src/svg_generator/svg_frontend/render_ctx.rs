@@ -12,6 +12,9 @@ use super::timeline_panel::{
 
 #[derive(Default)]
 pub(crate) struct RenderCtx {
+    /// Function tokens actually linked in the source panel. Failure to
+    /// read the source leaves all fallback glyphs in place.
+    pub(crate) source_functions: Option<std::collections::HashSet<u64>>,
     pub(crate) v2_rows:BTreeMap<usize,(usize,i64)>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
     pub(crate) bindings: BindingNameCache,

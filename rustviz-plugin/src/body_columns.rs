@@ -36,6 +36,11 @@ use crate::ty_notes::{holds_phrase, rc_fields_kind, rc_inside_kind, rc_kind, ty_
 /// the 2.x walk (`ExprVisitor`).
 #[derive(Default)]
 pub struct DrawingColumns {
+    pub(crate) occurrences: crate::annotated_source_gen::Occurrences,
+    /// A captured field expression may be visited both with its declaring
+    /// body's columns and with the closure's. Keep one annotation slot
+    /// (source line, index, resolved by typed place) for that HIR access.
+    pub(crate) field_tokens: HashMap<HirId, (usize, usize, bool)>,
     /// All non-function column RAPs registered across drawn bodies, keyed by hash.
     pub timelines: BTreeMap<u64, Timeline>,
     /// Owning body and unshifted function start line for each column hash.

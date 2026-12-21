@@ -142,6 +142,71 @@ const CHAIN: &str = r#"fn f(a: Option<String>, b: Option<String>) {
 }
 "#;
 
+// One local, different kinds of exit on the same brace.
+mod outcome_headings {
+    use super::*;
+
+    #[test]
+    fn named_success_does_not_make_the_drop_unconditional() {
+        // NLL bb5 tests c. bb7 tests the comparison. Either false
+        // edge reaches bb12 with _8 live. The success route moves
+        // _8 into _13 and the elaborated MIR has no drop there.
+        inspect("straight", r#"fn f(mut v: Vec<String>, c: bool) {
+    while let Some(s) = v.pop() && c && s.len() > 0 {
+        let x = s;
+        v.push(x);
+    }
+    v.clear();
+}
+"#, |doc| {
+            let dot = at(doc, "s@L5:dot:owner_go_out_of_scope");
+            let m = at(doc, "s@L3:dot:move");
+            for (style, drop, end) in [
+                (
+                    replay::TEXT,
+                    "Its resource is dropped.",
+                    "goes out of scope.",
+                ),
+                (replay::BRIEF, "Resource dropped.", "leaves scope."),
+            ] {
+                let ok = "When c is true and s.len() &gt; 0, s";
+                assert_eq!(dot.attribute(style).unwrap(),
+                    format!("If the condition fails after binding s, s goes out of scope. {drop} {ok} {end}"));
+                assert!(m.attribute(style).unwrap().starts_with(ok));
+            }
+        });
+    }
+
+    #[test]
+    fn after_move_also_distinguishes_break_from_fallthrough() {
+        // The same two failures reach bb18. The consuming move
+        // precedes bb9, where true ends _8 at bb25 on break and
+        // false ends _8 at bb22 however the nested test of c goes.
+        inspect("guarded_consumption", r#"fn f(mut v: Vec<String>, c: bool) {
+    while let Some(s) = v.pop() && c && s.len() > 0 {
+        let x = s;
+        if x.len() > 1 { break; }
+        if c { v.push(x); }
+    }
+    v.clear();
+}
+"#, |doc| {
+            let dot = at(doc, "s@L6:dot:owner_go_out_of_scope");
+            for (style, drop, end) in [
+                (
+                    replay::TEXT,
+                    "Its resource is dropped.",
+                    "goes out of scope",
+                ),
+                (replay::BRIEF, "Resource dropped.", "leaves scope"),
+            ] {
+                let expect=format!("If the condition fails after binding s, s goes out of scope. {drop} When (x.len() &gt; 1) is false, s {end} after the move on L3. On the break at L4, in the if x.len() &gt; 1 branch, s {end}.");
+                assert_eq!(dot.attribute(style).unwrap(), expect);
+            }
+        });
+    }
+}
+
 const GUARDWHILE: &str = r#"fn f(mut v: Vec<String>, c: bool) {
     while let Some(s) = v.pop() && c && s.len() > 0 {
         let x = s;
@@ -159,3 +224,27 @@ const DROPCHAIN: &str = r#"fn f(a: Option<String>, c: bool, k: bool) {
     let y = 0;
 }
 "#;
+
+#[test]
+fn move_into_call_follows_false_exit_test() {
+    // bb9 tests _15 = Gt(move _16, const 1_usize). The true leg
+    // drops _13, the false leg moves it to _21 for Vec::push.
+    // A use of x before push is accepted, one after it is E0382.
+    inspect("guardwhile", GUARDWHILE, |doc| {
+        let dot = at(doc, "x@L5:dot:move");
+        assert_eq!(
+            dot.attribute(replay::TEXT),
+            Some("When (x.len() &gt; 1) is false, x’s resource has moved into push. You can’t use x.")
+        );
+        assert_eq!(
+            dot.attribute(replay::BRIEF),
+            Some("When (x.len() &gt; 1) is false, x moved into push. Unusable.")
+        );
+        let stop = at(doc, "x@L4:dot:exit_path_drop");
+        for attr in [replay::TEXT, replay::BRIEF] {
+            let text = stop.attribute(attr).unwrap();
+            assert!(text.starts_with("In the if x.len() &gt; 1 branch, x goes out of scope."));
+            assert!(!text.contains("moved into"));
+        }
+    });
+}

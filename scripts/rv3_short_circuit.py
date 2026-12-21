@@ -26,6 +26,16 @@ operator = dict(Lt="<",Gt=">",Ge=">=",Le="<=",Eq="==",Ne="!=")
 
 def claims(m, s):
     for prefix, text in map(statement, clauses(m.words[s])):
+        # A call result on the selected edge can be unused. Explain
+        # also states that the call must return. Compare the outer
+        # Boolean test in both styles and keep the result clause
+        # attached to this specific destination.
+        if (not s and m.role == "dot" and m.binding and prefix.endswith("if the call returns, ")
+                and text == f"the function never uses the reference it puts in {m.binding.name}."):
+            outer = prefix.removesuffix("if the call returns, ")
+            if returned.fullmatch(outer):
+                yield outer, text
+                continue
         if "evaluates to " in prefix or returned.fullmatch(prefix):
             yield prefix, text
         elif (parts:=pair.fullmatch(prefix)) and comparison.fullmatch(parts[2]):
@@ -350,6 +360,34 @@ def condition_call(b, choice, prefix):
     return located(b,match[1],sites,span,match[2])
 
 
+def nested_test(b, m, prior, term, word):
+    """A Boolean, an integer match, then a method on the chosen arm.
+    Read each edge in order. In particular the comparison must belong
+    to the intervening switch, not be part of a longer expression
+    guessed from its text.
+    """
+    middle, sep, last = term.partition(" and ")
+    if not sep or not comparison.fullmatch(middle) or not last.endswith(")"):
+        return
+    for k, sw in enumerate(b.blocks):
+        if not sw.get("switch") or not sw.get("tested") or not sw["real"] or sw["cleanup"]:
+            continue
+        for dest, offset in sw["targets"]:
+            choice = direct_outcome(b, k, dest)
+            if (offset or not choice or choice[:2] != ("bool", True)
+                    or not condition_call(b, choice, f"When {last} returns true, ")):
+                continue
+            matches = [case for case in outcomes(b, k) if case[0] == "test" and fits(b, middle, case)
+                       and forced(b, case[3], k)]
+            if len(matches) != 1:
+                continue
+            split = matches[0][2]
+            outer = [c for c in outcomes(b, split) if c[0] == "bool"
+                     and fits(b, prior, c) and forced(b, c[3], split)]
+            if len(outer) == 1 and selected(b, m, choice, word):
+                yield b.body, k, dest
+
+
 def candidates(b, m, prefix, word):
     if " or " in prefix and returned.fullmatch(prefix):
         from rv3_passes import failed_tests
@@ -363,6 +401,7 @@ def candidates(b, m, prefix, word):
         term,prior=f"({compare[1]}) evaluates to {compare[3]}",None
     elif a:=pair.fullmatch(prefix):
         term,prior=a[2],a[1]
+        yield from nested_test(b, m, prior, term, word)
     else:
         return
     for k,sw in enumerate(b.blocks):

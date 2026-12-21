@@ -5,19 +5,52 @@
 use super::*;
 pub(in super::super) mod joint;
 
+// A verified resource drop decorates the receiver with a notch.
+// The listener belongs to the group, centred on its one circle.
+fn receiver<'a,'s>(n:roxmltree::Node<'a,'s>)->Option<roxmltree::Node<'a,'s>>{
+    if n.has_tag_name("circle"){return Some(n)}
+    // A shared exit retains its original receiver as the first
+    // circle. Only that point can coincide with the loan's icon.
+    if let Some(coords)=n.attribute("data-rv-v2-exit-junction") {
+        let (x,y)=coords.split_once(':')?;
+        if !n.has_tag_name("g") || n.attribute("data-rv-kind")?!="dot"
+            || n.attribute("data-rv-v2-exit-spur")?!="1" {return None}
+        let mut parts=n.children().filter(|c|c.is_element());
+        let (axis,end)=(parts.next()?,parts.next()?);
+        if ![axis,end].iter().all(|c|c.has_tag_name("circle")&&c.attribute("r")==Some("5")
+            && !c.has_attribute("transform") && !c.has_attribute("data-rv-id"))
+            || end.attribute("cx")?!=x || end.attribute("cy")?!=y {return None}
+        if let Some(notch)=parts.next(){
+            if parts.next().is_some() || !notch.has_tag_name("polygon") || notch.has_attribute("transform")
+                || notch.attribute("style")?!="fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"{return None}
+        }
+        return Some(axis)
+    }
+
+    if !n.has_tag_name("g") || n.attribute("data-rv-kind")?!="dot" ||
+        !n.attribute("data-rv-event")?.split_whitespace().any(|role|role=="write_through_ref"){return None}
+    let mut shapes=n.children().filter(|e|e.is_element());
+    let circle=shapes.next()?;
+    let notch=shapes.next()?;
+    if shapes.next().is_some() || !circle.has_tag_name("circle") || circle.attribute("r")?!="5" ||
+        circle.has_attribute("transform") || notch.has_attribute("transform") || !notch.has_tag_name("polygon") ||
+        notch.attribute("style")?!="fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"{return None}
+    Some(circle)
+}
+
 fn centre<'a>(point: roxmltree::Node<'a, '_>) -> Option<(&'a str, &'a str, &'a str)> {
     if point.has_attribute("transform") {
         return None;
     }
-    let (x, y) = match point.attribute("data-rv-kind")? {
-        "dot" if point.has_tag_name("circle") => ("cx", "cy"),
-        "call" if point.has_tag_name("use") => ("x", "y"),
+    let (anchor,x, y) = match point.attribute("data-rv-kind")? {
+        "dot" => (receiver(point)?,"cx", "cy"),
+        "call" if point.has_tag_name("use") => (point,"x", "y"),
         _ => return None,
     };
     Some((
         point.attribute("data-hash")?,
-        point.attribute(x)?,
-        point.attribute(y)?,
+        anchor.attribute(x)?,
+        anchor.attribute(y)?,
     ))
 }
 
@@ -472,6 +505,24 @@ fn same_row(dot: roxmltree::Node<'_, '_>, call: roxmltree::Node<'_, '_>) -> bool
             .all(|&a| dot.attribute(a).is_some() && dot.attribute(a) == call.attribute(a))
 }
 
+// The call on an indexed write sits 12 units beside a drop notch.
+// Keep its loan in execution order on both targets. A nearby glyph
+// alone is insufficient: before_dot also proves the corresponding
+// issue and release, with their own witnesses in the same MIR body.
+fn offset_index_pair(dot: roxmltree::Node<'_, '_>, icon: roxmltree::Node<'_, '_>) -> Option<()> {
+    if !dot.has_tag_name("g") || !icon.has_tag_name("use") || !same_row(dot, icon)
+        || dot.attribute("data-rv-leg") != icon.attribute("data-rv-leg")
+        || dot.attribute("data-rv-loan")? != icon.attribute("data-rv-loan")?
+    {
+        return None;
+    }
+    dot.attribute("data-rv-loan")?.parse::<usize>().ok()?;
+    let (owner, x, y) = centre(dot)?;
+    let (hash, left, top) = centre(icon)?;
+    (owner == hash && top == y && x.parse::<i64>().ok()?.checked_add(12)? == left.parse::<i64>().ok()?)
+        .then_some(())
+}
+
 /// The dot and the call retain their own proof ranges. For a shared
 /// pointer, identify the dot proof *before* which the call should be
 /// read. A preceding store must remain before the borrow, and a later
@@ -486,7 +537,7 @@ pub(in super::super) fn shared_calls(
         if joint::trigger(p) || p.execution.before_local_end && nodes[p.node].has_tag_name("use")
             || (p.execution.after_issue.is_some() || !p.execution.write_steps.is_empty()
                 || indexed_return(p).is_some() || deref_receipt(p))
-                && nodes[p.node].has_tag_name("circle")
+                && receiver(nodes[p.node]).is_some()
         {
             if let Some(key) = centre(nodes[p.node]) {
                 groups.entry(key).or_insert_with(Vec::new);
@@ -502,10 +553,17 @@ pub(in super::super) fn shared_calls(
         }
     }
     for group in groups.values() {
-        let (calls, dots): (Vec<_>, Vec<_>) = group
+        let (mut calls, dots): (Vec<_>, Vec<_>) = group
             .iter()
             .copied()
             .partition(|&i| nodes[out[i].node].has_tag_name("use"));
+        if let Some(&first_dot) = dots.first().filter(|_| calls.is_empty()) {
+            let dot = nodes[out[first_dot].node];
+            if dot.has_tag_name("g") && receiver(dot).is_some() {
+                calls.extend((first..out.len()).filter(|&i|
+                    offset_index_pair(dot, nodes[out[i].node]).is_some()));
+            }
+        }
         if joint::combine(nodes, out, &calls, &dots).is_some() {
             continue;
         }

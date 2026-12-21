@@ -510,9 +510,22 @@ impl Compiler<'_, '_> {
             }
             Cue::All(v) => {
                 let mut end = None;
-                for (a, b, label) in v {
+                for (i, (a, b, label)) in v.iter().enumerate() {
                     let edge=verify(a,b)?;
                     self.test_label(edge,label)?;
+                    if let Cue::Enum { subjects: Some(pair), .. } = label {
+                        if i != 1 || v.len() != 2 || **pair != self.separate_subjects(&v[0].2, edge.0)? {
+                            return None;
+                        }
+                        // Re-select the ADT and its sole variant for the actual
+                        // edge, independent of the annotation on the chain.
+                        let mut actual = self.cue(edge.0, edge.1)?;
+                        let Cue::Enum { subjects, choice: Choice::Variant(_), .. } = &mut actual else {
+                            return None;
+                        };
+                        *subjects = Some(pair.clone());
+                        if &actual != label { return None }
+                    }
                     end = Some(edge)
                 }
                 return (end == Some(last)).then_some(());
@@ -889,13 +902,20 @@ impl Compiler<'_, '_> {
     }
 }
 
-impl Compiler<'_, '_> {
+impl<'tcx> Compiler<'_, 'tcx> {
+    // An unresolved type parameter may be instantiated with a type
+    // that needs no drop. Keep its noun conservative on every exit.
+    pub(super) fn resource_type(&self, place: Place<'tcx>) -> bool {
+        use rustc_middle::ty::TypeVisitableExt;
+        let ty = self.tcx.erase_and_anonymize_regions(place.ty(self.mir, self.tcx).ty);
+        ty.needs_drop(self.tcx, self.mir.typing_env(self.tcx)) && !ty.has_param()
+    }
+
     // A retained destructor is not necessarily a lexical scope end.
     // Never label a replacement, projection or unwind as one. Starting
     // at the successful drop, require every continuation to end the
     // slot without any intervening access (arguments have no StorageDead).
     pub(super) fn scope_drops(&self, proofs: &mut [Proven]) {
-        use rustc_middle::ty::TypeVisitableExt;
         for p in proofs {
             let Fact::Drop {
                 place,
@@ -950,9 +970,7 @@ impl Compiler<'_, '_> {
                 cursor = *next;
             }
             if checked {
-                let ty = self.mir.local_decls[l].ty;
-                *scope_resource =
-                    Some(ty.needs_drop(self.tcx, self.mir.typing_env(self.tcx)) && !ty.has_param());
+                *scope_resource = Some(self.resource_type(*q));
                 p.evidence
                     .push_str(&format!("; no later access before {cursor:?}"));
             }

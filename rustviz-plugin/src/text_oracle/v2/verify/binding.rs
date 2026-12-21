@@ -746,6 +746,9 @@ impl Compiler<'_, '_> {
                 Fact::CallerBoundary{holder,slot,boundary}=>self.input_slot(&holder.id,*slot).is_some() &&
                     succ.is_none_or(|z|self.real_edge(at,z) || matches!(boundary,Boundary::Unwind{..}|Boundary::Slot{unwind:true,..}) &&
                         matches!(self.term(at),Some(TerminatorKind::Call{target:None,unwind:UnwindAction::Cleanup(bb),..}) if bb.start_location()==z && self.mir[*bb].is_cleanup)) && (self.reachable.contains(&at)||self.mir[at.block].is_cleanup),
+                // This can only be derived from already bound stores
+                // and deliveries by common_break_inputs.
+                Fact::BreakInputs{..}=>false,
                 Fact::Handoff{delivery:d}=>{
                     let destination=p.delivery().is_some_and(|last|match &d.destination{
                         Recipient::Binding{root,dest}=>written(last,root) && root.contains(&dest.id),
