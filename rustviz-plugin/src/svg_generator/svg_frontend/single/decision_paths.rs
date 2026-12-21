@@ -5,6 +5,8 @@ use crate::facts::draw_model::BranchId;
 use crate::svg_generator::data::GivenArrow;
 #[path = "decision_paths/guard_attempt.rs"]
 mod guard_attempt;
+#[path = "decision_paths/condition_attempt.rs"]
+mod condition_attempt;
 type Point = (f64, f64);
 
 fn point(d: &SingleDot) -> Point {
@@ -372,6 +374,7 @@ pub(super) fn connect(
     guard(dots, pending, lines, bodies);
     forced_guards(dots, pending, lines, bodies);
     guard_attempt::route(dots, pending, lines, bodies, arrows);
+    condition_attempt::route(dots, pending, lines, bodies);
 }
 
 // Two different pattern paths may both arrive at the same guarded

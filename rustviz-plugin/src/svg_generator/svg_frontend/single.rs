@@ -290,6 +290,10 @@ pub(crate) struct SingleBody {
     /// when `n = 2`, but NOT `Some(c)` in `Some(c) if ... => ..., Some(c) => ..., None => {}`).
     pub guard_arm: BTreeMap<Location, (BranchId, usize)>,
     pub forced_guard_calls: BTreeSet<Location>,
+    /// The tests of an `if` condition after its first (`a && b`, a let
+    /// chain), each with an arm it decides for: a path on another arm's
+    /// lane goes over to that arm there.
+    pub later_tests: Vec<(BranchId, usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
     /// blocks its guard's code leaves to) that run only once the guard has
@@ -3031,6 +3035,13 @@ pub(crate) fn single_body<'tcx>(
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let (guard_arm, guard_bypassed_arms, guard_false_blocks, forced_guard_calls) = guard_arm_info(tcx, body, facts);
+    let later_tests = facts.switches.iter().filter_map(|s| {
+        let (branch, arm) = (s.branch?, s.arm?);
+        let is_if = matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::If(..)));
+        let first = !facts.switches.iter().any(|o| o.branch == Some(branch) && o.edge.switch != s.edge.switch
+            && body.basic_blocks.dominators().dominates(o.edge.switch.block, s.edge.switch.block));
+        (is_if && !first).then_some((crate::facts::draw_model::branch_key(branch), arm, s.edge.switch))
+    }).collect();
     let required = facts.required_arms(body);
     let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
     let mut metadata_copies = BTreeMap::new();
@@ -3384,6 +3395,7 @@ pub(crate) fn single_body<'tcx>(
         unbound_loan_ends: unbound_loan_ends(body, facts, &model.ends),
         guard_arm,
         forced_guard_calls,
+        later_tests,
         guard_bypassed_arms,
         guard_false_blocks,
         arg_stores: {
