@@ -1202,8 +1202,15 @@ fn both_exits_from_a_labeled_block_name_their_own_assignment_source() {
         include_str!("../../../rustviz-plugin/tests/p4_result_loans.rs"),
     );
     let d = Document::parse(&svg).unwrap();
+    // (The number after `#` counts the body's observations.)
+    let dot = "selected@L24:dot:delivery#";
+    let id = d
+        .descendants()
+        .filter_map(|n| n.attribute("data-rv-id"))
+        .find(|id| id.starts_with(dot))
+        .unwrap();
     branch_sources(
-        mark(&d, "selected@L24:dot:delivery#occ-8-455"),
+        mark(&d, id),
         [
             ("When cond is true", "*r(L26)", "*r(L29)"),
             ("When cond is false", "*r(L29)", "*r(L26)"),
