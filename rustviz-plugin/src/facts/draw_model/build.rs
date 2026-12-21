@@ -61,6 +61,10 @@ pub(super) fn build<'tcx>(
     let mut route_setup = collect_params_and_continuations(&bctx, &mut st);
     collect_leaving_arms_and_targets(&bctx, &mut route_setup);
     let (mut routes, loop_heads) = populate_route_exits_and_loops(&bctx, &route_setup);
+    if crate::text_oracle::v2::enabled() && route_setup.exits.iter().any(|e| matches!(e.kind, ExitKind::Break)) {
+        routes.used_past = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup)
+            .flat_map(|(block, _)| st.end_liveness.used_past(block)).collect();
+    }
     populate_route_cond_falls_and_departures(&bctx, &st, &route_setup, &mut routes);
 
     let mut geom = collect_rpo_merges_dead_and_regions(&bctx, &route_setup, &mut routes);
@@ -3666,6 +3670,7 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
             if exits.iter().filter(|e| e.arm == Some(*arm)).all(|e| matches!(e.kind, ExitKind::Break)) {
                 if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() { routes.break_ends.insert(leg_label(&[*arm]), end); }
             }
+            routes.left_by_break.extend(targets.iter().map(|t| (*t, bctx.line_of(t.shrink_to_hi()))));
             routes.break_targets.insert(leg_label(&[*arm]), targets);
         }
     }

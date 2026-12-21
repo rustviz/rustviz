@@ -267,6 +267,8 @@ struct ColState<'a> {
     trunk_runs: Vec<(usize, i64, usize, i64, State, std::ops::Range<usize>, crate::facts::draw_model::SpanSites)>,
     trunk_lines: Vec<(State, VerticalLineData, (usize, usize), (usize, usize), &'static str, (Option<SiteId>, Option<SiteId>))>,
     drawn_spans: BTreeMap<Leg, Vec<(usize, usize)>>,
+    /// The lines already placed for this column's `break`s (`break_tracks`).
+    break_tracks: Vec<((f64, f64), (f64, f64))>,
     arm_segments: BTreeMap<Leg, Vec<PendingArmSeg>>,
     entry_releases: BTreeMap<(Leg, usize), i64>,
     entry_slants: BTreeSet<Leg>,
@@ -293,6 +295,7 @@ impl<'a> ColState<'a> {
             trunk_runs: Vec::new(),
             trunk_lines: Vec::new(),
             drawn_spans: BTreeMap::new(),
+            break_tracks: Vec::new(),
             arm_segments: BTreeMap::new(),
             entry_releases: BTreeMap::new(),
             entry_slants: BTreeSet::new(),
@@ -2675,6 +2678,7 @@ fn emit_lane_span_segments(
     let trunk_lines = &mut cs.trunk_lines;
     let drawn_spans = &mut cs.drawn_spans;
     let arm_segments = &mut cs.arm_segments;
+    let break_tracks = &mut cs.break_tracks;
     let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
     let kind_of_arm = arm_kind(body, arm.map(|(a, _)| a.branch));
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| cc.ends_at(at, lane, row);
@@ -2731,6 +2735,11 @@ fn emit_lane_span_segments(
             let port = (span.sites.rules == ["break_port"]).then(|| plan.iter()
                 .find(|(k, b)| b.divides() && b.join == Some(to) && leg_arms(lane).iter().any(|(bk, _)| bk == *k))).flatten()
                 .and_then(|(k, b)| Some((anchors.join.get(k).copied()?, anchors.x_of(b.lane.as_ref().unwrap_or(&Leg::default())))));
+            // (Any other break: into the dot where its loop or block
+            // ends, on the lane drawn there.)
+            let onto = (port.is_none() && span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled())
+                .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
+            let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
             let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
             if y2 <= y1 + 2 * SLANT {
@@ -2814,6 +2823,14 @@ fn emit_lane_span_segments(
                 && spans.iter().any(|other| !other.jump && other.state.reference_live == Some(true)
                     && (other.state.mutable || state.mutable) && other.from < to && from < other.to)
             { x - JUMP_DX } else { jx };
+            // A break that goes on in another lane, past a loop or block
+            // the place doesn't divide at, takes the clearest way down.
+            let jx = if let Some((_, px)) = port.filter(|_| onto.is_some() && !from_fork) {
+                let (start, end) = ((x, y1 as f64), (px, y2 as f64));
+                let jx = break_tracks::place(cc, anchors, lane, start, end, break_tracks);
+                break_tracks.extend(break_tracks::pieces(start, jx, end));
+                jx
+            } else { jx };
             let note = if is_break_jump(span) { break_note(from) }
             else if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] || span.sites.rules == ["break_port"] {
                 "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned()
@@ -2968,7 +2985,9 @@ fn emit_lane_span_segments(
                     *end + 1 == p && prev.x2 == x && prev.y2 < y1
                         && at.get(&(lane.clone(), *end)).is_some_and(|e| {
                             e.at.is_empty() && (
-                                (e.events == ["loop_end"] && at.get(&(lane.clone(), p))
+                                ((e.events == ["loop_end"] || e.events == ["branch_join"]
+                                    && place.plan.lanes.values().flat_map(|l| &l.spans).any(|s| s.jump && s.to == *end && s.sites.rules == ["break_port"]))
+                                    && at.get(&(lane.clone(), p))
                                     .is_some_and(|next| next.events == ["branch_join"]))
                                 || (e.events == ["owner_go_out_of_scope"] && span.from == *end
                                     && sites.1.is_some() && sites.1 == span.sites.from
@@ -3733,6 +3752,7 @@ fn after_let_else(
 
 mod continuations;
 mod break_routes;
+mod break_tracks;
 mod fork_paths;
 #[path = "decision_paths.rs"]
 mod decision_paths;

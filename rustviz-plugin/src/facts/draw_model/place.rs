@@ -1847,7 +1847,15 @@ fn plan_and_adjust_lanes(
             }
         }
     }
-    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans);
+    // (A place declared inside what the `break` leaves, or a `for` loop's
+    // own iterator, is dropped there: nothing of it goes on.)
+    let past = |o: &Observation, end: usize, only_way: bool| {
+        let inside = |span: rustc_span::Span| i.locals.iter().all(|l| routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
+        !routes.loops.iter().any(|lp| lp.end == end && lp.head <= o.row && inside(lp.span))
+            && !routes.left_by_break.iter().any(|(span, row)| *row == end && inside(*span))
+            && (only_way || o.at.and_then(|at| routes.used_past.get(&at)).is_none_or(|used| i.locals.iter().any(|&l| used.contains(l))))
+    };
+    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past);
     // The final join or break target *inside* a match arm can be
     // the very same MIR location as the join of the entire match.
     // The parent lane uses the joined snapshot. An incoming lane
@@ -1989,6 +1997,20 @@ fn synthesize_lane_boundaries(
                 let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied().filter(|_| sp.sites.rules == ["loop_exit"] || sp.sites.rules == ["break_port"]);
                 boundaries.push(ModelBoundary { row: sp.from, leg: sp.leg.clone(), structure: "break_jump", changed: true,
                     jumps_to: Some(sp.to), looped, sites: vec![site], ..Default::default() });
+            }
+            // (A `break` that arrives on another lane, at a loop's or
+            // block's end with no mark of its own there: the join's mark,
+            // in the state the paths merge to.)
+            let onto = lane_of(&plan_branches, &sp.leg, sp.to, true);
+            // (Not into the join of a loop's own test, which has its mark.)
+            let tested = leg_arm_list(lane).iter().any(|(k, _)| plan_branches.get(k).is_some_and(|b| b.divides() && b.join == Some(sp.to)));
+            if crate::text_oracle::v2::enabled() && sp.sites.rules == ["break_port"] && onto != *lane && !tested
+                && !boundaries.iter().any(|b| b.row == sp.to && painted(b, &plan_branches) && lane_of(&plan_branches, &b.leg, b.row, true) == onto) {
+                let site = arena.derived(place_ix, "break_join", sp.sites.to, route, sp.to);
+                let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied();
+                let point = sp.sites.to.and_then(|s| arena.point(s));
+                boundaries.push(ModelBoundary { row: sp.to, leg: onto, structure: "join", changed: true, merge: true,
+                    looped_exit: looped, point, sites: vec![site], ..Default::default() });
             }
             // (A loop's exit row: the join where its exits meet.)
             // (Not where every exit keeps the whole value: the loop's

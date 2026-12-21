@@ -2159,7 +2159,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     *a<=lo && lo<hi && *b==hi && c.beyond_loop(*head,from.at()) &&
                         to.iter().all(|cut|c.beyond_loop(*head,cut.at())) &&
                         match node.attribute("data-rv-rule") {
-                            Some("loop_exit") | None => false,
+                            Some("loop_exit" | "break_port") | None => false,
                             Some(rule) if rule.split_whitespace().any(|word|word=="latch") => true,
                             Some(_) => cuts.get(&lo).is_some_and(|run|run.iter().any(|&q|
                                 c.mir.basic_blocks.dominators().dominates(head.block,q.block) &&

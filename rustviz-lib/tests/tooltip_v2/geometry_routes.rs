@@ -4374,7 +4374,7 @@ fn carry_path_nested_break_return() {
         |d| {
             after_mixed_break(
                 d,
-                "s@L51:dot:loop_end",
+                "s@L51:dot:branch_join",
                 "s@L52-53:line:full_privilege_uninit",
             )
         },
@@ -5871,3 +5871,5 @@ mod never_call;
 
 #[path = "geometry_routes/box_tail.rs"]
 mod box_tail;
+#[path = "geometry_routes/break_track.rs"]
+mod break_track;
