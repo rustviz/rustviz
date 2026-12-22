@@ -1348,6 +1348,7 @@ impl Compiler<'_, '_>{
         let (headers,loops)=self.loop_headers();
         let mut endings = BTreeMap::new();
         self.settled_questions(proofs, nodes, rows);
+        self.settled_loops(proofs, &loops, rows);
         for p in proofs {
             let Some((split,leg))=self.shown_edge(p) else{continue};
             let cue = p.shown_cue();

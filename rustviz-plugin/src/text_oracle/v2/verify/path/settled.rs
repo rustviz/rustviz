@@ -109,4 +109,34 @@ impl Compiler<'_, '_> {
             }
         }
     }
+
+    /// A for loop that ran out before another one started says nothing
+    /// about the later loop. Its None edge comes before every visit to the
+    /// later next(), so the later loop is told like any other. A loop that
+    /// can already be named by its line keeps that name.
+    pub(super) fn settled_loops(&self, proofs: &mut [Proven], loops: &[(Span, bool)], rows: &marks::Rows) {
+        for p in proofs {
+            let Some(Cue::All(terms)) = &p.cue else { continue };
+            let next = |i: usize| match &terms[i].2 {
+                Cue::Enum { choice: Choice::Next(v), .. } => Some(v == "Some"),
+                _ => None,
+            };
+            // Only a text of the later loop, or of its end, is about it. The
+            // text never tells that an assertion held.
+            let last = terms.iter().rposition(|t| !matches!(t.2, Cue::AssertSuccess { .. }));
+            if (0..terms.len()).filter(|&i| next(i).is_some()).count() < 2
+                || last.and_then(next).is_none()
+                    && (0..terms.len()).rev().find_map(next) != Some(true) { continue }
+            let (Some(edges), Some(arm)) = (self.chain(p), p.arm) else { continue };
+            if self.iterator_heading(p, arm, loops, rows).is_some() { continue }
+            let done: Vec<_> = (0..edges.len()).filter(|&i| next(i) == Some(false)
+                && self.checked_next(edges[i], false).is_some()
+                && (i + 1..edges.len()).any(|j| next(j).is_some()
+                    && self.setup_dominates(edges[i].1, edges[j].0))).collect();
+            if done.is_empty() { continue }
+            p.evidence.push_str(&format!("; completed before the later loop: {:?}",
+                done.iter().map(|&i| edges[i]).collect::<Vec<_>>()));
+            p.execution.settled.extend(done);
+        }
+    }
 }

@@ -10589,9 +10589,9 @@ fn exhausted_iterators_can_both_have_produced_items() {
     // Both iter_mut calls yield one item. On the *terminal* visits
     // the switches in bb16 and bb27 select None.
     check("borrow_ends_from_facts_review", &[("v@L29:dot:owner_go_out_of_scope",
-        "After both iterators run out, v goes out of scope.",
-        "After both iterators run out, v goes out of scope.")],
-        &["neither loop gets an item"]);
+        "v goes out of scope.",
+        "v goes out of scope.")],
+        &["neither loop gets an item", "both iterators run out"]);
 }
 
 #[test]
@@ -10600,9 +10600,9 @@ fn exhausted_iterator_then_a_different_iterator_yields() {
     // bb16[6] supplies _37, bb17 selects Some and bb20[1] copies
     // its field into the second r (_42).
     check("aggregate_iterator_controls_agg7", &[("r@L22:dot:",
-        "When this iterator yields an item after another ends, r now holds the immutable reference copied from the iterator’s next item.",
-        "When this iterator yields an item after another ends, r gets the immutable reference copied from the iterator’s next item.")],
-        &["one loop gets nothing", "neither loop gets an item"]);
+        "On each pass, r now holds the immutable reference copied from the iterator’s next item.",
+        "On each pass, r gets the immutable reference copied from the iterator’s next item.")],
+        &["one loop gets nothing", "neither loop gets an item", "another ends"]);
 }
 
 #[test]
@@ -17388,3 +17388,5 @@ mod scope_columns;
 mod earlier_questions;
 #[path = "tooltip_v2/kept_borrows.rs"]
 mod kept_borrows;
+#[path = "tooltip_v2/loops_in_turn.rs"]
+mod loops_in_turn;
