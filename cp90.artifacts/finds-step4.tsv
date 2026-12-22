@@ -1,0 +1,14 @@
+batch	version	program	line	mark	verdict	cause	text or short	why
+A-learner	trial	methods_index_grid	15-16	self.cells	misleading	wrong-holder	borrowed mutably by self	self holds nothing: the reference goes back to the caller
+A-learner	trial	methods_index_grid	9,15	self.cells	misleading	returned-borrow	is borrowed immutably from here on	the caller gets it back; not said
+A-learner	trial	y53	6-8	r	false	one-of-two-targets	r is a mutable reference to spare	or into m
+A-learner	trial	y53	8	spare,r	false	one-of-two-targets	This line changes spare through r	or the value in m
+A-learner	trial	match_if_let_guard_parse	4-9	command	misleading	match-borrow-by-arm-variable	borrowed immutably by rest	rest exists in one arm only; the match holds the borrow
+A-learner	trial	match_none_assigns_shortest	7-9	shortest	false	match-borrow-by-arm-variable	shortest is borrowed immutably by best (behind the assignment)	the borrow is over
+A-learner	trial	match_none_assigns_shortest	6,8	shortest	misleading	match-borrow-by-arm-variable	In the Some(_) arm on L7, best isn't used again	best isn't in that arm
+A-learner	trial	iter_fold_longest_word	13-15	out,c	false	let-of-outer	You can't use out yet: its let ends on L16	closure parameter
+A-learner	trial	queues_rotate_until	10-14	player	false	let-of-outer	You can't use player yet	its own let ended on L10
+A-learner	trial	shadow_in_loop_value	8-9	part	false	let-of-outer	You can't use part from L6 yet	its own let ended
+A-learner	trial	threads_join_results	7,8,12	part,handle	misleading	until-new-value-in-loop	You can't use part after this until it gets a new value	next pass is a new variable
+A-learner	trial	option_ref_to_either	5-6	pick	false	holder-after-last-use	pick holds an Option that borrows a and b	the borrows ended on L5
+A-learner	trial	y56	2	v	misleading	compiler-variable	When ? returns early, val isn't used after this	val isn't in the source
