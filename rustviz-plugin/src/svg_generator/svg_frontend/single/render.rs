@@ -1220,7 +1220,7 @@ fn qualify_and_record_boundary_dot<'a>(
     let placement = || {
         if !crate::text_oracle::v2::enabled()
             || mark.is_some()
-            || !(events.contains(&"move") || events.contains(&"duplicate"))
+            || !["move", "duplicate", "static_lend", "mutable_lend"].iter().any(|e| events.contains(e))
         {
             return None;
         }
@@ -1256,8 +1256,10 @@ fn qualify_and_record_boundary_dot<'a>(
         }
         // A borrow and a copy sharing one column and pattern are one
         // effect group. Never move just the copy onto the later release.
+        // (A `ref` binding's borrow of the same arm moves along with it.)
         if place.boundaries.iter().any(|other| {
             other.row == b.row && other.effects.contains(&Fx::Borrow)
+                && !other.at.is_some_and(|a| body.model.committed_arms.get(&a) == Some(&(key, index)))
                 && cc.text_lane_at(&other.leg, other.row) == lane
         }) {
             return None;

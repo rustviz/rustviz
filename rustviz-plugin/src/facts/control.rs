@@ -101,7 +101,10 @@ pub(crate) fn guarded_arm_attempt(tcx: TyCtxt<'_>, id: HirId, span: rustc_span::
         match node {
             Node::Arm(a) if a.guard.is_some_and(|guard| guard.hir_id == child) || a.guard.is_some() && child == a.pat.hir_id => attempt = Some(parent),
             Node::Arm(_) => attempt = None,
-            Node::Expr(e) => if let ExprKind::Match(_, arms, _) = e.kind {
+            // (`Some(s) if gate? => ..`: the match a `?` stands for is
+            // itself in the guard. Look on for the arm the guard is of.)
+            Node::Expr(e) => if matches!(e.kind, ExprKind::Match(..)) && attempt.is_none() && crate::text_oracle::v2::enabled() {
+            } else if let ExprKind::Match(_, arms, _) = e.kind {
                 return attempt.and_then(|arm| arms.iter().position(|a| a.hir_id == arm))
                     .map(|index| SourceArm { branch: enclosing_while(tcx, parent).unwrap_or(parent), index });
             } else if matches!(e.kind, ExprKind::Closure(..)) { return None; },

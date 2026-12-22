@@ -463,7 +463,14 @@ fn collect_leg_edge_runs<'a>(
     let through_sibling = leg_arm_list(leg).iter().filter(|(b, _)| *b == key).count() > 1;
     let fork = branches.get(&key).and_then(|b| b.split).filter(|f| *f <= first.row).unwrap_or(first.row.saturating_sub(1));
     if let Some(prev) = ancs.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
-        if let (Some(state), true) = (prev.state.as_ref(), prev.state == first.state) {
+        // (From one arm's rows into a later arm's: a guard with a `?` in it
+        // failed. The way to the next arm isn't the `?`'s arm's own line.)
+        let past_guard = crate::text_oracle::v2::enabled() && branches.values().any(|b| {
+            let at = |row: usize| b.arms.iter().find(|a| a.rows.is_some_and(|(lo, hi)| lo <= row && row <= hi)).map(|a| a.index);
+            matches!((at(prev.row), at(first.row)), (Some(x), Some(y)) if x != y)
+        });
+        if past_guard {
+        } else if let (Some(state), true) = (prev.state.as_ref(), prev.state == first.state) {
             runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: state.clone(),
                 sites: RowSites { from: Some(prev.site), to: Some(first.site), rule: "entry" } });
         } else if let (Some(state), Some(arrives)) = (prev.state.as_ref(), first.state.as_ref()) {

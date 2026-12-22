@@ -5879,3 +5879,5 @@ mod nested_exits;
 mod later_tests;
 #[path = "geometry_routes/zero_pass.rs"]
 mod zero_pass;
+#[path = "geometry_routes/own_lane.rs"]
+mod own_lane;

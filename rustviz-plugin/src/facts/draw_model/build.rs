@@ -3441,6 +3441,17 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
     route_setup.exit_storage_ends = exit_storage_ends;
 }
 
+/// The guarded arm an edge enters: the one its dispatch block goes to.
+fn guarded_arm_entered<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, point: SegmentPoint) -> Option<SourceArm> {
+    let SegmentPoint::Edge { from, to } = point else { return None };
+    if !crate::text_oracle::v2::enabled() { return None; }
+    let rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } = body[from.block].terminator().kind else { return None };
+    let arm = crate::facts::control::dispatch_arm(tcx, body, from).filter(|_| real_target == to.block)?;
+    let rustc_hir::Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    let rustc_hir::ExprKind::Match(_, arms, _) = expr.kind else { return None };
+    arms.get(arm.index)?.guard.is_some().then_some(arm)
+}
+
 /// rustc can scope a pattern assignment to its match, especially on
 /// the last fallback. The destination is the declared local of this
 /// pattern. Only its assignment from the matched place selects this
@@ -3457,8 +3468,12 @@ fn committed_binding_arm<'tcx>(
         return None;
     };
     let local = a.0.as_local()?;
-    let Rvalue::Use(op) = &a.1 else { return None };
-    op.place()?;
+    match &a.1 {
+        Rvalue::Use(op) => { op.place()?; }
+        // (A `ref` binding's borrow.)
+        Rvalue::Ref(..) if crate::text_oracle::v2::enabled() => {}
+        _ => return None,
+    }
     let span = stmt.source_info.span;
     if is_macro_expansion(span) {
         return None;
@@ -3611,6 +3626,10 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         // the branch has taken; in a `match` written in the code, not a
         // macro's, `matches!(v, P if g)`.)
         if let Some(arm) = crate::facts::control::guarded_arm_attempt(tcx, hir, body.source_info(at).span).filter(|arm| decided.contains(&arm.branch)
+            && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
+        // (Also what ends on the way into it, on the edge from the
+        // scrutinee's test to its pattern: only that arm's path is there.)
+        else if let Some(arm) = guarded_arm_entered(tcx, body, sample.output).filter(|arm| decided.contains(&arm.branch)
             && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
         if let Some(arm) = committed_binding_arm(tcx, body, facts, at, hir).filter(|arm| {
             // The exit of a loop can continue as the parent leg.
