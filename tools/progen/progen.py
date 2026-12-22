@@ -7,10 +7,11 @@ failures by (check, signature). See README.md.
     progen.py gen --count N --seed S --out DIR     (just write programs)
     progen.py check DIR                             (checks on a dir of .rs)
 
-The checks are `corpus_invariants_hold` in rustviz-lib/tests/corpus.rs
-(ownership invariants + geometry), run on our files through
-RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and other plugin
-errors come back as that test's "Snippets the plugin failed on".
+The checks are those of rustviz-lib/tests/drawing.rs, on the pages users
+get (V2 text): well-formed pages, ownership invariants, geometry, row
+plans, dots without a line, lanes against the cell table. They run on our
+files through RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and
+other plugin errors come back as "programs the plugin failed on".
 `--oracle` (on `run` and `check`) adds `corpus_oracle_holds`: rustc's
 borrow checker as ground truth for each variable's drawn state
 (rustviz-lib/tests/common/oracle.rs).
@@ -33,7 +34,7 @@ sys.path.insert(0, HERE)
 import gen  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-JOBS = max(2, (os.cpu_count() or 4))
+JOBS = int(os.environ.get("PROGEN_JOBS") or max(2, os.cpu_count() or 4))
 # `--oracle`: also run the rustc oracle (`corpus_oracle_holds`).
 ORACLE = False
 
@@ -70,12 +71,13 @@ def compiles(src, workdir):
 
 # ─── the checks ───────────────────────────────────────────────────────
 
-def test_binary():
-    """Build rustviz-lib's corpus test binary once; its path."""
-    exe = os.environ.get("PROGEN_TEST_BIN")
+@functools.lru_cache(None)
+def test_binary(name="drawing"):
+    """Build rustviz-lib's test binary `name` once; its path."""
+    exe = os.environ.get("PROGEN_TEST_BIN" if name == "drawing" else "PROGEN_ORACLE_BIN")
     if exe:
         return exe
-    p = subprocess.run(["cargo", "test", "-p", "rustviz-lib", "--test", "corpus", "--locked", "--no-run",
+    p = subprocess.run(["cargo", "test", "-p", "rustviz-lib", "--test", name, "--locked", "--no-run",
                         "--message-format=json"], cwd=REPO, capture_output=True, text=True)
     exe = None
     for line in p.stdout.splitlines():
@@ -83,10 +85,10 @@ def test_binary():
             j = json.loads(line)
         except ValueError:
             continue
-        if j.get("executable") and "corpus" in os.path.basename(j["executable"]):
+        if j.get("executable") and os.path.basename(j["executable"]).startswith(name + "-"):
             exe = j["executable"]
     if not exe:
-        sys.exit("couldn't build the corpus test binary:\n" + p.stderr[-3000:])
+        sys.exit("couldn't build the %s test binary:\n" % name + p.stderr[-3000:])
     return exe
 
 
@@ -109,7 +111,8 @@ def norm_var(name, types):
 
 GEOMETRIC = {"line-starts-nowhere", "line-ends-nowhere", "line-through-fork", "arrows-overlap",
              "marks-on-one-spot", "arrow-misses-target", "outside-figure", "fork-without-dot",
-             "heads-or-logos-overlap", "shaft-through-mark", "arrows-end-to-end"}
+             "heads-or-logos-overlap", "shaft-through-mark", "arrows-end-to-end", "arrow-across-dot", "arrow-along-leg",
+             "arrow-near-dot", "arrow-tail-in-dot", "dots-on-one-point", "hover-polygon"}
 
 
 def signature(inv, what, types):
@@ -170,7 +173,7 @@ def unescape_debug(s):
 
 
 def parse_check_output(out, key=lambda n: n):
-    """{program: [(check, what)]} from `corpus_invariants_hold`'s output:
+    """{program: [(check, what)]} from `corpus_oracle_holds`'s output:
     its NEW paragraphs and its list of snippets the plugin failed on (a
     panic becomes ("crash", "file.rs:line: message"))."""
     found = defaultdict(list)
@@ -186,7 +189,7 @@ def parse_check_output(out, key=lambda n: n):
         m = re.match(r'^    "(.*)",$', line)
         if m:
             msg = unescape_debug(m.group(1))
-            name, _, err = msg.partition(" failed: ")
+            name, _, err = msg.partition(" failed: " if " failed: " in msg else ": ")
             pm = re.search(r"internal error at (.+?)\)\. Please report", err, re.S)
             if pm:
                 found[key(name)].append(("crash", pm.group(1)))
@@ -199,8 +202,17 @@ def parse_check_output(out, key=lambda n: n):
     return dict(found)
 
 
+def read_findings(path):
+    """(program, kind, message) per row of a DRAWING_FINDINGS file."""
+    with open(path, encoding="utf-8") as f:
+        next(f)
+        for line in f:
+            _, kind, program, _, message = line.rstrip("\n").split("\t")
+            yield program, kind, message
+
+
 def run_checks(paths, exe, plugin_env, workdir):
-    """Run the corpus checks on `paths` (.rs files in one directory).
+    """Run the drawing checks on `paths` (.rs files in one directory).
     Returns {stem path: [(inv, what)]}; crashes and plugin errors appear
     as ("crash", "file.rs:line") / ("plugin-error", first line)."""
     d = tempfile.mkdtemp(prefix="chk-", dir=workdir)
@@ -212,15 +224,22 @@ def run_checks(paths, exe, plugin_env, workdir):
     # the test names a file by its canonical path, without `.rs`
     copies = {os.path.join(d, os.path.basename(p))[:-3]: p[:-3] for p in paths}
     found = defaultdict(list)
-    tests = ["corpus_invariants_hold"] + (["corpus_oracle_holds"] if ORACLE else [])
-    for test in tests:
+    rows = os.path.join(d, "findings.tsv")
+    # (Any one test of drawing.rs runs all its checks and writes all rows.)
+    tests = [(exe, "drawing_invariants_hold_on_v2")] + ([(test_binary("corpus"), "corpus_oracle_holds")] if ORACLE else [])
+    for exe, test in tests:
         p = subprocess.run([exe, test, "--exact", "--nocapture", "--test-threads=1"],
-                           env=dict(env, RV_ORACLE="1"), capture_output=True, text=True, cwd=REPO)
+                           env=dict(env, RV_ORACLE="1", DRAWING_FINDINGS=rows), capture_output=True, text=True, cwd=REPO)
         out = p.stdout + p.stderr
         if "running 0 tests" in out:
             raise RuntimeError("%s isn't in %s (a stale PROGEN_TEST_BIN?)" % (test, exe))
         got = parse_check_output(out, lambda name: copies.get(name, name))
-        if p.returncode != 0 and not got and "violations differ" not in out and "Snippets the plugin" not in out:
+        if test.startswith("drawing_"):
+            if not os.path.exists(rows):
+                raise RuntimeError("check run failed:\n" + out[-3000:])
+            for name, kind, what in read_findings(rows):
+                got.setdefault(copies.get(name, name), []).append((kind, what))
+        elif p.returncode != 0 and not got and "violations differ" not in out and "Snippets the plugin" not in out:
             raise RuntimeError("check run failed:\n" + out[-3000:])
         for k, v in got.items():
             # a crash shows up in both tests' lists

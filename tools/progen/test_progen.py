@@ -145,6 +145,22 @@ Snippets the plugin failed on: [
         self.assertEqual(len(f["/w/p1"]), 3)
         self.assertEqual(f["/w/p2"], [("crash", "timeline_panel.rs:5080: no layout column for the timeline of event 116")])
 
+    def test_a_drawing_run_names_the_programs_that_failed(self):
+        out = """thread 'x' panicked at rustviz-lib/tests/drawing.rs:1:5:
+programs the plugin failed on: [
+    "/w/p2: RustViz can't visualize this program yet (internal error at timeline_panel.rs:5080: no column). Please report it at https://x.",
+]
+"""
+        self.assertEqual(progen.parse_check_output(out), {"/w/p2": [("crash", "timeline_panel.rs:5080: no column")]})
+
+    def test_read_findings(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("check\tkind\tprogram\tmark\tmessage\n"
+                        "lone-dots\tdot-without-line\t/w/p1\ts@L5:dot:note\ts@L5:dot:note at (1.0, 2.0)\n")
+            self.assertEqual(list(progen.read_findings(path)), [("/w/p1", "dot-without-line", "s@L5:dot:note at (1.0, 2.0)")])
+
     def test_signatures(self):
         types = {"r": "RS", "s": "S", "s2": "S", "w": "P"}
         sig = progen.signature
