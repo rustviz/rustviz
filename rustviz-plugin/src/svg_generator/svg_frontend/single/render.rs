@@ -233,6 +233,20 @@ impl<'a> ColCtx<'a> {
             .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "temporary_drop")))
     }
 
+    /// `if a && b? { .. }`: the `?`'s exit is marked on the lane of the `if`'s
+    /// arm, not on lanes of its own. Whether each exit's mark of the fork
+    /// (of its one arm, if given) is.
+    fn exits_on_another_lane(&self, key: &BranchId, arm: Option<usize>) -> Vec<bool> {
+        if !crate::text_oracle::v2::enabled() { return Vec::new(); }
+        self.place.boundaries.iter()
+            .filter(|b| b.structure == "fn_exit" && b.leg.0.last().is_some_and(|(k, i)| k == key && arm.is_none_or(|arm| arm == *i)))
+            .map(|b| {
+                let lane = self.lane_at(&b.leg, b.row);
+                !lane.is_empty() && lane.0.iter().all(|(k, _)| k != key)
+                    && self.plan.get(key).is_none_or(|b| b.lane.as_ref() != Some(&lane))
+            }).collect()
+    }
+
     fn exit_stub(&self, lane: &Leg) -> bool {
         self.place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref())
             .is_some_and(|a| self.plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why)))
@@ -671,8 +685,21 @@ fn evaluate_boundary_dot<'a>(
     ctx.stated_effects.borrow_mut().clear();
     ctx.identity_ends.borrow_mut().clear();
     ctx.stated_ends.borrow_mut().clear();
-    let (events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing, exit_continues,
+    let (mut events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing, exit_continues,
         reassigned, leaves_undivided);
+    // `if a && b? { .. }`: the `?` has no lane of its own there. Its exit
+    // is one path's, and must not end the arm's lane it is drawn on.
+    if crate::text_oracle::v2::enabled() && written_exit && continues_on_drawing
+        && !lane.is_empty() && lane.0.len() < b.leg.0.len() && b.leg.0.starts_with(&lane.0)
+    {
+        for e in events.iter_mut() {
+            *e = match *e {
+                "owner_go_out_of_scope" => if draw_drop { "exit_path_drop" } else { "exit_path_scope_end" },
+                "ref_go_out_of_scope" => "exit_path_scope_end",
+                other => other,
+            };
+        }
+    }
     // (D82.3: a mark where a test's false path goes on says why,
     // keyed as the mark's last clause.)
     if b.structure != "guard_fail" {
@@ -1343,6 +1370,11 @@ fn attach_column_returns_and_release_notes(
     // such a dot, joins nothing: no join dot either.
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| at.get(&(lane.to_owned(), row))
         .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "temporary_drop")));
+    // (No fork is drawn there either.)
+    at.retain(|(lane, row), e| e.events != ["branch"] || {
+        let mut here = plan.iter().filter(|(_, b)| b.forks && b.fork == Some(*row) && b.lane.as_ref() == Some(lane)).peekable();
+        here.peek().is_none() || here.any(|(key, _)| { let other = cc.exits_on_another_lane(key, None); other.is_empty() || other.contains(&false) })
+    });
     let empty_joins: Vec<((Leg, usize), Option<BranchId>)> = at.iter().filter(|(_, e)| e.events == ["branch_join"])
         .filter_map(|((lane, row), e)| {
             let key = e.mark.as_ref().filter(|(join, _)| *join)?.1.clone();
@@ -3617,6 +3649,7 @@ fn draw_column_entry_and_exit_slants(
     for (key, branch) in plan.iter().filter(|(key, _)| forked.contains(key)) {
         for arm in branch.arms.iter().filter(|a| a.leaves_branch()) {
             let lane = arm_lane(branch.lane.as_ref().unwrap_or(&Leg::default()), key, arm.index);
+            if cc.exits_on_another_lane(key, Some(arm.index)).contains(&true) { continue; }
             let Some(row) = arm.exits.iter().min().or_else(|| arm.leaves.iter().min()).copied() else { continue };
             if arm.exits.is_empty() && drawn_spans.get(&lane).is_none_or(|spans| spans.is_empty()) { bare_exits.insert(lane.clone()); }
             let exit = exits_at.entry(lane).or_insert(row);
