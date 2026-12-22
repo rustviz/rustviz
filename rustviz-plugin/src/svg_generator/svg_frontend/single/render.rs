@@ -4211,12 +4211,6 @@ fn draw_column_fork_and_join_geometry(
                     let shown = match state_of(rap, &state) {
                         active if entering => active,
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
-                        // (Lent mutably, it isn't free beside another arm's
-                        // code either, unless the lane itself goes on as free
-                        // without a dot that says why.)
-                        State::RevokedPrivilege if crate::text_oracle::v2::enabled() && [p, q].iter().all(|r|
-                            at.contains_key(&(lane.clone(), *r)) || place.plan.lanes.get(&lane).into_iter().flat_map(|l| &l.spans)
-                                .filter(|s| if *r == p { s.to == p } else { s.from == q }).all(|s| s.state.mutable)) => State::RevokedPrivilege,
                         _ => State::FullPrivilege { s: LineState::Gray },
                     };
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };

@@ -151,9 +151,10 @@ pub(in super::super) fn exclusive_rail(
     })
 }
 
-/// The dashes of a lane whose place can be changed: down its middle, as an
-/// owner's. The two sides stay as targets.
-pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &BTreeMap<&str, usize>) -> Option<Change> {
+/// A dashed lane whose place can be changed has an owner's dashes, down its
+/// middle. One that is lent mutably has the dots of a loan. What was drawn
+/// before stays as the target.
+pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &BTreeMap<&str, usize>, lent: bool) -> Option<Change> {
     let n = *nodes.get(index)?;
     let token = n.attribute("data-rv-mark")?;
     let MarkHandle::Stroke { hash, .. } = MarkHandle::parse(token)? else {
@@ -161,15 +162,21 @@ pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &
     };
     let ribbon = Ribbon::from_polygon(n)?;
     let id = n.attribute("data-rv-id")?;
+    let part = |name: &str| by_id.get(format!("{id}/{name}").as_str()).map(|&i| nodes[i]);
+    // An owner's lane is one line, and has its dashes already.
+    let (pieces, width) = match part("line") {
+        Some(line) => (vec![line], 5.),
+        None => {
+            let mut pieces = vec![part("side1")?, part("side2")?];
+            pieces.extend(["bevel1", "bevel2"].into_iter().filter_map(part));
+            (pieces, 1.5)
+        }
+    };
+    if !lent && pieces.len() == 1 {
+        return None;
+    }
     let mut edits = Vec::new();
-    for part in ["side1", "side2", "bevel1", "bevel2"] {
-        let Some(&i) = by_id.get(format!("{id}/{part}").as_str()) else {
-            if part.starts_with("bevel") {
-                continue;
-            }
-            return None;
-        };
-        let piece = nodes[i];
+    for piece in pieces {
         let class = piece.attribute_node("class")?;
         let style = piece.attribute_node("style")?;
         if !piece.has_tag_name("line") || piece.attribute("data-rv-state") != n.attribute("data-rv-state")
@@ -178,17 +185,18 @@ pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &
             return None;
         }
         let (listens, hits) = match class.value() {
-            "hollow tooltip-trigger" => ("tooltip-trigger", "stroke"),
-            "hollow" => ("", "none"),
+            "hollow tooltip-trigger" | "solid tooltip-trigger" => ("tooltip-trigger", "stroke"),
+            "hollow" | "solid" => ("", "none"),
             _ => return None,
         };
         edits.push((class.range(), format!(r#"class="{listens}""#)));
-        edits.push((style.range(), format!(r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:1.5px;pointer-events:{hits}""#)));
+        edits.push((style.range(), format!(r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:{width}px;pointer-events:{hits}""#)));
     }
     let ((x, y), (u, v)) = ribbon.center;
+    let (look, dash) = if lent { ("lent", "") } else { ("solid", "stroke-dasharray: 4 4;") };
     let end = n.range().end;
     edits.push((end..end, format!(
-        r#"<line data-hash="{hash}" class="solid" x1="{x}" y1="{y}" x2="{u}" y2="{v}" style="stroke-dasharray: 4 4;pointer-events:none"/>"#
+        r#"<line data-hash="{hash}" class="{look}" x1="{x}" y1="{y}" x2="{u}" y2="{v}" style="{dash}pointer-events:none"/>"#
     )));
     Some(Change { edits, children: vec![(index, 1)] })
 }

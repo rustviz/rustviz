@@ -443,9 +443,9 @@ pub(super) fn owners(
             }
         }
     }
-    for index in grey {
+    for (index, lent) in grey {
         if !removed.contains(&index) && done.insert(index) {
-            if let Some(change) = loans::grey_rail(index, nodes, &by_id) {
+            if let Some(change) = loans::grey_rail(index, nodes, &by_id, lent) {
                 children.extend(change.children);
                 edits.extend(change.edits);
             }

@@ -2335,6 +2335,7 @@ pub(super) fn prove<'tcx>(
         state.fields_of_held_references(&c, &mut out, nodes, extra.rows);
         if wanted.detached.is_none() {
             state.mutable_rails(&c, nodes, extra, &out);
+            state.grey_lanes(&c, nodes, extra);
         }
         scope_exit::returning::endings(&c, &mut out);
     }

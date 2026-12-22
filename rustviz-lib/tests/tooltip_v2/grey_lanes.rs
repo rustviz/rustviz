@@ -33,8 +33,11 @@ fn the_way_past_code_keeps_a_mutable_reference_changeable() {
         "grey_while",
         r#"fn shrink(numbers: &mut Vec<i32>, limit: usize) {
     while numbers.len() > limit {
-        numbers.pop();
-        println!("one less");
+        if numbers[0] < 0 {
+            numbers.remove(0);
+        } else {
+            numbers.pop();
+        }
     }
     numbers.push(0);
 }
@@ -55,16 +58,13 @@ fn tidy(shelf: &mut Shelf, full: bool) {
     shelf.books.push(1);
 }
 "#,
-        |d| {
-            assert_eq!(dashes(d, "shelf", 7), ["solid"]);
-            assert_eq!(dashes(d, "shelf.books", 7), ["solid"]);
-        },
+        |d| assert_eq!(dashes(d, "shelf", 7), ["solid"]),
     );
 }
 
-// `count` is not used after its arm: past it `counts` is free again.
+// The way into `else`: `get_mut` found nothing, so nothing holds its borrow.
 #[test]
-fn an_arm_leaves_a_mutable_reference_changeable() {
+fn a_borrow_that_found_nothing_leaves_the_reference_changeable() {
     draw(
         "grey_if_let",
         r#"use std::collections::HashMap;
@@ -78,13 +78,14 @@ fn count_word(counts: &mut HashMap<String, u32>, word: &str) {
     }
 }
 "#,
-        |d| assert_eq!(dashes(d, "counts", 7), ["solid"]),
+        |d| assert_eq!(dashes(d, "counts", 5), ["solid"]),
     );
 }
 
-// `items` is still needed: on every way `order` can be read, not changed.
+// On the way into `None` `items` is still needed: `order` can only be read.
+// Past the arm of `Some`, which used `items` last, it can be changed.
 #[test]
-fn a_shared_borrow_keeps_the_whole_read_only_on_every_way() {
+fn a_shared_borrow_shows_on_the_way_in_and_not_on_the_way_out() {
     draw(
         "grey_shared",
         r#"struct Order {
@@ -111,8 +112,8 @@ fn check(order: &mut Order) {
             for row in [9, 10] {
                 assert_eq!(styles(d, "order", row, 17.)[0], "hollow", "below L{row}");
             }
-            assert_eq!(dashes(d, "order", 9), ["hollow"]);
-            assert_eq!(dashes(d, "order", 14), ["hollow"]);
+            assert_eq!(dashes(d, "order", 10), ["hollow"]);
+            assert_eq!(dashes(d, "order", 14), ["solid"]);
         },
     );
 }

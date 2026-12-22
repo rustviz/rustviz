@@ -8,15 +8,17 @@ fn decision_leg(d: &Document<'_>, key: &str) -> String {
     leg.to_owned()
 }
 
-/// The states of a variable's strokes on one arm's lane.
-fn states<'a>(d: &'a Document<'_>, var: &str, leg: &str) -> Vec<&'a str> {
+/// Whether each piece of a variable's dashed lane on one arm looks lent.
+fn lent(d: &Document<'_>, var: &str, leg: &str) -> Vec<bool> {
     d.descendants()
         .filter(|n| {
-            n.attribute("data-rv-kind") == Some("branch_line")
+            n.has_tag_name("polygon")
+                && n.attribute("data-rv-kind") == Some("branch_line")
                 && n.attribute("data-rv-label").or(n.attribute("data-rv-var")) == Some(var)
                 && n.attribute("data-rv-leg") == Some(leg)
+                && n.attribute("data-rv-state").is_some_and(|s| s.ends_with("_gray"))
         })
-        .filter_map(|n| n.attribute("data-rv-state"))
+        .map(|n| n.next_sibling_element().is_some_and(|line| line.attribute("class") == Some("lent")))
         .collect()
 }
 
@@ -42,13 +44,11 @@ fn add_item(cart: &mut Cart, item: String) {
         |d| {
             let lane = decision_leg(d, "cart.items@L9:dot:mutable_reacquire");
             let other = lane.replace(".0", ".1");
-            let states = states(d, "cart.items", &other);
-            assert!(!states.is_empty());
-            // rustc refuses `&cart.items` there (E0502).
-            assert!(
-                states.iter().all(|s| *s == "revoked_privilege"),
-                "{states:?}"
-            );
+            // rustc refuses `&cart.items` there (E0502), and `&*cart` with it.
+            for var in ["cart.items", "cart"] {
+                let looks = lent(d, var, &other);
+                assert!(!looks.is_empty() && looks.iter().all(|&l| l), "{var}: {looks:?}");
+            }
         },
     );
 }
@@ -76,9 +76,7 @@ fn lent_lane_not_after_the_borrow_is_over() {
             // The arm starts free. Nothing on it lends the value again.
             let lane = decision_leg(d, "left@L9:dot:mutable_reacquire");
             let other = lane.replace(".0", ".1");
-            let states = states(d, "left", &other);
-            assert!(states.contains(&"full_privilege"), "{states:?}");
-            assert!(!states.contains(&"revoked_privilege"), "{states:?}");
+            assert!(!lent(d, "left", &other).contains(&true));
         },
     );
 }

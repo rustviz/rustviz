@@ -647,24 +647,24 @@ impl<'tcx> State<'_, 'tcx> {
             certified.insert(s.index, split);
         }
         extra.alternatives.mutable.extend(certified);
-        self.grey_lanes(c, nodes, extra, &cuts);
     }
 
     /// A grey lane is a path beside rows it does not run. What rustc accepts
     /// on it is known all the same: what the test sends into its arm, or
     /// what the arm leaves behind. Dashes of a reference or field that can
-    /// be changed there are those of a full line.
-    fn grey_lanes(
+    /// be changed there are those of a full line, and a value that is lent
+    /// mutably there looks lent.
+    pub(in super::super) fn grey_lanes(
         &mut self,
         c: &Compiler<'_, 'tcx>,
         nodes: &[Node<'_, '_>],
         extra: &mut marks::Extra<'_>,
-        cuts: &BTreeMap<usize, BTreeSet<Location>>,
     ) {
         use crate::facts::table::Init;
+        let cuts = Self::visible_cuts(c, extra.rows);
         let def = c.mir.source.def_id().index.as_u32();
         let none = BTreeSet::new();
-        let mut free = Vec::new();
+        let mut looks = Vec::new();
         for (index, &n) in nodes.iter().enumerate() {
             if !n.has_tag_name("polygon") || n.attribute("data-rv-state") != Some("full_privilege_gray") {
                 continue;
@@ -697,11 +697,30 @@ impl<'tcx> State<'_, 'tcx> {
                     if only { to } else { test }
                 }).collect()
             };
-            if !points.is_empty() && points.iter().all(|&at| self.changes_at(c, id, at, hi)) {
-                free.push(index);
+            if points.is_empty() {
+                continue;
+            }
+            if points.iter().all(|&at| self.lent_at(c, id, at)) {
+                looks.push((index, true));
+            } else if points.iter().all(|&at| self.changes_at(c, id, at, hi)) {
+                looks.push((index, false));
             }
         }
-        extra.alternatives.grey.extend(free);
+        extra.alternatives.grey.extend(looks);
+    }
+
+    /// Whether `id`, a part of it or what holds it is lent mutably at `at`.
+    fn lent_at(&mut self, c: &Compiler<'_, 'tcx>, id: &PlaceId, at: Location) -> bool {
+        self.loans.seek_before_primary_effect(at);
+        self.loans.get().iter().any(|loan| {
+            c.bwf.borrow_set.location_map().get_index(loan.index()).is_some_and(|(_, data)| {
+                let source = PlaceId::new(c.tcx, data.borrowed_place());
+                matches!(data.kind(), BorrowKind::Mut { .. })
+                    && (source.contains(id) || id.contains(&source))
+                    && c.phase_at(loan.index(), at).is_some_and(|p| !p.reserved())
+                    && !matches!(data.activation_location(), TwoPhaseActivation::ActivatedAt(call) if call == at)
+            })
+        })
     }
 
     /// Whether rustc accepts a change at `at` through the `&mut` reference
