@@ -363,6 +363,7 @@ pub(super) fn connect(
     lines: &mut Vec<(Point, Point)>,
     width: i32,
     bodies: &[SingleBody],
+    display: &BTreeMap<ModelRow, SvgRow>,
     arrows: &mut ModelArrows,
 ) {
     if !crate::text_oracle::v2::enabled() {
@@ -374,7 +375,7 @@ pub(super) fn connect(
     guard(dots, pending, lines, bodies);
     forced_guards(dots, pending, lines, bodies);
     guard_attempt::route(dots, pending, lines, bodies, arrows);
-    condition_attempt::route(dots, pending, lines, bodies);
+    condition_attempt::route(dots, pending, lines, bodies, display);
     guard_attempt::separate(dots, pending, lines, bodies);
 }
 

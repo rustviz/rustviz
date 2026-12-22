@@ -3159,11 +3159,17 @@ fn collect_params_and_continuations<'a, 'tcx>(
         let back_edges: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
             .flat_map(|(from, data)| crate::facts::graph::borrow_edges(data.terminator()).map(move |to| (from, to)))
             .filter(|&(from, to)| doms.dominates(to, from)).collect();
+        // (Not a branch with a `break` out of a labelled block written in
+        // that loop: both of its ways go on in the same pass.)
+        let stays = |branch: rustc_hir::HirId| tcx.hir_parent_iter(branch)
+            .find(|(_, n)| matches!(n, rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Loop(..))))
+            .is_some_and(|(pass, _)| arm_indices.iter().filter(|(b, _)| *b == branch).any(|&(branch, index)|
+                arm_block_target(tcx, SourceArm { branch, index }).is_some_and(|block| tcx.hir_span(pass).source_callsite().contains(block))));
         let mut out = Vec::new();
         for switch in &facts.switches {
             let Some(branch) = switch.branch else { continue };
             let at = switch.edge.switch.block;
-            if !out.contains(&branch) && back_edges.iter().any(|&(latch, head)| doms.dominates(head, at) && doms.dominates(at, latch)) {
+            if !out.contains(&branch) && !stays(branch) && back_edges.iter().any(|&(latch, head)| doms.dominates(head, at) && doms.dominates(at, latch)) {
                 out.push(branch);
             }
             if let Some(arm) = switch.arm.filter(|_| back_edges.iter().any(|&(latch, head)| doms.dominates(head, at)
@@ -3340,6 +3346,10 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
     {
         let leaving: Vec<SourceArm> = resumes.iter().flat_map(|(resumed, _)| samples.iter()
             .filter_map(move |s| match s.boundary { LegBoundary::ArmEntry(a) if a.branch == resumed.branch && a != *resumed => Some(a), _ => None }))
+            // (An arm that breaks out of a labelled block meets the others at
+            // the block's end, also where several arms go on in it, or the
+            // `break` leaves a loop on the way.)
+            .chain(samples.iter().filter_map(|s| match s.boundary { LegBoundary::ArmEntry(a) if arm_block_target(tcx, a).is_some() => Some(a), _ => None }))
             .collect();
         // (And a branch every arm of which leaves through a `break` out
         // of one labelled block, `'b: { if c { …; break 'b; } else {
@@ -3357,7 +3367,10 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
             if !sample.leg.iter().any(|a| leaving.contains(a)) && block_break.is_none() { continue; }
             let incoming: Vec<&Sample> = samples.iter().filter(|o| matches!(o.output, SegmentPoint::Edge { to: t, .. } if t == to)).collect();
             let leg = match incoming.iter().find(|o| !o.leg.iter().any(|a| leaving.contains(a) || block_breaks.contains(a))) {
-                Some(other) => other.leg.clone(),
+                // (A `break` that leaves a loop on the way isn't on the arm
+                // the loop itself ends by: they meet on the leg before it.)
+                Some(other) => other.leg.iter().copied().take_while(|a| !loop_branches.contains(&a.branch) || sample.leg.contains(a)
+                    || !sample.leg.iter().any(|b| b.branch == a.branch)).collect(),
                 // (Every edge into the target is one of the block's
                 // `break`s: the leg the branch left goes on there.)
                 None => match block_break {
@@ -3982,8 +3995,9 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
             let round = written.iter().all(|e| matches!(e.kind, ExitKind::Continue));
             if written.is_empty() || !round && (leaving_arms.contains(&arm) || !written.iter().all(|e| matches!(e.kind, ExitKind::Break))) { continue; }
             let Some(targets) = written.iter().map(|e| e.target.map(|t| tcx.hir_span(t).source_callsite())).collect::<Option<Vec<_>>>() else { continue };
-            // (Only `break`s out of loops: a labelled block's are above.)
-            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t)) { continue; }
+            // (Out of loops: a labelled block's are above, but for one that
+            // leaves a loop too.)
+            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t) || arm_block_target(tcx, arm).is_some_and(|b| b.source_callsite() == *t)) { continue; }
             if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() {
                 if round { routes.round_ends.insert(leg_label(&[arm]), end); } else { routes.break_ends.entry(leg_label(&[arm])).or_insert(end); }
             }

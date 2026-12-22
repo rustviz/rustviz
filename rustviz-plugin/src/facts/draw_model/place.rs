@@ -216,15 +216,31 @@ impl<'a> PlaceCtx<'a> {
             .then(|| self.head_of(&arm)).flatten()
     }
 
+    /// The row of the last test that can fail into `arm`, below the row the
+    /// condition starts on, if a borrow of the place ends on every way into
+    /// that arm: by then it has ended on all of them.
+    fn last_failure(&self, arm: SourceArm) -> Option<usize> {
+        let i = self.input;
+        let entries: Vec<_> = i.samples.iter().enumerate().filter_map(|(index, s)| match (s.boundary, s.output) {
+            (LegBoundary::ArmEntry(a), SegmentPoint::Edge { from, .. }) if a == arm => Some((index, from)),
+            _ => None,
+        }).collect();
+        let ends = |index: &usize| i.by_sample.get(index).into_iter().flatten().any(|(place, kind, _)| place == i.name && *kind == EffectKind::BorrowEnd);
+        if entries.len() < 2 || !entries.iter().all(|(index, _)| ends(index)) { return None; }
+        let test_row = |from: rustc_middle::mir::Location| i.samples.iter().filter(|s| matches!(s.boundary, LegBoundary::Row(_))
+            && point_locations(s.input).first() == Some(&from)).map(|s| s.row).max();
+        entries.iter().filter_map(|&(_, from)| test_row(from)).max().filter(|row| self.head_of(&arm).is_some_and(|head| *row > head))
+    }
+
     fn drawn_row(&self, index: usize, input: Option<ObservedCell<'_>>) -> usize {
         let i = self.input;
         let sample = &i.samples[index];
         let entry_row = match sample.boundary {
-            LegBoundary::ArmEntry(arm) => {
+            LegBoundary::ArmEntry(arm) => self.last_failure(arm).unwrap_or_else(|| {
                 let fork = self.head_of(&arm).filter(|fork| sample.row < *fork);
                 i.arm_rows.iter().find(|(a, _)| *a == arm).map(|(_, r)| *r)
                     .filter(|r| *r <= sample.row || fork.is_some()).or(fork).unwrap_or(sample.row)
-            }
+            }),
             _ => sample.row,
         };
         let after_target = point_locations(sample.output).first().copied().map_or(0, |at| i.targets.iter()

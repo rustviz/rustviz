@@ -5924,6 +5924,10 @@ mod ends_tests;
 mod break_moves;
 #[path = "geometry_routes/break_joins.rs"]
 mod break_joins;
+#[path = "geometry_routes/label_breaks.rs"]
+mod label_breaks;
+#[path = "geometry_routes/last_tests.rs"]
+mod last_tests;
 #[path = "geometry_routes/zero_pass.rs"]
 mod zero_pass;
 #[path = "geometry_routes/own_lane.rs"]

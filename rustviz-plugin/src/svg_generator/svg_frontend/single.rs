@@ -294,6 +294,10 @@ pub(crate) struct SingleBody {
     /// a let chain), and those of a `match` guard, each with an arm it decides for: a path on another arm's
     /// lane goes over to that arm there.
     pub later_tests: Vec<(BranchId, usize, Location)>,
+    /// The last test of a condition that goes on below the row of its fork,
+    /// by the arm it fails into, with its row. (Of `&&`: an earlier test can
+    /// fail into the same arm.)
+    pub last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
     /// blocks its guard's code leaves to) that run only once the guard has
@@ -3044,7 +3048,18 @@ pub(crate) fn single_body<'tcx>(
         let first = !facts.switches.iter().any(|o| o.branch == Some(branch) && o.edge.switch != s.edge.switch
             && body.basic_blocks.dominators().dominates(o.edge.switch.block, s.edge.switch.block));
         ((is_if || is_guard) && !first).then_some((crate::facts::draw_model::branch_key(branch), arm, s.edge.switch))
-    }).collect();
+    }).collect::<Vec<_>>();
+    let mut last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)> = BTreeMap::new();
+    for s in &facts.switches {
+        let (Some(branch), Some(arm @ 1..)) = (s.branch, s.arm) else { continue };
+        let (key, at) = (crate::facts::draw_model::branch_key(branch), s.edge.switch);
+        let goes_on = facts.switches.iter().any(|o| o.branch == s.branch && o.arm == s.arm && o.edge.switch != at
+            && model.exec_order.acyclic_reaches(o.edge.switch, at));
+        let row = tcx.end_row_of(body.source_info(at).span.source_callsite()).0;
+        if !goes_on || row <= tcx.row_of(tcx.hir_span(branch)).0 || !later_tests.contains(&(key, arm, at)) || guard_arm.contains_key(&at) { continue; }
+        let last = last_test_rows.entry((key, arm)).or_insert((row, at));
+        *last = (*last).max((row, at));
+    }
     let required = facts.required_arms(body);
     let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
     let mut metadata_copies = BTreeMap::new();
@@ -3399,6 +3414,7 @@ pub(crate) fn single_body<'tcx>(
         guard_arm,
         forced_guard_calls,
         later_tests,
+        last_test_rows,
         guard_bypassed_arms,
         guard_false_blocks,
         arg_stores: {

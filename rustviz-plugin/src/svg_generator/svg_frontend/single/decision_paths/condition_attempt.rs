@@ -146,6 +146,7 @@ fn crossing(b: &SingleBody, d: &SingleDot, test: Location, from: &PendingArm, to
         State::FullPrivilege { s: LineState::Uninit }
     } else {
         below.or_else(|| from.segments.iter().filter(own).filter(live).find(|s| s.seg.p1 == at))
+            .or_else(|| from.segments.iter().filter(own).filter(live).find(|s| d.at.is_empty() && s.seg.p1.1 <= at.1 && at.1 <= s.seg.p2.1))
             .or_else(|| to.segments.iter().filter(down).find(live))
             .map_or_else(|| onto.state.clone(), |s| s.seg.state.clone())
     };
@@ -173,6 +174,7 @@ pub(super) fn route(
     strokes: &mut Vec<PendingStroke>,
     lines: &mut Vec<(Point, Point)>,
     bodies: &[SingleBody],
+    display: &BTreeMap<ModelRow, SvgRow>,
 ) {
     let mut found = Vec::new();
     for b in bodies {
@@ -232,6 +234,25 @@ pub(super) fn route(
                     if from.hash == d.hash && lines.iter().any(|(a, b)| *a == point(d) && a.0 != b.0 && b.0 == x) { continue; }
                     found.push((i, (from.hash, from.owner_key, from.is_member), from.rap.clone(), parts));
                 }
+            }
+            // A value with no mark of its own there: from the row of the last
+            // test, where the fork is above it.
+            let Some(y) = b.last_test_rows.get(&(key, arm)).filter(|t| t.1 == test)
+                .and_then(|t| display.get(&ModelRow(t.0))).map(|&SvgRow(row)| (row, get_y_axis_pos(row))) else { continue };
+            for p in strokes.iter() {
+                let PendingStroke::Arm(from) = p else { continue };
+                if from.decorative || BranchId(from.branch as u32) != key || from.arm != 0 || marked.contains(&from.hash) { continue; }
+                let Some(top) = from.segments.iter().filter(|s| !s.seg.paint_only && s.seg.p1.0 == s.seg.p2.0).min_by(|a, b| a.seg.p1.1.total_cmp(&b.seg.p1.1)) else { continue };
+                let Some(i) = dots.iter().position(|d| d.hash == from.hash && d.body == b.function.body.index && !d.dead) else { continue };
+                let Some(PendingStroke::Arm(to)) = lane(strokes, key, arm, from.hash).map(|i| &strokes[i]) else { continue };
+                let mut d = dots[i].clone();
+                (d.x, d.y, d.row) = (top.seg.p1.0 as i64, y.1.max(top.seg.p1.1 as i64), y.0);
+                (d.identity.effects, d.at, d.events) = Default::default();
+                // (What the test does where it holds, a move into its pattern,
+                // is behind it: the other path leaves above that mark.)
+                if dots.iter().any(|o| !o.dead && o.body == d.body && o.hash == d.hash && (o.x, o.y) == (d.x, d.y)) { d.y -= 10; }
+                let Some(parts) = crossing(b, &d, test, from, to, dots) else { continue };
+                found.push((i, (from.hash, from.owner_key, from.is_member), from.rap.clone(), parts));
             }
         }
     }
