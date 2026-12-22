@@ -17390,3 +17390,5 @@ mod earlier_questions;
 mod kept_borrows;
 #[path = "tooltip_v2/loops_in_turn.rs"]
 mod loops_in_turn;
+#[path = "tooltip_v2/empty_variants.rs"]
+mod empty_variants;

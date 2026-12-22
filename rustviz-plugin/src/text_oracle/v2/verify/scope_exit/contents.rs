@@ -209,6 +209,73 @@ fn exit_test<'tcx>(
     Some((variant?, evidence))
 }
 
+// Nested patterns test (r as Err).0 and then move that part whole. Go
+// back from the move to the nearest test of the very same part on every
+// path. Reads and moves of its siblings leave the part as it was.
+fn tested_part<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    adt: ty::AdtDef<'tcx>,
+    part: Place<'tcx>,
+    at: Location,
+) -> Option<(VariantIdx, BTreeSet<Location>)> {
+    if !part.projection.iter().all(|e| matches!(e, ProjectionElem::Downcast(..) | ProjectionElem::Field(..))) {
+        return None;
+    }
+    let apart = |p: &Place<'tcx>| p.local != part.local
+        || p.projection.iter().zip(part.projection.iter()).any(|(a, b)| a != b);
+    let mut pending = vec![at];
+    let mut seen = BTreeSet::new();
+    let mut variant = None;
+    let mut evidence = BTreeSet::new();
+    while let Some(point) = pending.pop() {
+        if !seen.insert(point) {
+            continue;
+        }
+        if point == START_BLOCK.start_location() {
+            return None;
+        }
+        for &prev in c.prev.get(&point)? {
+            if !c.real_edge(prev, point) {
+                continue;
+            }
+            if let (Some(TerminatorKind::SwitchInt { discr, targets }), Some(i)) =
+                (c.term(prev), prev.statement_index.checked_sub(1))
+            {
+                let read = Location { block: prev.block, statement_index: i };
+                if let Some((dst, Rvalue::Discriminant(p))) = c.assignment(read) {
+                    if *p == part && discr.place() == Some(*dst) {
+                        let mut choices = adt.discriminants(c.tcx)
+                            .filter(|(_, d)| targets.target_for_value(d.val) == point.block);
+                        let (idx, _) = choices.next()?;
+                        if choices.next().is_some() || variant.replace(idx).is_some_and(|old| old != idx) {
+                            return None;
+                        }
+                        evidence.insert(prev);
+                        continue;
+                    }
+                }
+            }
+            if c.uses.touches.get(&part.local).is_some_and(|s| s.contains(&prev)) {
+                let quiet = match c.assignment(prev) {
+                    Some((dst, value)) => dst.local != part.local && match value {
+                        Rvalue::Discriminant(_) | Rvalue::Use(Operand::Copy(_))
+                        | Rvalue::Ref(_, BorrowKind::Shared | BorrowKind::Fake(_), _) => true,
+                        Rvalue::Use(Operand::Move(p)) => apart(p),
+                        _ => false,
+                    },
+                    None => matches!(c.mir[prev.block].statements.get(prev.statement_index).map(|s| &s.kind),
+                        Some(StatementKind::FakeRead(_) | StatementKind::PlaceMention(_))),
+                };
+                if !quiet {
+                    return None;
+                }
+            }
+            pending.push(prev);
+        }
+    }
+    Some((variant?, evidence))
+}
+
 fn active<'tcx>(
     c: &Compiler<'_, 'tcx>,
     adt: ty::AdtDef<'tcx>,
@@ -291,7 +358,19 @@ fn active<'tcx>(
                                 record(idx, prev)?;
                             }
                             Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) => {
-                                let src = p.as_local()?;
+                                let Some(src) = p.as_local() else {
+                                    // A pattern moved this value out of a part
+                                    // whose own tag was tested before.
+                                    if p.ty(c.mir, c.tcx).ty != c.mir.local_decls[l].ty {
+                                        return None;
+                                    }
+                                    let (idx, sites) = tested_part(c, adt, *p, prev)?;
+                                    for site in sites {
+                                        record(idx, site)?;
+                                    }
+                                    owners.insert(p.local);
+                                    continue;
+                                };
                                 if c.mir.local_decls[src].ty != c.mir.local_decls[l].ty {
                                     return None;
                                 }
