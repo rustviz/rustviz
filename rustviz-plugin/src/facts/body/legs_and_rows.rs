@@ -2123,6 +2123,31 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
             legs.samples.push(Sample { row, leg: path, boundary, input, output: point, effect });
         }
     }
+    // (Trial: a state on every edge, also in code that never runs. No
+    // sample, so the drawing keeps its own.)
+    if crate::facts::graph_lines::enabled() {
+        use crate::facts::graph::View;
+        let checked = View::CheckedNormal.visible(body);
+        for (block, data) in body.basic_blocks.iter_enumerated().filter(|(b, _)| checked.contains(b)) {
+            let runs = executes_at(block);
+            for statement_index in 0..=data.statements.len() {
+                let at = Location { block, statement_index };
+                let mut points: BTreeMap<SegmentPoint, bool> = executed_successors(at).into_iter().filter(|_| runs)
+                    .map(|to| (SegmentPoint::Edge { from: at, to }, false)).collect();
+                let all: Vec<Location> = if statement_index < data.statements.len() { vec![at.successor_within_block()] }
+                    else { View::CheckedNormal.successors(body, block).into_iter().map(|b| b.start_location()).collect() };
+                for to in all.into_iter().filter(|to| checked.contains(&to.block) && !(runs && executes_at(to.block))) {
+                    points.insert(SegmentPoint::Edge { from: at, to }, true);
+                }
+                if statement_index == 0 { points.insert(SegmentPoint::Before(at), !runs); }
+                for (point, imaginary) in points {
+                    if segment_points.contains_key(&point) || boundary_points.contains_key(&point) { continue; }
+                    let after = matches!(point, SegmentPoint::Edge { .. });
+                    boundary_points.insert(point, state_at(&[at], after, imaginary, None, None, Some(point)));
+                }
+            }
+        }
+    }
     legs.samples.sort_by_key(|sample| match sample.output {
         SegmentPoint::Before(at) => (cx.rows.order(at), 0, at),
         SegmentPoint::After(at) => (cx.rows.order(at), 1, at),
