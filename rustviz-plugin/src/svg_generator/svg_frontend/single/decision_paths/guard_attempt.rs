@@ -1106,7 +1106,7 @@ pub(super) fn route(
     guard_fall::route(dots, strokes, lines, bodies);
     guard_split::route(dots, strokes, lines, bodies);
     guard_pass::route(dots, strokes, lines, bodies, arrows);
-    guard_carry::route(dots, strokes, lines, bodies);
+    guard_carry::route(dots, strokes, lines, bodies, arrows);
     guard_rest::route(dots, strokes, lines, bodies, arrows);
 }
 

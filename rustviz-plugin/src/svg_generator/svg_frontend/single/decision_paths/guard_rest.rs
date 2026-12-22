@@ -314,19 +314,8 @@ fn connect(
     {
         return None;
     }
-    // (Two arrows that leave this dot side by side take the height beside it.)
-    let out = arrows
-        .events
-        .iter()
-        .filter(|(row, e)| {
-            let (from, to) = e.endpoints();
-            let own = |r: &ResourceTy| r.extract_rap().is_some_and(|r| *r.hash() == d.hash);
-            *row == d.row
-                && own(from)
-                && to.extract_rap().is_some_and(|r| !r.is_fn())
-                && arrows.ends.get(&(e.id(), d.hash)) == Some(&d.x)
-        })
-        .count();
+    // (Arrows that stay on this dot take the height beside it.)
+    let out = leaving(d, arrows);
     // (`route` says where the guard's own dot is.)
     // (The end of the guard's borrow can have a row of its own, `n > 1` on
     // the line above the arm's `=>`. The line belongs there.)
@@ -359,6 +348,14 @@ fn connect(
         return None;
     }
     let row_y = earlier.unwrap_or(d.y);
+    // (Some moves have an arrow that can't leave from a lower disk.)
+    let mut ids = BTreeSet::new();
+    for e in &f.taken {
+        if matches!(e.role, Fx::Move | Fx::Copy) {
+            ids.extend(transfer(b, d, arrows, e));
+        }
+    }
+    let stuck = takes && ids.is_empty() && out > 0;
     let covers = |at: f64| {
         left.segments[..=pos].iter().any(|s| {
             let q = &s.seg;
@@ -367,6 +364,7 @@ fn connect(
     };
     let above = earlier.is_some()
         || !takes && (!f.before || out > 0 && covers(y - 12.))
+        || stuck
         || takes && !issued && !on_axis(dots, strokes, d);
     let from = match earlier {
         Some(y) => (x, y as f64),
@@ -482,17 +480,8 @@ fn connect(
     let (rap, row, hash) = (left.rap.clone(), d.row, d.hash);
     let mut port = None;
     if takes && !above {
-        let mut ids = BTreeSet::new();
-        for e in &f.taken {
-            if matches!(e.role, Fx::Move | Fx::Copy) {
-                ids.extend(transfer(b, d, arrows, e));
-            }
-        }
         let tail = (d.x, d.y + 12);
         // (A value whose parts are moved can have no arrow of its own.)
-        if ids.is_empty() && out > 0 {
-            return None;
-        }
         if !ids.is_empty() {
             if dots
                 .iter()
@@ -601,6 +590,22 @@ fn connect(
         start = (t.x, from.1);
     }
     Some(())
+}
+
+/// How many arrows to other columns leave from this very dot.
+pub(super) fn leaving(d: &SingleDot, arrows: &ModelArrows) -> usize {
+    arrows
+        .events
+        .iter()
+        .filter(|(row, e)| {
+            let (from, to) = e.endpoints();
+            let own = |r: &ResourceTy| r.extract_rap().is_some_and(|r| *r.hash() == d.hash);
+            *row == d.row
+                && own(from)
+                && to.extract_rap().is_some_and(|r| !r.is_fn())
+                && arrows.ends.get(&(e.id(), d.hash)) == Some(&d.x)
+        })
+        .count()
 }
 
 pub(super) fn route(

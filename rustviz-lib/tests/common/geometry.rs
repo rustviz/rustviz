@@ -683,6 +683,15 @@ impl Geo {
                     continue;
                 }
                 let low = if s.a.1 > s.b.1 { s.a } else { s.b };
+                // A small arc over another lane is drawn in short pieces from
+                // left to right. Its first half goes up.
+                let rise = (s.b.0 - s.a.0, s.a.1 - s.b.1);
+                if rise.0 > 0.0 && rise.1 > TOL && rise.0.hypot(rise.1) < 5.0
+                    && (p.0 - s.a.0).hypot(p.1 - s.a.1) <= 3.0 {
+                    seen[i] = true;
+                    open.push((s.b, 1.0));
+                    continue;
+                }
                 if low.1 < p.1 - reach {
                     continue;
                 }

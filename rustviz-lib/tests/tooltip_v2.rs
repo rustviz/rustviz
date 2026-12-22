@@ -15464,16 +15464,22 @@ fn guard_attempt_second_pattern_after_literal_test() {
     let doc=Document::parse(&svg).unwrap();
     let mut dots=doc.descendants().filter(|n|n.attribute("data-rv-id")
         .is_some_and(|s|s.starts_with("b2@L19:dot:")));
-    let dot=dots.next().unwrap();
+    // Each of the guard's two edges ends the loan on its own arm.
+    let mut on=|leg:&str| {
+        let dot=dots.next().unwrap();
+        let key=dot.attribute("data-rv-mark").unwrap();
+        assert!(key.split(';').any(|part|part==leg),"{key}");
+        dot
+    };
+    let (first,second)=(on("g=127.1"),on("g=127.2"));
     assert!(dots.next().is_none());
-    let key=dot.attribute("data-rv-mark").unwrap();
-    assert!(key.split(';').any(|part|part=="g=127.1"),"{key}");
     for attr in [replay::TEXT,replay::BRIEF] {
-        let text=dot.attribute(attr).unwrap();
-        assert!(text.contains("for x") && text.contains("on both paths."),"{text}");
+        let text=first.attribute(attr).unwrap();
+        assert!(text.contains("for x") && !text.contains("both paths"),"{text}");
+        assert!(second.attribute(attr).unwrap().contains("borrow of *b2 ends"));
     }
     let rows=side["records"].as_array().unwrap();
-    for cut in ["Point(At(bb22[1]))","Edge(bb28[4], bb28[5])","Edge(bb22[8], bb29[0])"] {
+    for (dot,cut) in [(first,"Point(At(bb22[1]))"),(first,"Edge(bb28[4], bb28[5])"),(second,"Edge(bb22[8], bb29[0])")] {
         assert!(rows.iter().any(|q|q["witness"]==cut && q["fact"]["loan"]["issue"]=="bb22[1]" &&
             q["mark"]==dot.attribute("data-rv-id").unwrap()),"{cut}");
     }

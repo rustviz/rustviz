@@ -3434,8 +3434,7 @@ const LEARNER: &[Program] = &[
             ("order@L15-17:line", "order.item or order.note may have been moved out"),
             ("order.item@L17:dot", "drops order.item only if it still holds a value"),
         ],
-        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17)],
-        known_wrong_lines: &[Leads("order", 9, 11), Leads("order", 11, 15)],
+        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17), Leads("order", 9, 11), Leads("order", 11, 15)],
         ..PROGRAM
     },
     Program {
@@ -3445,8 +3444,8 @@ const LEARNER: &[Program] = &[
             ("password@L7:dot", "password's resource has moved to opened"),
             ("password@L17:dot", "drops password only if it still holds a value"),
         ],
-        lines: &[Usable("password", 10, 13), Dashed("password", 16, 17)],
-        known_wrong_lines: &[Leads("password", 7, 10), Dashed("password", 15, 16)],
+        lines: &[Usable("password", 10, 13), Dashed("password", 16, 17), Leads("password", 7, 10)],
+        known_wrong_lines: &[Dashed("password", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -3544,11 +3543,10 @@ const LEARNER: &[Program] = &[
         ],
         // Right: "self holds a mutable reference here.", and a solid line.
         known_wrong: &[("self@L15-16:line", "While the mutable reborrow from L7 lasts, you can't use self.water through self")],
-        lines: &[Unusable("self.water", 8, 9), Usable("self.water", 17, 18)],
+        lines: &[Unusable("self.water", 8, 9), Usable("self.water", 17, 18), Leads("self", 8, 13)],
         known_wrong_lines: &[
             Solid("self", 15, 16),
             Unusable("self", 8, 9),
-            Leads("self", 8, 13),
         ],
         ..PROGRAM
     },
@@ -3662,8 +3660,7 @@ const LEARNER: &[Program] = &[
             ("command@L24:dot", "moving the Add part of command out means you can't use command as a whole"),
             ("line@L9:dot", "the immutable reborrow through line ends when to_string returns"),
         ],
-        lines: &[Usable("notes", 22, 30), Notch("notes", 30)],
-        known_wrong_lines: &[Leads("line", 10, 11), NoLooseDot("line", 11)],
+        lines: &[Usable("notes", 22, 30), Notch("notes", 30), Leads("line", 10, 11), NoLooseDot("line", 11)],
         ..PROGRAM
     },
     Program {
