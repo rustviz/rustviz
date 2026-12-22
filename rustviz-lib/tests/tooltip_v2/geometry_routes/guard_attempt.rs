@@ -458,3 +458,6 @@ fn run(m: &mut String, mut o: Option<String>, mut v: Vec<String>, flag: bool) ->
         },
     );
 }
+
+#[path = "guard_cases.rs"]
+mod guard_cases;

@@ -4,6 +4,8 @@
 use super::*;
 use crate::facts::draw_model::{EdgeKind, EffectSlot};
 
+#[path = "guard_store.rs"]
+mod guard_store;
 type Key = (BranchId, usize);
 
 fn one<T>(mut it: impl Iterator<Item = T>) -> Option<T> {
@@ -15,15 +17,22 @@ fn one<T>(mut it: impl Iterator<Item = T>) -> Option<T> {
 // can return more than one loan, but every end on it must be a failed
 // guard edge. Never infer an arm or a choice from the row or caption.
 fn failure(b: &SingleBody, d: &SingleDot, t: &SingleDot) -> Option<(Key, bool)> {
+    let cfg = &b.model.exec_order;
     let fx = &t.identity.effects;
-    let at = fx.iter().next()?.occurrence.at;
-    let key = *b.guard_arm.get(&at)?;
-    let (failed, _) = b.guard_false_blocks.get(&key)?;
+    let release = &fx.iter().next()?.occurrence;
+    let key = *b.guard_arm.get(&release.at)?;
+    let failed = b.guard_false_blocks.get(&key).map(|m| &m.0);
+    let transfer = d.events.contains(&"move") || d.events.contains(&"duplicate");
+    if failed.is_none() && !transfer {
+        return None;
+    }
     if !fx.iter().all(|e| {
         let cut = &e.occurrence;
         e.role == Fx::BorrowEnd
             && b.guard_arm.get(&cut.at) == Some(&key)
-            && cut.successor.is_some_and(|to| failed.contains(&to.block))
+            && cut
+                .successor
+                .is_some_and(|to| failed.is_none_or(|f| f.contains(&to.block)))
     }) {
         return None;
     }
@@ -69,36 +78,68 @@ fn failure(b: &SingleBody, d: &SingleDot, t: &SingleDot) -> Option<(Key, bool)> 
                     && &e.slot == slot
                     && e.occurrence
                         .successor
-                        .is_some_and(|to| !failed.contains(&to.block))
+                        .is_some_and(|to| failed.is_none_or(|f| !f.contains(&to.block)))
             }))
     {
         return None;
     }
     // A transfer must be downstream of the *successful* end of
     // this loan. A false successor must never run that operation.
-    if d.events.contains(&"move") || d.events.contains(&"duplicate") {
+    if transfer {
         let at = one(d
             .identity
             .effects
             .iter()
             .filter(|e| matches!(e.role, Fx::Move | Fx::Copy))
             .map(|e| e.occurrence.at))?;
-        let reaches = |to: Location| b.model.exec_order.acyclic_reaches(to, at);
+        let reaches = |to: Location| cfg.acyclic_reaches(to, at);
+        // An arm consisting entirely of a macro expansion can lack
+        // a false-block map. Accept only an unambiguous pair of ends
+        // of this guard loan. One edge reaches the binding and the
+        // other cannot. Composite ends must all use that same edge.
+        if failed.is_none() {
+            let cut = release;
+            if !fx
+                .iter()
+                .all(|e| e.occurrence.at == cut.at && e.occurrence.successor == cut.successor)
+                || !cfg.acyclic_reaches(issue, cut.at)
+                || !reaches(cut.at)
+            {
+                return None;
+            }
+        }
         if fx
             .iter()
             .any(|e| e.occurrence.successor.is_some_and(reaches))
             || !d.identity.effects.iter().any(|e| {
                 e.role == Fx::BorrowEnd
                     && &e.slot == slot
-                    && e.occurrence
-                        .successor
-                        .is_some_and(|to| !failed.contains(&to.block) && reaches(to))
+                    && (failed.is_some() || cfg.acyclic_reaches(release.at, e.occurrence.at))
+                    && e.occurrence.successor.is_some_and(|to| {
+                        failed.is_none_or(|f| !f.contains(&to.block)) && reaches(to)
+                    })
             })
         {
             return None;
         }
     }
-    Some((key, complete))
+    // A second explicit borrow inside the guard can have a
+    // separate issue just above the dot. Its use on the dot is
+    // before either conclusion of the original attempt.
+    let tested = !complete
+        && d.identity.effects.iter().any(|e| {
+            e.role == Fx::BorrowEnd
+                && &e.slot != slot
+                && d.identity
+                    .effects
+                    .iter()
+                    .any(|q| q.role == Fx::Borrow && q.slot == e.slot)
+                && e.occurrence.successor.is_some_and(|s| {
+                    cfg.acyclic_reaches(issue, e.occurrence.at)
+                        && fx.iter().all(|f| cfg.acyclic_reaches(s, f.occurrence.at))
+                })
+        });
+    Some((key, complete || tested))
 }
 
 // A second guard may be reached through an end folded into the
@@ -156,7 +197,12 @@ fn next_test(b: &SingleBody, d: &SingleDot, t: &SingleDot) -> Option<(Key, bool)
     (failed && success).then_some((key, true))
 }
 
-fn lane(strokes: &[PendingStroke], key: Key, dot: &SingleDot) -> Option<(usize, usize)> {
+fn lane(
+    strokes: &[PendingStroke],
+    key: Key,
+    dot: &SingleDot,
+    interior: bool,
+) -> Option<(usize, usize)> {
     one(strokes.iter().enumerate().filter_map(|(s, p)| {
         let PendingStroke::Arm(a) = p else {
             return None;
@@ -169,11 +215,15 @@ fn lane(strokes: &[PendingStroke], key: Key, dot: &SingleDot) -> Option<(usize, 
         {
             return None;
         }
-        let j = one(a
-            .segments
-            .iter()
-            .enumerate()
-            .filter_map(|(i, u)| (!u.seg.paint_only && u.seg.p2 == point(dot)).then_some(i)))?;
+        let j = one(a.segments.iter().enumerate().filter_map(|(i, u)| {
+            // A direct mismatch can have an unbroken vertical.
+            // Only look inside it to take a failed release off it.
+            let q = &u.seg;
+            let (x, y) = point(dot);
+            let through =
+                interior && !u.is_jump && q.p1.0 == x && q.p2.0 == x && q.p1.1 < y && y < q.p2.1;
+            (!q.paint_only && (q.p2 == (x, y) || through)).then_some(i)
+        }))?;
         Some((s, j))
     }))
 }
@@ -237,6 +287,63 @@ fn bypass(
     Some((
         end,
         vec![ink(start, mid, loan(), rows), ink(mid, join, after, rows)],
+    ))
+}
+
+// The explicit release belongs to the failed path, even when
+// the same destination is reachable without entering the guard.
+// Join only after it. Keep the release clear of the midpoint
+// where an auxiliary occurrence in the guard can have its axis.
+fn join(
+    d: &SingleDot,
+    t: &SingleDot,
+    issued: bool,
+    left: &PendingArmSeg,
+    r: &PendingArm,
+    j: usize,
+) -> Option<((i64, i64), Vec<PendingArmSeg>)> {
+    let a = &r.segments[j];
+    let b = if a.seg.p2 == point(t) {
+        r.segments.get(j + 1)?
+    } else {
+        a
+    };
+    let (tx, ty) = point(t);
+    if [a, b]
+        .iter()
+        .any(|s| s.seg.paint_only || s.is_jump || s.seg.p1.0 != tx || s.seg.p2.0 != tx)
+        || a.seg.p1.1 > ty - 12.
+        || b.seg.p2.1 < ty + 12.
+        || a.seg.p2.1 != b.seg.p1.1 && a.seg.p2 == point(t)
+        || !matches!(
+            b.seg.state,
+            State::FullPrivilege {
+                s: LineState::Full | LineState::Gray
+            } | State::PartialPrivilege {
+                s: LineState::Full | LineState::Gray
+            }
+        )
+    {
+        return None;
+    }
+    let y = if issued {
+        d.y
+    } else {
+        if left.seg.p1.0 != left.seg.p2.0 || left.seg.p1.1 > left.seg.p2.1 - 12. {
+            return None;
+        }
+        d.y - 12
+    };
+    let x = t.x - (t.x - d.x) / 3;
+    let (from, mid, to) = ((d.x as f64, y as f64), (x as f64, y as f64), (tx, y as f64));
+    let after = if issued { b } else { a };
+    let rows = (d.row, d.row);
+    Some((
+        (x, y),
+        vec![
+            ink(from, mid, loan(), rows),
+            ink(mid, to, after.seg.state.clone(), rows),
+        ],
     ))
 }
 
@@ -354,6 +461,16 @@ pub(super) fn route(
     bodies: &[SingleBody],
     arrows: &mut ModelArrows,
 ) {
+    for d in dots.iter().filter(|d| {
+        !d.dead && !d.exit_spur && d.events.as_slice() == ["owner_drop_at_reassign", "acquire"]
+    }) {
+        if let Some(b) = bodies
+            .iter()
+            .find(|b| b.function.body.index == d.body && !b.guard_false_blocks.is_empty())
+        {
+            guard_store::route(d, b, dots, strokes, lines);
+        }
+    }
     // The approach to a later test can itself become an inner
     // connection. Work inward so all sibling entrances are still
     // available for the proof when we examine them.
@@ -370,7 +487,7 @@ pub(super) fn route(
         }
         let Some(b) = bodies
             .iter()
-            .find(|b| b.function.body.index == d.body && !b.guard_false_blocks.is_empty())
+            .find(|b| b.function.body.index == d.body && !b.guard_arm.is_empty())
         else {
             continue;
         };
@@ -403,8 +520,18 @@ pub(super) fn route(
         };
         let t = &dots[k];
         let next = (key.0, key.1 + 1);
-        let (Some((l, pos)), Some((r, end))) = (lane(strokes, key, d), lane(strokes, next, t))
-        else {
+        let bypassed = b
+            .guard_bypassed_arms
+            .get(&key)
+            .is_some_and(|a| a.contains(&next.1));
+        let separate = bypassed
+            && d.y == t.y
+            && (t.events.as_slice() == ["static_reacquire"]
+                || (issued
+                    && d.events.contains(&"move")
+                    && t.events.as_slice() == ["conditional_release"]));
+        let landing = lane(strokes, next, t, separate);
+        let (Some((l, pos)), Some((r, end))) = (lane(strokes, key, d, false), landing) else {
             continue;
         };
         let (PendingStroke::Arm(left), PendingStroke::Arm(right)) = (&strokes[l], &strokes[r])
@@ -415,11 +542,13 @@ pub(super) fn route(
             continue;
         }
         let rap = left.rap.clone();
-        if b.guard_bypassed_arms
-            .get(&key)
-            .is_some_and(|a| a.contains(&next.1))
-        {
-            let Some(((x, y), parts)) = bypass(d, t, issued, left, pos, right, end) else {
+        let link = if bypassed {
+            let plan = if separate {
+                join(d, t, issued, &left.segments[pos], right, end)
+            } else {
+                bypass(d, t, issued, left, pos, right, end)
+            };
+            let Some(((x, y), parts)) = plan else {
                 continue;
             };
             if dots
@@ -428,10 +557,17 @@ pub(super) fn route(
             {
                 continue;
             }
-            append(d, rap, parts, strokes, lines);
-            dots[k].x = x;
-            dots[k].y = y;
-        } else if issued && d.events.contains(&"static_lend") {
+            if !separate || !issued {
+                append(d, rap, parts, strokes, lines);
+                dots[k].x = x;
+                dots[k].y = y;
+                continue;
+            }
+            Some(((x, y), parts))
+        } else {
+            None
+        };
+        if issued && d.events.contains(&"static_lend") {
             let transfer = d.events.contains(&"move") || d.events.contains(&"duplicate");
             let tail = (d.x, d.y + 12);
             let mut extension = None;
@@ -487,52 +623,73 @@ pub(super) fn route(
                     _ => continue,
                 }
             }
-            let bend =
-                d.y == t.y && end == 1 && right.segments[0].seg.p1.0 != right.segments[0].seg.p2.0;
-            if bend
-                && (t.events.as_slice() != ["conditional_release"]
-                    || dots.iter().enumerate().any(|(j, p)| {
-                        j != k && (p.x - t.x).abs() < 12 && (p.y - t.y - 4).abs() < 12
-                    }))
-            {
-                continue;
-            }
-            // Put the conditional release before a restored solid
-            // approach. An explicit reacquisition at the end of a
-            // live approach still has the shared restriction on it.
-            let mut entrance = point(d);
-            let mut release = None;
-            if d.y == t.y
-                && !bend
-                && (t.events.as_slice() == ["conditional_release"]
-                    || right.segments[..=end]
-                        .iter()
-                        .all(|s| layout::state_is_dashed(&s.seg.state)))
-                && right.segments[..=end].iter().all(|s| {
-                    matches!(
-                        determine_owner_line_styles(&rap, &s.seg.state),
-                        OwnerLine::Solid
-                    )
-                })
-            {
-                // Drop below a shallow incoming diagonal before
-                // crossing over to the next pattern. Otherwise the
-                // incoming paint passes through the release disk.
-                let mid = (d.x + 20, d.y + 3);
-                if dots
-                    .iter()
-                    .any(|p| (mid.0 - p.x).abs() < 12 && (mid.1 - p.y).abs() < 12)
+            let mut landing = None;
+            if let Some((mid, parts)) = link {
+                append(d, rap.clone(), parts, strokes, lines);
+                landing = Some(mid);
+            } else {
+                let bend = d.y == t.y
+                    && end == 1
+                    && right.segments[0].seg.p1.0 != right.segments[0].seg.p2.0;
+                if bend
+                    && (t.events.as_slice() != ["conditional_release"]
+                        || dots.iter().enumerate().any(|(j, p)| {
+                            j != k && (p.x - t.x).abs() < 12 && (p.y - t.y - 4).abs() < 12
+                        }))
                 {
                     continue;
                 }
-                entrance = (mid.0 as f64, mid.1 as f64);
-                release = Some(mid);
-            }
-            let PendingStroke::Arm(right) = &mut strokes[r] else {
-                continue;
-            };
-            if !reroot(right, end, entrance, point(t), bend, lines) {
-                continue;
+                // Put the conditional release before a restored solid
+                // approach. An explicit reacquisition at the end of a
+                // live approach still has the shared restriction on it.
+                let mut entrance = point(d);
+                let mut release = None;
+                if d.y == t.y
+                    && !bend
+                    && (t.events.as_slice() == ["conditional_release"]
+                        || right.segments[..=end]
+                            .iter()
+                            .all(|s| layout::state_is_dashed(&s.seg.state)))
+                    && right.segments[..=end].iter().all(|s| {
+                        matches!(
+                            determine_owner_line_styles(&rap, &s.seg.state),
+                            OwnerLine::Solid
+                        )
+                    })
+                {
+                    // Drop below a shallow incoming diagonal before
+                    // crossing over to the next pattern. Otherwise the
+                    // incoming paint passes through the release disk.
+                    let mid = (d.x + 20, d.y + 3);
+                    if dots
+                        .iter()
+                        .any(|p| (mid.0 - p.x).abs() < 12 && (mid.1 - p.y).abs() < 12)
+                    {
+                        continue;
+                    }
+                    entrance = (mid.0 as f64, mid.1 as f64);
+                    release = Some(mid);
+                }
+                let PendingStroke::Arm(right) = &mut strokes[r] else {
+                    continue;
+                };
+                if !reroot(right, end, entrance, point(t), bend, lines) {
+                    continue;
+                }
+                if bend {
+                    landing = Some((t.x, t.y + 4))
+                } else if let Some(mid) = release {
+                    landing = Some(mid)
+                }
+                if release.is_some() {
+                    append(
+                        d,
+                        rap.clone(),
+                        vec![ink(point(d), entrance, loan(), (d.row, d.row))],
+                        strokes,
+                        lines,
+                    );
+                }
             }
             if let Some(line) = next_stroke {
                 let PendingStroke::Arm(left) = &mut strokes[l] else {
@@ -542,15 +699,6 @@ pub(super) fn route(
                 first.p1.1 = tail.1 as f64;
                 lines[line].0 = first.p1;
             }
-            if release.is_some() {
-                append(
-                    d,
-                    rap.clone(),
-                    vec![ink(point(d), entrance, loan(), (d.row, d.row))],
-                    strokes,
-                    lines,
-                );
-            }
             if let Some(extra) = extension {
                 append(d, rap, vec![extra], strokes, lines)
             }
@@ -559,9 +707,7 @@ pub(super) fn route(
                 dots[i].exit_spur = true;
                 dots[i].exit_junction = Some(tail);
             }
-            if bend {
-                dots[k].y += 4;
-            } else if let Some((x, y)) = release {
+            if let Some((x, y)) = landing {
                 dots[k].x = x;
                 dots[k].y = y;
             }
