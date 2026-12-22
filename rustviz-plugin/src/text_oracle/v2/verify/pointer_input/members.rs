@@ -187,7 +187,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let one = match origin {
             StoreOrigin::Member {
                 operand,
-                copy: true,
+                copy_type: true,
                 ..
             } => Some(*operand),
             StoreOrigin::Aggregate {

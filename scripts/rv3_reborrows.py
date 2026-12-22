@@ -73,6 +73,16 @@ def payload_use(b, i, j, owner, title, checked):
             tag=re.fullmatch(r"In the (\w+) arm, ",seq[k][0])
             if tag and tag[1]!=title:
                 return False
+            # A formatting use may repeat the arm on the binding,
+            # use, and return. The last-use sentence inherits the
+            # immediately preceding use. Check every explicit path
+            # at its own event, including both ends on the return.
+            if shared and size==4:
+                head=seq[k][0]
+                if (head in (f"In the {title} arm, ",f"In the {title}({name}) arm, ")
+                        and [s[0] for s in seq[k:k+size]] == [head,head,"",head]):
+                    return all(qualifier(b,event)(m,seq,k+pos,1) for pos,event in
+                               ((0,i),(1,shared[0]),(3,n),(3,shared[-1])))
             return qualifier(b,i)(m,seq,k,size)
         def match(full,brief):
             hit=t.match(full,brief,context=condition)

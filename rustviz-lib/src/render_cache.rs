@@ -102,6 +102,9 @@ pub(crate) const BUILD_VARS: &[&str] = &[
     "RUSTFLAGS",
     "CARGO_ENCODED_RUSTFLAGS",
     "CARGO_BUILD_RUSTFLAGS",
+    "CARGO_INCREMENTAL",
+    "CARGO_BUILD_INCREMENTAL",
+    "CARGO_PROFILE_DEV_INCREMENTAL",
     "RUSTC",
     "CARGO_BUILD_RUSTC",
     "RUSTC_WRAPPER",
@@ -390,6 +393,15 @@ mod tests {
                 let text = key_text("build", "src", "manifest", "toolchain", vars);
                 assert!(keys.insert(sha_hex(text.as_bytes())));
             }
+        }
+    }
+
+    #[test]
+    fn a_cached_render_cannot_skip_the_other_incremental_mode() {
+        let mut keys = std::collections::BTreeSet::new();
+        for mode in [None, Some("0"), Some("1")] {
+            let vars = mode.into_iter().map(|v| (OsString::from("CARGO_INCREMENTAL"), OsString::from(v)));
+            assert!(keys.insert(key_text("build", "src", "manifest", "toolchain", vars)));
         }
     }
 

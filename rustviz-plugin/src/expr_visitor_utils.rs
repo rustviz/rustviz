@@ -474,7 +474,7 @@ impl ColumnKind {
     };
     if fields {
       ColumnKind::Fields(without_closure_paths(tcx, ty, ty.to_string()))
-    } else if tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty) {
+    } else if tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), tcx.erase_and_anonymize_regions(ty)) {
       ColumnKind::Copy
     } else if ty_is_plain(tcx, ty, owner) {
       ColumnKind::Plain

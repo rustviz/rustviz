@@ -149,6 +149,8 @@ struct Point {
     /// outermost first.
     ancestors: Vec<usize>,
     else_arms: Vec<(u32, usize)>,
+    /// The start of an `if`'s first block (`Points::entries` only).
+    then: bool,
 }
 
 type SourcePos = (u32, usize);
@@ -180,6 +182,9 @@ impl BlockSpan {
 #[derive(Default)]
 struct Points {
     points: Vec<Point>,
+    /// The start of each block whose first statement is on a later line than
+    /// its `{`, as a point after the `{` line (`denials`).
+    entries: Vec<Point>,
     /// Reviewed issue probes may name a local declared in this very block,
     /// even inside a closure or call argument. This prevents a probe from
     /// introducing a capture. The case supplies the MIR body name.
@@ -499,6 +504,14 @@ impl<'ast> Visit<'ast> for Points {
         if !self.unprobeable[func] && (ordinary || !self.pending_probes.is_empty()) {
             let mut locals = HashSet::new();
             let n = b.stmts.len();
+            let commented = self.src.get(open as usize - 1).is_some_and(|l| l.rfind("/*").is_some_and(|a| !l[a..].contains("*/")));
+            if ordinary && !commented && b.stmts.first().is_some_and(|s| line_of(s.span()).0 > open) {
+                self.entries.push(Point {
+                    line: open, func, in_loop: self.loops > 0, ancestors: self.block_stack.clone(),
+                    else_arms: self.else_stack.iter().filter(|(f, _)| *f == func).map(|(_, pos)| *pos).collect(),
+                    then: false,
+                });
+            }
             for (i, st) in b.stmts.iter().enumerate() {
                 if !self.pending_probes.is_empty() {
                     if let syn::Stmt::Local(local) = st {
@@ -530,6 +543,7 @@ impl<'ast> Visit<'ast> for Points {
                         self.points.push(Point {
                             line: end, func, in_loop: self.loops > 0, ancestors: self.block_stack.clone(),
                             else_arms: self.else_stack.iter().filter(|(f, _)| *f == func).map(|(_, pos)| *pos).collect(),
+                            then: false,
                         });
                     }
                     let (name, in_closure) = (self.names[func].clone(), self.closures > 0);
@@ -611,6 +625,8 @@ struct Seg {
     /// A conditional arm's leg (`branch_line`), not the column's own line.
     branch: bool,
     tip: String,
+    /// The Brief style's caption (V2).
+    brief: String,
     imaginary: Option<(u32, usize)>,
     /// Source extent of a conditional with an imaginary arm whose
     /// matching arm exits. No ownership line leaves the conditional.
@@ -703,8 +719,10 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                     continue;
                 }
                 let mut tip = a("data-tooltip-text");
+                let mut brief = a("data-tooltip-brief");
                 if tip.is_empty() {
                     tip = n.parent().and_then(|p| p.attribute("data-tooltip-text")).unwrap_or("").to_owned();
+                    brief = n.parent().and_then(|p| p.attribute("data-tooltip-brief")).unwrap_or("").to_owned();
                 }
                 if tip.is_empty() && part.is_some() {
                     if let Some((id,_))=n.attribute("data-rv-id").and_then(|x|x.rsplit_once('/')) {
@@ -712,6 +730,7 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                             if ["data-rv-var","data-rv-line","data-rv-line-end","data-rv-leg","data-rv-from-site","data-rv-to-site"]
                                 .iter().all(|&k|hit.attribute(k)==n.attribute(k)) {
                                 tip=hit.attribute("data-tooltip-text").unwrap_or_default().to_owned();
+                                brief=hit.attribute("data-tooltip-brief").unwrap_or_default().to_owned();
                             }
                         }
                     }
@@ -729,7 +748,7 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 });
                 let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
                     .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
-                d.segs.push(Seg { id:a("data-rv-id"), hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
+                d.segs.push(Seg { id:a("data-rv-id"), hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), brief: plain(&brief), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
                     stub: n.descendants().any(|c| c.attribute("data-rv-exit-stub") == Some("true")) });
             }
             "header" => {
@@ -847,6 +866,14 @@ const IMAGINARY_MOVE: &str = "considers a path that never runs";
 pub type Skips = BTreeMap<&'static str, usize>;
 
 fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
+    claims_at(pts, d, skips, 0.5)
+}
+
+/// `claims`, read this far down the gap between a line's row and the next.
+/// The renderer puts some of a line's events (what a pattern binds) on rows
+/// of their own below it. A statement added after the line runs after them,
+/// so below the middle only the events still below count.
+fn claims_at(pts: &Points, d: &Drawing, skips: &mut Skips, down: f64) -> Vec<Claim> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for p in &pts.points {
@@ -861,8 +888,9 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
         if next_text.is_empty() || next_text.starts_with("//") {
             continue;
         }
-        let y = (ya + yb) / 2.0;
-        let added_rows = d.dots.iter().any(|x| x.y > ya + 1.0 && x.y < yb - 1.0);
+        let y = ya + (yb - ya) * down;
+        let above = if down > 0.5 { y } else { ya + 1.0 };
+        let added_rows = d.dots.iter().any(|x| x.y > above && x.y < yb - 1.0);
         for (hash, var) in &d.columns {
             // The column's last dot so far in this function. When it is
             // in a conditional's arm and in the point's own block, the
@@ -900,9 +928,12 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                     .filter(|s| &s.hash == hash && s.imaginary.is_none() && !s.stub && !s.state.ends_with("_gray")
                         && crossing(s, y).is_some() && !s.jump.is_some_and(|first| p.line > first))
                     .map(|s| s.leg.as_str()).collect();
-                let deepest = active.iter().copied().max_by_key(|l| l.split('/').count());
+                // (At the start of an `if`'s first block both arms' lanes
+                // leave the fork; its own is numbered 0.)
+                let deepest = active.iter().copied().filter(|l| !p.then || l.ends_with(".0")).max_by_key(|l| l.split('/').count());
+                let sibling = |l: &str, dl: &str| p.then && dl.strip_suffix(".0").is_some_and(|fork| l == format!("{fork}.1"));
                 match deepest {
-                    Some(dl) if !dl.is_empty() && active.iter().all(|l| leg_within(l, dl)) => by_leg = Some(dl.to_owned()),
+                    Some(dl) if !dl.is_empty() && active.iter().all(|l| leg_within(l, dl) || sibling(l, dl)) => by_leg = Some(dl.to_owned()),
                     _ => {
                         *skips.entry("arm leg: the point's path isn't known").or_default() += 1;
                         continue;
@@ -1448,6 +1479,8 @@ pub struct Stats {
     /// chk1: claims that pass by a named drawing convention
     /// (`ORACLE_CONVENTIONS`), by name.
     pub conventions: Skips,
+    /// Of `tested`: sentences that name who holds a borrow (`denials`).
+    pub holders: usize,
 }
 
 /// chk1 (coordinator decision 12-11): drawn states rustc's diagnostic
@@ -1468,6 +1501,7 @@ pub const ORACLE_CONVENTIONS: &[(&str, &str)] = &[
 
 impl Stats {
     pub fn add(&mut self, o: &Stats) {
+        self.holders += o.holders;
         self.programs += o.programs;
         self.claims += o.claims;
         self.tested += o.tested;
@@ -2357,3 +2391,6 @@ pub fn derive_states(src: &str, extra: &[String], explicit: &[IssueProbe]) -> Re
 
 #[path = "permission.rs"]
 pub mod permission;
+
+#[path = "denials.rs"]
+pub mod denials;

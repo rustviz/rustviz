@@ -1607,7 +1607,8 @@ fn overlaps<'tcx>(tcx: TyCtxt<'tcx>, written: rustc_middle::ty::Ty<'tcx>, place:
     let written = match (*written.kind(), through_pointer) {
         (TyKind::Ref(_, pointee, m), true) if m.is_mut() => pointee,
         (TyKind::RawPtr(..), true) => return true,
-        (TyKind::Ref(_, pointee, _), true) if !pointee.is_freeze(tcx, rustc_middle::ty::TypingEnv::fully_monomorphized()) => pointee,
+        (TyKind::Ref(_, pointee, _), true) if !tcx.erase_and_anonymize_regions(pointee)
+            .is_freeze(tcx, rustc_middle::ty::TypingEnv::fully_monomorphized()) => pointee,
         // (Nothing is written through a shared reference to frozen data.)
         (TyKind::Ref(..), true) => return false,
         (_, true) => return contains(tcx, written, place, true, &mut Vec::new()),

@@ -730,6 +730,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 MarkWitness::Point(Cut::At(a)) if self.reachable.contains(&a) => (a, None),
                 _ => continue,
             };
+            if matches!((&r.question, to), (Question::Change(id, Some(_), None), Some(_)) if state.behind_ended(id, at)) {
+                continue;
+            }
             if !nodes.is_empty() {
                 let n = nodes[r.node];
                 if n.attribute("data-rv-kind") != Some("dot")

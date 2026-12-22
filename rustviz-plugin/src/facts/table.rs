@@ -620,6 +620,9 @@ struct LoopCells {
     /// (`LoopState::next_iteration`): what a pass brings round to the head.
     /// `None` where no back edge runs.
     next_iteration: Option<(Cells, SyntheticCells)>,
+    /// The variables every drawn pass gives away (`LoopChange::given_up`),
+    /// even where it then gives them a new value.
+    given_up: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -1089,13 +1092,19 @@ impl StateTable {
     /// the first test, before any pass ran, the value is still there.
     /// (Not a `break` in the body: that is no `Exhaustion` edge. Not a
     /// loop no back edge of which runs: nothing comes round.)
+    /// G1 B: so too where every drawn pass gives the value away
+    /// (`LoopChange::given_up`), even if it comes round with a new one: no
+    /// drawn pass brings the value from the head to the loop's end.
     pub(crate) fn exhaustion_keeps_what_pass_ends(&self, function: FunctionStart, column: RowPlanColumn<'_>,
         loop_id: rustc_hir::HirId,
     ) -> bool {
         let Some(cells) = self.bodies.get(&function.body).and_then(|body| body.loops.get(&loop_id)) else { return false };
         let has_value = |(named, synthetic): &(Cells, SyntheticCells)| RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
             .map(|observed| match observed.cell { Ok(cell) => cell.init.has_value(), Err(cell) => cell.init.has_value() });
-        cells.next_iteration.as_ref().and_then(has_value) == Some(false)
+        let given_up = || crate::text_oracle::v2::enabled() && cells.exhaustion.iter().any(|(named, synthetic)|
+            RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
+                .is_some_and(|observed| observed.cell.is_ok_and(|cell| cells.given_up.contains(&cell.name))));
+        (cells.next_iteration.as_ref().and_then(has_value) == Some(false) || given_up())
             && cells.exhaustion.iter().any(|edge| has_value(edge) == Some(true))
     }
 
@@ -1475,7 +1484,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), released_inside: state.released_inside.clone(),
             exhaustion: state.edges.iter().filter(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion)
                 .map(|e| (cells_of(&e.state), e.state.synthetic.clone())).collect(),
-            next_iteration: state.next_iteration.as_ref().map(|st| (cells_of(st), st.synthetic.clone())) })).collect();
+            next_iteration: state.next_iteration.as_ref().map(|st| (cells_of(st), st.synthetic.clone())),
+            given_up: state.changes.iter().filter(|(_, change)| change.given_up).map(|(name, _)| name.clone()).collect() })).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
             .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();

@@ -29,7 +29,7 @@ fn shared(w: &MarkWitness) -> Option<(Location, &[Choice])> {
     }
 }
 
-fn written_branch<'tcx>(
+pub(super) fn written_branch<'tcx>(
     c: &Compiler<'_, 'tcx>,
     node: roxmltree::Node<'_, '_>,
 ) -> Option<(&'tcx hir::Expr<'tcx>, usize)> {
@@ -57,7 +57,7 @@ fn written_branch<'tcx>(
     Some((expr, index))
 }
 
-fn body_of<'tcx>(expr: &'tcx hir::Expr<'tcx>, index: usize) -> Option<&'tcx hir::Expr<'tcx>> {
+pub(in super::super) fn body_of<'tcx>(expr: &'tcx hir::Expr<'tcx>, index: usize) -> Option<&'tcx hir::Expr<'tcx>> {
     match expr.kind {
         ExprKind::If(_, yes, _) if index == 0 => Some(yes),
         ExprKind::If(_, _, Some(no)) if index == 1 => Some(no),
@@ -139,14 +139,16 @@ impl<'tcx> State<'_, 'tcx> {
         node: roxmltree::Node<'_, '_>,
         rows: &marks::Rows,
     ) -> Option<()> {
-        let Fact::Access {
-            place,
-            access: Access::Moved { possible: true },
-            ..
-        } = &proof.fact
+        let Fact::Access { place, access, .. } = &proof.fact
         else {
             return None;
         };
+        let partial = matches!(access, Access::PartMoved {
+            missing: Some(_), readable: Some(_),
+        });
+        if !partial && !matches!(access, Access::Moved { possible: true }) {
+            return None;
+        }
         let w = &proof.domain.witness;
         let (at, after) = match w {
             MarkWitness::Span { from, to } => {
@@ -199,6 +201,7 @@ impl<'tcx> State<'_, 'tcx> {
         let mut work = vec![*at];
         let mut seen = BTreeSet::new();
         let mut checked = BTreeSet::new();
+        let mut checked_parts = BTreeSet::new();
         let mut real = BTreeSet::new();
         while let Some(q) = work.pop() {
             if !seen.insert(q) {
@@ -223,12 +226,80 @@ impl<'tcx> State<'_, 'tcx> {
                         real.insert((k, r));
                     } else if k == paths[0] {
                         checked.insert(r);
+                    } else {
+                        checked_parts.insert((k, r));
                     }
                 }
                 work.push(r);
             }
         }
-        if checked.len() != 1 || real.len() != 1 {
+        // An irrefutable pattern can also have *only* a checked
+        // field move. The actual arm keeps the entire owner, but
+        // the compiler rejects a whole use starting at the merge.
+        // Require the same incoming edges for parent and child.
+        if checked.is_empty() && real.is_empty() && checked_parts.len() == 1 {
+            let &(path, moved) = checked_parts.first()?;
+            let field = c.named(self.md.move_paths[path].place)?;
+            let span = c.mir.source_info(moved).span;
+            if span.is_dummy() || span.from_expansion() || c.mir[moved.block].is_cleanup
+                || !matches!(field.id.projection.as_slice(), [crate::facts::EndProjection::Field(_)])
+                || !preds.iter().any(|&q| c.real_edge(q, *at))
+                || !preds.iter().filter(|&&q| c.real_edge(q, *at)).all(|&q| {
+                    self.seek(q, true);
+                    paths.iter().all(|&i| self.init.get().contains(i) && !self.uninit.get().contains(i))
+                }) {
+                return None;
+            }
+            let line = rows.get(&c.tcx.row_of(span).0)?.0;
+            let lo = node.attribute("data-rv-line")?.parse::<usize>().ok()?;
+            let hi = node.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+            if lo >= hi || if after { line >= lo } else { !(lo..hi).contains(&line) } {
+                return None;
+            }
+            // "That line never runs" is stronger than absence of the
+            // MoveOut on executable paths. Reject a shared source row.
+            if c.reachable.iter().any(|&q| {
+                let src = c.mir.source_info(q).span.source_callsite();
+                !src.is_dummy() && rows.get(&c.tcx.row_of(src).0).is_some_and(|r| r.0 == line)
+            }) {
+                return None;
+            }
+            let other = match access {
+                Access::PartMoved { missing: Some(m), readable: Some(r) }
+                    if m == &field && place == &whole && r.id.local == field.id.local
+                    && r.id != field.id && matches!(r.id.projection.as_slice(),
+                        [crate::facts::EndProjection::Field(_)]) => Some(r.clone()),
+                Access::Moved { possible: true } if place == &field => None,
+                _ => return None,
+            };
+            let (run, _) = Self::sampling_points(c, w)?;
+            if !run.contains(at) {
+                return None;
+            }
+            for &q in &run {
+                self.seek(q, false);
+                if !self.init.get().contains(path) || !self.uninit.get().contains(path)
+                    || !self.moved_before(c, path, q) || self.reaching_move(c, path, q, true)
+                    || !at.dominates(q, c.mir.basic_blocks.dominators())
+                {
+                    return None;
+                }
+                if let Some(r) = &other {
+                    self.field_readable(c, Self::product_place(c, &r.id)?)?;
+                }
+            }
+            proof.evidence.push_str(&format!(
+                "; checked field MoveOut {path:?} at {moved:?}, real entries to {at:?} initialized, merged cuts {run:?}"
+            ));
+            if let Fact::Access { access, .. } = &mut proof.fact {
+                *access = match other {
+                    Some(readable) => Access::CheckedField { field, readable, line, merge: if after { lo } else { hi } },
+                    None => Access::CheckedMove { line, only_dead: true },
+                };
+            }
+            return Some(());
+        }
+        if partial || checked.len() != 1 || real.len() != 1 {
             return None;
         }
         let moved = *checked.first()?;
@@ -843,7 +914,7 @@ impl<'tcx> State<'_, 'tcx> {
         Some(())
     }
 
-    fn arm_ends(
+    pub(super) fn arm_ends(
         c: &Compiler<'_, 'tcx>,
         arm: rustc_span::Span,
         at: Location,
@@ -933,7 +1004,15 @@ impl<'tcx> State<'_, 'tcx> {
         entries: &BTreeSet<Location>,
         source: String,
     ) -> Option<(Fact, String, MarkWitness, Vec<Named>)> {
-        if entries.is_empty() || c.shadowed.contains(&slot.local) || !slot.projection.is_empty() {
+        if entries.is_empty() || c.shadowed.contains(&slot.local) {
+            return None;
+        }
+        // A tuple or struct field has its own MovePath. At a shared
+        // entry that field can look only possibly moved even when its
+        // payload was taken on every normal exit from this very arm.
+        // Never substitute the ancestor's initialization or a sibling.
+        let field = !slot.projection.is_empty();
+        if !slot.projection.iter().all(|x| matches!(x, crate::facts::EndProjection::Field(_))) {
             return None;
         }
         let exact = Self::product_place(c, slot)?;
@@ -941,6 +1020,9 @@ impl<'tcx> State<'_, 'tcx> {
         let paths = self.field_paths(exact)?;
         let root = *paths.first()?;
         if paths.len() < 2 || place.ty != Category::Value {
+            return None;
+        }
+        if field && (place.id != *slot || self.md.move_paths[root].place != exact) {
             return None;
         }
         let mut all = BTreeSet::new();
@@ -976,6 +1058,11 @@ impl<'tcx> State<'_, 'tcx> {
         }
         let certain = definite?;
         let possible = certain.is_empty();
+        // A field with different moves on the alternatives retains
+        // its original conditional proof. There is no universal move.
+        if field && (possible || all != certain) {
+            return None;
+        }
         // Separate possible moves do not establish co-occurrence.
         if possible && all.len() != 1 {
             return None;
@@ -1160,6 +1247,9 @@ impl<'tcx> State<'_, 'tcx> {
         let MarkWitness::Span { from, to } = &r.domain.witness else {
             return None;
         };
+        if !slot.projection.is_empty() {
+            return None;
+        }
         let ([Cut::OnEdge(exit, at)], [Cut::Before(stop)]) = (from.as_slice(), to.as_slice())
         else {
             return None;
@@ -1539,6 +1629,104 @@ impl<'tcx> State<'_, 'tcx> {
         Some(())
     }
 
+    // A break with a value can share the drawn height of an
+    // executable tail which it skips. Locate the actual labelled
+    // block by its two Gotos and the resolved HIR destination.
+    pub(in super::super) fn block_join(
+        &mut self,
+        c: &Compiler<'_, 'tcx>,
+        p: &Proven,
+        node: roxmltree::Node<'_, '_>,
+        rows: &marks::Rows,
+    ) -> Option<[Location; 4]> {
+        let Fact::Access { place, access: Access::Moved { possible: true }, .. } = &p.fact else {
+            return None;
+        };
+        let MarkWitness::DrawnSpan { from: Cut::OnEdge(exit, join), to, avoid, .. } = &p.domain.witness else {
+            return None;
+        };
+        if !place.id.projection.is_empty() || p.cue.is_some() || p.arm.is_some()
+            || node.attribute("data-rv-kind") != Some("branch_line")
+            || node.attribute("data-rv-leg").is_some_and(|s| !s.is_empty())
+            || !matches!(to.as_slice(), [Cut::Before(target)] if target == join)
+            || !c.real_edge(*exit, *join) || join.statement_index != 0
+        {
+            return None;
+        }
+        let mut prior = c.prev.get(join)?.iter().copied()
+            .filter(|&q| q != *exit && c.real_edge(q, *join) && !c.mir[q.block].is_cleanup);
+        let tail = prior.next()?;
+        let scope = c.mir.source_info(*exit).span;
+        if prior.next().is_some() || !avoid.contains(&Cut::OnEdge(tail, *join))
+            || scope.is_dummy() || scope.from_expansion() || scope != c.mir.source_info(tail).span
+            || [tail, *exit].iter().any(|&q| !matches!(c.term(q), Some(TerminatorKind::Goto { target })
+                if target.start_location() == *join))
+        {
+            return None;
+        }
+        let owner = c.tcx.local_def_id_to_hir_id(c.mir.source.def_id().as_local()?).owner;
+        let nodes = &c.tcx.hir_owner_nodes(owner).nodes;
+        let mut blocks = nodes.iter().filter_map(|n| {
+            let Node::Expr(e) = n.node else { return None };
+            let ExprKind::Block(b, Some(_)) = e.kind else { return None };
+            (e.span == scope).then_some((b, e.hir_id))
+        });
+        let (block, id) = blocks.next()?;
+        let value = block.expr?.span;
+        if blocks.next().is_some() || value.from_expansion() || !(0..tail.statement_index).any(|i|
+            c.mir.source_info(Location { block: tail.block, statement_index: i }).span == value)
+        {
+            return None;
+        }
+        let mut jumps = nodes.iter().filter_map(|n| {
+            let Node::Expr(e) = n.node else { return None };
+            let ExprKind::Break(dest, Some(arg)) = e.kind else { return None };
+            let to = dest.target_id.ok()?;
+            (to == id || to == block.hir_id).then_some((e.span, arg.span))
+        });
+        let (jump, arg) = jumps.next()?;
+        let lo = node.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let hi = node.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+        if jumps.next().is_some() || jump.from_expansion() || arg.from_expansion()
+            || !scope.contains(jump) || rows.get(&c.tcx.end_row_of(jump).0)?.0 != lo
+            || rows.get(&c.tcx.end_row_of(scope).0)?.0 != hi || lo >= hi
+        {
+            return None;
+        }
+        let LookupResult::Exact(path) = self.md.rev_lookup.find(Place::from(place.id.local).as_ref()) else {
+            return None;
+        };
+        let mut moves = c.reachable.iter().copied().filter(|&q| {
+            !c.mir[q.block].is_cleanup && arg.contains(c.mir.source_info(q).span)
+                && self.md.loc_map[q].iter().any(|&m| self.md.moves[m].path == path)
+        });
+        let issue = moves.next()?;
+        if moves.next().is_some() { return None }
+        // The only normal continuation of this occurrence reaches
+        // the break edge. A move elsewhere in the block cannot qualify.
+        let mut at = issue;
+        let mut seen = BTreeSet::new();
+        while at != *exit {
+            if !seen.insert(at) { return None }
+            let mut next = c.next.get(&at)?.iter().copied()
+                .filter(|&q| c.real_edge(at, q) && !c.mir[q.block].is_cleanup);
+            let one = next.next()?;
+            if next.next().is_some() { return None }
+            at = one;
+        }
+        self.seek(tail, false);
+        if self.uninit.get().contains(path) || !self.init.get().contains(path) { return None }
+        for &at in [exit, join] {
+            self.seek(at, false);
+            if !self.uninit.get().contains(path) || !self.init.get().contains(path)
+                || !self.reaching_move(c, path, at, true)
+            {
+                return None;
+            }
+        }
+        Some([issue, *exit, tail, *join])
+    }
+
     pub(super) fn resolve_arrival(
         &mut self,
         c: &mut Compiler<'_, 'tcx>,
@@ -1571,7 +1759,7 @@ impl<'tcx> State<'_, 'tcx> {
         if partial && self.before_brace(c, p, node, rows).is_some() {
             return Some(());
         }
-        if !partial && !boxed && self.checked_with_part(c, p, node, rows).is_some() {
+        if !boxed && self.checked_with_part(c, p, node, rows).is_some() {
             return Some(());
         }
         let Fact::Access { place, .. } = &p.fact else {
@@ -1643,7 +1831,11 @@ impl<'tcx> State<'_, 'tcx> {
                 return None;
             }
             if let Fact::Access { access, .. } = &mut p.fact {
-                *access = Access::CheckedMove { line };
+                let only_dead = !c.reachable.iter().any(|&q| {
+                    let src = c.mir.source_info(q).span.source_callsite();
+                    !src.is_dummy() && rows.get(&c.tcx.row_of(src).0).is_some_and(|r| r.0 == line)
+                });
+                *access = Access::CheckedMove { line, only_dead };
             }
             p.evidence.push_str(&format!(
                 "; MoveOut at {moved:?} only checked, all real entries to {at:?} initialized"

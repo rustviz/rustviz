@@ -792,6 +792,10 @@ pub struct LoopChange {
     pub moved_at_break: bool,
     pub branch_move: bool,
     pub moved_at_exhaustion: bool,
+    /// The value a pass starts with is moved on every path from the head
+    /// to the end of the body, or to a `break` where no path gets to the
+    /// end. (Not by a move whose own row gives a new value.)
+    pub given_up: bool,
 }
 
 #[derive(Default)]

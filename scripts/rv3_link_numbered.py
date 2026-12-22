@@ -193,7 +193,7 @@ def unused(b, i, n, pos, h):
             hit = t.match(phrase, phrase, context=uncued)
         elif m.role == "dot":
             hit = t.match(quote(f"This function returns without using the caller’s reference in parameter {pos}."),
-                          quote(f"Leave parameter {pos} unused."), context=uncued)
+                          quote(f"parameter {pos} isn’t used."), context=uncued)
         else:
             continue
         if hit and all(seq.count(seq[j]) == 1 for seq, (j, _) in zip(t.words, hit[1:], strict=True)):

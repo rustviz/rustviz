@@ -160,6 +160,47 @@ impl std::ops::Deref for Operands {
         &self.events
     }
 }
+impl Operands {
+    /// When the base is partially moved, can that loss only have
+    /// been a move of the entire referent? A move of a nested field
+    /// could still leave another field readable.
+    pub(crate) fn only_referent_moves(&self, owner: &PlaceId) -> bool {
+        let mut found = false;
+        for e in self.values().filter(|e| !e.cleanup) {
+            for (_, place, kind, _) in &e.inputs {
+                if *kind != Kind::Move || !owner.contains(place) || place == owner {
+                    continue;
+                }
+                if !place.projection[owner.projection.len()..].iter()
+                    .all(|part| matches!(part,crate::facts::EndProjection::Deref)) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// A different array element may still need drop. It is not an
+    /// ordinary field that the program can access by name.
+    pub(crate) fn array_pattern_moves(&self, owner: &PlaceId) -> bool {
+        use crate::facts::EndProjection::{ConstantIndex, Subslice};
+        let mut found = false;
+        for e in self.values().filter(|e| !e.cleanup) {
+            for (_, place, kind, _) in &e.inputs {
+                if *kind != Kind::Move || !owner.contains(place) || place == owner {
+                    continue;
+                }
+                if !matches!(place.projection.get(owner.projection.len()),
+                    Some(ConstantIndex { .. } | Subslice { .. })) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+}
 mod wording;
 mod places;
 mod references;

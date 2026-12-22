@@ -2,11 +2,28 @@
 //! their words only if the switch accounts for both and the effect
 //! is identical. Both occurrences keep their original certificates.
 use super::*;
+mod after_question;
+mod condition;
+mod first_match;
+pub(super) mod optional;
+mod ordinal;
+pub(in super::super) use ordinal::Part as InputWords;
+pub(in super::super) use condition::{Outcome,Reading};
+pub(in super::super) use condition::GuardedMove;
+pub(super) use condition::component_parent;
+mod hidden;
+mod invocation;
+pub(in super::super) use invocation::{Expansion, Part as MacroPart};
+pub(in super::super) use hidden::Invocation;
 mod contents;
 mod questions;
+pub(super) mod returning;
 pub(super) use questions::name_operands;
 pub(in super::super) use contents::Contents;
 pub(super) use contents::explain;
+pub(super) use contents::selected_field;
+pub(super) use contents::owned_variant;
+pub(super) use contents::{concrete_part,concrete_field};
 pub(super) mod returns;
 pub(in super::super) use returns::BoundReturns;
 
@@ -95,7 +112,45 @@ fn exit(p: &Proven) -> Option<(&Named, Location, bool)> {
         .then_some((place, at, resource))
 }
 
-fn common(mir: &Body<'_>, p: &Proven, q: &Proven) -> Option<()> {
+struct Ends<'a> {
+    place: &'a Named,
+    resource: bool,
+    switch: Location,
+    points: [Location; 2],
+}
+
+impl Ends<'_> {
+    // Check the entire set, including any separately proved residual.
+    // A resource needs one distinct StorageDead after each direct drop.
+    fn complete(&self, mir: &Body<'_>, residual: Option<Location>) -> bool {
+        self.complete_many(mir,residual.into_iter())
+    }
+
+    fn complete_many(&self,mir:&Body<'_>,mut residuals:impl Iterator<Item=Location>)->bool {
+        let local = self.place.id.local;
+        let ends = storage_ends(mir, local);
+        let mut points = BTreeSet::from(self.points);
+        if points.len()!=self.points.len() || residuals.any(|at| !points.insert(at)) {
+            return false;
+        }
+        if !self.resource {
+            return ends == points;
+        }
+        if direct_drops(mir, local) != points || ends.len() != points.len() {
+            return false;
+        }
+        let mut after = BTreeSet::new();
+        for at in points {
+            let TerminatorKind::Drop { target, .. } = mir[at.block].terminator().kind else {
+                return false;
+            };
+            after.insert(target.start_location());
+        }
+        after == ends
+    }
+}
+
+fn shared_switch<'a>(mir: &Body<'_>, p: &'a Proven, q: &Proven) -> Option<Ends<'a>> {
     let (l, a, left) = exit(p)?;
     let (r, b, right) = exit(q)?;
     let (switch, x) = p.arm()?;
@@ -130,27 +185,12 @@ fn common(mir: &Body<'_>, p: &Proven, q: &Proven) -> Option<()> {
     {
         return None;
     }
-    let local = l.id.local;
-    let ends = storage_ends(mir, local);
-    let points = BTreeSet::from([a, b]);
-    if left {
-        if direct_drops(mir, local) != points {
-            return None;
-        }
-        let mut after = BTreeSet::new();
-        for at in points {
-            let TerminatorKind::Drop { target, .. } = mir[at.block].terminator().kind else {
-                return None;
-            };
-            after.insert(target.start_location());
-        }
-        if after.len() != 2 || after != ends {
-            return None;
-        }
-    } else if ends != points {
-        return None;
-    }
-    Some(())
+    Some(Ends {
+        place: l,
+        resource: left,
+        switch,
+        points: [a, b],
+    })
 }
 
 // Preserve a stronger joint result when choosing short local
@@ -164,7 +204,7 @@ pub(super) fn joint_ends(mir: &Body<'_>, proofs: &[Proven]) -> BTreeSet<usize> {
         let Some((place,_,drop))=exit(p) else {continue};
         let Some((split,_))=p.arm() else {continue};
         if let Some(j)=candidates.insert((place.id.local,drop,split),i) {
-            if common(mir,&proofs[j],p).is_some() {
+            if shared_switch(mir,&proofs[j],p).is_some_and(|ends| ends.complete(mir, None)) {
                 paired.extend([j,i]);
             }
         }
@@ -175,8 +215,10 @@ pub(super) fn joint_ends(mir: &Body<'_>, proofs: &[Proven]) -> BTreeSet<usize> {
 pub(in super::super) fn pair(
     tcx: TyCtxt<'_>,
     owners: &BTreeMap<u32, rustc_hir::def_id::LocalDefId>,
-    proofs: &mut [Proven],
+    printed: &mut Vec<Proven>,
+    first: usize,
 ) {
+    let proofs=&mut printed[first..];
     let mut last = BTreeMap::new();
     for j in 0..proofs.len() {
         returns::separate(tcx, owners, &mut proofs[j]);
@@ -185,21 +227,56 @@ pub(in super::super) fn pair(
             continue;
         };
         let left = &proofs[i];
-        if left.domain.body != right.domain.body || exit(left).is_none() || exit(right).is_none() {
+        if let Some(phrase) = returning::share_argument_boundary(left, right) {
+            proofs[j].execution.phrase = Some(phrase);
             continue;
         }
+        if left.domain.body != right.domain.body {
+            continue;
+        }
+        let chain=matches!(left.cue(),Some(Cue::All(_))) && right.cue().is_none()
+            && matches!((left.fact(),right.fact()),(Fact::StorageEnd{..},Fact::StorageEnd{..}));
+        let ordinary=exit(left).is_some() && exit(right).is_some();
+        if !(ordinary || chain) {continue}
         let Some(&id) = owners.get(&left.domain.body.def_index()) else {
             continue;
         };
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-        if common(mir, left, right).is_none() {
-            continue;
+        if chain {
+            if let Some(phrase)=first_match::pair(tcx,mir,left,right,proofs) {
+                proofs[i].execution.phrase=Some(phrase);
+                proofs[j].execution.phrase=Some(templates::Phrase::FirstMatchEnd);
+                continue
+            }
         }
+        if !ordinary {continue}
+        let Some(ends) = shared_switch(mir, left, right) else {
+            continue;
+        };
+        let (phrase,extra) = if ends.complete(mir, None) {
+            (templates::Phrase::EitherScope,Vec::new())
+        } else {
+            // The earlier return has its own words. Under a qualified
+            // heading keep any variant detail identical on both sides.
+            if left.execution.scope_contents != right.execution.scope_contents {
+                continue;
+            }
+            let Some(phrase) = after_question::phrase(tcx, mir, &ends, left, proofs) else {
+                continue;
+            };
+            phrase
+        };
         // One sentence for two paths cannot identify only one variant.
         if left.execution.scope_contents != right.execution.scope_contents {
             proofs[j].execution.scope_contents = Some(Box::new(Contents::Unknown));
         }
-        proofs[i].execution.phrase = Some(templates::Phrase::EitherScope);
+        for (index,text) in extra {
+            proofs[index].execution.phrase=Some(text);
+        }
+        proofs[i].execution.phrase = Some(phrase);
         proofs[j].execution.phrase = Some(templates::Phrase::EitherOutcome);
     }
+    condition::qualify(tcx, owners, proofs);
+    invocation::qualify(tcx, owners, proofs);
+    ordinal::arrange(tcx,owners,printed,first);
 }

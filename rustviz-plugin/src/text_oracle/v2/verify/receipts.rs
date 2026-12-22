@@ -4,6 +4,40 @@
 use super::*;
 
 impl<'tcx> Compiler<'_, 'tcx> {
+    // Only str::eq with a compiler string constant. This receipt
+    // serves both the transfer of a result and the tested edge.
+    pub(super) fn tested_string(
+        &self,
+        func: &Operand<'tcx>,
+        q: Place<'tcx>,
+        arg: &Operand<'tcx>,
+    ) -> Option<String> {
+        let (id, _) = func.const_fn_def()?;
+        if self.tcx.trait_of_assoc(id)? != self.tcx.lang_items().eq_trait()?
+            || self.tcx.opt_item_name(id)?.as_str() != "eq"
+            || !matches!(q.ty(self.mir, self.tcx).ty.kind(), ty::Str)
+        {
+            return None;
+        }
+        let Operand::Constant(c) = arg else {
+            return None;
+        };
+        if !matches!(c.const_.ty().kind(),ty::Ref(_,t,m) if !m.is_mut() && matches!(t.kind(),ty::Str))
+        {
+            return None;
+        }
+        let bytes = match c.const_ {
+            Const::Val(value, _) => value.try_get_slice_bytes_for_diagnostics(self.tcx)?,
+            Const::Ty(_, value) => value.try_to_value()?.try_to_raw_bytes(self.tcx)?,
+            _ => return None,
+        };
+        let text = std::str::from_utf8(bytes).ok()?;
+        if text.len() > 24 || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        Some(text.to_owned())
+    }
+
     pub(super) fn result_name(&self, at: Location, func: &Operand<'tcx>) -> Option<String> {
         if self.mir.source_info(at).span.from_expansion() {
             if let Some(writer) = self.writer(at) {
@@ -174,35 +208,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 "the closure call".into(),
             )
         } else {
-            let (id, _) = func.const_fn_def()?;
-            if self.tcx.trait_of_assoc(id)? != self.tcx.lang_items().eq_trait()?
-                || self.tcx.opt_item_name(id)?.as_str() != "eq"
-                || borrow != "shared"
-                || !matches!(k, BorrowKind::Shared)
-                || !matches!(q.ty(self.mir, self.tcx).ty.kind(), ty::Str)
-                || args.len() != 2
-            {
-                return None;
-            }
-            let Operand::Constant(c) = &args[1].node else {
-                return None;
-            };
-            if !matches!(c.const_.ty().kind(),ty::Ref(_,t,m) if !m.is_mut() && matches!(t.kind(),ty::Str))
-            {
-                return None;
-            }
-            let bytes = match c.const_ {
-                Const::Val(value, _) => value.try_get_slice_bytes_for_diagnostics(self.tcx)?,
-                Const::Ty(_, value) => value.try_to_value()?.try_to_raw_bytes(self.tcx)?,
-                _ => return None,
-            };
-            let text = std::str::from_utf8(bytes).ok()?;
-            if text.len() > 24 || !text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if borrow != "shared" || !matches!(k, BorrowKind::Shared) || args.len() != 2 {
                 return None;
             }
             (
                 RelayMode::Tested {
-                    literal: text.to_owned(),
+                    literal: self.tested_string(func, *q, &args[1].node)?,
                     selected,
                     consumer,
                 },
