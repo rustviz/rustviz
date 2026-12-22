@@ -481,7 +481,7 @@ fn collect_let_bindings_and_jumps<'tcx>(
     let whole_of = |span: rustc_span::Span| -> BTreeSet<rustc_middle::mir::Location> {
         body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
             .map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-            .filter(|&l| body.source_info(l).span.source_callsite() == span).collect()
+            .filter(|&l| body.source_info(l).span.source_callsite().with_parent(None) == span.with_parent(None)).collect()
     };
     let inner_of = |init: &rustc_hir::Expr<'_>| -> BTreeSet<BranchId> {
         facts.switches.iter().filter_map(|switch| switch.branch.filter(|b| *b != init.hir_id))
