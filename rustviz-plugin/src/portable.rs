@@ -218,6 +218,7 @@ const MAX_POLONIUS_WORK: usize = 15_000_000;
 /// in a function of 24 lines.
 fn polonius_work(input: &PoloniusInput) -> usize {
   let places = input.cfg_edge.len() * (input.path_is_var.len() + input.child_path.len()) + 2 * input.subset_base.len();
+  if places > MAX_POLONIUS_WORK { return places; }
   let mut outlives: Vec<_> = input.subset_base.iter().map(|&(a, b, point)| (point, a.as_u32(), b.as_u32())).collect();
   outlives.sort_unstable();
   // (Most points have the relations of the point before.)
