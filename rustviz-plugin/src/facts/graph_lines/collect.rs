@@ -18,20 +18,21 @@ use rustc_middle::ty::TyCtxt;
 use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> crate::facts::marks::Marks {
+/// A body's columns, ready to be drawn.
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> super::marks::Lines {
     let (graph, meaning) = graph(tcx, bwf, facts, jumps, drawing);
-    let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
-    let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let name = format!("{name}.b{}", graph.body);
     let drawn = super::lines::draw(&graph);
-    let out = |ext: &str, text: String| if let Err(e) = std::fs::write(dir.join(format!("{name}.{ext}")), text) {
-        eprintln!("rustviz: couldn't write {name}.{ext}: {e}");
-    };
-    out("graph", graph.to_text());
-    out("lines", super::lines::to_text(&drawn));
-    let dashes = match std::env::var("RV3_GRAPH_LINES_DASH").as_deref() { Ok("one") => super::svg::Dashes::One, Ok("other") => super::svg::Dashes::Other, _ => super::svg::Dashes::Two };
-    out("svg", super::svg::render(&graph, &drawn, dashes).text);
-    super::marks::marks(&graph, &drawn, &meaning)
+    if let Some(dir) = std::env::var_os("RV3_GRAPH_LINES_OUT").map(std::path::PathBuf::from) {
+        let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+        let name = format!("{name}.b{}", graph.body);
+        let out = |ext: &str, text: String| if let Err(e) = std::fs::write(dir.join(format!("{name}.{ext}")), text) {
+            eprintln!("rustviz: couldn't write {name}.{ext}: {e}");
+        };
+        out("graph", graph.to_text());
+        out("lines", super::lines::to_text(&drawn));
+        out("svg", super::svg::render(&graph, &drawn));
+    }
+    super::marks::shown(&graph, drawn, &meaning)
 }
 
 /// A part of a value that is put together at a point.
@@ -328,5 +329,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
         columns.push((column, events));
     }
-    (g, Meaning { points: points.iter().map(|p| p.at).collect(), columns })
+    let mut instruction = vec![None; g.nodes.len()];
+    for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
+    (g, Meaning { points: points.iter().map(|p| p.at).collect(), at: instruction, columns })
 }

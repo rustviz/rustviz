@@ -23,6 +23,9 @@ mod split_joins;
 #[path = "reference_ends.rs"]
 mod reference_ends;
 
+#[path = "graph_page.rs"]
+mod graph_page;
+
 use super::*;
 use crate::facts::draw_model::sites::{FlowRole, SiteId, SiteOrigin};
 
@@ -42,8 +45,10 @@ pub(super) fn render_with(
 ) -> (i64, i32) {
     let plan_only = plan_out.is_some();
     let mut rs = RenderState::new(bodies, output, vd, layout, registry, width, plan_only, rctx);
-    for (&hash, timeline) in &vd.timelines {
-        render_timeline_column(&mut rs, hash, timeline);
+    if crate::facts::graph_lines::enabled() { graph_page::draw(&mut rs); } else {
+        for (&hash, timeline) in &vd.timelines {
+            render_timeline_column(&mut rs, hash, timeline);
+        }
     }
     let y_of_fn = |row: usize| rs.display.get(&ModelRow(row)).map(|&SvgRow(r)| (r, get_y_axis_pos(r)));
     let mut arrows = model_arrow_events(
@@ -4982,6 +4987,7 @@ fn fold_floating_dots_and_emit_pending_dots(
             identity,
             drops: members.get(&(leg.clone(), row)).into_iter().flatten().flat_map(|b| b.drops.iter().cloned()).collect(),
             contract_mark,
+            mark: None,
         });
     }
     rs.bottom = bottom;
@@ -7311,8 +7317,10 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
+    let mut plain_ends = BTreeMap::new();
+    if !crate::facts::graph_lines::enabled() {
     decision_paths::connect(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &rs.display, &mut arrows);
-    let plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
+    plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
     fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width, &mut arrows, bodies);
     fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
     skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
@@ -7320,6 +7328,7 @@ fn finalize_dots_and_render_arrows(
     skipped_moves::arms(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
     skipped_moves::corners(&pending_dots, &mut pending_strokes, &mut strokes);
     decision_paths::once(&pending_dots, &mut pending_strokes, &mut strokes);
+    }
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags
@@ -7424,7 +7433,7 @@ fn finalize_dots_and_render_arrows(
             }
         }
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
-            .identity(&identity).stmts(&stmt_lines, rctx.contract.enabled()));
+            .identity(&identity).stmts(&stmt_lines, rctx.contract.enabled()).standing_for(dot.mark));
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);

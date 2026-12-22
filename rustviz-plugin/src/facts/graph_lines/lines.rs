@@ -59,6 +59,9 @@ pub(crate) struct Piece {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<String>, pub lane: usize, pub spur: bool,
+    /// The nodes of the graph it stands for: what runs on its row, one after
+    /// the other.
+    pub nodes: BTreeSet<usize>,
     /// Which of its column's marks it stands for.
     pub marks: BTreeSet<usize>,
     /// Only code that never runs stands here.
@@ -428,7 +431,8 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         let spur = spurs.contains(&n) && !kept.iter().any(|p| p.from == n && !value(&p.state)) && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !run.contains(&n);
-        dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, marks: of.remove(&n).unwrap_or_default(), unrun });
+        dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, nodes: (0..group.len()).filter(|&m| group[m] == n).map(|m| u.nodes[m].0).collect(),
+            marks: of.remove(&n).unwrap_or_default(), unrun });
     }
     let mut valued = 0;
     let mut unlined = Vec::new();

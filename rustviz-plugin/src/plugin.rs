@@ -354,7 +354,7 @@ pub(crate) fn render_crate(
         }
         single_body
       }));
-      let single_body = match built {
+      let mut single_body = match built {
         Ok(sb) => sb,
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
       };
@@ -364,7 +364,8 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       if crate::facts::graph_lines::enabled() {
-        graph_marks.add(crate::facts::graph_lines::write(tcx, bwf, facts, &single_body.model.exit_points, &drawing_columns));
+        single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &drawing_columns);
+        graph_marks.add(crate::facts::graph_lines::marks::list(&single_body.graph.columns));
       }
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
@@ -499,7 +500,10 @@ pub(crate) fn render_crate(
         }
         if v2 {
           let export = ctx.contract.enabled();
-          let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
+          // (Lines from the graph have marks this stage knows nothing of.)
+          let mut none = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_owned();
+          let timeline = if crate::facts::graph_lines::enabled() { &mut none } else { &mut rv.timeline_panel };
+          let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, timeline,
             &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
           if export { facts["tooltip_v2"] = audit; }
           if crate::account::enabled() {

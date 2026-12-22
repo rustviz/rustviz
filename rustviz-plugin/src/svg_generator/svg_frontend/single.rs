@@ -89,6 +89,8 @@ pub(crate) enum DerefTarget {
 use crate::facts::claims::stated::{Registry, Request as ClaimRequest, SourceUse, Template as ClaimTemplate};
 use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
+    /// Its columns from the control-flow graph (`RV3_GRAPH_LINES=1`).
+    pub graph: crate::facts::graph_lines::marks::Lines,
     pub(crate) claims: Option<Registry>,
     flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
     pub(crate) selection: crate::facts::selection::Selection,
@@ -3133,6 +3135,7 @@ pub(crate) fn single_body<'tcx>(
         }
     }
     let mut out = SingleBody {
+        graph: Default::default(),
         selection: crate::facts::selection::Selection::collect(tcx, body),
         binding_mutability: body.local_decls.iter_enumerated()
             .filter(|(_, d)| d.is_user_variable())
@@ -11225,6 +11228,8 @@ struct SingleDot {
     /// S5d (`RV3_CONTRACT=1`): the dot's contract handle, written as
     /// `data-rv-mark` with the dot (`contract::MarkHandle::Dot`).
     contract_mark: Option<contract::MarkHandle>,
+    /// The mark it draws, where the lines come from the graph.
+    mark: Option<crate::facts::marks::Mark>,
 }
 
 // The SVG pass coalesces coincident copies of a mark. A neighbour's
@@ -13902,6 +13907,8 @@ fn line_has_active_branch_effect(
 /// `svg_generation::insert_blank_rows` to reserve diamond/header space without
 /// reading 2.x walk events.
 pub(crate) fn collapsed_branches(vd: &VisualizationData, bodies: &[SingleBody]) -> Vec<(usize, usize)> {
+        // (Lines from the graph leave and meet on their dots: they need no room.)
+        if crate::facts::graph_lines::enabled() { return Vec::new(); }
         let mut out: Vec<(usize, usize)> = Vec::new();
         for body in bodies.iter() {
             let places: Vec<&crate::facts::draw_model::PlaceModel> = vd
@@ -13953,6 +13960,7 @@ pub(crate) fn collapsed_branches(vd: &VisualizationData, bodies: &[SingleBody]) 
 /// row below. Stacked arrow lane rows are computed separately from the exact
 /// arrows `model_arrow_events` draws (`timeline_panel::plan_arrow_stack_rows`).
 pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodies: &[SingleBody]) -> usize {
+        if crate::facts::graph_lines::enabled() { return 0; }
         // (Only a branch that begins and ends on this line can need rows.)
         let on_line = |b: &SingleBody| b.branches.values().any(|&(fork, join)| fork == Some(source_line) && join == Some(source_line));
         if bodies.iter().any(|b| b.fn_line == source_line) || !bodies.iter().any(on_line) {
@@ -14116,6 +14124,9 @@ pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodi
 /// `compute_column_layout`: the tree `SiteLayout` places the lanes with,
 /// so the reserved width and the drawn lanes can't drift.
 pub(super) fn column_extents(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {
+    if crate::facts::graph_lines::enabled() {
+        return bodies.iter().flat_map(|b| &b.graph.columns).map(|c| (c.drawn.hash, (0, c.drawn.lanes.max(1) as i64 - 1))).collect();
+    }
     vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
         let start = vd.fn_source_lines.get(&hash)?;
         let body = bodies.iter().find(|b| b.function.body == start.body)?;
@@ -14182,6 +14193,10 @@ pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -
 /// layout slot and no header: a label over an empty column reads as a
 /// variable that exists and does nothing.
 pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeSet<u64> {
+    if crate::facts::graph_lines::enabled() {
+        let drawn: BTreeSet<u64> = bodies.iter().flat_map(|b| &b.graph.columns).filter(|c| !c.drawn.pieces.is_empty() || !c.drawn.dots.is_empty()).map(|c| c.drawn.hash).collect();
+        return vd.timelines.iter().filter(|(h, t)| !t.resource_access_point.is_fn() && !drawn.contains(h)).map(|(h, _)| *h).collect();
+    }
     vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
         let start = vd.fn_source_lines.get(&hash)?;
         // A static's declaration gets a single receipt in V2. It has

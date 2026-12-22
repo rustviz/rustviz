@@ -93,6 +93,8 @@ pub struct Rv {
     leg: Leg,
     /// The element's text already has the identity's attributes.
     apart: bool,
+    /// Its mark, where whoever draws it has it already.
+    given: Option<Mark>,
 }
 
 /// The identity attributes (`data-rv-{name}`) the single renderer writes
@@ -337,6 +339,12 @@ impl Rv {
         self
     }
 
+    /// The mark it draws, said by whoever planned it.
+    pub(crate) fn standing_for(mut self, mark: Option<Mark>) -> Self {
+        self.given = mark;
+        self
+    }
+
     pub fn row(self, r: usize) -> Self {
         self.rows(r, r)
     }
@@ -399,6 +407,7 @@ impl Rv {
     }
 
     fn mark(&self, rows: Option<&SvgRows>, page: &Page<'_>) -> Mark {
+        if let Some(mark) = &self.given { return mark.clone(); }
         let i = &self.identity;
         let on = self.on.as_ref().map(|p| p.end(page));
         let to = self.to.as_ref().map(|p| p.end(page));

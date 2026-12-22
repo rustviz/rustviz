@@ -8,7 +8,8 @@
 //! - `rows`: the rows, carried down along the graph (with
 //!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
-//! - `svg`: lanes and strokes. Standard library only.
+//! - `strokes`: pieces as strokes, in the page's own x and y.
+//! - `svg`: the trial's own picture, lines and dots alone.
 //! - `marks`: the same lines as the page's list of marks (`facts::marks`).
 //!
 //! `RV3_GRAPH_LINES_OUT=DIR` says where the files go (default: the current
@@ -16,12 +17,13 @@
 //! `NAME.svg` per body.
 mod barred;
 mod collect;
-mod marks;
+pub(crate) mod marks;
 mod states;
 pub(crate) mod lines;
 pub(crate) mod rows;
 pub(crate) mod svg;
-pub(crate) use collect::write;
+pub(crate) mod strokes;
+pub(crate) use collect::columns;
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "1" || v == "only")
