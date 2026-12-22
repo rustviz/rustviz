@@ -18,6 +18,8 @@ mod constructed_members;
 mod replay;
 #[path = "tooltip_v2/argument_read.rs"]
 mod argument_read;
+#[path = "tooltip_v2/book_basics.rs"]
+mod book_basics;
 #[path = "tooltip_v2/fallback_bounds.rs"]
 mod fallback_bounds;
 #[path = "tooltip_v2/brief_conditions.rs"]
