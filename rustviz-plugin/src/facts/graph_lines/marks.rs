@@ -28,8 +28,16 @@ pub(crate) struct Shown {
     pub drawn: Drawn,
     /// Per piece, a mark for each of its stretches (`strokes::stretches`).
     pub lines: Vec<Vec<Mark>>,
-    /// Per dot, its mark and the instructions it stands for.
-    pub dots: Vec<(Mark, BTreeSet<Location>)>,
+    pub dots: Vec<Dot>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Dot {
+    pub mark: Mark,
+    /// All that runs on its row on its paths, one after the other.
+    pub on: BTreeSet<Location>,
+    /// What of that does something to the column.
+    pub does: BTreeSet<Location>,
 }
 
 /// What the page draws of one body.
@@ -62,7 +70,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     let body = Some(g.body as u32);
     let first = g.source.first().map_or(1, |s| s.0);
     let rows = meaning.at.iter().zip(&g.nodes).filter_map(|(l, n)| Some(((*l)?, n.row))).collect();
-    let columns = drawn.into_iter().zip(&meaning.columns).map(|(d, (places, events))| {
+    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, (places, events)), column)| {
         let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: display_text(&d.name) }));
         let mark = |kind, (a, b): (usize, usize), events, path, state, without| Mark { kind, body, on: on.clone(), to: None,
             rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without };
@@ -86,8 +94,9 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
             let on: Vec<Cut> = near.iter().map(|&e| meaning.cut(g, e, first)).filter(|c| c.row == dot.row).collect();
             let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope")].into_iter()
                 .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
-            let at = dot.nodes.iter().filter_map(|&n| meaning.at.get(n).copied().flatten()).collect();
-            (mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without), at)
+            let at = |n: usize| meaning.at.get(n).copied().flatten();
+            Dot { on: dot.nodes.iter().filter_map(|&n| at(n)).collect(), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),
+                mark: mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without) }
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
@@ -100,7 +109,7 @@ pub(crate) fn list(columns: &[Shown]) -> Marks {
     for c in columns {
         let label = display_text(&c.drawn.name);
         let lines = c.lines.iter().zip(&c.drawn.pieces).flat_map(|(ms, p)| ms.iter().map(move |m| (m, format!("line:{}", p.state))));
-        let dots = c.dots.iter().zip(&c.drawn.dots).map(|((m, _), d)| (m, if d.what.is_empty() { "dot".to_owned() } else { format!("dot:{}", d.what.iter().cloned().collect::<Vec<_>>().join("+")) }));
+        let dots = c.dots.iter().zip(&c.drawn.dots).map(|(Dot { mark: m, .. }, d)| (m, if d.what.is_empty() { "dot".to_owned() } else { format!("dot:{}", d.what.iter().cloned().collect::<Vec<_>>().join("+")) }));
         for (m, name) in lines.chain(dots) {
             let (a, b) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
             let id = format!("{label}@{}:{name}", if a == b { format!("L{a}") } else { format!("L{a}-{b}") });

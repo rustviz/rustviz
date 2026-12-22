@@ -3,7 +3,7 @@
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
 use crate::facts::graph_lines::lines::{seen, NOTHING};
-use crate::facts::graph_lines::marks::{Lines, Shown};
+use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
@@ -133,14 +133,14 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
-    for (dot, (mark, at)) in d.dots.iter().zip(&c.dots) {
+    for (dot, Dot { mark, does, .. }) in d.dots.iter().zip(&c.dots) {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.bottom = rs.bottom.max(cy + 5);
         if let Some(p) = model { rs.col_dots.entry((index, DotColumn(p.place_ix, hash), cy)).or_default().push((cx, cy)); }
         let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
         rs.pending_dots.push(SingleDot {
             staged_stem: None, exit_spur: false, exit_junction: None, projected_access: false,
-            body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: at.clone(),
+            body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns), lines: Vec::new(), keys: Vec::new(), metas: Vec::new(),
             drop: d.needs_drop && dot.what.contains("drop"), notes: Vec::new(), dead: dot.unrun,
@@ -155,12 +155,110 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     let row_of = |l: Location| lines.rows.get(&l).copied();
     for site in body.model.sites.of_place(p.place_ix) {
         let Some(l) = site_location(&body.model, site.id) else { continue };
-        let own = d.dots.iter().zip(&c.dots).filter(|(_, (_, at))| at.contains(&l)).map(|(dot, _)| (dot, 0u8));
+        let own = d.dots.iter().zip(&c.dots).filter(|(_, m)| m.on.contains(&l)).map(|(dot, m)| (dot, if m.does.contains(&l) { 0u8 } else { 1 }));
         let same = d.dots.iter().filter(|dot| row_of(l) == Some(dot.row)).map(|dot| (dot, 2u8));
         for (dot, tier) in own.chain(same) {
             let at = sites.entry(site.id).or_default();
             let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
             if !at.iter().any(|q| (q.0, q.1) == (cx, cy) && q.3 <= tier) { at.push((cx, cy, cy, tier)); }
+        }
+    }
+}
+
+/// A value no column ever holds: the calls it comes from and goes into, or
+/// the caller it is returned to.
+struct Unseen { row: usize, from: BTreeSet<Location>, into: BTreeSet<Location>, returned: bool, effects: Vec<EffectId> }
+
+fn unseen(body: &SingleBody, arrows: &ModelArrows, dots: &[SingleDot], page_row: &dyn Fn(usize) -> Option<usize>) -> Vec<Unseen> {
+    let ix = body.function.body.index;
+    // (A column that gets it on this row shows it.)
+    let received = |row: usize, first: Vec<rustc_middle::mir::Local>| {
+        let mut held = first;
+        let mut i = 0;
+        while i < held.len() {
+            for &(into, r) in body.moved_into.get(&held[i]).into_iter().flatten() { if r == row && !held.contains(&into) { held.push(into); } }
+            i += 1;
+        }
+        dots.iter().any(|d| d.body == ix && Some(d.row) == page_row(row) && held.iter().any(|l| d.locals.contains(l)))
+    };
+    let mut out = Vec::new();
+    for t in body.model.transfers.iter().filter(|t| t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
+        let from: BTreeSet<Location> = t.producer.into_iter().chain(t.made_by).collect();
+        let into: BTreeSet<Location> = (t.how == "argument").then_some(t.at).into_iter().collect();
+        if from.is_empty() && into.is_empty() && !t.returned { continue; }
+        let store = t.proof.store.as_ref().map(|p| p.local).into_iter().chain(t.producer.and_then(|at| body.call_destinations.get(&at).copied())).collect();
+        if !t.returned && received(t.row, store) { continue; }
+        out.push(Unseen { row: t.row, from, into, returned: t.returned, effects: t.proof.effects.clone() });
+    }
+    for u in arrows.unhomed.iter().filter(|u| u.body == ix) {
+        out.push(Unseen { row: u.row, from: u.producers.clone(), into: u.receivers.clone(), returned: false, effects: Vec::new() });
+    }
+    // A call's result that is dropped where it was made.
+    for d in body.model.drop_records.iter().filter(|d| d.temporary && d.place.projection.is_empty()) {
+        let from: BTreeSet<Location> = body.call_destinations.iter().filter(|(_, l)| **l == d.place.local).map(|(at, _)| *at).collect();
+        if !from.is_empty() { out.push(Unseen { row: d.row, from, into: BTreeSet::new(), returned: false, effects: vec![d.id.clone()] }); }
+    }
+    out
+}
+
+/// The ƒ of a call, by its name and colour elsewhere on the page.
+fn call_sign(vd: &VisualizationData, body: &SingleBody, at: Location) -> Option<crate::svg_generator::svg_frontend::statement::OwnMarkKind> {
+    use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
+    let c = body.model.calls.get(&at)?;
+    let key = |d: rustc_hir::def_id::DefId| (d.krate.as_u32(), d.index.as_u32());
+    let rc = body.model.rc_calls.get(&at).copied();
+    let rap = if c.is_macro { c.macro_def.and_then(|d| vd.macro_raps.get(&key(d))) } else {
+        vd.call_raps.get(&(key(body.function.body), at, c.operator)).or_else(|| c.callee.and_then(|d|
+            [false, true].iter().find_map(|m| vd.callee_raps.get(&(key(d), c.operator, rc, *m)))))
+    };
+    let (title, hash) = match rap {
+        Some(ResourceAccessPoint::Function(f)) => (crate::svg_generator::hover_messages::function_logo_title(f), f.hash),
+        _ => (styled_name_html(&c.name), vd.timelines.keys().chain(vd.call_raps.values().chain(vd.callee_raps.values()).chain(vd.macro_raps.values()).map(|f| f.hash())).copied().max().unwrap_or(0) + 1),
+    };
+    Some(OwnMarkKind::Call { name: c.name.clone(), title, hash })
+}
+
+/// A value that goes from one call straight into another, or to the caller,
+/// has no column to be shown on: the call's own sign shows it, at the edge of
+/// the row, unless the page has that call already.
+pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
+    use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
+    // The arrows with a call at one end, which bring its sign along.
+    let signs: BTreeSet<usize> = arrows.events.iter().map(|(_, e)| e).filter(|e| {
+        use crate::svg_generator::data::GivenArrow;
+        let (from, to) = e.endpoints();
+        !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. })
+            && from.extract_rap().is_some_and(|r| r.is_fn()) != to.extract_rap().is_some_and(|r| r.is_fn())
+    }).map(|e| e.id()).collect();
+    for body in rs.bodies {
+        let ix = body.function.body.index;
+        if !rs.pending_dots.iter().any(|d| d.body == ix && !d.dead) { continue; }
+        let one = |at: &Location| *body.model.macro_sites.get(at).unwrap_or(at);
+        // (A sign on a column says what happens to that column's value, never
+        // to another one that goes into the same call.)
+        let shown = |at: &BTreeSet<Location>| arrows.logos.iter().any(|(b, _, id, l)| *b == ix && signs.contains(id)
+            && l.records.iter().chain(&l.endpoint).any(|r| at.contains(r) || at.contains(&one(r))));
+        let display = &rs.display;
+        let page_row = |row: usize| display.get(&ModelRow(row)).map(|&SvgRow(r)| r);
+        for u in unseen(body, arrows, &rs.pending_dots, &page_row) {
+            let Some(row) = page_row(u.row) else { continue };
+            let all: BTreeSet<Location> = u.from.iter().chain(&u.into).flat_map(|l| [*l, one(l)]).collect();
+            let call = if u.returned { None } else {
+                if shown(&all) { continue; }
+                // (The one that was written; receiving before giving.)
+                let written = |at: &&Location| body.model.calls.get(*at).is_some_and(|c| c.protocol.is_none());
+                let (into, from): (Vec<_>, Vec<_>) = (u.into.iter().map(one).collect(), u.from.iter().map(one).collect());
+                let Some(at) = into.iter().find(written).or_else(|| from.iter().find(written)).or(into.first()).or(from.first()).copied() else { continue };
+                Some(at)
+            };
+            if u.returned && (arrows.caller_arrows.iter().any(|(b, r, ..)| *b == ix && *r == u.row)
+                || arrows.logos.iter().any(|(b, r, id, _)| *b == ix && *r == u.row && arrows.returns.contains(id))) { continue; }
+            let mut identity = MarkIdentity::default();
+            for e in &u.effects { identity.effect(e.clone()); }
+            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(b, at, _, m, _)| *b == ix && *at == call && (call.is_some() || m.row == row)) { have.extend(&identity); continue; }
+            let Some(kind) = (match call { Some(at) => call_sign(rs.vd, body, at), None => Some(OwnMarkKind::Return) }) else { continue };
+            let id = OWN_MARK_BASE + rs.own_marks.len();
+            rs.own_marks.push((ix, call, u.row, OwnMark { id, row, kind, identity: Identity::default() }, identity));
         }
     }
 }

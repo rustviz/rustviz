@@ -75,12 +75,14 @@ pub(super) fn render_with(
         return (0, rs.width);
     }
     let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
-    let mut unplaced: Vec<Unplaced<'_>> = Vec::new();
-    for body in rs.bodies {
-        collect_body_margin_and_unhomed(&mut rs, body, &arrows, &mut logo_notes, &mut unplaced);
+    if crate::facts::graph_lines::enabled() { graph_page::calls_between_calls(&mut rs, &arrows); } else {
+        let mut unplaced: Vec<Unplaced<'_>> = Vec::new();
+        for body in rs.bodies {
+            collect_body_margin_and_unhomed(&mut rs, body, &arrows, &mut logo_notes, &mut unplaced);
+        }
+        home_unplaced_statements(&mut rs, &arrows, &mut logo_notes, unplaced);
+        attach_body_supplemental_notes(&mut rs);
     }
-    home_unplaced_statements(&mut rs, &arrows, &mut logo_notes, unplaced);
-    attach_body_supplemental_notes(&mut rs);
     finalize_dots_and_render_arrows(rs, arrows, logo_notes)
 }
 
