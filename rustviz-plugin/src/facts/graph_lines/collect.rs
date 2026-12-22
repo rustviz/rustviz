@@ -140,6 +140,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &
             };
             marks.push(Mark { node, what: what.to_owned() });
         }
+        // (A call that never comes back ends the path with what it holds.)
+        for &bb in runs.iter().filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) && View::RuntimeNormal.successors(body, bb).is_empty()) {
+            if info.needs_drop { marks.push(Mark { node: at[&body.terminator_loc(bb)], what: "never".to_owned() }); }
+        }
         g.columns.push(Column { name: info.name.clone(), needs_drop: info.needs_drop, writable, enters, states, marks });
     }
     g

@@ -3,7 +3,7 @@ use super::lines::{waits, Drawn, Graph, NOTHING};
 use std::fmt::Write;
 
 const ROW: f64 = 24.0;
-const LANE: f64 = 16.0;
+const LANE: f64 = 22.0;
 const COLORS: [&str; 8] = ["#0b6fb8", "#b8410b", "#2a8a3e", "#8a2a86", "#a07800", "#0a8a8a", "#b01e4a", "#555599"];
 
 fn escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
@@ -12,11 +12,11 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn]) -> String {
     let first = g.source.first().map_or(1, |s| s.0);
     let y = |row: usize| 62.0 + (row - first) as f64 * ROW;
     let widest = g.source.iter().map(|s| s.1.trim_end().chars().count()).max().unwrap_or(0) as f64;
-    let mut x0 = 60.0 + widest * 7.3;
+    let mut x0 = 72.0 + widest * 7.3;
     let height = y(first + g.source.len()) + 10.0;
     let mut body = String::new();
     for (row, text) in &g.source {
-        let _ = write!(body, "<text x='28' y='{}' text-anchor='end' fill='#999'>{row}</text><text x='38' y='{}' xml:space='preserve'>{}</text>",
+        let _ = write!(body, "<text x='30' y='{}' text-anchor='end' fill='#999'>{row}</text><text x='46' y='{}' xml:space='preserve'>{}</text>",
             y(*row) + 4.0, y(*row) + 4.0, escape(text.trim_end()));
     }
     for (i, d) in drawn.iter().enumerate() {
