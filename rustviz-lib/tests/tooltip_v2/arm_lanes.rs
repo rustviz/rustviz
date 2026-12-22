@@ -351,3 +351,33 @@ fn drive(mut phase: Phase) -> String {
         }
     });
 }
+
+// The borrow starts on the arm. The failed pattern ends it on the same row.
+#[test]
+fn an_activated_borrow_stays_on_its_arm() {
+    inspect("an_activated_borrow_stays_on_its_arm", r#"fn main() {
+    let mut chars = "12".chars().peekable();
+    if std::env::args().count() == 1 {
+        while let Some(next) = chars.peek() {
+            if *next == '2' {
+                break;
+            }
+            chars.next();
+        }
+    }
+    println!("{:?}", chars.next());
+}
+"#, |d| {
+        let start = dot(d, "chars@L4:dot:mutable_lend+branch");
+        let text = start.attribute(replay::TEXT).unwrap();
+        assert!(text.contains("directly during the borrow"), "{text}");
+        let middle = centre(d, "chars@L3:dot:branch").0;
+        for n in d.descendants().filter(|n| {
+            n.has_tag_name("circle")
+                && n.attribute("data-hash") == start.attribute("data-hash")
+                && n.attribute("data-rv-line") == Some("4")
+        }) {
+            assert_ne!(num(n, "cx"), middle, "{:?}", n.attribute("data-rv-id"));
+        }
+    });
+}

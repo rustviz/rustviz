@@ -129,6 +129,21 @@ fn exit_inside_a_loop_leaves_from_its_own_line() {
     );
 }
 
+// Book: the copy of `i` for the slice happens on the way out only. Its call
+// stays at the left.
+#[test]
+fn exit_that_copies_into_a_call() {
+    inspect(
+        "exit_that_copies_into_a_call",
+        include_str!("../../../rustviz-plugin/tests/book/c4_09_first_word_str.rs"),
+        |d| {
+            let (start, exit) = ("i@L3:dot:acquire", "i@L5:dot:duplicate+exit_path_scope_end");
+            spur(d, start, exit, "i@L7:dot:owner_go_out_of_scope");
+            assert!(centre(d, exit).0 < centre(d, start).0);
+        },
+    );
+}
+
 // Control: the end of a pass at a break belongs to the loop's own routes.
 #[test]
 fn exit_of_the_loop_stays_with_its_route() {

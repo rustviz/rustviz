@@ -456,6 +456,21 @@ impl<'a> Extra<'a> {
                 if let Some(index) = matching
                     .next()
                     .or_else(|| (indices.len() == 1).then_some(indices[0]))
+                    .or_else(|| {
+                        // A borrow that a call activates has its own dot,
+                        // on its arm. The row can have others: a pattern
+                        // that fails ends the same loan on another arm.
+                        let (Fact::Activate { .. }, [issue, _]) = (p.fact(), p.route()) else {
+                            return None;
+                        };
+                        let start = format!("Borrow@{issue:?}/");
+                        let mut own = indices.iter().copied().filter(|&i| {
+                            nodes[i].attribute("data-rv-effect").is_some_and(|s| {
+                                s.split_whitespace().any(|k| k.starts_with(&start))
+                            })
+                        });
+                        own.next().filter(|_| own.next().is_none())
+                    })
                 {
                     p.placed(index);
                     continue;

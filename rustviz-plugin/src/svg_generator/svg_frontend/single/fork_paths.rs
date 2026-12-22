@@ -470,7 +470,27 @@ pub(super) fn separate(
             .collect();
         let left = sent.iter().any(|k| arrows.ends.range((k.0, 0)..=(k.0, u64::MAX)).any(|(_, end)| *end < d.x));
         // A reference has a rail of its own to the right of its line.
-        let side = if path.toward.0 > x || leaves && (left || path.rap.is_ref()) { -18. } else { 18. };
+        // A call that takes a copy on this exit has its symbol at the left
+        // of the dot. Keep it there if nothing is in the way.
+        let call = quiet
+            && arrows.events.iter().any(|(line, event)| {
+                *line == d.row
+                    && arrows.ends.get(&(event.id(), d.hash)) == Some(&d.x)
+                    && matches!(event.endpoints().1, ResourceTy::Value(to) if to.is_fn())
+            })
+            && {
+                let (left, right) = (x - 66., x - 11.);
+                left >= 7.
+                    && dots.iter().all(|p| {
+                        let (px, py) = (p.x as f64, p.y as f64);
+                        px < left - 7. || px >= x || (py - y).abs() >= 14.
+                    })
+                    && geometry.iter().all(|&(a, b)| {
+                        a.0.min(b.0) > right || a.0.max(b.0) < left
+                            || a.1.min(b.1) > y + 9. || a.1.max(b.1) < y - 13.
+                    })
+            };
+        let side = if call || path.toward.0 > x || leaves && (left || path.rap.is_ref()) { -18. } else { 18. };
         let free = |u: f64| {
             u >= 7.
                 && u + 7. <= width as f64
@@ -567,7 +587,7 @@ fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
     };
     use crate::facts::draw_model::ExitKind;
     let mut exits: Vec<_> = body.model.exit_points.iter().filter(|e| e.row == *row).collect();
-    if exits.is_empty() && !copied {
+    if exits.is_empty() {
         // The row plan can place a departure below the line that writes it,
         // past a loop's arm. The end of the scope stays on that line.
         exits.extend(body.model.exit_points.iter().filter(|e| e.written.0 == *row));
