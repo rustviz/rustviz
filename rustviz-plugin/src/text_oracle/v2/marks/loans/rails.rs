@@ -193,6 +193,16 @@ pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &
         edits.push((style.range(), format!(r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:{width}px;pointer-events:{hits}""#)));
     }
     let ((x, y), (u, v)) = ribbon.center;
+    // A bend of thick dashes has a round joint. Dots have none.
+    let joint = |n: &&Node<'_, '_>| {
+        let at = |key| n.attribute(key).and_then(number);
+        n.has_tag_name("line") && !n.has_attribute("data-rv-id") && n.attribute("class") == Some("solid")
+            && n.attribute("data-hash").and_then(|h| h.parse().ok()) == Some(hash)
+            && [at("x1"), at("x2")] == [Some(x); 2] && [at("y1"), at("y2")] == [Some(y); 2]
+    };
+    if let Some(joint) = nodes.iter().filter(|_| lent).find(joint) {
+        edits.push((joint.attribute_node("style")?.range(), r#"style="stroke: none; pointer-events: none;""#.to_owned()));
+    }
     let (look, dash) = if lent { ("lent", "") } else { ("solid", "stroke-dasharray: 4 4;") };
     let end = n.range().end;
     edits.push((end..end, format!(

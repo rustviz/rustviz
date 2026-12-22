@@ -82,6 +82,36 @@ fn count_word(counts: &mut HashMap<String, u32>, word: &str) {
     );
 }
 
+// Beside the arm that breaks, `seat` is still in use: `seats` is lent, drawn
+// as dots with nothing thick at the bends.
+#[test]
+fn an_owner_lent_on_the_way_past_an_arm_is_dotted() {
+    draw(
+        "grey_owner",
+        r#"fn main() {
+    let mut seats = vec![1, 0, 1, 0];
+    for seat in seats.iter_mut() {
+        if *seat == 0 {
+            *seat = 1;
+            break;
+        }
+    }
+    seats.push(0);
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "seats", 5, 17.), ["solid", "lent"]);
+            let hash = d.descendants().find(|n| n.attribute("data-rv-var") == Some("seats") && n.has_attribute("data-hash")).unwrap().attribute("data-hash");
+            let lines = d.descendants().filter(|n| n.has_tag_name("line") && n.attribute("data-hash") == hash).collect::<Vec<_>>();
+            let bends = lines.iter().filter(|n| n.attribute("class") == Some("lent")).map(|n| (n.attribute("x1"), n.attribute("y1"))).collect::<Vec<_>>();
+            assert!(!lines.iter().any(|n| {
+                n.attribute("class") == Some("solid") && (n.attribute("x1"), n.attribute("y1")) == (n.attribute("x2"), n.attribute("y2"))
+                    && bends.contains(&(n.attribute("x1"), n.attribute("y1"))) && !n.attribute("style").unwrap().contains("stroke: none")
+            }));
+        },
+    );
+}
+
 // On the way into `None` `items` is still needed: `order` can only be read.
 // Past the arm of `Some`, which used `items` last, it can be changed.
 #[test]
