@@ -540,6 +540,45 @@ impl Geo {
             .map(|s| (s.a, s.b))
     }
 
+    /// Whether a drawn path runs down a column from one of its dots on
+    /// line `from` to one on line `to`: strokes that touch end to end, the
+    /// grey ones that pass another arm's rows included. A gap ends the path.
+    pub fn path_leads(&self, var: &str, from: &str, to: &str) -> bool {
+        let dots = |line: &'_ str| -> Vec<&Dot> {
+            self.dots.iter().filter(|d| self.selected_label(&d.var, var) && d.line == line).collect()
+        };
+        let targets = dots(to);
+        // How far below `p` the segment goes on, when `p` is on it.
+        let on = |p: Pt, s: &Seg, reach: f64| dist_to_segment(p, s.a, s.b) <= reach;
+        dots(from).iter().any(|start| {
+            let segs: Vec<&Seg> = self.segs.iter().filter(|s| s.var == start.var).collect();
+            let mut seen = vec![false; segs.len()];
+            let mut open = vec![((start.x, start.y), start.radius + 1.0)];
+            while let Some((p, reach)) = open.pop() {
+                for (i, s) in segs.iter().enumerate() {
+                    if seen[i] || !on(p, s, reach) {
+                        continue;
+                    }
+                    let low = if s.a.1 > s.b.1 { s.a } else { s.b };
+                    if low.1 < p.1 - reach {
+                        continue;
+                    }
+                    if (s.a.1 - s.b.1).abs() > TOL && low.1 <= p.1 + TOL {
+                        continue; // it ends here, coming from above
+                    }
+                    seen[i] = true;
+                    if targets.iter().any(|d| d.var == start.var && d.y > start.y && d.y >= p.1 - TOL
+                        && on((d.x, d.y), s, d.radius + 1.0)) {
+                        return true;
+                    }
+                    let ends = if (s.a.1 - s.b.1).abs() > TOL { vec![low] } else { vec![s.a, s.b] };
+                    open.extend(ends.into_iter().map(|e| (e, 1.0)));
+                }
+            }
+            false
+        })
+    }
+
     /// Check that the shaft starts at the source dot and the head reaches
     /// the target dot. Both are set back a few pixels from the dot centres.
     pub fn arrow_connects(
@@ -735,6 +774,13 @@ impl Geo {
         }
         result
     }
+}
+
+fn dist_to_segment(p: Pt, a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l = dx * dx + dy * dy;
+    let t = if l == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l).clamp(0.0, 1.0) };
+    len(p, (a.0 + t * dx, a.1 + t * dy))
 }
 
 pub fn near(p: (f64, f64), q: (f64, f64)) -> bool {

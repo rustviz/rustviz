@@ -332,7 +332,22 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 order: (0, 1, 1),
                 route,
                 context: vec![Cut::At(at)],
-                evidence: format!("{m:?} at {at:?}: non-Copy move of {local:?}, {ty:?}"),
+                evidence: {
+                    // The MIR Debug form includes a session-specific crate
+                    // hash. A closure's type display can include the path
+                    // to lib.rs or main.rs. Identify it by owner instead.
+                    let kind = match ty.kind() {
+                        ty::Closure(id, args) => {
+                            let closure = args.as_closure();
+                            format!("closure {} {:?} {} captures {}",
+                                self.tcx.def_path_str(*id), closure.kind(),
+                                Ty::new_fn_ptr(self.tcx, closure.sig()),
+                                closure.tupled_upvars_ty())
+                        }
+                        _ => format!("{ty:?}"),
+                    };
+                    format!("{m:?} at {at:?}: non-Copy move of {local:?}, {kind}")
+                },
                 both: None,
                 expansion: None,
                 capture: None,

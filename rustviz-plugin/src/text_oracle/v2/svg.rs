@@ -8,6 +8,7 @@ use std::fmt::Write;
 pub(super) struct Audit {
     pub records: Vec<Value>,
     pub internal: Vec<Value>,
+    pub field_writes: Vec<Value>,
     pub cleanup: Vec<(usize, verify::Proven)>,
     pub gaps: Vec<Value>,
     pub unproved: Vec<Value>,
@@ -75,6 +76,84 @@ impl Print {
         }
         attrs
     }
+}
+
+// An end on an early return or jump can share a mark with an
+// earlier operation. Even a proven common heading on the first
+// sentence can then sound unconditional on the scope-end sentence.
+// Keep the exit's own qualifier in each style. An iterator item alone
+// describes a pass, not a conditional departure within that pass.
+pub(super) fn separate_receipt(head: &verify::Proven, p: &verify::Proven) -> bool {
+    // A payload can be prepared on just one edge of an assignment.
+    // Even when both proofs use the same edge, the next sentence
+    // must not imply that another arm also acquired the payload.
+    matches!(head.fact(), Fact::Store { .. })
+        && (head.execution.pending_let.is_some()
+            || matches!(head.fact(), Fact::Store { origin: Some(StoreOrigin::Aggregate { .. }), .. }))
+        && matches!(p.fact(), Fact::Store { .. } | Fact::Handoff { .. })
+        && p.fact().receipt().is_some()
+        && templates::prefix(p).is_some_and(|s| s != "On each pass, ")
+}
+
+pub(super) fn separate_clause(head: &verify::Proven, p: &verify::Proven) -> bool {
+    if separate_receipt(head, p) {
+        return true;
+    }
+    // Give a complete receipt its own condition. A branch can
+    // select the input even if both arms initialize the same name.
+    // An end on the selecting edge also needs its own condition.
+    // An earlier call can return on *both* outcomes of a later
+    // test. Never turn that return into a success-only end.
+    if head.execution.phrase.is_none()
+        && p.execution.phrase.is_none()
+        && !matches!(p.execution.pass_heading,Some(verify::PassHeading::Iterator{item:true,..}))
+        && !matches!(p.cue(),Some(Cue::All(terms)) if
+            matches!(terms.as_slice(),[(_,_,Cue::Enum{choice:Choice::Next(_),..}),
+                (_,_,Cue::Enum{choice:Choice::Next(next),..})] if next=="Some"))
+        && templates::prefix(p).is_some_and(|s| s != "On each pass, ")
+        && (matches!(p.fact(), Fact::Store { .. } | Fact::Handoff { .. } | Fact::DirectLimit { .. })
+            || matches!(p.fact(), Fact::End { .. } | Fact::CallerBoundary { .. })
+                && matches!(p.domain().witness, MarkWitness::Edge(a,b) if p.arm()==Some((a,b)))
+            || matches!(p.fact(), Fact::CallerBoundary { boundary: Boundary::Direct, .. })
+                && matches!(head.fact(), Fact::End { .. })
+                && matches!(head.domain().witness, MarkWitness::Edge(a,b) if p.arm()==Some((a,b))))
+    {
+        return true;
+    }
+    // Ending a guard loan does not itself move the payload. The
+    // conditional move remains qualified beside the release, even
+    // when an explicit test follows a successful question mark.
+    if matches!(p.fact(), Fact::PartTaken { .. })
+        && (matches!(p.cue(), Some(Cue::GuardCommit { .. }))
+            || matches!(p.cue(), Some(Cue::All(parts)) if parts.iter().any(|(_, _, path)|
+                matches!(path, Cue::Enum { choice: Choice::Continue, .. }))))
+    {
+        return true;
+    }
+    if !matches!(p.fact(), Fact::StorageEnd { .. } | Fact::NoPayload { .. }
+        | Fact::Drop { scope_resource: Some(_), .. })
+    {
+        return false;
+    }
+    if p.execution.jump_origin.is_some() {
+        return true;
+    }
+    if p.execution.return_operand.is_some() {
+        return false;
+    }
+    let exits = &p.execution.early_exits;
+    if exits.iter().any(|&(_, question, _)| question) || p.execution.bound_returns.is_some() {
+        return true;
+    }
+    if matches!(p.cue(), Some(Cue::Enum { choice: Choice::Next(item), .. }) if item == "Some") {
+        return false;
+    }
+    // The local may be wholly inside one arm, yet its caption can
+    // carry an earlier, independent condition too. A successful ?
+    // before a Ready match is one example. Repeat the whole chain.
+    !exits.is_empty() || p.execution.arm_local_exit.is_none()
+        || !matches!(p.cue(), Some(Cue::Enum { choice: Choice::Variant(_), .. }
+            | Cue::Pattern { otherwise: false, .. }))
 }
 
 pub(super) fn emit<'tcx>(
@@ -217,14 +296,15 @@ pub(super) fn emit<'tcx>(
             .collect::<Vec<_>>();
         for f in &facts.bodies {
             let id = f.def_id.expect_local();
-            // Keep the proof on the constructor receipt as well as the
-            // parameter's own mark. Even an unpolled future owns its input.
-            if visible.contains(&id) && !tcx.is_coroutine(id.to_def_id()) {
+            if visible.contains(&id) {
                 continue;
             }
             let Some(w) = plan::detached(f, &visible) else {
                 continue;
             };
+            // The inside of async code isn't drawn. Only what a finished
+            // future does with an argument is said, where the caller makes it.
+            let inside = crate::facts::in_async(tcx, id);
             proofs.extend(verify::prove(
                 tcx,
                 id,
@@ -237,7 +317,8 @@ pub(super) fn emit<'tcx>(
                 &mut extra,
                 &nodes,
                 &mut log.unproved,
-            ));
+            ).into_iter().filter(|p| !inside || matches!(p.fact(),
+                Fact::Drop{decision:DropDecision::Inside{future:Some(_),..},..})));
         }
     }
     // Keep independently verified operand routes for testing C1.
@@ -367,6 +448,7 @@ pub(super) fn emit<'tcx>(
         reserved.insert(p.key())
     });
     let expanded = if extra.timeline {
+        log.field_writes.extend(extra.alternatives.fields.values().map(|p| json!(p)));
         Some(extra.layout(xml, &doc, &mut proofs, columns, tcx, facts,tokens)?)
     } else {
         None
@@ -391,8 +473,9 @@ pub(super) fn emit<'tcx>(
     });
     if panel=="timeline"{
         let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
-        verify::common_scope_ends(tcx,&ids,&mut proofs);
+        verify::common_scope_ends(tcx,&ids,&mut proofs,&nodes);
         verify::consequences::order_dots(&mut proofs);
+        verify::before_lender::folded(&mut proofs);
     }
     // The move consequence already names the source and effect.
     // Merge an otherwise identical source-only move on this same
@@ -406,6 +489,21 @@ pub(super) fn emit<'tcx>(
         let Fact::Move{source,to:Destination::Unspecified,..}=p.fact() else{return true};
         let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return true};
         !consumed.contains(&(p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    });
+    // A storage end can acquire its final exit node during layout.
+    // Preserve that more specific account when it covers the very
+    // same result write and StorageDead on this dot. A separate
+    // shared brace still needs its own account of the alternatives.
+    let placed_ends: BTreeSet<_> = proofs.iter().filter_map(|p| {
+        let Fact::StorageEnd{place,..} = p.fact() else {return None};
+        let MarkWitness::Point(Cut::At(end)) = p.domain().witness else {return None};
+        Some(p.execution.early_exits.iter().map(move |&(_,_,write)|
+            (p.domain().body.def_index(),p.node(),place.id.clone(),write,end)))
+    }).flatten().collect();
+    proofs.retain(|p| {
+        let Some(exit) = &p.execution.bound_exit else {return true};
+        let Fact::StorageEnd{place,..} = p.fact() else {return true};
+        !placed_ends.contains(&(p.domain().body.def_index(),p.node(),place.id.clone(),exit.departure,exit.end))
     });
     // Layout may merge a newly proved parameter move with an existing
     // later event. Order the merged poll marks by MIR reverse postorder
@@ -484,13 +582,14 @@ pub(super) fn emit<'tcx>(
         occupied.entry(p.node()).or_insert(surface_body);
         log.printed.push(p);
     }
+    verify::break_inputs::join(&mut log.printed,first,&nodes);
     join_future_receipts(&mut log.printed,first);
     templates::combine(&mut log.printed[first..]);
     if panel=="timeline"{
         let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
         verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
         verify::end_origin::guard_ends(tcx,&ids,&mut log.printed[first..]);
-        verify::scope_exit::pair(tcx,&ids,&mut log.printed[first..]);
+        verify::scope_exit::pair(tcx,&ids,&mut log.printed,first);
         verify::book_scope::arrange(&nodes,&mut log.printed[first..]);
     }
     if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
@@ -502,19 +601,41 @@ pub(super) fn emit<'tcx>(
         verify::captions::group_pairs(&mut log.printed,first);
         marks::consecutive_calls(&nodes, &mut log.printed[first..]);
         verify::receiver_order::shared_calls(&nodes, &mut log.printed, first);
+        verify::short_guard::continuations(&mut log.printed, first)?;
+        // Receiver order decides which proof introduces the heading.
+        templates::shared_lazy_heading(&mut log.printed[first..]);
     }
     // One arm heading can scope an entire mark. Never infer shared
     // scope from identical prose, or across an intervening other
     // path. Compare MIR body, directed edge and the whole certificate.
     let mut heads=BTreeMap::new();
     let mut mixed=BTreeSet::new();
-    let copied = verify::receiver_order::copied_loans(&nodes, &log.printed, first);
+    let mut separate = verify::receiver_order::copied_loans(&nodes, &log.printed, first);
+    // A break may refer back to a move on the dot for an earlier call.
+    // A heading only on the borrow leaves the later loss of access
+    // sounding unconditional. A physical dot has one common heading
+    // or separate headings on all its proofs, including the move.
+    let prior: BTreeSet<_> = log.printed[first..].iter().filter_map(|p| {
+        p.execution.prior_transfer.as_ref()?;
+        let Fact::Move { source, .. } = p.fact() else { return None };
+        let MarkWitness::Point(Cut::At(at)) = p.domain().witness else { return None };
+        Some((p.domain().body.def_index(), p.arm()?, at, &source.id))
+    }).collect();
     for (id,p) in log.printed.iter().enumerate().skip(first) {
         let head=*heads.entry(p.node()).or_insert(id);
         let a=&log.printed[head];
+        if let (Fact::Borrow { loan, .. }, Fact::Consumed { source, .. },
+                Some(arm), MarkWitness::Point(Cut::At(at))) =
+            (a.fact(), p.fact(), p.arm(), &p.domain().witness)
+        {
+            if source.id.contains(&loan.source.id) &&
+                prior.contains(&(p.domain().body.def_index(), arm, *at, &source.id)) {
+                separate.insert(p.node());
+            }
+        }
         if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
             || p.domain().body.def_index()!=a.domain().body.def_index()
-            || p.cue().is_none()
+            || p.cue().is_none() || (id != head && separate_clause(a,p))
             || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
             mixed.insert(p.node());
         }
@@ -525,7 +646,7 @@ pub(super) fn emit<'tcx>(
     let mut encoded = BTreeMap::new();
     for (id,p) in log.printed.iter().enumerate().skip(first) {
         let head=heads[&p.node()];
-        let anchor=(id!=head && !mixed.contains(&p.node()) && !copied.contains(&p.node())).then_some(head);
+        let anchor=(id!=head && !mixed.contains(&p.node()) && !separate.contains(&p.node())).then_some(head);
         let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
         log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor,&mut encoded));
     }
@@ -564,11 +685,13 @@ pub(super) fn emit<'tcx>(
     let mut offsets = BTreeMap::<_, (usize, usize)>::new();
     for (i, p) in log.printed.iter().enumerate().skip(first) {
         let (a, c) = offsets.entry(p.node()).or_default();
-        let anchor=if *a!=0 && !copied.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
+        let anchor=if *a!=0 && !separate.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
             && p.cue().is_some() {
             let same=|r:&verify::Proven|r.node()==p.node();
-            let mut all=log.printed[first..].iter().filter(|r|same(r));
-            if all.all(|r|r.domain().body.def_index()==p.domain().body.def_index()
+            let mut all=log.printed[first..].iter().filter(|r|same(r)).enumerate();
+            let start = log.printed[first..i].iter().find(|r|same(r)).unwrap();
+            if all.all(|(pos,r)| (pos == 0 || !separate_clause(start,r))
+                && r.domain().body.def_index()==p.domain().body.def_index()
                 && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
                 log.printed[first..i].iter().position(same).map(|n|first+n)
             }else{None}
@@ -605,9 +728,10 @@ fn record<'a>(
     let witness = encoded.entry((d.body.def_index(), &d.witness))
         .or_insert_with(|| format!("{:?}", d.witness)).as_str();
     let label = templates::prefix(p);
+    let shared=anchor.is_some() || p.execution.shared_frontier;
     let short_label=label.as_deref().map(|s|templates::brief_prefix(p,s));
     let (explain, short) = templates::sentence(p,anchor.is_some());
-    let start=if anchor.is_some(){0}else{range[0]};
+    let start=if shared{0}else{range[0]};
     let mut row=json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":witness,
@@ -624,13 +748,44 @@ fn record<'a>(
             "completion":p.execution.completion.as_ref().map(|q|json!({
                 "fact":q.fact(),"witness":format!("{:?}",q.domain().witness),"body":q.domain().body.def_index(),
                 "evidence":q.evidence()})),
-            "phrase":p.execution.phrase,"brief_qualifier":short_label.map(|s|if anchor.is_some(){[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
-    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
+            "phrase":p.execution.phrase,"brief_qualifier":short_label.map(|s|if shared{[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
+    if p.execution.shared_frontier {row["shared_frontier"]=json!(true)}
+    if p.execution.joined_payload {row["joined_payload"]=json!(true)}
+    if p.execution.shared_frontier ||
+        matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
         (p.execution.phrase.is_some() && matches!(p.fact(),Fact::Activate{..}|Fact::End{..})) || anchor.is_some(){
         row["standalone"]=json!(templates::hover(p));
     }
     if short_label!=label.as_deref(){row["brief_label"]=json!(short_label)}
     if let Some(end)=p.execution.scope_end {row["scope_end"]=json!(format!("{end:?}"))}
+    if let Some(handle)=p.execution.drop_handle {row["drop_handle"]=json!(handle)}
+    if let Some(verify::PassHeading::GuardFailed(line)) = p.execution.pass_heading {
+        row["retry_guard"] = json!(line);
+    }
+    if let Some(d) = &p.execution.guard_departure {
+        row["guard_departure"] = json!(d);
+    }
+    if let Some(d) = &p.execution.branch_description {
+        row["branch_description"] = json!(d);
+    }
+    if let Some(earlier)=p.execution.copy_again {
+        row["copied_before"]=json!(format!("{earlier:?}"));
+    }
+    if let Some(order) = &p.execution.drop_sequence {
+        row["drop_sequence"] = json!(order);
+    }
+    if let Some(pair) = &p.execution.guard_exits {
+        row["guard_exits"] = json!(pair);
+    }
+    if let Some(local) = p.execution.arm_local_exit {
+        row["arm_local_exit"] = json!(local.as_u32());
+    }
+    if let Some(at) = p.execution.jump_origin {
+        row["jump_origin"] = json!(format!("{at:?}"));
+    }
+    if let Some(here) = p.execution.jump_here {
+        row["jump_here"] = json!(here);
+    }
     if let Some(jump) = p.execution.jump_dot {
         row["jump_dot"] = json!(jump);
         row["owner_row"] = json!(n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()));
@@ -647,6 +802,9 @@ fn record<'a>(
     if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
     if let Some(receipt)=&p.execution.called {row["called"]=json!(receipt)}
     if let Some(input)=&p.execution.supplied {row["supplied"]=json!(input)}
+    if let Some(fields) = p.execution.boxed_fields {
+        row["boxed_fields"] = json!(fields.map(|at| format!("{at:?}")));
+    }
     if let Some(ty)=p.execution.packed_type {row["packed_type"]=json!(ty)}
     if let Some(link)=&p.execution.component_move {row["component_move"]=json!(link)}
     if let Some(link)=&p.execution.pointer_input {row["pointer_input"]=json!(link)}
@@ -666,6 +824,7 @@ fn record<'a>(
     if p.execution.addition{row["addition"]=json!(true)}
     if p.execution.addition_input{row["addition_input"]=json!(true)}
     if p.execution.closure_result{row["closure_result"]=json!(true)}
+    if p.execution.closure_body { row["closure_body"] = json!(true); }
     if let Some(place)=&p.execution.consumed_place{row["consumed_place"]=json!(place)}
     if p.literal_input(){row["literal_input"]=json!(true)}
     if let Some(owner)=&p.execution.result_owner{row["result_owner"]=json!(owner)}
@@ -673,16 +832,50 @@ fn record<'a>(
     if !p.execution.parts.is_empty(){row["parts"]=json!(p.execution.parts)}
     if let Some(e)=&p.execution.dispatch{row["dispatch"]=json!(e)}
     if let Some(e)=&p.execution.retained_slice{row["retained_slice"]=json!(e)}
+    if let Some(e)=p.execution.aggregate_drop{row["aggregate_drop"]=json!(e)}
+    if p.execution.concrete_part{row["concrete_part"]=json!(true)}
+    if let Some(e)=p.execution.terminal_drop{row["terminal_drop"]=json!(format!("{e:?}"))}
+    if let Some(e)=p.execution.selected_payload{row["selected_payload"]=json!(format!("{e:?}"))}
+    if let Some(e)=p.execution.stale_drop{row["separate_return"]=json!(format!("{e:?}"))}
+    if let Some(name) = &p.execution.empty_temporary {
+        row["empty_temporary"] = json!(name);
+    }
+    if let Some(old) = &p.execution.prior_variant {
+        match old {
+            verify::PriorVariant::Empty { name, installed, sites } => {
+                row["empty_replacement"] = json!(true);
+                row["old_variant"] = json!(name);
+                if *installed {
+                    row["installed_before_write"] = json!(sites.iter().map(|q|format!("{q:?}")).collect::<Vec<_>>());
+                }
+            }
+            verify::PriorVariant::Uncertain => row["old_resource_conditional"] = json!(true),
+        }
+    }
+    if p.execution.undropped{row["undropped"]=json!(true)}
     if let Some(e)=&p.execution.empty_tag{row["empty_tag"]=json!(e)}
     if let Some(e)=p.execution.variant_gate{row["variant_gate"]=json!(e)}
     if let Some(e)=&p.execution.cleanup_end{row["cleanup_end"]=json!(e)}
     if let Some(e)=&p.execution.input_drop{row["input_drop"]=json!(e)}
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
+    if let Some(pending) = &p.execution.pending_reference { row["pending_reference"] = json!(pending); }
+    if let Some(pair) = &p.execution.pattern_loan { row["pattern_loan"] = json!(pair); }
+    if let Some(pair) = &p.execution.simultaneous_loan { row["simultaneous_loan"] = json!(pair); }
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
+    if let Some(end) = p.execution.owner_after_call {
+        row["owner_after_call"] = json!(format!("{end:?}"));
+    }
+    if let Some(v) = &p.execution.field_borrows {
+        row["field_borrows"] = json!(v);
+    }
     if let Some(c)=&p.execution.completed_method{row["completed_method"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
     if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
     if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if let Some(v) = &p.execution.return_operand { row["return_operand"] = json!(v); }
+    if let Some(exit) = &p.execution.bound_exit { row["bound_exit"] = json!(exit); }
+    if let Some(test) = &p.execution.guarded_move { row["guarded_move"] = json!(test); }
+    if let Some(lines) = p.execution.match_write { row["match_write"] = json!(lines); }
     if !p.execution.early_exits.is_empty() || p.execution.bound_returns.is_some(){
         // A short caption can label arrivals by stage rather than by line.
         // Preserve the complete set of return writes in the structured log.
@@ -700,12 +893,27 @@ fn record<'a>(
         row["on_exit_row"]=json!(p.execution.on_exit_row);
     }
     if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
+    if let Some(join) = &p.execution.loop_join {
+        row["loop_join"] = json!({
+            "rows": join.lines, "points": join.points.map(|q| format!("{q:?}"))
+        });
+    }
+    if let Some(sites) = p.execution.bypass_assignment {
+        row["bypass_assignment"] = json!(sites.map(|q|format!("{q:?}")));
+    }
+    if let Some(sites) = p.execution.block_join {
+        row["block_join"] = json!(sites.map(|q|format!("{q:?}")));
+    }
+    if let Some((line, at, stop)) = p.execution.closing_move {
+        row["closing_move"] = json!([line, format!("{at:?}"), format!("{stop:?}")]);
+    }
     if !p.execution.exclusive_moves.is_empty(){row["exclusive_moves"]=json!(p.execution.exclusive_moves)}
     if p.execution.one_moved {row["one_moved"]=json!(true)}
     if p.execution.retained_box {row["retained_box"]=json!(true)}
     if let Some(v)=&p.execution.variant_pairs {row["variant_pairs"]=json!(v)}
     if let Some(joined)=&p.execution.joined {row["joined_receiver"]=json!(joined)}
     if let Some(pair)=&p.execution.literal_tests {row["literal_tests"]=json!(pair)}
+    if let Some(test)=&p.execution.local_test {row["local_test"]=json!(test)}
     if let Some((action,report))=p.execution.message{
         row["assertion_message"]=json!({"action":format!("{action:?}"),"report":format!("{report:?}")});
     }
@@ -748,6 +956,11 @@ fn record<'a>(
 
 // Typed SVG producers quote attributes with either delimiter. Work on
 // the serialized input because the failing stage may be the XML parser.
+/// Whether any mark of this panel has a caption.
+pub(super) fn captioned(xml: &str) -> bool {
+    xml.contains(&format!(" {TEXT}="))
+}
+
 pub(super) fn without_tooltips(xml: &str) -> String {
     let mut clean = xml.to_owned();
     for attr in [TEXT, BRIEF, IDS, BEFORE] {
@@ -764,21 +977,14 @@ pub(super) fn without_tooltips(xml: &str) -> String {
 }
 
 
-// While polling, the drop belongs to the parameter. At construction
-// the future itself receives that argument. A separate drop record
-// there would count the same destruction twice. Join the condition to
-// the caller's receipt only after both physical marks have survived.
+// At construction the future itself receives the argument that its body
+// drops. Join that condition to the caller's receipt.
 fn join_future_receipts(printed:&mut Vec<verify::Proven>,first:usize){
     let mut joins=BTreeMap::new();
     let lines=&printed[first..];
     for (i,p) in lines.iter().enumerate(){
-        let Fact::Drop{place,decision:DropDecision::Inside{
+        let Fact::Drop{decision:DropDecision::Inside{
             future:Some((caller,creation,dest,_)),..},..}=p.fact() else{continue};
-        if !lines.iter().any(|q|p.domain().body.def_index()==q.domain().body.def_index() &&
-            q.domain().witness==p.domain().witness && q.execution.poll.is_some() &&
-            matches!(q.fact(),Fact::Drop{place:actual,
-                decision:DropDecision::Runtime{how:Lowering::Whole,cleanup:None,..}|DropDecision::Direct,..}
-                 if actual==place)){continue}
         let Some((j,_))=lines.iter().enumerate().find(|(_,q)|q.domain().body.def_index()==*caller
             && q.node()==p.node() && matches!(q.domain().witness,MarkWitness::Point(Cut::AfterNormal(at))
                 if (at.block.as_u32(),at.statement_index as u32)==*creation)

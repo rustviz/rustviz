@@ -163,8 +163,10 @@ pub(crate) fn render_crate(
   // free fns (nested and in inline `mod`s too), impl methods and trait
   // default methods. Closures are drawn inside the body they are in.
   let owners = crate::facts::body_owners(tcx, &in_target);
+  // V2 leaves async code out and says so (`body_columns::omits_async`).
   let mut drawn: HashSet<rustc_hir::def_id::LocalDefId> = owners.iter().copied()
-    .filter(|d| !tcx.is_closure_like(d.to_def_id())).collect();
+    .filter(|d| !tcx.is_closure_like(d.to_def_id()))
+    .filter(|d| !crate::text_oracle::v2::enabled() || !crate::facts::in_async(tcx, *d)).collect();
   // clos1: a closure written directly in a drawn body (not an `async`
   // block's or closure's coroutine) is drawn inline, right after that body:
   // its own locals get columns on its rows, and its captures' effects are
@@ -243,7 +245,7 @@ pub(crate) fn render_crate(
   // C059, and a hidden fn above it shifts them.)
   for step in &steps {
     let Step::Body(def_id) = *step else { continue };
-    if !drawn.contains(&def_id) || tcx.is_closure_like(def_id.to_def_id()) { continue; }
+    if !owners.contains(&def_id) || tcx.is_closure_like(def_id.to_def_id()) { continue; }
     let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
     let fn_start_line = tcx.row_of(fn_sig.span).0;
     if !(skip_lines.contains(&fn_start_line) && hide_marker_lines.contains(&fn_start_line)) { continue; }
@@ -362,10 +364,6 @@ pub(crate) fn render_crate(
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
       approx_notes.extend(notes);
       async_explained.extend(explained);
-      if let Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,source))=tcx.coroutine_kind(def_id){
-        let owner=if source==rustc_hir::CoroutineSource::Fn{tcx.local_parent(def_id)}else{def_id};
-        async_explained.insert(owner.to_def_id());
-      }
       single_bodies.push(single_body);
     }
   }
@@ -374,8 +372,16 @@ pub(crate) fn render_crate(
   crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
 
   // #135 (walkthrough item 8): an async body RustViz omits with no note
-  // saying so is refused, never drawn as an empty or partial figure.
-  crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
+  // saying so is refused, never drawn as an empty or partial figure. V2
+  // says it once, beside the figure.
+  let mut reader_notes: Vec<String> = Vec::new();
+  if !crate::text_oracle::v2::enabled() {
+    crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
+  } else if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
+    let note = "RustViz doesn't draw what happens inside async code.";
+    rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note).emit();
+    reader_notes.push(note.to_owned());
+  }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
   for id in tcx.hir_free_items() {
@@ -439,6 +445,7 @@ pub(crate) fn render_crate(
   // Pass information to svg-generator via explicit RenderCtx
   let mut v2_columns=std::collections::BTreeMap::new();
   if v2 {
+    drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
     for (&hash,places) in &drawing_columns.column_places {
       if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
         v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));
@@ -454,6 +461,7 @@ pub(crate) fn render_crate(
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
+      rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {
         // Rendering has released its temporary Rc. Only materialize
         // graphs for drawn bodies that actually produced requests.
@@ -468,9 +476,15 @@ pub(crate) fn render_crate(
           }
         }
         if v2 {
-          let audit = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows,&v2_columns);
-          if crate::facts::enabled() || crate::facts::claims::export() { facts["tooltip_v2"] = audit; }
+          let export = ctx.contract.enabled();
+          let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
+            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&v2_columns);
+          if export { facts["tooltip_v2"] = audit; }
+          if let Some(warning) = warning {
+            // The driver runs with `--allow warnings`, which drops a plain `warn`.
+            rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::ForceWarning, warning.clone()).emit();
+            rv.warnings.push(warning);
+          }
         } else {
           let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))
               .filter_map(|b| crate::holders::Body::read(tcx,b.function.body.expect_local())).collect();

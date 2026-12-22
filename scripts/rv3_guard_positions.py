@@ -54,6 +54,44 @@ def identity(b,n):
     return issue,j,g,name
 
 
+def expanded_view(b,n):
+    """The binding written inside a macro has a definition span in
+    MIR while its HIR uses point at the invocation. Require one guard
+    there, one expansion, one typed view and the exact stored place."""
+    from rv3_borrows import macro_call
+    ev=b.events[n]
+    slot=ev["place"]
+    v=b.v[slot["local"]]
+    mac=macro_call(b,n)
+    if (not mac or ev["k"]!="GuardView" or slot["projection"] or not v["guard_ref"]
+            or not v["immutable_ref"] or not v.get("introducer")):
+        return
+    j=only(b.peers(ev["at"],"Assignment",slot))
+    i=issued(b,j) if j is not None else None
+    if i is None or any(macro_call(b,z)!=mac or b.site(n)!=b.site(z) for z in (i,j)):
+        return
+    loan=b.events[i]
+    if (loan["store"]!=slot or loan["kind"]!="Shared" or loan["loan"] is None
+            or loan["at"]!=ev["at"] or loan["place"]["projection"]==[]):
+        return
+    begin,end=b.site(n)["span"]
+    name=only(q["name"] for q in v["names"] if q["place"]==slot and q["source"]==b.site(n))
+    if not name or b.root(slot["local"])!=name or b.d.source[begin:end]!=name.encode():
+        return
+    intro=v["introducer"]
+    if (intro["macros"]!=b.site(n)["macros"] or intro["callsite"]!=b.site(n)["callsite"]
+            or not intro["span"][0]<=begin<end<=intro["span"][1]):
+        return
+    g=only(g for g in b.d.hir["guard"] if g[4]==b.owner and g[:2]==mac[2] and g[7:9]==mac[2])
+    if (not g or g[6]!=0 or not any(u[:2]==u[5:7]==mac[2] and u[4]==b.owner and u[-1]==name
+                                   for u in b.d.hir["use"])):
+        return
+    leg=b.d.legs.get((b.owner,f"{g[5]}.{g[6]}"))
+    if not leg or leg[-1]!="match" or not leg[:2]==leg[4:6]==leg[8:10]==mac[2]:
+        return
+    return i,j,g,name
+
+
 def lender(b,i,n,m):
     """Check the entire projected place, including the downcast and the
     selected input of an or-pattern. Two alternatives can have the same
@@ -221,8 +259,51 @@ def compact_pair(b,i,t,k):
     return match
 
 
+def retry_pair(b,i,g,t,k):
+    """A guard can be drawn at the centre of a reused column.
+
+    Establish the assignment and lender in evidence(). Require a unique
+    earlier guard in the same match, the earlier failure in both styles,
+    and a code link to the actual declaration on this attempt.
+    """
+    from rv3_contact import qualifier
+    m=t.m
+    key=m.binding
+    if (not m.hit or not key or m.lane or m.role!="dot" or not m.handle
+            or not m.symbols[0] or m.symbols[1]
+            or b.d.symbol_handles.get(m.symbols[0])!=m.handle
+            or not m.id.startswith(m.symbols[0]+"@L")
+            or key!=b.binding(m,m.handle) or key.local!=b.events[i]["place"]["local"]
+            or k>=len(t.words[1]) or t.words[0][k]!=t.words[1][k]):
+        return
+    prior=only(x for x in b.d.hir["guard"] if x[4:6]==g[4:6] and x[6]+1==g[6])
+    if not prior or not prior[8]<=prior[0]<prior[1]<=g[7]:
+        return
+    prefix,text=t.words[0][k]
+    comparison=b.d.source[prior[0]:prior[1]].decode()
+    if (not prefix.startswith("On each pass where ")
+            or not prefix.endswith(" and ("+comparison+") is false, ")
+            or not all(qualifier(b,i,distinguish=True)(m,seq,k,1) for seq in t.words)):
+        return
+    # The displayed subject can be the input enum or the local
+    # reference bound by the pattern. Only that exact input or binding
+    # can be used to verify the repeated dot.
+    if b.events[i]["place"]["projection"]:
+        if (b.d.chosen.get(m.handle)!=key or not column(b,key.local,m)
+                or not any((a,z) in b.d.tokens[m.handle] and (owner,x,y)==(b.owner,key.start,key.stop)
+                           for a,z,_,_,owner,x,y,*_ in b.d.hir["use"])):
+            return
+    elif (not g[7]<=key.start<key.stop<=g[8] or key.line!=m.line
+            or (key.start,key.stop) not in b.d.tokens[m.handle]
+            or column(b,key.local,m)!=f"{m.column}(L{m.line})"):
+        return
+    return short.fullmatch(text)
+
+
 def evidence(b,n,t,*,diagnostic=False):
     x=identity(b,n)
+    if not x and diagnostic:
+        x=expanded_view(b,n)
     if not x:
         return
     i,j,g,name=x
@@ -237,7 +318,7 @@ def evidence(b,n,t,*,diagnostic=False):
     for k,(prefix,s) in enumerate(t.words[0]):
         a=full.fullmatch(s)
         if not a and diagnostic:
-            a=compact_pair(b,i,t,k)
+            a=compact_pair(b,i,t,k) or retry_pair(b,i,g,t,k)
         if not a:
             a=plain.fullmatch(s)
             if (not a or k+1>=len(t.words[0]) or t.words[0][k+1][1]!=
@@ -340,3 +421,40 @@ def inspect(d):
             d.flag(m,"guard pattern and lane",[idx,clauses(m.words[style])[idx]],style)
         else:
             d.stats["guard pattern and lane"]+=1
+
+
+def macro_copies(d, m, clause):
+    """A source macro can expand to two copies on alternative paths.
+
+    Resolve the invocation, all printed copy clauses and both sides
+    of the expansion. A projection or another copy of the same spelling
+    in a different expansion cannot supply this mark.
+    """
+    from rv3_borrows import macro_call
+    from rv3_lane_fields import continued
+    from rv3_words import clauses
+    if (m.role not in ("dot","call") or not m.binding or not m.hit or m.line != m.end
+            or m.endpoints != (m.handle,None) or m.symbols != (m.column,"")
+            or d.columns.get(m.handle)!=m.column):
+        return
+    b=Body(d,d.bodies[m.binding.body],list(pointer_targets(d)))
+    if b.binding(m,m.handle)!=m.binding:
+        return
+    hits=[i for i in b.kind["Copy"] if b.events[i]["copy_type"] and not b.events[i]["move_out"]
+          and written_row(b,i)==m.line and b.events[i]["place"]["local"]==m.binding.local
+          and b.rows[i]["lane"]=="normal" and operand(b,i,m,None)==m.column and macro_call(b,i)]
+    if not 1<=len(hits)<=2:
+        return
+    mac=only({macro_call(b,i) for i in hits})
+    if not mac or not any(g[4]==b.owner and g[:2]==mac[2] and g[7:9]==mac[2] for g in d.hir["guard"]):
+        return
+    if len(hits)==2:
+        a,z=[b.events[i] for i in hits]
+        if (a["place"]!=z["place"] or a["at"][0] in continued(b.raw,z)
+                or z["at"][0] in continued(b.raw,a)):
+            return
+    claim=f"{mac[1]}! copies {m.column}."
+    expected=[claim] if len(hits)==1 else ["On this path, "+claim,claim]
+    if clause not in expected or any([s for s in clauses(words) if "! copies " in s]!=expected for words in m.words):
+        return
+    return "macro copy"

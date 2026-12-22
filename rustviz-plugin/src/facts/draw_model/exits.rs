@@ -158,7 +158,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         };
         let own: BTreeSet<Location> = own_root.map(|root| all.iter().copied().filter(|l| within(tcx, hir_of[l], root)).collect()).unwrap_or_default();
         // Its target.
-        let loop_of = |t: HirId| { let span = tcx.hir_span(t).source_callsite(); x.loops.iter().position(|lp| lp.span == span) };
+        let loop_of = |t: HirId| { let span = bare(tcx.hir_span(t)); x.loops.iter().position(|lp| bare(lp.span) == span) };
         let target = match e.kind {
             ExitKind::Continue => match e.target.and_then(loop_of) { Some(i) => ExitTarget::LoopHead(i), None => { unmapped.push((*e, "continue of no loop")); continue } },
             ExitKind::Break => match e.target {
@@ -195,7 +195,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             let latch_span = x.loops[i].span;
             let jumps: Vec<Location> = all.iter().copied().filter(|l| *l == body.terminator_loc(l.block)
                 && location_successors(body, *l).contains(&head.start_location()) && doms.dominates(head, l.block)
-                && body.source_info(*l).span.source_callsite() != latch_span).collect();
+                && bare(body.source_info(*l).span) != bare(latch_span)).collect();
             let mut seen = BTreeSet::new();
             let mut work = jumps.clone();
             while let Some(at) = work.pop() {
@@ -260,7 +260,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             if !scope_end(body, at) {
                 // (The loop's or block's own code after its value, a
                 // coercion of the `break`'s value, is the code after it.)
-                let own_span = target_span.is_some_and(|t| body.source_info(at).span.source_callsite() == t);
+                let own_span = target_span.is_some_and(|t| bare(body.source_info(at).span) == bare(t));
                 if !own_span { e.stopped_at_code = true; }
                 e.stops.insert(at);
                 continue;
@@ -355,4 +355,10 @@ pub(crate) fn route_samples<C>(x: &ExitInputs<'_, '_, C>, exits: &mut [ExitPoint
         out.push(RoutedSample { sample: index, route, exit: None });
     }
     out
+}
+
+/// Where the user wrote it. (An incremental build also stores the item a span
+/// belongs to, on some spans and not on others.)
+fn bare(span: rustc_span::Span) -> rustc_span::Span {
+    span.source_callsite().with_parent(None)
 }

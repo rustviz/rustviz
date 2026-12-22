@@ -47,8 +47,16 @@ fn all_normal_returns_restored_the_field_used_next() {
 fn a_common_move_and_one_of_two_siblings() {
     // bb2 constructs { _5, move _1.1, move _1.2 }, bb5 constructs
     // { move _1.0, _6, move _1.2 }. Both reach bb7 after initialization.
+    for value in ["t", "t.x", "t.y", "t.z"] {
+        super::brief_conditions::edit(
+            BRANCHUPDATE, "let b = u.z;", &format!("let _ = &{value}; let b = u.z;"), Some("E0382"),
+        );
+    }
     inspect("branchupdate", BRANCHUPDATE, |doc| {
-        let row = at(doc, "t@L7-9:line:full_privilege");
+        let row = at(doc, "t@L7-9:line:full_privilege_uninit");
+        let sides = row.descendants().filter(|n| n.has_tag_name("line")).collect::<Vec<_>>();
+        assert!(!sides.is_empty());
+        assert!(sides.iter().all(|n| n.attribute("style").unwrap().contains("stroke-dasharray: 4 4;")));
         for attr in [replay::TEXT, replay::BRIEF] {
             let words = row.attribute(attr).unwrap();
             assert!(

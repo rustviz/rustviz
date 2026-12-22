@@ -44,6 +44,7 @@ pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
 /// Call-outlives and lender-reassignment flags plus exclusive switch edges.
 pub(super) struct CallAndLenderFlags {
     pub(super) exclusive_edges: Vec<(SwitchEdge, BTreeSet<BasicBlock>)>,
+    pub(super) entered_together: Vec<(crate::facts::SourceArm, BTreeSet<BasicBlock>)>,
     pub(super) outlives_call_loans: BTreeSet<usize>,
     pub(super) lender_reassigned_while_live: BTreeSet<usize>,
 }
@@ -312,6 +313,45 @@ pub(super) fn build_runtime_bodies<'tcx>(body: &Body<'tcx>) -> RuntimeBodies<'tc
     }
 }
 
+/// The blocks that two or more tests of one condition lead to, on their way
+/// into the same arm, with no other way in. Such code runs only on that arm,
+/// as the code behind a single such edge does (`exclusive_edges`):
+/// - of a body entered from either part of `if a || b { .. }`, what runs
+///   after its last expression, on the way out of it;
+/// - in `if let Some(x) = o && a && b { .. }`, the drop of x where `a` or `b`
+///   is false. (What every failing test leads to is the `else` itself.)
+fn entered_together(tcx: TyCtxt<'_>, rt_body: &Body<'_>, executes: &BTreeSet<BasicBlock>, switches: &[SwitchExit]) -> Vec<(crate::facts::SourceArm, BTreeSet<BasicBlock>)> {
+    let mut ways_in = rustc_data_structures::fx::FxIndexMap::<(rustc_hir::HirId, usize), BTreeSet<SwitchEdge>>::default();
+    for s in switches {
+        let (Some(branch), Some(arm @ (0 | 1))) = (s.branch, s.arm) else { continue };
+        let condition = matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(e) if !matches!(e.kind, rustc_hir::ExprKind::Match(..)));
+        if condition && executes.contains(&s.edge.switch.block) { ways_in.entry((branch, arm)).or_default().insert(s.edge); }
+    }
+    let inputs = |block: BasicBlock| crate::facts::graph::incoming(rt_body, block).iter().copied().filter(|p| executes.contains(p));
+    // The arm's edges that lead to `block`; none if it has another way in.
+    let ways = |block: BasicBlock, edges: &BTreeSet<SwitchEdge>| {
+        let (mut found, mut seen, mut work) = (BTreeSet::new(), BTreeSet::new(), vec![block]);
+        while let Some(at) = work.pop() {
+            if !seen.insert(at) { continue; }
+            if inputs(at).next().is_none() { return BTreeSet::new(); }
+            for from in inputs(at) {
+                match edges.iter().find(|e| e.successor == at && e.switch.block == from) {
+                    Some(e) => { found.insert(*e); }
+                    None => work.push(from),
+                }
+            }
+        }
+        found
+    };
+    ways_in.into_iter().filter_map(|((branch, index), edges)| {
+        let most = if index == 0 { edges.len() } else { edges.len().saturating_sub(1) };
+        if most < 2 { return None; }
+        let blocks: BTreeSet<_> = rt_body.basic_blocks.indices().filter(|b| executes.contains(b) && inputs(*b).nth(1).is_some())
+            .filter(|&b| (2..=most).contains(&ways(b, &edges).len())).collect();
+        (!blocks.is_empty()).then_some((crate::facts::SourceArm { branch, index }, blocks))
+    }).collect()
+}
+
 /// Stage 1c: computes exclusive switch edges on `rt_body`, loans whose region outlives
 /// a call, and loans whose lender is reassigned while the loan is in scope.
 #[allow(clippy::too_many_arguments)]
@@ -409,6 +449,7 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
 
     CallAndLenderFlags {
         exclusive_edges,
+        entered_together: entered_together(tcx, rt_body, executes, switches),
         outlives_call_loans,
         lender_reassigned_while_live,
     }

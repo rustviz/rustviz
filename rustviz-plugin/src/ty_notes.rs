@@ -253,7 +253,7 @@ pub fn ty_has_interior_mut<'tcx>(
       TyKind::Adt(def, args) => {
         if def.is_unsafe_cell() { return InteriorMut::Yes; }
         let mut parts: Vec<Ty<'tcx>> = args.types().collect();
-        if def.did().is_local() || !ty.is_freeze(tcx, env) {
+        if def.did().is_local() || !tcx.erase_and_anonymize_regions(ty).is_freeze(tcx, env) {
           parts.extend(def.all_fields().map(|f| f.ty(tcx, args)));
         }
         any(parts.into_iter().map(|t| go(tcx, env, t, depth + 1, seen)))

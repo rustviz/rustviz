@@ -323,12 +323,25 @@ def tied(c,m,n,arg,build,via,sentence):
     earlier=saved.search(sentence)
     for handle in endpoints:
         key=b.binding(m,handle)
+        at=m
+        if m.role=="call" and m.binding is None:
+            # A repeated axis can have a physical dot and a method
+            # glyph at one point. Require the resolved participant
+            # on that exact dot and the same two captions and links.
+            dot=getattr(b.d,"method_overlays",{}).get(m.id)
+            if (dot and dot.role=="dot" and dot.handle==handle==m.handle
+                    and (not key or key==dot.binding)
+                    and dot.words==m.words and dot.symbols==m.symbols
+                    and dot.endpoints==m.endpoints and dot.column==m.column
+                    and (dot.line,dot.end,dot.lane)==(m.line,m.end,m.lane)):
+                key=b.binding(dot,handle)
+                at=dot
         if key and not re.search(r"(?<!\w)"+re.escape(key.name)+r"(?!\w)",sentence):
             continue
         if not key or key.local not in {b.events[j]["place"]["local"] for j in path
                                         if b.events[j]["k"] in READS|LEND}:
             continue
-        if m.role in ("dot","call") and (m.binding!=key or m.handle!=handle
+        if m.role in ("dot","call") and (at.binding!=key or m.handle!=handle
                 or b.d.columns.get(handle)!=m.column
                 or not re.search(r"(?<!\w)"+re.escape(m.column)+r"(?!\w)",sentence)):
             continue

@@ -5,6 +5,55 @@ from rv3_departures import routes
 from rv3_paths import check_path, written_row
 
 
+def formatted_iteration(d,key,columns,ref,cycle):
+    """Two loops can use the same spelling on separate axes, with all
+    uses hidden in format args. Recover one definition using the HIR
+    binding and use, the actual MIR assignment, reborrow and StorageDead,
+    and one physical column connecting those three operations.
+    """
+    from rv3_observe import only
+    from rv3_inventory import loc
+    a,z,row,last=cycle[:4]
+    x,y,lo,hi=ref
+    if (lo!=hi or not row<lo<last or key.line!=row
+            or not a<=key.start<key.stop<=x<y<z):
+        return
+    r=d.bodies[key.body]
+    events=[]
+    for e in r["events"]:
+        if e["place"]!={"local":key.local,"projection":[]}:
+            continue
+        block=r["blocks"][e["at"][0]]
+        if block["real"] and not block["cleanup"] and not e.get("imaginary"):
+            events.append((e,r["sites"][loc(e["at"])]))
+    if not (only(e for e,s in events if e["k"]=="Assignment" and not s["macros"]
+                 and s["span"]==s["callsite"]==[key.start,key.stop])
+            and only(e for e,s in events if e["k"]=="Borrow" and s["span"]==[x,y]
+                     and s["macros"] and any(t.startswith("Desugaring(FormatLiteral ")
+                                            for t in s["lowering"]))
+            and only(e for e,s in events if e["k"]=="ScopeEnd" and s["span"][1]==z
+                     and s["callsite"]==[a,z] and s.get("ends_slot")==key.local)):
+        return
+    def aligned(h):
+        if d.tokens[h] or h not in d.axes or d.columns[h]!=key.name:
+            return False
+        spine=set()
+        for node in d.panel.iter():
+            if node.get("data-hash")!=h or node.get("data-rv-kind")!="dot":
+                continue
+            line=d.physical.get(int(node.get("data-rv-line",0)))
+            if line not in (row,lo,last):
+                continue
+            pts=[(float(n.get("cx")),float(n.get("cy"))) for n in node.iter()
+                 if n.get("cx") and n.get("cy")]
+            if (line in spine or line not in d.baselines
+                    or pts!=[(d.axes[h],d.baselines[line]-5)] or node.get("transform")):
+                return False
+            spine.add(line)
+        return spine=={row,lo,last}
+    return only(h for h in columns if aligned(h))
+
+
 def loop_declarations(d):
     """Resolve a reused column at a for-pattern declaration.
 
@@ -51,6 +100,9 @@ def loop_declarations(d):
             linked={h for h in columns if tokens & d.tokens[h]}
             if linked:
                 h=only(linked)
+            elif len(columns)>1 and (lo,hi)==(key.start,key.stop) and len(refs)==1:
+                cycle=only(q for q in d.hir["cycle"] if q[:2]==(a,z) and q[4]==key.body)
+                h=formatted_iteration(d,key,columns,next(iter(refs)),cycle) if cycle else None
             else:
                 h=only(columns)
                 use=only(refs)

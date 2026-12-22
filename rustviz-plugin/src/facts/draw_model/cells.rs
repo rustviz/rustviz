@@ -274,9 +274,10 @@ pub(crate) fn stub_fork(why: &str) -> bool { why == EXIT_FORK || why == EDGE_FOR
 /// dropped); and a cell of another path, one that doesn't run that arm and
 /// runs the same enclosing arms, that holds a value in use on a row after
 /// the first, though none reaches the second holding one (its line ends
-/// before the end's mark). The arm is the path's innermost. Each with the two rows: the
-/// one it last holds the value on and the one its end is drawn on.
-pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), (usize, usize)> {
+/// before the end's mark). The arm is the path's innermost. Each with the
+/// rows it holds the value on, one per part of the condition that can fail
+/// there, and the one its end is drawn on.
+pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), (Vec<usize>, usize)> {
     let mut out = BTreeMap::new();
     for path in cells.paths().into_iter().filter(|p| p.exit.is_none()) {
         let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
@@ -286,29 +287,48 @@ pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize)
         // with, `if let Some(a) = x && c`'s `else` when `c` doesn't touch a:
         // the binding is made on the edge into the test of `c`, which the
         // cells route on the arm that goes on, so the row it is held from is
-        // that sibling's last row holding it before the end.)
+        // that sibling's first row holding it before the end: its later rows
+        // are the body's, which this path never runs.)
         let sibling_held = || {
             let &(r1, c1) = own.first()?;
             if !(c1.runs && c1.ends()) { return None; }
             let sibling = |q: &PathKey| q.exit.is_none() && compatible(q)
                 && q.route.0.iter().any(|(qb, qi)| *qb == arm.0 && *qi != arm.1);
-            // (`plan_branches` takes it only where that row is the branch's
-            // fork, `edge_arm`.)
-            let r0 = cells.cells.iter().filter(|((q, r), c)| *r < r1 && sibling(q) && c.runs && c.after.as_ref().is_some_and(super::live_value))
-                .map(|((_, r), _)| *r).max()?;
-            Some((r0, r1))
+            // (Or on the leg around both, `while let Some(s) = v.pop() && c`:
+            // every path that makes s goes on to the test of c. Made on the
+            // end's own row, `Phase::Finish(s) => break s`, it was held on
+            // no row above, whatever another arm's s was.)
+            let made = cells.cells.iter().filter(|((q, r), c)| *r <= r1 && q.exit.is_none() && q.route.0 == enclosing && c.runs
+                && !c.before.as_ref().is_some_and(super::live_value) && c.after.as_ref().is_some_and(super::live_value)).map(|((_, r), _)| *r).max();
+            // (`plan_branches` takes it only where that row is one of the
+            // branch's condition, `edge_arm`.)
+            let r0 = made.or_else(|| cells.cells.iter().filter(|((q, r), c)| *r < r1 && sibling(q) && c.runs && c.after.as_ref().is_some_and(super::live_value))
+                .map(|((_, r), _)| *r).min()).filter(|r| *r < r1)?;
+            Some((vec![r0], r1, c1.before.as_ref()))
         };
-        let Some((held, end)) = own.windows(2).find_map(|w| {
+        let Some((held, end, state)) = own.windows(2).enumerate().find_map(|(n, w)| {
             let ((r0, c0), (r1, c1)) = (w[0], w[1]);
+            let earlier = own[..n].iter().rev().take_while(|(_, c)| c.runs && c.after.as_ref().is_some_and(super::live_value)).map(|(r, _)| *r);
             (c0.runs && c1.runs && c0.after.as_ref().is_some_and(super::live_value)
-                && c1.before.as_ref().is_none_or(super::live_value) && !c1.after.as_ref().is_some_and(Permission::has_value)).then_some((r0, r1))
+                && c1.before.as_ref().is_none_or(super::live_value) && !c1.after.as_ref().is_some_and(Permission::has_value))
+                .then(|| (earlier.chain([r0]).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), r1, c1.before.as_ref().or(c0.after.as_ref())))
         }).or_else(sibling_held) else { continue };
         let other = |q: &PathKey| q.exit.is_none() && !q.route.0.contains(arm) && compatible(q);
-        let goes_on = cells.cells.iter().any(|((q, r), c)| *r > held && c.runs && c.live() && other(q));
+        // (With no more than is left of it once that path has moved a part
+        // out on the way, a `res()` whose Ok went into the pattern, no value
+        // goes on.)
+        let left_over = |c: &Cell| state.is_some_and(|own| own.init == Init::Own) && c.before.as_ref().is_some_and(|p| p.init == Init::Partly);
+        // (Nor where the next one held is made there: another variable of the
+        // name, after the loop whose body ends this one.)
+        let next = cells.cells.iter().filter(|((q, r), c)| held.last().is_some_and(|last| r > last) && c.runs && c.live() && !left_over(c) && other(q))
+            .min_by_key(|((_, r), c)| (*r, !c.before.as_ref().is_some_and(super::live_value)));
+        let goes_on = next.is_some_and(|(_, c)| c.before.as_ref().is_some_and(super::live_value));
         // (Not where a sibling path reaches the end's row holding the value:
         // its line goes there, and the end's mark is on it, the paths'
-        // ends stated together.)
-        let reaches = cells.cells.iter().any(|((q, r), c)| *r == end && other(q) && c.before.as_ref().is_some_and(super::live_value));
+        // ends stated together. Not if that path may have moved it: the
+        // drop there isn't the one this path runs.)
+        let reaches = cells.cells.iter().any(|((q, r), c)| *r == end && other(q)
+            && c.before.as_ref().is_some_and(|p| super::live_value(p) && state.is_none_or(|own| own.init == p.init)));
         if goes_on && !reaches { out.entry(arm.clone()).or_insert((held, end)); }
     }
     out

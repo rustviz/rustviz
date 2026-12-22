@@ -120,10 +120,14 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         // (txfix18 C079: a resource the type provably owns, as a column's
         // noun: an unconstrained `T` captured by `move || value` may be a
         // `u32`, which needs no drop.)
+        // Use the same region-erased query for Copy and resource
+        // ownership. A captured Vec<&str> can still contain MIR regions.
         let count = args.as_closure().upvar_tys().iter()
-            .filter(|ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, *ty)
-                && !crate::expr_visitor_utils::ty_is_plain(tcx, *ty, owner)
-                && crate::facts::semantics::ValueType::of(tcx, typing_env, *ty).resource).count();
+            .filter(|ty| {
+                if ty.is_ref() { return false }
+                let value = crate::facts::semantics::ValueType::of(tcx, typing_env, *ty);
+                !value.copy && value.resource && !crate::expr_visitor_utils::ty_is_plain(tcx, *ty, owner)
+            }).count();
         Some((PlaceId::local(local), count))
     }).collect();
     let closure_capture_list = body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
