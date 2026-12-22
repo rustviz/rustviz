@@ -88,11 +88,40 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(self.tcx.row_of(self.test_span(s)?.source_callsite()).0)
     }
 
-    /// The row lies wholly in the arm's own code, which starts above it: the
-    /// reader has passed the test.
+    /// Bodies of a branch, by arm.
+    fn bodies(&self, a: SourceArm) -> Vec<&'tcx rustc_hir::Expr<'tcx>> {
+        match self.tcx.hir_node(a.branch) {
+            Node::Expr(e) => match e.kind {
+                ExprKind::If(_, t, els) => std::iter::once(t).chain(els).collect(),
+                ExprKind::Match(_, arms, MatchSource::Normal) => arms.iter().map(|a| a.body).collect(),
+                _ => vec![],
+            },
+            _ => vec![],
+        }
+    }
+    /// The arm's code never goes on past itself (`{ return x; }`), and the
+    /// row is below it: this way was told where it left.
+    fn left(&self, s: Step, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        let Step::Arm(a) = s else { return false };
+        let Some(body) = self.bodies(a).get(a.index).copied() else { return false };
+        let never = self.tcx.typeck(body.hir_id.owner.def_id).expr_ty_opt(body).is_some_and(|t| t.is_never())
+            || matches!(body.kind, ExprKind::Block(b, _) if b.targeted_by_break == false && b.expr.is_none() && b.stmts.last().is_some_and(|s| matches!(s.kind,
+                rustc_hir::StmtKind::Semi(e) | rustc_hir::StmtKind::Expr(e) if self.tcx.typeck(e.hir_id.owner.def_id).expr_ty_opt(e).is_some_and(|t| t.is_never()))));
+        never && self.tcx.end_row_of(body.span.source_callsite()).0 < row
+    }
+    /// The event belongs only to a way that left above this row.
+    pub(super) fn gone_before(&self, e: &Event<'_>) -> bool {
+        e.ev.occurrence.exit.is_none() && self.steps_of(e.ev).iter().any(|s| self.left(*s, e.row))
+    }
+
+    /// The reader has passed this test: the row lies wholly in the arm's own
+    /// code, or every other arm has left.
     fn implied(&self, s: Step, row: usize) -> bool {
         use crate::row_space::RowOf;
         let Step::Arm(a) = s else { return false };
+        let others: Vec<Step> = self.live_arms(a.branch).into_iter().filter(|i| *i != a.index).map(|index| Step::Arm(SourceArm { branch: a.branch, index })).collect();
+        if self.test_row(s).is_some_and(|r| r < row) && !others.is_empty() && others.iter().all(|o| self.left(*o, row)) { return true; }
         let on = |sp: rustc_span::Span| { let sp = sp.source_callsite(); (self.tcx.row_of(sp).0..=self.tcx.end_row_of(sp).0).contains(&row) };
         if self.test_row(s).is_none_or(|r| r >= row) { return false; }
         let bodies: Vec<rustc_span::Span> = match self.tcx.hir_node(a.branch) {
@@ -167,13 +196,13 @@ impl<'tcx> Account<'_, 'tcx> {
     /// Every way through this row (that has taken `given`) has the event.
     fn every_way(&self, row: usize, these: &[Point], given: &[Step]) -> bool {
         self.points.get(&row).into_iter().flatten()
-            .filter(|q| { let s = self.steps(**q, None); given.iter().all(|g| s.contains(g)) })
+            .filter(|q| { let s = self.steps(**q, None); given.iter().all(|g| s.contains(g)) && !s.iter().any(|x| self.left(*x, row)) })
             .all(|q| self.reaches_always(*q, these) || self.passed(*q, these))
     }
 
     /// The heading for one sentence that holds at these events: `Some("")`
     /// if every way to the row has it, `None` if its ways have no short name.
-    pub(super) fn heading(&self, events: &[&Event<'_>]) -> Option<String> {
+    pub(super) fn heading(&self, events: &[&Event<'_>], line: usize) -> Option<String> {
         let first = events.first()?;
         let row = first.row;
         let points: Vec<Point> = events.iter().map(|e| self.point(e.ev)).collect();
@@ -181,7 +210,7 @@ impl<'tcx> Account<'_, 'tcx> {
         // A variable exists only in the arm that declares it.
         let home = first.ev.place.as_ref().map(|p| self.declared_in(p.local)).unwrap_or_default();
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
-            .filter(|s| self.implied(*s, row) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
+              .filter(|s| self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
         if self.every_way(row, &points, &given) { return Some(String::new()); }
         // Else the last test of each way, if all it leads to here has the event.
         let mut last: Vec<Step> = vec![];
@@ -199,6 +228,18 @@ impl<'tcx> Account<'_, 'tcx> {
         let mut names = arms.iter().map(|a| self.arm_pattern(*a)).collect::<Option<Vec<_>>>()?;
         let end = names.pop()?;
         Some(format!("In the {} and {end} arms, ", names.join(", ")))
+    }
+
+    fn live_arms(&self, branch: HirId) -> std::collections::BTreeSet<usize> {
+        let dead = self.facts.dead_arms.get(&branch);
+        self.facts.switches.iter().filter(|s| s.branch == Some(branch)).filter_map(|s| s.arm)
+            .filter(|a| !dead.is_some_and(|d| d.contains(a))).collect()
+    }
+
+    /// The edge out of a `for` loop when there is no next element.
+    pub(super) fn exhausted(&self, ev: &Ev) -> bool {
+        self.steps_of(ev).iter().rev().take(1).any(|s| matches!(s, Step::Arm(a) if matches!(self.tcx.hir_node(a.branch),
+            Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) if arms.get(a.index).is_some_and(|x| !x.pat.walk_short_binds())))))
     }
 
     fn declared_in(&self, local: rustc_middle::mir::Local) -> Vec<Step> {

@@ -81,7 +81,28 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
 
     pub fn line(&self, row: usize) -> Option<usize> { self.printed.get(&row).copied() }
 
+    /// The type of a place, through fields, variants, elements and references.
     pub fn ty(&self, p: &PlaceId) -> Option<rustc_middle::ty::Ty<'tcx>> {
-        crate::facts::draw_model::transient_ty(self.tcx, self.body, p)
+        use crate::facts::EndProjection as P;
+        use rustc_middle::ty::TyKind;
+        let mut ty = self.tcx.erase_and_anonymize_regions(self.body.local_decls.get(p.local)?.ty);
+        let mut variant = None;
+        for step in &p.projection {
+            ty = match (step, ty.kind()) {
+                (P::Downcast(v), _) => { variant = Some(*v); continue; }
+                (P::Deref, _) => ty.builtin_deref(true)?,
+                (P::Field(f), TyKind::Tuple(fields)) => *fields.get(*f)?,
+                (P::Field(f), TyKind::Closure(_, args)) => *args.as_closure().upvar_tys().get(*f)?,
+                (P::Field(f), TyKind::Adt(d, args)) => {
+                    let v = rustc_abi::VariantIdx::from_usize(variant.unwrap_or(0));
+                    d.variants().get(v)?.fields.iter().nth(*f)?.ty(self.tcx, args)
+                }
+                (P::Index(_) | P::ConstantIndex { .. }, _) => ty.builtin_index()?,
+                (P::Subslice { .. }, _) => ty,
+                _ => return None,
+            };
+            variant = None;
+        }
+        Some(self.tcx.erase_and_anonymize_regions(ty))
     }
 }

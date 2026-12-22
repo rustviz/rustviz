@@ -45,14 +45,14 @@ fn matches(e: &Event<'_>, t: &Token<'_>, loose: bool) -> bool {
 impl Account<'_, '_> {
     /// Several events' sentences in the order of the graph: what holds on
     /// more ways once, one heading for what shares it.
-    fn tell(&self, items: Vec<(&Event<'_>, Said)>) -> String {
+    fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize) -> String {
         let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
         for (e, s) in items {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
         let mut told: Vec<(String, Said)> = vec![];
         for (s, es) in groups {
-            let Some(head) = self.heading(&es) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            let Some(head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // Loans that end for one reason end in one sentence.
             if let Said::End { because, kind, of, still } = &s {
                 if let Some((h, Said::End { because: b, kind: k, of: o, still: t })) = told.last_mut() {
@@ -80,7 +80,8 @@ impl Account<'_, '_> {
     /// row itself, and those a mark names although their row has no mark.
     fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize, named: &dyn Fn(&Event<'_>) -> bool) -> Vec<(&'e Event<'e>, Said)> {
         let mut out: Vec<(&Event<'_>, Rel, Said)> = vec![];
-        for e in self.events.iter().filter(|e| e.row == row || named(e)) {
+        for e in self.events.iter().filter(|e| e.row == row || e.row < row && named(e)) {
+            if matches!(e.ev.fact, Fact::Drop { .. } | Fact::ScopeEnd { .. }) && self.gone_before(e) { continue; }
             let rel = e.ev.place.as_ref().and_then(|p| self.rel(column, p));
             let said = match (&e.ev.fact, rel) {
                 (Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. }, _) => {
@@ -133,7 +134,7 @@ fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1
 impl<'a> Account<'a, '_> {
     /// The state along a line: read at the last observation of its run that
     /// is not below the line's first row.
-    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], _label: &str) -> (Option<rustc_middle::mir::Location>, Option<&'a State>) {
+    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], name: &str) -> (Option<rustc_middle::mir::Location>, Option<&'a State>) {
         let mut ids = sites(n, "data-rv-from-site");
         ids.extend(sites(n, "data-rv-site"));
         let mut best: Option<(usize, usize, usize, SegmentPoint)> = None;
@@ -144,26 +145,28 @@ impl<'a> Account<'a, '_> {
             let key = (s.preferred_row, at.block.as_usize() * 0 + at.statement_index, after, c);
             if best.as_ref().is_none_or(|b| (key.0, key.1, key.2) >= (b.0, b.1, b.2)) { best = Some(key); }
         }
+        // (Some samples hold only the columns they were taken for.)
+        let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
         let first = rustc_middle::mir::START_BLOCK.start_location();
         let cut = best.map(|b| b.3).unwrap_or(SegmentPoint::Before(first));
         // Walk on to the next sampled point, as long as nothing happens to the column.
         let mut at = match cut {
             SegmentPoint::Before(l) => l,
-            SegmentPoint::After(l) => { if let Some(s) = self.state_at(cut) { return (Some(l), Some(s)); } l.successor_within_block() }
-            SegmentPoint::Edge { to, .. } => { if let Some(s) = self.state_at(cut) { return (Some(to), Some(s)); } to }
+            SegmentPoint::After(l) => { if let Some(s) = sampled(cut) { return (Some(l), Some(s)); } l.successor_within_block() }
+            SegmentPoint::Edge { to, .. } => { if let Some(s) = sampled(cut) { return (Some(to), Some(s)); } to }
         };
         for _ in 0..200 {
-            if let Some(s) = self.state_at(SegmentPoint::Before(at)) { return (Some(at), Some(s)); }
+            if let Some(s) = sampled(SegmentPoint::Before(at)) { return (Some(at), Some(s)); }
             let touched = self.events.iter().any(|e| e.ev.occurrence.at == at && e.ev.place.as_ref().is_some_and(|p| self.rel(column, p).is_some())
                 && !matches!(e.ev.fact, Fact::Copy { .. }));
             if touched { break; }
-            if let Some(s) = self.state_at(SegmentPoint::After(at)) { return (Some(at), Some(s)); }
+            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(at), Some(s)); }
             if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
             let next = crate::facts::graph::executable(self.body, at.block);
             let [one] = next[..] else { break };
             at = one.start_location();
         }
-        let row = self.facts.rows.iter().find(|r| r.line == line).filter(|r| r.arms.is_empty() && best.is_some());
+        let row = self.facts.rows.iter().find(|r| r.line == line).filter(|r| r.arms.is_empty() && r.after.state.contains_key(name));
         (Some(at), row.map(|r| &r.after))
     }
 }
@@ -217,7 +220,7 @@ pub(crate) fn write<'tcx>(
                     });
                     if a.facts.dead_lines.contains(&line) { text = "This line never runs.".into(); }
                     else {
-                        text = a.tell(items);
+                        text = a.tell(items, line);
                         let argument = places.first().filter(|p| (1..=a.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty());
                         if let Some(p) = argument.filter(|_| n.attribute("data-rv-origin").is_some_and(|o| o.contains("argument"))) {
                             let first = a.parameter(p, label);
@@ -227,9 +230,11 @@ pub(crate) fn write<'tcx>(
                 },
                 "line" | "branch_line" | "bracket" => if let Some(p) = col.and_then(|c| c.1.first()) {
                     let column = a.facts.column(p).filter(|c| c.place == *p);
-                    let (at, state) = a.along(model, n, line, &c_places(col), label);
+                    let name = column.map_or(label, |c| c.name.as_str());
+                    let (at, state) = a.along(model, n, line, &c_places(col), name);
+                    let gray = n.attribute("data-rv-state").is_some_and(|s| s.contains("_gray"));
                     if a.facts.dead_lines.contains(&line) && a.facts.dead_lines.contains(&(line + 1)) { text = "This line never runs.".into(); }
-                    else if let (Some(st), Some(c)) = (state, column) { text = a.state(st, p, &c.name, line, at).unwrap_or_default(); }
+                    else if let (Some(st), Some(c), false) = (state, column, gray) { text = a.state(st, p, &c.name, line, at).unwrap_or_default(); }
                 },
                 _ => {
                     let mut found: Vec<&Event<'_>> = vec![];
@@ -240,12 +245,28 @@ pub(crate) fn write<'tcx>(
                         for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
                     }
                     found.sort_by_key(|e| e.order);
-                    let items: Vec<_> = found.into_iter().filter_map(|e| {
-                        let p = e.ev.place.clone()?;
+                    let one = |e: &Event<'_>| {
+                        let p = match (&e.ev.place, &e.ev.fact) {
+                            (Some(p), _) => p.clone(),
+                            (None, Fact::BorrowEnd { loan, .. }) => a.loan(*loan)?.lender_place.clone()?,
+                            _ => return None,
+                        };
                         let c = a.facts.column(&p).map_or(label, |c| c.name.as_str());
-                        Some((e, a.event(e, &[p], c, Rel::Is)?))
-                    }).collect();
-                    text = a.tell(items);
+                        a.event(e, &[p], c, Rel::Is)
+                    };
+                    let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
+                    text = a.tell(items, line);
+                    let to = n.attribute("data-rv-to-label").or(n.attribute("data-rv-to")).unwrap_or("");
+                    let target = a.facts.columns.iter().find(|c| c.name == to);
+                    if let Some(c) = target.filter(|_| text.is_empty()) {
+                        if label == "caller" { text = a.parameter(&c.place, &c.name); }
+                        else {
+                            // A result that arrives through a hidden step.
+                            let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
+                                && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
+                            text = a.tell(items, line);
+                        }
+                    }
                 }
             }
         } else { unlinked += 1; }
