@@ -1440,74 +1440,86 @@ fn ref_end_nested_match_in_skipped_arm() {
         &[(3, 10)],
     );
 }
-// Only the residual of ? terminates at the bar. On success the
-// original borrow or owner must reach its release or merge.
-fn ref_end_port(src: &str, name: &str, var: &str, release: Option<(&str, &str)>, partial: bool) {
+// Only the residual of ? leaves, on a side spur off the lane. On success
+// the original borrow or owner stays on its lane until its release or the
+// row where the arms meet.
+fn ref_end_port(src: &str, name: &str, var: &str, release: Option<&str>, class: &str, dashed: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let (svg, _) = render_source(tmp.path(), name, src, false);
     let tree = Document::parse(&svg).unwrap();
-    let point = |event: &str| {
-        let dot = tree
-            .descendants()
-            .find(|n| {
+    let dots = |event: &str, line: Option<&str>| -> Vec<(f64, f64)> {
+        tree.descendants()
+            .filter(|n| {
                 n.attribute("data-rv-var") == Some(var)
                     && n.attribute("data-rv-kind") == Some("dot")
-                    && (event != "owner_go_out_of_scope"
-                        || n.attribute("data-rv-line") == Some("2"))
-                    && (event != "branch_join" || !matches!(n.attribute("data-rv-line"), Some("4")))
+                    && line.is_none_or(|l| n.attribute("data-rv-line") == Some(l))
                     && n.attribute("data-rv-id").is_some_and(|id| {
                         id.split(':')
                             .next_back()
                             .is_some_and(|s| s.split('+').any(|e| e == event))
                     })
             })
-            .unwrap();
-        continuation_point(dot)
+            .map(continuation_point)
+            .collect()
     };
-    let (px, fy) = point("branch");
-    let (x, sy) = point("owner_go_out_of_scope");
-    let (_, jy) = point("branch_join");
-    let target = release.map_or(jy - 10.0, |(id, _)| point(id).1);
-    let via = x + 14.0;
-    // The two sides of a miter do not stop abreast. Their midpoint
-    // is the exact port regardless of the angle or the stroke offset.
-    let line = |a: (f64, f64), b: (f64, f64)| {
-        let rails: Vec<_> = tree
-            .descendants()
-            .filter(|n| {
-                n.has_tag_name("line")
-                    && n.has_attribute("x1")
-                    && (coord(*n, "x1") - a.0).hypot(coord(*n, "y1") - a.1) < 4.0
-                    && (coord(*n, "x2") - b.0).hypot(coord(*n, "y2") - b.1) < 4.0
-                    && !n.has_attribute("data-rv-id")
-                    && n.attribute("style").is_some_and(|v| {
-                        v.contains("pointer-events: none")
-                            && v.contains("stroke-dasharray: 4 4") == partial
-                    })
-            })
-            .collect();
-        let expected = if rails
-            .first()
-            .is_some_and(|n| n.attribute("class") == Some("hollow"))
-        {
-            2
-        } else {
-            1
-        };
-        assert_eq!(rails.len(), expected, "{name} {var} {a:?} {b:?}");
-        for (key, port) in [("x1", a.0), ("y1", a.1), ("x2", b.0), ("y2", b.1)] {
-            let center = rails.iter().map(|n| coord(*n, key)).sum::<f64>() / rails.len() as f64;
-            assert!((center - port).abs() < 0.01, "{name} {var} {key}");
-        }
-        rails[0]
-    };
-    line((px, fy), (via, sy));
-    let middle = line((via, sy), (via, target - 10.0));
-    if let Some((_, class)) = release {
-        assert_eq!(middle.attribute("class"), Some(class));
+    let rails: Vec<_> = tree
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("line")
+                && n.has_attribute("x1")
+        })
+        .map(|n| {
+            let p = |x, y| (coord(n, x), coord(n, y));
+            let dashed = n.attribute("style").unwrap_or("").contains("stroke-dasharray: 4 4");
+            (p("x1", "y1"), p("x2", "y2"), n.attribute("class").unwrap_or("").to_owned(), dashed)
+        })
+        .collect();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 4.0;
+    let (px, fy) = *dots("branch", Some("2")).first().expect("a fork");
+    let (_, jy) = *dots("branch_join", None).last().unwrap();
+    let (x, top) = (px - 25.0, fy + 10.0);
+    let end = release.map_or(jy - 10.0, |event| dots(event, None)[0].1);
+    // The lane: from the fork, straight down to the release or the join.
+    assert!(rails.iter().any(|r| near(r.0, (px, fy)) && near(r.1, (x, top)) && r.2.starts_with(class)), "{name} {var}: no way in");
+    let mut y = top;
+    while y < end - 4.0 {
+        let next = rails.iter().find(|r| near(r.0, (x, y)) && (r.1 .0 - x).abs() < 4.0 && r.1 .1 > y + 4.0
+            && (y > top + 4.0 || (r.2.starts_with(class) && r.3 == dashed)));
+        y = next.unwrap_or_else(|| panic!("{name} {var}: the lane stops at {y}")).1 .1;
     }
-    line((via, target - 10.0), (x, target));
-    line((x, jy - 10.0), (px, jy));
+    // The exit: off that lane, never on its way, and it leads nowhere. (A
+    // moved value isn't dropped there.)
+    let left: Vec<_> = tree
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("circle")
+                && n.ancestors().any(|g| {
+                    g.attribute("data-rv-id").is_some_and(|id| {
+                        id.starts_with(&format!("{var}@L2:dot:")) && id.contains("exit_path_drop")
+                    })
+                })
+        })
+        .map(|n| (coord(n, "cx"), coord(n, "cy")))
+        .filter(|p| (p.0 - x).abs() > 4.0)
+        .collect();
+    if !dashed {
+        assert_eq!(left.len(), 1, "{name} {var}: {left:?}");
+        assert!(rails.iter().any(|r| near(r.1, left[0])), "{name} {var}: the exit hangs loose");
+        assert!(!rails.iter().any(|r| near(r.0, left[0])), "{name} {var}: the exit goes on");
+    }
+    // The words say what this path did, so the shape can't pass for another.
+    let words = if dashed {
+        "was moved out"
+    } else {
+        "goes out of scope. Its resource is dropped"
+    };
+    assert!(
+        tree.descendants().any(|n| n
+            .attribute("data-rv-id")
+            .is_some_and(|id| id.starts_with(&format!("{var}@L2")))
+            && n.attribute("data-tooltip-text").is_some_and(|t| t.contains(words))),
+        "{name} {var}: {words}"
+    );
 }
 
 #[test]
@@ -1523,7 +1535,8 @@ fn ref_end_try_success_borrows() {
 "#,
         "success_shared",
         "a",
-        Some(("static_reacquire", "hollow")),
+        Some("static_reacquire"),
+        "hollow",
         false,
     );
     ref_end_port(
@@ -1538,7 +1551,8 @@ fn ref_end_try_success_borrows() {
 "#,
         "success_exclusive",
         "a",
-        Some(("mutable_reacquire", "lent")),
+        Some("mutable_reacquire"),
+        "lent",
         false,
     );
 }
@@ -1553,8 +1567,8 @@ fn ref_end_try_success_outer_value() {
     }
 }
 "#;
-    ref_end_port(src, "shadowed_owner", "s", None, false);
-    ref_end_port(src, "moved_payload", "a", None, true);
+    ref_end_port(src, "shadowed_owner", "s", None, "hollow", false);
+    ref_end_port(src, "moved_payload", "a", None, "hollow", true);
 }
 
 // For an incoming or outgoing value, the italic f belongs to the call.
@@ -2788,8 +2802,24 @@ fn ports_partial_move_reaches_both_ends_of_nested_if() {
 }
 "#,
         |d| {
-            port_ink(d, (84., 145.), (70., 155.), true);
-            port_ink(d, (70., 305.), (70., 355.), true);
+            // One straight lane past the exit, no detour beside it. (These
+            // lines have words, so `port_ink` doesn't count them.)
+            for (from, to) in [(105., 155.), (155., 305.), (305., 355.)] {
+                assert!(
+                    d.descendants().any(|n| n.has_tag_name("line")
+                        && n.has_attribute("x1")
+                        && (coord(n, "x1") - 70.).abs() < 2.75
+                        && (coord(n, "x2") - 70.).abs() < 2.75
+                        && (coord(n, "y1"), coord(n, "y2")) == (from, to)
+                        && n.attribute("style")
+                            .is_some_and(|s| s.contains("stroke-dasharray: 4 4"))),
+                    "{from} to {to}"
+                );
+            }
+            let words = port_id(d, "a@L2-3:branch_line:full_privilege_uninit/side1")
+                .attribute("data-tooltip-text")
+                .unwrap();
+            assert!(words.contains("was moved out"));
             assert!(!d.descendants().any(|n| n.has_tag_name("line")
                 && n.attribute("x1") == Some("82.25")
                 && coord(n, "y1") < 155.

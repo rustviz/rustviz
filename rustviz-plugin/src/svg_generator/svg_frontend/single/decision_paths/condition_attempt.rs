@@ -28,9 +28,11 @@ fn left_before(b: &SingleBody, d: &SingleDot, test: Location) -> bool {
     let order = &b.model.exec_order;
     let apart = |at: Location| !order.acyclic_reaches(at, test) && !order.acyclic_reaches(test, at);
     let exits = |e: &&EffectId| e.occurrence.exit.is_some_and(apart);
+    // (A borrow that ends on the way out goes with that path.)
+    let gone = |e: &&EffectId| exits(e) || e.occurrence.successor.is_some_and(apart);
     d.events.iter().any(|e| matches!(*e, "exit_path_drop" | "exit_path_scope_end"))
         && d.identity.effects.iter().any(|e| exits(&e))
-        && d.identity.effects.iter().filter(|e| !exits(e))
+        && d.identity.effects.iter().filter(|e| !gone(e))
             .all(|e| order.acyclic_reaches(e.occurrence.successor.unwrap_or(e.occurrence.at), test))
 }
 

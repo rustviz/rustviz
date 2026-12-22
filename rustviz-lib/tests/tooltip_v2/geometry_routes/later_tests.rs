@@ -283,7 +283,7 @@ fn later_test_after_an_exit_on_its_own_line() {
 
 /// Whether lines lead down from the dot `from` to the dot `to` past no mark
 /// of `not`.
-fn leads(d: &Document<'_>, from: &str, to: &str, not: &[&str]) -> bool {
+pub(super) fn leads(d: &Document<'_>, from: &str, to: &str, not: &[&str]) -> bool {
     let near = |a: Pos, b: Pos| (a.0 - b.0).hypot(a.1 - b.1) < 4.;
     let (start, end) = (decision_point(d, from), decision_point(d, to));
     let not: Vec<Pos> = not.iter().map(|id| decision_point(d, id)).collect();
@@ -389,4 +389,34 @@ fn later_test_joins_where_the_arms_meet() {
             assert!(leads(d, from, join, &[other]));
         },
     );
+}
+
+#[test]
+fn later_test_after_a_question_mark_while_borrowed() {
+    for (name, borrow) in [("chain_try_shared", "&a"), ("chain_try_mutable", "&mut a")] {
+        inspect_turn(
+            name,
+            &format!(
+                r#"fn f(mut a: Option<String>, b: Option<bool>) -> Option<usize> {{
+    if let Some(s) = {borrow} && b? {{
+        Some(s.len())
+    }} else {{
+        a = None;
+        None
+    }}
+}}
+"#
+            ),
+            |d| {
+                // `b?` was false: from the matched arm's lane, past the
+                // exit, into the mark where the borrow ends on that path.
+                let (yes, no) = (
+                    "a@L2:dot:exit_path_drop+conditional_release",
+                    "a@L2:dot:conditional_release",
+                );
+                assert!(leads(d, yes, no, &[]), "{borrow}");
+                assert!(!leads(d, no, yes, &[]), "{borrow}");
+            },
+        );
+    }
 }
