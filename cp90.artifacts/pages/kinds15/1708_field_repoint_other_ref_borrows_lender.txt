@@ -1,0 +1,626 @@
+  1 | struct Holder<'a> {
+  2 |     r: &'a String,
+  3 | }
+  4 | fn longest<'a>(a: &'a String, b: &'a String) -> &'a String {
+      a@L4-5:line:partial_privilege
+        T a is an immutable reference.
+        N a holds an immutable reference.
+      b@L4-5:line:partial_privilege
+        T b is an immutable reference.
+        N b holds an immutable reference.
+      a@L4-5:bracket:partial_privilege
+        T a is an immutable reference.
+        N a holds an immutable reference.
+      b@L4-5:bracket:partial_privilege
+        T b is an immutable reference.
+        N b holds an immutable reference.
+      a@L4:dot:init_ref_param
+        T a receives an immutable reference from the caller.
+        N The caller passes an immutable reference as a.
+      b@L4:dot:init_ref_param
+        T b receives an immutable reference from the caller.
+        N The caller passes an immutable reference as b.
+  5 |     if a.len() > b.len() { a } else { b }
+      a>caller@L5:arrow:copy
+        T When a.len() &gt; b.len(), copy from the immutable reference in a to the return value.
+        N When a.len() > b.len() is true, the caller gets back a, so what a points to stays borrowed while the result is used.
+      b>caller@L5:arrow:copy
+        T In the else branch, copy from the immutable reference in b to the return value.
+        N When a.len() > b.len() is false, the caller gets back b, so what b points to stays borrowed while the result is used.
+      a@L5:dot:static_lend+static_reacquire+hold_end+duplicate+reference_return+tied_input
+        T The immutable reborrow through a ends when len returns. The function won’t use a directly after either branch. When a.len() &gt; b.len(), a is copied to the return value.
+        N len gets a copy of a. When a.len() > b.len() is true, the caller gets back a, so what a points to stays borrowed while the result is used.
+      b@L5:dot:static_lend+static_reacquire+hold_end+duplicate+reference_return+tied_input
+        T The immutable reborrow through b ends when len returns. The function won’t use b directly after either branch. In the else branch, b is copied to the return value.
+        N len gets a copy of b. When a.len() > b.len() is false, the caller gets back b, so what b points to stays borrowed while the result is used.
+      a@L5:call:pass_by_static_reference
+        T len reborrows *a immutably.
+        N len gets a copy of a.
+      b@L5:call:pass_by_static_reference
+        T len reborrows *b immutably.
+        N len gets a copy of b.
+  6 | }
+      a@L6:dot:ref_go_out_of_scope
+        T Parameter a goes out of scope when the function returns.
+        N a goes out of scope.
+      b@L6:dot:ref_go_out_of_scope
+        T Parameter b goes out of scope when the function returns.
+        N b goes out of scope.
+  7 | fn f(s: String, t: String, u: String, c: bool) {
+      s@L7-8:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      t@L7-8:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      u@L7-8:line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      c@L7-8:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      caller>c@L7:arrow:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+      caller>s@L7:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      caller>t@L7:arrow:init_ref_param
+        T t receives a value from the caller.
+        N The caller moves a String into t. t owns it now.
+      caller>u@L7:arrow:init_ref_param
+        T u receives a value from the caller.
+        N The caller moves a String into u. u owns it now.
+      s@L7:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      t@L7:dot:init_ref_param
+        T t receives a value from the caller.
+        N The caller moves a String into t. t owns it now.
+      u@L7:dot:init_ref_param
+        T u receives a value from the caller.
+        N The caller moves a String into u. u owns it now.
+      c@L7:dot:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+  8 |     let other = &s;
+      s@L8-9:line:partial_privilege
+        T s is borrowed immutably through other. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by other. Until L15, you can read s but not change or move it.
+      t@L8-9:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      u@L8-10:line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      c@L8-10:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      other@L8-10:line:partial_privilege
+        T other holds an immutable reference here.
+        N other is an immutable reference to s.
+      other@L8-15:bracket:partial_privilege
+        T other is an immutable reference to s.
+        N other is an immutable reference to s.
+      s>other@L8:arrow:static_borrow
+        T other receives an immutable reference to s.
+        N other borrows s immutably until other’s last use on L15.
+      s@L8:dot:static_lend
+        T other receives an immutable reference to s.
+        N other borrows s immutably until other’s last use on L15.
+      other@L8:dot:acquire+static_borrow
+        T other now holds an immutable reference.
+        N other borrows s immutably until other’s last use on L15.
+  9 |     let mut h = Holder { r: longest(&s, &t) };
+      s@L9-10:line:partial_privilege
+        T Rust keeps s immutably borrowed for uses of other and h. You can read s, but can’t move, reassign or mutably borrow it.
+        N s is borrowed immutably by other and h. While other or h are used, you can read s but not change or move it.
+      t@L9-10:line:partial_privilege
+        T Rust keeps t immutably borrowed for uses of h. You can read t, but can’t move, reassign or mutably borrow it.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      h.r@L9-10:bracket:partial_privilege
+        T h.r is an immutable reference.
+        N h.r is an immutable reference to s or t.
+      longest>h.r@L9:arrow:copy
+        T h.r gets an immutable reference by reborrowing longest’s result.
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it. longest borrows t immutably, and h.r keeps this borrow for as long as h uses it.
+      s@L9:dot:static_lend
+        T a in longest receives an immutable reborrow of &amp;s.
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it.
+      t@L9:dot:static_lend
+        T b in longest receives an immutable reborrow of &amp;t.
+        N longest borrows t immutably, and h.r keeps this borrow for as long as h uses it.
+      s@L9:call:pass_by_static_reference
+        T a in longest receives an immutable reborrow of &amp;s.
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it. longest borrows t immutably, and h.r keeps this borrow for as long as h uses it.
+      t@L9:call:pass_by_static_reference
+        T b in longest receives an immutable reborrow of &amp;t.
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it. longest borrows t immutably, and h.r keeps this borrow for as long as h uses it.
+      h@L9-10:line:full_privilege
+        T h owns its Holder.
+        N h holds a Holder that borrows s and t.
+      h@L9:dot:acquire
+        T h now holds a struct of type Holder with 1 field.
+        N h now holds a Holder. It borrows s and t, so they stay borrowed while h is used.
+      h.r@L9-10:line:partial_privilege
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L9:dot:acquire
+        T h.r now holds an immutable reference. h.r receives an immutable reference to the target of longest’s result.
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it. longest borrows t immutably, and h.r keeps this borrow for as long as h uses it. h.r gets its value as part of h.
+      longest>h.r@L9:fn:copy
+        T longest
+        N longest borrows s immutably, and h.r keeps this borrow for as long as h uses it. longest borrows t immutably, and h.r keeps this borrow for as long as h uses it.
+ 10 |     if c {
+      s@L10-11:line:partial_privilege
+        T s is borrowed immutably through other. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by other and h. While other or h are used, you can read s but not change or move it.
+      t@L10-11:branch_line:partial_privilege/side1
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege/side2
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege#2/side1
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege#2/side2
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege/bevel1
+        T This line tracks t in the if branch.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege/bevel2
+        T This line tracks t in the if branch.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-11:branch_line:partial_privilege#2
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L10-12:branch_line:partial_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray
+        T This path skips the if body.
+        N 
+      t@L10-12:branch_line:partial_privilege_gray#2
+        T This path skips the if body.
+        N 
+      u@L10-11:branch_line:full_privilege/side1
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege/side2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege#2/side1
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege#2/side2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege/bevel1
+        T This line tracks u in the if branch.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege/bevel2
+        T This line tracks u in the if branch.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-11:branch_line:full_privilege#2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L10-12:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      u@L10-12:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      c@L10-12:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      other@L10-12:line:partial_privilege
+        T other holds an immutable reference here.
+        N other is an immutable reference to s.
+      c@L10:dot:duplicate
+        T This copies the value in c.
+        N This only reads c.
+      h@L10-11:branch_line:full_privilege/line
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L10-11:branch_line:full_privilege#2/line
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L10-11:branch_line:full_privilege
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L10-11:branch_line:full_privilege#2
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L10-12:branch_line:full_privilege_gray/line
+        T This path skips the if body.
+        N 
+      h@L10-12:branch_line:full_privilege_gray#2/line
+        T This path skips the if body.
+        N 
+      h@L10-12:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      h@L10-12:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      h.r@L10-11:branch_line:partial_privilege/side1
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege/side2
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege#2/side1
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege#2/side2
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege/bevel1
+        T This line tracks h.r in the if branch.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege/bevel2
+        T This line tracks h.r in the if branch.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-11:branch_line:partial_privilege#2
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L10-12:branch_line:partial_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray
+        T This path skips the if body.
+        N 
+      h.r@L10-12:branch_line:partial_privilege_gray#2
+        T This path skips the if body.
+        N 
+ 11 |         h.r = &u;
+      s@L11-12:line:partial_privilege
+        T s is borrowed immutably. You can read s, but you can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by other. Until L15, you can read s but not change or move it.
+      t@L11-12:branch_line:full_privilege/side1
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L11-12:branch_line:full_privilege/side2
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L11-12:branch_line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      u@L11-12:branch_line:full_privilege/side1
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L11-12:branch_line:full_privilege/side2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L11-12:branch_line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u>h.r@L11:arrow:static_borrow
+        T When c is true, the immutable borrow of u starts here.
+        N h.r borrows u immutably.
+      s@L11:dot:static_reacquire
+        T When c is true, the immutable borrow of s ends here.
+        N h gets a new value, so the immutable borrow of s ends here. s stays borrowed through other.
+      t@L11:dot:static_reacquire
+        T When c is true, the immutable borrow of t ends here.
+        N h gets a new value, so the immutable borrow of t ends here.
+      u@L11:dot:static_lend+static_reacquire
+        T When c is true, the immutable borrow of u starts here. The immutable borrow of u ends here.
+        N h.r borrows u immutably. h gets a new value, so the immutable borrow of u ends here.
+      h@L11-12:branch_line:full_privilege/line
+        T h still holds a value.
+        N h isn’t used any more.
+      h@L11-12:branch_line:full_privilege
+        T h still holds a value.
+        N h isn’t used any more.
+      h@L11:dot:loan_end
+        T 
+        N h gets a new value, so the immutable borrows of s, t and u end here. s stays borrowed through other.
+      h.r>s@L11:arrow:static_die
+        T When c is true, the immutable borrow of s ends here.
+        N h gets a new value, so the immutable borrow of s ends here. s stays borrowed through other.
+      h.r>t@L11:arrow:static_die
+        T When c is true, the immutable borrow of t ends here.
+        N h gets a new value, so the immutable borrow of t ends here.
+      h.r>u@L11:arrow:static_die
+        T When c is true, the immutable borrow of u ends here.
+        N h gets a new value, so the immutable borrow of u ends here.
+      h.r@L11:dot:static_borrow+acquire+static_die
+        T When c is true, h.r now holds an immutable reference. When c is true, h.r receives an immutable reference to u.
+        N h.r borrows u immutably. h gets a new value, so the immutable borrows of s, t and u end here. s stays borrowed through other.
+ 12 |     } else {
+      s@L12-13:line:partial_privilege
+        T Rust keeps s immutably borrowed for uses of other and h. You can read s, but can’t move, reassign or mutably borrow it.
+        N s is borrowed immutably by other and h. While other or h are used, you can read s but not change or move it.
+      t@L12-14:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      t@L12-14:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      t@L12-13:branch_line:partial_privilege/side1
+        T Rust keeps t immutably borrowed for uses of h. You can read t, but can’t move, reassign or mutably borrow it.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L12-13:branch_line:partial_privilege/side2
+        T Rust keeps t immutably borrowed for uses of h. You can read t, but can’t move, reassign or mutably borrow it.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      t@L12-13:branch_line:partial_privilege
+        T Rust keeps t immutably borrowed for uses of h. You can read t, but can’t move, reassign or mutably borrow it.
+        N t is borrowed immutably by h. While h is used, you can read t but not change or move it.
+      u@L12-14:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      u@L12-14:branch_line:full_privilege/side1
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege/side2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege#2/side1
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege#2/side2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege/bevel1
+        T This line tracks u in the else branch.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege/bevel2
+        T This line tracks u in the else branch.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      u@L12-14:branch_line:full_privilege#2
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      c@L12-14:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      other@L12-14:line:partial_privilege
+        T other holds an immutable reference here.
+        N other is an immutable reference to s.
+      h@L12-14:branch_line:full_privilege_gray/line
+        T This path skips the else branch.
+        N 
+      h@L12-14:branch_line:full_privilege_gray#2/line
+        T This path skips the else branch.
+        N 
+      h@L12-14:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      h@L12-14:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      h@L12-13:branch_line:full_privilege/line
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L12-13:branch_line:full_privilege
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h.r@L12-13:branch_line:partial_privilege/side1
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L12-13:branch_line:partial_privilege/side2
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+      h.r@L12-13:branch_line:partial_privilege
+        T h.r holds an immutable reference.
+        N h.r is an immutable reference to s or t.
+ 13 |         println!("{}", h.r);
+      s@L13-14:line:partial_privilege
+        T s is borrowed immutably. You can read s, but you can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by other and h. While other or h are used, you can read s but not change or move it.
+      t@L13-14:branch_line:full_privilege/side1
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege/side2
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege#2/side1
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege#2/side2
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege/bevel1
+        T This line tracks t in the else branch.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege/bevel2
+        T This line tracks t in the else branch.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L13-14:branch_line:full_privilege#2
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      s@L13:dot:static_reacquire
+        T In the else branch, the immutable borrow of s ends when the call in println! returns.
+        N h isn’t used after this, so the immutable borrow of s ends here. s stays borrowed through other.
+      t@L13:dot:static_reacquire
+        T In the else branch, the immutable borrow of t ends when the call in println! returns.
+        N h isn’t used after this, so the immutable borrow of t ends here.
+      h@L13-14:branch_line:full_privilege/line
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L13-14:branch_line:full_privilege#2/line
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L13-14:branch_line:full_privilege
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L13-14:branch_line:full_privilege#2
+        T h still holds a value.
+        N h holds a Holder that borrows s and t.
+      h@L13:dot:static_lend+loan_end+static_reacquire
+        T 
+        N println! borrows h.r immutably, only on this line. h isn’t used after this, so the immutable borrows of s and t end here. s stays borrowed through other.
+      h.r>s@L13:arrow:static_die
+        T In the else branch, the immutable borrow of s ends when the call in println! returns.
+        N h isn’t used after this, so the immutable borrow of s ends here. s stays borrowed through other.
+      h.r>t@L13:arrow:static_die
+        T In the else branch, the immutable borrow of t ends when the call in println! returns.
+        N h isn’t used after this, so the immutable borrow of t ends here.
+      h.r@L13:dot:static_lend+static_die+static_reacquire
+        T In the else branch, the immutable borrow of h.r ends when the call in println! returns.
+        N println! borrows h.r immutably, only on this line. h isn’t used after this, so the immutable borrows of s and t end here. s stays borrowed through other.
+      h.r@L13:call:pass_by_static_reference
+        T In the else branch, println! borrows h.r immutably for formatting.
+        N println! borrows h.r immutably, only on this line.
+ 14 |     }
+      s@L14-15:line:partial_privilege
+        T s is borrowed immutably through other. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by other. Until L15, you can read s but not change or move it.
+      t@L14-16:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      u@L14-16:line:full_privilege
+        T u owns its String.
+        N u owns a String. u isn’t mut, so you can’t change it.
+      c@L14-16:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      other@L14-15:line:partial_privilege
+        T other holds an immutable reference here.
+        N other is an immutable reference to s.
+      h@L14-16:line:full_privilege
+        T h still holds a value.
+        N h isn’t used any more.
+ 15 |     println!("{}", other);
+      s@L15-16:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      other>s@L15:arrow:static_die
+        T The immutable borrow of s created for other ends when the call in println! returns.
+        N other isn’t used after this, so the immutable borrow of s ends here.
+      s@L15:dot:static_reacquire
+        T The immutable borrow of s created for other ends when the call in println! returns.
+        N other isn’t used after this, so the immutable borrow of s ends here.
+      other@L15:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in other. The immutable borrow of other ends when the call in println! returns.
+        N println! borrows other immutably, only on this line. other isn’t used after this, so the immutable borrow of s ends here.
+      other@L15:call:pass_by_static_reference
+        T println! borrows other immutably for formatting.
+        N println! borrows other immutably, only on this line.
+ 16 | }
+      s@L16:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      t@L16:dot:owner_go_out_of_scope
+        T t goes out of scope. Its resource is dropped.
+        N t goes out of scope and its String is dropped.
+      u@L16:dot:owner_go_out_of_scope
+        T u goes out of scope. Its resource is dropped.
+        N u goes out of scope and its String is dropped.
+      c@L16:dot:owner_go_out_of_scope
+        T Parameter c goes out of scope when the function returns.
+        N c goes out of scope.
+      other@L16:dot:ref_go_out_of_scope
+        T other goes out of scope.
+        N other goes out of scope.
+      h@L16:dot:owner_go_out_of_scope
+        T The scope for h ends here.
+        N h goes out of scope.
+      h.r@L16:dot:ref_go_out_of_scope
+        T 
+        N h.r goes out of scope with h.
+ 17 | 

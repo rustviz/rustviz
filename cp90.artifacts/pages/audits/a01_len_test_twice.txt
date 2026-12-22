@@ -1,0 +1,176 @@
+  1 | fn take(mut v: Vec<u32>, s: String) {
+      v@L1-2:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L1-2:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      caller>s@L1:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      caller>v@L1:arrow:init_ref_param
+        T v receives a value from the caller.
+        N The caller moves a Vec into v. v owns it now.
+      v@L1:dot:init_ref_param
+        T v receives a value from the caller.
+        N The caller moves a Vec into v. v owns it now.
+      s@L1:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+  2 |     if v.is_empty() {
+      v@L2-3:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      v@L2:dot:static_lend+static_reacquire
+        T The immutable borrow of v ends when is_empty returns.
+        N is_empty borrows v immutably, only on this line.
+      v@L2:call:pass_by_static_reference
+        T is_empty borrows v immutably.
+        N is_empty borrows v immutably, only on this line.
+  3 |         return;
+      v@L3-4:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L3-4:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      v@L3:dot:exit_path_drop
+        T When v.is_empty() is true, v goes out of scope. Its resource is dropped.
+        N v goes out of scope and its Vec is dropped.
+      s@L3:dot:exit_path_drop
+        T When v.is_empty() is true, s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+  4 |     }
+      v@L4-5:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L4-6:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  5 |     v.pop();
+      v@L5-6:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      v@L5:dot:mutable_lend+mutable_reacquire
+        T When v.is_empty() is false, pop borrows v mutably (requires mut on v) until the call returns.
+        N pop borrows v mutably, only on this line.
+      v@L5:call:pass_by_mutable_reference
+        T When v.is_empty() is false, pop borrows v mutably.
+        N pop borrows v mutably, only on this line.
+  6 |     if v.is_empty() {
+      v@L6-9:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L6-7:branch_line:full_privilege/side1
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege/side2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege#2/side1
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege#2/side2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege/bevel1
+        T This line tracks s in the if branch.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege/bevel2
+        T This line tracks s in the if branch.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege#2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L6-9:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      s@L6-9:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      v@L6:dot:static_lend+static_reacquire
+        T When v.is_empty() is false, the immutable borrow of v ends when is_empty returns.
+        N is_empty borrows v immutably, only on this line.
+      v@L6:call:pass_by_static_reference
+        T When v.is_empty() is false, is_empty borrows v immutably.
+        N is_empty borrows v immutably, only on this line.
+  7 |         let t = s;
+      t@L7-8:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      s>t@L7:arrow:move
+        T When v.is_empty() is false and v.is_empty() is true, move from s to t.
+        N s moves to t. You can’t use s after this.
+      s@L7:dot:move
+        T When v.is_empty() is false and v.is_empty() is true, s’s resource has moved to t. You can’t use s. This String value isn’t Copy.
+        N s moves to t. You can’t use s after this.
+      t@L7:dot:acquire
+        T When v.is_empty() is false and v.is_empty() is true, t now holds a String moved from s.
+        N t gets the String from s.
+  8 |         println!("{t}");
+      t@L8-9:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L8:dot:static_lend+static_reacquire
+        T When v.is_empty() is false and v.is_empty() is true, the immutable borrow of t ends when the call in println! returns.
+        N println! borrows t immutably, only on this line.
+      t@L8:call:pass_by_static_reference
+        T When v.is_empty() is false and v.is_empty() is true, println! borrows t immutably for formatting.
+        N println! borrows t immutably, only on this line.
+  9 |     }
+      v@L9-10:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s@L9-10:line:full_privilege_uninit
+        T s may have been moved out on an earlier path, so you can’t read it here.
+        N s has a value on only some of the ways here, so you can’t use it.
+      t@L9:dot:owner_go_out_of_scope
+        T When v.is_empty() is false and v.is_empty() is true, t goes out of scope. Its resource is dropped.
+        N t goes out of scope and its String is dropped.
+ 10 | }
+      v@L10:dot:owner_go_out_of_scope
+        T v goes out of scope. Its resource is dropped.
+        N v goes out of scope and its Vec is dropped.
+      s@L10:dot:owner_go_out_of_scope
+        T Rust checks a drop flag and drops s only if it still holds a value.
+        N s goes out of scope. If it still has its value, that is dropped here.
+ 11 | 

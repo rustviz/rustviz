@@ -1,0 +1,3546 @@
+  1 | #![allow(dead_code)]
+  2 | 
+  3 | fn read(_: &String) {}
+      (parameter_1)@b3_p0@L3:dot:init_ref_param+ref_go_out_of_scope
+        T The caller passes an immutable reference as parameter 1. The _ pattern binds no name. This function returns without using the caller’s reference in parameter 1.
+        N The caller passes an immutable reference as (parameter 1).
+  4 | 
+  5 | fn array() {
+  6 |     let mut a = String::from("a");
+      a@b4_p0@L6-8:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b4_p0@L6:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b4_p0@L6:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b4_p0@L6:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+  7 |     let mut b = String::from("b");
+      b@b4_p0@L7-8:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b4_p0@L7:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b4_p0@L7:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b4_p0@L7:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+  8 |     let items = [&a, &b];
+      a@b4_p0@L8-9:line:partial_privilege
+        T a is borrowed immutably through items. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by items. Until L11, you can read a but not change or move it.
+      b@b4_p0@L8-9:line:partial_privilege
+        T b is borrowed immutably through items. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by items. Until L11, you can read b but not change or move it.
+      items@b4_p0@L8-9:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a and b.
+      a@b4_p0>items@b4_p0@L8:arrow:static_borrow
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until second’s last use on L11.
+      b@b4_p0>items@b4_p0@L8:arrow:static_borrow
+        T The immutable borrow of b starts here.
+        N items borrows b immutably until second’s last use on L11.
+      a@b4_p0@L8:dot:static_lend
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until second’s last use on L11.
+      b@b4_p0@L8:dot:static_lend
+        T The immutable borrow of b starts here.
+        N items borrows b immutably until second’s last use on L11.
+      items@b4_p0@L8:dot:static_borrow+acquire
+        T items now holds an array with 2 elements. items[0] receives an immutable reference to a. items[1] receives an immutable reference to b.
+        N items now holds an array. It borrows a and b, so they stay borrowed while items is used.
+  9 |     let [first, second] = items;
+      a@b4_p0@L9-10:line:partial_privilege
+        T a is borrowed immutably through first and second. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by first and second. Until L11, you can read a but not change or move it.
+      b@b4_p0@L9-10:line:partial_privilege
+        T b is borrowed immutably through first and second. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by first and second. Until L11, you can read b but not change or move it.
+      items@b4_p0@L9-14:line:full_privilege
+        T items still holds a value. You can’t use items after clear on L12. That would keep a immutably borrowed across the call.
+        N items holds an array. items isn’t mut, so you can’t change it.
+      first@L9-10:line:partial_privilege
+        T first holds an immutable reference here.
+        N first is an immutable reference to a.
+      second@b4_p0@L9-11:line:partial_privilege
+        T second holds an immutable reference here.
+        N second is an immutable reference to b.
+      first@L9-10:bracket:partial_privilege
+        T first is an immutable reference.
+        N first is an immutable reference to a.
+      second@b4_p0@L9-11:bracket:partial_privilege
+        T second is an immutable reference.
+        N second is an immutable reference to b.
+      items@b4_p0>first@L9:arrow:copy
+        T Copy from the immutable reference in items[0] to first.
+        N first gets a copy of items[0].
+      items@b4_p0>second@b4_p0@L9:arrow:copy
+        T Copy from the immutable reference in items[1] to second.
+        N second gets a copy of items[1].
+      items@b4_p0@L9:dot:duplicate+hold_end
+        T 
+        N first gets a copy of items[0]. second gets a copy of items[1].
+      first@L9:dot:acquire+copy
+        T first now holds a copy of the immutable reference in items[0].
+        N first gets a copy of an element of items.
+      second@b4_p0@L9:dot:acquire+copy
+        T second now holds a copy of the immutable reference in items[1].
+        N second gets a copy of an element of items.
+ 10 |     read(first);
+      a@b4_p0@L10-11:line:partial_privilege
+        T a is borrowed immutably through second. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by second. Until L11, you can read a but not change or move it.
+      b@b4_p0@L10-11:line:partial_privilege
+        T b is borrowed immutably through second. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by second. Until L11, you can read b but not change or move it.
+      first@L10:dot:static_lend+hold_end
+        T This is the last direct use of the reference in first. The immutable reborrow through first ends when read returns.
+        N read gets a copy of first.
+      first@L10:call:pass_by_static_reference
+        T read reborrows *first immutably.
+        N read gets a copy of first.
+ 11 |     read(second);
+      a@b4_p0@L11-12:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b4_p0@L11-13:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      second@b4_p0>b@b4_p0@L11:arrow:static_die
+        T The immutable borrow of b ends when read returns.
+        N second isn’t used after this, so the immutable borrow of b ends here.
+      a@b4_p0@L11:dot:static_reacquire
+        T The immutable borrow of a ends when read returns.
+        N second isn’t used after this, so the immutable borrow of a ends here.
+      b@b4_p0@L11:dot:static_reacquire
+        T The immutable borrow of b ends when read returns.
+        N second isn’t used after this, so the immutable borrow of b ends here.
+      second@b4_p0@L11:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in second. The immutable reborrow through second ends when read returns.
+        N read gets a copy of second. second isn’t used after this, so the immutable borrows of a and b end here.
+      second@b4_p0@L11:call:pass_by_static_reference
+        T read reborrows *second immutably.
+        N read gets a copy of second.
+ 12 |     a.clear();
+      a@b4_p0@L12-14:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b4_p0@L12:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b4_p0@L12:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 13 |     b.clear();
+      b@b4_p0@L13-14:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b4_p0@L13:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b4_p0@L13:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 14 | }
+      a@b4_p0@L14:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b4_p0@L14:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      items@b4_p0@L14:dot:owner_go_out_of_scope
+        T items goes out of scope.
+        N items goes out of scope.
+      first@L14:dot:ref_go_out_of_scope
+        T first goes out of scope.
+        N first goes out of scope.
+      second@b4_p0@L14:dot:ref_go_out_of_scope
+        T second goes out of scope.
+        N second goes out of scope.
+ 15 | 
+ 16 | fn tuple() {
+ 17 |     let mut a = String::from("a");
+      a@b5_p1@L17-19:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b5_p1@L17:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b5_p1@L17:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b5_p1@L17:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 18 |     let mut b = String::from("b");
+      b@b5_p1@L18-19:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b5_p1@L18:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b5_p1@L18:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b5_p1@L18:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 19 |     let pair = (&a, &b);
+      a@b5_p1@L19-20:line:partial_privilege
+        T a is borrowed immutably through pair. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L22, you can read a but not change or move it.
+      b@b5_p1@L19-20:line:partial_privilege
+        T b is borrowed immutably through pair. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by pair. Until L22, you can read b but not change or move it.
+      pair@b5_p0.0@L19-20:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b5_p0.1@L19-20:bracket:partial_privilege
+        T pair.1 is an immutable reference.
+        N pair.1 is an immutable reference to b.
+      a@b5_p1>pair@b5_p0.0@L19:arrow:static_borrow
+        T pair.0 receives an immutable reference to a.
+        N pair.0 borrows a immutably until copy’s last use on L22.
+      b@b5_p1>pair@b5_p0.1@L19:arrow:static_borrow
+        T pair.1 receives an immutable reference to b.
+        N pair.1 borrows b immutably until copy’s last use on L22.
+      a@b5_p1@L19:dot:static_lend
+        T pair.0 receives an immutable reference to a.
+        N pair.0 borrows a immutably until copy’s last use on L22.
+      b@b5_p1@L19:dot:static_lend
+        T pair.1 receives an immutable reference to b.
+        N pair.1 borrows b immutably until copy’s last use on L22.
+      pair@b5_p0@L19-20:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a and b.
+      pair@b5_p0@L19:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows a and b, so they stay borrowed while pair is used.
+      pair@b5_p0.0@L19-20:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b5_p0.1@L19-20:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to b.
+      pair@b5_p0.0@L19:dot:static_borrow+acquire
+        T pair.0 receives an immutable reference to a. pair.0 now holds an immutable reference.
+        N pair.0 borrows a immutably until copy’s last use on L22. pair.0 gets its value as part of pair.
+      pair@b5_p0.1@L19:dot:static_borrow+acquire
+        T pair.1 receives an immutable reference to b. pair.1 now holds an immutable reference.
+        N pair.1 borrows b immutably until copy’s last use on L22. pair.1 gets its value as part of pair.
+ 20 |     let copy = pair;
+      a@b5_p1@L20-22:line:partial_privilege
+        T a is borrowed immutably through copy. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L22, you can read a but not change or move it.
+      b@b5_p1@L20-22:line:partial_privilege
+        T b is borrowed immutably through copy. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by copy. Until L22, you can read b but not change or move it.
+      copy@b5_p0.0@L20-22:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b5_p0.1@L20-22:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to b.
+      pair@b5_p0@L20-25:line:full_privilege
+        T pair still holds a value. You can’t use pair after clear on L23. That would keep a immutably borrowed across the call.
+        N pair holds a tuple. pair isn’t mut, so you can’t change it.
+      pair@b5_p0>copy@b5_p0@L20:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b5_p0@L20:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b5_p0@L20-22:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a and b.
+      copy@b5_p0@L20:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b5_p0.0@L20-21:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b5_p0.1@L20-22:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to b.
+      copy@b5_p0.0@L20:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+      copy@b5_p0.1@L20:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.1 gets its value as part of copy.
+ 21 |     read(copy.0);
+      copy@b5_p0.0@L21-22:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b5_p0.0@L21:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b5_p0.0@L21:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+ 22 |     read(copy.1);
+      a@b5_p1@L22-23:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b5_p1@L22-24:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      a@b5_p1@L22:dot:static_reacquire
+        T The immutable borrow of a created for pair.0 ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b5_p1@L22:dot:static_reacquire
+        T The immutable borrow of b created for pair.1 ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b5_p0@L22-25:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L23. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b5_p0@L22:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b5_p0.1>b@b5_p1@L22:arrow:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b5_p0.0@L22:dot:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b5_p0.1@L22:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b5_p0.1@L22:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+ 23 |     a.clear();
+      a@b5_p1@L23-25:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b5_p1@L23:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b5_p1@L23:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 24 |     b.clear();
+      b@b5_p1@L24-25:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b5_p1@L24:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b5_p1@L24:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 25 | }
+      a@b5_p1@L25:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b5_p1@L25:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      pair@b5_p0@L25:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope.
+      pair@b5_p0.0@L25:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      pair@b5_p0.1@L25:dot:ref_go_out_of_scope
+        T 
+        N pair.1 goes out of scope with pair.
+      copy@b5_p0@L25:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b5_p0.0@L25:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b5_p0.1@L25:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+ 26 | 
+ 27 | struct Pair<'a, 'b> {
+ 28 |     first: &'a String,
+ 29 |     second: &'b String,
+ 30 | }
+ 31 | 
+ 32 | fn structure() {
+ 33 |     let mut a = String::from("a");
+      a@b11_p2@L33-35:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b11_p2@L33:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b11_p2@L33:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b11_p2@L33:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 34 |     let mut b = String::from("b");
+      b@b11_p2@L34-35:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b11_p2@L34:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b11_p2@L34:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b11_p2@L34:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 35 |     let record = Pair { first: &a, second: &b };
+      a@b11_p2@L35-36:line:partial_privilege
+        T a is borrowed immutably through record. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by record. Until L38, you can read a but not change or move it.
+      b@b11_p2@L35-36:line:partial_privilege
+        T b is borrowed immutably through record. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by record. Until L38, you can read b but not change or move it.
+      record.first@L35-36:bracket:partial_privilege
+        T record.first is an immutable reference.
+        N record.first is an immutable reference to a.
+      record.second@L35-36:bracket:partial_privilege
+        T record.second is an immutable reference.
+        N record.second is an immutable reference to b.
+      a@b11_p2>record.first@L35:arrow:static_borrow
+        T The immutable borrow of a starts here.
+        N record.first borrows a immutably until copy’s last use on L38.
+      b@b11_p2>record.second@L35:arrow:static_borrow
+        T The immutable borrow of b starts here.
+        N record.second borrows b immutably until copy’s last use on L38.
+      a@b11_p2@L35:dot:static_lend
+        T The immutable borrow of a starts here.
+        N record.first borrows a immutably until copy’s last use on L38.
+      b@b11_p2@L35:dot:static_lend
+        T The immutable borrow of b starts here.
+        N record.second borrows b immutably until copy’s last use on L38.
+      record@L35-36:line:full_privilege
+        T record owns its Pair.
+        N record holds a Pair that borrows a and b.
+      record@L35:dot:acquire
+        T record now holds a struct of type Pair with 2 fields.
+        N record now holds a Pair. It borrows a and b, so they stay borrowed while record is used.
+      record.first@L35-36:line:partial_privilege
+        T record.first holds an immutable reference.
+        N record.first is an immutable reference to a.
+      record.second@L35-36:line:partial_privilege
+        T record.second holds an immutable reference.
+        N record.second is an immutable reference to b.
+      record.first@L35:dot:static_borrow+acquire
+        T record.first receives an immutable reference to a. record.first now holds an immutable reference.
+        N record.first borrows a immutably until copy’s last use on L38. record.first gets its value as part of record.
+      record.second@L35:dot:static_borrow+acquire
+        T record.second receives an immutable reference to b. record.second now holds an immutable reference.
+        N record.second borrows b immutably until copy’s last use on L38. record.second gets its value as part of record.
+ 36 |     let copy = record;
+      a@b11_p2@L36-38:line:partial_privilege
+        T a is borrowed immutably through copy. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L38, you can read a but not change or move it.
+      b@b11_p2@L36-38:line:partial_privilege
+        T b is borrowed immutably through copy. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by copy. Until L38, you can read b but not change or move it.
+      copy@b11_p1.first@L36-38:bracket:partial_privilege
+        T copy.first is an immutable reference.
+        N copy.first is an immutable reference to a.
+      copy@b11_p1.second@L36-38:bracket:partial_privilege
+        T copy.second is an immutable reference.
+        N copy.second is an immutable reference to b.
+      record>copy@b11_p1@L36:arrow:move
+        T Move from record to copy.
+        N record moves to copy. You can’t use record after this.
+      record@L36:dot:move
+        T This Pair value isn’t Copy, so record’s value moves to copy. You can’t use record after this.
+        N record moves to copy. You can’t use record after this.
+      record.first@L36:dot:move+hold_end
+        T 
+        N record moves to copy. record.first goes with it.
+      record.second@L36:dot:move+hold_end
+        T 
+        N record moves to copy. record.second goes with it.
+      copy@b11_p1@L36-38:line:full_privilege
+        T copy still holds a value.
+        N copy holds a Pair that borrows a and b.
+      copy@b11_p1@L36:dot:acquire
+        T copy now holds a value moved from record.
+        N copy gets the Pair from record. It borrows a and b, so they stay borrowed while copy is used.
+      copy@b11_p1.first@L36-37:line:partial_privilege
+        T copy.first holds an immutable reference.
+        N copy.first is an immutable reference to a.
+      copy@b11_p1.second@L36-38:line:partial_privilege
+        T copy.second holds an immutable reference.
+        N copy.second is an immutable reference to b.
+      copy@b11_p1.first@L36:dot:acquire
+        T Moving record carries the value from record.first into copy.first.
+        N copy.first gets its value as part of copy.
+      copy@b11_p1.second@L36:dot:acquire
+        T Moving record carries the value from record.second into copy.second.
+        N copy.second gets its value as part of copy.
+ 37 |     read(copy.first);
+      copy@b11_p1.first@L37-38:line:partial_privilege
+        T copy.first holds an immutable reference.
+        N copy.first is an immutable reference to a.
+      copy@b11_p1.first@L37:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.first ends when read returns.
+        N read gets a copy of copy.first.
+      copy@b11_p1.first@L37:call:pass_by_static_reference
+        T read borrows *copy.first immutably.
+        N read gets a copy of copy.first.
+ 38 |     read(copy.second);
+      a@b11_p2@L38-39:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b11_p2@L38-40:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      a@b11_p2@L38:dot:static_reacquire
+        T The immutable borrow of a ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b11_p2@L38:dot:static_reacquire
+        T The immutable borrow of b ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b11_p1@L38-41:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L39. That would keep a immutably borrowed across the call.
+        N copy isn’t used any more.
+      copy@b11_p1@L38:dot:loan_end
+        T 
+        N read gets a copy of copy.second. copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b11_p1.second>b@b11_p2@L38:arrow:static_die
+        T The immutable borrow of b ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b11_p1.first@L38:dot:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b11_p1.second@L38:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.second ends when read returns.
+        N read gets a copy of copy.second. copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b11_p1.second@L38:call:pass_by_static_reference
+        T read borrows *copy.second immutably.
+        N read gets a copy of copy.second.
+ 39 |     a.clear();
+      a@b11_p2@L39-41:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b11_p2@L39:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b11_p2@L39:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 40 |     b.clear();
+      b@b11_p2@L40-41:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b11_p2@L40:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b11_p2@L40:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 41 | }
+      a@b11_p2@L41:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b11_p2@L41:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      record@L41:dot:owner_go_out_of_scope
+        T record goes out of scope.
+        N record goes out of scope. Its value moved out on L36.
+      copy@b11_p1@L41:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b11_p1.first@L41:dot:ref_go_out_of_scope
+        T 
+        N copy.first goes out of scope with copy.
+      copy@b11_p1.second@L41:dot:ref_go_out_of_scope
+        T 
+        N copy.second goes out of scope with copy.
+ 42 | 
+ 43 | fn nested() {
+ 44 |     let mut a = String::from("a");
+      a@b12_p3@L44-47:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b12_p3@L44:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b12_p3@L44:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b12_p3@L44:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 45 |     let mut b = String::from("b");
+      b@b12_p3@L45-47:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b12_p3@L45:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b12_p3@L45:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b12_p3@L45:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 46 |     let mut c = String::from("c");
+      c@b12_p0@L46-47:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      String::from>c@b12_p0@L46:arrow:move
+        T c receives the value returned by String::from.
+        N c gets the String that String::from returns.
+      c@b12_p0@L46:dot:acquire
+        T c now owns a String.
+        N c gets the String that String::from returns.
+      String::from>c@b12_p0@L46:fn:move
+        T String::from
+        N c gets the String that String::from returns.
+ 47 |     let nested = ([&a, &b], (&c,));
+      a@b12_p3@L47-48:line:partial_privilege
+        T a is borrowed immutably through nested. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by nested. Until L51, you can read a but not change or move it.
+      b@b12_p3@L47-48:line:partial_privilege
+        T b is borrowed immutably through nested. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by nested. Until L51, you can read b but not change or move it.
+      c@b12_p0@L47-48:line:partial_privilege
+        T c is borrowed immutably through nested. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by nested. Until L51, you can read c but not change or move it.
+      nested.1.0@L47-48:bracket:partial_privilege
+        T nested.1.0 is an immutable reference.
+        N nested.1.0 is an immutable reference to c.
+      a@b12_p3>nested.0@L47:arrow:static_borrow
+        T The immutable borrow of a starts here.
+        N nested.0 borrows a immutably until copy’s last use on L51.
+      b@b12_p3>nested.0@L47:arrow:static_borrow
+        T The immutable borrow of b starts here.
+        N nested.0 borrows b immutably until copy’s last use on L51.
+      c@b12_p0>nested.1.0@L47:arrow:static_borrow
+        T nested.1.0 receives an immutable reference to c.
+        N nested.1.0 borrows c immutably until copy’s last use on L51.
+      a@b12_p3@L47:dot:static_lend
+        T The immutable borrow of a starts here.
+        N nested.0 borrows a immutably until copy’s last use on L51.
+      b@b12_p3@L47:dot:static_lend
+        T The immutable borrow of b starts here.
+        N nested.0 borrows b immutably until copy’s last use on L51.
+      c@b12_p0@L47:dot:static_lend
+        T nested.1.0 receives an immutable reference to c.
+        N nested.1.0 borrows c immutably until copy’s last use on L51.
+      nested@L47-48:line:full_privilege
+        T nested still holds a value.
+        N nested holds a tuple that borrows a, b and c.
+      nested@L47:dot:acquire
+        T nested now holds a tuple with 2 fields.
+        N nested now holds a tuple. It borrows a, b and c, so they stay borrowed while nested is used.
+      nested.0@L47-48:line:full_privilege
+        T nested.0 holds an array here.
+        N nested.0 holds an array. nested isn’t mut, so you can’t change it.
+      nested.1@L47-48:line:full_privilege
+        T nested.1 holds a tuple here.
+        N nested.1 holds a tuple. nested isn’t mut, so you can’t change it.
+      nested.1.0@L47-48:line:partial_privilege
+        T nested.1.0 holds an immutable reference.
+        N nested.1.0 is an immutable reference to c.
+      nested.0@L47:dot:static_borrow+acquire
+        T nested.0 now holds an array. nested.0[0] receives an immutable reference to a. nested.0[1] receives an immutable reference to b.
+        N nested.0 gets its value as part of nested.
+      nested.1@L47:dot:acquire
+        T nested.1 now holds a tuple.
+        N nested.1 gets its value as part of nested.
+      nested.1.0@L47:dot:static_borrow+acquire
+        T nested.1.0 receives an immutable reference to c.
+        N nested.1.0 borrows c immutably until copy’s last use on L51. nested.1.0 gets its value as part of nested.
+ 48 |     let copy = nested;
+      a@b12_p3@L48-51:line:partial_privilege
+        T a is borrowed immutably through copy. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L51, you can read a but not change or move it.
+      b@b12_p3@L48-51:line:partial_privilege
+        T b is borrowed immutably through copy. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by copy. Until L51, you can read b but not change or move it.
+      c@b12_p0@L48-51:line:partial_privilege
+        T c is borrowed immutably through copy. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by copy. Until L51, you can read c but not change or move it.
+      copy@b12_p2.1.0@L48-51:bracket:partial_privilege
+        T copy.1.0 is an immutable reference.
+        N copy.1.0 is an immutable reference to c.
+      nested@L48-55:line:full_privilege
+        T nested still holds a value. You can’t use nested after clear on L52. That would keep a immutably borrowed across the call.
+        N nested holds a tuple. nested isn’t mut, so you can’t change it.
+      nested>copy@b12_p2@L48:arrow:copy
+        T Copy from nested to copy. The type of nested implements Copy, so the copy leaves nested initialized.
+        N copy gets a copy of nested.
+      nested@L48:dot:duplicate
+        T Copy from nested to copy.
+        N copy gets a copy of nested.
+      nested.0@L48-55:line:full_privilege
+        T nested.0 holds an array. You can’t use nested.0 after clear on L52. That would keep a immutably borrowed across the call.
+        N nested.0 holds an array. nested isn’t mut, so you can’t change it.
+      nested.1@L48-55:line:full_privilege
+        T nested.1 holds a tuple. You can’t use nested.1 after clear on L52. That would keep a immutably borrowed across the call.
+        N nested.1 holds a tuple. nested isn’t mut, so you can’t change it.
+      copy@b12_p2@L48-51:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a, b and c.
+      copy@b12_p2@L48:dot:acquire+copy
+        T copy now holds a copy of nested.
+        N copy gets a copy of nested.
+      copy@b12_p2.0@L48-49:line:full_privilege
+        T copy.0 holds an array here.
+        N copy.0 holds an array. copy isn’t mut, so you can’t change it.
+      copy@b12_p2.1@L48-55:line:full_privilege
+        T copy.1 holds a tuple. You can’t use copy.1 after clear on L52. That would keep a immutably borrowed across the call.
+        N copy.1 holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b12_p2.1.0@L48-51:line:partial_privilege
+        T copy.1.0 holds an immutable reference.
+        N copy.1.0 is an immutable reference to c.
+      copy@b12_p2.0@L48:dot:acquire
+        T copy now holds a copy of nested.
+        N copy.0 gets its value as part of copy.
+      copy@b12_p2.1@L48:dot:acquire
+        T copy now holds a copy of nested.
+        N copy.1 gets its value as part of copy.
+      copy@b12_p2.1.0@L48:dot:acquire
+        T copy now holds a copy of nested.
+        N copy.1.0 gets its value as part of copy.
+ 49 |     read(copy.0[0]);
+      copy@b12_p2.0@L49-50:line:full_privilege
+        T copy.0 holds an array here.
+        N copy.0 holds an array. copy isn’t mut, so you can’t change it.
+      copy@b12_p2.0@L49:dot:static_lend+static_reacquire
+        T The immutable borrow of the value behind the indexed element of copy.0 ends when read returns.
+        N read gets a copy of copy.0[0].
+      copy@b12_p2.0@L49:call:pass_by_static_reference
+        T read borrows the value behind the indexed element of copy.0 immutably.
+        N read gets a copy of copy.0[0].
+ 50 |     read(copy.0[1]);
+      copy@b12_p2.0@L50-51:line:full_privilege
+        T copy.0 holds an array here.
+        N copy.0 holds an array. copy isn’t mut, so you can’t change it.
+      copy@b12_p2.0@L50:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of the value behind the indexed element of copy.0 ends when read returns.
+        N read gets a copy of copy.0[1].
+      copy@b12_p2.0@L50:call:pass_by_static_reference
+        T read borrows the value behind the indexed element of copy.0 immutably.
+        N read gets a copy of copy.0[1].
+ 51 |     read(copy.1.0);
+      a@b12_p3@L51-52:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b12_p3@L51-53:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      c@b12_p0@L51-54:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      a@b12_p3@L51:dot:static_reacquire
+        T The immutable borrow of a ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b12_p3@L51:dot:static_reacquire
+        T The immutable borrow of b ends here.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      c@b12_p0@L51:dot:static_reacquire
+        T The immutable borrow of c ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b12_p2@L51-55:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L52. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b12_p2@L51:dot:loan_end
+        T 
+        N read gets a copy of copy.1.0. copy isn’t used after this, so the immutable borrows of a, b and c end here.
+      copy@b12_p2.0@L51-55:line:full_privilege
+        T copy.0 holds an array. You can’t use copy.0 after clear on L52. That would keep a immutably borrowed across the call.
+        N copy.0 holds an array. copy isn’t mut, so you can’t change it.
+      copy@b12_p2.1.0>c@b12_p0@L51:arrow:static_die
+        T The immutable borrow of c ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b12_p2.0@L51:dot:loan_end
+        T 
+        N copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b12_p2.1.0@L51:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1.0 ends when read returns.
+        N read gets a copy of copy.1.0. copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b12_p2.1.0@L51:call:pass_by_static_reference
+        T read borrows *copy.1.0 immutably.
+        N read gets a copy of copy.1.0.
+ 52 |     a.clear();
+      a@b12_p3@L52-55:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b12_p3@L52:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b12_p3@L52:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 53 |     b.clear();
+      b@b12_p3@L53-55:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b12_p3@L53:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b12_p3@L53:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 54 |     c.clear();
+      c@b12_p0@L54-55:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      c@b12_p0@L54:dot:mutable_lend+mutable_reacquire
+        T clear borrows c mutably (requires mut on c) until the call returns.
+        N clear borrows c mutably, only on this line.
+      c@b12_p0@L54:call:pass_by_mutable_reference
+        T clear borrows c mutably.
+        N clear borrows c mutably, only on this line.
+ 55 | }
+      a@b12_p3@L55:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b12_p3@L55:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      c@b12_p0@L55:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its String is dropped.
+      nested@L55:dot:owner_go_out_of_scope
+        T nested goes out of scope.
+        N nested goes out of scope.
+      nested.0@L55:dot:owner_go_out_of_scope
+        T nested.0 goes out of scope with nested.
+        N nested.0 goes out of scope with nested.
+      nested.1@L55:dot:owner_go_out_of_scope
+        T nested.1 goes out of scope with nested.
+        N nested.1 goes out of scope with nested.
+      nested.1.0@L55:dot:ref_go_out_of_scope
+        T 
+        N nested.1.0 goes out of scope with nested.
+      copy@b12_p2@L55:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b12_p2.0@L55:dot:owner_go_out_of_scope
+        T copy.0 goes out of scope with copy.
+        N copy.0 goes out of scope with copy.
+      copy@b12_p2.1@L55:dot:owner_go_out_of_scope
+        T copy.1 goes out of scope with copy.
+        N copy.1 goes out of scope with copy.
+      copy@b12_p2.1.0@L55:dot:ref_go_out_of_scope
+        T 
+        N copy.1.0 goes out of scope with copy.
+ 56 | 
+ 57 | fn conditional(flag: bool) {
+      flag@b13_p0@L57-58:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b13_p0@L57:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b13_p0@L57:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 58 |     let mut a = String::from("a");
+      flag@b13_p0@L58-61:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b13_p4@L58-61:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b13_p4@L58:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b13_p4@L58:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b13_p4@L58:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 59 |     let mut b = String::from("b");
+      b@b13_p4@L59-61:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b13_p4@L59:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b13_p4@L59:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b13_p4@L59:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 60 |     let mut c = String::from("c");
+      c@b13_p1@L60-61:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      String::from>c@b13_p1@L60:arrow:move
+        T c receives the value returned by String::from.
+        N c gets the String that String::from returns.
+      c@b13_p1@L60:dot:acquire
+        T c now owns a String.
+        N c gets the String that String::from returns.
+      String::from>c@b13_p1@L60:fn:move
+        T String::from
+        N c gets the String that String::from returns.
+ 61 |     let items = [if flag { &a } else { &b }, &c];
+      flag@b13_p0@L61-67:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b13_p4@L61-62:line:partial_privilege
+        T While the immutable borrow of a lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by items. Until L63, you can read a but not change or move it.
+      b@b13_p4@L61-62:line:partial_privilege
+        T While the immutable borrow of b lasts, you can’t move b, change it or borrow it mutably.
+        N b is borrowed immutably by items. Until L63, you can read b but not change or move it.
+      c@b13_p1@L61-62:line:partial_privilege
+        T c is borrowed immutably through items. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by items. Until L63, you can read c but not change or move it.
+      items@b13_p1@L61-62:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a, c and b.
+      a@b13_p4>items@b13_p1@L61:arrow:static_borrow
+        T When flag is true, the immutable borrow of a starts here.
+        N When flag is true, items borrows a immutably until second’s last use on L63.
+      b@b13_p4>items@b13_p1@L61:arrow:static_borrow
+        T In the else branch, the immutable borrow of b starts here.
+        N When flag is false, items borrows b immutably until second’s last use on L63.
+      c@b13_p1>items@b13_p1@L61:arrow:static_borrow
+        T The immutable borrow of c starts here.
+        N items borrows c immutably until second’s last use on L63.
+      flag@b13_p0@L61:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      a@b13_p4@L61:dot:static_lend
+        T When flag is true, the immutable borrow of a starts here.
+        N When flag is true, items borrows a immutably until second’s last use on L63.
+      b@b13_p4@L61:dot:static_lend
+        T In the else branch, the immutable borrow of b starts here.
+        N When flag is false, items borrows b immutably until second’s last use on L63.
+      c@b13_p1@L61:dot:static_lend
+        T The immutable borrow of c starts here.
+        N items borrows c immutably until second’s last use on L63.
+      items@b13_p1@L61:dot:static_borrow+acquire
+        T items now holds an array with 2 elements. When flag is true, items[0] receives an immutable reference to a. In the else branch, items[0] receives an immutable reference to b. items[1] receives an immutable reference to c.
+        N items now holds an array. It borrows a, c and b, so they stay borrowed while items is used.
+ 62 |     let second = items[1];
+      a@b13_p4@L62-63:line:partial_privilege
+        T While the immutable borrow of a lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by items. Until L63, you can read a but not change or move it.
+      b@b13_p4@L62-63:line:partial_privilege
+        T While the immutable borrow of b lasts, you can’t move b, change it or borrow it mutably.
+        N b is borrowed immutably by items. Until L63, you can read b but not change or move it.
+      c@b13_p1@L62-63:line:partial_privilege
+        T c is borrowed immutably through second. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by items. Until L63, you can read c but not change or move it.
+      items@b13_p1@L62-67:line:full_privilege
+        T items still holds a value. You can’t use items after clear on L64. That would keep a immutably borrowed across the call.
+        N items holds an array that borrows a, c and b.
+      second@b13_p1@L62-63:line:partial_privilege
+        T second holds an immutable reference here.
+        N second is an immutable reference to c.
+      second@b13_p1@L62-63:bracket:partial_privilege
+        T second is an immutable reference.
+        N second is an immutable reference to c.
+      items@b13_p1>second@b13_p1@L62:arrow:copy
+        T Copy from the immutable reference in the indexed element of items to second.
+        N second gets a copy of items[1].
+      items@b13_p1@L62:dot:duplicate+hold_end
+        T 
+        N second gets a copy of items[1].
+      second@b13_p1@L62:dot:acquire+copy
+        T second now holds a copy of the immutable reference in the indexed element of items.
+        N second gets a copy of items[1].
+ 63 |     read(second);
+      a@b13_p4@L63-64:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b13_p4@L63-65:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      c@b13_p1@L63-66:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      second@b13_p1>c@b13_p1@L63:arrow:static_die
+        T The immutable borrow of c ends when read returns.
+        N second isn’t used after this, so the immutable borrow of c ends here.
+      a@b13_p4@L63:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of a here.
+        N second isn’t used after this, so the immutable borrow of a ends here.
+      b@b13_p4@L63:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of b here.
+        N second isn’t used after this, so the immutable borrow of b ends here.
+      c@b13_p1@L63:dot:static_reacquire
+        T The immutable borrow of c ends when read returns.
+        N second isn’t used after this, so the immutable borrow of c ends here.
+      second@b13_p1@L63:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in second. The immutable reborrow through second ends when read returns.
+        N read gets a copy of second. second isn’t used after this, so the immutable borrows of a, c and b end here.
+      second@b13_p1@L63:call:pass_by_static_reference
+        T read reborrows *second immutably.
+        N read gets a copy of second.
+ 64 |     a.clear();
+      a@b13_p4@L64-67:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b13_p4@L64:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b13_p4@L64:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 65 |     b.clear();
+      b@b13_p4@L65-67:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b13_p4@L65:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b13_p4@L65:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 66 |     c.clear();
+      c@b13_p1@L66-67:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      c@b13_p1@L66:dot:mutable_lend+mutable_reacquire
+        T clear borrows c mutably (requires mut on c) until the call returns.
+        N clear borrows c mutably, only on this line.
+      c@b13_p1@L66:call:pass_by_mutable_reference
+        T clear borrows c mutably.
+        N clear borrows c mutably, only on this line.
+ 67 | }
+      flag@b13_p0@L67:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b13_p4@L67:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b13_p4@L67:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      c@b13_p1@L67:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its String is dropped.
+      items@b13_p1@L67:dot:owner_go_out_of_scope
+        T items goes out of scope.
+        N items goes out of scope.
+      second@b13_p1@L67:dot:ref_go_out_of_scope
+        T second goes out of scope.
+        N second goes out of scope.
+ 68 | 
+ 69 | fn alternatives(flag: bool) {
+      flag@b14_p1@L69-70:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b14_p1@L69:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b14_p1@L69:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 70 |     let mut a = String::from("a");
+      flag@b14_p1@L70-76:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b14_p5@L70-73:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b14_p5@L70:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b14_p5@L70:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b14_p5@L70:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 71 |     let mut b = String::from("b");
+      b@b14_p5@L71-74:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b14_p5@L71:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b14_p5@L71:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b14_p5@L71:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 72 |     let mut c = String::from("c");
+      c@b14_p2@L72-76:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      String::from>c@b14_p2@L72:arrow:move
+        T c receives the value returned by String::from.
+        N c gets the String that String::from returns.
+      c@b14_p2@L72:dot:acquire
+        T c now owns a String.
+        N c gets the String that String::from returns.
+      String::from>c@b14_p2@L72:fn:move
+        T String::from
+        N c gets the String that String::from returns.
+ 73 |     let ra = &a;
+      a@b14_p5@L73-76:line:partial_privilege
+        T a is borrowed immutably through ra. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      ra@b14_p0@L73-76:line:partial_privilege
+        T ra holds an immutable reference here.
+        N ra is an immutable reference to a.
+      ra@b14_p0@L73-79:bracket:partial_privilege
+        T ra is an immutable reference to a.
+        N ra is an immutable reference to a.
+      a@b14_p5>ra@b14_p0@L73:arrow:static_borrow
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably for as long as ra uses it.
+      a@b14_p5@L73:dot:static_lend
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably for as long as ra uses it.
+      ra@b14_p0@L73:dot:acquire+static_borrow
+        T ra now holds an immutable reference.
+        N ra borrows a immutably for as long as ra uses it.
+ 74 |     let rb = &b;
+      b@b14_p5@L74-76:line:partial_privilege
+        T b is borrowed immutably through rb. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. While rb is used, you can read b but not change or move it.
+      rb@b14_p0@L74-76:line:partial_privilege
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      rb@b14_p0@L74-76:bracket:partial_privilege
+        T rb is an immutable reference to b. You can read b through rb.
+        N rb is an immutable reference to b.
+      b@b14_p5>rb@b14_p0@L74:arrow:static_borrow
+        T rb receives an immutable reference to b.
+        N rb borrows b immutably for as long as rb uses it.
+      b@b14_p5@L74:dot:static_lend
+        T rb receives an immutable reference to b.
+        N rb borrows b immutably for as long as rb uses it.
+      rb@b14_p0@L74:dot:acquire+static_borrow
+        T rb now holds an immutable reference.
+        N rb borrows b immutably for as long as rb uses it.
+ 75 |     let selected;
+ 76 |     if flag {
+      flag@b14_p1@L76-79:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b14_p5@L76-78:branch_line:partial_privilege/side1
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege/side2
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege#2/side1
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege#2/side2
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege/bevel1
+        T This line tracks a in the if branch.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege/bevel2
+        T This line tracks a in the if branch.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-78:branch_line:partial_privilege#2
+        T While the immutable borrow of a in ra from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by ra. While ra is used, you can read a but not change or move it.
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray
+        T This path skips the if body.
+        N 
+      a@b14_p5@L76-79:branch_line:partial_privilege_gray#2
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76:branch_line:partial_privilege/line
+        T The immutable borrow of b reaches this test, before the paths split.
+        N 
+      b@b14_p5@L76-77:branch_line:full_privilege/line
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b14_p5@L76:branch_line:partial_privilege
+        T The immutable borrow of b reaches this test, before the paths split.
+        N 
+      b@b14_p5@L76-77:branch_line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray
+        T This path skips the if body.
+        N 
+      b@b14_p5@L76-79:branch_line:partial_privilege_gray#2
+        T This path skips the if body.
+        N 
+      c@b14_p2@L76-79:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      ra@b14_p0@L76-78:line:partial_privilege
+        T ra holds an immutable reference.
+        N ra is an immutable reference to a.
+      rb@b14_p0@L76-79:branch_line:partial_privilege
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      rb@b14_p0@L76-79:branch_line:partial_privilege#2
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      rb@b14_p0@L76-79:branch_line:partial_privilege#3
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      flag@b14_p1@L76:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      b@b14_p5@L76:dot:static_reacquire
+        T When flag is true, the immutable borrow of b created for rb ends here.
+        N When flag is true, rb isn’t used after this, so the immutable borrow of b ends here.
+      rb@b14_p0@L76:dot:static_die
+        T When flag is true, there are no more direct uses of the current reference in rb.
+        N When flag is true, rb isn’t used after this, so the immutable borrow of b ends here.
+      ra@b14_p0@L76:dot:last_use#occ-14-2770
+        T In the else branch, there are no more direct uses of the current reference in ra.
+        N 
+ 77 |         b.clear();
+      b@b14_p5@L77-79:branch_line:full_privilege/line
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b14_p5@L77-79:branch_line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b14_p5@L77:dot:mutable_lend+mutable_reacquire
+        T When flag is true, clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b14_p5@L77:call:pass_by_mutable_reference
+        T When flag is true, clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 78 |         selected = ra;
+      a@b14_p5@L78-79:branch_line:partial_privilege/side1
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by selected. While selected is used, you can read a but not change or move it.
+      a@b14_p5@L78-79:branch_line:partial_privilege/side2
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by selected. While selected is used, you can read a but not change or move it.
+      a@b14_p5@L78-79:branch_line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by selected. While selected is used, you can read a but not change or move it.
+      ra@b14_p0@L78-79:line:partial_privilege
+        T ra holds an immutable reference.
+        N ra is an immutable reference to a.
+      selected@L78-79:branch_line:partial_privilege/side1
+        T selected holds an immutable reference.
+        N selected is an immutable reference to a.
+      selected@L78-79:branch_line:partial_privilege/side2
+        T selected holds an immutable reference.
+        N selected is an immutable reference to a.
+      selected@L78-79:branch_line:partial_privilege
+        T selected holds an immutable reference.
+        N selected is an immutable reference to a.
+      ra@b14_p0>selected@L78:arrow:copy
+        T When flag is true, copy from the immutable reference in ra to selected.
+        N selected gets a copy of ra.
+      ra@b14_p0@L78:dot:duplicate+hold_end
+        T When flag is true, this is the last direct use of the reference in ra.
+        N selected gets a copy of ra.
+      selected@L78:dot:copy+acquire
+        T When flag is true, selected now holds an immutable reference. When flag is true, selected receives a copy of ra.
+        N selected now holds an immutable reference.
+ 79 |     } else {
+      flag@b14_p1@L79-82:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-82:branch_line:partial_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      a@b14_p5@L79-80:branch_line:full_privilege/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L79-80:branch_line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b14_p5@L79-82:branch_line:full_privilege_gray/line
+        T This path skips the else branch.
+        N 
+      b@b14_p5@L79-82:branch_line:full_privilege_gray#2/line
+        T This path skips the else branch.
+        N 
+      b@b14_p5@L79-82:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      b@b14_p5@L79-82:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      b@b14_p5@L79-81:branch_line:partial_privilege/side1
+        T b is borrowed immutably through rb. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. While rb is used, you can read b but not change or move it.
+      b@b14_p5@L79-81:branch_line:partial_privilege/side2
+        T b is borrowed immutably through rb. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. While rb is used, you can read b but not change or move it.
+      b@b14_p5@L79-81:branch_line:partial_privilege
+        T b is borrowed immutably through rb. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. While rb is used, you can read b but not change or move it.
+      c@b14_p2@L79-82:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      rb@b14_p0@L79-81:line:partial_privilege
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      selected@L79-82:branch_line:partial_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray
+        T This path skips the else branch.
+        N 
+      selected@L79-82:branch_line:partial_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      rb@b14_p0@L79-81:bracket:partial_privilege
+        T rb is an immutable reference to b. You can read b through rb.
+        N rb is an immutable reference to b.
+      a@b14_p5@L79:dot:static_reacquire
+        T In the else branch, the immutable borrow of a created for ra ends here.
+        N When flag is false, ra isn’t used after this, so the immutable borrow of a ends here.
+      ra@b14_p0@L79:dot:static_die
+        T 
+        N When flag is false, ra isn’t used after this, so the immutable borrow of a ends here.
+ 80 |         a.clear();
+      a@b14_p5@L80-82:branch_line:full_privilege/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L80-82:branch_line:full_privilege#2/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L80-82:branch_line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L80-82:branch_line:full_privilege#2
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L80:dot:mutable_lend+mutable_reacquire
+        T In the else branch, clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b14_p5@L80:call:pass_by_mutable_reference
+        T In the else branch, clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 81 |         selected = rb;
+      b@b14_p5@L81-82:branch_line:partial_privilege/side1
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege/side2
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege#2/side1
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege#2/side2
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege/bevel1
+        T This line tracks b in the else branch.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege/bevel2
+        T This line tracks b in the else branch.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      b@b14_p5@L81-82:branch_line:partial_privilege#2
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      selected@L81-82:branch_line:partial_privilege/side1
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege/side2
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege#2/side1
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege#2/side2
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege/bevel1
+        T This line tracks selected in the else branch.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege/bevel2
+        T This line tracks selected in the else branch.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      selected@L81-82:branch_line:partial_privilege#2
+        T selected holds an immutable reference.
+        N selected is an immutable reference to b.
+      rb@b14_p0>selected@L81:arrow:static_borrow
+        T In the else branch, selected receives an immutable reference to *rb.
+        N selected gets a copy of rb.
+      rb@b14_p0@L81:dot:static_lend+hold_end
+        T In the else branch, this is the last direct use of the reference in rb.
+        N selected gets a copy of rb.
+      selected@L81:dot:static_borrow+acquire
+        T In the else branch, selected receives an immutable reference to *rb. In the else branch, selected now holds an immutable reborrow through rb.
+        N selected gets a copy of rb. selected now holds an immutable reference.
+ 82 |     }
+      flag@b14_p1@L82-90:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b14_p5@L82-83:line:partial_privilege
+        T While the immutable borrow of a from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by selected. While selected is used, you can read a but not change or move it.
+      b@b14_p5@L82-83:line:partial_privilege
+        T While the immutable borrow of b from L74 lasts, you can’t move b, change it or borrow it mutably.
+        N b is borrowed immutably by selected. While selected is used, you can read b but not change or move it.
+      c@b14_p2@L82-83:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      selected@L82-83:line:partial_privilege
+        T selected is an immutable reference.
+        N selected is an immutable reference to a.
+      selected@L82-83:bracket:partial_privilege
+        T selected is an immutable reference.
+        N selected is an immutable reference to a.
+ 83 |     let pair = (selected, &c);
+      a@b14_p5@L83-84:line:partial_privilege
+        T While the immutable borrow of a from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by pair. While pair is used, you can read a but not change or move it.
+      b@b14_p5@L83-84:line:partial_privilege
+        T While the immutable borrow of b from L74 lasts, you can’t move b, change it or borrow it mutably.
+        N b is borrowed immutably by pair. While pair is used, you can read b but not change or move it.
+      c@b14_p2@L83-84:line:partial_privilege
+        T c is borrowed immutably through pair. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by pair. Until L86, you can read c but not change or move it.
+      pair@b14_p1.0@L83-84:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b14_p1.1@L83-84:bracket:partial_privilege
+        T pair.1 is an immutable reference.
+        N pair.1 is an immutable reference to c.
+      selected>pair@b14_p1.0@L83:arrow:copy
+        T Copy from the immutable reference in selected to pair.0.
+        N pair.0 gets a copy of selected.
+      c@b14_p2>pair@b14_p1.1@L83:arrow:static_borrow
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L86.
+      c@b14_p2@L83:dot:static_lend
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L86.
+      selected@L83:dot:duplicate+hold_end
+        T This is the last direct use of the current reference in selected.
+        N pair.0 gets a copy of selected.
+      pair@b14_p1@L83-84:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a, b and c.
+      pair@b14_p1@L83:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows a, b and c, so they stay borrowed while pair is used.
+      pair@b14_p1.0@L83-84:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b14_p1.1@L83-84:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to c.
+      pair@b14_p1.0@L83:dot:copy+acquire
+        T pair.0 receives a copy of selected. pair.0 now holds an immutable reference.
+        N pair.0 gets its value as part of pair.
+      pair@b14_p1.1@L83:dot:static_borrow+acquire
+        T pair.1 receives an immutable reference to c. pair.1 now holds an immutable reference.
+        N pair.1 borrows c immutably until copy’s last use on L86. pair.1 gets its value as part of pair.
+ 84 |     let copy = pair;
+      a@b14_p5@L84-86:line:partial_privilege
+        T While the immutable borrow of a from L73 lasts, you can’t move a, change it or borrow it mutably.
+        N a is borrowed immutably by copy. While copy is used, you can read a but not change or move it.
+      b@b14_p5@L84-86:line:partial_privilege
+        T While the immutable borrow of b from L74 lasts, you can’t move b, change it or borrow it mutably.
+        N b is borrowed immutably by copy. While copy is used, you can read b but not change or move it.
+      c@b14_p2@L84-86:line:partial_privilege
+        T c is borrowed immutably through copy. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by copy. Until L86, you can read c but not change or move it.
+      copy@b14_p3.0@L84-86:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b14_p3.1@L84-86:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to c.
+      pair@b14_p1@L84-90:line:full_privilege
+        T pair still holds a value. You can’t use pair after clear on L87. That would keep a immutably borrowed across the call.
+        N pair holds a tuple. pair isn’t mut, so you can’t change it.
+      pair@b14_p1>copy@b14_p3@L84:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b14_p1@L84:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b14_p3@L84-86:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a, b and c.
+      copy@b14_p3@L84:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b14_p3.0@L84-85:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b14_p3.1@L84-86:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to c.
+      copy@b14_p3.0@L84:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+      copy@b14_p3.1@L84:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.1 gets its value as part of copy.
+ 85 |     read(copy.0);
+      copy@b14_p3.0@L85-86:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b14_p3.0@L85:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b14_p3.0@L85:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+ 86 |     read(copy.1);
+      a@b14_p5@L86-87:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b14_p5@L86-88:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      c@b14_p2@L86-89:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      a@b14_p5@L86:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of a created for ra here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b14_p5@L86:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of b created for rb here.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      c@b14_p2@L86:dot:static_reacquire
+        T The immutable borrow of c created for pair.1 ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b14_p3@L86-90:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L87. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b14_p3@L86:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of a, b and c end here.
+      copy@b14_p3.1>c@b14_p2@L86:arrow:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b14_p3.0@L86:dot:loan_end
+        T 
+        N copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b14_p3.1@L86:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b14_p3.1@L86:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+ 87 |     a.clear();
+      a@b14_p5@L87-90:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b14_p5@L87:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b14_p5@L87:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+ 88 |     b.clear();
+      b@b14_p5@L88-90:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b14_p5@L88:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b14_p5@L88:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+ 89 |     c.clear();
+      c@b14_p2@L89-90:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      c@b14_p2@L89:dot:mutable_lend+mutable_reacquire
+        T clear borrows c mutably (requires mut on c) until the call returns.
+        N clear borrows c mutably, only on this line.
+      c@b14_p2@L89:call:pass_by_mutable_reference
+        T clear borrows c mutably.
+        N clear borrows c mutably, only on this line.
+ 90 | }
+      flag@b14_p1@L90:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b14_p5@L90:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b14_p5@L90:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      c@b14_p2@L90:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its String is dropped.
+      ra@b14_p0@L90:dot:ref_go_out_of_scope
+        T ra goes out of scope.
+        N ra goes out of scope.
+      rb@b14_p0@L90:dot:ref_go_out_of_scope
+        T rb goes out of scope.
+        N rb goes out of scope.
+      selected@L90:dot:ref_go_out_of_scope
+        T selected goes out of scope.
+        N selected goes out of scope.
+      pair@b14_p1@L90:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope.
+      pair@b14_p1.0@L90:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      pair@b14_p1.1@L90:dot:ref_go_out_of_scope
+        T 
+        N pair.1 goes out of scope with pair.
+      copy@b14_p3@L90:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b14_p3.0@L90:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b14_p3.1@L90:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+ 91 | 
+ 92 | fn overwritten_field(flag: bool) {
+      flag@b15_p2@L92-93:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b15_p2@L92:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b15_p2@L92:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 93 |     let a = String::from("a");
+      flag@b15_p2@L93-99:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b15_p6@L93-96:line:full_privilege
+        T a owns its String.
+        N a owns a String. a isn’t mut, so you can’t change it.
+      String::from>a@b15_p6@L93:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b15_p6@L93:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b15_p6@L93:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+ 94 |     let b = String::from("b");
+      b@b15_p6@L94-97:line:full_privilege
+        T b owns its String.
+        N b owns a String. b isn’t mut, so you can’t change it.
+      String::from>b@b15_p6@L94:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b15_p6@L94:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b15_p6@L94:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+ 95 |     let mut c = String::from("c");
+      c@b15_p3@L95-98:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      String::from>c@b15_p3@L95:arrow:move
+        T c receives the value returned by String::from.
+        N c gets the String that String::from returns.
+      c@b15_p3@L95:dot:acquire
+        T c now owns a String.
+        N c gets the String that String::from returns.
+      String::from>c@b15_p3@L95:fn:move
+        T String::from
+        N c gets the String that String::from returns.
+ 96 |     let ra = &a;
+      a@b15_p6@L96-98:line:partial_privilege
+        T a is borrowed immutably through ra. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by ra. Until L104, you can read a but not change or move it.
+      ra@b15_p1@L96-98:line:partial_privilege
+        T ra holds an immutable reference here.
+        N ra is an immutable reference to a.
+      ra@b15_p1@L96-98:bracket:partial_privilege
+        T ra is an immutable reference to a. You can read a through ra.
+        N ra is an immutable reference to a.
+      a@b15_p6>ra@b15_p1@L96:arrow:static_borrow
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably until copy’s last use on L104.
+      a@b15_p6@L96:dot:static_lend
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably until copy’s last use on L104.
+      ra@b15_p1@L96:dot:acquire+static_borrow
+        T ra now holds an immutable reference.
+        N ra borrows a immutably until copy’s last use on L104.
+ 97 |     let rb = &b;
+      b@b15_p6@L97-99:line:partial_privilege
+        T b is borrowed immutably through rb. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. Until L104, you can read b but not change or move it.
+      rb@b15_p1@L97-99:line:partial_privilege
+        T rb holds an immutable reference here.
+        N rb is an immutable reference to b.
+      rb@b15_p1@L97-100:bracket:partial_privilege
+        T rb is an immutable reference to b. You can read b through rb.
+        N rb is an immutable reference to b.
+      b@b15_p6>rb@b15_p1@L97:arrow:static_borrow
+        T rb receives an immutable reference to b.
+        N rb borrows b immutably until copy’s last use on L104.
+      b@b15_p6@L97:dot:static_lend
+        T rb receives an immutable reference to b.
+        N rb borrows b immutably until copy’s last use on L104.
+      rb@b15_p1@L97:dot:acquire+static_borrow
+        T rb now holds an immutable reference.
+        N rb borrows b immutably until copy’s last use on L104.
+ 98 |     let mut pair = (ra, &c);
+      a@b15_p6@L98-99:line:partial_privilege
+        T Rust keeps a immutably borrowed for uses of pair. You can read a, but can’t move, reassign or mutably borrow it.
+        N a is borrowed immutably by pair. Until L104, you can read a but not change or move it.
+      c@b15_p3@L98-99:line:partial_privilege
+        T Rust keeps c immutably borrowed for uses of pair. You can read c, but can’t move, reassign or mutably borrow it.
+        N c is borrowed immutably by pair. Until L104, you can read c but not change or move it.
+      pair@b15_p2.0@L98-102:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b15_p2.1@L98-102:bracket:partial_privilege
+        T pair.1 is an immutable reference.
+        N pair.1 is an immutable reference to c.
+      ra@b15_p1>pair@b15_p2.0@L98:arrow:copy
+        T Copy from the immutable reference in ra to pair.0.
+        N pair.0 gets a copy of ra.
+      c@b15_p3>pair@b15_p2.1@L98:arrow:static_borrow
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L104.
+      c@b15_p3@L98:dot:static_lend
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L104.
+      ra@b15_p1@L98:dot:duplicate+hold_end
+        T This is the last direct use of the reference in ra.
+        N pair.0 gets a copy of ra.
+      pair@b15_p2@L98-99:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a and c.
+      pair@b15_p2@L98:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows a and c, so they stay borrowed while pair is used.
+      pair@b15_p2.0@L98-99:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b15_p2.1@L98-99:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to c.
+      pair@b15_p2.0@L98:dot:copy+acquire
+        T pair.0 receives a copy of ra. pair.0 now holds an immutable reference.
+        N pair.0 gets its value as part of pair.
+      pair@b15_p2.1@L98:dot:static_borrow+acquire
+        T pair.1 receives an immutable reference to c. pair.1 now holds an immutable reference.
+        N pair.1 borrows c immutably until copy’s last use on L104. pair.1 gets its value as part of pair.
+ 99 |     if flag {
+      flag@b15_p2@L99-101:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b15_p6@L99-101:line:partial_privilege
+        T Even after the write to pair.0, Rust keeps a immutably borrowed for pair. You can read a, but can’t move, reassign or mutably borrow it.
+        N a is borrowed immutably by pair. Until L104, you can read a but not change or move it.
+      b@b15_p6@L99-101:line:partial_privilege
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by rb. Until L104, you can read b but not change or move it.
+      c@b15_p3@L99-101:line:partial_privilege
+        T Even after the write to pair.0, Rust keeps c immutably borrowed for pair. You can read c, but can’t move, reassign or mutably borrow it.
+        N c is borrowed immutably by pair. Until L104, you can read c but not change or move it.
+      rb@b15_p1@L99-100:line:partial_privilege
+        T rb holds an immutable reference.
+        N rb is an immutable reference to b.
+      flag@b15_p2@L99:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      pair@b15_p2@L99-101:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a and c.
+      pair@b15_p2.0@L99-100:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b15_p2.1@L99-101:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to c.
+      rb@b15_p1@L99:dot:last_use#occ-15-2771
+        T When flag is false, there are no more direct uses of the current reference in rb.
+        N 
+100 |         pair.0 = rb;
+      rb@b15_p1>pair@b15_p2.0@L100:arrow:static_borrow
+        T When flag is true, pair.0 receives an immutable reference to *rb.
+        N pair.0 gets a copy of rb.
+      rb@b15_p1@L100:dot:static_lend+hold_end
+        T When flag is true, this is the last direct use of the reference in rb.
+        N pair.0 gets a copy of rb.
+      pair@b15_p2.0@L100-101:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b15_p2.0@L100:dot:static_borrow+acquire
+        T When flag is true, pair.0 now holds an immutable reborrow through rb.
+        N pair.0 gets a copy of rb.
+101 |     }
+      flag@b15_p2@L101-106:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b15_p6@L101-102:line:partial_privilege
+        T Rust keeps a immutably borrowed for uses of pair. You can read a, but can’t move, reassign or mutably borrow it.
+        N a is borrowed immutably by pair. Until L104, you can read a but not change or move it.
+      b@b15_p6@L101-102:line:partial_privilege
+        T Rust keeps b immutably borrowed for uses of pair. You can read b, but can’t move, reassign or mutably borrow it.
+        N b is borrowed immutably by pair. Until L104, you can read b but not change or move it.
+      c@b15_p3@L101-102:line:partial_privilege
+        T Rust keeps c immutably borrowed for uses of pair. You can read c, but can’t move, reassign or mutably borrow it.
+        N c is borrowed immutably by pair. Until L104, you can read c but not change or move it.
+      pair@b15_p2@L101-102:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a, b and c.
+      pair@b15_p2.0@L101-102:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b15_p2.1@L101-102:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to c.
+102 |     let copy = pair;
+      a@b15_p6@L102-104:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L104, you can read a but not change or move it.
+      b@b15_p6@L102-104:line:partial_privilege
+        T b is borrowed immutably. You can read b, but you can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by copy. Until L104, you can read b but not change or move it.
+      c@b15_p3@L102-104:line:partial_privilege
+        T c is borrowed immutably. You can read c, but you can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by copy. Until L104, you can read c but not change or move it.
+      copy@b15_p4.0@L102-104:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b15_p4.1@L102-104:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to c.
+      pair@b15_p2@L102-106:line:full_privilege
+        T pair still holds a value. You can’t use pair after clear on L105. That would keep c immutably borrowed across the call.
+        N pair holds a tuple. You can read and change it.
+      pair@b15_p2>copy@b15_p4@L102:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b15_p2@L102:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b15_p4@L102-104:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a, b and c.
+      copy@b15_p4@L102:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b15_p4.0@L102-103:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b15_p4.1@L102-104:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to c.
+      copy@b15_p4.0@L102:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+      copy@b15_p4.1@L102:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.1 gets its value as part of copy.
+103 |     read(copy.0);
+      copy@b15_p4.0@L103-104:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b15_p4.0@L103:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b15_p4.0@L103:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+104 |     read(copy.1);
+      a@b15_p6@L104-106:line:full_privilege
+        T a owns its String.
+        N a owns a String. a isn’t mut, so you can’t change it.
+      b@b15_p6@L104-106:line:full_privilege
+        T b owns its String.
+        N b owns a String. b isn’t mut, so you can’t change it.
+      c@b15_p3@L104-105:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      a@b15_p6@L104:dot:static_reacquire
+        T The immutable borrow of a created for ra ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b15_p6@L104:dot:static_reacquire
+        T The immutable borrow of b created for rb ends here.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      c@b15_p3@L104:dot:static_reacquire
+        T The immutable borrow of c ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b15_p4@L104-106:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L105. That would keep c immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b15_p4@L104:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of a, b and c end here.
+      copy@b15_p4.1>c@b15_p3@L104:arrow:static_die
+        T The immutable borrow of c ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b15_p4.0@L104:dot:loan_end
+        T 
+        N copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b15_p4.1@L104:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b15_p4.1@L104:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+105 |     c.clear();
+      c@b15_p3@L105-106:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      c@b15_p3@L105:dot:mutable_lend+mutable_reacquire
+        T clear borrows c mutably (requires mut on c) until the call returns.
+        N clear borrows c mutably, only on this line.
+      c@b15_p3@L105:call:pass_by_mutable_reference
+        T clear borrows c mutably.
+        N clear borrows c mutably, only on this line.
+106 | }
+      flag@b15_p2@L106:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b15_p6@L106:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b15_p6@L106:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      c@b15_p3@L106:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its String is dropped.
+      ra@b15_p1@L106:dot:ref_go_out_of_scope
+        T ra goes out of scope.
+        N ra goes out of scope.
+      rb@b15_p1@L106:dot:ref_go_out_of_scope
+        T rb goes out of scope.
+        N rb goes out of scope.
+      pair@b15_p2@L106:dot:owner_go_out_of_scope
+        T The scope for pair ends here.
+        N pair goes out of scope.
+      pair@b15_p2.0@L106:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      pair@b15_p2.1@L106:dot:ref_go_out_of_scope
+        T 
+        N pair.1 goes out of scope with pair.
+      copy@b15_p4@L106:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b15_p4.0@L106:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b15_p4.1@L106:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+107 | 
+108 | fn element_loans() {
+109 |     let data = [String::from("a"), String::from("b")];
+      data@b16_p0@L109-110:line:full_privilege
+        T data owns its [String; 2].
+        N data owns an array. data isn’t mut, so you can’t change it.
+      String::from>data@b16_p0@L109:arrow:move
+        T The value returned by String::from moves to data[0].
+        N data now owns an array.
+      String::from>data@b16_p0@L109:arrow:move#2
+        T The value returned by String::from moves to data[1].
+        N data now owns an array.
+      data@b16_p0@L109:dot:acquire
+        T data now holds an array with 2 elements. data[0] now owns a String moved from String::from’s result. data[1] now owns a String moved from String::from’s result.
+        N data now owns an array.
+      String::from>data@b16_p0@L109:fn:move
+        T String::from
+        N data now owns an array.
+      String::from>data@b16_p0@L109:fn:move#2
+        T String::from
+        N data now owns an array.
+110 |     let pair = (&data[0], &data[1]);
+      data@b16_p0@L110-111:line:partial_privilege
+        T While the indexed element of data is borrowed immutably, you can’t move, replace or mutably borrow data or reassign that part.
+        N data[0] and data[1] are borrowed immutably by pair. Until L113, you can read data but not change or move it.
+      pair@b16_p3.0@L110-111:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 is an immutable reference to data[0].
+      pair@b16_p3.1@L110-111:bracket:partial_privilege
+        T pair.1 is an immutable reference.
+        N pair.1 is an immutable reference to data[1].
+      data@b16_p0>pair@b16_p3.0@L110:arrow:static_borrow
+        T pair.0 receives an immutable reference to the indexed element of data.
+        N pair.0 borrows data[0] immutably until copy’s last use on L113.
+      data@b16_p0>pair@b16_p3.1@L110:arrow:static_borrow
+        T pair.1 receives an immutable reference to the indexed element of data.
+        N pair.1 borrows data[1] immutably until copy’s last use on L113.
+      data@b16_p0@L110:dot:static_lend
+        T 
+        N pair.0 borrows data[0] immutably until copy’s last use on L113. pair.1 borrows data[1] immutably until copy’s last use on L113.
+      pair@b16_p3@L110-111:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows data[0] and data[1].
+      pair@b16_p3@L110:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows data[0] and data[1], so they stay borrowed while pair is used.
+      pair@b16_p3.0@L110-111:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to data[0].
+      pair@b16_p3.1@L110-111:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to data[1].
+      pair@b16_p3.0@L110:dot:static_borrow+acquire
+        T pair.0 receives an immutable reference to the indexed element of data. pair.0 now holds an immutable reference.
+        N pair.0 borrows data[0] immutably until copy’s last use on L113. pair.0 gets its value as part of pair.
+      pair@b16_p3.1@L110:dot:static_borrow+acquire
+        T pair.1 receives an immutable reference to the indexed element of data. pair.1 now holds an immutable reference.
+        N pair.1 borrows data[1] immutably until copy’s last use on L113. pair.1 gets its value as part of pair.
+111 |     let copy = pair;
+      data@b16_p0@L111-113:line:partial_privilege
+        T While the indexed element of data is borrowed immutably, you can’t move, replace or mutably borrow data or reassign that part.
+        N data[0] and data[1] are borrowed immutably by copy. Until L113, you can read data but not change or move it.
+      copy@b16_p5.0@L111-113:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to data[0].
+      copy@b16_p5.1@L111-113:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to data[1].
+      pair@b16_p3@L111-114:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple. pair isn’t mut, so you can’t change it.
+      pair@b16_p3>copy@b16_p5@L111:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b16_p3@L111:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b16_p5@L111-113:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows data[0] and data[1].
+      copy@b16_p5@L111:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b16_p5.0@L111-112:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to data[0].
+      copy@b16_p5.1@L111-113:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to data[1].
+      copy@b16_p5.0@L111:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+      copy@b16_p5.1@L111:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.1 gets its value as part of copy.
+112 |     read(copy.0);
+      copy@b16_p5.0@L112-113:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to data[0].
+      copy@b16_p5.0@L112:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b16_p5.0@L112:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+113 |     read(copy.1);
+      data@b16_p0@L113-114:line:full_privilege
+        T data owns its [String; 2].
+        N data owns an array. data isn’t mut, so you can’t change it.
+      data@b16_p0@L113:dot:static_reacquire
+        T The immutable borrow of the indexed element of data created for pair.0 ends here. The immutable borrow of the indexed element of data created for pair.1 ends when read returns.
+        N copy isn’t used after this, so the immutable borrows of data[0] and data[1] end here.
+      copy@b16_p5@L113-114:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b16_p5@L113:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of data[0] and data[1] end here.
+      copy@b16_p5.1>data@b16_p0@L113:arrow:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of data[1] ends here.
+      copy@b16_p5.0@L113:dot:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of data[0] ends here.
+      copy@b16_p5.1@L113:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of data[1] ends here.
+      copy@b16_p5.1@L113:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+114 | }
+      data@b16_p0@L114:dot:owner_go_out_of_scope
+        T data goes out of scope. Its resource is dropped.
+        N data goes out of scope and is dropped.
+      pair@b16_p3@L114:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope.
+      pair@b16_p3.0@L114:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      pair@b16_p3.1@L114:dot:ref_go_out_of_scope
+        T 
+        N pair.1 goes out of scope with pair.
+      copy@b16_p5@L114:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b16_p5.0@L114:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b16_p5.1@L114:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+115 | 
+116 | fn one_loan() {
+117 |     let mut a = String::from("a");
+      a@b17_p7@L117-118:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b17_p7@L117:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b17_p7@L117:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b17_p7@L117:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+118 |     let pair = (&a, 0u8);
+      a@b17_p7@L118-119:line:partial_privilege
+        T a is borrowed immutably through pair. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L120, you can read a but not change or move it.
+      pair@b17_p4.0@L118-119:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 is an immutable reference to a.
+      a@b17_p7>pair@b17_p4.0@L118:arrow:static_borrow
+        T pair.0 receives an immutable reference to a.
+        N pair.0 borrows a immutably until copy’s last use on L120.
+      a@b17_p7@L118:dot:static_lend
+        T pair.0 receives an immutable reference to a.
+        N pair.0 borrows a immutably until copy’s last use on L120.
+      pair@b17_p4@L118-119:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a.
+      pair@b17_p4@L118:dot:acquire
+        T pair now holds a tuple with 2 fields. pair.1 receives a constant.
+        N pair now holds a tuple. It borrows a, so that stays borrowed while pair is used.
+      pair@b17_p4.0@L118-119:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 is an immutable reference to a.
+      pair@b17_p4.0@L118:dot:static_borrow+acquire
+        T pair.0 receives an immutable reference to a. pair.0 now holds an immutable reference.
+        N pair.0 borrows a immutably until copy’s last use on L120. pair.0 gets its value as part of pair.
+119 |     let copy = pair;
+      a@b17_p7@L119-120:line:partial_privilege
+        T a is borrowed immutably through copy. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L120, you can read a but not change or move it.
+      copy@b17_p6.0@L119-120:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to a.
+      pair@b17_p4@L119-122:line:full_privilege
+        T pair still holds a value. You can’t use pair after clear on L121. That would keep a immutably borrowed across the call.
+        N pair holds a tuple. pair isn’t mut, so you can’t change it.
+      pair@b17_p4>copy@b17_p6@L119:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b17_p4@L119:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b17_p6@L119-120:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a.
+      copy@b17_p6@L119:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b17_p6.0@L119-120:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b17_p6.0@L119:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+120 |     read(copy.0);
+      a@b17_p7@L120-121:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b17_p7@L120:dot:static_reacquire
+        T The immutable borrow of a created for pair.0 ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b17_p6@L120-122:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L121. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b17_p6@L120:dot:loan_end
+        T 
+        N read gets a copy of copy.0. copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b17_p6.0>a@b17_p7@L120:arrow:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b17_p6.0@L120:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0. copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b17_p6.0@L120:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+121 |     a.clear();
+      a@b17_p7@L121-122:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b17_p7@L121:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b17_p7@L121:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+122 | }
+      a@b17_p7@L122:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      pair@b17_p4@L122:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope.
+      pair@b17_p4.0@L122:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      copy@b17_p6@L122:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b17_p6.0@L122:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+123 | 
+124 | fn projected_transfer() {
+125 |     let mut a = String::from("a");
+      a@b18_p8@L125-127:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b18_p8@L125:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b18_p8@L125:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b18_p8@L125:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+126 |     let mut b = String::from("b");
+      b@b18_p7@L126-127:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      String::from>b@b18_p7@L126:arrow:move
+        T b receives the value returned by String::from.
+        N b gets the String that String::from returns.
+      b@b18_p7@L126:dot:acquire
+        T b now owns a String.
+        N b gets the String that String::from returns.
+      String::from>b@b18_p7@L126:fn:move
+        T String::from
+        N b gets the String that String::from returns.
+127 |     let wrapper = ((&a, &b),);
+      a@b18_p8@L127-128:line:partial_privilege
+        T a is borrowed immutably through wrapper. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by wrapper. Until L130, you can read a but not change or move it.
+      b@b18_p7@L127-128:line:partial_privilege
+        T b is borrowed immutably through wrapper. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by wrapper. Until L130, you can read b but not change or move it.
+      wrapper.0.0@L127-128:bracket:partial_privilege
+        T wrapper.0.0 is an immutable reference.
+        N wrapper.0.0 is an immutable reference to a.
+      wrapper.0.1@L127-128:bracket:partial_privilege
+        T wrapper.0.1 is an immutable reference.
+        N wrapper.0.1 is an immutable reference to b.
+      a@b18_p8>wrapper.0.0@L127:arrow:static_borrow
+        T wrapper.0.0 receives an immutable reference to a.
+        N wrapper.0.0 borrows a immutably until copy’s last use on L130.
+      b@b18_p7>wrapper.0.1@L127:arrow:static_borrow
+        T wrapper.0.1 receives an immutable reference to b.
+        N wrapper.0.1 borrows b immutably until copy’s last use on L130.
+      a@b18_p8@L127:dot:static_lend
+        T wrapper.0.0 receives an immutable reference to a.
+        N wrapper.0.0 borrows a immutably until copy’s last use on L130.
+      b@b18_p7@L127:dot:static_lend
+        T wrapper.0.1 receives an immutable reference to b.
+        N wrapper.0.1 borrows b immutably until copy’s last use on L130.
+      wrapper@L127-128:line:full_privilege
+        T wrapper still holds a value.
+        N wrapper holds a tuple that borrows a and b.
+      wrapper@L127:dot:acquire
+        T wrapper now holds a tuple with 1 field.
+        N wrapper now holds a tuple. It borrows a and b, so they stay borrowed while wrapper is used.
+      wrapper.0@L127-128:line:full_privilege
+        T wrapper.0 holds a tuple here.
+        N wrapper.0 holds a tuple. wrapper isn’t mut, so you can’t change it.
+      wrapper.0.0@L127-128:line:partial_privilege
+        T wrapper.0.0 holds an immutable reference.
+        N wrapper.0.0 is an immutable reference to a.
+      wrapper.0.1@L127-128:line:partial_privilege
+        T wrapper.0.1 holds an immutable reference.
+        N wrapper.0.1 is an immutable reference to b.
+      wrapper.0@L127:dot:acquire
+        T wrapper.0 now holds a tuple.
+        N wrapper.0 gets its value as part of wrapper.
+      wrapper.0.0@L127:dot:static_borrow+acquire
+        T wrapper.0.0 receives an immutable reference to a.
+        N wrapper.0.0 borrows a immutably until copy’s last use on L130. wrapper.0.0 gets its value as part of wrapper.
+      wrapper.0.1@L127:dot:static_borrow+acquire
+        T wrapper.0.1 receives an immutable reference to b.
+        N wrapper.0.1 borrows b immutably until copy’s last use on L130. wrapper.0.1 gets its value as part of wrapper.
+128 |     let copy = wrapper.0;
+      a@b18_p8@L128-130:line:partial_privilege
+        T a is borrowed immutably through copy. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L130, you can read a but not change or move it.
+      b@b18_p7@L128-130:line:partial_privilege
+        T b is borrowed immutably through copy. You can read b, but can’t move it, assign to it or borrow it mutably.
+        N b is borrowed immutably by copy. Until L130, you can read b but not change or move it.
+      copy@b18_p7.0@L128-130:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b18_p7.1@L128-130:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to b.
+      wrapper@L128-133:line:full_privilege
+        T wrapper still holds a value. You can’t use wrapper after clear on L131. That would keep a immutably borrowed across the call.
+        N wrapper holds a tuple. wrapper isn’t mut, so you can’t change it.
+      wrapper.0@L128-133:line:full_privilege
+        T wrapper.0 holds a tuple. You can’t use wrapper.0 after clear on L131. That would keep a immutably borrowed across the call.
+        N wrapper.0 holds a tuple. wrapper isn’t mut, so you can’t change it.
+      wrapper.0>copy@b18_p7@L128:arrow:copy
+        T Copy from wrapper.0 to copy. The type of wrapper.0 implements Copy, so the copy leaves wrapper.0 initialized.
+        N copy gets a copy of wrapper.0.
+      wrapper.0@L128:dot:duplicate
+        T Copy from wrapper.0 to copy.
+        N copy gets a copy of wrapper.0.
+      copy@b18_p7@L128-130:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a and b.
+      copy@b18_p7@L128:dot:acquire+copy
+        T copy now holds a copy of wrapper.0.
+        N copy gets a copy of wrapper.0.
+      copy@b18_p7.0@L128-129:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b18_p7.1@L128-130:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to b.
+      copy@b18_p7.0@L128:dot:acquire
+        T copy now holds a copy of wrapper.0.
+        N copy.0 gets its value as part of copy.
+      copy@b18_p7.1@L128:dot:acquire
+        T copy now holds a copy of wrapper.0.
+        N copy.1 gets its value as part of copy.
+129 |     read(copy.0);
+      copy@b18_p7.0@L129-130:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 is an immutable reference to a.
+      copy@b18_p7.0@L129:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b18_p7.0@L129:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+130 |     read(copy.1);
+      a@b18_p8@L130-131:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      b@b18_p7@L130-132:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      a@b18_p8@L130:dot:static_reacquire
+        T The immutable borrow of a ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      b@b18_p7@L130:dot:static_reacquire
+        T The immutable borrow of b ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b18_p7@L130-133:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L131. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b18_p7@L130:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of a and b end here.
+      copy@b18_p7.1>b@b18_p7@L130:arrow:static_die
+        T The immutable borrow of b ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b18_p7.0@L130:dot:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b18_p7.1@L130:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of b ends here.
+      copy@b18_p7.1@L130:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+131 |     a.clear();
+      a@b18_p8@L131-133:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b18_p8@L131:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b18_p8@L131:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+132 |     b.clear();
+      b@b18_p7@L132-133:line:full_privilege
+        T b owns its String.
+        N b owns a String. You can read and change it.
+      b@b18_p7@L132:dot:mutable_lend+mutable_reacquire
+        T clear borrows b mutably (requires mut on b) until the call returns.
+        N clear borrows b mutably, only on this line.
+      b@b18_p7@L132:call:pass_by_mutable_reference
+        T clear borrows b mutably.
+        N clear borrows b mutably, only on this line.
+133 | }
+      a@b18_p8@L133:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@b18_p7@L133:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      wrapper@L133:dot:owner_go_out_of_scope
+        T wrapper goes out of scope.
+        N wrapper goes out of scope.
+      wrapper.0@L133:dot:owner_go_out_of_scope
+        T wrapper.0 goes out of scope with wrapper.
+        N wrapper.0 goes out of scope with wrapper.
+      wrapper.0.0@L133:dot:ref_go_out_of_scope
+        T 
+        N wrapper.0.0 goes out of scope with wrapper.
+      wrapper.0.1@L133:dot:ref_go_out_of_scope
+        T 
+        N wrapper.0.1 goes out of scope with wrapper.
+      copy@b18_p7@L133:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b18_p7.0@L133:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b18_p7.1@L133:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+134 | 
+135 | fn branch_stops(flag: bool) {
+      flag@b19_p3@L135-136:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b19_p3@L135:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b19_p3@L135:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+136 |     let mut a = String::from("a");
+      flag@b19_p3@L136-140:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b19_p9@L136-137:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b19_p9@L136:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b19_p9@L136:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b19_p9@L136:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+137 |     let items = [&a];
+      a@b19_p9@L137-138:line:partial_privilege
+        T a is borrowed immutably through items. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by items. Until L145, you can read a but not change or move it.
+      items@b19_p2@L137-138:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a.
+      a@b19_p9>items@b19_p2@L137:arrow:static_borrow
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until keep’s last use on L145.
+      a@b19_p9@L137:dot:static_lend
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until keep’s last use on L145.
+      items@b19_p2@L137:dot:static_borrow+acquire
+        T items now holds an array with 1 element. items[0] receives an immutable reference to a.
+        N items now holds an array. It borrows a, so that stays borrowed while items is used.
+138 |     let r = items[0];
+      a@b19_p9@L138-140:line:partial_privilege
+        T a is borrowed immutably through r. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by items. Until L145, you can read a but not change or move it.
+      items@b19_p2@L138-140:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a.
+      r@b19_p0@L138-139:line:partial_privilege
+        T r holds an immutable reference.
+        N r is an immutable reference to a.
+      r@b19_p0@L138-143:bracket:partial_privilege
+        T r is an immutable reference.
+        N r is an immutable reference to a.
+      items@b19_p2>r@b19_p0@L138:arrow:copy
+        T Copy from the immutable reference in the indexed element of items to r.
+        N r gets a copy of items[0].
+      items@b19_p2@L138:dot:duplicate+hold_end
+        T 
+        N r gets a copy of items[0].
+      r@b19_p0@L138:dot:acquire+copy
+        T r now holds a copy of the immutable reference in the indexed element of items.
+        N r gets a copy of items[0].
+139 |     let keep = r;
+      r@b19_p0@L139-140:line:partial_privilege
+        T r holds an immutable reference.
+        N r is an immutable reference to a.
+      keep@b19_p0@L139-140:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+      keep@b19_p0@L139-145:bracket:partial_privilege
+        T keep is an immutable reference.
+        N keep is an immutable reference to a.
+      r@b19_p0>keep@b19_p0@L139:arrow:copy
+        T Copy from the immutable reference in r to keep.
+        N keep gets a copy of r.
+      r@b19_p0@L139:dot:duplicate
+        T Copy from the immutable reference in r to keep.
+        N keep gets a copy of r.
+      keep@b19_p0@L139:dot:acquire+copy
+        T keep now holds a copy of the immutable reference in r.
+        N keep gets a copy of r.
+140 |     if flag {
+      flag@b19_p3@L140-142:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b19_p9@L140-142:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by keep and r. Until L145, you can read a but not change or move it.
+      items@b19_p2@L140-142:line:full_privilege
+        T items still holds a value.
+        N items holds an array. items isn’t mut, so you can’t change it.
+      r@b19_p0@L140-141:line:partial_privilege
+        T r holds an immutable reference.
+        N r is an immutable reference to a.
+      keep@b19_p0@L140-142:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+      flag@b19_p3@L140:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+141 |         read(r);
+      r@b19_p0@L141-142:line:partial_privilege
+        T r holds an immutable reference.
+        N r is an immutable reference to a.
+      r@b19_p0@L141:dot:static_lend+hold_end
+        T When flag is true, this is the last direct use of the reference in r. The immutable reborrow through r ends when read returns.
+        N read gets a copy of r.
+      r@b19_p0@L141:call:pass_by_static_reference
+        T When flag is true, read reborrows *r immutably.
+        N read gets a copy of r.
+142 |     } else {
+      flag@b19_p3@L142-144:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b19_p9@L142-144:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by keep and r. Until L145, you can read a but not change or move it.
+      items@b19_p2@L142-144:line:full_privilege
+        T items still holds a value.
+        N items holds an array. items isn’t mut, so you can’t change it.
+      r@b19_p0@L142-143:line:partial_privilege
+        T r holds an immutable reference.
+        N r is an immutable reference to a.
+      keep@b19_p0@L142-144:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+143 |         read(r);
+      r@b19_p0@L143:dot:static_lend+hold_end
+        T In the else branch, this is the last direct use of the reference in r. The immutable reborrow through r ends when read returns.
+        N read gets a copy of r.
+      r@b19_p0@L143:call:pass_by_static_reference
+        T In the else branch, read reborrows *r immutably.
+        N read gets a copy of r.
+144 |     }
+      flag@b19_p3@L144-147:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b19_p9@L144-145:line:partial_privilege
+        T a is borrowed immutably through keep. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by keep. Until L145, you can read a but not change or move it.
+      items@b19_p2@L144-147:line:full_privilege
+        T items still holds a value. You can’t use items after clear on L146. That would keep a immutably borrowed across the call.
+        N items holds an array. items isn’t mut, so you can’t change it.
+      keep@b19_p0@L144-145:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+145 |     read(keep);
+      a@b19_p9@L145-146:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      keep@b19_p0>a@b19_p9@L145:arrow:static_die
+        T The immutable borrow of a ends when read returns.
+        N keep isn’t used after this, so the immutable borrow of a ends here.
+      a@b19_p9@L145:dot:static_reacquire
+        T The immutable borrow of a ends when read returns.
+        N keep isn’t used after this, so the immutable borrow of a ends here.
+      keep@b19_p0@L145:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in keep. The immutable reborrow through keep ends when read returns.
+        N read gets a copy of keep. keep isn’t used after this, so the immutable borrow of a ends here.
+      keep@b19_p0@L145:call:pass_by_static_reference
+        T read reborrows *keep immutably.
+        N read gets a copy of keep.
+146 |     a.clear();
+      a@b19_p9@L146-147:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b19_p9@L146:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b19_p9@L146:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+147 | }
+      flag@b19_p3@L147:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b19_p9@L147:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      items@b19_p2@L147:dot:owner_go_out_of_scope
+        T items goes out of scope.
+        N items goes out of scope.
+      r@b19_p0@L147:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      keep@b19_p0@L147:dot:ref_go_out_of_scope
+        T keep goes out of scope.
+        N keep goes out of scope.
+148 | 
+149 | fn repeated_guard(value: (bool, bool)) {
+      value@L149-150:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+      caller>value@L149:arrow:init_ref_param
+        T value receives a value from the caller.
+        N The caller passes a tuple as value.
+      value@L149:dot:init_ref_param
+        T value receives a value from the caller.
+        N The caller passes a tuple as value.
+150 |     let mut a = String::from("a");
+      a@b20_p10@L150-151:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b20_p10@L150:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b20_p10@L150:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b20_p10@L150:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+      value@L150-151:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+151 |     match value {
+      a@b20_p10@L151-152:branch_line:full_privilege/line
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#2/line
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#2
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#3/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#4/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#3
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L151-152:branch_line:full_privilege#4
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      value@L151-152:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+      value@L151:dot:test_read#occ-20-2772
+        T This test copies value.0. It doesn’t move it. This test copies value.1. It doesn’t move it.
+        N 
+152 |         (true, _) | (_, true) if {
+      a@b20_p10@L152-153:branch_line:full_privilege/line
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L152-153:branch_line:full_privilege
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L152-157:branch_line:full_privilege_gray/line
+        T This line skips code outside the _ arm.
+        N 
+      a@b20_p10@L152-157:branch_line:full_privilege_gray
+        T This line skips code outside the _ arm.
+        N 
+      value@L152-157:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+153 |             let pair = [&a];
+      a@b20_p10@L153-154:branch_line:partial_privilege/side1
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L155, you can read a but not change or move it.
+      a@b20_p10@L153-154:branch_line:partial_privilege/side2
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L155, you can read a but not change or move it.
+      a@b20_p10@L153-154:branch_line:partial_privilege
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L155, you can read a but not change or move it.
+      pair@b20_p5@L153-154:line:full_privilege
+        T pair holds an array here.
+        N pair holds an array that borrows a.
+      a@b20_p10>pair@b20_p5@L153:arrow:static_borrow
+        T On this path, pair[0] receives an immutable reference to a.
+        N 
+      a@b20_p10>pair@b20_p5@L153:arrow:static_borrow#2
+        T On this path, pair[0] receives an immutable reference to a.
+        N 
+      a@b20_p10@L153:dot:static_lend
+        T On this path, pair[0] receives an immutable reference to a.
+        N 
+      pair@b20_p5@L153:dot:static_borrow+acquire
+        T On this path, pair now holds an array with 1 element. On this path, pair now holds an array with 1 element. On this path, pair[0] receives an immutable reference to a. On this path, pair[0] receives an immutable reference to a.
+        N 
+154 |             let copy = pair;
+      a@b20_p10@L154-155:branch_line:partial_privilege/side1
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L155, you can read a but not change or move it.
+      a@b20_p10@L154-155:branch_line:partial_privilege/side2
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L155, you can read a but not change or move it.
+      a@b20_p10@L154-155:branch_line:partial_privilege
+        T L153’s immutable borrow of a can reach here. While it lasts, you can’t move it, change it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L155, you can read a but not change or move it.
+      pair@b20_p5@L154-157:line:full_privilege
+        T pair holds an array here.
+        N pair holds an array. pair isn’t mut, so you can’t change it.
+      copy@b20_p8@L154-155:line:full_privilege
+        T copy holds an array here.
+        N copy holds an array that borrows a.
+      pair@b20_p5>copy@b20_p8@L154:arrow:copy
+        T On this path, copy from pair to copy.
+        N 
+      pair@b20_p5>copy@b20_p8@L154:arrow:copy#2
+        T On this path, copy from pair to copy.
+        N 
+      copy@b20_p8@L154:dot:acquire+copy
+        T On this path, copy now holds an array. On this path, copy receives a copy of pair. On this path, copy now holds an array. On this path, copy receives a copy of pair.
+        N 
+155 |             read(copy[0]);
+      a@b20_p10@L155-157:branch_line:full_privilege/line
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L155-157:branch_line:full_privilege
+        T In match arm 1, a owns its String.
+        N a owns a String. You can read and change it.
+      copy@b20_p8@L155-157:line:full_privilege
+        T copy holds an array here.
+        N copy holds an array. copy isn’t mut, so you can’t change it.
+      copy@b20_p8>a@b20_p10@L155:arrow:static_die
+        T On this path, the immutable borrow of a for pair[0] ends when read returns.
+        N 
+      a@b20_p10@L155:dot:static_reacquire
+        T On this path, the immutable borrow of a for pair[0] ends when read returns. On this path, the immutable borrow of a for pair[0] ends when read returns.
+        N 
+      copy@b20_p8@L155:dot:static_lend+static_die+static_reacquire
+        T On this path, read borrows the value behind the indexed element of copy immutably. On this path, the immutable borrow of the value behind the indexed element of copy ends when read returns. On this path, read borrows the value behind the indexed element of copy immutably. On this path, the immutable borrow of the value behind the indexed element of copy ends when read returns.
+        N 
+      copy@b20_p8@L155:call:pass_by_static_reference
+        T 
+        N read gets a copy of copy[0].
+156 |             true
+157 |         } => {}
+      a@b20_p10@L157-159:branch_line:full_privilege_gray/line
+        T This line skips code outside match arm 1.
+        N 
+      a@b20_p10@L157-159:branch_line:full_privilege_gray#2/line
+        T This line skips code outside match arm 1.
+        N 
+      a@b20_p10@L157-159:branch_line:full_privilege_gray
+        T This line skips code outside match arm 1.
+        N 
+      a@b20_p10@L157-159:branch_line:full_privilege_gray#2
+        T This line skips code outside match arm 1.
+        N 
+      a@b20_p10@L157-158:branch_line:full_privilege/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L157-158:branch_line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      pair@b20_p5@L157:dot:owner_go_out_of_scope
+        T On this path, pair goes out of scope. On this path, pair goes out of scope.
+        N 
+      copy@b20_p8@L157:dot:owner_go_out_of_scope
+        T On this path, copy goes out of scope. On this path, copy goes out of scope.
+        N 
+      value@L157-158:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+158 |         _ => {}
+      a@b20_p10@L158-159:branch_line:full_privilege/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L158-159:branch_line:full_privilege#2/line
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L158-159:branch_line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L158-159:branch_line:full_privilege#2
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      value@L158-159:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+159 |     }
+      a@b20_p10@L159-160:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      value@L159-161:line:full_privilege
+        T value holds a tuple here.
+        N value holds a tuple. value isn’t mut, so you can’t change it.
+160 |     a.clear();
+      a@b20_p10@L160-161:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b20_p10@L160:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b20_p10@L160:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+161 | }
+      a@b20_p10@L161:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      value@L161:dot:owner_go_out_of_scope
+        T Parameter value goes out of scope when the function returns.
+        N value goes out of scope.
+162 | 
+163 | fn opaque_reborrow(flag: bool) {
+      flag@b21_p4@L163-169:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b21_p4@L163:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b21_p4@L163:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+164 |     static EMPTY: String = String::new();
+      EMPTY@L164:dot:static_init#occ-22-2773
+        T EMPTY holds the result of String::new.
+        N 
+165 |     fn fallback(_: &String) -> &String {
+      (parameter_1)@b23_p1@L165-167:line:partial_privilege
+        T Parameter 1 is an immutable reference.
+        N (parameter 1) holds an immutable reference.
+      (parameter_1)@b23_p1@L165-167:bracket:partial_privilege
+        T 
+        N (parameter 1) holds an immutable reference.
+      (parameter_1)@b23_p1@L165:dot:init_ref_param
+        T The caller passes an immutable reference as parameter 1. The _ pattern binds no name.
+        N The caller passes an immutable reference as (parameter 1).
+166 |         &EMPTY
+      ↩@L166:fn:output#occ-23-2774
+        T This returns an immutable reference to the static opaque_reborrow::EMPTY.
+        N 
+167 |     }
+      (parameter_1)@b23_p1@L167:dot:ref_go_out_of_scope
+        T This function returns without using the caller’s reference in parameter 1.
+        N (parameter 1) goes out of scope.
+168 | 
+169 |     let mut a = String::from("a");
+      flag@b21_p4@L169-172:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b21_p11@L169-171:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b21_p11@L169:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b21_p11@L169:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b21_p11@L169:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+170 |     let mut c = String::from("c");
+      c@b21_p4@L170-172:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      String::from>c@b21_p4@L170:arrow:move
+        T c receives the value returned by String::from.
+        N c gets the String that String::from returns.
+      c@b21_p4@L170:dot:acquire
+        T c now owns a String.
+        N c gets the String that String::from returns.
+      String::from>c@b21_p4@L170:fn:move
+        T String::from
+        N c gets the String that String::from returns.
+171 |     let ra = &a;
+      a@b21_p11@L171-172:line:partial_privilege
+        T a is borrowed immutably through ra. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by ra. Until L176, you can read a but not change or move it.
+      ra@b21_p2@L171-172:line:partial_privilege
+        T ra holds an immutable reference here.
+        N ra is an immutable reference to a.
+      ra@b21_p2@L171-172:bracket:partial_privilege
+        T ra is an immutable reference to a. You can read a through ra.
+        N ra is an immutable reference to a.
+      a@b21_p11>ra@b21_p2@L171:arrow:static_borrow
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably until copy’s last use on L176.
+      a@b21_p11@L171:dot:static_lend
+        T ra receives an immutable reference to a.
+        N ra borrows a immutably until copy’s last use on L176.
+      ra@b21_p2@L171:dot:acquire+static_borrow
+        T ra now holds an immutable reference.
+        N ra borrows a immutably until copy’s last use on L176.
+172 |     let source = if flag { ra } else { fallback(ra) };
+      flag@b21_p4@L172-179:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b21_p11@L172-173:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by ra. Until L176, you can read a but not change or move it.
+      c@b21_p4@L172-173:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      source@L172-173:line:partial_privilege
+        T source is an immutable reference.
+        N source is an immutable reference to a.
+      source@L172-173:bracket:partial_privilege
+        T source is an immutable reference.
+        N source is an immutable reference to a.
+      fallback>source@L172:arrow:copy
+        T In the else branch, source gets an immutable reference by reborrowing opaque_reborrow::fallback’s result.
+        N When flag is true, source gets a copy of ra.
+      ra@b21_p2>source@L172:arrow:copy
+        T When flag is true, copy from the immutable reference in ra to source.
+        N When flag is true, source gets a copy of ra.
+      ra@b21_p2>source@L172:arrow:static_borrow
+        T 
+        N When flag is true, source gets a copy of ra.
+      flag@b21_p4@L172:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      ra@b21_p2@L172:dot:static_lend+hold_end+duplicate+ref_last_use
+        T When flag is true, this is the last direct use of the current reference in ra. In the else branch, this is the last direct use of the current reference in ra.
+        N When flag is false, fallback gets a copy of ra. When flag is true, source gets a copy of ra.
+      source@L172:dot:acquire+copy
+        T When flag is true, source now holds an immutable reference. When flag is true, source receives a copy of ra. In the else branch, source now holds an immutable reference.
+        N When flag is true, source gets a copy of ra.
+      ra@b21_p2@L172:call:pass_by_static_reference
+        T In the else branch, opaque_reborrow::fallback reborrows *ra immutably.
+        N When flag is false, fallback gets a copy of ra.
+      fallback>source@L172:fn:copy
+        T 
+        N When flag is true, source gets a copy of ra.
+173 |     let pair = (&*source, &c);
+      a@b21_p11@L173-174:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by pair. Until L176, you can read a but not change or move it.
+      c@b21_p4@L173-174:line:partial_privilege
+        T c is borrowed immutably through pair. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by pair. Until L176, you can read c but not change or move it.
+      pair@b21_p6.0@L173-174:bracket:partial_privilege
+        T pair.0 is an immutable reference.
+        N pair.0 holds an immutable reference.
+      pair@b21_p6.1@L173-174:bracket:partial_privilege
+        T pair.1 is an immutable reference.
+        N pair.1 is an immutable reference to c.
+      c@b21_p4>pair@b21_p6.1@L173:arrow:static_borrow
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L176.
+      source>pair@b21_p6.0@L173:arrow:static_borrow
+        T pair.0 receives an immutable reference to *source.
+        N pair.0 gets a copy of source.
+      c@b21_p4@L173:dot:static_lend
+        T pair.1 receives an immutable reference to c.
+        N pair.1 borrows c immutably until copy’s last use on L176.
+      source@L173:dot:static_lend+hold_end
+        T This is the last direct use of the current reference in source.
+        N pair.0 gets a copy of source.
+      pair@b21_p6@L173-174:line:full_privilege
+        T pair still holds a value.
+        N pair holds a tuple that borrows a and c.
+      pair@b21_p6@L173:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows a and c, so they stay borrowed while pair is used.
+      pair@b21_p6.0@L173-174:line:partial_privilege
+        T pair.0 holds an immutable reference.
+        N pair.0 holds an immutable reference.
+      pair@b21_p6.1@L173-174:line:partial_privilege
+        T pair.1 holds an immutable reference.
+        N pair.1 is an immutable reference to c.
+      pair@b21_p6.0@L173:dot:static_borrow+acquire
+        T pair.0 now holds an immutable reborrow through source.
+        N pair.0 gets a copy of source. pair.0 gets its value as part of pair.
+      pair@b21_p6.1@L173:dot:static_borrow+acquire
+        T pair.1 receives an immutable reference to c. pair.1 now holds an immutable reference.
+        N pair.1 borrows c immutably until copy’s last use on L176. pair.1 gets its value as part of pair.
+174 |     let copy = pair;
+      a@b21_p11@L174-176:line:partial_privilege
+        T a is borrowed immutably. You can read a, but you can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by copy. Until L176, you can read a but not change or move it.
+      c@b21_p4@L174-176:line:partial_privilege
+        T c is borrowed immutably through copy. You can read c, but can’t move it, assign to it or borrow it mutably.
+        N c is borrowed immutably by copy. Until L176, you can read c but not change or move it.
+      copy@b21_p9.0@L174-176:bracket:partial_privilege
+        T copy.0 is an immutable reference.
+        N copy.0 holds an immutable reference.
+      copy@b21_p9.1@L174-176:bracket:partial_privilege
+        T copy.1 is an immutable reference.
+        N copy.1 is an immutable reference to c.
+      pair@b21_p6@L174-179:line:full_privilege
+        T pair still holds a value. You can’t use pair after clear on L177. That would keep a immutably borrowed across the call.
+        N pair holds a tuple. pair isn’t mut, so you can’t change it.
+      pair@b21_p6>copy@b21_p9@L174:arrow:copy
+        T Copy from pair to copy. The type of pair implements Copy, so the copy leaves pair initialized.
+        N copy gets a copy of pair.
+      pair@b21_p6@L174:dot:duplicate
+        T Copy from pair to copy.
+        N copy gets a copy of pair.
+      copy@b21_p9@L174-176:line:full_privilege
+        T copy still holds a value.
+        N copy holds a tuple that borrows a and c.
+      copy@b21_p9@L174:dot:acquire+copy
+        T copy now holds a copy of pair.
+        N copy gets a copy of pair.
+      copy@b21_p9.0@L174-175:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 holds an immutable reference.
+      copy@b21_p9.1@L174-176:line:partial_privilege
+        T copy.1 holds an immutable reference.
+        N copy.1 is an immutable reference to c.
+      copy@b21_p9.0@L174:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.0 gets its value as part of copy.
+      copy@b21_p9.1@L174:dot:acquire
+        T copy now holds a copy of pair.
+        N copy.1 gets its value as part of copy.
+175 |     read(copy.0);
+      copy@b21_p9.0@L175-176:line:partial_privilege
+        T copy.0 holds an immutable reference.
+        N copy.0 holds an immutable reference.
+      copy@b21_p9.0@L175:dot:last_use+static_lend+static_reacquire
+        T The immutable borrow of *copy.0 ends when read returns.
+        N read gets a copy of copy.0.
+      copy@b21_p9.0@L175:call:pass_by_static_reference
+        T read borrows *copy.0 immutably.
+        N read gets a copy of copy.0.
+176 |     read(copy.1);
+      a@b21_p11@L176-177:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      c@b21_p4@L176-178:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      a@b21_p11@L176:dot:static_reacquire
+        T The immutable borrow of a created for ra ends here.
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      c@b21_p4@L176:dot:static_reacquire
+        T The immutable borrow of c created for pair.1 ends when read returns.
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b21_p9@L176-179:line:full_privilege
+        T copy still holds a value. You can’t use copy after clear on L177. That would keep a immutably borrowed across the call.
+        N copy holds a tuple. copy isn’t mut, so you can’t change it.
+      copy@b21_p9@L176:dot:loan_end
+        T 
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrows of a and c end here.
+      copy@b21_p9.1>c@b21_p4@L176:arrow:static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b21_p9.0@L176:dot:loan_end+static_die
+        T 
+        N copy isn’t used after this, so the immutable borrow of a ends here.
+      copy@b21_p9.1@L176:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of *copy.1 ends when read returns.
+        N read gets a copy of copy.1. copy isn’t used after this, so the immutable borrow of c ends here.
+      copy@b21_p9.1@L176:call:pass_by_static_reference
+        T read borrows *copy.1 immutably.
+        N read gets a copy of copy.1.
+177 |     a.clear();
+      a@b21_p11@L177-179:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b21_p11@L177:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b21_p11@L177:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+178 |     c.clear();
+      c@b21_p4@L178-179:line:full_privilege
+        T c owns its String.
+        N c owns a String. You can read and change it.
+      c@b21_p4@L178:dot:mutable_lend+mutable_reacquire
+        T clear borrows c mutably (requires mut on c) until the call returns.
+        N clear borrows c mutably, only on this line.
+      c@b21_p4@L178:call:pass_by_mutable_reference
+        T clear borrows c mutably.
+        N clear borrows c mutably, only on this line.
+179 | }
+      flag@b21_p4@L179:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b21_p11@L179:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      c@b21_p4@L179:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its String is dropped.
+      ra@b21_p2@L179:dot:ref_go_out_of_scope
+        T ra goes out of scope.
+        N ra goes out of scope.
+      source@L179:dot:ref_go_out_of_scope
+        T source goes out of scope.
+        N source goes out of scope.
+      pair@b21_p6@L179:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope.
+      pair@b21_p6.0@L179:dot:ref_go_out_of_scope
+        T 
+        N pair.0 goes out of scope with pair.
+      pair@b21_p6.1@L179:dot:ref_go_out_of_scope
+        T 
+        N pair.1 goes out of scope with pair.
+      copy@b21_p9@L179:dot:owner_go_out_of_scope
+        T copy goes out of scope.
+        N copy goes out of scope.
+      copy@b21_p9.0@L179:dot:ref_go_out_of_scope
+        T 
+        N copy.0 goes out of scope with copy.
+      copy@b21_p9.1@L179:dot:ref_go_out_of_scope
+        T 
+        N copy.1 goes out of scope with copy.
+180 | 
+181 | fn stops_on_the_same_row(flag: bool) {
+      flag@b24_p5@L181-182:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b24_p5@L181:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b24_p5@L181:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+182 |     let mut a = String::from("a");
+      flag@b24_p5@L182-186:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b24_p12@L182-183:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      String::from>a@b24_p12@L182:arrow:move
+        T a receives the value returned by String::from.
+        N a gets the String that String::from returns.
+      a@b24_p12@L182:dot:acquire
+        T a now owns a String.
+        N a gets the String that String::from returns.
+      String::from>a@b24_p12@L182:fn:move
+        T String::from
+        N a gets the String that String::from returns.
+183 |     let items = [&a];
+      a@b24_p12@L183-184:line:partial_privilege
+        T a is borrowed immutably through items. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by items. Until L187, you can read a but not change or move it.
+      items@b24_p3@L183-184:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a.
+      a@b24_p12>items@b24_p3@L183:arrow:static_borrow
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until keep’s last use on L187.
+      a@b24_p12@L183:dot:static_lend
+        T items[0] receives an immutable reference to a.
+        N items borrows a immutably until keep’s last use on L187.
+      items@b24_p3@L183:dot:static_borrow+acquire
+        T items now holds an array with 1 element. items[0] receives an immutable reference to a.
+        N items now holds an array. It borrows a, so that stays borrowed while items is used.
+184 |     let r = items[0];
+      a@b24_p12@L184-186:line:partial_privilege
+        T a is borrowed immutably through r. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by items. Until L187, you can read a but not change or move it.
+      items@b24_p3@L184-186:line:full_privilege
+        T items still holds a value.
+        N items holds an array that borrows a.
+      r@b24_p1@L184-185:line:partial_privilege
+        T r holds an immutable reference here.
+        N r is an immutable reference to a.
+      r@b24_p1@L184-186:bracket:partial_privilege
+        T r is an immutable reference.
+        N r is an immutable reference to a.
+      items@b24_p3>r@b24_p1@L184:arrow:copy
+        T Copy from the immutable reference in the indexed element of items to r.
+        N r gets a copy of items[0].
+      items@b24_p3@L184:dot:duplicate+hold_end
+        T 
+        N r gets a copy of items[0].
+      r@b24_p1@L184:dot:acquire+copy
+        T r now holds a copy of the immutable reference in the indexed element of items.
+        N r gets a copy of items[0].
+185 |     let keep = r;
+      r@b24_p1@L185-186:line:partial_privilege
+        T r holds an immutable reference here.
+        N r is an immutable reference to a.
+      keep@b24_p1@L185-186:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+      keep@b24_p1@L185-187:bracket:partial_privilege
+        T keep is an immutable reference.
+        N keep is an immutable reference to a.
+      r@b24_p1>keep@b24_p1@L185:arrow:copy
+        T Copy from the immutable reference in r to keep.
+        N keep gets a copy of r.
+      r@b24_p1@L185:dot:duplicate
+        T Copy from the immutable reference in r to keep.
+        N keep gets a copy of r.
+      keep@b24_p1@L185:dot:acquire+copy
+        T keep now holds a copy of the immutable reference in r.
+        N keep gets a copy of r.
+186 |     if flag { read(r); } else { read(r); }
+      flag@b24_p5@L186-189:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b24_p12@L186-187:line:partial_privilege
+        T a is borrowed immutably through keep. You can read a, but can’t move it, assign to it or borrow it mutably.
+        N a is borrowed immutably by keep and r. Until L187, you can read a but not change or move it.
+      items@b24_p3@L186-189:line:full_privilege
+        T items still holds a value. You can’t use items after clear on L188. That would keep a immutably borrowed across the call.
+        N items holds an array. items isn’t mut, so you can’t change it.
+      keep@b24_p1@L186-187:line:partial_privilege
+        T keep holds an immutable reference here.
+        N keep is an immutable reference to a.
+      flag@b24_p5@L186:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      r@b24_p1@L186:dot:static_lend+hold_end+ref_last_use
+        T In the else branch, this is the last direct use of the current reference in r. In the else branch, the immutable borrow of *r starts here. In the else branch, the immutable reborrow through r ends when read returns. When flag is true, this is the last direct use of the current reference in r. When flag is true, the immutable borrow of *r starts here. When flag is true, the immutable reborrow through r ends when read returns.
+        N read gets a copy of r.
+      r@b24_p1@L186:call:pass_by_static_reference
+        T 
+        N read gets a copy of r.
+187 |     read(keep);
+      a@b24_p12@L187-188:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      keep@b24_p1>a@b24_p12@L187:arrow:static_die
+        T The immutable borrow of a ends when read returns.
+        N keep isn’t used after this, so the immutable borrow of a ends here.
+      a@b24_p12@L187:dot:static_reacquire
+        T The immutable borrow of a ends when read returns.
+        N keep isn’t used after this, so the immutable borrow of a ends here.
+      keep@b24_p1@L187:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in keep. The immutable reborrow through keep ends when read returns.
+        N read gets a copy of keep. keep isn’t used after this, so the immutable borrow of a ends here.
+      keep@b24_p1@L187:call:pass_by_static_reference
+        T read reborrows *keep immutably.
+        N read gets a copy of keep.
+188 |     a.clear();
+      a@b24_p12@L188-189:line:full_privilege
+        T a owns its String.
+        N a owns a String. You can read and change it.
+      a@b24_p12@L188:dot:mutable_lend+mutable_reacquire
+        T clear borrows a mutably (requires mut on a) until the call returns.
+        N clear borrows a mutably, only on this line.
+      a@b24_p12@L188:call:pass_by_mutable_reference
+        T clear borrows a mutably.
+        N clear borrows a mutably, only on this line.
+189 | }
+      flag@b24_p5@L189:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b24_p12@L189:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      items@b24_p3@L189:dot:owner_go_out_of_scope
+        T items goes out of scope.
+        N items goes out of scope.
+      r@b24_p1@L189:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      keep@b24_p1@L189:dot:ref_go_out_of_scope
+        T keep goes out of scope.
+        N keep goes out of scope.
+190 | 
+191 | fn read_mut(s: &mut String) { s.clear(); }
+      s@L191:dot:mutable_lend+mutable_reacquire+hold_end+init_ref_param+ref_go_out_of_scope
+        T s receives a mutable reference from the caller. clear borrows *s mutably until the call returns. This reborrow is the last direct use of parameter s.
+        N The caller passes a mutable reference as s. clear borrows *s mutably, only on this line.
+      s@L191:call:pass_by_mutable_reference
+        T clear borrows *s mutably.
+        N clear borrows *s mutably, only on this line.
+192 | 
+193 | fn mutable_element_loans() {
+194 |     let mut data = [String::from("a"), String::from("b")];
+      data@b26_p1@L194-195:line:full_privilege
+        T data owns its [String; 2].
+        N data owns an array. You can read and change it.
+      String::from>data@b26_p1@L194:arrow:move
+        T The value returned by String::from moves to data[0].
+        N data now owns an array.
+      String::from>data@b26_p1@L194:arrow:move#2
+        T The value returned by String::from moves to data[1].
+        N data now owns an array.
+      data@b26_p1@L194:dot:acquire
+        T data now holds an array with 2 elements. data[0] now owns a String moved from String::from’s result. data[1] now owns a String moved from String::from’s result.
+        N data now owns an array.
+      String::from>data@b26_p1@L194:fn:move
+        T String::from
+        N data now owns an array.
+      String::from>data@b26_p1@L194:fn:move#2
+        T String::from
+        N data now owns an array.
+195 |     let [ref mut x, ref mut y] = data;
+      data@b26_p1@L195-196:line:revoked_privilege
+        T While the mutable borrow of data[0] in x from L195 lasts, you can’t use data as a whole.
+        N data[0] and data[1] are borrowed mutably by x and y. Until L199, you can’t use data[0] or data[1] or data as a whole.
+      x@L195-196:line:full_privilege
+        T x holds a mutable reference here.
+        N x is a mutable reference to data[0].
+      y@L195-196:line:full_privilege
+        T y holds a mutable reference here.
+        N y is a mutable reference to data[1].
+      x@L195-196:bracket:full_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to data[0].
+      y@L195-196:bracket:full_privilege
+        T y is a mutable reference.
+        N y is a mutable reference to data[1].
+      data@b26_p1>x@L195:arrow:mutable_borrow
+        T x receives a mutable reference to data[0].
+        N x borrows data[0] mutably until moved’s last use on L199.
+      data@b26_p1>y@L195:arrow:mutable_borrow
+        T y receives a mutable reference to data[1].
+        N y borrows data[1] mutably until moved’s last use on L199.
+      data@b26_p1@L195:dot:mutable_lend
+        T 
+        N x borrows data[0] mutably until moved’s last use on L199. y borrows data[1] mutably until moved’s last use on L199.
+      x@L195:dot:acquire+mutable_borrow
+        T x now holds a mutable reference.
+        N x borrows data[0] mutably until moved’s last use on L199.
+      y@L195:dot:acquire+mutable_borrow
+        T y now holds a mutable reference.
+        N y borrows data[1] mutably until moved’s last use on L199.
+196 |     let pair = (x, y);
+      data@b26_p1@L196-197:line:revoked_privilege
+        T While the mutable borrow of data[0] in x from L195 lasts, you can’t use data as a whole.
+        N data[0] and data[1] are borrowed mutably by pair. Until L199, you can’t use data[0] or data[1] or data as a whole.
+      pair@b26_p7.0@L196-197:bracket:full_privilege
+        T pair.0 is a mutable reference.
+        N pair.0 is a mutable reference to data[0].
+      pair@b26_p7.1@L196-197:bracket:full_privilege
+        T pair.1 is a mutable reference.
+        N pair.1 is a mutable reference to data[1].
+      x>pair@b26_p7.0@L196:arrow:move
+        T Move from the mutable reference in x to pair.0.
+        N x moves to pair.0. You can’t use x after this.
+      y>pair@b26_p7.1@L196:arrow:move
+        T Move from the mutable reference in y to pair.1.
+        N y moves to pair.1. You can’t use y after this.
+      x@L196:dot:move+hold_end
+        T This is the last direct use of the reference in x. x’s value has moved. You can’t use x.
+        N x moves to pair.0. You can’t use x after this.
+      y@L196:dot:move+hold_end
+        T This is the last direct use of the reference in y. y’s value has moved. You can’t use y.
+        N y moves to pair.1. You can’t use y after this.
+      pair@b26_p7@L196-197:line:full_privilege
+        T pair holds a value here.
+        N pair holds a tuple that borrows data[0] and data[1].
+      pair@b26_p7@L196:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now holds a tuple. It borrows data[0] and data[1], so they stay borrowed while pair is used.
+      pair@b26_p7.0@L196-197:line:full_privilege
+        T pair.0 holds a mutable reference here.
+        N pair.0 is a mutable reference to data[0].
+      pair@b26_p7.1@L196-197:line:full_privilege
+        T pair.1 holds a mutable reference here.
+        N pair.1 is a mutable reference to data[1].
+      pair@b26_p7.0@L196:dot:acquire
+        T pair.0 receives the value moved from x. pair.0 now holds a mutable reference.
+        N pair.0 gets its value as part of pair.
+      pair@b26_p7.1@L196:dot:acquire
+        T pair.1 receives the value moved from y. pair.1 now holds a mutable reference.
+        N pair.1 gets its value as part of pair.
+197 |     let moved = pair;
+      data@b26_p1@L197-199:line:revoked_privilege
+        T While the mutable borrow of data[0] in x from L195 lasts, you can’t use data as a whole.
+        N data[0] and data[1] are borrowed mutably by moved. Until L199, you can’t use data[0] or data[1] or data as a whole.
+      moved.0@L197-199:bracket:full_privilege
+        T moved.0 is a mutable reference.
+        N moved.0 is a mutable reference to data[0].
+      moved.1@L197-199:bracket:full_privilege
+        T moved.1 is a mutable reference.
+        N moved.1 is a mutable reference to data[1].
+      pair@b26_p7>moved@L197:arrow:move
+        T Move from pair to moved.
+        N pair moves to moved. You can’t use pair after this.
+      pair@b26_p7@L197:dot:move
+        T This tuple isn’t Copy, so pair’s value moves to moved. You can’t use pair after this.
+        N pair moves to moved. You can’t use pair after this.
+      pair@b26_p7.0@L197:dot:move+hold_end
+        T 
+        N pair moves to moved. pair.0 goes with it.
+      pair@b26_p7.1@L197:dot:move+hold_end
+        T 
+        N pair moves to moved. pair.1 goes with it.
+      moved@L197-199:line:full_privilege
+        T moved owns its tuple.
+        N moved holds a tuple that borrows data[0] and data[1].
+      moved@L197:dot:acquire
+        T moved now holds a value moved from pair.
+        N moved gets the tuple from pair. It borrows data[0] and data[1], so they stay borrowed while moved is used.
+      moved.0@L197-198:line:full_privilege
+        T moved.0 holds a mutable reference here.
+        N moved.0 is a mutable reference to data[0].
+      moved.1@L197-199:line:full_privilege
+        T moved.1 holds a mutable reference here.
+        N moved.1 is a mutable reference to data[1].
+      moved.0@L197:dot:acquire
+        T Moving pair carries the value from pair.0 into moved.0.
+        N moved.0 gets its value as part of moved.
+      moved.1@L197:dot:acquire
+        T Moving pair carries the value from pair.1 into moved.1.
+        N moved.1 gets its value as part of moved.
+198 |     read_mut(moved.0);
+      moved.0@L198-199:line:full_privilege
+        T moved.0 holds a mutable reference here.
+        N moved.0 is a mutable reference to data[0].
+      moved.0@L198:dot:last_use+mutable_lend+mutable_reacquire
+        T This call borrows *moved.0 mutably. The mutable borrow of *moved.0 ends when read_mut returns.
+        N read_mut borrows *moved.0 mutably, only on this line.
+      moved.0@L198:call:pass_by_mutable_reference
+        T 
+        N read_mut borrows *moved.0 mutably, only on this line.
+199 |     read_mut(moved.1);
+      data@b26_p1@L199-200:line:full_privilege
+        T data owns its [String; 2].
+        N data owns an array. You can read and change it.
+      data@b26_p1@L199:dot:mutable_reacquire
+        T The mutable borrow of data[0] created for x ends here. The mutable borrow of data[1] created for y ends when read_mut returns.
+        N moved isn’t used after this, so the mutable borrows of data[0] and data[1] end here.
+      moved@L199-200:line:full_privilege
+        T moved owns its tuple.
+        N moved holds a tuple that borrows data[0] and data[1].
+      moved@L199:dot:loan_end+mutable_reacquire
+        T 
+        N moved isn’t used after this, so the mutable borrow of data[0] ends here. read_mut borrows *moved.1 mutably, only on this line. moved isn’t used after this, so the mutable borrow of data[1] ends here.
+      moved.1>data@b26_p1@L199:arrow:mutable_die
+        T 
+        N moved isn’t used after this, so the mutable borrow of data[1] ends here.
+      moved.0@L199:dot:mutable_die
+        T 
+        N moved isn’t used after this, so the mutable borrow of data[0] ends here.
+      moved.1@L199:dot:mutable_lend+mutable_die+mutable_reacquire
+        T The call needs a mutable reference to *moved.1. This call borrows *moved.1 mutably. The mutable borrow of *moved.1 ends when read_mut returns.
+        N read_mut borrows *moved.1 mutably, only on this line. moved isn’t used after this, so the mutable borrow of data[1] ends here.
+      moved.1@L199:call:pass_by_mutable_reference
+        T 
+        N read_mut borrows *moved.1 mutably, only on this line.
+200 | }
+      data@b26_p1@L200:dot:owner_go_out_of_scope
+        T data goes out of scope. Its resource is dropped.
+        N data goes out of scope and is dropped.
+      x@L200:dot:ref_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope. Its value moved out on L196.
+      y@L200:dot:ref_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope. Its value moved out on L196.
+      pair@b26_p7@L200:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope. Its value moved out on L197.
+      moved@L200:dot:owner_go_out_of_scope
+        T moved goes out of scope.
+        N moved goes out of scope.
+      moved.0@L200:dot:ref_go_out_of_scope
+        T 
+        N moved.0 goes out of scope with moved.
+      moved.1@L200:dot:ref_go_out_of_scope
+        T 
+        N moved.1 goes out of scope with moved.
+201 | 

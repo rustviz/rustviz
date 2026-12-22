@@ -1,0 +1,87 @@
+  1 | fn describe(s: Option<String>) -> String {
+      s@L1-2:line:full_privilege
+        T s owns its Option.
+        N s owns an Option. s isn’t mut, so you can’t change it.
+      caller>s@L1:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves an Option into s. s owns it now.
+      s@L1:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves an Option into s. s owns it now.
+  2 |     let Some(x) = s else {
+      s@L2-3:line:full_privilege
+        T 
+        N s owns an Option. s isn’t mut, so you can’t change it.
+  3 |         return String::from("none");
+      s@L3-4:line:full_privilege
+        T s owns its Option.
+        N s owns an Option. s isn’t mut, so you can’t change it.
+      String::from>caller@L3:arrow:move
+        T When Rust matches None, the call to String::from supplies this function’s return value.
+        N The caller gets what String::from returns.
+      s@L3:dot:exit_path_scope_end
+        T On this return, s goes out of scope.
+        N s goes out of scope. Nothing is left to drop.
+      String::from>caller@L3:fn:move
+        T String::from
+        N 
+  4 |     };
+      s@L4-6:line:full_privilege_uninit
+        T The String in s was moved out, so you can’t use s as a whole.
+        N A part of s moved out, so you can’t use s as a whole.
+      x@L4-5:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      s>x@L4:arrow:move
+        T When Rust matches Some, move from the String in s to x.
+        N the value inside s moves to x. You can’t use s as a whole after this.
+      s@L4:dot:move+branch_join
+        T When Rust matches Some, moving the String in s out means you can’t use s as a whole.
+        N the value inside s moves to x. You can’t use s as a whole after this.
+      x@L4:dot:acquire
+        T When Rust matches Some, x now holds a String moved from the String in s.
+        N x now owns a String.
+  5 |     x
+      x>caller@L5:arrow:move
+        T When Rust matches Some, move from x to the return value.
+        N x moves to the caller.
+      x@L5:dot:move
+        T When Rust matches Some, x’s resource has moved. You can’t use x. This String value isn’t Copy.
+        N x moves to the caller.
+  6 | }
+      s@L6:dot:owner_go_out_of_scope
+        T Parameter s goes out of scope when the function returns. Nothing is left to drop. If s matches Some(x), its String moved to x. If s was None, it held no String and the function returned at L3.
+        N s goes out of scope. Nothing is left to drop.
+      x@L6:dot:owner_go_out_of_scope
+        T When Rust matches Some, x goes out of scope.
+        N x goes out of scope. Its value moved out on L5, so nothing is dropped here.
+  7 | 
+  8 | fn main() {
+  9 |     let d = describe(Some(String::from("a")));
+      d@L9-10:line:full_privilege
+        T d owns its String.
+        N d owns a String. d isn’t mut, so you can’t change it.
+      describe>d@L9:arrow:move
+        T d receives the value returned by describe.
+        N d gets the String that describe returns.
+      d@L9:dot:acquire
+        T d now owns a String.
+        N d gets the String that describe returns.
+      describe>d@L9:fn:move
+        T The new String moves into Some(…), which is passed to describe.
+        N d gets the String that describe returns.
+ 10 |     println!("{}", d);
+      d@L10-11:line:full_privilege
+        T d owns its String.
+        N d owns a String. d isn’t mut, so you can’t change it.
+      d@L10:dot:static_lend+static_reacquire
+        T The immutable borrow of d ends when the call in println! returns.
+        N println! borrows d immutably, only on this line.
+      d@L10:call:pass_by_static_reference
+        T println! borrows d immutably for formatting.
+        N println! borrows d immutably, only on this line.
+ 11 | }
+      d@L11:dot:owner_go_out_of_scope
+        T d goes out of scope. Its resource is dropped.
+        N d goes out of scope and its String is dropped.
+ 12 | 

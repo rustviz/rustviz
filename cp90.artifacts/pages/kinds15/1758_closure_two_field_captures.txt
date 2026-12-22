@@ -1,0 +1,150 @@
+  1 | struct P { a: String, b: String }
+  2 | fn main() {
+  3 |     let mut p = P { a: String::new(), b: String::new() };
+      String::new>p.a@L3:arrow:move
+        T The value returned by String::new moves to p.a.
+        N What String::new returns becomes p.a.
+      String::new>p.b@L3:arrow:move
+        T The value returned by String::new moves to p.b.
+        N What String::new returns becomes p.b.
+      p@L3-4:line:full_privilege
+        T p owns its P.
+        N p owns a P. You can read and change it.
+      p@L3:dot:acquire
+        T p now owns a P.
+        N p now owns a P.
+      p.a@L3-4:line:full_privilege
+        T p.a owns its String.
+        N p.a owns a String. You can read and change it.
+      p.b@L3-4:line:full_privilege
+        T p.b owns its String.
+        N p.b owns a String. You can read and change it.
+      p.a@L3:dot:acquire
+        T p.a now owns a String moved from String::new’s result.
+        N p.a gets its value as part of p.
+      p.b@L3:dot:acquire
+        T p.b now owns a String moved from String::new’s result.
+        N p.b gets its value as part of p.
+      String::new>p.a@L3:fn:move
+        T String::new
+        N What String::new returns becomes p.a.
+      String::new>p.b@L3:fn:move
+        T String::new
+        N What String::new returns becomes p.b.
+  4 |     let g = || { let r = &p.a; let _ = p.b.len(); r };
+      g@L4-5:line:full_privilege
+        T g holds a closure.
+        N g holds a closure that borrows p.a and p.b.
+      r@b7_p1>caller@L4:arrow:copy
+        T Copy from the immutable reference in r to the return value. r was declared on L4.
+        N The caller gets back r, so what r points to stays borrowed while the result is used.
+      g@L4:dot:static_borrow+acquire
+        T g now holds a closure.
+        N g now holds a closure that borrows p.a immutably and borrows p.b immutably. Its body runs only when g is called.
+      r@b7_p1@L4:dot:acquire+static_borrow+duplicate+reference_return+ref_go_out_of_scope+closure_body_borrow
+        T r now holds an immutable reference. This is the last direct use of the reference in r. r goes out of scope. r was declared on L4.
+        N r borrows p.a immutably for as long as r uses it. The caller gets back r, so what r points to stays borrowed while the result is used. r goes out of scope.
+      p@L4-5:line:partial_privilege
+        T While p.a is borrowed immutably, you can’t move p as a whole, change p.a or borrow p.a mutably.
+        N p.a and p.b are borrowed immutably by g. While g is used, you can read p but not change or move it.
+      p.a@L4-5:line:partial_privilege
+        T While the immutable borrow of p.a from L4 lasts, you can’t move p.a, change it or borrow it mutably.
+        N p.a is borrowed immutably by g. Until L7, you can read p.a but not change or move it.
+      p.b@L4-5:line:partial_privilege
+        T While the immutable borrow of p.b from L4 lasts, you can’t move p.b, change it or borrow it mutably.
+        N p.b is borrowed immutably by g. Until L5, you can read p.b but not change or move it.
+      p.a>g@L4:arrow:static_borrow
+        T The closure in g captures an immutable reference to p.a.
+        N The closure g borrows p.a immutably until r’s last use on L7.
+      p.b>g@L4:arrow:static_borrow
+        T The closure in g captures an immutable reference to p.b.
+        N The closure g borrows p.b immutably until g’s last use on L5.
+      p.a@L4:dot:static_lend+closure_body_borrow
+        T Inside the closure, r receives an immutable reference to the captured p.a. r was declared on L4.
+        N The closure g borrows p.a immutably until r’s last use on L7.
+      p.b@L4:dot:static_lend+closure_body_borrow
+        T Inside the closure, len borrows the captured p.b immutably. Inside the closure, the immutable borrow of the captured p.b ends when len returns.
+        N The closure g borrows p.b immutably until g’s last use on L5.
+  5 |     let r = g();
+      g@L5-8:line:full_privilege
+        T g holds a closure. You can’t use g after clear on L6. That would keep p.b immutably borrowed across the call.
+        N g holds a closure. g isn’t mut, so you can’t change it.
+      r@b6_p0@L5-7:line:partial_privilege
+        T r holds an immutable reference here. r was declared on L5.
+        N r is an immutable reference to p.a.
+      r@b6_p0@L5-7:bracket:partial_privilege
+        T r on L5 is an immutable reference.
+        N r is an immutable reference to p.a.
+      g>r@b6_p0@L5:arrow:copy
+        T r receives the immutable reference returned by g. r was declared on L5.
+        N r gets the immutable reference that g returns.
+      g>p.b@L5:arrow:static_die
+        T The immutable borrow of p.b ends when g returns.
+        N g isn’t used after this, so the immutable borrow of p.b ends here.
+      g@L5:dot:static_lend+hold_end+static_die+static_reacquire
+        T The immutable borrow of g ends when g returns.
+        N This line calls g. g isn’t used after this, so the immutable borrow of p.b ends here.
+      r@b6_p0@L5:dot:acquire
+        T r now holds an immutable reference. r was declared on L5.
+        N r gets the immutable reference that g returns.
+      g@L5:call:pass_by_static_reference
+        T The call takes an immutable reference to the closure in g.
+        N This line calls g.
+      p@L5-7:line:partial_privilege
+        T While p.a is borrowed immutably, you can’t move p as a whole, change p.a or borrow p.a mutably.
+        N p.a is borrowed immutably by r. Until L7, you can read p but not change or move it.
+      p.a@L5-7:line:partial_privilege
+        T While the immutable borrow of p.a from L4 lasts, you can’t move p.a, change it or borrow it mutably.
+        N p.a is borrowed immutably by r. Until L7, you can read p.a but not change or move it.
+      p.b@L5-6:line:full_privilege
+        T p.b owns its String.
+        N p.b owns a String. You can read and change it.
+      p.b@L5:dot:static_reacquire
+        T The immutable borrow of p.b ends when g returns.
+        N g isn’t used after this, so the immutable borrow of p.b ends here.
+  6 |     p.b.clear();
+      p.b@L6-8:line:full_privilege
+        T p.b owns its String.
+        N p.b owns a String. You can read and change it.
+      p.b@L6:dot:mutable_lend+mutable_reacquire
+        T The call needs a mutable reference to p.b (requires mut on p). clear borrows p.b mutably. The mutable borrow of p.b ends when clear returns.
+        N clear borrows p.b mutably, only on this line.
+      p.b@L6:call:pass_by_mutable_reference
+        T clear borrows p.b mutably.
+        N clear borrows p.b mutably, only on this line.
+  7 |     println!("{r}");
+      r@b6_p0>p.a@L7:arrow:static_die
+        T The immutable borrow of p.a ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of p.a ends here.
+      r@b6_p0@L7:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in r. The immutable borrow of r ends when the call in println! returns. r was declared on L5.
+        N println! borrows r immutably, only on this line. r isn’t used after this, so the immutable borrow of p.a ends here.
+      r@b6_p0@L7:call:pass_by_static_reference
+        T println! borrows r immutably for formatting.
+        N println! borrows r immutably, only on this line.
+      p@L7-8:line:full_privilege
+        T p owns its P here. You can read, borrow, change or move it.
+        N p owns a P. You can read and change it.
+      p.a@L7-8:line:full_privilege
+        T p.a owns its String.
+        N p.a owns a String. You can read and change it.
+      p.a@L7:dot:static_reacquire
+        T The immutable borrow of p.a ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of p.a ends here.
+  8 | }
+      g@L8:dot:owner_go_out_of_scope
+        T g goes out of scope.
+        N g goes out of scope.
+      r@b6_p0@L8:dot:ref_go_out_of_scope
+        T r goes out of scope. r was declared on L5.
+        N r goes out of scope.
+      p@L8:dot:owner_go_out_of_scope
+        T p goes out of scope. Its resource is dropped.
+        N p goes out of scope and its P is dropped.
+      p.a@L8:dot:owner_go_out_of_scope
+        T p.a goes out of scope with p.
+        N p goes out of scope and p.a is dropped with it.
+      p.b@L8:dot:owner_go_out_of_scope
+        T p.b goes out of scope with p.
+        N p goes out of scope and p.b is dropped with it.
+  9 | 

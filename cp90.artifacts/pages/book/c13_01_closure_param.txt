@@ -1,0 +1,51 @@
+  1 | fn main() {
+  2 |     let add_one = |x: i32| x + 1;
+      add_one@L2-3:line:full_privilege
+        T add_one holds a value of a Copy type.
+        N add_one holds a closure. add_one isn’t mut, so you can’t change it.
+      caller>x@L2:arrow:init_ref_param
+        T x receives a value from the caller.
+        N The closure’s caller passes an i32 as x.
+      add_one@L2:dot:acquire
+        T add_one now holds a closure.
+        N add_one now holds a closure. Its body runs only when add_one is called.
+      x@L2:dot:duplicate+init_ref_param+owner_go_out_of_scope
+        T This copies the value in x. The caller gets the sum, computed with a copy of x.
+        N The closure’s caller passes an i32 as x. This only reads x.
+  3 |     let y = add_one(5);
+      add_one@L3-5:line:full_privilege
+        T add_one holds a value of a Copy type.
+        N add_one holds a closure. add_one isn’t mut, so you can’t change it.
+      y@L3-4:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      add_one>y@L3:arrow:copy
+        T y receives the value returned by add_one.
+        N y gets the i32 that add_one returns.
+      add_one@L3:dot:static_lend+static_reacquire
+        T The immutable borrow of add_one ends when add_one returns.
+        N This line calls add_one.
+      y@L3:dot:acquire
+        T y now holds an i32.
+        N y gets the i32 that add_one returns.
+      add_one@L3:call:pass_by_static_reference
+        T The call takes an immutable reference to the closure in add_one.
+        N This line calls add_one.
+  4 |     println!("{}", y);
+      y@L4-5:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      y@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of y ends when the call in println! returns.
+        N println! borrows y immutably, only on this line.
+      y@L4:call:pass_by_static_reference
+        T println! borrows y immutably for formatting.
+        N println! borrows y immutably, only on this line.
+  5 | }
+      add_one@L5:dot:owner_go_out_of_scope
+        T add_one goes out of scope.
+        N add_one goes out of scope.
+      y@L5:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+  6 | 

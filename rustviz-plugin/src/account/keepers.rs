@@ -1,0 +1,176 @@
+//! Who keeps a loan alive, and until when, as the borrow checker has it: a
+//! loan is alive at a point because a variable that is live there has a
+//! lifetime in its type that contains the loan. Nothing about holders is
+//! inferred from assignments, names or columns.
+use super::paths::Point;
+use super::ways::{Question, Span, Spot, Told};
+use super::*;
+use crate::facts::graph;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable, PoloniusOutput};
+use rustc_middle::mir::Local;
+use rustc_middle::ty::RegionVid;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+pub(crate) struct Alive<'a> {
+    out: Rc<PoloniusOutput>,
+    table: &'a PoloniusLocationTable,
+    /// The lifetimes a use (a drop) of the variable needs alive.
+    uses: BTreeMap<Local, Vec<RegionVid>>,
+    drops: BTreeMap<Local, Vec<RegionVid>>,
+    /// The lifetimes that a loan's own one has to outlive.
+    reach: Vec<BTreeSet<RegionVid>>,
+    /// Loans that a lifetime of the caller contains.
+    caller: BTreeSet<usize>,
+}
+impl<'a> Alive<'a> {
+    pub(super) fn new<'tcx>(raw: &'a BodyWithBorrowckFacts<'tcx>) -> Option<Self> {
+        let (input, table) = (raw.input_facts.as_deref()?, raw.location_table.as_ref()?);
+        let by = |v: &[(Local, _)]| {
+            let mut m: BTreeMap<Local, Vec<RegionVid>> = BTreeMap::new();
+            for (l, o) in v { m.entry(*l).or_default().push(RegionVid::from(*o)); }
+            m
+        };
+        let out = crate::portable::full_polonius(raw.body.source.def_id(), input);
+        let free: Vec<RegionVid> = input.universal_region.iter().map(|r| RegionVid::from(*r)).collect();
+        let loans = raw.borrow_set.location_map();
+        let caller = loans.iter().enumerate().filter(|(_, (_, b))| free.iter().any(|f| raw.region_inference_context.eval_outlives(b.region(), *f))).map(|(i, _)| i).collect();
+        let mut under: BTreeMap<RegionVid, BTreeSet<RegionVid>> = BTreeMap::new();
+        for (a, b, _) in &input.subset_base { under.entry(RegionVid::from(*a)).or_default().insert(RegionVid::from(*b)); }
+        let reach = loans.iter().map(|(_, b)| {
+            let mut seen = BTreeSet::from([b.region()]);
+            let mut work = vec![b.region()];
+            while let Some(r) = work.pop() { for n in under.get(&r).into_iter().flatten() { if seen.insert(*n) { work.push(*n); } } }
+            seen
+        }).collect();
+        Some(Self { out, table, uses: by(&input.use_of_var_derefs_origin), drops: by(&input.drop_of_var_derefs_origin), reach, caller })
+    }
+}
+
+/// The variables that kept the loan alive last, on the path so far.
+struct Last<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, loan: usize, span: &'q Span }
+impl Question for Last<'_, '_, '_> {
+    type State = (bool, BTreeSet<Local>);
+    type Value = Option<BTreeSet<Local>>;
+    fn start(&self) -> Self::State { (false, BTreeSet::new()) }
+    fn pass(&self, at: Point, s: &mut Self::State) {
+        if self.span.ends.contains(&at) { s.0 = false; }
+        if self.span.made == at { *s = (true, BTreeSet::new()); }
+        if !s.0 { return; }
+        let Some(next) = self.account.just_behind(at) else { return };
+        let mut now = self.account.named_keepers(self.loan, next);
+        if now.is_empty() { now = self.account.rule_keepers(self.loan, next); }
+        if !now.is_empty() { s.1 = now; }
+    }
+    fn answer(&self, s: &Self::State) -> Self::Value { s.0.then(|| s.1.clone()) }
+}
+
+impl<'a, 'tcx> Account<'a, 'tcx> {
+    fn alive(&self) -> Option<&Alive<'a>> { self.alive.as_ref() }
+    /// rustc tracks this loan. (Not one through a shared reference.)
+    pub(super) fn is_tracked(&self, loan: usize) -> bool { self.alive().is_some_and(|a| loan < a.reach.len()) }
+    /// The loan lasts as long as the caller's own borrow.
+    pub(super) fn in_the_caller(&self, loan: usize) -> bool { self.alive().is_some_and(|a| a.caller.contains(&loan)) }
+
+    /// The one place just behind a point. (Behind a branching instruction
+    /// there are several, each with its own point.)
+    fn just_behind(&self, at: Point) -> Option<Spot> {
+        match at {
+            (_, Some(_)) => Some(at),
+            (l, None) if l.statement_index < self.body[l.block].statements.len() => Some((l.successor_within_block(), None)),
+            _ => None,
+        }
+    }
+    /// Every variable and temporary that keeps this loan alive here.
+    /// `rule`: by the rule rustc uses today, which knows one lifetime per
+    /// variable for the whole function. It can keep a loan longer.
+    fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
+        let Some(a) = self.alive() else { return BTreeSet::new() };
+        let (held, lives) = match spot {
+            (l, None) => (a.table.start_index(l), a.table.start_index(l)),
+            (l, Some(n)) => (a.table.mid_index(l), a.table.start_index(n.start_location())),
+        };
+        let origins = a.out.origin_contains_loan_at.get(&held);
+        let has = |r: &RegionVid| if rule { a.reach.get(loan).is_some_and(|x| x.contains(r)) } else { origins.is_some_and(|o| o.iter().any(|(o, ls)| RegionVid::from(*o) == *r && ls.iter().any(|l| l.as_usize() == loan))) };
+        let of = |vars: Option<&Vec<Local>>, regions: &BTreeMap<Local, Vec<RegionVid>>| -> Vec<Local> {
+            vars.into_iter().flatten().copied().filter(|v| regions.get(v).is_some_and(|r| r.iter().any(has))).collect()
+        };
+        of(a.out.var_live_on_entry.get(&lives), &a.uses).into_iter().chain(of(a.out.var_drop_live_on_entry.get(&lives), &a.drops)).collect()
+    }
+    /// Those with a name in the source.
+    pub(super) fn named_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
+        if let Some(k) = self.kept.borrow().get(&(loan, spot)) { return k.clone(); }
+        let k: BTreeSet<Local> = self.keepers(loan, spot, false).into_iter().filter(|l| self.facts.bindings.locals.contains_key(l) && !self.hidden(*l)).collect();
+        self.kept.borrow_mut().insert((loan, spot), k.clone());
+        k
+    }
+    /// rustc still has this loan here: something that is read or dropped
+    /// later needs it, or the caller does.
+    pub(super) fn in_force(&self, loan: usize, spot: Spot) -> bool {
+        !self.is_tracked(loan) || self.in_the_caller(loan) || !self.keepers(loan, spot, true).is_empty()
+    }
+    /// Who keeps an active loan alive by rustc's rule, if no value does.
+    fn rule_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
+        if !self.keepers(loan, spot, false).is_empty() { return BTreeSet::new(); }
+        self.keepers(loan, spot, true).into_iter().filter(|l| self.facts.bindings.locals.contains_key(l) && !self.hidden(*l)).collect()
+    }
+    /// The variable's value is read again, on some way from here.
+    pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
+        let Some(a) = self.alive() else { return true };
+        let at = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
+        a.out.var_live_on_entry.get(&a.table.start_index(at)).is_some_and(|l| l.contains(&v))
+    }
+    /// The variables that keep the loan when it ends at this event.
+    pub(super) fn last_keepers(&self, e: &Event<'_>, loan: usize, span: &Span) -> Option<BTreeSet<Local>> {
+        // (Ways without the loan have nothing to end.)
+        let told = self.ask(&Last { account: self, loan, span }, (self.point(e.ev).0, None), e.row)?;
+        let all: BTreeSet<&BTreeSet<Local>> = told.any().into_iter().flatten().collect();
+        if all.len() == 1 { all.first().map(|x| (*x).clone()) } else { None }
+    }
+    /// The variables that keep the loan first, over all ways on from the
+    /// borrow, and where. The flag: some way ends it before any has it.
+    pub(super) fn first_keepers(&self, loan: usize, span: &Span) -> (BTreeSet<Local>, Option<Spot>, bool) {
+        let (mut out, mut place, mut without) = (BTreeSet::new(), None, false);
+        let mut seen = BTreeSet::new();
+        let mut work = vec![span.made];
+        while let Some(p) = work.pop() {
+            if !seen.insert(p) { continue; }
+            if p != span.made && span.ends.contains(&p) { without = true; continue; }
+            if let Some(s) = self.just_behind(p) {
+                let k = self.named_keepers(loan, s);
+                if !k.is_empty() { out.extend(k); place = place.or(Some(s)); continue; }
+            }
+            match p {
+                (_, Some(n)) => work.push((n.start_location(), None)),
+                (l, None) if l.statement_index < self.body[l.block].statements.len() => work.push((l.successor_within_block(), None)),
+                (l, None) => {
+                    let next = graph::executable(self.body, l.block);
+                    if next.is_empty() { without = true; }
+                    work.extend(next.into_iter().map(|n| (l, Some(n))));
+                }
+            }
+        }
+        (out, place, without)
+    }
+    /// Has a temporary got its value here? (Its uses aren't events.)
+    pub(super) fn made(&self, l: Local, at: Location, row: usize) -> Option<Told<bool>> {
+        use rustc_middle::mir::{StatementKind, TerminatorKind};
+        let mut span = Span { made: (at, None), ends: vec![] };
+        let mut all = vec![];
+        for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+            for (i, s) in d.statements.iter().enumerate() {
+                let p = (Location { block: b, statement_index: i }, None);
+                match &s.kind { StatementKind::Assign(a) if a.0.local == l => all.push(p), StatementKind::StorageDead(x) if *x == l => span.ends.push(p), _ => {} }
+            }
+            if matches!(&d.terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == l) { all.push((self.body.terminator_loc(b), None)); }
+        }
+        let of: Vec<Span> = all.into_iter().map(|made| Span { made, ends: span.ends.clone() }).collect();
+        if of.is_empty() { return None; }
+        self.lent(&of, (at, None), row)
+    }
+    /// The loan is alive somewhere on a later row.
+    pub(super) fn alive_below(&self, span: &Span, row: usize) -> bool {
+        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l|
+            self.lent(std::slice::from_ref(span), (*l, None), row).is_some_and(|t| t.any().into_iter().any(|x| *x)))
+    }
+}

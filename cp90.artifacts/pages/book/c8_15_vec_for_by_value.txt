@@ -1,0 +1,52 @@
+  1 | fn main() {
+  2 |     let v = vec![String::from("a"), String::from("b")];
+      v@L2-3:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L2:dot:acquire
+        T v now owns the Vec that vec! creates. v[0] now owns a String moved from String::from’s result. v[1] now owns a String moved from String::from’s result.
+        N v gets the Vec that vec! returns.
+  3 |     for s in v {
+      (temporary)@L3-5:line:full_privilege
+        T The loop holds this iterator between iterations.
+        N 
+      s@L3-4:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      (temporary)>s@L3:arrow:move
+        T On each pass, move from the iterator item to s.
+        N On each pass, s now owns a String.
+      v>(temporary)@L3:arrow:move
+        T Move from v to the for loop.
+        N v moves into the for loop. You can’t use v after this.
+      v@L3:dot:move
+        T v’s resource has moved. You can’t use v. This Vec value isn’t Copy.
+        N v moves into the for loop. You can’t use v after this.
+      (temporary)@L3:dot:acquire
+        T The loop gets its items from this iterator.
+        N 
+      s@L3:dot:acquire
+        T On each pass, s now owns the String moved from the iterator’s next item.
+        N On each pass, s now owns a String.
+  4 |         println!("{}", s);
+      s@L4-5:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4:dot:static_lend+static_reacquire
+        T On each pass, the immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L4:call:pass_by_static_reference
+        T On each pass, println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  5 |     }
+      (temporary)@L5:dot:temporary_drop
+        T After the loop, Rust drops this iterator here.
+        N The temporary IntoIter is dropped here.
+      s@L5:dot:owner_go_out_of_scope
+        T On each pass, s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+  6 | }
+      v@L6:dot:owner_go_out_of_scope
+        T v goes out of scope.
+        N v goes out of scope. Its value moved out on L3, so nothing is dropped here.
+  7 | 

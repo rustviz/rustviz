@@ -1,0 +1,92 @@
+  1 | struct Point {
+  2 |     x: i32,
+  3 |     y: i32,
+  4 | }
+  5 | 
+  6 | fn main() {
+  7 |     let p = Point { x: 0, y: 7 };
+      p@L7-10:line:full_privilege
+        T p owns its Point.
+        N p holds a Point. p isn’t mut, so you can’t change it.
+      p@L7:dot:acquire
+        T p now owns a Point.
+        N p now holds a Point.
+      p.x@L7-8:line:full_privilege
+        T p.x holds an i32 here.
+        N p.x holds an i32. p isn’t mut, so you can’t change it.
+      p.y@L7-8:line:full_privilege
+        T p.y holds an i32 here.
+        N p.y holds an i32. p isn’t mut, so you can’t change it.
+      p.x@L7:dot:acquire
+        T p.x now holds an i32.
+        N p.x gets its value as part of p.
+      p.y@L7:dot:acquire
+        T p.y now holds an i32.
+        N p.y gets its value as part of p.
+  8 |     let Point { x, y } = p;
+      x@L8-9:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L8-9:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      x@L8:dot:acquire+copy
+        T x now holds a copy of p.x.
+        N x gets a copy of p.x.
+      y@L8:dot:acquire+copy
+        T y now holds a copy of p.y.
+        N y gets a copy of p.y.
+      p.x@L8-10:line:full_privilege
+        T p.x holds an i32 here.
+        N p.x holds an i32. p isn’t mut, so you can’t change it.
+      p.y@L8-10:line:full_privilege
+        T p.y holds an i32 here.
+        N p.y holds an i32. p isn’t mut, so you can’t change it.
+      p.x>x@L8:arrow:copy
+        T Copy from p.x to x. p.x’s type is Copy, so you can still use p.x.
+        N x gets a copy of p.x.
+      p.y>y@L8:arrow:copy
+        T Copy from p.y to y.
+        N y gets a copy of p.y.
+      p.x@L8:dot:duplicate
+        T Copy from p.x to x.
+        N x gets a copy of p.x.
+      p.y@L8:dot:duplicate
+        T Copy from p.y to y.
+        N y gets a copy of p.y.
+  9 |     println!("{} {}", x, y);
+      x@L9-10:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L9-10:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      x@L9:dot:static_lend+static_reacquire
+        T The immutable borrow of x ends when the call in println! returns.
+        N println! borrows x immutably, only on this line.
+      y@L9:dot:static_lend+static_reacquire
+        T println! borrows y immutably for formatting. The immutable borrow of y ends when the call in println! returns.
+        N println! borrows y immutably, only on this line.
+      x@L9:call:pass_by_static_reference
+        T println! borrows x immutably for formatting.
+        N println! borrows x immutably, only on this line.
+      y@L9:call:pass_by_static_reference
+        T println! borrows y immutably for formatting.
+        N println! borrows y immutably, only on this line.
+ 10 | }
+      x@L10:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@L10:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      p@L10:dot:owner_go_out_of_scope
+        T p goes out of scope.
+        N p goes out of scope.
+      p.x@L10:dot:owner_go_out_of_scope
+        T p.x goes out of scope with p.
+        N p.x goes out of scope with p.
+      p.y@L10:dot:owner_go_out_of_scope
+        T p.y goes out of scope with p.
+        N p.y goes out of scope with p.
+ 11 | 

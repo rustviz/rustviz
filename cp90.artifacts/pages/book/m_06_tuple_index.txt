@@ -1,0 +1,151 @@
+  1 | fn main() {
+  2 |     let tup: (i32, f64, u8) = (500, 6.4, 1);
+      tup@L2-6:line:full_privilege
+        T tup holds a value of a Copy type.
+        N tup holds a tuple. tup isn’t mut, so you can’t change it.
+      tup@L2:dot:acquire
+        T tup now holds a tuple with 3 fields.
+        N tup now holds a tuple.
+      tup.0@L2-3:line:full_privilege
+        T tup.0 holds an i32 here.
+        N tup.0 holds an i32. tup isn’t mut, so you can’t change it.
+      tup.1@L2-3:line:full_privilege
+        T tup.1 holds an f64 here.
+        N tup.1 holds a f64. tup isn’t mut, so you can’t change it.
+      tup.2@L2-3:line:full_privilege
+        T tup.2 holds a u8 here.
+        N tup.2 holds a u8. tup isn’t mut, so you can’t change it.
+      tup.0@L2:dot:acquire
+        T tup.0 now holds an i32.
+        N tup.0 gets its value as part of tup.
+      tup.1@L2:dot:acquire
+        T tup.1 now holds an f64.
+        N tup.1 gets its value as part of tup.
+      tup.2@L2:dot:acquire
+        T tup.2 now holds a u8.
+        N tup.2 gets its value as part of tup.
+  3 |     let (x, y, z) = tup;
+      x@L3-5:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L3-5:line:full_privilege
+        T y holds an f64 here.
+        N y holds a f64. y isn’t mut, so you can’t change it.
+      z@L3-5:line:full_privilege
+        T z holds a u8 here.
+        N z holds a u8. z isn’t mut, so you can’t change it.
+      x@L3:dot:acquire+copy
+        T x now holds a copy of tup.0.
+        N x gets a copy of tup.0.
+      y@L3:dot:acquire+copy
+        T y now holds a copy of tup.1.
+        N y gets a copy of tup.1.
+      z@L3:dot:acquire+copy
+        T z now holds a copy of tup.2.
+        N z gets a copy of tup.2.
+      tup.0@L3-4:line:full_privilege
+        T tup.0 holds an i32 here.
+        N tup.0 holds an i32. tup isn’t mut, so you can’t change it.
+      tup.1@L3-6:line:full_privilege
+        T tup.1 holds an f64 here.
+        N tup.1 holds a f64. tup isn’t mut, so you can’t change it.
+      tup.2@L3-6:line:full_privilege
+        T tup.2 holds a u8 here.
+        N tup.2 holds a u8. tup isn’t mut, so you can’t change it.
+      tup.0>x@L3:arrow:copy
+        T Copy from tup.0 to x.
+        N x gets a copy of tup.0.
+      tup.1>y@L3:arrow:copy
+        T Copy from tup.1 to y. tup.1’s type is Copy, so you can still use tup.1.
+        N y gets a copy of tup.1.
+      tup.2>z@L3:arrow:copy
+        T Copy from tup.2 to z. tup.2’s type is Copy, so you can still use tup.2.
+        N z gets a copy of tup.2.
+      tup.0@L3:dot:duplicate
+        T Copy from tup.0 to x.
+        N x gets a copy of tup.0.
+      tup.1@L3:dot:duplicate
+        T Copy from tup.1 to y.
+        N y gets a copy of tup.1.
+      tup.2@L3:dot:duplicate
+        T Copy from tup.2 to z.
+        N z gets a copy of tup.2.
+  4 |     let five_hundred = tup.0;
+      five_hundred@L4-5:line:full_privilege
+        T five_hundred holds an i32 here.
+        N five_hundred holds an i32. five_hundred isn’t mut, so you can’t change it.
+      five_hundred@L4:dot:acquire+copy
+        T five_hundred now holds a copy of tup.0.
+        N five_hundred gets a copy of tup.0.
+      tup.0@L4-6:line:full_privilege
+        T tup.0 holds an i32 here.
+        N tup.0 holds an i32. tup isn’t mut, so you can’t change it.
+      tup.0>five_hundred@L4:arrow:copy
+        T Copy from tup.0 to five_hundred. tup.0’s type is Copy, so you can still use tup.0.
+        N five_hundred gets a copy of tup.0.
+      tup.0@L4:dot:duplicate
+        T Copy from tup.0 to five_hundred.
+        N five_hundred gets a copy of tup.0.
+  5 |     println!("{} {} {} {}", x, y, z, five_hundred);
+      x@L5-6:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L5-6:line:full_privilege
+        T y holds an f64 here.
+        N y holds a f64. y isn’t mut, so you can’t change it.
+      z@L5-6:line:full_privilege
+        T z holds a u8 here.
+        N z holds a u8. z isn’t mut, so you can’t change it.
+      five_hundred@L5-6:line:full_privilege
+        T five_hundred holds an i32 here.
+        N five_hundred holds an i32. five_hundred isn’t mut, so you can’t change it.
+      x@L5:dot:static_lend+static_reacquire
+        T The immutable borrow of x ends when the call in println! returns.
+        N println! borrows x immutably, only on this line.
+      y@L5:dot:static_lend+static_reacquire
+        T println! borrows y immutably for formatting. The immutable borrow of y ends when the call in println! returns.
+        N println! borrows y immutably, only on this line.
+      z@L5:dot:static_lend+static_reacquire
+        T println! borrows z immutably for formatting. The immutable borrow of z ends when the call in println! returns.
+        N println! borrows z immutably, only on this line.
+      five_hundred@L5:dot:static_lend+static_reacquire
+        T println! borrows five_hundred immutably for formatting. The immutable borrow of five_hundred ends when the call in println! returns.
+        N println! borrows five_hundred immutably, only on this line.
+      five_hundred@L5:call:pass_by_static_reference
+        T println! borrows five_hundred immutably for formatting.
+        N println! borrows five_hundred immutably, only on this line.
+      x@L5:call:pass_by_static_reference
+        T println! borrows x immutably for formatting.
+        N println! borrows x immutably, only on this line.
+      y@L5:call:pass_by_static_reference
+        T println! borrows y immutably for formatting.
+        N println! borrows y immutably, only on this line.
+      z@L5:call:pass_by_static_reference
+        T println! borrows z immutably for formatting.
+        N println! borrows z immutably, only on this line.
+  6 | }
+      x@L6:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@L6:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      z@L6:dot:owner_go_out_of_scope
+        T z goes out of scope.
+        N z goes out of scope.
+      five_hundred@L6:dot:owner_go_out_of_scope
+        T five_hundred goes out of scope.
+        N five_hundred goes out of scope.
+      tup@L6:dot:owner_go_out_of_scope
+        T tup goes out of scope.
+        N tup goes out of scope.
+      tup.0@L6:dot:owner_go_out_of_scope
+        T tup.0 goes out of scope with tup.
+        N tup.0 goes out of scope with tup.
+      tup.1@L6:dot:owner_go_out_of_scope
+        T tup.1 goes out of scope with tup.
+        N tup.1 goes out of scope with tup.
+      tup.2@L6:dot:owner_go_out_of_scope
+        T tup.2 goes out of scope with tup.
+        N tup.2 goes out of scope with tup.
+  7 | 

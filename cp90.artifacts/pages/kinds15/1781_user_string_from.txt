@@ -1,0 +1,44 @@
+  1 | mod other {
+  2 |     pub struct String;
+  3 |     impl String {
+  4 |         pub fn from(_s: &str) -> String { String }
+      _s@L4:dot:init_ref_param+ref_go_out_of_scope
+        T _s receives an immutable reference from the caller. This function returns without using the caller’s reference in _s.
+        N The caller passes a &str as _s.
+  5 |     }
+  6 | }
+  7 | fn main() {
+  8 |     let s = other::String::from("a");
+      other::String::from>s@L8:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that other::String::from returns.
+      s@L8-9:line:full_privilege
+        T s owns its String here, until it moves to t on L9.
+        N s holds a String. s isn’t mut, so you can’t change it.
+      s@L8:dot:acquire
+        T s now owns a String.
+        N s gets the String that other::String::from returns.
+      other::String::from>s@L8:fn:move
+        T 
+        N s gets the String that other::String::from returns.
+  9 |     let t = s;
+      s>t@L9:arrow:move
+        T Move from s to t.
+        N s moves to t. You can’t use s after this.
+      s@L9:dot:move
+        T String isn’t Copy, so s’s value moves to t. You can’t use s after this.
+        N s moves to t. You can’t use s after this.
+      t@L9-10:line:full_privilege
+        T t owns its String.
+        N t holds a String. t isn’t mut, so you can’t change it.
+      t@L9:dot:acquire
+        T t now holds a value moved from s.
+        N t gets the String from s.
+ 10 | }
+      s@L10:dot:owner_go_out_of_scope
+        T s goes out of scope.
+        N s goes out of scope. Its value moved out on L9.
+      t@L10:dot:owner_go_out_of_scope
+        T t goes out of scope.
+        N t goes out of scope.
+ 11 | 

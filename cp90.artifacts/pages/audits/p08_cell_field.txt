@@ -1,0 +1,244 @@
+  1 | use std::cell::Cell;
+  2 | 
+  3 | struct Page { hits: Cell<u32>, title: String }
+  4 | 
+  5 | fn visit(page: &mut Page, twice: bool) {
+      page@L5-6:line:full_privilege
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page.hits@L5-6:line:full_privilege
+        T 
+        N page.hits holds a Cell. You can read and change it through page.
+      page.title@L5-6:line:full_privilege
+        T page.title is a field of the value behind the mutable reference page.
+        N page.title owns a String. You can read and change it through page.
+      twice@L5-6:line:full_privilege
+        T twice holds a bool here.
+        N twice holds a bool. twice isn’t mut, so you can’t change it.
+      page@L5-7:bracket:full_privilege
+        T page is a mutable reference.
+        N page holds a mutable reference.
+      caller>twice@L5:arrow:init_ref_param
+        T twice receives a value from the caller.
+        N The caller passes a bool as twice.
+      page@L5:dot:init_ref_param
+        T page receives a mutable reference from the caller.
+        N The caller passes a mutable reference as page.
+      twice@L5:dot:init_ref_param
+        T twice receives a value from the caller.
+        N The caller passes a bool as twice.
+  6 |     let h = &page.hits;
+      page@L6-7:line:full_privilege
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page.hits@L6-7:line:partial_privilege
+        T page.hits is immutably borrowed. You can’t change it or borrow it mutably here.
+        N page.hits is borrowed immutably by h. Until L10, you can’t move page.hits or assign to it.
+      page.title@L6-7:line:full_privilege
+        T page.title is a field of the value behind the mutable reference page.
+        N page.title owns a String. You can read and change it through page.
+      twice@L6-7:line:full_privilege
+        T twice holds a bool here.
+        N twice holds a bool. twice isn’t mut, so you can’t change it.
+      h@L6-7:line:partial_privilege
+        T h holds an immutable reference here.
+        N h is an immutable reference to page.hits.
+      h@L6-10:bracket:partial_privilege
+        T h is an immutable reference.
+        N h is an immutable reference to page.hits.
+      page.hits>h@L6:arrow:static_borrow
+        T h receives an immutable reference to page.hits.
+        N h borrows page.hits immutably until h’s last use on L10.
+      page.hits@L6:dot:static_lend
+        T h receives an immutable reference to page.hits.
+        N h borrows page.hits immutably until h’s last use on L10.
+      h@L6:dot:acquire+static_borrow
+        T h now holds an immutable reference.
+        N h borrows page.hits immutably until h’s last use on L10.
+  7 |     if twice {
+      page@L7-8:branch_line:full_privilege/side1
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege/side2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege#2/side1
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege#2/side2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege/bevel1
+        T This line tracks page in the if branch.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege/bevel2
+        T This line tracks page in the if branch.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-8:branch_line:full_privilege#2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L7-9:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      page@L7-9:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      page.hits@L7-8:line:partial_privilege
+        T page.hits is immutably borrowed. You can’t change it or borrow it mutably here.
+        N page.hits is borrowed immutably by h. Until L10, you can’t move page.hits or assign to it.
+      page.title@L7-9:line:full_privilege
+        T page.title is a field of the value behind the mutable reference page.
+        N page.title owns a String. You can read and change it through page.
+      twice@L7-9:line:full_privilege
+        T twice holds a bool here.
+        N twice holds a bool. twice isn’t mut, so you can’t change it.
+      h@L7-9:line:partial_privilege
+        T h holds an immutable reference here.
+        N h is an immutable reference to page.hits.
+      twice@L7:dot:duplicate
+        T This copies the value in twice.
+        N This only reads twice.
+  8 |         page.hits.set(2);
+      page@L8-9:branch_line:full_privilege/side1
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege/side2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege#2/side1
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege#2/side2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege/bevel1
+        T This line tracks page in the if branch.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege/bevel2
+        T This line tracks page in the if branch.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page@L8-9:branch_line:full_privilege#2
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page.hits@L8-9:line:partial_privilege
+        T page.hits is immutably borrowed. You can’t change it or borrow it mutably here.
+        N page.hits is borrowed immutably by h. Until L10, you can’t move page.hits or assign to it.
+      page@L8:dot:static_reacquire
+        T 
+        N set borrows page.hits immutably, only on this line. page.hits stays borrowed through h.
+      page.hits@L8:dot:static_lend+static_reacquire
+        T When twice is true, the immutable borrow of page.hits ends when set returns.
+        N set borrows page.hits immutably, only on this line. page.hits stays borrowed through h.
+      page@L8:call:pass_by_static_reference
+        T 
+        N set borrows page.hits immutably, only on this line. page.hits stays borrowed through h.
+      page.hits@L8:call:pass_by_static_reference
+        T When twice is true, set borrows page.hits immutably.
+        N set borrows page.hits immutably, only on this line. page.hits stays borrowed through h.
+  9 |     }
+      page@L9-10:line:full_privilege
+        T While the immutable reborrow from L6 lasts, you can’t assign to page.hits through page.
+        N page holds a mutable reference.
+      page.hits@L9-10:line:partial_privilege
+        T page.hits is immutably borrowed. You can’t change it or borrow it mutably here.
+        N page.hits is borrowed immutably by h. Until L10, you can’t move page.hits or assign to it.
+      page.title@L9-11:line:full_privilege
+        T page.title is a field of the value behind the mutable reference page.
+        N page.title owns a String. You can read and change it through page.
+      twice@L9-12:line:full_privilege
+        T twice holds a bool here.
+        N twice holds a bool. twice isn’t mut, so you can’t change it.
+      h@L9-10:line:partial_privilege
+        T h holds an immutable reference here.
+        N h is an immutable reference to page.hits.
+      page@L9-11:bracket:full_privilege
+        T page is a mutable reference.
+        N page holds a mutable reference.
+ 10 |     println!("{}", h.get());
+      page@L10-11:line:full_privilege
+        T page holds a mutable reference here.
+        N page holds a mutable reference.
+      page.hits@L10-12:line:full_privilege
+        T page.hits is a field of the value behind the mutable reference page.
+        N page.hits holds a Cell. You can read and change it through page.
+      h>page.hits@L10:arrow:static_die
+        T The immutable borrow of page.hits created for h ends when get returns.
+        N h isn’t used after this, so the immutable borrow of page.hits ends here.
+      page@L10:dot:static_reacquire
+        T 
+        N h isn’t used after this, so the immutable borrow of page.hits ends here.
+      page.hits@L10:dot:static_reacquire
+        T The immutable borrow of page.hits created for h ends when get returns.
+        N h isn’t used after this, so the immutable borrow of page.hits ends here.
+      h@L10:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in h. The immutable reborrow through h ends when get returns.
+        N get gets a copy of h. h isn’t used after this, so the immutable borrow of page.hits ends here.
+      h@L10:call:pass_by_static_reference
+        T get reborrows *h immutably. println! borrows get’s result immutably for formatting.
+        N get gets a copy of h.
+ 11 |     page.title.clear();
+      page.title@L11-12:line:full_privilege
+        T page.title is a field of the value behind the mutable reference page.
+        N page.title owns a String. You can read and change it through page.
+      page@L11:dot:mutable_reacquire+hold_end
+        T By the end of this reborrow, the function has finished using parameter page directly. This is the last direct use of the current reference in page.
+        N clear borrows page.title mutably, only on this line.
+      page.title@L11:dot:mutable_lend+mutable_reacquire
+        T clear borrows page.title mutably until the call returns.
+        N clear borrows page.title mutably, only on this line.
+      page@L11:call:pass_by_mutable_reference
+        T 
+        N clear borrows page.title mutably, only on this line.
+      page.title@L11:call:pass_by_mutable_reference
+        T clear borrows page.title mutably.
+        N clear borrows page.title mutably, only on this line.
+ 12 | }
+      page@L12:dot:ref_go_out_of_scope
+        T Parameter page goes out of scope when the function returns.
+        N page goes out of scope.
+      twice@L12:dot:owner_go_out_of_scope
+        T Parameter twice goes out of scope when the function returns.
+        N twice goes out of scope.
+      h@L12:dot:ref_go_out_of_scope
+        T h goes out of scope.
+        N h goes out of scope.
+ 13 | 

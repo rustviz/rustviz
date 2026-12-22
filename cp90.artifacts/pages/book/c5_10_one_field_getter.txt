@@ -1,0 +1,85 @@
+  1 | struct Counter {
+  2 |     n: i32,
+  3 | }
+  4 | 
+  5 | impl Counter {
+  6 |     fn get(&self) -> i32 {
+      self@L6-7:line:partial_privilege
+        T self is an immutable reference.
+        N self holds an immutable reference.
+      self.n@L6-7:line:full_privilege
+        T self.n is a field of the value behind the immutable reference self.
+        N self.n holds an i32. You can only read it, because self is an immutable reference.
+      self@L6-7:bracket:partial_privilege
+        T self is an immutable reference.
+        N self holds an immutable reference.
+      self@L6:dot:init_ref_param
+        T self receives an immutable reference from the caller.
+        N The caller passes an immutable reference as self.
+  7 |         self.n
+      self.n@L7-8:line:full_privilege
+        T The function has finished using self directly. The self.n column continues until self goes out of scope.
+        N self.n holds an i32. You can only read it, because self is an immutable reference.
+      self.n>caller@L7:arrow:copy
+        T Copy from self.n to the return value.
+        N The caller gets a copy of self.n.
+      self@L7:dot:value_transfer+hold_end
+        T This is the last direct use of the caller’s reference in self.
+        N The caller gets a copy of self.n.
+      self.n@L7:dot:duplicate
+        T The caller receives a copy of self.n on return.
+        N The caller gets a copy of self.n.
+  8 |     }
+      self@L8:dot:ref_go_out_of_scope
+        T Parameter self goes out of scope when the function returns.
+        N self goes out of scope.
+  9 | }
+ 10 | 
+ 11 | fn main() {
+ 12 |     let c = Counter { n: 3 };
+      c@L12-13:line:full_privilege
+        T c owns its Counter.
+        N c holds a Counter. c isn’t mut, so you can’t change it.
+      c@L12:dot:acquire
+        T c now owns a Counter. c.n receives a constant.
+        N c now holds a Counter.
+ 13 |     let v = c.get();
+      v@L13-14:line:full_privilege
+        T v holds an i32 here.
+        N v holds an i32. v isn’t mut, so you can’t change it.
+      get>v@L13:arrow:copy
+        T v receives the value returned by get.
+        N v gets the i32 that get returns.
+      v@L13:dot:acquire
+        T v now holds an i32.
+        N v gets the i32 that get returns.
+      get>v@L13:fn:copy
+        T get
+        N v gets the i32 that get returns.
+      c@L13-15:line:full_privilege
+        T c owns its Counter.
+        N c holds a Counter. c isn’t mut, so you can’t change it.
+      c@L13:dot:static_lend+static_reacquire
+        T The immutable borrow of c ends when get returns.
+        N get borrows c immutably, only on this line.
+      c@L13:call:pass_by_static_reference
+        T get borrows c immutably.
+        N get borrows c immutably, only on this line.
+ 14 |     println!("{}", v);
+      v@L14-15:line:full_privilege
+        T v holds an i32 here.
+        N v holds an i32. v isn’t mut, so you can’t change it.
+      v@L14:dot:static_lend+static_reacquire
+        T The immutable borrow of v ends when the call in println! returns.
+        N println! borrows v immutably, only on this line.
+      v@L14:call:pass_by_static_reference
+        T println! borrows v immutably for formatting.
+        N println! borrows v immutably, only on this line.
+ 15 | }
+      v@L15:dot:owner_go_out_of_scope
+        T v goes out of scope.
+        N v goes out of scope.
+      c@L15:dot:owner_go_out_of_scope
+        T c goes out of scope.
+        N c goes out of scope.
+ 16 | 

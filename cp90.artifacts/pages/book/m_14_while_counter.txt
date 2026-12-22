@@ -1,0 +1,81 @@
+  1 | fn main() {
+  2 |     let mut number = 3;
+      number@L2-3:line:full_privilege
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L2:dot:acquire
+        T number now holds an i32.
+        N number now holds an i32.
+  3 |     while number != 0 {
+      number@L3-4:branch_line:full_privilege/line
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L3-4:branch_line:full_privilege#2/line
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L3-4:branch_line:full_privilege
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L3-4:branch_line:full_privilege#2
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L3-6:branch_line:full_privilege_gray/line
+        T This path skips the loop body.
+        N 
+      number@L3-6:branch_line:full_privilege_gray#2/line
+        T This path skips the loop body.
+        N 
+      number@L3-6:branch_line:full_privilege_gray#3/line
+        T This path skips the loop body.
+        N 
+      number@L3-6:branch_line:full_privilege_gray
+        T This path skips the loop body.
+        N 
+      number@L3-6:branch_line:full_privilege_gray#2
+        T This path skips the loop body.
+        N 
+      number@L3-6:branch_line:full_privilege_gray#3
+        T This path skips the loop body.
+        N 
+      number@L3:dot:duplicate+branch
+        T This copies the value in number.
+        N This only reads number.
+  4 |         println!("{number}!");
+      number@L4-5:branch_line:full_privilege/line
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L4-5:branch_line:full_privilege
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L4:dot:static_lend+static_reacquire
+        T On each pass, the immutable borrow of number ends when the call in println! returns.
+        N println! borrows number immutably, only on this line.
+      number@L4:call:pass_by_static_reference
+        T On each pass, println! borrows number immutably for formatting.
+        N println! borrows number immutably, only on this line.
+  5 |         number -= 1;
+      number@L5-6:branch_line:full_privilege/line
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L5-6:branch_line:full_privilege#2/line
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L5-6:branch_line:full_privilege
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L5-6:branch_line:full_privilege#2
+        T number holds an i32 here.
+        N number holds an i32. You can read and change it.
+      number@L5:dot:duplicate+acquire
+        T On each pass, number now holds an i32.
+        N This line changes number, so number must be mut.
+  6 |     }
+      number@L6-8:line:full_privilege
+        T You can read, copy, borrow or change number here.
+        N number holds an i32. You can read and change it.
+  7 |     println!("LIFTOFF!!!");
+  8 | }
+      number@L8:dot:owner_go_out_of_scope
+        T number goes out of scope.
+        N number goes out of scope.
+  9 | 
