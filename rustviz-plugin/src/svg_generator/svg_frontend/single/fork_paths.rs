@@ -442,16 +442,23 @@ pub(super) fn separate(
     for i in 0..dots.len() {
         let d = &dots[i];
         let leaves = leaves_line(d, pending, geometry);
-        if d.dead || d.exit_spur || !leaves && (!d.events.contains(&"exit_path_drop")
+        let quiet = !leaves && quiet_exit(d, bodies);
+        if d.dead || d.exit_spur || !leaves && !quiet && !released_exit(d, bodies) && (!d.events.contains(&"exit_path_drop")
             || !d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
             || d.identity.effects.is_empty()
             || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())))) {
             continue;
         }
-        let Some(path) = path_at(d, pending, false) else {
+        let Some(mut path) = path_at(d, pending, false) else {
             continue;
         };
         let (x, y) = (d.x as f64, d.y as f64);
+        // The paths part on the exit's own row, not at the dot above it: the
+        // spur leaves the line just before, as an arm's does.
+        if quiet && y - path.from.1 > 10. {
+            let t = 10. / (y - path.from.1);
+            path.from = (x + (path.from.0 - x) * t, y - 10.);
+        }
         // The value's own arrow leaves from the mark, on the mark's side.
         let sent: Vec<_> = arrows
             .ends
@@ -484,6 +491,7 @@ pub(super) fn separate(
             continue;
         };
         let to = (u, y);
+        let (d_row, d_hash) = (d.row, d.hash);
         // A drop that no path runs after the move has an end of its own,
         // across the line. One notched mark states a move and the drop of
         // the rest behind it.
@@ -527,10 +535,76 @@ pub(super) fn separate(
             for k in sent {
                 arrows.ends.insert(k, u as i64);
             }
+        } else if quiet {
+            // The arrow of a value copied out on this exit starts at its dot.
+            let (row, hash, at) = (d_row, d_hash, x as i64);
+            for (_, event) in arrows.events.iter().filter(|(line, _)| *line == row) {
+                if let Some(end) = arrows.ends.get_mut(&(event.id(), hash)).filter(|end| **end == at) {
+                    *end = u as i64;
+                }
+            }
         }
         dots[i].x = u as i64;
         dots[i].exit_spur = true;
     }
+}
+
+// A scope that ends only where the function is left early, with nothing to
+// drop, doesn't end the line that goes on. (It can have no effect of its own:
+// a field's end, a moved owner's.) A copy read by that very exit is on the
+// same path; one read before the paths part is not.
+fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
+    let copied = match d.events.as_slice() {
+        ["exit_path_scope_end"] => false,
+        ["duplicate", "exit_path_scope_end"] => true,
+        _ => return false,
+    };
+    let Some(contract::MarkHandle::Dot { row, .. }) = &d.contract_mark else {
+        return false;
+    };
+    let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
+        return false;
+    };
+    use crate::facts::draw_model::ExitKind;
+    let mut exits: Vec<_> = body.model.exit_points.iter().filter(|e| e.row == *row).collect();
+    if exits.is_empty() && !copied {
+        // The row plan can place a departure below the line that writes it,
+        // past a loop's arm. The end of the scope stays on that line.
+        exits.extend(body.model.exit_points.iter().filter(|e| e.written.0 == *row));
+    }
+    !exits.is_empty()
+        && exits.iter().all(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try))
+        && d.identity.effects.iter().all(|t| match t.role {
+            Fx::Drop | Fx::ScopeEnd | Fx::StorageDead => true,
+            Fx::Copy => copied && exits.iter().any(|e| {
+                e.own.contains(&t.occurrence.at) || e.tail.contains(&t.occurrence.at)
+            }),
+            _ => false,
+        })
+}
+
+// A borrowed value dropped on the way out: the borrow ends on that way too
+// (`if let Some(s) = &a && b? { .. }`). Nothing the mark states is on the
+// line that goes on.
+fn released_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
+    if !d.events.contains(&"exit_path_drop")
+        || !d.events.iter().all(|e| matches!(*e, "exit_path_drop" | "exit_path_scope_end" | "conditional_release"))
+    {
+        return false;
+    }
+    let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
+        return false;
+    };
+    let ends: Vec<_> = d.identity.effects.iter().filter(|e| matches!(e.role, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
+        .map(|e| e.occurrence.at).collect();
+    !ends.is_empty()
+        && d.identity.effects.iter().all(|e| match e.role {
+            Fx::Drop | Fx::ScopeEnd | Fx::StorageDead => true,
+            Fx::BorrowEnd | Fx::HoldEnd => e.occurrence.successor.is_some_and(|to| {
+                ends.iter().all(|&end| body.model.exec_order.acyclic_reaches(to, end))
+            }),
+            _ => false,
+        })
 }
 
 // The row of an arrow with no end of its own height.

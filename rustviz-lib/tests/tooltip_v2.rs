@@ -17367,3 +17367,5 @@ mod edge_clauses;
 mod skipped_moves;
 #[path = "tooltip_v2/arm_lanes.rs"]
 mod arm_lanes;
+#[path = "tooltip_v2/exit_spurs.rs"]
+mod exit_spurs;
