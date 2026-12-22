@@ -62,3 +62,17 @@ A-old	trial	1804_imaginary_else_assigns	6-7	s	false	no-value-on-any-way	s has a 
 A-old	trial	1706_reborrow_stored_in_holder	8-9	holder	false	holder-after-last-use	holder holds a Holder that borrows s	
 A-old	trial	1632_extend_field_loan	23-25,14,32,41,52	v,w,x,y,z	false	holder-after-last-use	w owns a Vec that borrows q.a	
 A-old	trial	1689_kept_field_loans	9-10,16,90	y,shelf,replacement	false	holder-after-last-use	y owns a Vec that borrows e.0 and e.1	
+A-old	trial	1625_repoint_with_live_reborrow	5,6	a,r	false	ends-because-lender-overwritten	a borrows *r mutably until a's last use on L6 / a isn't used after this (a is used on L8)	
+A-old	trial	1716_closure_unique_capture_of_struct	6	h	misleading	unique-borrow	The closure f borrows h mutably (h isn't mut)	
+A-old	trial	1604_field_two_lender_repoint	57-58	a,b	false	parameter-points-to-parameter	*a is borrowed mutably by b	
+A-old	trial	1686_c_let_else_unused_index_borrow	3	v,x3	misleading	match-borrow-by-arm-variable	When Some(x3) doesn't match, x3 isn't used after this	
+A-old	trial	1606_two_bindings_one_arm_dot	3,6	v,rest	misleading	match-borrow-by-arm-variable	When ... doesn't match, rest isn't used after this	
+A-old	trial	1742_copy_chain_over_four_c	5,6	b,x	misleading	last-use-on-wrong-line	until x's last use on L6 (x is last used on L5)	
+A-old	trial	1730_fnonce_field_partly_moved	4	p.f	misleading	fnonce-field	p.f moves into (p.f).	
+A-old	trial	1704_fnonce_field_and_arg_reassign	4	h.f	misleading	fnonce-field	h.f moves into (h.f).	
+A-old	trial	1724_try_and_or_pattern_let_chains	12	enabled,x,chain_pair	false	pattern-as-condition	When (x, _, false) or (_, x, false) is false, ...	
+A-old	trial	1724_try_and_or_pattern_let_chains	12-15	chain_pair	false	never-runs	chain_pair.0 and chain_pair.1 moved out	
+A-old	trial	1732_stored_loan_kinds	4-5,45-47,61-62	x,self,b	false	parameter-points-to-parameter	b is an immutable reference to *a	
+A-old	trial	1732_stored_loan_kinds	16,25,37,57	v,dest,w,out	false	holder-after-last-use	v owns a Vec that borrows a and b	
+A-old	trial	1732_stored_loan_kinds	36-37	e,g	false	holder-after-last-use	e is borrowed mutably by rx (w holds it)	
+A-old	trial	1682_mixed_vec_elements	31	value	misleading	until-new-value-in-loop	You can't use value after this until it gets a new value	
