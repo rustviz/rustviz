@@ -243,8 +243,9 @@ fn later_test_after_a_return() {
                 "s@L5:dot:static_lend+static_reacquire",
             );
             // The mark of `s.len()` stays on the lane, the exit's own is off it.
-            let mark = "s@L2:dot:static_lend+static_reacquire+exit_path_drop";
-            passes_the_exit(d, mark, yes, no);
+            passes_the_exit(d, "s@L2:dot:exit_path_drop", yes, no);
+            let test = decision_point(d, "s@L2:dot:static_lend+static_reacquire");
+            assert_eq!(test.0, decision_point(d, yes).0);
         },
     );
 }

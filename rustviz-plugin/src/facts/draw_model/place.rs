@@ -546,7 +546,9 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // leg it goes on as: the leg's line runs through the arm's exit
         // to the code after the loop. The point is one MIR point on both,
         // a derived site of the arm's.)
-        if routes.in_arm.get(&index).is_some_and(|kept| kept.iter().any(|a| continuations.contains(a))) {
+        // (Not the edge into the arm: the other arms leave the leg there too.)
+        let enters = crate::text_oracle::v2::enabled() && matches!(sample.boundary, LegBoundary::ArmEntry(_));
+        if !enters && routes.in_arm.get(&index).is_some_and(|kept| kept.iter().any(|a| continuations.contains(a))) {
             let goes_on = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &BTreeMap::new());
             let goes_on_label = leg_label(&goes_on);
             if goes_on_label != label {

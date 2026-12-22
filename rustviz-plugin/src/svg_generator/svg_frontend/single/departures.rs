@@ -91,6 +91,25 @@ pub(super) fn separate(
             layout.x.insert(leg.clone(), (base + x) / 2.0);
         }
     }
+    // An exit further down, `if n == 5 { return; }`: beside a failing
+    // part's stub it takes the line's other side, or stays short of it.
+    for leg in place.plan.lanes.keys() {
+        let Some((key, _)) = leg.0.last() else { continue };
+        let Some(b) = plan.get(key).filter(|b| b.why == crate::facts::draw_model::cells::EXIT_FORK) else { continue };
+        let (Some(parent), Some(&x), Some(&y)) = (b.lane.as_ref(), layout.x.get(leg), layout.top.get(leg)) else { continue };
+        let runs_by = |at: f64| place.plan.lanes.iter().any(|(l, a)| l != leg && a.parent.as_ref() == Some(parent)
+            && layout.x.get(l).is_some_and(|other| (other - at).abs() < 12.0)
+            && layout.top.get(l).is_some_and(|t| *t <= y) && layout.bottom.get(l).is_some_and(|b| y <= *b));
+        let meets = place.plan.lanes.keys().any(|l| stub(l) && plan[&l.0[l.0.len() - 1].0].lane.as_ref() == Some(parent)
+            && (layout.x_of(l) - x).abs() < 12.0
+            && layout.top.get(l).is_some_and(|t| *t < y) && layout.bottom.get(l).is_some_and(|b| y < *b));
+        if !meets { continue; }
+        let base = layout.x_of(parent);
+        let target = 2.0 * base - x;
+        let free = target >= 16.0 && !runs_by(target)
+            && !occupied.values().flatten().any(|u| (*u as f64 - target).abs() < 12.0);
+        layout.x.insert(leg.clone(), if free { target } else { (base + x) / 2.0 });
+    }
     // Exits on both sides of a failing part's fork: its stub leaves below
     // the mark that is on its own side.
     for l in place.plan.lanes.keys().filter(|l| stub(l)) {

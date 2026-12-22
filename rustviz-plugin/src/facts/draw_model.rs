@@ -4541,7 +4541,8 @@ pub(crate) fn plan_branches(
     let mut exit_departures = cells::exit_departures(cells, &never, ends_nothing);
     // geo7a3: the arms a path ends the place entering, while a sibling's
     // goes on holding it (`cells::entry_departures`).
-    let edge_departures = cells::entry_departures(cells);
+    let edge_departures = cells::entry_departures(cells, &|arm, from, to| boundaries.iter().any(|b| from < b.row && b.row < to
+        && !structural(b) && !b.effects.is_empty() && !leg_arm_list(&b.leg).contains(arm)));
     if ends_nothing {
         let moves = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
             || b.occurrences.iter().any(|o| o.id.role == EffectKind::Copy && writes_return(o.id.occurrence.at))));
@@ -4744,11 +4745,15 @@ pub(crate) fn plan_branches(
             }).collect()
         });
         let edge_arm = edge_arm.map(|(i, _)| i);
-        let parent = legs.keys().find_map(|l| {
+        // (The arms its test runs in: past a loop its `break`'s path has left
+        // some of them, `[12.0]` for `[8.0/12.0]`. A `?`'s value goes on as
+        // the leg the `?` is on, so its way out is drawn from there.)
+        let tried = routes.exits.iter().any(|(e, _)| e.kind == ExitKind::Try && branch_key(e.hir) == key);
+        let parent = legs.keys().filter_map(|l| {
             let arms = leg_arm_list(l);
             let at = arms.iter().position(|(b, _)| *b == key)?;
             Some(Leg(arms[..at].to_vec()))
-        }).unwrap_or_default();
+        }).min_by_key(|p| std::cmp::Reverse(if tried { 0 } else { p.len() })).unwrap_or_default();
         // (All the branch's arms: the ones no leg runs too.)
         let all_arms: BTreeSet<usize> = (0..routes.arm_counts.get(&key).copied().unwrap_or(0)).chain(arms.iter().copied()).collect();
         let nested_of = |i: usize| -> Vec<BranchId> {

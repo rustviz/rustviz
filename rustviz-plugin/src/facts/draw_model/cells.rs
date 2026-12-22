@@ -277,7 +277,7 @@ pub(crate) fn stub_fork(why: &str) -> bool { why == EXIT_FORK || why == EDGE_FOR
 /// before the end's mark). The arm is the path's innermost. Each with the
 /// rows it holds the value on, one per part of the condition that can fail
 /// there, and the one its end is drawn on.
-pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize), (Vec<usize>, usize)> {
+pub(crate) fn entry_departures(cells: &PlaceCells, acts: &dyn Fn(&(BranchId, usize), usize, usize) -> bool) -> BTreeMap<(BranchId, usize), (Vec<usize>, usize)> {
     let mut out = BTreeMap::new();
     for path in cells.paths().into_iter().filter(|p| p.exit.is_none()) {
         let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
@@ -328,7 +328,10 @@ pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize)
         // ends stated together. Not if that path may have moved it: the
         // drop there isn't the one this path runs.)
         let reaches = cells.cells.iter().any(|((q, r), c)| *r == end && other(q)
-            && c.before.as_ref().is_some_and(|p| super::live_value(p) && state.is_none_or(|own| own.init == p.init)));
+            && c.before.as_ref().is_some_and(|p| super::live_value(p) && state.is_none_or(|own| own.init == p.init)))
+            // (Nor where that path did something with it on the way, which
+            // this one skips.)
+            && !held.last().is_some_and(|last| acts(arm, *last, end));
         if goes_on && !reaches { out.entry(arm.clone()).or_insert((held, end)); }
     }
     out

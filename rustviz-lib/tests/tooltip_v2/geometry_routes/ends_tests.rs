@@ -38,8 +38,9 @@ fn notches(d: &Document<'_>, key: &str) -> usize {
         .count()
 }
 
-/// The dot `first` makes the binding; its two ends are on the row of `end`.
-fn parted(d: &Document<'_>, first: &str, end: &str) {
+/// The dot `first` makes the binding; its two ends are on the row of `end`,
+/// and `drops` says whether the body's path drops it there.
+fn parted(d: &Document<'_>, first: &str, end: &str, drops: bool) {
     let other = format!("{end}#2");
     let (made, body, failed) = (decision_point(d, first), decision_point(d, end), decision_point(d, &other));
     assert_eq!(body.0, made.0, "{end}");
@@ -48,7 +49,7 @@ fn parted(d: &Document<'_>, first: &str, end: &str) {
     let turn = (failed.0, made.1 + 10.);
     stroke(d, made, turn, false);
     stroke(d, turn, failed, false);
-    assert_eq!((notches(d, end), notches(d, &other)), (0, 1), "{end}");
+    assert_eq!((notches(d, end), notches(d, &other)), (usize::from(drops), 1), "{end}");
 }
 
 #[test]
@@ -63,7 +64,7 @@ fn binding_ends_where_one_of_two_later_tests_fails() {
     println!("end");
 }
 "#,
-        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope"),
+        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -84,6 +85,7 @@ fn binding_ends_where_a_while_condition_fails() {
                 d,
                 "s@L2:dot:acquire+static_lend+static_reacquire",
                 "s@L5:dot:owner_go_out_of_scope",
+                false,
             )
         },
     );
@@ -102,7 +104,7 @@ fn binding_used_by_the_body_still_ends_apart() {
     }
 }
 "#,
-        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope"),
+        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -119,7 +121,7 @@ fn binding_moved_on_some_ways_through_the_body() {
     }
 }
 "#,
-        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope"),
+        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -139,7 +141,7 @@ fn binding_made_below_the_first_test() {
     println!("end");
 }
 "#,
-        |d| parted(d, "x@L3:dot:acquire", "x@L8:dot:owner_go_out_of_scope"),
+        |d| parted(d, "x@L3:dot:acquire", "x@L8:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -155,30 +157,7 @@ fn binding_with_one_later_test_control() {
     println!("end");
 }
 "#,
-        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope"),
-    );
-}
-
-#[test]
-fn binding_dropped_on_both_ways_has_one_end_control() {
-    inspect_turn(
-        "ends_both",
-        r#"fn f(a: Option<String>, c: bool, d: bool) {
-    if let Some(x) = a && c && d {
-        println!("{}", x);
-    } else {
-        println!("no");
-    }
-}
-"#,
-        |d| {
-            let end = "x@L4:dot:owner_go_out_of_scope";
-            assert_eq!(notches(d, end), 1);
-            assert_eq!(decision_point(d, end).0, decision_point(d, "x@L2:dot:acquire").0);
-            assert!(!d.descendants().any(|n| n
-                .attribute("data-rv-id")
-                .is_some_and(|k| k.starts_with("x@L4:dot:owner_go_out_of_scope#"))));
-        },
+        |d| parted(d, "x@L2:dot:acquire", "x@L5:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -230,7 +209,7 @@ fn binding_of_a_while_with_one_later_test_ends_apart() {
     v.clear();
 }
 "#,
-        |d| parted(d, "s@L2:dot:acquire", "s@L5:dot:owner_go_out_of_scope"),
+        |d| parted(d, "s@L2:dot:acquire", "s@L5:dot:owner_go_out_of_scope", false),
     );
 }
 
@@ -409,6 +388,90 @@ fn a_value_returned_from_a_match_arm_keeps_its_exits_mark_control() {
             assert!(d.descendants().any(|n| n.has_tag_name("line") && n.has_attribute("x1")
                 && (coord(n, "x2") - exit.0).abs() < 2.75 && (coord(n, "y2") - exit.1).abs() < 2.75
                 && (coord(n, "x1") - main.0).abs() < 2.75 && coord(n, "y1") > exit.1 - 29.));
+        },
+    );
+}
+
+#[test]
+fn binding_only_read_in_the_body_still_ends_apart() {
+    inspect_turn(
+        "ends_read",
+        r#"fn show(a: Option<String>, c: bool) {
+    if let Some(x) = a && c {
+        println!("{x}");
+    }
+}
+"#,
+        |d| parted(d, "x@L2:dot:acquire", "x@L4:dot:owner_go_out_of_scope", true),
+    );
+}
+
+#[test]
+fn each_end_says_which_way_the_condition_went() {
+    inspect_turn(
+        "ends_read_words",
+        r#"fn f(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
+    if let Some(x) = a && b? && c {
+        Some(x.len())
+    } else {
+        None
+    }
+}
+"#,
+        |d| {
+            let text = |key: &str| port_id(d, key).attribute(replay::TEXT).unwrap().to_owned();
+            let end = "x goes out of scope. Its resource is dropped.";
+            assert_eq!(text("x@L4:dot:owner_go_out_of_scope"), format!("When the condition is true, {end}"));
+            assert_eq!(
+                text("x@L4:dot:owner_go_out_of_scope#2"),
+                format!("If x is bound and the condition is false, {end}")
+            );
+            assert_eq!(text("x@L2:dot:owner_go_out_of_scope"), format!("When matching Some and ? fails, {end}"));
+        },
+    );
+}
+
+#[test]
+fn return_from_the_body_keeps_off_the_failing_path() {
+    inspect_turn(
+        "ends_read_return",
+        r#"fn f(a: Option<String>, c: bool, n: u32) -> usize {
+    if let Some(x) = a && c {
+        if n == 5 {
+            return 0;
+        }
+        x.len()
+    } else {
+        2
+    }
+}
+"#,
+        |d| {
+            parted(d, "x@L2:dot:acquire", "x@L7:dot:owner_go_out_of_scope", true);
+            let body = decision_point(d, "x@L7:dot:owner_go_out_of_scope");
+            let left = decision_point(d, "x@L4:dot:exit_path_drop");
+            assert!(left.0 > body.0 + 10., "{left:?}");
+            stroke(d, (body.0, left.1 - 10.), left, false);
+        },
+    );
+}
+
+#[test]
+fn binding_the_body_leaves_alone_has_one_end_control() {
+    inspect_turn(
+        "ends_untouched",
+        r#"fn show(a: Option<String>, c: bool) {
+    if let Some(x) = a && c {
+        println!("shown");
+    }
+}
+"#,
+        |d| {
+            let (made, end) = (decision_point(d, "x@L2:dot:acquire"), decision_point(d, "x@L4:dot:owner_go_out_of_scope"));
+            stroke(d, made, end, false);
+            assert_eq!(notches(d, "x@L4:dot:owner_go_out_of_scope"), 1);
+            let ends = d.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|i| i.starts_with("x@L4:dot:"))).count();
+            assert_eq!(ends, 1);
         },
     );
 }

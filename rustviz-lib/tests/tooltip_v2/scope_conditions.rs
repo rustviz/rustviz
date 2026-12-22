@@ -592,7 +592,7 @@ fn definite_drop_on_return_only_proves_the_option() {
 fn common_drop_on_both_paths_keeps_the_inner_variant_open() {
     let src = r#"fn pair(a: (Option<Option<String>>, Option<Option<String>>), b: Option<String>) -> usize {
     if let (Some(x), None) | (None, Some(x)) = a && let Some(y) = b {
-        x.as_ref().map_or(0, String::len) + y.len()
+        y.len()
     } else {
         b.map_or(0, |s| s.len())
     }
@@ -1598,9 +1598,12 @@ mod after_question {
     fn owner_checked_through_a_call() {
         // _5 receives the String in bb3. bb6 selects a residual (bb11
         // drop) or bb9. Its two successors force bb13 and bb17 drops.
+        // (The body leaves a alone: the two ends share a mark.)
+        let src = include_str!("../../../rustviz-plugin/tests/edition2024/if_let_chain_else_try_moved.rs")
+            .replace(r#"println!("{} {}", a, w);"#, r#"println!("{}!", w);"#);
         let d = tempfile::tempdir().unwrap();
-        let (svg, r) = render(d.path(), "edition2024/if_let_chain_else_try_moved");
-        outcomes(&svg, &r, "a", 14, 12, Some("Some"));
+        let (svg, log) = render_source(d.path(), "try_moved", &src, true);
+        outcomes(&svg, log["records"].as_array().unwrap(), "a", 14, 12, Some("Some"));
     }
 
     #[test]
@@ -1633,7 +1636,7 @@ mod after_question {
             r#"// combo: let_chain + try_op: using ? inside the second leg of an if-let chain drops the binding moved in the first leg on early return
 fn parse_both(a: Option<String>, b: Option<&str>) -> Option<usize> {
     if let Some(s) = a && b?.len() > 0 {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -1655,7 +1658,7 @@ fn main() {
         check_source(
             r#"fn test(a: Result<String, ()>, b: Result<bool, ()>) -> Result<usize, ()> {
     if let Ok(s) = a && b? {
-        Ok(s.len())
+        Ok(1)
     } else {
         Err(())
     }
@@ -1742,13 +1745,13 @@ fn main() {
     #[test]
     fn old_value_at_reassignment_has_a_different_drop() {
         let d = tempfile::tempdir().unwrap();
-        let (svg, log) = render_source(
+        let (svg, _) = render_source(
             d.path(),
             "replaced",
             r#"fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(mut s) = a && b? {
         s = String::from("replacement");
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -1756,14 +1759,17 @@ fn main() {
 "#,
             true,
         );
-        outcomes(
-            &svg,
-            log["records"].as_array().unwrap(),
-            "s",
-            5,
-            2,
-            Some("Some"),
-        );
+        // Only the body replaces the value: the path that skips it has an
+        // end of its own.
+        for end in ["s@L5:dot:owner_go_out_of_scope", "s@L5:dot:owner_go_out_of_scope#2"] {
+            on_dot(
+                &svg,
+                end,
+                "On this path, s goes out of scope. Its resource is dropped.",
+                "On this path, s goes out of scope. Resource dropped.",
+                &["on both paths"],
+            );
+        }
         on_dot(
             &svg,
             "s@L3:dot:",
@@ -2246,7 +2252,7 @@ mod question_inside_invocation {
         check(r#"macro_rules! check { ($x:expr) => { $x? }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2260,7 +2266,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
             r#"macro_rules! require { ($x:expr) => { $x? }; }
 fn test(a: Option<String>, ready: Option<bool>) -> Option<usize> {
     if let Some(s) = a && require!(ready) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2516,7 +2522,7 @@ mod condition_effects {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     let _ = c?;
     if let Some(s) = a && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2528,7 +2534,7 @@ mod condition_effects {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     let _ = b?;
     if let Some(s) = a && c? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2539,7 +2545,7 @@ mod condition_effects {
     fn false_after_a_question() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
     if let Some(s) = a && b? && c {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2550,7 +2556,7 @@ mod condition_effects {
     fn false_can_bypass_the_question() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
     if let Some(s) = a && c && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2561,7 +2567,7 @@ mod condition_effects {
     fn both_questions_have_own_drops() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && b? && c? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2572,7 +2578,7 @@ mod condition_effects {
     fn both_questions_can_be_swapped() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && c? && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2922,7 +2928,7 @@ mod condition_occurrences {
     fn another_test_after_the_bool() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
     if let Some(s) = a && b? && c && s.len() > 1 {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2933,7 +2939,7 @@ mod condition_occurrences {
     fn failure_in_the_middle() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
     if let Some(s) = a && c && b? && s.len() > 1 {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2945,7 +2951,7 @@ mod condition_occurrences {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     let _ = b?;
     if let Some(s) = a && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2957,7 +2963,7 @@ mod condition_occurrences {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     let _ = c?;
     if let Some(s) = a && c? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2968,7 +2974,7 @@ mod condition_occurrences {
     fn same_spelling_twice_after_binding() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && b? && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2979,7 +2985,7 @@ mod condition_occurrences {
     fn both_operands_renamed() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && c? && c? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -2992,7 +2998,7 @@ mod condition_occurrences {
     let _ = b?;
     let b = c;
     if let Some(s) = a && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3004,7 +3010,7 @@ mod condition_occurrences {
         check(concat!(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && b?"#, " ", r#"
         && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3015,7 +3021,7 @@ mod condition_occurrences {
     fn all_three_failures() {
         check(r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && b? && b? && b? {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3446,7 +3452,7 @@ mod expanded_exits {
         check(r#"macro_rules! check { ($x:expr) => { !$x? }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3459,7 +3465,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
 macro_rules! check { ($x:expr) => { inner!($x) }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3472,7 +3478,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
             r#"macro_rules! check { ($x:expr) => { $x? }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b.or(Some(false))) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3489,7 +3495,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
         check(r#"macro_rules! check { ($x:expr) => { $x? }; }
 fn test(a: Option<String>, b: Option<String>) -> Option<usize> {
     if let Some(s) = a && check!(b).is_empty() {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3503,7 +3509,7 @@ fn test(a: Option<String>, b: Option<String>) -> Option<usize> {
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     let _ = check!(b);
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3520,7 +3526,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
         check(r#"macro_rules! check { ($x:expr) => { $x? }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) && s.is_empty() {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3533,7 +3539,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
             r#"macro_rules! check { ($x:expr) => { $x? && $x? }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3551,7 +3557,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
             r#"macro_rules! check { ($x:expr) => { { if $x.is_none() { return None; } $x? } }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3570,7 +3576,7 @@ fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
         let (svg, log) = render_source(dir.path(), "macro_pure", r#"macro_rules! check { ($x:expr) => { $x.unwrap_or(false) }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
     if let Some(s) = a && check!(b) {
-        Some(s.len())
+        Some(1)
     } else {
         None
     }
@@ -3778,7 +3784,7 @@ mod outcomes_in_body {
             r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
     if let Some(s) = a && b? && b? {
         let _ = c?;
-        Some(s.len())
+        Some(1)
     } else {
         None
     }

@@ -155,6 +155,19 @@ fn crossing(b: &SingleBody, d: &SingleDot, test: Location, from: &PendingArm, to
     Some(vec![ink(start, mid, state, rows), ink(mid, end, arrives, rows)])
 }
 
+/// The join on the lane of the dot `i` that closes the last lane beside it
+/// with a point of the place before `test`. (Only where the lane goes on
+/// usable, as the crossing is drawn.)
+fn nested_join(b: &SingleBody, i: usize, test: Location, on: &PendingStroke, dots: &[SingleDot]) -> Option<usize> {
+    let d = &dots[i];
+    let PendingStroke::Arm(lane) = on else { return None };
+    let ran = dots.iter().filter(|p| p.hash == d.hash && !p.dead && !p.exit_spur && p.body == d.body && p.x != d.x && p.y > d.y && before(b, p, test))
+        .map(|p| p.y).max()?;
+    let (j, join) = dots.iter().enumerate().filter(|(_, p)| p.hash == d.hash && p.x == d.x && p.y >= ran && p.events.contains(&"branch_join"))
+        .min_by_key(|(_, p)| p.y)?;
+    lane.segments.iter().any(|s| s.seg.p1 == point(join) && s.seg.p1.0 == s.seg.p2.0 && !layout::state_is_dashed(&s.seg.state)).then_some(j)
+}
+
 pub(super) fn route(
     dots: &[SingleDot],
     strokes: &mut Vec<PendingStroke>,
@@ -193,6 +206,11 @@ pub(super) fn route(
                     continue;
                 }
                 if let Some(on) = on(d) { keep(i, on); }
+            }
+            // (An `if` inside the condition ran on lanes of its own below
+            // that point: the path goes on from where they meet.)
+            for (i, on) in last.values_mut() {
+                if let Some(j) = nested_join(b, *i, test, &strokes[*on], dots) { *i = j; }
             }
             let marked: BTreeSet<u64> = last.keys().copied().collect();
             for (i, on) in last.into_values() {

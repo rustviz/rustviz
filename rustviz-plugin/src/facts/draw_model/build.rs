@@ -3304,18 +3304,25 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
             // joins nothing to; it never leaves.)
             let try_value = |a: &SourceArm| matches!(tcx.hir_node(a.branch), rustc_hir::Node::Expr(rustc_hir::Expr {
                 kind: rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)), .. })) && !arm_only_returns(tcx, *a);
+            // (Nor does an arm whose path goes on to the test of the branch's
+            // value without a jump there, because no other arm meets it:
+            // `c && (if n > 3 { break } else { s.len() > 1 })`.)
+            // (Not the test that leads into a written arm.)
+            let enters = |arm: &SourceArm, at: rustc_middle::mir::Location| !try_value(arm)
+                && facts.switches.iter().any(|s| s.branch == Some(branch) && s.edge.switch.block == at.block);
+            let outside = |arm: &SourceArm| samples.iter().filter(|s| s.leg.contains(arm)).filter_map(|s| point_locations(s.input).first().copied())
+                .find(|&at| !enters(arm, at) && !crate::facts::control::enclosing_arms(tcx, body.location_to_hir_id(at), false).contains(arm));
+            let value = |a: &SourceArm| try_value(a) || join.is_none() && outside(a).is_some_and(|at| body.source_info(at).span == tcx.hir_span(branch)
+                && body.stmt_at(at).right().is_some_and(|end| matches!(end.kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. })));
             let leaving_here: Vec<SourceArm> = entered.iter().copied()
-                .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a) && !try_value(a)).collect();
+                .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a) && !value(a)).collect();
             let leaves = !leaving_here.is_empty();
             // (Its path goes on as the leg the `?` is on from the first
             // point of it outside the arm's code, the `?` expression's
             // use: the arm resumes that leg there.)
             if leaves {
-                for arm in entered.iter().copied().filter(|a| a.branch == branch && try_value(a)) {
-                    let resumed = samples.iter().filter(|s| s.leg.contains(&arm)).filter_map(|s| point_locations(s.input).first().copied())
-                        .find(|&at| !crate::facts::control::enclosing_arms(tcx, body.location_to_hir_id(at), false).contains(&arm)
-                            && facts.legs.arm(arm).is_some_and(|_| true));
-                    if let Some(to) = resumed { resumes.push((arm, to)); }
+                for arm in entered.iter().copied().filter(|a| a.branch == branch && value(a) && facts.legs.arm(*a).is_some()) {
+                    if let Some(to) = outside(&arm) { resumes.push((arm, to)); }
                 }
             }
             leaving_arms.extend(leaving_here);
@@ -3502,6 +3509,27 @@ fn committed_binding_arm<'tcx>(
     None
 }
 
+/// The blocks of `arm`'s own path to the join where it meets another arm of
+/// its branch: those only it leads to that go on to the join. None if it
+/// always leaves (`break`, `return`).
+fn steps_to_join(body: &Body<'_>, facts: &BodyFacts, arm: SourceArm) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    let Some(join) = facts.legs.join(arm.branch).map(|at| at.block) else { return BTreeSet::new() };
+    let doms = body.basic_blocks.dominators();
+    // (`None`: this way in doesn't get there.)
+    let steps = |entry: SegmentPoint| {
+        let SegmentPoint::Edge { to, .. } = entry else { return None };
+        let mut steps = BTreeSet::new();
+        let mut work = vec![join];
+        while let Some(block) = work.pop() {
+            work.extend(crate::facts::graph::borrow_predecessors(body, block).iter().copied().filter(|&from| from != join && doms.dominates(to.block, from) && steps.insert(from)));
+        }
+        (to.block == join || !steps.is_empty()).then_some(steps)
+    };
+    let (own, others): (Vec<_>, Vec<_>) = facts.legs.entries().filter(|(a, _)| a.branch == arm.branch).partition(|(a, _)| *a == arm);
+    if !others.iter().any(|&(_, entry)| steps(entry).is_some()) { return BTreeSet::new(); }
+    own.into_iter().filter_map(|(_, entry)| steps(entry)).flatten().collect()
+}
+
 /// Stage 9a: initializes `Routes` with branch exits, continuing/returning arm flags,
 /// early-exit paths, loop exit targets, and `for`-loop head metadata.
 fn populate_route_exits_and_loops<'a, 'tcx>(
@@ -3601,6 +3629,10 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
     // Task B: a loop arm that goes on after the loop (`continuations`)
     // is still its own arm on the code written in it (`break k;`'s
     // move of k): MIR's location there is HIR-enclosed by the arm.
+    // (And on every step of its path to the branch's join, whose end MIR
+    // gives to no code of the arm: `if c { if d { break; } … } else { … }`
+    // goes on past the loop only by the `break` nested in it.)
+    let own_steps: BTreeMap<_, _> = continuations.iter().map(|&arm| ((branch_key(arm.branch), arm.index), steps_to_join(body, facts, arm))).collect();
     for (index, sample) in samples.iter().enumerate() {
         let Some(at) = point_locations(sample.output).first().copied() else { continue };
         let hir = body.location_to_hir_id(at);
@@ -3619,7 +3651,8 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         // (And what ends on the way into it, a loan only the other path goes
         // on using: the edge from the test is the arm's own path already.)
         let enters = |arm: &SourceArm| crate::text_oracle::v2::enabled() && matches!(sample.boundary, LegBoundary::ArmEntry(a) if a == *arm);
-        let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm) && (enclosing.contains(arm) || enters(arm))).collect();
+        let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm)
+            && (enclosing.contains(arm) || enters(arm) || own_steps[&(branch_key(arm.branch), arm.index)].contains(&at.block))).collect();
         // (A guarded arm's attempt: its pattern's bindings and its guard,
         // on a path the scrutinee's test sent there and no other arm of
         // the branch has taken; in a `match` written in the code, not a
@@ -4573,7 +4606,9 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .filter(|(_, s)| s.leg.iter().any(|a| a.branch == *branch && !continuations.contains(a)))
             .map(|(i, s)| routes.exit_rows.get(&i).copied().unwrap_or(s.row)).max()).flatten();
         // (Only where MIR has a join: when every arm returns, nothing joins.
-        let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
+        let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some()
+            // (Or an arm goes on without a jump.)
+            || resumes.iter().any(|(arm, _)| arm.branch == *branch) && !is_macro_expansion(tcx.hir_span(*branch)));
         // Arms in a loop's body that come together again meet at the end of
         // their own expression, as they do outside a loop. (Where one arm
         // alone goes on, the code after the join is still on its leg: its

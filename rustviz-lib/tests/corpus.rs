@@ -32640,8 +32640,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // drops x on that edge (`Drop(_4)`): its resource is dropped there too.
     TooltipExpect {
         name: "edition2024/chain_multiline_split_1291",
-        must_contain: &["On the If path and the path where o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped."],
-        must_not_contain: &["If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
+        must_contain: &[
+            "On the If path, x goes out of scope. Its resource is dropped.",
+            "If o matches Some(x) and a later part of the condition is false: x goes out of scope. Its resource is dropped.",
+        ],
+        must_not_contain: &["=If o matches Some(x) and a later part of the condition is false: x goes out of scope."],
     },
     // fubatch1 item 10: one note for L8's code that never runs, not a
     // second overlapping one about the same path.
@@ -75247,10 +75250,12 @@ fn s4fix1_class1_binding_scope_end_only_on_bound_paths() {
     );
 
     let shadow_tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_shadowing_binding").timeline_panel_string());
-    assert!(
-        shadow_tips.iter().any(|t| t == "On the If path and the path where p matches Some(a) and a later part of the condition is false: a₂ goes out of scope. Its resource is dropped."),
-        "missing bound-path drop for `a₂`: {shadow_tips:#?}"
-    );
+    for end in [
+        "On the If path, a₂ goes out of scope. Its resource is dropped.",
+        "If p matches Some(a) and a later part of the condition is false: a₂ goes out of scope. Its resource is dropped.",
+    ] {
+        assert!(shadow_tips.iter().any(|t| t == end), "missing bound-path drop for `a₂`, {end}: {shadow_tips:#?}");
+    }
     assert!(
         !shadow_tips.iter().any(|t| t.contains("On the Else and If paths: a₂ goes out of scope")),
         "false Else-path scope end for `a₂`: {shadow_tips:#?}"
@@ -75440,10 +75445,12 @@ fn s4fix1_class5_one_offs_guard_else_if_try_and_deref_receiver() {
 #[test]
 fn txfix2_class1_reused_name_scope_end_only_where_bound() {
     let tips = timeline_tooltips(&run_with_local_backend("edition2024/if_let_chain_reused_name").timeline_panel_string());
-    assert!(
-        tips.iter().any(|t| t == "On the If path and the path where p matches Some(a) and a later part of the condition is false: a goes out of scope. Its resource is dropped."),
-        "missing bound-path scope end for the chain's `a`: {tips:#?}"
-    );
+    for end in [
+        "On the If path, a goes out of scope. Its resource is dropped.",
+        "If p matches Some(a) and a later part of the condition is false: a goes out of scope. Its resource is dropped.",
+    ] {
+        assert!(tips.iter().any(|t| t == end), "missing bound-path scope end for the chain's `a`, {end}: {tips:#?}");
+    }
     assert!(
         !tips.iter().any(|t| t.contains("On the Else and If paths: a goes out of scope")),
         "false Else-path scope end (p is None there, a never bound): {tips:#?}"

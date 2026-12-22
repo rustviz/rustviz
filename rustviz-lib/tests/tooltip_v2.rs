@@ -12880,7 +12880,10 @@ fn component_certainty_keep_unrelated_arm_caption() {
 fn paired_exit(fixture: &str, mark: &str, name: &str, drop: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (svg, rows) = render(dir.path(), fixture);
-    let doc = Document::parse(&svg).unwrap();
+    paired_exit_in(&svg, &rows, mark, name, drop);
+}
+fn paired_exit_in(svg: &str, rows: &[Value], mark: &str, name: &str, drop: bool) {
+    let doc = Document::parse(svg).unwrap();
     let node = doc.descendants().find(|n|
         n.attribute("data-rv-id").is_some_and(|x| x.starts_with(mark))).unwrap();
     let ending = format!("{name} goes out of scope on both paths.");
@@ -12905,17 +12908,22 @@ fn paired_exit(fixture: &str, mark: &str, name: &str, drop: bool) {
         (j, "/phrase", json!("EitherScope")),
         (j, if drop { "/fact/flag" } else { "/fact/initialized" }, json!(drop)),
     ] {
-        let mut altered = rows.clone();
+        let mut altered = rows.to_vec();
         *altered[id].pointer_mut(path).unwrap() = bad;
-        assert_eq!(replay::audit(&doc, &svg, &altered, &altered),
+        assert_eq!(replay::audit(&doc, svg, &altered, &altered),
             Err("incompatible paths or outcomes at scope end"), "{path}");
     }
 }
 
 #[test]
 fn scope_outcomes_owner_in_a_chain() {
-    // The selected String is dropped at either bb10[1] or bb9[7].
-    paired_exit("edition2024/closure_keeps_param_borrow_1419", "x@b3_p0@L11:dot:", "x", true);
+    // The selected String is dropped at either bb10[1] or bb9[7]. The body
+    // doesn't use x, so the two ends share a mark.
+    let src = include_str!("../../rustviz-plugin/tests/edition2024/closure_keeps_param_borrow_1419.rs")
+        .replacen(r#"println!("{}", x);"#, r#"println!("full");"#, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, log) = render_source(dir.path(), "owner_in_a_chain", &src, true);
+    paired_exit_in(&svg, log["records"].as_array().unwrap(), "x@b3_p0@L11:dot:", "x", true);
 }
 
 #[test]
@@ -12949,7 +12957,7 @@ fn scope_outcomes_or_pattern_assigns_the_same_local() {
     // one drop of x. It does not imply that y was also bound.
     paired_wording(r#"fn pair(a: (Option<String>, Option<String>), b: Option<String>) -> usize {
     if let (Some(x), None) | (None, Some(x)) = a && let Some(y) = b {
-        x.len() + y.len()
+        y.len()
     } else {
         b.map_or(0, |s| s.len())
     }

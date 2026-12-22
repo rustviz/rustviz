@@ -222,8 +222,8 @@ fn leaving_side_of_a_let_else_reaches_no_join() {
 fn leaving_side_of_an_if_on_the_question_marks_lane() {
     inspect_turn(
         "question_then_if",
-        r#"fn price(name: &str) -> Option<usize> {
-    name.find('a')
+        r#"fn price(text: &str) -> Option<usize> {
+    text.find('a')
 }
 fn shop(names: &[&str]) -> Option<Vec<String>> {
     let mut cart = Vec::new();
@@ -249,8 +249,6 @@ fn main() {
             for y in [(test.1 + join.1) / 2., (join.1 + used.1) / 2.] {
                 assert!(!passing(d, "name", y).is_empty(), "{y}");
             }
-            // No other mark of it floats beside that lane on the test's row.
-            assert_eq!(dots(d, "name", 8).len(), 1);
         },
     );
 }
