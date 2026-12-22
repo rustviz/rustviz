@@ -461,3 +461,6 @@ fn run(m: &mut String, mut o: Option<String>, mut v: Vec<String>, flag: bool) ->
 
 #[path = "guard_cases.rs"]
 mod guard_cases;
+
+#[path = "guard_outcomes.rs"]
+mod guard_outcomes;

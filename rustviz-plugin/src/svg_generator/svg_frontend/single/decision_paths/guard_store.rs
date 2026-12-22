@@ -4,7 +4,7 @@ use super::*;
 /// The dummy arm edge of a guarded irrefutable pattern can skip an
 /// assignment in unfiltered MIR. Only real, forward predecessors can
 /// enter this read. Check them all, failing closed at another entry.
-fn required(b: &SingleBody, at: Location, read: Location) -> bool {
+pub(super) fn required(b: &SingleBody, at: Location, read: Location) -> bool {
     let cfg = &b.model.exec_order;
     if !cfg.strictly_acyclic_reaches(at, read) {
         return false;

@@ -4,6 +4,8 @@
 use super::*;
 use crate::facts::draw_model::{EdgeKind, EffectSlot};
 
+#[path = "guard_fall.rs"]
+mod guard_fall;
 #[path = "guard_store.rs"]
 mod guard_store;
 type Key = (BranchId, usize);
@@ -427,7 +429,16 @@ fn reroot(
         q.p1.1 = if bend { to.1 + 4. } else { from.1 };
         line.0 = q.p1;
         (if bend { to.0 - 2.5 } else { to.0 }, q.p1.1)
-    } else if straight && !r.rap.is_mut() {
+    } else if straight
+        && (!r.rap.is_mut()
+            || r.rap.is_ref()
+                && matches!(
+                    determine_owner_line_styles(&r.rap, &prefix[j].seg.state),
+                    OwnerLine::Hollow
+                ))
+    {
+        // A reassignable reference binding can still have a hollow
+        // rail. Finish both sides under the disk in that case too.
         (to.0 - 2.5, to.1)
     } else {
         to
@@ -713,4 +724,5 @@ pub(super) fn route(
             }
         }
     }
+    guard_fall::route(dots, strokes, lines, bodies);
 }
