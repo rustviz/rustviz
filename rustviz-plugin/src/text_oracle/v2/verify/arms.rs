@@ -444,8 +444,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
         } else {
             self.tuple_test(*p,def,v.name.as_str()).unwrap_or_else(||Choice::Variant(v.name.to_string()))
         };
+        let tested = match choice {
+            Choice::Variant(_) => self.pattern_subject(split, def, *p, v.def_id),
+            _ => None,
+        };
         Some(Cue::Enum {
             source,
+            tested,
             def: format!("{def:?}"),
             value: d.val.to_string(),
             selected: v.def_id,

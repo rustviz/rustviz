@@ -14,6 +14,10 @@ mod temporary_receipts;
 mod shadow_identity;
 #[path = "tooltip_v2/pattern_declarations.rs"]
 mod pattern_declarations;
+#[path = "tooltip_v2/same_row_tests.rs"]
+mod same_row_tests;
+#[path = "tooltip_v2/extern_never.rs"]
+mod extern_never;
 #[path = "tooltip_v2/constructed_members.rs"]
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]
@@ -7133,15 +7137,19 @@ fn rc_has_no_deref_mut_and_the_drop_trait_is_not_an_ordinary_call() {
             && r["fact"]["dest"]["name"] == "b"
             && r["explain"]=="b now owns an Rc."
     ));
-    let (_, rows) = render(dir.path(), "c15_09_drop_early");
-    assert!(rows
-        .iter()
-        .any(|r| r["fact"]["to"]["Call"]["explicit_drop"] == true
+    let (svg, rows) = render(dir.path(), "c15_09_drop_early");
+    // The argument moves into std::mem::drop at bb2[5]. A warning
+    // against an explicit destructor call would misdescribe this line.
+    assert!(rows.iter().any(|r| {
+        r["fact"]["to"]["Call"]["explicit_drop"] == true
             && r["fact"]["kind"] == "Move"
-            && r["explain"]
-                .as_str()
-                .unwrap()
-                .contains("Rust forbids calling Drop::drop directly.")));
+            && r["fact"]["source"]["name"] == "c"
+            && r["mark"] == "c>drop@L13:arrow:move"
+            && r["route"] == json!(["bb2[4]", "bb2[5]"])
+            && r["explain"] == "Move from c to drop."
+            && r["brief"] == "Move from c to drop."
+    }));
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
 }
 
 #[test]
@@ -13014,7 +13022,9 @@ fn capture_transfer_argument_and_invocation_end_have_different_witnesses() {
     let index = |id: &str| rows.iter().position(|r| r["body"] == 5 &&
         r["mark"].as_str().unwrap().starts_with(id)).unwrap();
     let (i, j) = (index("v@L20:dot:"), index("v@L22:dot:"));
-    let call = "Inside the closure, move from the captured v to drop. Rust forbids calling Drop::drop directly.";
+    let call = "Inside the closure, move from the captured v to drop.";
+    assert_eq!(rows[i]["fact"]["to"]["Call"]["explicit_drop"], true);
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
     assert_eq!(rows[i]["route"], json!(["bb1[4]", "bb1[5]"]));
     assert_eq!(rows[i]["fact"]["to"]["Call"]["argument"], 1);
     assert_eq!(rows[j]["capture_moved"], "bb1[4]");
@@ -14932,7 +14942,9 @@ fn result_condition_later_test_in_chain() {
     // _5 is bound on the first Some. Either the None leg of
     // bb4 or the false leg of bb6 takes it to bb10.
     let cases = [
-        ("Point(At(bb8[5]))", "When matching Some and matching Some and n > 0, "),
+        // bb2 takes discriminant(_1), bb4 discriminant((*_6))
+        // after _6 = &mut _2. Both Some edges lead to bb6.
+        ("Point(At(bb8[5]))", "When o and y match Some and n > 0, "),
         ("Point(At(bb10[1]))", "When the first Some matches but a later test fails, "),
     ];
     for (point, heading) in cases {

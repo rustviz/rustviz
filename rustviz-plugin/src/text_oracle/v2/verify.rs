@@ -22,6 +22,7 @@ fn only<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 mod aggregate;
 pub(super) mod break_inputs;
 mod arms;
+mod pattern_subject;
 mod source_path;
 pub(super) mod scope_exit;
 mod attachment;
@@ -727,6 +728,7 @@ struct Compiler<'a, 'tcx> {
     bwf: &'tcx BodyWithBorrowckFacts<'tcx>,
     raw: &'a holders::Body,
     input_scope: std::cell::OnceCell<Option<demand::InputDemand>>,
+    pattern_peers: std::cell::OnceCell<BTreeMap<Location, pattern_subject::Peer>>,
     capture_inputs: BTreeSet<Local>,
     exposed: BTreeSet<Local>,
     next: BTreeMap<Location, Vec<Location>>,
@@ -1146,6 +1148,7 @@ pub(super) fn prove<'tcx>(
         phases: Default::default(),
         uses:binding::Uses::read(tcx,mir),
         input_scope: Default::default(),
+        pattern_peers: Default::default(),
         capture_inputs,
         shadowed,
         inline: None,

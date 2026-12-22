@@ -344,23 +344,28 @@ impl Compiler<'_, '_> {
     // can locate cleanup at the end of an if-let's successful block.
     // Compare HIR constructor identities with the MIR discriminant.
     fn selected_pattern(&self, cue: &Cue, pat: &hir::Pat<'_>) -> bool {
+        use hir::{PatKind,PatExpr,PatExprKind};
+        if let PatKind::Expr(PatExpr { kind: PatExprKind::Lit { lit, negated:false }, .. }) = pat.kind {
+            return matches!((&lit.node,cue),
+                (rustc_ast::LitKind::Int(value,_),Cue::Pattern{number,otherwise:false,..})
+                if value.get().to_string()==*number)
+        }
+        let Cue::Enum { selected, .. } = cue else { return false };
+        self.pattern_constructor(pat) == Some(*selected)
+    }
+
+    pub(super) fn pattern_constructor(&self, pat: &hir::Pat<'_>) -> Option<hir::def_id::DefId> {
         use hir::def::{DefKind,Res};
         use hir::{PatKind,PatExpr,PatExprKind};
         let (path, node) = match pat.kind {
-            PatKind::Expr(PatExpr { kind: PatExprKind::Lit { lit, negated:false }, .. }) => {
-                return matches!((&lit.node,cue),
-                    (rustc_ast::LitKind::Int(value,_),Cue::Pattern{number,otherwise:false,..})
-                    if value.get().to_string()==*number)
-            }
             PatKind::TupleStruct(ref q,..) | PatKind::Struct(ref q,..) => (q,pat.hir_id),
             PatKind::Expr(PatExpr { kind: PatExprKind::Path(ref q),hir_id,.. }) => (q,*hir_id),
-            _ => return false,
+            _ => return None,
         };
-        let Cue::Enum { selected, .. } = cue else { return false };
         match self.tcx.typeck(node.owner).qpath_res(path,node) {
-            Res::Def(DefKind::Ctor(..), id) => self.tcx.parent(id)==*selected,
-            Res::Def(DefKind::Variant, id) => id==*selected,
-            _ => false,
+            Res::Def(DefKind::Ctor(..), id) => Some(self.tcx.parent(id)),
+            Res::Def(DefKind::Variant, id) => Some(id),
+            _ => None,
         }
     }
 

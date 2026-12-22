@@ -3040,6 +3040,58 @@ fn pattern_actions<'a, 'b>(
     Ok(actions)
 }
 
+// Read the pair back from the submitted records. The two points
+// must disagree only on the leg of the later switch. Keep the
+// common first test tied to the actual store, mark, and both styles.
+fn shared_pattern(first:&Value, next:&Value, p:&Value, all:&[Value]) -> Option<()> {
+    let fact=&first["fact"];
+    let place=&fact["place"];
+    let name=place["name"].as_str()?;
+    let subject=p["subject"].as_str()?;
+    let variant=p["variant"].as_str()?;
+    let test=p["test"].as_str()?;
+    let split=p["split"].as_str()?;
+    let bind=p["bind"].as_str()?;
+    let [a,x]=first["cue"]["All"].as_array()?.as_slice() else {return None};
+    let [b,y]=next["cue"]["All"].as_array()?.as_slice() else {return None};
+    let initial=&a[2]["Enum"];
+    let source=&initial["tested"];
+    let edge=format!("{test} -> {}",a[1].as_str()?);
+    if a!=b || test==split || a[0]!=test || source["split"]!=test || source["other"]!=split
+        || source["place"]["name"]!=subject || initial["choice"]["Variant"]!=variant
+        || source["mismatch"]!=false || x[1]==y[1]
+        || x[2]["Enum"]["value"]==y[2]["Enum"]["value"]
+        || x[2]["Enum"]["choice"]["Variant"]==y[2]["Enum"]["choice"]["Variant"]
+        || fact["kind"]!="StorageEnd" || fact["initialized"]!=true || fact.get("parameter").is_some()
+        || !place["id"]["projection"].as_array()?.is_empty()
+        || first["witness"]==next["witness"] || first["id"]==next["id"]
+        || !["body","panel","mark","node","fact"].iter().all(|&k|first[k]==next[k])
+        || next["phrase"]!="FirstMatchEnd"
+        || first["explain"]!=format!("When {subject} matches {variant},")
+        || first["brief"]!=first["explain"]
+        || next["explain"]!=format!("{name} goes out of scope.")
+        || next["brief"]!=format!("{name} leaves scope.")
+        || !all.iter().any(|v|v["body"]==first["body"] && v["fact"]["kind"]=="Store"
+            && v["fact"]["dest"]==*place && v["witness"]==format!("Point(At({bind}))")
+            && v["cue"]==a[2] && v["arm"]==edge) {
+        return None
+    }
+    for (z,term) in [(first,x),(next,y)] {
+        let later=&term[2]["Enum"];
+        let tested=&later["tested"];
+        if term[0]!=split || tested["split"]!=split || tested["other"]!=test
+            || tested["place"]!=source["place"] || !later["choice"]["Variant"].is_string()
+            || z["arm"]!=format!("{split} -> {}",term[1].as_str()?)
+            || !z["witness"].as_str()?.starts_with("Point(At(")
+            || z.get("early_exits").is_some()
+            || !z["drop_regions"].as_array()?.is_empty()
+            || !["label","capture","contrast","both","approach","expansion"].iter().all(|&k|z[k].is_null()) {
+            return None
+        }
+    }
+    Some(())
+}
+
 fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
     for (i,r) in lines.iter().enumerate() {
         if !r["drop_sequence"].is_null(){
@@ -3294,6 +3346,12 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             continue
         }
         if r["phrase"].is_null(){i+=1;continue}
+        if let Some(p)=r["phrase"].get("SharedPattern") {
+            let q=*lines.get(i+1).ok_or("missing repeated test at shared end")?;
+            shared_pattern(r,q,p,all).ok_or("different pattern, binding or exit")?;
+            i+=2;
+            continue
+        }
         if let Some(p)=r["phrase"].get("FirstMatch") {
             let q=*lines.get(i+1).ok_or("missing shared binding exit")?;
             let written=p["written"].as_str().ok_or("missing first match method")?;

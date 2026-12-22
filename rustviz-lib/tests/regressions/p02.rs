@@ -638,16 +638,19 @@ pub const PROGRAMS: &[Program] = &[
         note: "h.0 is only written on L14, after the arms; and drop(h) doesn't call Drop::drop by name",
         must_contain: &[
             ("b@L9:dot", "When c is true, the immutable borrow of b ends when drop returns."),
+            ("h>drop@L9:arrow", "When c is true, move from h to drop."),
             ("h@L14:dot", "drops h only if it still holds a value."),
             ("b@L10:dot", "When c is true, push borrows b mutably"),
         ],
-        must_not_contain: &[("b@L13:dot", "ends"), ("b@L7:dot", "ends")],
+        must_not_contain: &[
+            ("b@L13:dot", "ends"),
+            ("b@L7:dot", "ends"),
+            ("h>drop@L9:arrow", "Rust forbids calling Drop::drop directly."),
+        ],
         lines: &[ReadOnly("b", 7, 8), Usable("b", 14, 16), ReadOnly("a", 14, 16), NoNotch("h", 14), Notch("h", 16)],
         known_wrong: &[
             // Right: nothing on L8. On L14: "h.0 now holds an immutable reference to a."
             ("h.0@L8:dot", "When c is true, h.0 receives an immutable reference to a."),
-            // Right: only "When c is true, move from h to drop."
-            ("h>drop@L9:arrow", "Rust forbids calling Drop::drop directly."),
         ],
         ..PROGRAM
     },

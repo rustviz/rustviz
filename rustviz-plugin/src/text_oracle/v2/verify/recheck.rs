@@ -216,6 +216,8 @@ impl Compiler<'_, '_> {
     // edge taken by each of them, including the otherwise successor.
     fn test_label(&self,(test,to):Edge,cue:&Cue)->Option<()>{
         let value=match cue{
+            Cue::Enum { tested: Some(input), .. } =>
+                return self.check_pattern_subject(test, to, cue, input),
             Cue::AssertSuccess{mac,failure}=>return self.check_report((test,to),mac,Some(failure)),
             Cue::AssertFailure{mac}=>return self.check_report((test,to),mac,None),
             Cue::Boolean{value,..}|Cue::LiteralTest{value,..}|Cue::CallTest{value,..}|
