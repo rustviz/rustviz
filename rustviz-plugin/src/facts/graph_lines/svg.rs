@@ -41,10 +41,13 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn]) -> String {
                 let _ = write!(path, "L{} {}", if to == b { xb } else { xl }, y(to));
                 let lost = p.state == NOTHING || p.state.starts_with("maybe") || p.state.starts_with("partly");
                 let stroke = |w: f64, dash: &str, c: &str| format!("<path d='{path}' fill='none' stroke='{c}' stroke-width='{w}' stroke-linejoin='round'{dash}/>");
-                body.push_str(&if lost || waits(d, p, from, to) { stroke(2.0, " stroke-dasharray='4 4'", color) }
+                // (A path that waits keeps its brush, dashed; one without a
+                // usable value is a thin dashed line.)
+                let dash = if waits(d, p, from, to) { " stroke-dasharray='6 5'" } else { "" };
+                body.push_str(&if lost { stroke(2.0, " stroke-dasharray='3 4'", color) }
                     else if p.state.ends_with("+mut") { stroke(3.0, " stroke-dasharray='1.5 4' stroke-linecap='round'", color) }
-                    else if p.state.ends_with("+shared") || !d.writable { stroke(5.0, "", color) + &stroke(2.2, "", "#fff") }
-                    else { stroke(5.0, "", color) });
+                    else if p.state.ends_with("+shared") || !d.writable { stroke(5.0, dash, color) + &stroke(2.2, "", "#fff") }
+                    else { stroke(5.0, dash, color) });
             }
         }
         for dot in &d.dots {
