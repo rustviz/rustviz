@@ -171,6 +171,9 @@ pub struct Mark {
     pub brief: String,
     /// A stroke drawn as two thin sides, not as a filled bar.
     pub hollow: bool,
+    /// A header's text: its middle, its baseline and its number of letters
+    /// (`size|*size` for a reference).
+    pub header: Option<(f64, f64, usize)>,
     /// A stroke's dash pattern (`stroke-dasharray`): empty when solid.
     pub dash: Vec<f64>,
     /// The x and y ranges of what it draws (circles' centres, line and
@@ -289,6 +292,9 @@ pub fn marks(svg: &str) -> Vec<Mark> {
                 d.split(';').next().unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect()
             }).unwrap_or_default(),
             hollow: n.descendants().any(is_hollow) || hollow_sides.contains(a("data-rv-id")),
+            header: a("x").parse().ok().zip(a("y").parse().ok()).filter(|_| a("data-rv-kind") == "header").map(|(x, y)| {
+                (x, y, n.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).flat_map(|t| t.trim().chars()).count())
+            }),
             xs: range(&xs),
             ys: range(&ys),
         });
