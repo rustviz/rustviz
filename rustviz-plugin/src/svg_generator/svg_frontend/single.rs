@@ -14124,7 +14124,15 @@ pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodi
 /// `compute_column_layout`: the tree `SiteLayout` places the lanes with,
 /// so the reserved width and the drawn lanes can't drift.
 pub(super) fn column_extents(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {
-    bodies.iter().flat_map(|b| &b.graph.columns).map(|c| (c.drawn.hash, (0, c.drawn.lanes.max(1) as i64 - 1))).collect()
+    if crate::facts::graph_lines::enabled() {
+        return bodies.iter().flat_map(|b| &b.graph.columns).map(|c| (c.drawn.hash, (0, c.drawn.lanes.max(1) as i64 - 1))).collect();
+    }
+    vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
+        let start = vd.fn_source_lines.get(&hash)?;
+        let body = bodies.iter().find(|b| b.function.body == start.body)?;
+        let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
+        Some((hash, layout::extent(&lane_tree(&place.plan.branches, &Leg::default()))))
+    }).collect()
 }
 
 /// Preserve display labels in ordinary figures. Where two registered
@@ -14185,8 +14193,24 @@ pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -
 /// layout slot and no header: a label over an empty column reads as a
 /// variable that exists and does nothing.
 pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeSet<u64> {
+    if crate::facts::graph_lines::enabled() {
         let drawn: BTreeSet<u64> = bodies.iter().flat_map(|b| &b.graph.columns).filter(|c| !c.drawn.pieces.is_empty() || !c.drawn.dots.is_empty()).map(|c| c.drawn.hash).collect();
-        vd.timelines.iter().filter(|(h, t)| !t.resource_access_point.is_fn() && !drawn.contains(h)).map(|(h, _)| *h).collect()
+        return vd.timelines.iter().filter(|(h, t)| !t.resource_access_point.is_fn() && !drawn.contains(h)).map(|(h, _)| *h).collect();
+    }
+    vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
+        let start = vd.fn_source_lines.get(&hash)?;
+        // A static's declaration gets a single receipt in V2. It has
+        // no local variable lifetime or scope-exit line. References
+        // to that item in other bodies keep their existing layout.
+        if matches!(&vd.timelines[&hash].resource_access_point,
+            ResourceAccessPoint::Owner(o) if o.static_def == Some(start.body))
+            && crate::text_oracle::v2::enabled() {
+            return None;
+        }
+        let body = bodies.iter().find(|b| b.function.body == start.body)?;
+        body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))
+            .is_none().then_some(hash)
+    }).collect()
 }
 
 
