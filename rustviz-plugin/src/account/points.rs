@@ -14,8 +14,11 @@ pub(crate) enum To {
     At(PlaceId),
     /// Somewhere inside: what a library call hands out (`v.first()`, `&v[0]`).
     In(PlaceId),
-    /// Something its lifetime allows: a result only the signature describes,
-    /// or a collection that may have given this reference away.
+    /// Perhaps here: a function's result, whose signature ties it to this
+    /// argument. What the function gives back, only its body knows.
+    Via(PlaceId),
+    /// Something its lifetime allows: nothing more is known, or a
+    /// collection may have given this reference away.
     Tied,
     Unknown,
 }
@@ -234,7 +237,11 @@ impl<'tcx> Account<'_, 'tcx> {
         let ty = destination.ty(&self.body.local_decls, self.tcx).ty;
         if !refers(ty) { return Some((dest, vec![])); }
         let unknown = Some((dest.clone(), vec![(vec![], BTreeSet::from([To::Tied]))]));
-        if self.library(func, args).is_none() { return unknown; }
+        if self.library(func, args).is_none() {
+            let from: BTreeSet<To> = args.iter().flat_map(|a| self.value(m, &a.node)).flat_map(|v| v.1).map(|t| match t { To::At(q) | To::In(q) | To::Via(q) => To::Via(q), t => t }).collect();
+            if from.is_empty() || from.contains(&To::Unknown) || from.contains(&To::Tied) || func.const_fn_def().is_none() { return unknown; }
+            return Some((dest, vec![(vec![], from)]));
+        }
         let mut out = BTreeSet::new();
         let mut parts: Vec<(Vec<K>, BTreeSet<To>)> = vec![];
         let inside: Vec<Ty<'tcx>> = ty.walk().filter_map(|g| match g.kind() { GenericArgKind::Type(t) if t != ty => Some(self.tcx.erase_and_anonymize_regions(t)), _ => None }).collect();

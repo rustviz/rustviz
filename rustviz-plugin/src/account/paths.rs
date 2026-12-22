@@ -279,7 +279,11 @@ impl<'tcx> Account<'_, 'tcx> {
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
               .filter(|s| self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
         if events.iter().all(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { .. } | crate::facts::Fact::TempDrop { .. } | crate::facts::Fact::HoldEnd { .. }) && self.exhausted(e.ev)) { return Some("After the last pass, ".into()); }
-        if self.every_way(row, &points, &given) { return Some(String::new()); }
+        if self.every_way(row, &points, &given) {
+            // (A guard on this row can still refuse the arm.)
+            if let Some(g) = self.guard_before(first.ev, row) { return Some(g); }
+            return Some(String::new());
+        }
         // Else the last test of each way, if all it leads to here has the event.
         let mut last: Vec<Step> = vec![];
         for way in &steps {
@@ -309,6 +313,19 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(format!("In the {} and {end} arms, ", names.join(", ")))
     }
 
+    /// The event is in an arm's body, and the arm's guard stands on this row.
+    fn guard_before(&self, ev: &Ev, row: usize) -> Option<String> {
+        use crate::row_space::RowOf;
+        let span = self.body.source_info(Self::site(ev)).span.source_callsite();
+        self.steps_of(ev).into_iter().rev().find_map(|s| {
+            let Step::Arm(a) = s else { return None };
+            let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+            let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind else { return None };
+            let g = arms.get(a.index)?.guard?;
+            if self.tcx.row_of(g.span.source_callsite()).0 != row || !arms[a.index].body.span.contains(span) { return None; }
+            Some(match self.quote(g.span).filter(|_| !matches!(g.kind, ExprKind::Let(_))) { Some(q) => format!("When {q} is true, "), None => "When the guard lets it through, ".into() })
+        })
+    }
     fn live_arms(&self, branch: HirId) -> std::collections::BTreeSet<usize> {
         let dead = self.facts.dead_arms.get(&branch);
         self.facts.switches.iter().filter(|s| s.branch == Some(branch)).filter_map(|s| s.arm)
@@ -506,6 +523,9 @@ impl<'tcx> Account<'_, 'tcx> {
     /// way of it: where that arm's code is.
     pub(super) fn beside(&self, spot: super::ways::Spot, line: usize, to: usize) -> Option<super::ways::Spot> {
         let mine = self.steps(spot.0, spot.1.map(|b| b.start_location()));
+        // (Not if its own arm runs there.)
+        let own = |l: &Location| self.bodies_around(*l).iter().any(|i| mine.contains(&Step::Arm(*i)));
+        if self.points.range(line + 1..to.max(line + 2)).flat_map(|(_, l)| l).any(own) { return None; }
         self.points.range(line + 1..=to).flat_map(|(_, l)| l).find(|l| self.bodies_around(**l).iter()
             .any(|i| mine.iter().any(|s| matches!(s, Step::Arm(a) if a.branch == i.branch && a.index != i.index)))).map(|l| (*l, None))
     }
