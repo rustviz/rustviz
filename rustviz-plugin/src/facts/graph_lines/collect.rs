@@ -1,23 +1,23 @@
 //! A body as a plain graph, for `lines`.
 use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
-use crate::facts::draw_model::{exits::{ExitPoint, ExitTarget}, Drawn};
+use super::states::{accesses, is_part, type_of, writable, Act, Made, Point, States};
+use crate::body_columns::DrawingColumns;
+use crate::facts::draw_model::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
 use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
-use crate::body_columns::DrawingColumns;
-use crate::facts::table::{FunctionStart, Init, RowPlanColumn, StateTable};
 use crate::facts::BodyFacts;
 use crate::row_space::RowOf;
 use crate::svg_generator::data::ResourceAccessPoint;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
-use rustc_mir_dataflow::Analysis;
-use rustc_middle::mir::{AggregateKind, BasicBlock, Body, FakeReadCause, Local, Location, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_borrowck::consumers::BodyWithBorrowckFacts;
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, Local, Location, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
+use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) {
-    let graph = graph(tcx, bwf, facts, table, function, jumps, drawing);
+pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) {
+    let graph = graph(tcx, bwf, facts, jumps, drawing);
     let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
     let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     let name = format!("{name}.b{}", graph.body);
@@ -27,40 +27,8 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, 
     };
     out("graph", graph.to_text());
     out("lines", super::lines::to_text(&drawn));
-    let dashes = if std::env::var_os("RV3_GRAPH_LINES_DASH").is_some_and(|v| v == "one") { super::svg::Dashes::One } else { super::svg::Dashes::Two };
+    let dashes = match std::env::var("RV3_GRAPH_LINES_DASH").as_deref() { Ok("one") => super::svg::Dashes::One, Ok("other") => super::svg::Dashes::Other, _ => super::svg::Dashes::Two };
     out("svg", super::svg::render(&graph, &drawn, dashes).text);
-}
-
-/// What the drawing's column stands for: the variables of one name in scopes
-/// apart, or a temporary.
-struct Shown { places: Vec<PlaceId>, temporary: bool }
-
-struct States<'a> {
-    table: &'a StateTable,
-    function: FunctionStart,
-    exists: BTreeMap<Local, BTreeSet<Location>>,
-    reads: BTreeSet<(Local, Location)>,
-    loans: Vec<Vec<(PlaceId, bool)>>,
-    made: Vec<Made>,
-    barred: super::barred::Barred,
-    /// The blocks before each block's start.
-    before: BTreeMap<BasicBlock, Vec<Location>>,
-}
-
-/// A value made for a part of a struct or tuple that is put together later:
-/// the part, the point that makes it, and the points from there on. (What
-/// is written as a constant has no point in MIR: its node stands for it.)
-struct Made { place: PlaceId, at: Option<Location>, node: Option<usize>, after: BTreeSet<Location> }
-
-/// One edge's place in MIR.
-#[derive(Clone, Copy)]
-struct Point {
-    at: SegmentPoint,
-    /// The edge is a call's own, from where its arguments are done to its
-    /// end: the call.
-    during: Option<Location>,
-    /// The node it leaves.
-    from: usize,
 }
 
 /// A part of a value that is put together at a point.
@@ -122,146 +90,7 @@ fn until(body: &Body<'_>, from: Location, done: Location) -> BTreeSet<Location> 
     after
 }
 
-impl States<'_> {
-    fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
-        let places = if temporary { &[][..] } else { std::slice::from_ref(place) };
-        self.table.row_plan_cell(self.function, RowPlanColumn { places, synthetic: temporary.then_some(place) }, at)
-    }
-
-    /// What a column shows on one side of an edge. `-`: nothing.
-    fn of(&self, column: &Shown, edge: usize, point: Point) -> String {
-        column.places.iter().map(|p| self.of_place(p, column.temporary, edge, point)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned())
-    }
-
-    fn of_place(&self, place: &PlaceId, temporary: bool, edge: usize, point: Point) -> String {
-        let at = point.at;
-        let none = || "-".to_owned();
-        // Its value is made already, but the whole it goes into isn't yet.
-        let coming = || self.made.iter().any(|m| place.local == m.place.local && place.projection.starts_with(&m.place.projection)
-            && (m.node == Some(point.from) || match at { SegmentPoint::Edge { from, .. } => m.after.contains(&from), SegmentPoint::Before(l) | SegmentPoint::After(l) => m.after.contains(&l) && Some(l) != m.at }));
-        let Some(seen) = self.cell(place, temporary, at) else { return if coming() { "soon".to_owned() } else { none() } };
-        let p = Drawn::of(seen.cell).permission();
-        if !p.has_value() && coming() { return "soon".to_owned(); }
-        // A place behind a reference is reached through it: past the
-        // reference's last use there is no way to it.
-        let behind_dead = place.projection.iter().enumerate().filter(|(_, step)| matches!(step, EndProjection::Deref))
-            .any(|(i, _)| self.cell(&PlaceId { local: place.local, projection: place.projection[..i].to_vec() }, temporary, at)
-                .is_some_and(|base| Drawn::of(base.cell).permission().reference_live == Some(false)));
-        let loans: Vec<bool> = self.loans.get(edge).into_iter().flatten().filter(|(lent, _)| lent.local == place.local
-            && (lent.projection.starts_with(&place.projection) || place.projection.starts_with(&lent.projection))).map(|l| l.1).collect();
-        // (A dead reference that is itself borrowed stays lent.)
-        let held = !loans.is_empty();
-        if !p.has_value() || (p.reference_live == Some(false) || behind_dead) && !held { return none(); }
-        // Emptied field by field, it holds nothing any more.
-        if p.init == Init::Partly && crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(self.table, self.function, place,
-            &|field| self.cell(field, false, at).and_then(|c| c.cell.ok())) { return none(); }
-        // A value stored for a variable whose `let` isn't done yet.
-        let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
-        let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
-        if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
-        // It holds its value, but what that borrows is gone.
-        let barred = self.barred.get(&place.local).is_some_and(|after| match at {
-            SegmentPoint::Edge { from, .. } => after.contains(&from),
-            SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| after.contains(p)),
-        });
-        if barred { return "barred".to_owned(); }
-        let mut s = match p.init { Init::Maybe => "maybe", Init::Partly => "partly", _ if p.partial => "partly", _ => "own" }.to_owned();
-        // (What restricts a part restricts the whole.)
-        if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
-        s
-    }
-}
-
-/// The loans the borrow checker has on each edge: the place that is lent, and
-/// whether nothing else may use it. A `&mut` for a call only keeps its place
-/// from being changed until the call begins; while the call runs, whatever
-/// it runs on the way (a closure's body), the place is the call's.
-fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Vec<(PlaceId, bool)>> {
-    use rustc_middle::mir::BorrowKind;
-    let body = &bwf.body;
-    let doms = body.basic_blocks.dominators();
-    let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
-    points.iter().map(|point| {
-        let (from, to) = match (point.during, point.at) {
-            (Some(call), _) => (None, call),
-            (_, SegmentPoint::Edge { from, to }) => (Some(from), to),
-            (_, SegmentPoint::Before(l) | SegmentPoint::After(l)) => (None, l),
-        };
-        on.seek_before_primary_effect(to);
-        let mut active: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-        if let Some(from) = from {
-            on.seek_after_primary_effect(from);
-            let out: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-            active.retain(|l| out.contains(l));
-        }
-        // (What has begun: everything up to the edge's start, or the call.)
-        let begun = point.during.or(from);
-        active.into_iter().filter_map(|l| {
-            let loan = &bwf.borrow_set.location_map()[l];
-            let exclusive = match loan.kind() { BorrowKind::Fake(_) => return None, BorrowKind::Shared => false, BorrowKind::Mut { .. } => true };
-            let begun = match loan.activation_location() {
-                TwoPhaseActivation::NotTwoPhase => true,
-                TwoPhaseActivation::NotActivated => false,
-                TwoPhaseActivation::ActivatedAt(at) => begun.is_some_and(|f| at.dominates(f, doms)),
-            };
-            Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
-        }).collect()
-    }).collect()
-}
-
-/// Where each `let` variable exists: from rustc's read of the finished
-/// binding on, until its storage ends.
-fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
-    let mut out: BTreeMap<Local, BTreeSet<Location>> = BTreeMap::new();
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        for (statement_index, st) in data.statements.iter().enumerate() {
-            let StatementKind::FakeRead(read) = &st.kind else { continue };
-            let (FakeReadCause::ForLet(_), Some(local)) = (&read.0, read.1.as_local()) else { continue };
-            let there = out.entry(local).or_default();
-            let mut work = vec![Location { block, statement_index }];
-            while let Some(at) = work.pop() {
-                if !there.insert(at) { continue; }
-                match body[at.block].statements.get(at.statement_index) {
-                    Some(s) if matches!(s.kind, StatementKind::StorageDead(l) if l == local) => {}
-                    Some(_) => work.push(at.successor_within_block()),
-                    None => work.extend(body[at.block].terminator().successors().map(|b| b.start_location())),
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Whether the place can be changed when nothing restricts it. (A `&` keeps
-/// today's look: what it points to is read only.)
-fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool {
-    use rustc_middle::ty::TyKind;
-    let decl = &body.local_decls[place.local];
-    let mut ty = decl.ty;
-    let mut variant = rustc_abi::FIRST_VARIANT;
-    let mut can = decl.mutability.is_mut();
-    for step in &place.projection {
-        match step {
-            EndProjection::Deref => {
-                if let TyKind::Ref(_, _, m) = ty.kind() { can = m.is_mut(); }
-                let Some(inner) = ty.builtin_deref(true) else { return can };
-                ty = inner;
-            }
-            EndProjection::Field(i) => ty = match ty.kind() {
-                TyKind::Adt(adt, args) => match adt.variant(variant).fields.get(rustc_abi::FieldIdx::from_usize(*i)) { Some(f) => f.ty(tcx, args), None => return can },
-                TyKind::Tuple(parts) => match parts.get(*i) { Some(t) => *t, None => return can },
-                TyKind::Closure(_, args) => match args.as_closure().upvar_tys().get(*i) { Some(t) => *t, None => return can },
-                _ => return can,
-            },
-            EndProjection::Downcast(v) => { variant = rustc_abi::VariantIdx::from_usize(*v); continue; }
-            _ => match ty.builtin_index() { Some(t) => ty = t, None => return can },
-        }
-        variant = rustc_abi::FIRST_VARIANT;
-    }
-    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
-}
-
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
     let runs = View::RuntimeNormal.visible(body);
@@ -397,64 +226,76 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         .chain(entry.iter().filter(|(b, _)| dead.contains(b)).map(|(_, &n)| n)).collect();
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
-    let states = States { table, function, exists: existence(body),
-        reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
-            .filter_map(move |(statement_index, s)| match &s.kind {
-                StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_)) => Some((r.1.as_local()?, Location { block, statement_index })),
-                _ => None,
-            })).collect(),
-        loans: loans(tcx, bwf, &points), made,
-        barred: super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect()),
-        before: body.basic_blocks.indices().map(|b| (b, seen.iter().filter(|&&p| next(p).contains(&b)).map(|&p| body.terminator_loc(p)).collect())).collect() };
+    let accesses = accesses(tcx, body);
+    let moves = MoveData::gather_moves(body, tcx, |_| true);
+    let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
+    let states = States::new(tcx, bwf, &moves, &accesses, &points, made, barred);
     for hash in hashes {
         let rap = &drawing.timelines[&hash].resource_access_point;
         if matches!(rap, ResourceAccessPoint::Function(_)) { continue; }
-        let temporary = drawing.synthetic_places.get(&hash);
-        let column = match temporary {
-            Some(p) => Shown { places: vec![p.clone()], temporary: true },
-            None => Shown { places: drawing.column_places.get(&hash).cloned().unwrap_or_default(), temporary: false },
+        // The variables of one name in scopes apart, or a temporary.
+        let column: Vec<PlaceId> = match drawing.synthetic_places.get(&hash) {
+            Some(p) => vec![p.clone()],
+            None => drawing.column_places.get(&hash).cloned().unwrap_or_default(),
         };
-        let Some(first) = column.places.first() else {
+        // (Without the marker that tells two of one name apart.)
+        let name: String = rap.name().chars().filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c)).collect();
+        let Some(first) = column.first() else {
             // (A `static` is there whenever the program runs: it has no
             // place in any body, only its row.)
-            g.columns.push(Column { name: rap.name().clone(), hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
+            g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
                 enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
             continue;
         };
-        let info = facts.columns.iter().find(|c| c.place == *first);
-        let needs_drop = info.map_or(!rap.never_drops(), |i| i.needs_drop);
+        let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
         let reference = match rap { ResourceAccessPoint::MutRef(_) => "mut", ResourceAccessPoint::StaticRef(_) => "ref", _ => "own" };
-        let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| states.of(&column, i, p)).collect();
+        let of = |edge: usize, p: Point| column.iter().map(|c| states.of(c, edge, p)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned());
+        let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
-        let enters = if column.places.iter().any(argument) { states.of(&column, usize::MAX, from_start) } else { "-".to_owned() };
-        let given = column.places.iter().any(|p| argument(p) && p.projection.is_empty());
-        let mut marks = Vec::new();
+        // (An argument arrives, used or not.)
+        let enters = if column.iter().any(argument) { Some(of(usize::MAX, from_start)).filter(|s| s != "-").unwrap_or_else(|| "own".to_owned()) } else { "-".to_owned() };
+        let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
+        let mut marks: Vec<Mark> = Vec::new();
+        let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned() });
+        // An event belongs to its place, to all that place is a part of, and
+        // to each of its parts. (Not to what a reference points to: that
+        // stays where it is.)
+        for a in &accesses {
+            let Some(&node) = at.get(&a.at) else { continue };
+            for c in &column {
+                let inside = is_part(&a.place, c) && a.place != *c;
+                let around = is_part(c, &a.place);
+                if !inside && !around { continue; }
+                let behind = |whole: &PlaceId, part: &PlaceId| (whole.projection.len()..part.projection.len()).any(|n| matches!(part.projection[n], EndProjection::Deref)
+                    && type_of(tcx, body, &PlaceId { local: part.local, projection: part.projection[..n].to_vec() }).is_some_and(|t| t.is_ref()));
+                if around && behind(&a.place, c) { continue; }
+                mark(node, match (a.act, inside) {
+                    (Act::Store, false) => "init", (Act::Store, true) => "change",
+                    (Act::Move, false) => "move", (Act::Move, true) => if behind(c, &a.place) { "use" } else { "part" },
+                    (Act::Copy, false) => "copy", (Act::Borrow, false) => "borrow", (Act::Copy | Act::Borrow, true) => "use",
+                    (Act::Test, _) => "test",
+                });
+            }
+        }
+        // (What a drop does is worked out already: whether anything is left
+        // to drop, on which paths.)
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
             if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
-            let own = ev.place.as_ref().is_some_and(|p| column.places.contains(p))
-                || matches!(&ev.fact, Fact::TempDrop { place, .. } if column.places.contains(place));
-            // (A move out of a part is seen on the whole as well.)
-            let part = !own && matches!(&ev.fact, Fact::Move { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
-                c.local == p.local && p.projection.starts_with(&c.projection)));
-            // (The drop of the whole drops each part.)
-            let within = !own && matches!(&ev.fact, Fact::Drop { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
-                c.local == p.local && c.projection.starts_with(&p.projection)));
-            if !own && !part && !within { continue; }
-            let Some(&node) = at.get(&ev.occurrence.at) else { continue };
-            let what = match &ev.fact {
-                _ if part => "part",
-                Fact::Init { .. } => "init", Fact::Move { .. } => "move", Fact::Copy { .. } => "copy", Fact::Borrow { .. } => "borrow",
-                Fact::Repoint { .. } => "repoint", Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue,
-            };
-            marks.push(Mark { node, what: what.to_owned() });
+            let what = match &ev.fact { Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue };
+            let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
+            if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
+            if let Some(&node) = at.get(&ev.occurrence.at) { mark(node, what); }
         }
-        // (A call that never comes back ends the path with what it holds.)
+        // (A call that never comes back ends the path with what it holds.
+        // The way out of a failed `assert!` isn't told.)
         for &bb in runs.iter().filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) && View::RuntimeNormal.successors(body, bb).is_empty()) {
-            if needs_drop { marks.push(Mark { node: at[&body.terminator_loc(bb)], what: "never".to_owned() }); }
+            let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
+                .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
+            if !asserts { mark(at[&body.terminator_loc(bb)], "never"); }
         }
-        g.columns.push(Column { name: rap.name().clone(), hash, reference: reference.to_owned(),
-            places: column.places.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
+        g.columns.push(Column { name, hash, reference: reference.to_owned(),
+            places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
     }
     g

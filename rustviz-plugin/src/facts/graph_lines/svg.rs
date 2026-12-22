@@ -16,6 +16,8 @@ pub(crate) enum Dashes {
     Two,
     /// Today's one kind for both.
     One,
+    /// As `Two`, with the other look for a value of which a part is left.
+    Other,
 }
 
 /// Where the function's first row stands, and the picture's size.
@@ -79,11 +81,14 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
                 if to == b && xb != xl { points.push((xl, y(to) - SLANT)); }
                 points.push((if to == b { xb } else { xl }, y(to)));
                 let (brush, dash) = match dashes {
-                    Dashes::Two if unusable(state) => ("thin", "4 4"),
+                    // Something is still here, but not the whole.
+                    Dashes::Two if state.starts_with("partly") => ("thin", ""),
+                    Dashes::Other if state.starts_with("partly") => ("thin", "12 3 2 3"),
+                    Dashes::Two | Dashes::Other if unusable(state) => ("thin", "4 4"),
                     Dashes::One if unusable(state) => ("hollow", "4 4"),
                     _ if state.ends_with("+mut") => ("lent", ""),
                     _ => (if state.ends_with("+shared") || !d.writable { "hollow" } else { "solid" },
-                        if waits(d, from, to) { if dashes == Dashes::Two { "9 5" } else { "4 4" } } else { "" }),
+                        if waits(d, from, to) { if dashes == Dashes::One { "4 4" } else { "9 5" } } else { "" }),
                 };
                 body.push_str(&stroke(&points, color, brush, dash, dim, &rv("stroke", from, to)));
             }

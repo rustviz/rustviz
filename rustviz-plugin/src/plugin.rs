@@ -365,8 +365,7 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       if crate::facts::graph_lines::enabled() {
-        crate::facts::graph_lines::write(tcx, bwf, facts, &state_table, crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line },
-          &single_body.model.exit_points, &drawing_columns);
+        crate::facts::graph_lines::write(tcx, bwf, facts, &single_body.model.exit_points, &drawing_columns);
       }
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);

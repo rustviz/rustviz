@@ -2,9 +2,9 @@
 //! control-flow graph. Nothing of the present drawing reads this.
 //!
 //! - `barred`: where rustc would refuse any use of a variable.
-//! - `collect`: the only part that knows rustc. It writes a body down as a
-//!   plain graph: MIR's running edges, the source row of each location, and
-//!   each column's state on every edge.
+//! - `states`: what a place holds on each edge, and what code does to it.
+//! - `collect`: writes a body down as a plain graph: MIR's edges, the source
+//!   row of each location, each column's state on every edge and its events.
 //! - `rows`: the rows, carried down along the graph (with
 //!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
@@ -15,6 +15,7 @@
 //! `NAME.svg` per body.
 mod barred;
 mod collect;
+mod states;
 pub(crate) mod lines;
 pub(crate) mod rows;
 pub(crate) mod svg;
