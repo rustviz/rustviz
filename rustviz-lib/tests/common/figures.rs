@@ -50,9 +50,10 @@ pub enum Line {
     Dashed(&'static str, usize, usize),
     /// Drawn as a filled bar on every one: the value can be changed there.
     Solid(&'static str, usize, usize),
-    /// A dot with a drop notch on this line: a resource is dropped there.
+    /// A dot with a painted drop notch on this line: every path that arrives
+    /// there drops a resource.
     Notch(&'static str, usize),
-    /// No notch on this line: nothing is dropped, on any path.
+    /// No painted notch on this line: a path arrives there and drops nothing.
     NoNotch(&'static str, usize),
     /// The line runs on from the dot on `a` to the dot on `b`, without a gap.
     Leads(&'static str, usize, usize),
@@ -76,6 +77,13 @@ pub enum Line {
     OtherLane(&'static str, usize, usize),
     /// A dot on this line has a text.
     Told(&'static str, usize),
+    /// Drawn as two thin sides on every one, and usable: it can be read there
+    /// but not changed (borrowed immutably, or not `mut`).
+    ReadOnly(&'static str, usize, usize),
+    /// Each of the column's dots on this line has a text, or stands on its
+    /// column's line, or at the end of an arrow. (`NoLooseDot` is stricter: a
+    /// text or an arrow doesn't excuse a dot off the line.)
+    NoLoneDot(&'static str, usize),
 }
 pub use Line::*;
 
@@ -305,10 +313,10 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             let s = strokes(var, row);
             !s.is_empty() && !s.iter().any(|m| m.hollow)
         }),
-        Notch(var, line) => on("dot", var, line).iter().any(|m| m.drop),
+        Notch(var, line) => on("dot", var, line).iter().any(|m| m.notch),
         NoNotch(var, line) => {
             let dots = on("dot", var, line);
-            !dots.is_empty() && !dots.iter().any(|m| m.drop)
+            !dots.is_empty() && !dots.iter().any(|m| m.notch)
         }
         Leads(var, a, b) => geo.path_leads(var, &a.to_string(), &b.to_string()),
         Forks(var, a, b) => geo.path_changes_lane(var, &a.to_string(), &b.to_string()),
@@ -342,6 +350,18 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             !a.is_empty() && !b.is_empty() && !b.iter().any(|b| a.iter().any(|a| (a.xs.0 - b.xs.0).abs() < 1.0))
         }
         Told(var, line) => on("dot", var, line).iter().any(|m| !m.tip.is_empty()),
+        ReadOnly(var, a, b) => (a..b).all(|row| {
+            let s = strokes(var, row);
+            !s.is_empty() && s.iter().all(|m| m.hollow && readable(m, row))
+        }),
+        NoLoneDot(var, line) => {
+            let near = |(a, b): (f64, f64), (x, y): (f64, f64)| a - 6.0 <= y && x <= b + 6.0;
+            on("dot", var, line).iter().all(|d| !d.tip.is_empty()
+                || marks.iter().any(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.var == d.var
+                    && near(m.xs, d.xs) && near(m.ys, d.ys))
+                || marks.iter().any(|m| m.kind == "arrow" && m.line == d.line
+                    && (m.var == d.var || m.to.as_ref() == Some(&d.var))))
+        }
     }
 }
 
@@ -357,7 +377,7 @@ fn dump(dir: &str, id: &str, outcome: &Result<(String, String), String>) {
                 let end = if m.line_end != m.line { format!("-{}", m.line_end) } else { String::new() };
                 let dashed: String = (m.line..m.line_end).filter(|&r| m.dashed_at(r)).map(|r| format!(" dashed-L{r}")).collect();
                 let _ = writeln!(out, "{}{to}@L{}{end}:{} [{}{}{dashed}] {}\n    brief: {}", m.label, m.line, m.kind,
-                    m.state.as_deref().unwrap_or(""), if m.drop { "notch" } else { "" }, m.tip, m.brief);
+                    m.state.as_deref().unwrap_or(""), if m.notch { "notch" } else { "" }, m.tip, m.brief);
             }
             let _ = fs::write(Path::new(dir).join(format!("{id}.svg")), timeline);
             let _ = fs::write(Path::new(dir).join(format!("{id}.code.svg")), code);

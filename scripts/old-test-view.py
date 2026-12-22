@@ -102,7 +102,7 @@ def today(lines):
             print(l)
     done = set()
     for i, (name, a, b, kind, state, tip) in enumerate(marks):
-        if i in done or kind == "header" or (not tip and kind != "dot") or (kind == "fn"):
+        if i in done or kind == "header" or (not tip and kind in ("arrow", "bracket", "call")) or (kind == "fn"):
             continue
         if kind == "bracket" and re.fullmatch(r".* is an? (im)?mutable reference\.", tip):
             continue

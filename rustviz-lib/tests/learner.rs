@@ -3744,7 +3744,7 @@ const LEARNER: &[Program] = &[
             ("slot@L5-7:line", "you can't use slot as a whole"),
             ("slot@L10:dot", "slot gets a new value. It held None, so there is nothing to drop."),
         ],
-        known_wrong_lines: &[NoNotch("slot", 10)],
+        lines: &[NoNotch("slot", 10)],
         must_not_contain: &[("slot@L10:dot", "Rust drops the old value in slot")],
         ..PROGRAM
     },

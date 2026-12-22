@@ -158,7 +158,11 @@ pub struct Mark {
     pub state: Option<String>,
     /// The stroke jumps over the other arm of a decision.
     pub other_arm: bool,
+    /// The attribute `data-rv-drop`.
     pub drop: bool,
+    /// The notch is painted. Under V2 it can differ from `drop`: a drop that
+    /// only some arriving paths make has the attribute without the notch.
+    pub notch: bool,
     /// Whether the figure carries compiler identities (the single-source
     /// renderer writes `data-rv-site` on every mark it paints).
     pub compiler_ids: bool,
@@ -284,6 +288,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             state: n.attribute("data-rv-state").map(str::to_owned),
             other_arm: a("data-rv-rule") == "other_arm" && a("data-rv-jump") == "true",
             drop: a("data-rv-drop") == "true",
+            notch: n.descendants().any(|d| d.attribute("style").is_some_and(|s| s.contains("--rv-drop-notch"))),
             compiler_ids,
             tip: plain(&super::contract::expand_lead_in(raw)),
             lines: raw.split("<br>").map(plain).collect(),
