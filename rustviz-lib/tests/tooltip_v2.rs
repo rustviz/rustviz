@@ -17373,6 +17373,8 @@ mod field_loans;
 mod arm_lanes;
 #[path = "tooltip_v2/exit_spurs.rs"]
 mod exit_spurs;
+#[path = "tooltip_v2/leaving_arms.rs"]
+mod leaving_arms;
 #[path = "tooltip_v2/line_styles.rs"]
 mod line_styles;
 #[path = "tooltip_v2/scope_columns.rs"]

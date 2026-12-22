@@ -209,7 +209,7 @@ fn break_after_guard() {
         |d| {
             released(
                 d,
-                "t@L5:dot:static_lend+static_reacquire+move+owner_go_out_of_scope",
+                "t@L5:dot:static_lend+static_reacquire+move+exit_path_scope_end",
                 "t@L5:dot:conditional_release",
                 "t>x@L5:arrow:move",
             );

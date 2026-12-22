@@ -640,8 +640,8 @@ pub(super) fn separate(
     }
 }
 
-// A scope that ends only where the function is left early, with nothing to
-// drop, doesn't end the line that goes on. (It can have no effect of its own:
+// A scope that ends only where the function, or this pass of a loop, is left
+// early, with nothing to drop, doesn't end the line that goes on. (It can have no effect of its own:
 // a field's end, a moved owner's.) A copy read by that very exit is on the
 // same path; one read before the paths part is not.
 fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
@@ -664,7 +664,7 @@ fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
         exits.extend(body.model.exit_points.iter().filter(|e| e.written.0 == *row));
     }
     !exits.is_empty()
-        && exits.iter().all(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try))
+        && exits.iter().all(|e| !matches!(e.kind, ExitKind::Diverge))
         && d.identity.effects.iter().all(|t| match t.role {
             Fx::Drop | Fx::ScopeEnd | Fx::StorageDead => true,
             Fx::Copy => copied && exits.iter().any(|e| {

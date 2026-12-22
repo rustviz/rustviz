@@ -144,15 +144,17 @@ fn exit_that_copies_into_a_call() {
     );
 }
 
-// Control: the end of a pass at a break belongs to the loop's own routes.
+// A pass that ends at a `break` or a `continue` leaves the line too. The
+// line itself goes on to the rest of the loop's body.
 #[test]
-fn exit_of_the_loop_stays_with_its_route() {
+fn exit_at_a_break_has_its_own_line() {
     inspect(
-        "exit_of_the_loop_stays_with_its_route",
+        "exit_at_a_break_has_its_own_line",
         include_str!("../../../rustviz-plugin/tests/book/m_10_for_range_break.rs"),
         |d| {
-            let end = centre(d, "i@L5:dot:exit_path_scope_end");
-            assert_eq!(end.0, centre(d, "i@L4:dot:duplicate").0);
+            let (test, exit) = ("i@L4:dot:duplicate", "i@L5:dot:exit_path_scope_end");
+            assert!(leads(d, test, exit), "{exit} hangs loose");
+            assert_ne!(centre(d, test).0, centre(d, exit).0);
         },
     );
 }

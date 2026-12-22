@@ -1,5 +1,5 @@
-//! A late binding can share one drawn lane for an entire else-if.
-//! Its value only arrives along the selected inner arm.
+//! A late binding can share one drawn lane for an entire branch.
+//! Its value only arrives along the selected arm: the others leave.
 use super::*;
 use crate::facts::{draw_model::LaneSpan, table::Init};
 
@@ -12,37 +12,39 @@ pub(super) fn bypass<'a>(
     if !crate::text_oracle::v2::enabled() {
         return None;
     }
-    let &(outer, 1) = lane.0.last()? else {
-        return None;
+    let (&(inner, chosen), parent) = span.leg.0.split_last()?;
+    let is_if = |key: &BranchId| {
+        cc.body.branch_hirs.get(key).and_then(|hir| cc.body.branch_keywords.get(hir)) == Some(&"if")
     };
-    let (&(inner, 0), parent) = span.leg.0.split_last()? else {
+    // Drawn on the branch's own lane. (A loop around it, or any branch
+    // the place doesn't divide at, has no lane of its own.)
+    if !lane.0.iter().all(|arm| parent.contains(arm))
+        || parent.iter().any(|arm| !lane.0.contains(arm) && cc.plan.get(&arm.0).is_some_and(|b| b.forks))
+    {
         return None;
-    };
-    // (A loop around them has no lane of its own.)
-    if parent.last() != Some(&(outer, 1)) || !lane.0.iter().all(|arm| parent.contains(arm)) {
-        return None;
-    }
-    for key in [outer, inner] {
-        let hir = cc.body.branch_hirs.get(&key)?;
-        if cc.body.branch_keywords.get(hir) != Some(&"if") {
-            return None;
-        }
     }
     let nested = cc.plan.get(&inner)?;
-    let [yes, no] = nested.arms.as_slice() else {
-        return None;
-    };
-    let (first, last) = no.rows?;
+    let yes = nested.arms.iter().find(|a| a.index == chosen)?;
+    // (An `if` without `else` skips nothing.)
+    let others: Vec<_> = nested.arms.iter().filter(|a| a.index != chosen).collect();
+    let after = yes.rows?.1;
+    let later: Vec<_> = others.iter().filter_map(|a| a.rows).filter(|r| r.0 >= after).collect();
+    let first = later.iter().map(|r| r.0).min()?;
+    let end = later.iter().map(|r| r.1).max()?;
+    // (A match closes on a row of its own, below its last arm.)
+    let last = if is_if(&inner) { end } else { nested.join.filter(|&j| j == end + 1).unwrap_or(end) };
     // Use the planner's selected leg for the entire stretch. A return
     // inside an arm which also falls through does not make it a bypass.
     if nested.forks
         || nested.parent.0 != parent
-        || !(no.returns || no.goes_to.is_some() || no.breaks_to.is_some())
-        || !no.leaves_branch()
+        || !others.iter().all(|no| {
+            (no.returns || no.goes_to.is_some() || no.breaks_to.is_some())
+                && no.leaves_branch()
+                && no.entry.as_ref().is_none_or(|e| e.init == Init::Unassigned)
+        })
+        || yes.leaves_branch()
         || yes.entry.as_ref()?.init != Init::Unassigned
         || yes.exit.as_ref()?.init != Init::Own
-        || no.entry.as_ref()?.init != Init::Unassigned
-        || yes.rows?.1 != first
         || rows.start < first
         || rows.end > last
         || span
@@ -63,5 +65,5 @@ pub(super) fn bypass<'a>(
     }) {
         return None;
     }
-    Some(cc.body.arm_labels.get(&inner)?.first()?.as_str())
+    Some(cc.body.arm_labels.get(&inner)?.get(chosen)?.as_str())
 }

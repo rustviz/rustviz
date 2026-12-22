@@ -360,6 +360,27 @@ fn tested_pattern<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switch: Location, 
     Some(index)
 }
 
+/// The written exits in a match's arms whose path leaves the match: each
+/// `return`, and a `break` or `continue` of a loop or block around it.
+fn departures(tcx: TyCtxt<'_>, of: &rustc_hir::Expr<'_>) -> BTreeSet<rustc_span::Span> {
+    struct Exits<'tcx> { tcx: TyCtxt<'tcx>, of: HirId, out: BTreeSet<rustc_span::Span> }
+    impl<'h> rustc_hir::intravisit::Visitor<'h> for Exits<'_> {
+        fn visit_expr(&mut self, e: &'h rustc_hir::Expr<'h>) {
+            let leaves = match e.kind {
+                ExprKind::Ret(_) => true,
+                ExprKind::Break(to, _) | ExprKind::Continue(to) => to.target_id.is_ok_and(|id|
+                    !self.tcx.hir_parent_id_iter(id).any(|parent| parent == self.of)),
+                _ => false,
+            };
+            if leaves { self.out.insert(e.span); }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let mut exits = Exits { tcx, of: of.hir_id, out: BTreeSet::new() };
+    rustc_hir::intravisit::Visitor::visit_expr(&mut exits, of);
+    exits.out
+}
+
 /// Read the Gotos emitted at arm completion by rustc's MIR builder.
 /// The compiler puts the if's exact span on both of those Gotos. For
 /// match it copies the arm's last SourceInfo (or uses the closing brace
@@ -399,9 +420,13 @@ pub(super) fn conditional_joins<'hir>(
                     });
                     locals
                 }).collect();
+                let departs = if crate::text_oracle::v2::enabled() { departures(tcx, expr) } else { BTreeSet::new() };
                 let mut candidates = body.basic_blocks.indices().filter(|&target| {
                     let preds = crate::facts::graph::incoming(body, target);
                     if preds.is_empty() || !checked.contains(&target) { return false; }
+                    // Arms that all `return` meet in the cleanup they share,
+                    // which ends the match's result temporary too.
+                    if preds.iter().all(|&p| departs.contains(&body[p].terminator().source_info.span)) { return false; }
                     let destination = body.source_info(target.start_location()).span;
                     if arms.iter().any(|arm| arm.span.contains(destination.source_callsite())) { return false; }
                     let mut picked = BTreeSet::new();

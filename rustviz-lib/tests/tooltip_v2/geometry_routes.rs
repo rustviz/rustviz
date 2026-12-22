@@ -203,12 +203,15 @@ fn continuation_success_path_and_delayed_receipt() {
     };
     let (x, _) = point("s", "6");
     let inner = point("s", "11");
-    let outer = point("s", "14");
     let stem = point("result", "5");
-    let binding = point("result", "14");
-    // The clone and the L10 arm cannot also execute the L5 break. Each receipt enters
-    // the original waiting stem on two dashed rails below its dot.
-    for row in ["6", "10"] {
+    // The clone cannot also execute the L5 break. Its receipt enters the
+    // waiting stem of their arm on two dashed rails below its dot. The L10
+    // arm waits on a lane of its own: the arms that return meet none of it.
+    assert_ne!(point("result", "10").0, stem.0);
+    for value in ["result@L5:dot:staged_init", "result@L10:dot:staged_init"] {
+        assert!(arm_lanes::leads(&tree, value, "result@L11:dot:branch_join"));
+    }
+    for row in ["6"] {
         let staged = point("result", row);
         let key = format!("result@L{row}:dot:staged_init");
         let receipt = tree
@@ -242,14 +245,15 @@ fn continuation_success_path_and_delayed_receipt() {
         assert_eq!(joins, 2);
     }
     // A miter extends one side of the bend and shortens the other.
-    // Check their common centre at both ends of the clone approach.
+    // Check their common centre at both ends of the clone approach. (The
+    // break moved s, so past the block only some ways still hold it.)
     let approach: Vec<_> = tree
         .descendants()
         .filter(|n| {
             n.has_tag_name("line")
-                && n.attribute("class") == Some("hollow")
+                && n.attribute("class").is_some_and(|c| c.starts_with("hollow"))
                 && n.attribute("style").is_some_and(|s| {
-                    s.contains("pointer-events: none") && s.contains("stroke-dasharray: none;")
+                    s.contains("stroke-dasharray: 4 4;")
                 })
                 && (coord(*n, "x2") - inner.0).hypot(coord(*n, "y2") - inner.1) < 1.8
         })
@@ -258,15 +262,11 @@ fn continuation_success_path_and_delayed_receipt() {
     let mid = |key: &str| (coord(approach[0], key) + coord(approach[1], key)) / 2.0;
     assert!((mid("x1") - x).hypot(mid("y1") - (inner.1 - 10.0)) < 1e-6);
     assert!((mid("x2") - inner.0).hypot(mid("y2") - inner.1) < 1e-6);
-    for (from, to, maybe) in [
-        ((inner.0, outer.1 - 10.0), outer, true),
-        ((stem.0, binding.1 - 10.0), binding, true),
+    for (from, to) in [
+        ("s@L11:dot:branch_join", "s@L14:dot:branch_join"),
+        ("result@L11:dot:branch_join", "result@L14:dot:acquire+owner_go_out_of_scope+branch_join"),
     ] {
-        assert!(
-            tree.descendants()
-                .any(|n| continuation_line(n, from, to, maybe)),
-            "no path from {from:?} to {to:?}"
-        );
+        assert!(arm_lanes::leads(&tree, from, to), "{from} doesn't reach {to}");
     }
 }
 
@@ -1170,13 +1170,13 @@ fn invalidated_reference_and_owner_turns_close_both_rails() {
             r#"fn f(c: bool, k: u8, s: String) {
     let result = if c {
         match k {
-            0 => 'pick: {
-                if s.is_empty() { break 'pick s; }
-                s.clone()
-            },
             1 => return,
             2 => return,
-            _ => s,
+            3 => s,
+            _ => 'pick: {
+                if s.is_empty() { break 'pick String::new(); }
+                s.clone()
+            },
         }
     } else {
         String::new()
@@ -1184,7 +1184,7 @@ fn invalidated_reference_and_owner_turns_close_both_rails() {
     drop(result);
 }
 "#,
-            &[(235., 475.)][..],
+            &[(360., 475.)][..],
         ),
     ] {
         let d = tempfile::tempdir().unwrap();
@@ -1197,10 +1197,8 @@ fn invalidated_reference_and_owner_turns_close_both_rails() {
                         n.has_tag_name("line")
                             && n.has_attribute(ax)
                             && n.attribute("class").is_some_and(|v| v.contains("hollow"))
-                            && !n.has_attribute("data-rv-id")
                             && n.attribute("style").is_some_and(|s| {
-                                s.contains("pointer-events: none")
-                                    && s.contains("stroke-dasharray: none;")
+                                s.contains("stroke-dasharray: none;")
                             })
                     })
                     .map(|n| (coord(n, ax), coord(n, ay)))
@@ -1209,8 +1207,9 @@ fn invalidated_reference_and_owner_turns_close_both_rails() {
             };
             let top = tips("x2", "y2");
             let bottom = tips("x1", "y1");
-            assert_eq!(top.len(), 2);
-            assert_eq!(bottom.len(), 2);
+            // (Two rails, and two bevels where the turn has them.)
+            assert!(top.len() >= 2);
+            assert_eq!(top.len(), bottom.len());
             assert!(top.iter().all(|p| bottom.contains(p)));
         }
     }
@@ -4394,7 +4393,7 @@ fn main() { f(true, false); }
         |d| {
             after_mixed_break(
                 d,
-                "s@L12:dot:owner_go_out_of_scope",
+                "s@L13:dot:branch_join",
                 "s@L13-14:line:full_privilege_uninit",
             )
         },
@@ -4821,7 +4820,7 @@ fn end_spur_read_through_first() {
         |d| {
             for (body, spans) in [
                 ("b10_p2", &["38-40", "40-41"][..]),
-                ("b11_p3", &["45-47", "48-49", "49-50"][..]),
+                ("b11_p3", &["45-47", "49-50"][..]),
                 ("b28_p7", &["91-94"][..]),
             ] {
                 for span in spans {
@@ -5024,9 +5023,13 @@ fn scan() {
 }
 "#,
         |d| {
-            for v in ["i", "_first", "_second"] {
+            for v in ["_first", "_second"] {
                 exit_link(d, &format!("{v}@L12:dot:exit_path_drop"), 2, false, false);
             }
+            // A copied number is only out of scope.
+            let (from, exit) = ("i@L11:dot:duplicate", "i@L12:dot:exit_path_scope_end");
+            assert!(arm_lanes::leads(d, from, exit));
+            assert_ne!(arm_lanes::centre(d, from).0, arm_lanes::centre(d, exit).0);
         },
     );
 }

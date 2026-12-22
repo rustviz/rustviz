@@ -209,6 +209,16 @@ fn normalize_leg_observations(
     per_leg_owned
 }
 
+/// Whether the value a path takes from row `a` to the end of its loop on row
+/// `end` is its alone: `loop { if c { t = ..; break; } .. }`. The rows between
+/// run without it. (An initializer's value waits on the binding's own line.)
+fn only_here(ctx: &LanePlanCtx<'_>, leg: &Leg, a: usize, end: usize) -> bool {
+    crate::text_oracle::v2::enabled()
+        && !ctx.per_leg.iter().any(|(l, ps)| l != leg && ps.iter()
+            .any(|o| a < o.row && o.row < end && o.state.as_ref().is_some_and(live_value)))
+        && !ctx.boundaries.iter().any(|x| x.staged.is_some_and(|init| x.row <= a && init.row == end))
+}
+
 /// Stage 3a of `lane_plan`: collects consecutive-observation `Step` and `Over`
 /// runs (and loop-exit `break_jumps`) along a single `leg` from `points` and `ctx`.
 fn collect_leg_step_runs<'a>(
@@ -344,7 +354,8 @@ fn collect_leg_step_runs<'a>(
         // drawn beside the code it skips, from where it leaves to the
         // loop's exit row (a jump), where the exits meet (the join's
         // mark), and on from there.
-        let exit_of = loops.iter().filter(|lp| lp.ends && lp.goes_round && lp.head <= a && a < lp.end && b > lp.end)
+        // (Or right on that row, for a value only this path has.)
+        let exit_of = loops.iter().filter(|lp| lp.ends && lp.goes_round && lp.head <= a && a < lp.end && (b > lp.end || b == lp.end && only_here(ctx, leg, a, b)))
             .min_by_key(|lp| lp.end - lp.head).copied();
         let lane_here = lane_of(branches, leg, a, true);
         let shared_rows = exit_of.is_some_and(|lp| per_leg.iter().any(|(l, ps)| l != leg && ps.iter()
@@ -357,8 +368,10 @@ fn collect_leg_step_runs<'a>(
         let leaves_here = exit_of.is_some_and(|lp| a == lp.head && !for_head(&lp) || a != lp.head && branches.values().any(|b| b.arms.iter().any(|arm| arm.exits.contains(&a))));
         if let Some(lp) = exit_of.filter(|_| shared_rows && differs && leaves_here && !dead_from && live_value(state) && live_value(arrives)) {
             break_jumps.push((lane_here, a, lp.end, state.clone(), leg.clone(), RowSites { from: Some(o.site), to: Some(p.site), rule: "loop_exit" }));
-            runs.push(Run { leg, kind: RunKind::Step, from: lp.end, to: b, state: state.clone(),
-                sites: RowSites { from: Some(o.site), to: Some(p.site), rule: "loop_exit" } });
+            if lp.end < b {
+                runs.push(Run { leg, kind: RunKind::Step, from: lp.end, to: b, state: state.clone(),
+                    sites: RowSites { from: Some(o.site), to: Some(p.site), rule: "loop_exit" } });
+            }
             continue;
         }
         // (A `break` whose arm is the only way past its target, the other
@@ -557,18 +570,22 @@ fn collect_leg_edge_runs<'a>(
                 // c { t = ..; break; } }` leaving t unassigned on the row
                 // after the `break`. Not a `break` on the row just above that:
                 // no row is between, and its run is its path.)
-                let from = if last.row + 1 < end && end < next.row { end } else { last.row };
                 // (A value the arm gave it goes beside the code it skips, to the
                 // loop's end. One it had before is on the line already.)
                 let given = !ancs.iter().find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= first.row))
-                    .and_then(|o| o.state.as_ref()).is_some_and(live_value);
-                if crate::text_oracle::v2::enabled() && from == end && at_break && given && live_value(state)
-                    && ctx.loops.iter().any(|lp| lp.end == end && lp.head <= last.row) && lane == lane_of(branches, anc, end, true) {
+                    .and_then(|o| o.state.as_ref()).is_some_and(live_value) && !first.state.as_ref().is_some_and(live_value);
+                let beside = crate::text_oracle::v2::enabled() && last.row + 1 < end && at_break && given && live_value(state)
+                    && ctx.loops.iter().any(|lp| lp.end == end && lp.head <= last.row) && lane == lane_of(branches, anc, end, true)
+                    && (end < next.row || only_here(ctx, leg, last.row, end));
+                let from = if last.row + 1 < end && (end < next.row || beside && end == next.row) { end } else { last.row };
+                if beside {
                     break_jumps.push((lane, last.row, end, state.clone(), leg.clone(),
                         RowSites { from: Some(last.site), to: Some(next.site), rule: "break" }));
                 }
-                runs.push(Run { leg, kind: RunKind::Break, from, to: next.row, state: state.clone(),
-                    sites: RowSites { from: Some(last.site), to: Some(next.site), rule: "break" } });
+                if from < next.row {
+                    runs.push(Run { leg, kind: RunKind::Break, from, to: next.row, state: state.clone(),
+                        sites: RowSites { from: Some(last.site), to: Some(next.site), rule: "break" } });
+                }
             }
         }
     }
