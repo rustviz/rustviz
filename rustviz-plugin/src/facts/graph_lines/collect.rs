@@ -174,39 +174,47 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let stores = stores(body);
     let mut made: Vec<Made> = Vec::new();
     for (done, parts) in wholes(tcx, body, &stores) {
-        // (The last thing that ran of the whole, as a node: the next part
-        // written as a constant comes after it.)
+        // Its first point: back through what runs on every way to it. (The
+        // other parts can have calls and branches of their own.)
         let whole = body.source_info(done).span.source_callsite();
         let mut first = done;
-        while let Some(i) = first.statement_index.checked_sub(1) {
-            let prior = Location { statement_index: i, ..first };
+        while let Some(prior) = first.statement_index.checked_sub(1).map(|i| Location { statement_index: i, ..first })
+            .or_else(|| doms.immediate_dominator(first.block).map(|b| body.terminator_loc(b))) {
             if !whole.contains(body.source_info(prior).span.source_callsite()) { break; }
             first = prior;
         }
-        let mut last = first.statement_index.checked_sub(1).and_then(|i| at.get(&Location { statement_index: i, ..first })).copied()
-            .or_else(|| entry.get(&first.block).copied());
+        // A part written as a constant comes after the part before it; the
+        // first one before all that runs of the whole.
+        let mut last: Option<usize> = None;
+        let mut lost = false;
         for (place, part) in parts {
             match part {
                 Part::Made(l) => {
                     let at_all = &stores[&l];
                     for &from in at_all { made.push(Made { place: place.clone(), at: Some(from), node: None, after: until(body, from, done) }); }
                     last = if let [one] = at_all.as_slice() { at.get(one).copied() } else { None };
+                    lost = last.is_none();
                 }
                 Part::Written(span) => {
                     let row = tcx.end_row_of(span).0;
-                    if !shown.contains(&place) || row >= places.of(done).0 { continue; }
-                    // (The first thing a body does: before its first point.)
-                    if last.is_none() && first == Location::START && g.edges.iter().all(|e| e.1 != g.start) {
-                        let node = g.nodes.len();
-                        g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
-                        g.edges.push((node, g.start, false));
-                        points.push(Point { at: SegmentPoint::Before(Location::START), during: None, from: node });
-                        g.start = node;
-                        made.push(Made { place, at: None, node: Some(node), after: until(body, Location::START, done) });
-                        last = Some(node);
-                        continue;
-                    }
-                    let Some(e) = last.and_then(|n| { let mut out = (0..g.edges.len()).filter(|&e| g.edges[e].0 == n); out.next().filter(|_| out.next().is_none()) }) else { continue };
+                    if lost || !shown.contains(&place) || row >= places.of(done).0 { continue; }
+                    let before = into(first);
+                    let mut there = (0..g.edges.len()).filter(|&e| match last { Some(n) => g.edges[e].0 == n, None => g.edges[e].1 == before });
+                    let e = match (there.next(), there.next()) {
+                        (Some(e), None) => e,
+                        // (Nothing runs before it: the body begins with it.)
+                        (None, None) if before == g.start => {
+                            let node = g.nodes.len();
+                            g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
+                            g.edges.push((node, g.start, false));
+                            points.push(Point { at: SegmentPoint::Before(Location::START), during: None, from: node });
+                            g.start = node;
+                            made.push(Made { place, at: None, node: Some(node), after: until(body, Location::START, done) });
+                            last = Some(node);
+                            continue;
+                        }
+                        _ => continue,
+                    };
                     let node = g.nodes.len();
                     g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
                     let (from, to, back) = g.edges[e];
