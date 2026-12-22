@@ -819,6 +819,7 @@ fn record<'a>(
     if let Some(e)=p.execution.selected_payload{row["selected_payload"]=json!(format!("{e:?}"))}
     if let Some(e)=p.execution.stale_drop{row["separate_return"]=json!(format!("{e:?}"))}
     if p.execution.empty_replacement{row["empty_replacement"]=json!(true)}
+    if p.execution.undropped{row["undropped"]=json!(true)}
     if let Some(e)=&p.execution.empty_tag{row["empty_tag"]=json!(e)}
     if let Some(e)=p.execution.variant_gate{row["variant_gate"]=json!(e)}
     if let Some(e)=&p.execution.cleanup_end{row["cleanup_end"]=json!(e)}

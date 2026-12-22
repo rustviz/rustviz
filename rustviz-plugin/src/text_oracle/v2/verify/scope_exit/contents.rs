@@ -4,6 +4,7 @@
 //! this very local on each path, before considering its constructor.
 use super::*;
 use rustc_abi::VariantIdx;
+use rustc_middle::mir::visit::{NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::ty::TypeVisitableExt;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +26,31 @@ fn aliased(c: &Compiler<'_, '_>, local: Local) -> bool {
                         if p.local == local)
             })
         })
+}
+
+// The walk from the use back to the evidence passes no new borrow. An older
+// one changes the variant later only if its loan is live at the evidence.
+// The `ref mut` of one arm says nothing about another. A pointer can outlive
+// its loan, so a body with raw pointers keeps the coarser answer.
+fn alias_at(c: &Compiler<'_, '_>, local: Local, at: Location) -> bool {
+    if !aliased(c, local) {
+        return false;
+    }
+    if c.exposed.contains(&local)
+        || c.mir.local_decls.iter().any(|d| {
+            d.ty.walk()
+                .any(|a| a.as_type().is_some_and(|t| t.is_raw_ptr()))
+        })
+    {
+        return true;
+    }
+    let loans = c.bwf.borrow_set.location_map();
+    c.uses.touches[&local].iter().any(|&site| {
+        matches!(c.assignment(site), Some((_, Rvalue::Ref(_, BorrowKind::Mut { .. }, p))) if p.local == local)
+            && loans.get(&site)
+                .and_then(|loan| c.raw.regions.get(&loan.region().as_u32()))
+                .is_none_or(|live| live.contains(&loc(at)))
+    })
 }
 
 // Distinct returns can share one drop. Walk back from the proved return
@@ -189,7 +215,7 @@ fn active<'tcx>(
 ) -> Option<(VariantIdx, BTreeSet<Location>)> {
     let mut pending = vec![(local, at)];
     let mut seen = BTreeSet::new();
-    let mut checked_aliases = BTreeSet::new();
+    let mut owners = BTreeSet::new();
     let mut variant = None;
     let mut borrowed = BTreeSet::new();
     let mut evidence = BTreeSet::new();
@@ -204,9 +230,7 @@ fn active<'tcx>(
         if !seen.insert((l, point)) {
             continue;
         }
-        if checked_aliases.insert(l) && aliased(c, l) {
-            return None;
-        }
+        owners.insert(l);
         let mut incoming = c
             .prev
             .get(&point)?
@@ -301,6 +325,9 @@ fn active<'tcx>(
             pending.push((l, prev));
         }
     }
+    if owners.iter().any(|&l| evidence.iter().any(|&at| alias_at(c, l, at))) {
+        return None;
+    }
     evidence.extend(borrowed);
     Some((variant?, evidence))
 }
@@ -366,8 +393,117 @@ pub(in super::super) fn concrete_field(c:&Compiler<'_, '_>,key:&PlaceId)->bool{
     state::State::product_place(c,key).is_some_and(|field|guaranteed(c,field.ty(c.mir,c.tcx).ty,FIELD_DEPTH))
 }
 
+// What one step of a path does to a whole local, read backwards.
+struct Handled {
+    local: Local,
+    moved: bool,
+    set: bool,
+}
+
+impl<'tcx> Visitor<'tcx> for Handled {
+    fn visit_place(&mut self, p: &Place<'tcx>, context: PlaceContext, at: Location) {
+        if p.local == self.local {
+            self.moved |= p.projection.is_empty()
+                && context == PlaceContext::NonMutatingUse(NonMutatingUseContext::Move);
+            self.set |= context.is_place_assignment();
+        }
+        self.super_place(p, context, at);
+    }
+}
+
+fn handled(c: &Compiler<'_, '_>, local: Local, at: Location) -> Handled {
+    let mut seen = Handled { local, moved: false, set: false };
+    match c.mir[at.block].statements.get(at.statement_index) {
+        Some(s) => seen.visit_statement(s, at),
+        None => seen.visit_terminator(c.mir[at.block].terminator(), at),
+    }
+    seen
+}
+
+fn storage(c: &Compiler<'_, '_>, local: Local, at: Location) -> Option<bool> {
+    match c.mir[at.block].statements.get(at.statement_index)?.kind {
+        StatementKind::StorageLive(l) if l == local => Some(true),
+        StatementKind::StorageDead(l) if l == local => Some(false),
+        _ => None,
+    }
+}
+
+// Borrow checking still sees a drop of an owner that was moved out. It does
+// nothing if the owner is gone on every path into it. A drop that is needed
+// on some of them depends on its flag and is not empty.
+fn empty_drop(c: &Compiler<'_, '_>, local: Local, drop: Location) -> bool {
+    let mut pending = vec![drop];
+    let mut seen = BTreeSet::new();
+    while let Some(point) = pending.pop() {
+        if !seen.insert(point) {
+            continue;
+        }
+        let before = c.prev.get(&point).map_or(&[][..], |p| &p[..]);
+        if before.is_empty() {
+            return false;
+        }
+        for &prev in before {
+            if !c.real_edge(prev, point) || storage(c, local, prev) == Some(true) {
+                continue;
+            }
+            let step = handled(c, local, prev);
+            if step.set {
+                return false;
+            }
+            if !step.moved {
+                pending.push(prev);
+            }
+        }
+    }
+    true
+}
+
+// Follow the real paths back from the end of the storage to its start. One
+// that meets no working destructor of this local, or of a part of it, has
+// nothing left to drop when it arrives.
+fn undropped(c: &Compiler<'_, '_>, local: Local, end: Location) -> bool {
+    if !c.mir.local_decls[local].ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
+        return false;
+    }
+    let mut pending = vec![end];
+    let mut seen = BTreeSet::new();
+    while let Some(point) = pending.pop() {
+        if !seen.insert(point) {
+            continue;
+        }
+        if point == START_BLOCK.start_location() {
+            return true;
+        }
+        for &prev in c.prev.get(&point).into_iter().flatten() {
+            if !c.real_edge(prev, point) || c.mir[prev.block].is_cleanup {
+                continue;
+            }
+            if matches!(c.term(prev), Some(TerminatorKind::Drop { place, .. }) if place.local == local)
+                && !empty_drop(c, local, prev)
+            {
+                continue;
+            }
+            match storage(c, local, prev) {
+                Some(true) => return true,
+                // The owner of another pass of a loop.
+                Some(false) => {}
+                None => pending.push(prev),
+            }
+        }
+    }
+    false
+}
+
 pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
     for p in proofs {
+        if let (Fact::StorageEnd { place, .. }, MarkWitness::Point(Cut::At(at))) =
+            (p.fact(), &p.domain.witness)
+        {
+            if place.id.projection.is_empty() && undropped(c, place.id.local, *at) {
+                p.execution.undropped = true;
+            }
+            continue;
+        }
         if let (Fact::Drop { place, temporary: true, exit: None, flag: false,
                 decision: DropDecision::Direct, .. }, MarkWitness::Point(Cut::At(at))) =
             (p.fact(), &p.domain.witness)
