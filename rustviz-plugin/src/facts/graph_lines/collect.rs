@@ -34,7 +34,7 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, 
 /// apart, or a temporary.
 struct Shown { places: Vec<PlaceId>, temporary: bool }
 
-struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> }
+struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, reads: BTreeSet<(Local, Location)>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> }
 
 impl States<'_> {
     fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
@@ -66,7 +66,8 @@ impl States<'_> {
             &|field| self.cell(field, false, at).and_then(|c| c.cell.ok())) { return none(); }
         // A value stored for a variable whose `let` isn't done yet.
         let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
-        if self.exists.get(&place.local).is_some_and(|there| !there.contains(&here)) { return "soon".to_owned(); }
+        let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
+        if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
         let mut s = match p.init { Init::Maybe => "maybe", Init::Partly => "partly", _ if p.partial => "partly", _ => "own" }.to_owned();
         // (What restricts a part restricts the whole.)
         if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
@@ -180,6 +181,19 @@ fn unit_value(body: &Body<'_>, at: Location) -> bool {
         if matches!(&a.1, Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_unit()))
 }
 
+/// A reborrow or a conversion rustc adds to a value just made. (Its span can
+/// be another arm's: the one that decided the common type.)
+fn adjustment(body: &Body<'_>, at: Location) -> bool {
+    use rustc_middle::mir::{CastKind, Rvalue};
+    let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return false };
+    let made = |l: Local| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count;
+    match &a.1 {
+        Rvalue::Ref(_, _, p) => p.projection.len() == 1 && matches!(p.projection[0], rustc_middle::mir::ProjectionElem::Deref) && made(p.local) && made(a.0.local),
+        Rvalue::Cast(CastKind::PointerCoercion(..), op, _) => op.place().is_some_and(|p| made(p.local)),
+        _ => false,
+    }
+}
+
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
@@ -227,13 +241,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 Some(s) => matches!(s.kind, StatementKind::StorageDead(_)),
                 None => matches!(body[bb].terminator().kind, TerminatorKind::Drop { .. } | TerminatorKind::Return),
             };
-            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || unit_value(body, loc) || body[bb].statements.get(i)
+            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || unit_value(body, loc) || adjustment(body, loc) || body[bb].statements.get(i)
                 .is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) { Kind::Silent } else { Kind::Code };
             // (Where a `let` binds, its variable begins.)
             let binds = body[bb].statements.get(i).filter(|s| matches!(&s.kind, StatementKind::Assign(_))
                     || matches!(&s.kind, StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_))))
                 .and_then(|s| lets.iter().find(|(pat, _)| pat.contains(s.source_info.span)).map(|l| l.1));
-            let (row, kind) = match binds { Some(row) => (row, Kind::Code), None => (rows.own_row(loc), kind) };
+            // (A loop's own scope ends are spanned where they run, at its end;
+            // their call site is the whole loop.)
+            let sp = rows.span_of(loc);
+            let looped = ends_scope && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop);
+            let own = if looped { tcx.end_row_of(sp).0 } else { rows.own_row(loc) };
+            let (row, kind) = match binds { Some(row) => (row, Kind::Code), None => (own, kind) };
             at.insert(loc, g.nodes.len());
             g.nodes.push(Node { row, loop_end: 0, kind, label: format!("{loc:?}") });
         }
@@ -280,6 +299,11 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
     let states = States { table, function, exists: existence(body),
+        reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
+            .filter_map(move |(statement_index, s)| match &s.kind {
+                StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_)) => Some((r.1.as_local()?, Location { block, statement_index })),
+                _ => None,
+            })).collect(),
         loans: loans(tcx, bwf, &points) };
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
