@@ -2784,6 +2784,16 @@ fn emit_lane_span_segments(
             let onto = (port.is_none() && span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled())
                 .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
             let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
+            // (A mark there that states only what the loop's own end does, as
+            // the end of its borrow: the `break` has that behind it, and
+            // joins just below, on the same row.)
+            let port = port.map(|(y, px)| {
+                let past = |e: &DotEntry| !e.identity.effects.is_empty() && !e.events.contains(&"branch_join")
+                    && span.sites.from.and_then(|s| site_location(&body.model, s)).is_some_and(|b| e.identity.effects.iter()
+                        .all(|t| t.occurrence.successor.is_some() && !body.model.exec_order.acyclic_reaches(b, t.occurrence.at)));
+                let below = onto.as_ref().and_then(|l| at.get(&(l.clone(), to))).is_some_and(past);
+                (if below { y + 12 } else { y }, px)
+            });
             let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
             // (A mark that only ends the reference on the way into the other
             // arm isn't on this path: it parts just above.)
