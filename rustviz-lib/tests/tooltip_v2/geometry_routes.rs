@@ -5937,3 +5937,5 @@ mod own_lane;
 mod closure_place;
 #[path = "geometry_routes/leaving_sides.rs"]
 mod leaving_sides;
+#[path = "geometry_routes/lent_lane.rs"]
+mod lent_lane;
