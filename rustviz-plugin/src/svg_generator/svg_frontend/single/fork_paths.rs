@@ -386,22 +386,31 @@ pub(super) fn separate(
     pending: &mut Vec<PendingStroke>,
     geometry: &mut Vec<(Point, Point)>,
     width: i32,
+    bodies: &[SingleBody],
+    arrows: &mut ModelArrows,
 ) {
     if !crate::text_oracle::v2::enabled() {
         return;
     }
     for i in 0..dots.len() {
         let d = &dots[i];
-        if d.dead || d.exit_spur || !d.events.contains(&"exit_path_drop")
-            || !d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
+        let quiet = quiet_exit(d, bodies);
+        if d.dead || d.exit_spur || !(quiet || d.events.contains(&"exit_path_drop"))
+            || !quiet && (!d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
             || d.identity.effects.is_empty()
-            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty()))){
+            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())))){
             continue;
         }
-        let Some(path) = path_at(d, pending, false) else {
+        let Some(mut path) = path_at(d, pending, false) else {
             continue;
         };
         let (x, y) = (d.x as f64, d.y as f64);
+        // The paths part on the exit's own row, not at the dot above it: the
+        // spur leaves the line just before, as an arm's does.
+        if quiet && y - path.from.1 > 10. {
+            let t = 10. / (y - path.from.1);
+            path.from = (x + (path.from.0 - x) * t, y - 10.);
+        }
         let side = if path.toward.0 > x { -18. } else { 18. };
         let Some(u) = [x + side, x - side].into_iter().find(|&u| {
             u >= 7.
@@ -437,9 +446,50 @@ pub(super) fn separate(
             segments: vec![ink(path.from, to, path.state, path.rows)],
             decorative: true,
         }));
+        // The arrow of a value copied out on this exit starts at its dot.
+        let row = d.row;
+        for (_, event) in arrows.events.iter().filter(|(line, _)| *line == row) {
+            if let Some(end) = arrows.ends.get_mut(&(event.id(), d.hash)).filter(|end| **end == d.x) {
+                *end = u as i64;
+            }
+        }
         dots[i].x = u as i64;
         dots[i].exit_spur = true;
     }
+}
+
+// A scope that ends only where the function is left early, with nothing to
+// drop, doesn't end the line that goes on. (It can have no effect of its own:
+// a field's end, a moved owner's.) A copy read by that very exit is on the
+// same path; one read before the paths part is not.
+fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
+    let copied = match d.events.as_slice() {
+        ["exit_path_scope_end"] => false,
+        ["duplicate", "exit_path_scope_end"] => true,
+        _ => return false,
+    };
+    let Some(contract::MarkHandle::Dot { row, .. }) = &d.contract_mark else {
+        return false;
+    };
+    let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
+        return false;
+    };
+    use crate::facts::draw_model::ExitKind;
+    let mut exits: Vec<_> = body.model.exit_points.iter().filter(|e| e.row == *row).collect();
+    if exits.is_empty() {
+        // The row plan can place a departure below the line that writes it,
+        // past a loop's arm. The end of the scope stays on that line.
+        exits.extend(body.model.exit_points.iter().filter(|e| e.written.0 == *row));
+    }
+    !exits.is_empty()
+        && exits.iter().all(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try))
+        && d.identity.effects.iter().all(|t| match t.role {
+            Fx::Drop | Fx::ScopeEnd | Fx::StorageDead => true,
+            Fx::Copy => copied && exits.iter().any(|e| {
+                e.own.contains(&t.occurrence.at) || e.tail.contains(&t.occurrence.at)
+            }),
+            _ => false,
+        })
 }
 
 // A dot for an acquisition, call or test shared by success and failure
