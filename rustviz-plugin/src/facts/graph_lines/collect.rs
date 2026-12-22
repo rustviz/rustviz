@@ -9,12 +9,14 @@ use crate::facts::table::{FunctionStart, Init, RowPlanColumn, StateTable};
 use crate::facts::BodyFacts;
 use crate::row_space::RowOf;
 use crate::svg_generator::data::ResourceAccessPoint;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
+use rustc_mir_dataflow::Analysis;
 use rustc_middle::mir::{BasicBlock, Body, FakeReadCause, Local, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) {
-    let graph = graph(tcx, body, facts, table, function, jumps, drawing);
+pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) {
+    let graph = graph(tcx, bwf, facts, table, function, jumps, drawing);
     let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
     let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     let name = format!("{name}.b{}", graph.body);
@@ -32,7 +34,7 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
 /// apart, or a temporary.
 struct Shown { places: Vec<PlaceId>, temporary: bool }
 
-struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, shared: BTreeSet<Local>, parts: Vec<PlaceId> }
+struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> }
 
 impl States<'_> {
     fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
@@ -54,30 +56,53 @@ impl States<'_> {
         let behind_dead = place.projection.iter().enumerate().filter(|(_, step)| matches!(step, EndProjection::Deref))
             .any(|(i, _)| self.cell(&PlaceId { local: place.local, projection: place.projection[..i].to_vec() }, temporary, at)
                 .is_some_and(|base| Drawn::of(base.cell).permission().reference_live == Some(false)));
-        // (A dead `&mut` that is itself borrowed stays lent; nothing that
-        // borrows through a `&` holds the reference.)
-        let held = (p.shared || p.mutable) && !self.shared.contains(&place.local);
+        let loans: Vec<bool> = self.loans.get(&at).into_iter().flatten().filter(|(lent, _)| lent.local == place.local
+            && (lent.projection.starts_with(&place.projection) || place.projection.starts_with(&lent.projection))).map(|l| l.1).collect();
+        // (A dead reference that is itself borrowed stays lent.)
+        let held = !loans.is_empty();
         if !p.has_value() || (p.reference_live == Some(false) || behind_dead) && !held { return none(); }
         // Emptied field by field, it holds nothing any more.
         if p.init == Init::Partly && crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(self.table, self.function, place,
             &|field| self.cell(field, false, at).and_then(|c| c.cell.ok())) { return none(); }
         // A value stored for a variable whose `let` isn't done yet.
-        if let (Some(there), SegmentPoint::Edge { from, .. }) = (self.exists.get(&place.local), at) {
-            if !there.contains(&from) { return "soon".to_owned(); }
-        }
+        let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
+        if self.exists.get(&place.local).is_some_and(|there| !there.contains(&here)) { return "soon".to_owned(); }
         let mut s = match p.init { Init::Maybe => "maybe", Init::Partly => "partly", _ if p.partial => "partly", _ => "own" }.to_owned();
         // (What restricts a part restricts the whole.)
-        let (mut mutable, mut shared) = (p.mutable, p.shared || p.reserved);
-        for part in self.parts.iter().filter(|c| c.local == place.local && c.projection.len() > place.projection.len() && c.projection.starts_with(&place.projection)) {
-            if let Some(c) = self.cell(part, false, at) {
-                let c = Drawn::of(c.cell).permission();
-                mutable |= c.mutable;
-                shared |= c.shared || c.reserved;
-            }
-        }
-        if mutable { s.push_str("+mut"); } else if shared { s.push_str("+shared"); }
+        if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
         s
     }
+}
+
+/// The loans the borrow checker has on each edge: the place that is lent, and
+/// whether nothing else may use it (a `&mut` whose call hasn't begun yet only
+/// keeps the place from being changed).
+fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[SegmentPoint]) -> BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> {
+    use rustc_middle::mir::BorrowKind;
+    let body = &bwf.body;
+    let doms = body.basic_blocks.dominators();
+    let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+    points.iter().map(|&point| {
+        let (from, to) = match point { SegmentPoint::Edge { from, to } => (Some(from), to), SegmentPoint::Before(l) | SegmentPoint::After(l) => (None, l) };
+        on.seek_before_primary_effect(to);
+        let mut active: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
+        if let Some(from) = from {
+            on.seek_after_primary_effect(from);
+            let out: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
+            active.retain(|l| out.contains(l));
+        }
+        let lent = active.into_iter().filter_map(|l| {
+            let loan = &bwf.borrow_set.location_map()[l];
+            let exclusive = match loan.kind() { BorrowKind::Fake(_) => return None, BorrowKind::Shared => false, BorrowKind::Mut { .. } => true };
+            let begun = match loan.activation_location() {
+                TwoPhaseActivation::NotTwoPhase => true,
+                TwoPhaseActivation::NotActivated => false,
+                TwoPhaseActivation::ActivatedAt(at) => from.is_some_and(|f| at.dominates(f, doms)),
+            };
+            Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
+        }).collect();
+        (point, lent)
+    }).collect()
 }
 
 /// Where each `let` variable exists: from rustc's read of the finished
@@ -155,7 +180,8 @@ fn unit_value(body: &Body<'_>, at: Location) -> bool {
         if matches!(&a.1, Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_unit()))
 }
 
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
+    let body = &bwf.body;
     let rows = Rows { tcx, body };
     let runs = View::RuntimeNormal.visible(body);
     // Code no path runs, but the borrow checker goes through.
@@ -254,8 +280,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
     let states = States { table, function, exists: existence(body),
-        shared: body.local_decls.iter_enumerated().filter(|(_, d)| matches!(d.ty.kind(), rustc_middle::ty::Ref(_, _, m) if m.is_not())).map(|(l, _)| l).collect(),
-        parts: facts.columns.iter().map(|c| c.place.clone()).collect() };
+        loans: loans(tcx, bwf, &points) };
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     for hash in hashes {

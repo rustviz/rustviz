@@ -168,8 +168,11 @@ fn unroll(g: &Graph) -> Unrolled {
                 if new { work.push(to); }
             }
         }
+        let end_row = g.nodes[head].loop_end;
         for (a, b, e, leaves) in found {
             if !leaves { edges.push((a, b, e)); continue; }
+            // (A way out to code written inside the loop was drawn there.)
+            if next_code(g, &next, b).iter().any(|&r| r < end_row && row.is_none_or(|own| own < r)) { continue; }
             if let Some(&t) = index.get(&(b, None)) { edges.push((a, t, e)); }
         }
         for &(from, to, e) in &back { if to == head { edges.push((from, end, e)); } }
@@ -183,6 +186,17 @@ fn unroll(g: &Graph) -> Unrolled {
         if edges.len() == before { break; }
     }
     Unrolled { nodes, edges, kinds }
+}
+
+/// The rows of the first code on each way from a node.
+fn next_code(g: &Graph, next: &[Vec<usize>], from: usize) -> BTreeSet<usize> {
+    let (mut rows, mut seen, mut work) = (BTreeSet::new(), BTreeSet::new(), vec![from]);
+    while let Some(n) = work.pop() {
+        if !seen.insert(n) { continue; }
+        if g.nodes[n].kind == Kind::Code { rows.insert(g.nodes[n].row); continue; }
+        work.extend(next[n].iter().map(|&e| g.edges[e].1));
+    }
+    rows
 }
 
 /// The nodes, each after all that lead to it.
@@ -444,7 +458,8 @@ fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize) -> BT
         }
     }
     let mut order: Vec<usize> = (0..ways.len()).collect();
-    order.sort_by_key(|&w| (ways[w].depth, ways[w].to - ways[w].from, ways[w].first, w));
+    // (What begins by itself, in the order it begins.)
+    order.sort_by_key(|&w| (ways[w].depth, if ways[w].depth == 0 { ways[w].from } else { ways[w].to - ways[w].from }, ways[w].first, w));
     let mut taken: Vec<(usize, usize, usize)> = Vec::new();
     for w in order {
         let (from, to) = (ways[w].from, ways[w].to);
