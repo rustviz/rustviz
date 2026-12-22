@@ -76,3 +76,14 @@ A-old	trial	1732_stored_loan_kinds	4-5,45-47,61-62	x,self,b	false	parameter-poin
 A-old	trial	1732_stored_loan_kinds	16,25,37,57	v,dest,w,out	false	holder-after-last-use	v owns a Vec that borrows a and b	
 A-old	trial	1732_stored_loan_kinds	36-37	e,g	false	holder-after-last-use	e is borrowed mutably by rx (w holds it)	
 A-old	trial	1682_mixed_vec_elements	31	value	misleading	until-new-value-in-loop	You can't use value after this until it gets a new value	
+A-old20	today	1581_letelse_ref_mut_then_if	3	opt	false	state-before-the-arms-part	While the mutable borrow of the String in opt lasts, you can't use opt as a whole (inside the else block opt is free)	
+A-old20	today	1604_field_two_lender_repoint	21,28,35,42	t,s	misleading	ends-and-starts-in-the-same-words	The immutable borrow of t starts here. The immutable borrow of t ends here. The immutable borrow of t for h.r ends here.	
+A-old20	today	1604_field_two_lender_repoint	19-80	s,t	misleading	no-holder	s is borrowed immutably	
+A-old20	today	1587_maybe_held_reassign_after_loop	47	n	misleading	change-as-first-value	On each pass, n now holds a u8	
+A-old20	today	1662_arm_loan_kinds	8,22,34,40,54,61	s,b,d,e,source,n,x	misleading	no-holder	While the mutable borrow of d lasts, you can't use d as a whole	
+A-old20	today	1732_stored_loan_kinds	31,33,34,45,54	e,g,x,y,j,k	misleading	no-holder	While the immutable borrow of x lasts	
+A-old20	today	1710_borrow_join_uncorrelated	4,9	s,t	misleading	no-holder	s is borrowed immutably	
+A-old20	today	1742_copy_chain_over_four_c	4,5	a,b	misleading	no-holder	a is mutably borrowed	
+A-old20	today	1752_several_writes_one_line	3	s	misleading	no-holder	While the immutable borrow of s lasts	
+A-old20	today	1627_closure_unique_capture	13	n	misleading	no-holder	n is mutably borrowed	
+A-old20	today	aggregate_iterator_controls_agg7	19,22	second,third,first	misleading	no-holder	second is immutably borrowed	
