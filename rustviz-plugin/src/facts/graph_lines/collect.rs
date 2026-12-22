@@ -9,7 +9,7 @@ use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
 use crate::facts::marks::Arm;
 use crate::facts::rows::{points::Points, Rows};
-use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
+use crate::facts::schema::{DropHow, EndProjection, Fact, PlaceId, SegmentPoint, TempValue};
 use crate::facts::BodyFacts;
 use crate::row_space::RowOf;
 use crate::svg_generator::data::ResourceAccessPoint;
@@ -177,6 +177,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "sorted on the next statement")]
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     let shown: BTreeSet<&PlaceId> = hashes.iter().flat_map(|h| drawing.column_places.get(h).into_iter().flatten()).collect();
@@ -246,7 +247,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let accesses = accesses(tcx, body);
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
-    let states = States::new(tcx, bwf, &moves, &accesses, &points, made, barred);
+    let states = States::new(tcx, bwf, &moves, &next, &accesses, &points, made, barred);
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {
@@ -276,7 +277,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { "-".to_owned() };
         let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
         let mut marks: Vec<Mark> = Vec::new();
-        let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned() });
+        let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned(), exit: None });
         // An event belongs to its place, to all that place is a part of, and
         // to each of its parts. (Not to what a reference points to: that
         // stays where it is.)
@@ -297,21 +298,37 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 });
             }
         }
-        // (What a drop does is worked out already: whether anything is left
-        // to drop, on which paths.)
+        // What a drop does is worked out already, as rustc's own elaboration
+        // has it: a drop instruction may find nothing left. (The texts read
+        // the same.) An exit that shares the instruction has its own answer.
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
             if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
-            let what = match &ev.fact { Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue };
+            let (what, exit) = match &ev.fact {
+                Fact::Drop { how: DropHow::NothingToDrop, at_reassign: true, .. } => continue,
+                Fact::Drop { how, early_exit, .. } => (match how { DropHow::Drops | DropHow::DropsRest => "drop", DropHow::DropsIfInit => "drop-if", DropHow::NothingToDrop => "scope" }, *early_exit),
+                Fact::TempDrop { remainder, early_exit, .. } => (match remainder.value { TempValue::Whole | TempValue::Remaining => "drop", TempValue::Conditional => "drop-if", TempValue::Empty => "scope" }, *early_exit),
+                Fact::ScopeEnd { .. } => ("scope", None),
+                _ => continue,
+            };
             let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
             if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
-            if let Some(&node) = at.get(&ev.occurrence.at) { mark(node, what); }
+            if let Some(&node) = at.get(&ev.occurrence.at) { marks.push(Mark { node, what: what.to_owned(), exit }); }
         }
-        // (A call that never comes back ends the path with what it holds.
-        // The way out of a failed `assert!` isn't told.)
-        for &bb in runs.iter().filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) && View::RuntimeNormal.successors(body, bb).is_empty()) {
+        // (A call that never comes back ends the path with what it holds. A
+        // panic drops that on its way out. The way out of a failed `assert!`
+        // isn't told.)
+        for &bb in runs.iter().filter(|&&bb| View::RuntimeNormal.successors(body, bb).is_empty()) {
+            let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
             let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
-            if !asserts { mark(at[&body.terminator_loc(bb)], "never"); }
+            if asserts { continue; }
+            let l = body.terminator_loc(bb);
+            let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
+            mark("never");
+            if !needs_drop || crate::facts::callee_divergence(tcx, func) != Some(crate::facts::Divergence::Panics) { continue; }
+            if let Some((_, whole)) = facts.diverging_scope.get(&l).into_iter().flatten().find(|(p, _)| column.iter().any(|c| is_part(c, p))) {
+                mark(if *whole { "drop" } else { "drop-if" });
+            }
         }
         // Which event each mark is, by the compiler's identity: what the facts
         // have at its point, on its place or a part of one of them.
@@ -323,7 +340,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             if !column.iter().any(|c| is_part(c, place) || is_part(place, c)) { continue; }
             let what: &[&str] = match &ev.fact {
                 Fact::Init { .. } | Fact::Repoint { .. } => &["init", "change"], Fact::Move { .. } => &["move", "part", "use"], Fact::Copy { .. } => &["copy", "use"],
-                Fact::Borrow { .. } => &["borrow", "use"], Fact::Drop { .. } | Fact::TempDrop { .. } => &["drop"], Fact::ScopeEnd { .. } => &["scope"], _ => continue,
+                Fact::Borrow { .. } => &["borrow", "use"], Fact::Drop { .. } | Fact::TempDrop { .. } | Fact::ScopeEnd { .. } => &["drop", "drop-if", "scope"], _ => continue,
             };
             let own = EffectId::of(tcx, body, facts, ev, &id);
             if events.iter().flatten().any(|e| *e == own) { continue; }

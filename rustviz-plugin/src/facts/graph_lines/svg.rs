@@ -1,6 +1,6 @@
 //! The trial's own picture of `lines::Drawn`: lines and dots alone, without
 //! the compiler. Standard library only.
-use super::lines::{Drawn, Graph};
+use super::lines::{Drawn, Falls, Graph};
 use super::strokes::{brackets, strokes, Brush};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -18,12 +18,12 @@ fn line(points: &[(f64, f64)], color: &str, brush: Brush, waits: bool, dim: bool
         Brush::Hollow => ("hollow", 5.0, "", if waits { "9 5" } else { "" }),
         Brush::Lent => ("lent", 2.5, " stroke-linecap='round' stroke-opacity='0.6'", "0 6"),
         Brush::Part => ("thin", 1.8, "", ""),
-        Brush::Unusable => ("thin", 1.8, "", "4 4"),
+        Brush::Unusable => ("unusable", 5.0, "", "4 4"),
     };
     let dash = if dash.is_empty() { String::new() } else { format!(" stroke-dasharray='{dash}'") };
     let dim = if dim { " opacity='0.4'" } else { "" };
     let mut out = format!("<g data-rv-kind='line' data-brush='{name}'{rv}{dim}><polyline points='{at}' fill='none' stroke='{color}' stroke-width='{width}' stroke-linejoin='round'{extra}{dash}/>");
-    if brush == Brush::Hollow { let _ = write!(out, "<polyline points='{at}' fill='none' stroke='#f1f1f1' stroke-width='2' stroke-linejoin='round'/>"); }
+    if matches!(brush, Brush::Hollow | Brush::Unusable) { let _ = write!(out, "<polyline points='{at}' fill='none' stroke='#f1f1f1' stroke-width='2' stroke-linejoin='round'/>"); }
     out + "</g>"
 }
 
@@ -56,11 +56,13 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn]) -> String {
         }
         for dot in &d.dots {
             let (cx, cy) = (x(dot.lane), y(dot.row));
+            let notch = |body: &mut String, cx: f64| { let _ = write!(body, "<polygon points='{},{} {},{} {cx},{}' fill='#fff'/>", cx - 3.0, cy - 1.0, cx + 3.0, cy - 1.0, cy + 3.0); };
             if dot.spur { let _ = write!(body, "<path d='M{cx} {cy}l11 0m0 -5l0 10' stroke='{color}' stroke-width='2' fill='none'/>"); }
+            if dot.spur && dot.tick_falls == Falls::Always { let _ = write!(body, "<circle cx='{}' cy='{cy}' r='5' fill='{color}'/>", cx + 14.0); notch(&mut body, cx + 14.0); }
             let what = dot.what.iter().cloned().collect::<Vec<_>>().join(" ");
             let dim = if dot.unrun { " opacity='0.4'" } else { "" };
             let _ = write!(body, "<circle cx='{cx}' cy='{cy}' r='5' fill='{color}' data-rv-kind='dot' data-rv-event='{what}'{}{dim}><title>L{} {what}</title></circle>", rv("dot", (dot.row, dot.row)), shown[&dot.row]);
-            if d.needs_drop && dot.what.contains("drop") { let _ = write!(body, "<polygon points='{},{} {},{} {cx},{}' fill='#fff'/>", cx - 3.0, cy - 1.0, cx + 3.0, cy - 1.0, cy + 3.0); }
+            if dot.falls == Falls::Always { notch(&mut body, cx); }
         }
         x0 = center + (half + 10.0).max((d.lanes.max(1) - 1) as f64 * LANE + rail + 18.0);
     }

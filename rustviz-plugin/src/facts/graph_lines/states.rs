@@ -3,17 +3,17 @@
 //! set), whether a use would be refused (`barred`). Nothing here knows today's
 //! drawing or its tables.
 use super::barred::Barred;
+use super::left::{Left, Parts, GONE, OTHER, THERE};
 use crate::facts::graph::View;
 use crate::facts::type_parts::field_ty;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, Body, BorrowKind, CallReturnPlaces, FakeReadCause, Local, Location, Place, ProjectionElem, RETURN_PLACE, Statement, StatementKind, Terminator, TerminatorEdges, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, BorrowKind, FakeReadCause, Local, Location, Place, ProjectionElem, RETURN_PLACE, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
-use rustc_mir_dataflow::impls::{MaybeInitializedPlaces, MaybeUninitializedPlaces};
-use rustc_mir_dataflow::move_paths::{HasMoveData, MoveData, MovePathIndex};
-use rustc_mir_dataflow::{Analysis, ResultsCursor};
+use rustc_mir_dataflow::move_paths::{MoveData, MovePathIndex};
+use rustc_mir_dataflow::Analysis;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,36 +125,14 @@ pub(super) fn accesses<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<Access
 /// is written as a constant has no point in MIR: its node stands for it.)
 pub(super) struct Made { pub place: PlaceId, pub at: Option<Location>, pub node: Option<usize>, pub after: BTreeSet<Location> }
 
-/// rustc's "maybe initialized", without what a `match` tells it: there, the
-/// variants a value isn't count as gone. But nothing was taken from it.
-struct Held<'a, 'tcx>(MaybeInitializedPlaces<'a, 'tcx>);
-
-impl<'tcx> HasMoveData<'tcx> for Held<'_, 'tcx> {
-    fn move_data(&self) -> &MoveData<'tcx> { self.0.move_data() }
-}
-
-impl<'tcx> Analysis<'tcx> for Held<'_, 'tcx> {
-    type Domain = <MaybeInitializedPlaces<'tcx, 'tcx> as Analysis<'tcx>>::Domain;
-    const NAME: &'static str = "held";
-    fn bottom_value(&self, body: &Body<'tcx>) -> Self::Domain { self.0.bottom_value(body) }
-    fn initialize_start_block(&self, body: &Body<'tcx>, state: &mut Self::Domain) { self.0.initialize_start_block(body, state); }
-    fn apply_primary_statement_effect(&self, state: &mut Self::Domain, s: &Statement<'tcx>, at: Location) { self.0.apply_primary_statement_effect(state, s, at); }
-    fn apply_primary_terminator_effect<'mir>(&self, state: &mut Self::Domain, t: &'mir Terminator<'tcx>, at: Location) -> TerminatorEdges<'mir, 'tcx> {
-        self.0.apply_primary_terminator_effect(state, t, at)
-    }
-    fn apply_call_return_effect(&self, state: &mut Self::Domain, block: BasicBlock, places: CallReturnPlaces<'_, 'tcx>) { self.0.apply_call_return_effect(state, block, places); }
-}
-
-/// Whether a place may, and may not, hold its value.
-type Bits = (bool, bool);
-
 pub(super) struct States<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
     accesses: &'a [Access],
     paths: BTreeMap<PlaceId, MovePathIndex>,
-    init: RefCell<ResultsCursor<'a, 'tcx, Held<'a, 'tcx>>>,
-    uninit: RefCell<ResultsCursor<'a, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>>,
+    /// Per edge, and before the first point: what is left of each value.
+    left: Vec<Parts>,
+    first: Parts,
     exists: BTreeMap<Local, BTreeSet<Location>>,
     reads: BTreeSet<(Local, Location)>,
     loans: Vec<Vec<(PlaceId, bool)>>,
@@ -169,7 +147,7 @@ pub(super) struct States<'a, 'tcx> {
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
-    pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>, moves: &'a MoveData<'tcx>, accesses: &'a [Access], points: &[Point], made: Vec<Made>, barred: Barred) -> Self {
+    pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>, moves: &'a MoveData<'tcx>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, accesses: &'a [Access], points: &[Point], made: Vec<Made>, barred: Barred) -> Self {
         let body = &bwf.body;
         let mut before: BTreeMap<BasicBlock, Vec<Location>> = BTreeMap::new();
         for &b in &View::CheckedNormal.visible(body) {
@@ -182,11 +160,17 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 if let TerminatorKind::Drop { place, .. } = &data.terminator().kind { if looks.contains(&place.local) { drops.push((place.local, body.terminator_loc(b))); } }
             }
         }
+        let left = Left::new(tcx, body, moves, next);
         States {
+            left: points.iter().map(|p| match (p.during, p.at) {
+                (Some(call), _) => left.before(call),
+                (_, SegmentPoint::Before(l) | SegmentPoint::After(l)) => left.before(l),
+                (_, SegmentPoint::Edge { from, to }) if to == from.successor_within_block() => left.after(from),
+                (_, SegmentPoint::Edge { from, to }) => left.along(from, to.block),
+            }).collect(),
+            first: left.before(Location::START),
             tcx, body, accesses, before, made, barred, drops,
             paths: moves.move_paths.iter_enumerated().map(|(i, p)| (PlaceId::new(tcx, p.place), i)).collect(),
-            init: RefCell::new(Held(MaybeInitializedPlaces::new(tcx, body, moves)).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body)),
-            uninit: RefCell::new(MaybeUninitializedPlaces::new(tcx, body, moves).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body)),
             exists: existence(body),
             reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
                 .filter_map(move |(statement_index, s)| match &s.kind {
@@ -198,32 +182,11 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         }
     }
 
-    /// Which of rustc's places may hold a value on an edge, and which may not.
-    fn bits(&self, point: Point) -> impl Fn(MovePathIndex) -> Bits + '_ {
-        let (mut init, mut uninit) = (self.init.borrow_mut(), self.uninit.borrow_mut());
-        let mut stored = None;
-        match (point.during, point.at) {
-            (Some(call), _) => { init.seek_before_primary_effect(call); uninit.seek_before_primary_effect(call); }
-            (_, SegmentPoint::Before(l) | SegmentPoint::After(l)) => { init.seek_before_primary_effect(l); uninit.seek_before_primary_effect(l); }
-            (_, SegmentPoint::Edge { from, .. }) => {
-                init.seek_after_primary_effect(from);
-                uninit.seek_after_primary_effect(from);
-                // (A call's result arrives on its way back.)
-                if from.statement_index == self.body[from.block].statements.len() {
-                    if let TerminatorKind::Call { destination, .. } = &self.body[from.block].terminator().kind { stored = Some(PlaceId::new(self.tcx, *destination)); }
-                }
-            }
-        }
-        let (has, lacks) = (init.get().clone(), uninit.get().clone());
-        let arrived: BTreeSet<MovePathIndex> = stored.iter().flat_map(|s| self.paths.iter().filter(|(p, _)| is_part(p, s)).map(|(_, &i)| i)).collect();
-        move |i| if arrived.contains(&i) { (true, false) } else { (has.contains(i), lacks.contains(i)) }
-    }
-
     /// The smallest parts of a place that rustc moves apart, each with
-    /// whether it is there. One, if nothing was ever taken out of it.
-    fn parts(&self, place: &PlaceId, ty: Option<Ty<'tcx>>, bits: &dyn Fn(MovePathIndex) -> Bits, out: &mut Vec<Bits>) {
+    /// what is left of it. One, if nothing was ever taken out of it.
+    fn parts(&self, place: &PlaceId, ty: Option<Ty<'tcx>>, bits: &Parts, out: &mut Vec<u8>) {
         let whole = (0..=place.projection.len()).rev().find_map(|n| self.paths.get(&PlaceId { local: place.local, projection: place.projection[..n].to_vec() }));
-        let own = whole.map_or((true, false), |&i| bits(i));
+        let own = whole.map_or(THERE, |&i| bits[i]);
         let steps: BTreeSet<&EndProjection> = self.paths.keys().filter(|p| is_part(p, place) && **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
         let Some(ty) = ty.filter(|t| !steps.is_empty() && !t.is_ref() && !t.is_raw_ptr()) else { out.push(own); return };
         let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
@@ -276,10 +239,12 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {
         let at = point.at;
         let mut parts = Vec::new();
-        self.parts(place, type_of(self.tcx, self.body, place), &self.bits(point), &mut parts);
-        let has = |b: &Bits| b.0;
-        let lacks = |b: &Bits| b.1;
-        if !parts.iter().any(has) {
+        self.parts(place, type_of(self.tcx, self.body, place), self.left.get(edge).unwrap_or(&self.first), &mut parts);
+        // (A part of a variant it isn't says nothing about it.)
+        if parts.iter().any(|p| *p != OTHER) { parts.retain(|p| *p != OTHER); }
+        let there = |p: &u8| p & (THERE | OTHER) != 0;
+        let gone = |p: &u8| p & GONE != 0;
+        if !parts.iter().any(there) {
             // Its value is made already, but the whole it goes into isn't yet.
             let coming = self.made.iter().any(|m| is_part(place, &m.place) && (m.node == Some(point.from) || match at {
                 SegmentPoint::Edge { from, .. } => m.after.contains(&from),
@@ -303,7 +268,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| after.contains(p)),
         });
         if barred { return "barred".to_owned(); }
-        let mut s = if !parts.iter().any(lacks) { "own" } else if parts.iter().any(|p| !lacks(p)) { "partly" } else { "maybe" }.to_owned();
+        let mut s = if !parts.iter().any(gone) { "own" } else if parts.iter().any(|p| !gone(p)) { "partly" } else { "maybe" }.to_owned();
         // (What restricts a part restricts the whole.)
         if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
         s

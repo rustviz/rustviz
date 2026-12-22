@@ -2,6 +2,7 @@
 //! control-flow graph. Nothing of the present drawing reads this.
 //!
 //! - `barred`: where rustc would refuse any use of a variable.
+//! - `left`: what is left of each value: there, gone, or not its variant.
 //! - `states`: what a place holds on each edge, and what code does to it.
 //! - `collect`: writes a body down as a plain graph: MIR's edges, the source
 //!   row of each location, each column's state on every edge and its events.
@@ -16,6 +17,7 @@
 //! directory): `NAME.graph` (the input of `lines`), `NAME.lines` and
 //! `NAME.svg` per body.
 mod barred;
+mod left;
 mod collect;
 pub(crate) mod marks;
 mod states;

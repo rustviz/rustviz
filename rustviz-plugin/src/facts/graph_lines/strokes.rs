@@ -16,7 +16,7 @@ pub(crate) enum Brush {
     Lent,
     /// Thin: something is still here, but not the whole.
     Part,
-    /// Thin and dashed: no value one could use.
+    /// Double with short dashes: no value one could use.
     Unusable,
 }
 

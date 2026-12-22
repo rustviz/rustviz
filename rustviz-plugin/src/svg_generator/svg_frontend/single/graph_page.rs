@@ -2,7 +2,7 @@
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
-use crate::facts::graph_lines::lines::{seen, NOTHING};
+use crate::facts::graph_lines::lines::{seen, Falls, NOTHING};
 use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
@@ -50,10 +50,12 @@ fn paint(s: &Stroke, hash: u64, rv: &str) -> String {
     let line = |class: &str, p: &[Xy], dash: String| format!("<polyline data-hash=\"{hash}\" class=\"{class}\" points=\"{}\" style=\"fill: none; stroke-linejoin: round;{dash}\"/>", points(p));
     let ink = match s.brush {
         Brush::Solid => line("solid", &s.points, dash(waits)),
-        Brush::Hollow => [-SIDE, SIDE].map(|by| line("hollow", &beside(&s.points, by), dash(waits))).concat(),
+        Brush::Hollow | Brush::Unusable => {
+            let dashes = if s.brush == Brush::Hollow { waits } else { "4 4" };
+            [-SIDE, SIDE].map(|by| line("hollow", &beside(&s.points, by), dash(dashes))).concat()
+        }
         Brush::Lent => line("lent", &s.points, String::new()),
         Brush::Part => line("part", &s.points, String::new()),
-        Brush::Unusable => line("part", &s.points, dash("4 4")),
     };
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
     format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
@@ -69,8 +71,7 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
         "borrow" => "borrow",
         "use" => "use",
         "test" => "test",
-        "drop" if owns => "owner_go_out_of_scope",
-        "scope" | "drop" => if owns { "owner_go_out_of_scope" } else { "ref_go_out_of_scope" },
+        "scope" | "drop" | "drop-if" => if owns { "owner_go_out_of_scope" } else { "ref_go_out_of_scope" },
         "never" => "diverges",
         _ => return None,
     })).collect::<BTreeSet<_>>().into_iter().collect()
@@ -120,7 +121,15 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     let mut ticks = String::new();
     for dot in d.dots.iter().filter(|dot| dot.spur) {
         let (cx, cy) = (x(dot.lane), y(dot.row));
-        ticks.push_str(&format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {cx} {cy} h 11 m 0 -5 v 10\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n"));
+        if dot.tick_falls == Falls::Always {
+            // (What is dropped on that way is dropped at its end, not on the line.)
+            let end = cx + 14.0;
+            ticks.push_str(&format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {cx} {cy} h 10\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n\
+                \x20       <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"true\" style=\"pointer-events: none;\"><circle cx=\"{end}\" cy=\"{cy}\" r=\"5\"/><polygon points=\"{},{} {},{} {end},{}\" style=\"fill: var(--rv-drop-notch); stroke: none;\"/></g>\n",
+                end - 3.0, cy - 1.0, end + 3.0, cy - 1.0, cy + 3.0));
+        } else {
+            ticks.push_str(&format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {cx} {cy} h 11 m 0 -5 v 10\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n"));
+        }
     }
     if !rs.plan_only {
         let entry = ensure_owner_entry(rs.output, owner_key);
@@ -143,7 +152,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
             body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns), lines: Vec::new(), keys: Vec::new(), metas: Vec::new(),
-            drop: d.needs_drop && dot.what.contains("drop"), notes: Vec::new(), dead: dot.unrun,
+            drop: dot.falls == Falls::Always, notes: Vec::new(), dead: dot.unrun,
             stated_ends: Vec::new(), exit_conditions: BTreeMap::new(), identity, drops: Vec::new(), contract_mark: None,
             mark: Some(mark.clone()),
         });

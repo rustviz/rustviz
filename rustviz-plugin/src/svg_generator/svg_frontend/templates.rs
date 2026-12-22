@@ -145,7 +145,7 @@ pub static CSS_TEMPLATE: &'static str =
         stroke-width: 1.5;
     }
     
-    /* thin: a part is left, or (dashed) nothing one could use */
+    /* a part of the value is left */
     .part {
         stroke-width: 1.8px;
     }
