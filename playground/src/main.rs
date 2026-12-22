@@ -29,6 +29,9 @@ struct SubmitCodePayload {
 struct SubmitResponse {
     code_panel: String,
     timeline_panel: String,
+    /// `Rustviz::warnings`, for the page to show with the figure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
 }
 
 async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) -> HttpResponse {
@@ -63,6 +66,7 @@ async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) ->
         Ok(Ok(rv)) => HttpResponse::Ok().json(SubmitResponse {
             code_panel: rv.code_panel_string(),
             timeline_panel: rv.timeline_panel_string(),
+            warnings: rv.warnings().to_vec(),
         }),
         Ok(Err((kind, msg))) => error_response(kind, msg),
         Err(e) => HttpResponse::from_error(error::ErrorInternalServerError(e)),
@@ -344,6 +348,38 @@ mod tests {
             .get(ERROR_KIND_HEADER)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
+    }
+
+    /// `/submit-code` answers with V2 text when nothing is set. Runs the
+    /// installed plugin, like rustviz-lib's corpus tests.
+    #[actix_web::test]
+    async fn submit_code_returns_v2_text() {
+        std::env::remove_var("RV3_TOOLTIP_V2");
+        let body = submit("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n").await;
+        let timeline = body["timeline_panel"].as_str().unwrap();
+        assert!(timeline.contains("data-rv-proofs=") && timeline.contains("data-tooltip-brief="));
+        assert!(body.get("warnings").is_none());
+    }
+
+    /// The body `/submit-code` answers `code` with.
+    async fn submit(code: &str) -> serde_json::Value {
+        std::env::set_var("RV_RUNNER", "local");
+        let req = actix_web::test::TestRequest::default().to_http_request();
+        let resp = submit_code(req, web::Json(SubmitCodePayload { code: code.into() })).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = actix_web::body::to_bytes(resp.into_body()).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    /// A figure drawn without its text comes with the warning the page shows.
+    #[cfg(unix)]
+    #[actix_web::test]
+    async fn submit_code_passes_warnings_on() {
+        // (Other programs still reach the real cargo: see the script.)
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/failed_emit");
+        std::env::set_var("PATH", format!("{fake}:{}", std::env::var("PATH").unwrap()));
+        let body = submit("// emit fails\nfn main() {}\n").await;
+        assert_eq!(body["warnings"], serde_json::json!(["RustViz couldn't check the explanations <here>"]));
     }
 
     #[test]

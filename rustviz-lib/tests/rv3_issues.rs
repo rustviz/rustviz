@@ -953,6 +953,8 @@ fn facts_of(dir: Option<&str>, name: &str, src: &str, crash: Option<&KnownCrash>
         .current_dir(&proj)
         .env("CARGO_TERM_COLOR", "never")
         .env("RV3_FACTS", &dump)
+        // The issue expectations are V1 wording.
+        .env("RV3_TOOLTIP_V2", "0")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .output()

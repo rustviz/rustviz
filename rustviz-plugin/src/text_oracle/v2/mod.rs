@@ -26,8 +26,10 @@ macro_rules! immutable {
 mod templates;
 mod verify;
 
+/// V2 text is the default. `RV3_TOOLTIP_V2=0` is the only opt-out, for the
+/// tests written for V1 wording.
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1")
+    std::env::var_os("RV3_TOOLTIP_V2").is_none_or(|v| v != "0")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1872,6 +1874,9 @@ enum Access {
     ExclusiveLoan,
 }
 
+/// Replaces every caption with checked V2 text. A panel whose text can't be
+/// written has no captions at all; the second value then says so, for the
+/// user to read.
 pub(crate) fn finish<'tcx>(
     tcx: TyCtxt<'tcx>,
     code: &mut String,
@@ -1881,26 +1886,48 @@ pub(crate) fn finish<'tcx>(
     contract: &Value,
     rows: &marks::Rows,
     columns: &marks::Columns,
-) -> Value {
+) -> (Value, Option<String>) {
     let mut audit = svg::Audit::default();
+    let mut failed = Vec::new();
+    // The driver asks for this dump, unless it couldn't make a directory for
+    // it. Without it no body with a borrow has any checked text.
+    if tcx.sess.opts.unstable_opts.dump_mir.as_deref() != Some("nll") {
+        failed.push("the compiler's borrow regions are missing".to_owned());
+    }
     // No fall-through to unchecked prose, including on malformed input.
     let tokens = marks::FunctionTokens::read(code);
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
-        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns,&tokens);
+        let result = if bodies.iter().any(|b| crate::injected(panel, &tcx.def_path_str(b.function.body))) {
+            Err("injected failure")
+        } else {
+            svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns,&tokens)
+        };
         match result {
-            Ok(s) => *xml = s,
+            Ok(s) => {
+                // (No caption left, whatever the reason: say it.)
+                if svg::captioned(xml) && !svg::captioned(&s) {
+                    failed.push(format!("{panel} panel: no caption could be checked"));
+                }
+                *xml = s
+            }
             Err(reason) => {
                 audit.errors.push(format!("{panel} {reason}"));
+                failed.push(format!("{panel} panel: {reason}"));
                 // Preserve the layout but never expose unchecked V1 text.
                 *xml = svg::without_tooltips(xml);
             }
         }
     }
+    let which = if svg::captioned(timeline) { "some of the explanations" } else { "the explanations" };
+    let warning = (!failed.is_empty()).then(|| format!(
+        "This figure isn't complete: {which} that appear when you hover over it are missing, \
+         because RustViz couldn't check them ({}). Please report it at {} with your snippet.",
+        failed.join("; "), crate::ISSUES_URL));
     if !crate::facts::enabled()
         && !claims::export()
         && std::env::var_os("RV3_TOOLTIP_LOG").is_none()
     {
-        return Value::Null;
+        return (Value::Null, warning);
     }
     for gap in &audit.unproved {
         if gap["reason"].as_str().is_some_and(|r|r.starts_with("recheck:")) {
@@ -1935,7 +1962,7 @@ pub(crate) fn finish<'tcx>(
             eprintln!("rustviz: cannot write V2 log: {e}");
         }
     }
-    report
+    (report, warning)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

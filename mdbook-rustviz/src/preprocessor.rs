@@ -302,7 +302,12 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playgro
       let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
       let visualization_div = figure_div(&id_attr, rv.height(), &example_dir_str, svg_width(&rv.code_panel_string()));
     
-      format!("{}{}", visualization_div, playground_link(playground_url, code_string))
+      // (Logged as errors: the default log level hides warnings.)
+      let warnings: String = rv.warnings().iter().map(|w| {
+        error!("example {}: {}", ex_counter, w);
+        format!("\n<p class=\"rv-warning\"><b>Warning:</b> {}</p>", html_escape(w))
+      }).collect();
+      format!("{}{}{}", visualization_div, warnings, playground_link(playground_url, code_string))
     }
     Err(e) =>{
       warn!("example {} failed: {}", ex_counter, e);
@@ -416,6 +421,36 @@ ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
 mod tests {
 	use super::*;
 	use crate::cfg::DEFAULT_PLAYGROUND_URL;
+
+	/// A book is built with V2 text when nothing is set. Runs the installed
+	/// plugin, like rustviz-lib's corpus tests.
+	#[test]
+	fn a_book_gets_v2_text() {
+		std::env::remove_var("RV3_TOOLTIP_V2");
+		std::env::set_var("RV_RUNNER", "local");
+		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-{}", std::process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		let html = rustviz_handler("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n", &dir, 0, "", None);
+		let timeline = fs::read_to_string(dir.join("example-0/vis_timeline.svg"));
+		fs::remove_dir_all(&dir).unwrap();
+		let timeline = timeline.unwrap_or_else(|e| panic!("{e}: {html}"));
+		assert!(timeline.contains("data-rv-proofs=") && timeline.contains("data-tooltip-brief="));
+	}
+
+	/// A figure drawn without its text says so under the figure.
+	#[cfg(unix)]
+	#[test]
+	fn a_figure_without_text_has_a_warning_under_it() {
+		// (Other programs still reach the real cargo: see the script.)
+		let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/failed_emit");
+		std::env::set_var("PATH", format!("{fake}:{}", std::env::var("PATH").unwrap()));
+		std::env::set_var("RV_RUNNER", "local");
+		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-warning-{}", std::process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		let html = rustviz_handler("// emit fails\nfn main() {}\n", &dir, 0, "", None);
+		fs::remove_dir_all(&dir).unwrap();
+		assert!(html.contains("vis_timeline.svg") && html.ends_with("<p class=\"rv-warning\"><b>Warning:</b> RustViz couldn't check the explanations &lt;here&gt;</p>"), "{html}");
+	}
 
 	#[test]
 	fn base64url_matches_known_vectors() {

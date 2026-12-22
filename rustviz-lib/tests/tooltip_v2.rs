@@ -1,5 +1,5 @@
 //! V2 pins run against the installed binaries, in fresh scratch crates.
-//! Only child processes opt in. V1 wording tests keep their environment.
+//! They run with the variable unset, as users do. Tests of V1 wording opt out.
 #[path = "tooltip_v2/arm_occurrences.rs"]
 mod arm_occurrences;
 #[path = "tooltip_v2/retained_access.rs"]
@@ -157,7 +157,7 @@ fn render_panels(dir: &Path, fixture: &str, src: &str, census: bool) -> (Value, 
     let mut cmd = Command::new("cargo");
     cmd.arg("rv-plugin")
         .current_dir(dir)
-        .env("RV3_TOOLTIP_V2", "1")
+        .env_remove("RV3_TOOLTIP_V2")
         .env("RV3_TOOLTIP_LOG", &log)
         .env_remove("RV3_FACTS")
         .env_remove("RV3_CONTRACT");

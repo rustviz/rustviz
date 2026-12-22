@@ -135,11 +135,15 @@ fn render(input: &Path) -> Result<Rustviz> {
         .with_context(|| format!("failed to read {}", input.display()))?;
     // rustviz-lib shows the generated crate's file as "your code"; here
     // there is a real file, so point the diagnostics at it.
-    Rustviz::new(&code).map_err(|e| {
+    let rv = Rustviz::new(&code).map_err(|e| {
         anyhow!(e
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))
-    })
+    })?;
+    for warning in rv.warnings() {
+        eprintln!("warning: {}: {warning}", input.display());
+    }
+    Ok(rv)
 }
 
 fn render_svg(input: &Path, output_dir: Option<&Path>) -> Result<()> {

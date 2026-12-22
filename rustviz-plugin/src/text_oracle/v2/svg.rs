@@ -917,6 +917,11 @@ fn record<'a>(
 
 // Typed SVG producers quote attributes with either delimiter. Work on
 // the serialized input because the failing stage may be the XML parser.
+/// Whether any mark of this panel has a caption.
+pub(super) fn captioned(xml: &str) -> bool {
+    xml.contains(&format!(" {TEXT}="))
+}
+
 pub(super) fn without_tooltips(xml: &str) -> String {
     let mut clean = xml.to_owned();
     for attr in [TEXT, BRIEF, IDS, BEFORE] {

@@ -2855,7 +2855,20 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
         }
 
         fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-            if matches!(expr.kind, ExprKind::Closure(..)) {
+            if let ExprKind::Closure(closure) = expr.kind {
+                // V2 draws a user macro's uses of a variable, but a closure or
+                // `async` block the macro itself makes has no line of its own,
+                // so what its body does with the variable would go unsaid.
+                if let Some(name) = user_macro_name(expr.span).filter(|_| crate::text_oracle::v2::enabled()) {
+                    let captured = self.tcx.upvars_mentioned(closure.def_id).into_iter().flatten()
+                        .map(|(id, _)| *id).find(|id| !self.tcx.hir_span(*id).from_expansion());
+                    if let Some(id) = captured {
+                        crate::refuse(format!(
+                            "a closure or `async` block made by a user-defined macro that uses a variable (`{}`, line {}) isn't supported yet (the use inside `{}` isn't visualized)",
+                            self.tcx.hir_name(id), span_to_line(&expr.span.source_callsite(), &self.tcx), name
+                        ));
+                    }
+                }
                 return;
             }
             if !crate::text_oracle::v2::enabled() && expr.span.from_expansion() {

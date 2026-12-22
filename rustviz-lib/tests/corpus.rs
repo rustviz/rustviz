@@ -35893,6 +35893,7 @@ fn plugin_env() {
         // contract's records (`corpus_teaching_contract_coverage`); they change
         // nothing drawn.
         env::set_var("RV3_CONTRACT", "1");
+        common::use_v1_text();
         common::use_render_cache();
     });
 }
@@ -39599,6 +39600,55 @@ fn read_empty_tooltip_baseline() -> BTreeMap<String, usize> {
     out
 }
 
+/// Whether this run was asked to rewrite the baseline `var` names.
+fn writes_baseline(var: &str) -> bool {
+    env::var_os(var).is_some_and(|v| v == "1")
+}
+
+/// Writes baselines from this run's output and fails: a run that writes what
+/// it then calls correct has checked nothing, so it must never count as a
+/// pass (finding 21 of j5263). `RV_BASELINE_OUT` writes them, and
+/// the run's reports, to that directory instead.
+fn write_baselines_and_fail(var: &str, files: &[(PathBuf, String)]) -> ! {
+    let mut wrote = String::new();
+    for (path, text) in files {
+        let to = env::var_os("RV_BASELINE_OUT").map_or(path.clone(), |d| PathBuf::from(d).join(path.file_name().unwrap()));
+        let old = fs::read_to_string(path).unwrap_or_default();
+        let lines = |t: &str| t.lines().map(str::to_owned).collect::<BTreeSet<_>>();
+        let (old, new) = (lines(&old), lines(text));
+        fs::write(&to, text).unwrap_or_else(|e| panic!("write {}: {e}", to.display()));
+        wrote.push_str(&format!("\n{}: {} lines added, {} removed", to.display(), new.difference(&old).count(), old.difference(&new).count()));
+        for l in new.difference(&old).take(30) { wrote.push_str(&format!("\n  + {l}")) }
+        for l in old.difference(&new).take(30) { wrote.push_str(&format!("\n  - {l}")) }
+    }
+    panic!("{var}=1 wrote the baseline from this run's own output, so this run checked nothing and fails. \
+        Explain each changed line, then run again without {var}.{wrote}");
+}
+
+/// Where the coverage and cell tests put their reports.
+fn report_dir() -> PathBuf {
+    env::var_os("RV_BASELINE_OUT").map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
+}
+
+/// A run that writes a baseline fails, and still writes it.
+#[test]
+fn writing_a_baseline_is_not_a_pass() {
+    for (var, test, file) in [
+        ("RV_WRITE_CONTRACT_BASELINE", "corpus_teaching_contract_coverage", "contract_coverage_single.tsv"),
+        ("RV_WRITE_CELLS_BASELINE", "corpus_cells_consistent_with_lanes", "cell_consistency_single.tsv"),
+    ] {
+        let out = tempfile::tempdir().unwrap();
+        let run = Command::new(env::current_exe().unwrap()).args([test, "--exact"])
+            .env(var, "1").env("RV_BASELINE_OUT", out.path())
+            .env("RV_INVARIANTS_ONLY", "aggregate_alias_1657").output().unwrap();
+        let said = String::from_utf8_lossy(&run.stdout).into_owned() + &String::from_utf8_lossy(&run.stderr);
+        assert!(said.contains("running 1 test"), "{test}: {said}");
+        assert!(out.path().join(file).is_file(), "{test} wrote no {file}: {said}");
+        assert!(!run.status.success(), "{test} passed while writing its own baseline: {said}");
+        assert!(said.contains(&format!("run again without {var}")), "{test}: {said}");
+    }
+}
+
 /// Every fixture's timeline, checked for blank hover boxes: an element
 /// with `data-tooltip-text=""` looks hoverable but says nothing, and a
 /// regression here is silent in the SVG (a change once left 14 dots
@@ -39608,7 +39658,7 @@ fn read_empty_tooltip_baseline() -> BTreeMap<String, usize> {
 /// to `empty_tooltips_single.tsv`: a count must match (higher fails, and lower fails as stale). The
 /// failure prints the fixture and its element ids. Regenerate the
 /// baseline with `RV_WRITE_EMPTY_TOOLTIP_BASELINE=1` when a
-/// change intentionally alters the drawing.
+/// change intentionally alters the drawing (that run fails; run again without it).
 #[test]
 fn corpus_has_no_empty_tooltips() {
     let skipped: Vec<&str> = SKIP_WELL_FORMED.iter().map(|(n, _)| *n).collect();
@@ -39626,20 +39676,12 @@ fn corpus_has_no_empty_tooltips() {
         }
     }
 
-    if env::var_os("RV_WRITE_EMPTY_TOOLTIP_BASELINE").is_some_and(|v| v == "1") {
+    if writes_baseline("RV_WRITE_EMPTY_TOOLTIP_BASELINE") {
         let mut text = String::new();
         for (name, ids) in &found {
             text.push_str(&format!("{}\t{}\n", name, ids.len()));
         }
-        let path = empty_tooltip_baseline_path();
-        fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {}", path.display(), e));
-        eprintln!(
-            "wrote {}: {} fixtures, {} empty tooltips",
-            path.display(),
-            found.len(),
-            counts.values().sum::<usize>()
-        );
-        return;
+        write_baselines_and_fail("RV_WRITE_EMPTY_TOOLTIP_BASELINE", &[(empty_tooltip_baseline_path(), text)]);
     }
     let baseline = read_empty_tooltip_baseline();
     let mut regressions = Vec::new();
@@ -39767,7 +39809,7 @@ const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 38), ("copy", 6), ("end
 /// the marks that carry required facts fall by more than 0.5% against
 /// `tests/contract_carrying_single.tsv` (a fixture listed in
 /// `CONTRACT_CARRYING_LOSS` is excused). `RV_WRITE_CONTRACT_BASELINE=1`
-/// rewrites both baselines from this run.
+/// rewrites both baselines from this run, which then fails.
 #[test]
 fn corpus_teaching_contract_coverage() {
     use common::contract::{check, json_line, Tally};
@@ -39829,7 +39871,7 @@ fn corpus_teaching_contract_coverage() {
         }
     }
     let table = tally.table();
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let out = report_dir();
     // D53: the transfer census fails on an unstated transfer outside its
     // listed limitations, by class: each class may only go down from
     // `TRANSFER_UNSTATED` (the round's known gaps, named in its report).
@@ -39853,19 +39895,19 @@ fn corpus_teaching_contract_coverage() {
     eprintln!("mark-handles: unresolved {}; on another kind of mark (no record) {:?}",
         unresolved.load(std::sync::atomic::Ordering::Relaxed), elsewhere.lock().unwrap());
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
-    assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
+    assert!(risen.is_empty() || writes_baseline("RV_WRITE_CONTRACT_BASELINE"),
         "transfer census: unstated transfers differ from TRANSFER_UNSTATED, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
         out.join("contract-coverage.jsonl").display());
     let checked: BTreeSet<&String> = names.iter().collect();
     let mut baseline = read_contract_baseline();
-    if env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1") {
+    if writes_baseline("RV_WRITE_CONTRACT_BASELINE") {
         baseline.retain(|(fixture, _), _| !checked.contains(fixture));
         baseline.extend(tally.per_fixture.iter().map(|(k, v)| (k.clone(), *v)));
         let mut text = String::from("# fixture\trule\tmissing\tforbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)\n");
         for ((fixture, rule), (missing, forbidden)) in &baseline {
             text.push_str(&format!("{fixture}\t{rule}\t{missing}\t{forbidden}\n"));
         }
-        fs::write(contract_baseline_path(), text).unwrap();
+        let coverage = (contract_baseline_path(), text);
         let mut carrying = read_contract_carrying();
         carrying.retain(|fixture, _| !checked.contains(fixture));
         carrying.extend(tally.carrying.iter().map(|(k, v)| (k.clone(), *v)));
@@ -39873,8 +39915,7 @@ fn corpus_teaching_contract_coverage() {
         for (fixture, (marks, required)) in &carrying {
             text.push_str(&format!("{fixture}\t{marks}\t{required}\n"));
         }
-        fs::write(contract_carrying_path(), text).unwrap();
-        return;
+        write_baselines_and_fail("RV_WRITE_CONTRACT_BASELINE", &[coverage, (contract_carrying_path(), text)]);
     }
     // A gain must not come from marks disappearing: compare the fixtures
     // checked in both runs.
@@ -39989,7 +40030,7 @@ fn cells_baseline_path() -> PathBuf {
 /// geo7's drawing work, listed in `tests/cell_consistency_single.tsv`: the
 /// test fails on one not listed (a lane that newly disagrees with what runs)
 /// and on a listed one that is gone (delete its line, or rewrite the file
-/// with `RV_WRITE_CELLS_BASELINE=1`). Writes the inventory (places, paths,
+/// with `RV_WRITE_CELLS_BASELINE=1`, in a run that then fails). Writes the inventory (places, paths,
 /// cells, disagreements by kind and cause) to
 /// `$CARGO_TARGET_TMPDIR/cell-consistency-summary.txt`.
 #[test]
@@ -40071,21 +40112,20 @@ fn corpus_cells_consistent_with_lanes() {
     for ((kind, cause), (n, fixtures)) in &by_class { summary.push_str(&format!("{kind}\t{cause}\t{n}\t{}\n", fixtures.len())); }
     summary.push_str("# accepted drawing convention\tcount\n");
     for (rule, n) in &accepted_total { summary.push_str(&format!("accepted\t{rule}\t{n}\n")); }
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let out = report_dir();
     fs::write(out.join("cell-consistency-summary.txt"), &summary).unwrap();
     eprintln!("{summary}");
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
     let checked: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     let text = fs::read_to_string(cells_baseline_path()).unwrap_or_default();
     let mut baseline: BTreeSet<String> = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(str::to_owned).collect();
-    if env::var("RV_WRITE_CELLS_BASELINE").is_ok_and(|v| v == "1") {
+    if writes_baseline("RV_WRITE_CELLS_BASELINE") {
         baseline.retain(|l| !checked.contains(l.split('\t').next().unwrap_or("")));
         baseline.extend(found);
         let mut text = String::from("# fixture\tfunction\tplace\tkind\tcause\trow\tpath\tlane (corpus_cells_consistent_with_lanes: \
             where the drawn strokes disagree with the cell table; geo7's drawing work)\n");
         for l in &baseline { text.push_str(l); text.push('\n'); }
-        fs::write(cells_baseline_path(), text).unwrap();
-        return;
+        write_baselines_and_fail("RV_WRITE_CELLS_BASELINE", &[(cells_baseline_path(), text)]);
     }
     baseline.retain(|l| checked.contains(l.split('\t').next().unwrap_or("")));
     let new: Vec<&String> = found.difference(&baseline).collect();

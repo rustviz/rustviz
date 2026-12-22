@@ -614,6 +614,14 @@ code {
   max-width: 60ch;
 }
 
+/* A figure drawn without its tooltips (`warnings` from /submit-code). */
+.viz-warning {
+  margin: 12px 24px 0;
+  max-width: 80ch;
+  font-size: 14px;
+  color: var(--fg);
+}
+
 /* Animated ellipsis: render fixed "..." but reveal one dot at a time
    by animating the visible width in 4 steps (0 → 3 dots, then loops). */
 .ellipsis::after {
