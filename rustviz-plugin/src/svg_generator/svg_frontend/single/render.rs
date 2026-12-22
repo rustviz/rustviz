@@ -45,11 +45,7 @@ pub(super) fn render_with(
 ) -> (i64, i32) {
     let plan_only = plan_out.is_some();
     let mut rs = RenderState::new(bodies, output, vd, layout, registry, width, plan_only, rctx);
-    if crate::facts::graph_lines::enabled() { graph_page::draw(&mut rs); } else {
-        for (&hash, timeline) in &vd.timelines {
-            render_timeline_column(&mut rs, hash, timeline);
-        }
-    }
+    graph_page::draw(&mut rs);
     let y_of_fn = |row: usize| rs.display.get(&ModelRow(row)).map(|&SvgRow(r)| (r, get_y_axis_pos(r)));
     let mut arrows = model_arrow_events(
         rs.bodies,
@@ -60,9 +56,6 @@ pub(super) fn render_with(
         &rs.site_dots,
         &mut rs.rctx.contract,
     );
-    if crate::text_oracle::v2::enabled() {
-        staged_inputs::place(&mut rs, &mut arrows);
-    }
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
@@ -74,15 +67,8 @@ pub(super) fn render_with(
         });
         return (0, rs.width);
     }
-    let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
-    if crate::facts::graph_lines::enabled() { graph_page::calls_between_calls(&mut rs, &arrows); } else {
-        let mut unplaced: Vec<Unplaced<'_>> = Vec::new();
-        for body in rs.bodies {
-            collect_body_margin_and_unhomed(&mut rs, body, &arrows, &mut logo_notes, &mut unplaced);
-        }
-        home_unplaced_statements(&mut rs, &arrows, &mut logo_notes, unplaced);
-        attach_body_supplemental_notes(&mut rs);
-    }
+    let logo_notes = std::mem::take(&mut arrows.logo_notes);
+    graph_page::calls_between_calls(&mut rs, &arrows);
     finalize_dots_and_render_arrows(rs, arrows, logo_notes)
 }
 
@@ -7319,18 +7305,7 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
-    let mut plain_ends = BTreeMap::new();
-    if !crate::facts::graph_lines::enabled() {
-    decision_paths::connect(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &rs.display, &mut arrows);
-    plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
-    fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width, &mut arrows, bodies);
-    fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
-    skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
-    skipped_moves::forks(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
-    skipped_moves::arms(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
-    skipped_moves::corners(&pending_dots, &mut pending_strokes, &mut strokes);
-    decision_paths::once(&pending_dots, &mut pending_strokes, &mut strokes);
-    }
+    let plain_ends = BTreeMap::new();
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags
