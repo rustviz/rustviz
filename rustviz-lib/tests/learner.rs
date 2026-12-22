@@ -74,6 +74,10 @@ enum Line {
     HeaderClear(&'static str),
     /// The dot on `b` stands in the same lane as the one on `a`.
     SameLane(&'static str, usize, usize),
+    /// No dot of the column on this line stands off the column's own line.
+    NoLooseDot(&'static str, usize),
+    /// An arrow from the first column to the second on this line.
+    Arrow(&'static str, &'static str, usize),
 }
 use Line::*;
 
@@ -178,6 +182,45 @@ const LEARNER: &[Program] = &[
     Program { id: "y59", lines: &[Notch("u", 16)], ..PROGRAM },
     Program { id: "y60", lines: &[Notch("v", 14)], ..PROGRAM },
     Program {
+        id: "arrays_copy_each_round",
+        must_contain: &[
+            ("cells@L4:dot", "copy from cells to old"),
+            ("cells@L8:dot", "the mutable borrow of cells ends here"),
+        ],
+        lines: &[Unusable("cells", 5, 8), Usable("old", 4, 11)],
+        ..PROGRAM
+    },
+    Program {
+        id: "arrays_count_cells_then_write",
+        must_contain: &[
+            ("grid@L10:dot", "After the loop, the immutable borrow of grid ends here"),
+            ("grid@L12-14:line", "you can't use grid as a whole"),
+        ],
+        lines: &[Unusable("grid", 12, 14), Usable("grid", 4, 12)],
+        ..PROGRAM
+    },
+    Program {
+        id: "arrays_place_mark",
+        note: "`cell` holds a part of `*board` to L6: rustc rejects a read of `board` (E0502)",
+        must_contain: &[
+            ("cell@L6:dot", "this assignment writes a new value to *cell"),
+            ("board@L13:dot", "The mutable borrow of board ends when place returns"),
+        ],
+        // Right: "While the mutable reborrow from L2 lasts, you can't use …", and a line that says so.
+        lines: &[Usable("board", 11, 20)],
+        known_wrong_lines: &[Unusable("board", 2, 3), Unusable("board", 5, 6)],
+        ..PROGRAM
+    },
+    Program {
+        id: "arrays_transpose_copy_before",
+        must_contain: &[
+            ("m@L13:dot", "Copy from m to before"),
+            ("m@L15:dot", "Copy from m to the for loop"),
+        ],
+        lines: &[Usable("m", 12, 19), Usable("before", 13, 19)],
+        ..PROGRAM
+    },
+    Program {
         id: "async_borrow_across_await",
         note: "outer function only: async bodies are not drawn from CP89 on",
         must_contain: &[
@@ -202,6 +245,15 @@ const LEARNER: &[Program] = &[
             ("sum@L16:dot", "sum now holds a future."),
         ],
         lines: &[Unusable("left", 16, 18)],
+        ..PROGRAM
+    },
+    Program {
+        id: "blocks_if_gives_shifted_letter",
+        must_contain: &[
+            ("new@L8:dot", "new holds a copy of letter once the let ends on L9"),
+            ("message@L17:dot", "The immutable borrow of message ends when shift returns"),
+        ],
+        lines: &[Dashed("new", 4, 9), Usable("message", 16, 20)],
         ..PROGRAM
     },
     Program {
@@ -2739,6 +2791,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "lifetimes_value_outlives_key",
+        must_contain: &[
+            ("key@L20:dot", "The immutable borrow of key ends when value returns"),
+            ("text@L9:dot", "this is the last direct use of the reference in text"),
+        ],
+        lines: &[Notch("key", 21), Usable("host", 21, 23)],
+        ..PROGRAM
+    },
+    Program {
         id: "loops_copy_str_out",
         note: "`name` went out of scope at the end of the loop body",
         lines: &[Usable("chosen", 6, 7), Usable("bids", 6, 8), Notch("bids", 8)],
@@ -2770,6 +2831,32 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "maps_borrowed_words_by_letter",
+        note: "the second loop runs after the first; nothing waits for \"another\" iterator in each pass; `continue` on L8 goes back to the `for`, so no line of this pass goes on from there; `or_default` gets the entry",
+        must_contain: &[
+            ("words@L11:dot", "After the loop, the immutable borrow of words ends here"),
+            ("groups@L17:dot", "the mutable borrow of groups ends when clear returns"),
+        ],
+        // Right: "On each pass, …" and "After the loop, …", "or_default takes ownership of the entry", and the lane ends at the `continue`.
+        known_wrong: &[
+            ("group@L12:dot", "When this iterator yields an item after another ends"),
+            ("words@L15:dot", "After both iterators run out"),
+            ("groups@L10:call", "or_default takes ownership of entry's result for groups"),
+            ("word@L8-9:line", "This line tracks word in the else branch"),
+        ],
+        lines: &[Unusable("words", 15, 20), Unusable("groups", 16, 17)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_cache_early_return",
+        must_contain: &[
+            ("self.known@L10:dot", "In the Some arm, the immutable borrow of self.known ends here"),
+            ("self.known@L15:dot", "insert borrows self.known mutably"),
+        ],
+        lines: &[Usable("self.misses", 9, 17), Usable("squares", 21, 24)],
+        ..PROGRAM
+    },
+    Program {
         id: "maps_contains_key_else_move",
         must_contain: &[
             ("name@L9:dot", "name's resource has moved into insert"),
@@ -2796,6 +2883,21 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "maps_count_then_winner",
+        note: "the second loop runs after the first; nothing waits for \"another\" iterator in each pass; `or_insert` gets the entry",
+        must_contain: &[
+            ("votes@L15:dot", "the immutable borrow of votes ends when the call in println! returns"),
+            ("votes@L18:dot", "clear borrows votes mutably"),
+        ],
+        // Right: "On each pass, …", and "or_insert takes ownership of the entry."
+        known_wrong: &[
+            ("name@L9:dot", "When this iterator yields an item after another ends"),
+            ("votes@L6:call", "or_insert takes ownership of entry's result for votes"),
+        ],
+        lines: &[Usable("votes", 4, 19)],
+        ..PROGRAM
+    },
+    Program {
         id: "maps_entry_counts",
         note: "a variable called `the` is printed with a capital",
         must_contain: &[
@@ -2814,6 +2916,20 @@ const LEARNER: &[Program] = &[
             ("slot@L7:dot", "insert borrows slot mutably until the call returns"),
             ("slot@L11:dot", "slot's resource has moved into insert"),
         ],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_entry_with_coach",
+        note: "`or_insert_with` gets the entry; there is no result \"for teams\"",
+        must_contain: &[
+            ("player@L8:dot", "player's resource has moved into push"),
+            ("teams@L7-9:line", "teams is mutably borrowed through members"),
+        ],
+        // Right: "or_insert_with takes ownership of the entry."
+        known_wrong: &[("teams@L7:call", "or_insert_with takes ownership of entry's result for teams")],
+        lines: &[Unusable("teams", 7, 9), Usable("teams", 9, 17)],
+        // The fn mark of a returned value has no data-rv-to.
+        known_wrong_attributes: &["↩@L7:fn:output"],
         ..PROGRAM
     },
     Program {
@@ -2863,6 +2979,30 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "maps_index_of_names",
+        must_contain: &[
+            ("names@L9:dot", "the immutable borrow of names ends when copied returns"),
+            ("names@L11:dot", "the mutable borrow of names ends when push_str returns"),
+        ],
+        lines: &[Usable("names", 4, 16), Usable("found", 9, 16)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_insert_keeps_order",
+        note: "the second loop runs after the first; nothing waits for \"another\" iterator in each pass",
+        must_contain: &[
+            ("key@L11:dot", "key's resource has moved into insert"),
+            ("key@L9:dot", "the immutable borrow of key ends when clone returns"),
+        ],
+        // Right: "On each pass, …" and "After the loop, …"
+        known_wrong: &[
+            ("name@L13:dot", "When this iterator yields an item after another ends"),
+            ("order@L15:dot", "After both iterators run out"),
+        ],
+        lines: &[Usable("ages", 4, 16), Notch("ages", 16)],
+        ..PROGRAM
+    },
+    Program {
         id: "maps_insert_previous_in_loop",
         must_contain: &[
             ("guest@L8:dot", "guest's resource has moved into insert"),
@@ -2879,6 +3019,21 @@ const LEARNER: &[Program] = &[
             ("old@L12-14:line", "may have been moved out"),
         ],
         lines: &[NoNotch("old", 14)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_nested_entry",
+        note: "both calls get an entry; there is no result \"for house\"",
+        must_contain: &[
+            ("things@L7-8:line", "While the mutable reborrow from L7 lasts, you can't use *things through things"),
+            ("house@L14:dot", "retain borrows house mutably"),
+        ],
+        // Right: "or_default takes ownership of the entry."
+        known_wrong: &[
+            ("house@L6:call", "or_default takes ownership of entry's result for house"),
+            ("things@L7:call", "or_insert takes ownership of entry's result for *things"),
+        ],
+        lines: &[Unusable("house", 6, 8), Usable("house", 8, 16)],
         ..PROGRAM
     },
     Program {
@@ -2909,12 +3064,48 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "maps_pop_first_put_back",
+        must_contain: &[
+            ("task@L11:dot", "task's resource has moved into insert"),
+            ("task@L14:dot", "task's resource has moved into push"),
+        ],
+        lines: &[Usable("tasks", 4, 17), Usable("done", 8, 17)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_range_mut_split_off",
+        must_contain: &[
+            ("events@L11:dot", "After the loop, the mutable borrow of events ends here"),
+            ("events@L14:dot", "the immutable borrow of events ends when the call in println! returns"),
+        ],
+        lines: &[Unusable("events", 8, 11), Notch("evening", 15)],
+        ..PROGRAM
+    },
+    Program {
         id: "maps_remove_change_reinsert",
         must_contain: &[
             ("note@L8:dot", "note holds a String moved from old once the let ends on L10"),
             ("notes@L14-15:line", "While the immutable borrow of notes from L14 lasts, you can't move notes"),
         ],
         lines: &[Unusable("note", 12, 14), Usable("notes", 7, 17)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_restock_low",
+        must_contain: &[
+            ("stock@L6-7:line", "stock is mutably borrowed"),
+            ("name@L11:dot", "this is the last direct use of the reference in name"),
+        ],
+        lines: &[Unusable("stock", 6, 12), Usable("stock", 12, 16)],
+        ..PROGRAM
+    },
+    Program {
+        id: "maps_take_or_remove",
+        must_contain: &[
+            ("shelf@L7:dot", "the mutable borrow of *shelf ends here"),
+            ("shelf@L8:dot", "remove borrows *shelf mutably until the call returns"),
+        ],
+        lines: &[Unusable("shelf", 4, 6), Notch("shelf", 22)],
         ..PROGRAM
     },
     Program {
@@ -3026,12 +3217,35 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "match_chars_break_at_comma",
+        note: "a borrow's end told as the checker's work, not as Rust's rule; a dot of `c` stands between the lanes on L8",
+        must_contain: &[
+            ("sentence@L15:dot", "sentence moves into +"),
+            ("sentence@L9:dot", "In the ',' arm, the immutable borrow of sentence ends here"),
+        ],
+        // Right: "… the immutable borrow of digits ends when the call in println! returns."
+        known_wrong: &[("digits@L14:dot", "The checker stops tracking a possible immutable borrow of digits here")],
+        lines: &[Usable("digits", 4, 16)],
+        known_wrong_lines: &[NoLooseDot("c", 8)],
+        ..PROGRAM
+    },
+    Program {
         id: "match_continue_value",
         must_contain: &[
             ("input@L8-12:branch_line", "The String in input was moved out, so you can't use input as a whole"),
             ("input@L12:dot", "Any String it held was moved out, so nothing is dropped"),
         ],
         lines: &[Dashed("input", 8, 12), Usable("text", 8, 11)],
+        ..PROGRAM
+    },
+    Program {
+        id: "match_err_catch_all",
+        note: "only `Missing` reaches L15, and it owns nothing",
+        must_contain: &[("text@L14:dot", "text now owns a String")],
+        // Right: "error goes out of scope."
+        known_wrong: &[("error@L15:dot", "Its resource is dropped")],
+        lines: &[Notch("text", 14)],
+        known_wrong_lines: &[NoNotch("error", 15)],
         ..PROGRAM
     },
     Program {
@@ -3320,6 +3534,17 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "match_none_with_two_guards",
+        note: "no line for the failed guard on L10; a dot of the second guard stands in the lane of the first arm, where no line is",
+        must_contain: &[
+            ("command@L24:dot", "moving the Add part of command out means you can't use command as a whole"),
+            ("line@L9:dot", "the immutable reborrow through line ends when to_string returns"),
+        ],
+        lines: &[Usable("notes", 22, 30), Notch("notes", 30)],
+        known_wrong_lines: &[Leads("line", 10, 11), NoLooseDot("line", 11)],
+        ..PROGRAM
+    },
+    Program {
         id: "match_pair_after_loop",
         note: "the match tests two values, `left` for None and `right` for Some; no value matches both",
         must_contain: &[
@@ -3415,6 +3640,15 @@ const LEARNER: &[Program] = &[
         ],
         lines: &[Usable("hand", 14, 15)],
         must_not_contain: &[("hand@L8:dot", "hand now holds a Hand")],
+        ..PROGRAM
+    },
+    Program {
+        id: "match_step_writes_one_field",
+        must_contain: &[
+            ("self.health@L9:dot", "this assignment writes a new value to self.health"),
+            ("game@L26-28:line", "game.log was moved out, so you can't use game as a whole. You can still read game.health"),
+        ],
+        lines: &[Notch("log", 28), NoNotch("game", 28)],
         ..PROGRAM
     },
     Program {
@@ -3701,6 +3935,18 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "methods_finish_takes_self",
+        note: "one scope end, told twice",
+        must_contain: &[
+            ("self.title@L12:dot", "Move from self.title to text"),
+            ("self@L13:dot", "All fields moved"),
+        ],
+        // Right: told once.
+        known_wrong: &[("self@L18:dot", "self goes out of scope when the function returns. self goes out of scope")],
+        lines: &[Usable("text", 12, 17), NoNotch("self", 18)],
+        ..PROGRAM
+    },
+    Program {
         id: "methods_get_mut_or_add",
         must_contain: &[
             ("counter@L24-25:line", "Using be keeps counter's mutable borrow active. You can't use counter directly here"),
@@ -3804,6 +4050,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "methods_move_task_to_done",
+        must_contain: &[
+            ("task@L11:dot", "task's resource has moved into push"),
+            ("self.open@L8:dot", "The immutable borrow of self.open ends when position returns"),
+        ],
+        lines: &[Usable("self.done", 7, 15), Usable("index", 9, 12)],
+        ..PROGRAM
+    },
+    Program {
         id: "methods_mut_call_before_condition",
         note: "no path does both, and the text does not say which path is meant",
         lines: &[Usable("cat", 11, 12), Notch("cat", 13), Usable("cage", 10, 11)],
@@ -3837,6 +4092,27 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "methods_sell_one_item",
+        note: "the next pass still holds `self.items`: rustc rejects a read of `self` on L16 (E0502)",
+        must_contain: &[
+            ("shop@L25:dot", "sell borrows shop mutably"),
+            ("self.items@L14:dot", "the mutable borrow of self.items ends here"),
+        ],
+        // Right: drawn and told as on L12.
+        lines: &[Unusable("self.items", 12, 14)],
+        known_wrong_lines: &[Unusable("self", 16, 17)],
+        ..PROGRAM
+    },
+    Program {
+        id: "methods_skip_returns_reference",
+        must_contain: &[
+            ("player@L20-21:line", "While the mutable borrow of player from L20 lasts, you can't use player directly"),
+            ("songs@L19:dot", "songs moves to player.songs"),
+        ],
+        lines: &[Unusable("songs", 19, 26), Usable("player.songs", 23, 26)],
+        ..PROGRAM
+    },
+    Program {
         id: "methods_slice_pattern_param",
         note: "`first` still borrows through `values`: a read of `values` after L3 is E0502",
         lines: &[Usable("nums", 9, 12), NoNotch("nums", 12), Unusable("values", 3, 4)],
@@ -3858,6 +4134,15 @@ const LEARNER: &[Program] = &[
             ("guest@L12:dot", "guest's resource has moved into unwrap"),
         ],
         lines: &[Usable("guest", 10, 11), Unusable("guest", 12, 13)],
+        ..PROGRAM
+    },
+    Program {
+        id: "methods_transfer_two_accounts",
+        must_contain: &[
+            ("ann@L27:dot", "ann's resource has moved"),
+            ("self.accounts@L17:dot", "the mutable borrow of self.accounts ends here"),
+        ],
+        lines: &[Unusable("self.accounts", 12, 14), Unusable("ann", 27, 30)],
         ..PROGRAM
     },
     Program {
@@ -4288,6 +4573,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "option_cheapest_guard_keeps",
+        must_contain: &[
+            ("best@L10:dot", "ends when (b.price <= offer.price) is false"),
+            ("offers@L23:dot", "the immutable borrow of offers ends when the call in println! returns"),
+        ],
+        lines: &[Usable("offers", 23, 26), Notch("offers", 21)],
+        ..PROGRAM
+    },
+    Program {
         id: "option_default_settings",
         must_contain: &[
             ("settings@L13-14:line", "Using theme keeps settings.theme's mutable borrow active. You can't use settings as a whole here"),
@@ -4432,6 +4726,21 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "option_lend_or_refuse",
+        note: "`other` borrows `book.reader` to L11, so `book` can't be borrowed mutably; IntoIter is the iterator's type, not something it owns",
+        must_contain: &[
+            ("reader@L13:dot", "reader's resource has moved"),
+            ("book.reader@L13:dot", "It held None, so there is nothing to drop"),
+        ],
+        // Right: "While the immutable reborrow from L10 lasts, you can't …", and "The loop holds this iterator."
+        known_wrong: &[
+            ("book@L10-11:line", "book holds a mutable reference here."),
+            ("(temporary)@L19-20:line", "This iterator owns its IntoIter"),
+        ],
+        lines: &[Notch("reader", 8), Notch("reader", 11)],
+        ..PROGRAM
+    },
+    Program {
         id: "option_literal_payload",
         note: "the payload is the constant 30; nothing is copied",
         lines: &[Usable("form.age", 5, 7)],
@@ -4508,6 +4817,18 @@ const LEARNER: &[Program] = &[
             ("greeting@L9:dot", "You can't use greeting"),
         ],
         lines: &[Notch("name₂", 5), Usable("greeting", 2, 5), NoNotch("greeting", 10)],
+        ..PROGRAM
+    },
+    Program {
+        id: "option_park_or_give_back",
+        note: "the next pass still holds `self.slots`: rustc rejects a read of `self` on L11 (E0502)",
+        must_contain: &[
+            ("car@L9:dot", "car's resource has moved"),
+            ("car@L13:dot", "car's resource has moved"),
+        ],
+        // Right: drawn and told as on L7.
+        lines: &[Unusable("self.slots", 7, 9), NoNotch("car", 14)],
+        known_wrong_lines: &[Unusable("self", 11, 12)],
         ..PROGRAM
     },
     Program {
@@ -4690,6 +5011,18 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "option_widest_row",
+        note: "L2 has no pattern",
+        must_contain: &[
+            ("widest@L5:dot", "widest now holds an immutable reborrow through row"),
+            ("rows@L17:dot", "When Rust matches None, the immutable borrow of rows ends here"),
+        ],
+        // Right: "When ? takes the early exit, this function needs no more direct uses of rows."
+        known_wrong: &[("rows@L2:dot", "past this pattern")],
+        lines: &[Usable("rows", 12, 20)],
+        ..PROGRAM
+    },
+    Program {
         id: "question_box_dyn_error",
         must_contain: &[
             ("numbers@L9:dot", "the immutable borrow of numbers ends when is_empty returns"),
@@ -4759,6 +5092,36 @@ const LEARNER: &[Program] = &[
             ("good@L8:dot", "You can't use good"),
             ("kept@L10:dot", "You can't use kept"),
         ],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_in_main",
+        must_contain: &[
+            ("line@L14:dot", "line's resource has moved"),
+            ("words@L10:dot", "the immutable borrow of words from L8 ends when the call in println! returns"),
+        ],
+        lines: &[Notch("words", 8), Notch("line", 9)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_inside_argument",
+        must_contain: &[
+            ("title@L18:dot", "title's resource has moved into clean"),
+            ("body₂@L18:dot", "body₂ goes out of scope. Its resource is dropped"),
+        ],
+        lines: &[Notch("title", 17), Notch("body₂", 20)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_leaves_loop_keeps_log",
+        note: "the success value is copied to `number`, not from or to `line`",
+        must_contain: &[
+            ("log@L10:dot", "push borrows *log mutably until the call returns"),
+            ("log@L19:dot", "The mutable borrow of log ends when add_up returns"),
+        ],
+        // Right: told on `number`.
+        known_wrong: &[("line@L2:dot", "this copies the success value from ?")],
+        lines: &[Usable("log", 17, 22), Notch("bad", 22)],
         ..PROGRAM
     },
     Program {
@@ -4923,11 +5286,90 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "question_then_break_in_loop",
+        note: "a pass that doesn't break goes on to L17, where `name` is used",
+        must_contain: &[
+            ("cart@L13:dot", "When ? fails, cart goes out of scope. Its resource is dropped"),
+            ("cart@L22:dot", "cart's resource has moved"),
+        ],
+        // Right: the line runs on past the `if`.
+        lines: &[Usable("cart", 10, 20), Notch("cart", 20)],
+        known_wrong_lines: &[Usable("name", 14, 17), Leads("name", 13, 17)],
+        // The fn mark of a returned value has no data-rv-to.
+        known_wrong_attributes: &["has no data-rv-to"],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_then_break_smallest",
+        note: "after the `break`, L14 returns `seen`; a pass that doesn't break goes on to L12",
+        must_contain: &[
+            ("seen@L8:dot", "When ? fails, seen goes out of scope"),
+            ("seen@L14:dot", "seen's resource has moved"),
+        ],
+        // Right: the line runs on past the `if`, and no bar at the `break`.
+        lines: &[Notch("seen", 8)],
+        known_wrong_lines: &[Usable("seen", 10, 14), NoStop("seen", 10)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_then_continue_in_loop",
+        note: "a pass that doesn't `continue` goes on to L12, where `name` is used",
+        must_contain: &[("cart@L8:dot", "When ? fails, cart goes out of scope")],
+        // Right: the line runs on past the `if`.
+        lines: &[Usable("cart", 6, 14)],
+        known_wrong_lines: &[Usable("name", 9, 12), Leads("name", 8, 12)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_tries_backup",
+        must_contain: &[
+            ("text@L11:dot", "text(L10) holds a String moved from text(L11) once the let ends on L16"),
+            ("reason@L14:dot", "reason goes out of scope. Its resource is dropped"),
+        ],
+        lines: &[Notch("reason", 15), Notch("text", 18)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_twice_on_one_iterator",
+        note: "the `?` that succeeded is the one on L14, and L15 has its own; `map_err` gets the Result; only `Missing` reaches L24, and it owns nothing",
+        must_contain: &[
+            ("parts@L14:dot", "next borrows parts mutably"),
+            ("x@L16:dot", "copy from x to the first field of the Ok payload"),
+        ],
+        // Right: "When the ? on L14 succeeds, …", "map_err takes ownership of parse's result", and nothing is dropped on L24.
+        known_wrong: &[
+            ("parts@L15:dot", "When ? succeeds, the mutable borrow of parts ends when next returns"),
+            ("text@L9:call", "map_err takes ownership of parse's result for *text"),
+            ("error@L24:dot", "Its resource is dropped"),
+        ],
+        lines: &[Usable("parts", 13, 15), Notch("text", 23)],
+        known_wrong_lines: &[NoNotch("error", 24)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_twice_smallest",
+        note: "the `?` that succeeded is the one on L3; the borrow ends before the `?` of L4 is tested",
+        must_contain: &[("parts@L3:dot", "next borrows parts mutably")],
+        // Right: "When the ? on L3 succeeds, …"
+        known_wrong: &[("parts@L4:dot", "When ? succeeds, the mutable borrow of parts ends when next returns")],
+        lines: &[Usable("parts", 2, 4)],
+        ..PROGRAM
+    },
+    Program {
         id: "question_two_parses",
         must_contain: &[
             ("width@L16:dot", "width now holds a copy from the success payload of ?"),
         ],
         lines: &[Usable("w", 15, 16), Unusable("e", 8, 9), Usable("width", 16, 18)],
+        ..PROGRAM
+    },
+    Program {
+        id: "question_wraps_parse_error",
+        must_contain: &[
+            ("age@L14:dot", "copy from age to the Ok payload"),
+            ("text@L10:dot", "The immutable reborrow through text ends when parse returns"),
+        ],
+        lines: &[Usable("ages", 18, 27), Notch("ages", 27)],
         ..PROGRAM
     },
     Program {
@@ -4973,6 +5415,15 @@ const LEARNER: &[Program] = &[
             ("players@L16:dot", "The immutable borrow of players ends when len returns"),
         ],
         lines: &[Notch("players", 17), Usable("players", 16, 17)],
+        ..PROGRAM
+    },
+    Program {
+        id: "queues_serve_until_name",
+        must_contain: &[
+            ("name@L12:dot", "name's resource has moved into push"),
+            ("self.waiting@L10:dot", "pop_front borrows self.waiting mutably until the call returns"),
+        ],
+        lines: &[Usable("stop", 11, 14), Unusable("name", 12, 14)],
         ..PROGRAM
     },
     Program {
@@ -5156,6 +5607,53 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "results_all_problems",
+        must_contain: &[
+            ("numbers@L14-15:line", "numbers may have been moved out on an earlier path"),
+            ("problems@L15:dot", "drops problems only if it still holds a value"),
+        ],
+        lines: &[Dashed("numbers", 14, 15), Dashed("problems", 14, 15)],
+        ..PROGRAM
+    },
+    Program {
+        id: "results_match_two_errors",
+        must_contain: &[
+            ("step@L27:dot", "step's resource has moved"),
+            ("first@L28:dot", "the immutable borrow of first ends when the call in println! returns"),
+        ],
+        lines: &[Notch("first", 29), Notch("second", 29)],
+        ..PROGRAM
+    },
+    Program {
+        id: "results_order_paid_or_short",
+        must_contain: &[
+            ("order.item@L16:dot", "move from order.item to the Ok payload"),
+            ("order@L17:dot", "Nothing is left to drop"),
+        ],
+        lines: &[Notch("order", 13), Usable("wallet", 20, 30)],
+        ..PROGRAM
+    },
+    Program {
+        id: "results_send_until_ok",
+        must_contain: &[
+            ("message@L12:dot", "You can't use message until you assign it a new value"),
+            ("message@L14:dot", "This write runs no destructor for message"),
+        ],
+        lines: &[NoNotch("message", 14), Unusable("message", 16, 18)],
+        ..PROGRAM
+    },
+    Program {
+        id: "results_window_or_reason",
+        note: "no line for the failed guard",
+        must_contain: &[
+            ("title@L18:dot", "title's resource has moved"),
+            ("bad@L27-28:line", "The Err part of bad may have been moved out"),
+        ],
+        lines: &[Notch("title", 17), Notch("reason", 27)],
+        known_wrong_lines: &[Leads("text", 9, 10)],
+        ..PROGRAM
+    },
+    Program {
         id: "rwlock_read_in_block",
         must_contain: &[
             ("now>speed@L8:arrow", "The immutable borrow of speed ends here"),
@@ -5305,6 +5803,31 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "slices_bubble_sort",
+        must_contain: &[
+            ("names@L7:dot", "swap borrows *names mutably until the call returns"),
+            ("names@L20:dot", "The mutable borrow of names ends when sort returns"),
+        ],
+        lines: &[Usable("names", 19, 22), Notch("names", 22)],
+        ..PROGRAM
+    },
+    Program {
+        id: "slices_chunks_best_week",
+        note: "the borrow that ends on L11 is one an earlier pass left in `best`; `sum` gets the iterator; the dot on L14 has no line and no text",
+        must_contain: &[
+            ("week@L7:dot", "this is the last direct use of the reference in week"),
+            ("steps@L16:dot", "the immutable borrow of steps ends when the call in println! returns"),
+        ],
+        // Right: "sum takes ownership of the iterator", and which pass's `week` is meant.
+        known_wrong: &[
+            ("week@L11:dot", "the immutable borrow of *week ends here if present"),
+            ("week@L10:call", "sum takes ownership of iter's result for *week"),
+        ],
+        lines: &[Usable("steps", 2, 19)],
+        known_wrong_lines: &[NoLooseDot("week", 14)],
+        ..PROGRAM
+    },
+    Program {
         id: "slices_chunks_keep_last",
         note: "`last` still borrows from `codes`; after drop(codes) a read of `last` is E0505",
         must_contain: &[
@@ -5371,6 +5894,18 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "slices_copy_row_up",
+        note: "`last` borrows `*below` to L10, on every pass, so `below` can't be borrowed mutably",
+        must_contain: &[
+            ("rows@L11:dot", "After the loop, the mutable borrow of rows ends here"),
+            ("last@L10:dot", "the immutable reborrow through last ends when copy_from_slice returns"),
+        ],
+        // Right: "While the immutable reborrow from L5 lasts, you can't change *below through below."
+        known_wrong: &[("below@L5-6:line", "below holds a mutable reference here.")],
+        lines: &[Unusable("rows", 4, 11), Usable("rows", 11, 14)],
+        ..PROGRAM
+    },
+    Program {
         id: "slices_double_ends",
         note: "while `first` and `last` are used, a read of `values` is E0502",
         must_contain: &[
@@ -5393,12 +5928,52 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "slices_pattern_ends_smallest",
+        note: "the pattern borrows both elements, but only `first` gets an arrow",
+        must_contain: &[("names@L3-4:line", "names is mutably borrowed through first and last")],
+        // Right: an arrow like that of `first`.
+        lines: &[Unusable("names", 3, 4), Usable("names", 4, 6)],
+        known_wrong_lines: &[Arrow("names", "last", 3)],
+        ..PROGRAM
+    },
+    Program {
+        id: "slices_pattern_swap_ends",
+        note: "the pattern borrows both elements, but only `first` gets an arrow; learners don't know the \"temporary reference\"",
+        must_contain: &[
+            ("names@L11-14:line", "names[0], names[1], and names[2] were moved out"),
+            ("c@L13:dot", "c's resource has moved into drop"),
+        ],
+        // Right: "last now holds a mutable reference", with an arrow like that of `first`.
+        known_wrong: &[("last@L8:dot", "Rust stops tracking this reborrow through the temporary reference")],
+        lines: &[Unusable("names", 8, 10), Unusable("names", 11, 14)],
+        known_wrong_lines: &[Arrow("names", "last", 8)],
+        ..PROGRAM
+    },
+    Program {
         id: "slices_patterns",
         must_contain: &[
             ("first@L5:dot", "first now holds an immutable reference"),
             ("words@L11:dot", "The immutable borrow of words ends when describe returns"),
         ],
         lines: &[Notch("words", 15)],
+        ..PROGRAM
+    },
+    Program {
+        id: "slices_return_mut_param",
+        note: "rustc accepts a write to `values[0]` on L5",
+        must_contain: &[("values@L3:dot", "the return value receives an immutable reference to *values")],
+        // Right: a filled line.
+        lines: &[Usable("kept", 5, 8)],
+        known_wrong_lines: &[Solid("values", 4, 6)],
+        ..PROGRAM
+    },
+    Program {
+        id: "slices_sort_rest_behind_first",
+        must_contain: &[
+            ("leader@L10:dot", "this is the last direct use of the reference in leader"),
+            ("line@L11:dot", "the mutable borrow of *line ends here"),
+        ],
+        lines: &[Unusable("line", 6, 10), Usable("line", 15, 21)],
         ..PROGRAM
     },
     Program {
@@ -5460,6 +6035,18 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "slices_squeeze_repeats",
+        note: "rustc accepts a write to `values[0]` on L5",
+        must_contain: &[
+            ("values@L17-18:line", "The immutable reference short keeps the mutable borrow of values active"),
+            ("values@L18:dot", "The mutable borrow of values ends when the call in println! returns"),
+        ],
+        // Right: a filled line.
+        lines: &[Unusable("values", 17, 18), Usable("values", 18, 21)],
+        known_wrong_lines: &[Solid("values", 4, 6)],
+        ..PROGRAM
+    },
+    Program {
         id: "slices_sum_recursive",
         must_contain: &[
             ("boxed@L15:dot", "The immutable borrow of *boxed ends when len returns"),
@@ -5473,6 +6060,21 @@ const LEARNER: &[Program] = &[
             ("steepest@L19-21:line", "steepest still holds a value. You can't use steepest after push on L20. That would keep depths immutably borrowed across the call"),
         ],
         lines: &[Usable("rises", 2, 3), Usable("depths", 13, 20), Unusable("steepest", 20, 21)],
+        ..PROGRAM
+    },
+    Program {
+        id: "slices_windows_deepest_fall",
+        note: "`deepest` is written after both arms (L13), not on the `match` row; the borrow that ends is one an earlier pass left in `deepest`",
+        must_contain: &[
+            ("prices@L16:dot", "the immutable borrow of prices ends when the call in println! returns"),
+            ("old@L11:dot", "this is the last direct use of the reference in old"),
+        ],
+        // Right: that sentence on L13, and which pass's `pair` is meant.
+        known_wrong: &[
+            ("deepest@L10:dot", "deepest now holds an Option"),
+            ("pair@L11:dot", "the immutable borrow of *pair ends here if present"),
+        ],
+        lines: &[Usable("falls", 3, 19)],
         ..PROGRAM
     },
     Program {
@@ -5577,6 +6179,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "strings_count_runs",
+        must_contain: &[
+            ("letters@L8:dot", "letters's value has moved"),
+            ("result@L5:dot", "When Rust matches None, result's resource has moved"),
+        ],
+        lines: &[Unusable("letters", 8, 19), Usable("last", 6, 18)],
+        ..PROGRAM
+    },
+    Program {
         id: "strings_first_word",
         must_contain: &[
             ("sentence@L13-14:line", "sentence is borrowed immutably through word"),
@@ -5602,6 +6213,30 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "strings_heading_then_insert",
+        note: "one end of the borrow, told twice, as the checker's work and not as Rust's rule",
+        must_contain: &[
+            ("page@L3:dot", "The immutable borrow of page ends when find returns"),
+            ("page@L13:dot", "insert_str borrows page mutably"),
+        ],
+        // Right: "… the immutable borrow of page ends when the call in println! returns."
+        known_wrong: &[("page@L9:dot", "the checker stops tracking a possible immutable borrow of page here. The checker stops tracking")],
+        lines: &[Notch("page", 10), Usable("page", 12, 15)],
+        ..PROGRAM
+    },
+    Program {
+        id: "strings_join_with_and",
+        note: "`enumerate` gets the iterator that `iter` returned; there is no result \"for *names\"",
+        must_contain: &[
+            ("result@L11:dot", "result's resource has moved"),
+            ("names@L17:dot", "push borrows names mutably"),
+        ],
+        // Right: "enumerate takes ownership of the iterator."
+        known_wrong: &[("names@L3:call", "enumerate takes ownership of iter's result for *names")],
+        lines: &[Usable("names", 15, 20), Notch("all", 20)],
+        ..PROGRAM
+    },
+    Program {
         id: "strings_longest_line",
         must_contain: &[
             ("text@L4-5:line", "you can't move text, change it or borrow it mutably"),
@@ -5619,6 +6254,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "strings_markdown_line",
+        must_contain: &[
+            ("html@L9:dot", "html moves into +"),
+            ("page@L20:dot", "After the loop, the immutable borrow of page ends here"),
+        ],
+        lines: &[Usable("page", 16, 22), Unusable("html", 9, 11)],
+        ..PROGRAM
+    },
+    Program {
         id: "strings_pig_latin",
         must_contain: &[
             ("phrase@L16-18:line", "phrase is borrowed immutably. You can read phrase, but you can't move it, assign to it or borrow it mutably"),
@@ -5632,12 +6276,48 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "strings_replace_in_loop",
+        must_contain: &[
+            ("comment@L14:dot", "truncate(4) borrows comment mutably"),
+            ("shown@L13:dot", "This is the last direct use of the reference in shown"),
+        ],
+        lines: &[Notch("comment", 8), Notch("stars", 10)],
+        ..PROGRAM
+    },
+    Program {
+        id: "strings_rest_after_comma",
+        must_contain: &[
+            ("fields@L11-13:line", "You can't use fields after the move on L12"),
+            ("line@L11:dot", "the immutable borrow of line ends when the call in println! returns"),
+        ],
+        lines: &[Unusable("line", 12, 13), Usable("rest", 4, 10)],
+        ..PROGRAM
+    },
+    Program {
+        id: "strings_reuse_line_buffer",
+        must_contain: &[
+            ("buffer@L8:dot", "In the if word.is_empty() branch, the immutable borrow of buffer ends here"),
+            ("word@L13:dot", "this is the last direct use of the reference in word"),
+        ],
+        lines: &[Usable("buffer", 11, 17), Notch("buffer", 17)],
+        ..PROGRAM
+    },
+    Program {
         id: "strings_split_once",
         must_contain: &[
             ("line@L10-11:line", "you can't move line, change it or borrow it mutably"),
             ("line@L14:dot", "You can't use line"),
             ("pair@L12-16:line", "You can't use pair after the move on L14"),
         ],
+        ..PROGRAM
+    },
+    Program {
+        id: "strings_split_unit",
+        must_contain: &[
+            ("size@L15:dot", "In the Err arm, the immutable borrow of size ends here"),
+            ("size@L17:dot", "Rust drops the old value in size before replacing it"),
+        ],
+        lines: &[Notch("size", 17), Unusable("doubled", 17, 19)],
         ..PROGRAM
     },
     Program {
@@ -5658,6 +6338,15 @@ const LEARNER: &[Program] = &[
             ("answer@L13:dot", "The immutable reborrow through answer ends when eq returns"),
         ],
         lines: &[Usable("input", 2, 5), Unusable("answer", 16, 18)],
+        ..PROGRAM
+    },
+    Program {
+        id: "strings_wrap_lines",
+        must_contain: &[
+            ("line@L6:dot", "line's resource has moved into push. You can't use line until you assign it a new value"),
+            ("line@L7:dot", "line owns a String from String::new again after the move"),
+        ],
+        lines: &[Usable("lines", 18, 23), NoNotch("line", 7)],
         ..PROGRAM
     },
     Program {
@@ -5682,6 +6371,15 @@ const LEARNER: &[Program] = &[
             ("cars.at@L6:dot", "The Some payload of cars.at receives an immutable reference to name."),
         ],
         must_not_contain: &[("cars.at@L6:dot", "cars.at now holds a copy")],
+        ..PROGRAM
+    },
+    Program {
+        id: "structs_score_while_reading_questions",
+        must_contain: &[
+            ("quiz.score@L18:dot", "this assignment changes quiz.score"),
+            ("quiz.questions@L16-17:line", "While the immutable borrow of quiz.questions from L16 lasts"),
+        ],
+        lines: &[Usable("quiz.score", 16, 25), Unusable("sum", 14, 25)],
         ..PROGRAM
     },
     Program {
@@ -6029,6 +6727,15 @@ const LEARNER: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "vecs_insert_sorted",
+        must_contain: &[
+            ("scores@L4:dot", "The immutable borrow of scores ends when binary_search returns"),
+            ("scores@L11:dot", "the mutable borrow of scores ends here"),
+        ],
+        lines: &[Unusable("scores", 9, 10), Usable("scores", 2, 9)],
+        ..PROGRAM
+    },
+    Program {
         id: "vecs_last_then_pop",
         must_contain: &[
             ("stack@L4-5:branch_line", "While the immutable borrow of stack from L4 lasts, you can't move stack, change it or borrow it mutably"),
@@ -6340,6 +7047,11 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             let (a, b) = (on("dot", var, a), on("dot", var, b));
             !b.is_empty() && b.iter().all(|b| a.iter().any(|a| (a.xs.0 - b.xs.0).abs() < 1.0))
         }
+        NoLooseDot(var, line) => on("dot", var, line).iter().all(|d| {
+            marks.iter().any(|s| matches!(s.kind.as_str(), "line" | "branch_line") && s.var == d.var
+                && s.xs.0 - 1.0 <= d.xs.0 && d.xs.0 <= s.xs.1 + 1.0 && s.ys.0 - 1.0 <= d.ys.0 && d.ys.0 <= s.ys.1 + 1.0)
+        }),
+        Arrow(from, to, line) => on("arrow", from, line).iter().any(|m| m.to_label.as_deref() == Some(to)),
     }
 }
 

@@ -44,7 +44,7 @@ showed. The table refers to source lines, so don't add a comment above the code.
    - `must_contain`: a mark and a piece of its text that is true;
    - `lines`: what a line of the figure must show (`Usable`, `Unusable`,
      `Dashed`, `Solid`, `Notch`, `NoNotch`, `Leads`, `NoStop`,
-     `Clear`, `HeaderClear`, `SameLane`).
+     `Clear`, `HeaderClear`, `SameLane`, `NoLooseDot`, `Arrow`).
 4. If the figure says or draws something false, put it in `known_wrong` (the
    false text) or `known_wrong_lines` (what the figure *should* show), and say
    in `note` why it is false. `known_wrong_attributes` is for element ids and
