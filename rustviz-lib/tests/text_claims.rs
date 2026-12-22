@@ -19,6 +19,8 @@ fn render_mode(src: &str, oracle: bool, contract: bool, file: bool, computed: &s
         .current_dir(root)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RV3_FACTS")
+        // The checks here read V1 wording.
+        .env("RV3_TOOLTIP_V2", "0")
         .env("RV3_ORACLE", if oracle { "1" } else { "0" })
         .env("RV3_CONTRACT", if contract { "1" } else { "0" });
     if computed == "default" {

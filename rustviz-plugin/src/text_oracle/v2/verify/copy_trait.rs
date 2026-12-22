@@ -35,7 +35,8 @@ impl Compiler<'_, '_>{
         let copy=self.tcx.type_is_copy_modulo_regions(self.mir.typing_env(self.tcx),
             self.tcx.erase_and_anonymize_regions(t));
         if (origin=="Copy")!=copy{return None}
-        let evidence=format!("{q:?}: {t:?}, type_is_copy_modulo_regions = {copy} in {:?}",self.mir.source.def_id());
+        let owner = self.tcx.def_path_str(self.mir.source.def_id());
+        let evidence=format!("{q:?}: {t:?}, type_is_copy_modulo_regions = {copy} in {owner}");
         Some(Classification{rank,key:format!("{t:?}"),subject:subject.clone(),ty,copy,origin,evidence,readable:None})
     }
 }

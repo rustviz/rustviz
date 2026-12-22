@@ -2,6 +2,7 @@
 //! Rust evaluates the guard through a borrowed view. A by-value
 //! assignment runs on the successful edge only. The arm may exit
 //! immediately, without reaching a trailing loop brace.
+mod retry;
 use super::*;
 use crate::row_space::RowOf;
 use rustc_hir::{self as hir, ExprKind};
@@ -18,6 +19,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
         nodes: &[roxmltree::Node<'_, '_>],
         rows: &marks::Rows,
     ) {
+        self.clone_retries(out, nodes, rows);
+        let mut retries = Vec::new();
         let mut edits = Vec::new();
         let mut alternatives = Vec::new();
         let mut arguments = Vec::new();
@@ -213,6 +216,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 continue;
             }
+            if row(p, "move") && finish.node == p.node {
+                if let Some(i) = self.retry_take(out, p, finish, edge, at) {
+                    retries.push((i, why.clone()));
+                }
+            }
             let cue = Cue::GuardCommit {
                 branch: which.branch.local_id.as_u32(),
                 arm: which.index,
@@ -381,6 +389,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
             out[i].execution.guard_pattern = Some(alt);
             out[i].evidence.push_str(&why);
         }
+        for (i, why) in retries {
+            let q = &mut out[i];
+            q.execution.pass_heading = Some(PassHeading::Where);
+            let (text, brief) = templates::render(q);
+            if [text, brief].iter().any(|s| s.split_whitespace().count() > 25) {
+                q.execution.pass_heading = None;
+            } else {
+                q.evidence.push_str(&why);
+                q.evidence.push_str("; separate length ranges on the same payload, full guard path retained");
+            }
+        }
         for (i, target, why, cue) in edits {
             let q = &mut out[i];
             q.node = target;
@@ -400,64 +419,68 @@ impl<'tcx> Compiler<'_, 'tcx> {
     ) {
         for i in 0..out.len() {
             let p = &out[i];
-            let Fact::Move {
-                source,
-                to: Destination::Unspecified,
-                ..
-            } = &p.fact
-            else {
-                continue;
-            };
-            let Some(node) = nodes.get(p.node) else {
-                continue;
-            };
+            let Some(node) = nodes.get(p.node) else { continue };
             if node.attribute("data-rv-kind") != Some("dot")
-                || !node
-                    .attribute("data-rv-event")
-                    .is_some_and(|a| a.split_whitespace().any(|v| v == "exit_path_move"))
+                || !node.attribute("data-rv-event").is_some_and(|a| {
+                    a.split_whitespace().any(|v| v == "exit_path_move")
+                })
             {
                 continue;
             }
-            let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+            let Some(line) = node.attribute("data-rv-line").and_then(|v| v.parse().ok()) else {
                 continue;
             };
-            let span = self.mir.source_info(at).span;
-            if span.is_dummy() || span.from_expansion() {
-                continue;
+            if let Some(prior) = p.transfer_before(out, self.tcx, self.mir, rows, line) {
+                out[i].note_prior_transfer(prior);
             }
-            let Some(&(line, _)) = rows.get(&self.tcx.end_row_of(span).0) else {
-                continue;
-            };
-            if !node
-                .attribute("data-rv-line")
-                .and_then(|v| v.parse::<usize>().ok())
-                .is_some_and(|l| l > line)
-            {
-                continue;
-            }
-            let Some(name) = one(out.iter().filter_map(|q| {
-                let Fact::Handoff { delivery: d } = &q.fact else {
-                    return None;
-                };
-                let Recipient::Binding { dest, .. } = &d.destination else {
-                    return None;
-                };
-                (d.read == at
-                    && d.mode == Pass::Move
-                    && d.source_side
-                    && d.input.as_ref() == Some(&source.id)
-                    && q.arm == p.arm)
-                    .then(|| dest.name.clone())
-            })) else {
-                continue;
-            };
-            if !out.iter().any(|q| matches!(q.fact(),Fact::Consumed{source:from,replaced:false,..}if from.id==source.id)
-                && q.domain.witness==p.domain.witness && q.arm==p.arm) {continue}
-            out[i].evidence.push_str(&format!(
-                "; exit follows {at:?} transfer to {name} at L{line}"
-            ));
-            out[i].execution.prior_transfer = Some((line, name));
         }
+    }
+}
+
+impl Proven {
+    // The transfer and the loss of access must be witnessed at exactly
+    // the same operand. Reuse this proof when layout reunites a folded
+    // move with a separately placed scope end on its own exit.
+    pub(in super::super) fn transfer_before(
+        &self,
+        out: &[Self],
+        tcx: TyCtxt<'_>,
+        mir: &Body<'_>,
+        rows: &marks::Rows,
+        exit: usize,
+    ) -> Option<(usize, String)> {
+        let Fact::Move { source, to: Destination::Unspecified, .. } = self.fact() else {
+            return None;
+        };
+        let MarkWitness::Point(Cut::At(at)) = self.domain.witness else {
+            return None;
+        };
+        let span = mir.source_info(at).span;
+        if span.is_dummy() || span.from_expansion() {
+            return None;
+        }
+        let &(line, _) = rows.get(&tcx.end_row_of(span).0)?;
+        if line >= exit { return None; }
+        let same = |q: &&Self| q.domain.body == self.domain.body && q.arm == self.arm;
+        let name = one(out.iter().filter(same).filter_map(|q| {
+            let Fact::Handoff { delivery: d } = &q.fact else { return None };
+            let Recipient::Binding { dest, .. } = &d.destination else { return None };
+            (d.read == at && d.mode == Pass::Move && d.source_side && d.input.as_ref() == Some(&source.id))
+                .then(|| dest.name.clone())
+        }))?;
+        out.iter().filter(same).any(|q|
+            matches!(q.fact(),Fact::Consumed{source:from,replaced:false,..}if from.id==source.id)
+            && q.domain.witness == self.domain.witness
+        ).then_some((line, name))
+    }
+
+    pub(in super::super) fn note_prior_transfer(&mut self, prior: (usize, String)) {
+        let (line, name) = &prior;
+        let MarkWitness::Point(Cut::At(at)) = self.domain.witness else { return };
+        self.evidence.push_str(&format!(
+            "; exit follows {at:?} transfer to {name} at L{line}"
+        ));
+        self.execution.prior_transfer = Some(prior);
     }
 }
 

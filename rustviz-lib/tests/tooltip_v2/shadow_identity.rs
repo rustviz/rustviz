@@ -1148,6 +1148,10 @@ fn a_mutable_holder_names_a_lender_only_if_the_source_is_fixed() {
 fn a_branch_in_the_initializer_precedes_the_result_even_on_the_same_line() {
     // Both x declarations occur on row two. The enclosing let's _3
     // takes its value after the branch, while _5 is the then-arm ref.
+    // Declaring the outer pattern does not bind its usize inside the RHS.
+    super::brief_conditions::edit(SAME_LINE, "x.len()", "let _: usize = x; x.len()", Some("E0308"));
+    super::brief_conditions::edit(SAME_LINE, "drop(x);", "let _: usize = x; drop(x);", Some("E0308"));
+    super::brief_conditions::edit(SAME_LINE, "let n = x + 1;", "let _: usize = x; let n = x + 1;", None);
     let svg = draw("same_line_branch", SAME_LINE);
     let d = Document::parse(&svg).unwrap();
     for (rows, occurrence, arm) in [
@@ -1156,15 +1160,19 @@ fn a_branch_in_the_initializer_precedes_the_result_even_on_the_same_line() {
         ("6-7", "#2", "else"),
     ] {
         for part in ["", "/side1", "/side2"] {
-            let id = format!("x₂@b3_p0@L{rows}:branch_line:full_privilege{occurrence}{part}");
-            both(
-                mark(&d, &id),
-                &[
-                    "x₂(L2:C9) isn’t in scope",
-                    &format!("This line tracks x₂(L2:C9) in the {arm} branch."),
-                ],
-                &["L2:C32"],
-            );
+            let id = format!("x₂@b3_p0@L{rows}:branch_line:full_privilege_uninit{occurrence}{part}");
+            if !part.is_empty() {
+                assert_eq!(mark(&d, &id).attribute("style"), Some("stroke-dasharray: 4 4;"));
+            }
+            let node=mark(&d,&id);
+            let full="The new x₂(L2:C9) isn’t in scope until its let ends.";
+            if part.is_empty() {
+                let path=format!("This line tracks x₂(L2:C9) in the {arm} branch.");
+                assert_eq!(node.attribute(replay::TEXT).unwrap(),format!("{full} {path}"));
+                assert_eq!(node.attribute(replay::BRIEF).unwrap(),format!("x₂(L2:C9) isn’t in scope yet. {path}"));
+            } else {
+                both(node,&[full],&["L2:C32"]);
+            }
         }
     }
 }
@@ -1194,8 +1202,15 @@ fn both_exits_from_a_labeled_block_name_their_own_assignment_source() {
         include_str!("../../../rustviz-plugin/tests/p4_result_loans.rs"),
     );
     let d = Document::parse(&svg).unwrap();
+    // (The number after `#` counts the body's observations.)
+    let dot = "selected@L24:dot:delivery#";
+    let id = d
+        .descendants()
+        .filter_map(|n| n.attribute("data-rv-id"))
+        .find(|id| id.starts_with(dot))
+        .unwrap();
     branch_sources(
-        mark(&d, "selected@L24:dot:delivery#occ-8-455"),
+        mark(&d, id),
         [
             ("When cond is true", "*r(L26)", "*r(L29)"),
             ("When cond is false", "*r(L29)", "*r(L26)"),
@@ -1212,8 +1227,15 @@ fn a_match_assignment_names_the_source_in_each_element_clause() {
         include_str!("../../../rustviz-plugin/tests/assign_branch_vec_holder_1477.rs"),
     );
     let d = Document::parse(&svg).unwrap();
+    // The old Vec is dropped at bb41[0], then bb42[0] writes the
+    // result of the arm into w. No receipt belongs on the test.
+    let test = mark(&d, "w@L25:dot:branch");
+    for attr in [replay::TEXT, replay::BRIEF] {
+        let s = test.attribute(attr).unwrap_or_default();
+        assert!(!s.contains("w[0]") && !s.contains("immutable reference"), "{s}");
+    }
     branch_sources(
-        mark(&d, "w@L25:dot:branch"),
+        mark(&d, "w@L34:dot:acquire+branch_join+owner_drop_at_reassign"),
         [
             ("In the 0 arm", "*q(L27)", "*q(L31)"),
             ("For values other than 0", "*q(L31)", "*q(L27)"),

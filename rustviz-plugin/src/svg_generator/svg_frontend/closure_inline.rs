@@ -275,7 +275,10 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
         }
         _ => false,
     };
-    let is_copy = tcx.type_is_copy_modulo_regions(crate::expr_visitor_utils::typing_env(tcx, tcx.local_def_id_to_hir_id(closure).owner), closure_ty);
+    let is_copy = tcx.type_is_copy_modulo_regions(
+        crate::expr_visitor_utils::typing_env(tcx, tcx.local_def_id_to_hir_id(closure).owner),
+        tcx.erase_and_anonymize_regions(closure_ty),
+    );
     let captures = tcx.closure_captures(closure);
     let has_by_value_capture = captures.iter().any(|c|
         matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue));

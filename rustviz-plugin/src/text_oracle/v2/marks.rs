@@ -2,11 +2,28 @@
 //! Layout consumes sealed facts. Each added mark has a compiler body,
 //! occurrence, subject and role before geometry is assigned. Only the
 //! layout step sees the conversion to expanded panel coordinates.
+mod alternatives;
+mod conditional_end;
+mod corners;
+mod arm_occurrences;
+mod guard;
+mod invalidation;
+mod committed;
+mod freed_box;
+mod returned;
+pub(super) mod variants;
+mod departed;
+mod loans;
+pub(super) use loans::outlet;
 use super::replay::escape;
+use crate::svg_generator::svg_frontend::rv_attrs::id_token;
 use super::*;
 use std::fmt::Write;
 pub(crate) type Columns=BTreeMap<u64,(u32,Vec<PlaceId>)>;
 pub(crate) type Rows = BTreeMap<usize, (usize, i64)>;
+pub(super) fn field_stroke(index:usize, p: &verify::FieldWrite, nodes: &[roxmltree::Node<'_, '_>], by_id: &BTreeMap<&str,usize>, extra: &Extra<'_>) -> bool {
+    loans::field_rails(index, p.body, &p.place, nodes, by_id, extra.columns, extra.rows, None).is_some()
+}
 #[derive(Default)]
 pub(super) struct Related {
     pub alongside:bool,
@@ -14,6 +31,7 @@ pub(super) struct Related {
     pub calls:Vec<(Location,String)>,
 }
 pub(super) struct Extra<'a> {
+    pub exit_dots: Vec<ExitDot>,
     pub exits:BTreeMap<(u32,PlaceId,usize),usize>,
     pub scope_sites: BTreeMap<(u32, PlaceId), BTreeSet<(usize, crate::facts::Occurrence)>>,
     pub static_notes:BTreeMap<(u32,u32,usize),usize>,
@@ -23,6 +41,7 @@ pub(super) struct Extra<'a> {
     pub rows: &'a Rows,
     pub first: usize,
     pub timeline: bool,
+    pub alternatives: alternatives::Paint,
     items: Vec<Item>,
     slots: BTreeMap<(u32, usize, Location, String, String), usize>,
 }
@@ -49,10 +68,12 @@ impl<'a> Extra<'a> {
             rows,
             exits:BTreeMap::new(),
             scope_sites:BTreeMap::new(),
+            exit_dots: Vec::new(),
             static_notes:BTreeMap::new(),
             related:BTreeMap::new(),
             first,
             timeline: panel == "timeline",
+            alternatives: Default::default(),
             items: vec![],
             slots: BTreeMap::new(),
         }
@@ -84,8 +105,33 @@ impl<'a> Extra<'a> {
         });
         Some(node)
     }
+    // A binding and its early end can have different dots on the same
+    // line. The only alternative to the single-dot rule is the exact
+    // terminal already registered for this local and result write.
+    fn question_end(
+        &self,
+        p: &verify::Proven,
+        row: &[usize],
+        occupied: &BTreeSet<usize>,
+    ) -> Option<(usize, crate::facts::Occurrence)> {
+        let Fact::StorageEnd { place, parameter: false, initialized: Some(true) } = p.fact()
+            else { return None };
+        let &[(_, true, write)] = p.execution.early_exits.as_slice() else { return None };
+        let MarkWitness::Point(Cut::At(at)) = p.domain().witness else { return None };
+        if !place.id.projection.is_empty() || p.delivery() != Some(at)
+            || p.execution.bound_returns.is_some()
+        {
+            return None;
+        }
+        let sites = self.scope_sites.get(&(p.domain().body.def_index(), place.id.clone()))?;
+        let end = crate::facts::Occurrence { at, exit: Some(write), successor: None };
+        let mut targets = row.iter().copied().filter(|&i| sites.contains(&(i, end)));
+        let i = targets.next()?;
+        (targets.next().is_none() && !occupied.contains(&i)).then_some((i, end))
+    }
+
     pub fn layout(
-        self,
+        mut self,
         xml: &str,
         doc: &roxmltree::Document<'_>,
         proofs: &mut [verify::Proven],
@@ -186,8 +232,18 @@ impl<'a> Extra<'a> {
         let mut new = String::new();
         let mut next = self.first;
         let mut assigned = BTreeMap::new();
+        let mut arm_dots = Vec::new();
         let mut icons=BTreeMap::new();
         let mut symbols=BTreeMap::new();
+        // A free gutter slot can still touch the first column.
+        // Keep the visible strokes, including both borders of a rail.
+        let rails: Vec<_> = nodes.iter().filter_map(|n| {
+            if !n.has_tag_name("line") || !matches!(n.attribute("data-rv-kind").or_else(|| n.parent_element()?.attribute("data-rv-kind")), Some("line" | "branch_line")) {
+                return None;
+            }
+            let coord = |k| n.attribute(k)?.parse::<f64>().ok();
+            Some((coord("x1")?, coord("y1")?, coord("x2")?, coord("y2")?))
+        }).collect();
         let mut occupied=BTreeSet::new();
         for n in &nodes {
             if n.has_tag_name("text") || n.has_tag_name("circle") {
@@ -231,9 +287,23 @@ impl<'a> Extra<'a> {
                 }
             }
         }
-        for p in proofs.iter_mut() {
+        let guard_dots: BTreeMap<_,_> = proofs.iter().enumerate().filter_map(|(i,p)|
+            guard::target(tcx, &self, &nodes, proofs, p).map(|target|(i,target))).collect();
+        let reborrows: BTreeMap<_,_> = (0..proofs.len()).filter_map(|i|
+            arm_occurrences::reborrow(tcx, facts, &nodes, proofs, registered, i).map(|target|(i,target))).collect();
+        let freed = freed_box::targets(tcx, facts, &nodes, registered, proofs);
+        let occupied_dots = proofs.iter().map(verify::Proven::node).collect();
+        let mut after_issues=Vec::new();
+        let mut activations = Vec::new();
+        let mut pending_guards=Vec::new();
+        for (position,p) in proofs.iter_mut().enumerate() {
+            if let Some(&dot) = freed.get(&position) {
+                p.placed(dot);
+                self.alternatives.freed_boxes.insert(dot);
+                continue;
+            }
             // A fallible initializer may write the return place
-            // and end the slot on the ? row. Reuse a single existing
+            // and end the slot on the ? row. Reuse an unambiguous
             // dot of this binding there. Never create a mark for
             // this annotation or choose between lanes by spelling.
             if let Fact::StorageEnd{place,parameter:false,..}=p.fact(){
@@ -241,9 +311,17 @@ impl<'a> Extra<'a> {
                 if let Some(&(line,_,_))=p.execution.early_exits.first(){
                     if p.capture().is_none() && p.execution.early_exits.iter().all(|x|x.0==line){
                         if let Some(hash)=columns.get(&(body,place.id.clone())).filter(|h|h.len()==1).and_then(|h|h.first()){
-                            if let Some([i])=dots.get(&(body,*hash,line)).map(Vec::as_slice){
-                                if nodes[*i].attribute("data-rv-leg").is_none(){
-                                    p.placed(*i);
+                            if let Some(row)=dots.get(&(body,*hash,line)).map(Vec::as_slice){
+                                let target = match row {
+                                    &[i] => Some((i, None)),
+                                    _ => self.question_end(p, row, &occupied_dots)
+                                        .map(|(i, end)| (i, Some(end))),
+                                };
+                                if let Some((i, end)) = target.filter(|&(i, _)|
+                                    nodes[i].attribute("data-rv-leg").is_none())
+                                {
+                                    p.placed(i);
+                                    p.execution.question_end = end;
                                     p.execution.on_exit_row=true;
                                     continue
                                 }
@@ -398,7 +476,14 @@ impl<'a> Extra<'a> {
                 }
             }
             let column = candidates.iter().find_map(owner);
+            let mut borrow_dot = None;
             if let Some(indices) = column.and_then(|hash| dots.get(&(column_body, hash, line))) {
+                if old.is_none() && column_body == body {
+                    if let Some(index) = guard::residual_fork(p, &nodes, indices) {
+                        p.placed(index);
+                        continue;
+                    }
+                }
                 // Prefer an existing mark for this very operation. At
                 // shared dots the authorization remains per occurrence.
                 let mut matching = indices.iter().copied().filter(|&i| {
@@ -413,6 +498,18 @@ impl<'a> Extra<'a> {
                 {
                     p.placed(index);
                     continue;
+                }
+                // A borrow that a call activates has its own dot, on its
+                // arm. The row can have others: a pattern that fails ends
+                // the same loan on another arm.
+                if let (Fact::Activate { .. }, [issue, _]) = (p.fact(), p.route()) {
+                    let start = format!("Borrow@{issue:?}/");
+                    let mut own = indices.iter().copied().filter(|&i| {
+                        nodes[i].attribute("data-rv-effect").is_some_and(|s| {
+                            s.split_whitespace().any(|k| k.starts_with(&start))
+                        })
+                    });
+                    borrow_dot = own.next().filter(|_| own.next().is_none());
                 }
             }
             // These writes have no new drawing site. The target (or
@@ -483,10 +580,38 @@ impl<'a> Extra<'a> {
                         };
                         if let Some(i)=symbols.get(&(body,line,symbol)){return Some(*i)}
                         let y=y-5;
-                        let x=(14..start-15).step_by(23).find(|x|occupied.iter().all(|(px,py)|
-                            (y-py).abs()>16 || (x-px).abs()>19))?;
+                        let open = |x: &i64| occupied.iter().all(|(px, py)|
+                            (y - py).abs() > 16 || (x - px).abs() > 19);
+                        let slot = (14..start-15).step_by(23).find(open)?;
+                        // After an exit dot moves aside the continuing line
+                        // still occupies its old column. Keep the output
+                        // glyph clear of both borders on that row.
+                        let clear = |x: &i64| rails.iter().all(|&(a,b,c,d)| {
+                            b.min(d) > y as f64 + 6.0 || b.max(d) < y as f64 - 18.0
+                                || a.min(c) > *x as f64 + 12.0 || a.max(c) < *x as f64 - 12.0
+                        });
+                        // A return can share the row where the next arm starts.
+                        // Leave the end of a dashed branch unobstructed even
+                        // when this return has no cleanup dot.
+                        let beside_branch = symbol == "↩" && nodes.iter().any(|n| {
+                            n.has_tag_name("line")
+                                && n.attribute("data-rv-kind") == Some("branch_line")
+                                && n.attribute("data-rv-state") == Some("full_privilege_uninit")
+                                && n.attribute("y2").and_then(|s| s.parse::<f64>().ok()) == Some(y as f64)
+                                && n.attribute("x2").and_then(|s| s.parse::<f64>().ok())
+                                    .is_some_and(|x| (x - slot as f64).abs() <= 12.0)
+                        });
+                        let x = if !clear(&slot) && (beside_branch || nodes.iter().any(|n| {
+                            n.attribute("data-rv-v2-exit-spur") == Some("1")
+                                && n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) == Some(line)
+                        })) {
+                            let next = (slot+1..start-15).filter(open).find(clear).unwrap_or(slot);
+                            // A later call must also skip the obstructed slot.
+                            occupied.insert((slot, y));
+                            next
+                        } else { slot };
                         occupied.insert((x,y));
-                        let id=format!("{symbol}@L{line}:fn:output#occ-{body}-{next}");
+                        let id=format!("{}@L{line}:fn:output#occ-{body}-{next}",id_token(symbol));
                         writeln!(new,r#"<text x="{x}" y="{y}" text-anchor="middle" font-size="17" font-weight="bold" fill="var(--rv-code)" class="tooltip-trigger" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="fn" data-rv-event="output" data-rv-var="{symbol}" data-rv-line="{line}" data-rv-exit="{body}:{symbol}">{symbol}</text>"#).unwrap();
                         let i=next;next+=1;symbols.insert((body,line,symbol),i);return Some(i)
                     }
@@ -505,10 +630,15 @@ impl<'a> Extra<'a> {
                         if let [i]=matches.as_slice(){icons.insert((body,op),*i);return Some(*i)}
                     }
                     let y=baseline-5;
-                    let x=(14..start-15).step_by(23).find(|x|occupied.iter().all(|(px,py)|
-                        (y-py).abs()>16 || (x-px).abs()>18))?;
+                    let open = |x: &i64| occupied.iter().all(|(px, py)|
+                        (y - py).abs() > 16 || (x - px).abs() > 18);
+                    let slot = (14..start-15).step_by(23).find(open)?;
+                    let x = (slot-4..=slot).rev().filter(open).find(|&x| rails.iter().all(|&(a,b,c,d)| {
+                        b.min(d) > y as f64 + 6.0 || b.max(d) < y as f64 - 18.0
+                            || a.min(c) > x as f64 + 12.0 || a.max(c) < x as f64 - 6.0
+                    })).unwrap_or(slot);
                     occupied.insert((x,y));
-                    let id=format!("{label}&gt;@L{row}:fn:call#occ-{body}-{next}");
+                    let id=format!("{}&gt;@L{row}:fn:call#occ-{body}-{next}",id_token(&label));
                     writeln!(new,r#"<text x="{x}" y="{y}" data-hash="{hash}" fill="var(--rv-code)" class="functionLogo tooltip-trigger fn-trigger" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="fn" data-rv-event="call" data-rv-var="{label}" data-rv-to="" data-rv-line="{row}" data-rv-call="{body}:{op:?}">f</text>"#).unwrap();
                     let i=next;next+=1;icons.insert((body,op),i);Some(i)
                 })();
@@ -520,13 +650,59 @@ impl<'a> Extra<'a> {
                 p.placed(i);
                 continue;
             }
+            if let (Some(target), Some(h))=(reborrows.get(&position),column) {
+                if column_body==body && h.parse().ok()==Some(target.hash)
+                    && dots.get(&(body,h,line)).is_some_and(|v|v.contains(&target.node))
+                {
+                    p.placed(target.node);
+                    after_issues.push((position,target));
+                    continue;
+                }
+            }
+            if let (Some(target), Some(h))=(guard_dots.get(&position),column) {
+                if column_body==body && h.parse().ok()==Some(target.hash)
+                    && dots.get(&(body,h,line)).is_some_and(|v|v.contains(&target.dot))
+                {
+                    pending_guards.push((position,target,(column_body,x,cy)));
+                    continue;
+                }
+            }
+            if let Some(dot) = borrow_dot {
+                activations.push((position, dot, (column_body, x, cy)));
+                continue;
+            }
             let index=*assigned.entry((column_body,x.clone(),cy)).or_insert_with(||{
-                let id=format!("{label}@L{line}:dot:{event}#occ-{body}-{next}");
-                writeln!(new,r#"<circle cx="{x}" cy="{cy}" r="5"{hash} class="tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="dot" data-rv-event="{event}" data-rv-var="{label}" data-rv-line="{line}" data-underline="none"/>"#).unwrap();
+                let id=format!("{}@L{line}:dot:{event}#occ-{body}-{next}",id_token(&label));
+                new.push_str("<circle ");
+                arm_dots.push(arm_occurrences::Dot {
+                    offset: new.len(), node: next, body: column_body, hash: column, x: x.clone(), y: cy,
+                });
+                writeln!(new,r#"r="5"{hash} class="tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="dot" data-rv-event="{event}" data-rv-var="{label}" data-rv-line="{line}" data-underline="none"/>"#).unwrap();
                 next+=1;
                 next-1
             });
             p.placed(index);
+        }
+        // An activation alone needs no auxiliary dot beside its arm: it
+        // goes to the borrow's. One that other facts share stays whole.
+        for (i, dot, key) in activations {
+            proofs[i].placed(assigned.get(&key).copied().unwrap_or(dot));
+        }
+        // Keep any shared auxiliary dot intact. A restriction alone
+        // at the wrong arm goes before the release and transfer, using
+        // only those three positions in the original proof order.
+        for (i,target,key) in pending_guards {
+            if let Some(&dot)=assigned.get(&key) {
+                proofs[i].placed(dot);
+            } else {
+                proofs[i].placed(target.dot);
+                if i>target.take {
+                    proofs.swap(i,target.take);
+                }
+                if i>target.end {
+                    proofs.swap(i.min(target.take),target.end);
+                }
+            }
         }
         // A failed test can end the loan on the next arm's dot. Place
         // the restriction on the attempted pattern, before placing ends.
@@ -566,9 +742,20 @@ impl<'a> Extra<'a> {
                 proofs[i].placed(target);
             }
         }
+        for (position, target) in after_issues {
+            if proofs[position].node()==target.node && proofs[target.end].node()==target.node {
+                proofs.swap(position, target.end);
+            }
+        }
+        conditional_end::place(tcx,&bodies,&nodes,proofs,registered,&mut self.alternatives.empty_forks);
+        let mut hops = Vec::new();
+        returned::gutter_slots(&nodes, &mut hops, &occupied);
+        hops.extend(arm_occurrences::place(&arm_dots, &mut new, tcx, facts, &nodes, proofs, occupied, self.rows));
+        corners::fill(&nodes,&mut new);
         let mut extended = xml.to_owned();
         let end = xml.rfind("</svg>").ok_or("missing panel end")?;
         extended.insert_str(end, &new);
+        returned::owners(&mut extended, &nodes, proofs, registered, self.rows, self.alternatives, hops)?;
         Ok(extended)
     }
 }
@@ -719,6 +906,7 @@ fn subjects(f: &Fact) -> Vec<PlaceId> {
     use Fact::*;
     let mut out = vec![];
     match f {
+        BreakInputs{alternatives,..}=>out.push(alternatives.dest.id.clone()),
         ReferenceType{place:dest}|Shadow{dest,..}=>out.push(dest.id.clone()),
         CopyBehavior{subject,..}=>out.push(subject.id.clone()),
         Caption{..}|Constructed{..}=>{},

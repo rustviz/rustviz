@@ -372,6 +372,11 @@ def whole(b, site, view, label, read, guard):
                 return result
         return read(r"Rust drops this temporary here\.", r"[Tt]his temporary dropped\.")
     if not e["place"]["projection"]:
+        if " is dropped. Then " in view.m.words[0]:
+            from rv3_before_lender import ordered
+            if (proof := ordered(b, view.m)) and proof[2] == site:
+                return read([r"Then " + subject + r" goes out of scope\.", r"Its resource is dropped\."],
+                            [r"Then " + subject + r" goes out of scope\.", r"Resource dropped\."])
         named = read([subject + r" goes out of scope\.", r"Its (?:resource|value) is dropped\."],
                      [subject + r" goes out of scope\.", r"(?:Resource|Value) dropped\."])
         if named:

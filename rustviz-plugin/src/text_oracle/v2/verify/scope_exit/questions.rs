@@ -30,8 +30,8 @@ fn operand(c: &Compiler<'_, '_>, p: &Proven, questions: &mut Option<Questions>) 
         return None;
     };
     let Fact::Drop {
-        decision: DropDecision::Direct,
-        flag: true,
+        decision,
+        flag,
         temporary: false,
         place,
         exit,
@@ -41,6 +41,17 @@ fn operand(c: &Compiler<'_, '_>, p: &Proven, questions: &mut Option<Questions>) 
     else {
         return None;
     };
+    match decision {
+        DropDecision::Direct if *flag => {}
+        DropDecision::ConditionalFields { field_flag }
+            if !*flag
+                && exit.is_some()
+                && matches!(choice, Choice::Residual)
+                && place.id.projection.is_empty()
+                && field_flag.local == place.id.local
+                && !field_flag.projection.is_empty() => {}
+        _ => return None,
+    }
     let MarkWitness::Point(Cut::At(site)) = p.domain.witness else {
         return None;
     };
@@ -52,11 +63,30 @@ fn operand(c: &Compiler<'_, '_>, p: &Proven, questions: &mut Option<Questions>) 
     else {
         return None;
     };
-    if c.mir[site.block].is_cleanup
-        || !place.id.projection.is_empty()
-        || PlaceId::new(c.tcx, *root) != place.id
-    {
+    if c.mir[site.block].is_cleanup || root.as_local() != Some(place.id.local) {
         return None;
+    }
+    // A flag can belong to a member of the dropped product. An
+    // earlier residual may skip that member, then a store before
+    // another residual may leave it live. Identify the residual of
+    // this proof even when the two drops share the same terminator.
+    if !place.id.projection.is_empty() {
+        let field = state::State::product_place(c, &place.id)?;
+        if *replace
+            || exit.is_none()
+            || !matches!(choice, Choice::Residual)
+            || field
+                .projection
+                .iter()
+                .any(|e| !matches!(e, ProjectionElem::Field(..)))
+            || PlaceId::new(c.tcx, field) != place.id
+            || !field
+                .ty(c.mir, c.tcx)
+                .ty
+                .needs_drop(c.tcx, c.mir.typing_env(c.tcx))
+        {
+            return None;
+        }
     }
     let arm = p.arm()?;
     let at = c.selected_operation(p, arm)?;

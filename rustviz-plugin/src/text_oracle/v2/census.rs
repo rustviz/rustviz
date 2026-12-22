@@ -695,7 +695,7 @@ pub(super) fn delivered(
             origin:
                 Some(StoreOrigin::Member {
                     operand,
-                    copy: true,
+                    copy_type: true,
                     constant: true,
                     ..
                 }),

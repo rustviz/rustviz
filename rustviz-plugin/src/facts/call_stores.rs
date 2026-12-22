@@ -23,6 +23,10 @@ pub(super) fn no_indirect_writes(tcx: TyCtxt<'_>, def: DefId) -> bool {
     })
 }
 
+// Borrow-checking MIR can contain inference regions, including in
+// the type of a trait object. Erase them for instance lookup only.
+// Keep the declared lifetimes in the signature used to infer ties.
+
 /// The formal receiver type shares a lifetime or reference-carrying
 /// parameter with these inputs. A receiver which already holds a loan
 /// needs this independent evidence before the call can be said to keep it.
@@ -33,7 +37,7 @@ pub(super) fn receiver_ties<'tcx>(
 ) -> BTreeSet<usize> {
     use rustc_middle::ty::GenericArgKind;
     let Some((def, actual)) = callee else { return BTreeSet::new() };
-    let (def, actual) = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, actual)
+    let (def, actual) = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, tcx.erase_and_anonymize_regions(actual))
         .ok().flatten().filter(|instance| matches!(instance.def, rustc_middle::ty::InstanceKind::Item(_))
             && matches!(tcx.def_kind(instance.def_id()), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn))
         .map_or((def, actual), |instance| (instance.def_id(), instance.args));
@@ -111,7 +115,7 @@ pub(crate) fn result_ties<'tcx>(
     let (def, actual) = func.const_fn_def()?;
     // (A closure's `Fn*` call: its result comes from the closure's body.)
     if super::call_relationships::kind(tcx, Some(def)).is_callable() { return None; }
-    let (def, actual) = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, actual)
+    let (def, actual) = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, tcx.erase_and_anonymize_regions(actual))
         .ok().flatten().filter(|instance| matches!(instance.def, rustc_middle::ty::InstanceKind::Item(_))
             && matches!(tcx.def_kind(instance.def_id()), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn))
         .map_or((def, actual), |instance| (instance.def_id(), instance.args));
@@ -292,7 +296,7 @@ pub(super) fn resolved_callee<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
 ) -> Option<DefId> {
     let (def, args) = callee?;
     if tcx.trait_of_assoc(def).is_none() { return Some(def); }
-    let instance = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, args).ok().flatten()?;
+    let instance = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, tcx.erase_and_anonymize_regions(args)).ok().flatten()?;
     matches!(instance.def, rustc_middle::ty::InstanceKind::Item(_)).then(|| instance.def_id())
 }
 

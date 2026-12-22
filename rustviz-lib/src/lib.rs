@@ -42,6 +42,13 @@
 //!   `playground/SECURITY.md` for the full sandboxing contract.
 //!
 //! The default is `local`, since library use is the common case.
+//!
+//! # Tooltip text
+//!
+//! The plugin writes V2 text, whose sentences are checked against rustc's
+//! facts. `RV3_TOOLTIP_V2=0` is the only way back to V1 text. The `local` and
+//! `docker` backends pass it on; under `sandbox` it goes in
+//! `RV_SANDBOX_CMD`, like the rest of the payload's environment.
 
 use std::{
     env,
@@ -434,6 +441,8 @@ pub struct Rustviz {
     timeline_panel: String,
     height: i32,
     facts: Option<serde_json::Value>,
+    warnings: Vec<String>,
+    notes: Vec<String>,
 }
 
 impl Rustviz {
@@ -495,6 +504,20 @@ impl Rustviz {
     pub fn facts(&self) -> Option<&serde_json::Value> {
         self.facts.as_ref()
     }
+
+    /// Sentences whoever reads this figure should see: a panel has no
+    /// tooltips, because their text couldn't be checked. Empty for a good
+    /// render. Show them; the figure alone doesn't say that text is missing.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Sentences saying what this figure leaves out by design (the inside of
+    /// async code). The figure is as good as RustViz makes it; show them so
+    /// that nobody looks for the missing part.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
 }
 
 fn runner_backend() -> Result<String, Box<dyn Error>> {
@@ -524,6 +547,8 @@ fn run_docker(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         "--security-opt=no-new-privileges",
         "--tmpfs=/work:rw,size=128m,mode=1777",
         "--tmpfs=/tmp:rw,size=32m",
+        // Passed through only when it is set here (the V1 text opt-out).
+        "--env=RV3_TOOLTIP_V2",
         &image,
     ]);
     run_with_deadline(cmd, code_str, "docker")
@@ -787,6 +812,10 @@ struct PluginOutput {
     height: i32,
     #[serde(default)]
     facts: Option<serde_json::Value>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    #[serde(default)]
+    notes: Vec<String>,
 }
 
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
@@ -809,6 +838,8 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         timeline_panel: out.timeline_panel,
         height: out.height,
         facts: out.facts,
+        warnings: out.warnings,
+        notes: out.notes,
     })
 }
 

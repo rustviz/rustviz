@@ -5,6 +5,24 @@
 //! lane-span strokes, fork/join geometry, run flushing, floating-dot folding),
 //! per-body margin/unhomed stages, and post-body homing and finalization.
 
+#[path = "projected.rs"]
+mod projected;
+#[path = "staged_inputs.rs"]
+mod staged_inputs;
+#[path = "assertions.rs"]
+mod assertions;
+
+#[path = "departures.rs"]
+mod departures;
+#[path = "bindings.rs"]
+mod bindings;
+#[path = "guard_exit.rs"]
+mod guard_exit;
+#[path = "split_joins.rs"]
+mod split_joins;
+#[path = "reference_ends.rs"]
+mod reference_ends;
+
 use super::*;
 use crate::facts::draw_model::sites::{FlowRole, SiteId, SiteOrigin};
 
@@ -37,6 +55,9 @@ pub(super) fn render_with(
         &rs.site_dots,
         &mut rs.rctx.contract,
     );
+    if crate::text_oracle::v2::enabled() {
+        staged_inputs::place(&mut rs, &mut arrows);
+    }
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
@@ -147,6 +168,7 @@ impl<'a> RenderState<'a> {
 
 /// Read-only per-column metadata passed through all column-rendering stages.
 struct ColCtx<'a> {
+    guard_exit: Option<guard_exit::Port>,
     hash: u64,
     data: &'a TimelineColumnData,
     body: &'a SingleBody,
@@ -161,6 +183,28 @@ struct ColCtx<'a> {
 }
 
 impl<'a> ColCtx<'a> {
+    // On jumps the Box itself can keep its allocation without
+    // granting access to its payload. Do not conflate a nested
+    // part-move with a move of the complete pointee.
+    fn empty_box(&self, vd: &VisualizationData, state: &Permission) -> bool {
+        let typed = &self.body.model.sites.places[self.place.place_ix.0 as usize].typed;
+        crate::text_oracle::v2::enabled()
+            && state.partial && state.init == crate::facts::table::Init::Partly
+            && vd.state_table.is_box(self.body.function, typed)
+            && matches!(typed.as_slice(), [p] if self.body.flow.only_referent_moves(p))
+    }
+
+    fn fork_x(&self, anchors: &SiteLayout, parent: &Leg, key: &BranchId) -> f64 {
+        self.guard_exit.as_ref().and_then(|p| p.fork_x(key)).unwrap_or_else(|| anchors.x_of(parent))
+    }
+
+    fn dot_x(&self, anchors: &SiteLayout, lane: &Leg, mark: &Option<(bool, BranchId)>) -> f64 {
+        match mark {
+            Some((false, key)) => self.fork_x(anchors, lane, key),
+            _ => anchors.x_of(lane),
+        }
+    }
+
     fn deferred(&self, key: &BranchId) -> bool {
         self.plan.get(key).is_some_and(|b| b.deferred)
     }
@@ -187,6 +231,20 @@ impl<'a> ColCtx<'a> {
     fn ends_at(&self, at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize) -> bool {
         at.get(&(lane.to_owned(), row))
             .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "temporary_drop")))
+    }
+
+    /// `if a && b? { .. }`: the `?`'s exit is marked on the lane of the `if`'s
+    /// arm, not on lanes of its own. Whether each exit's mark of the fork
+    /// (of its one arm, if given) is.
+    fn exits_on_another_lane(&self, key: &BranchId, arm: Option<usize>) -> Vec<bool> {
+        if !crate::text_oracle::v2::enabled() { return Vec::new(); }
+        self.place.boundaries.iter()
+            .filter(|b| b.structure == "fn_exit" && b.leg.0.last().is_some_and(|(k, i)| k == key && arm.is_none_or(|arm| arm == *i)))
+            .map(|b| {
+                let lane = self.lane_at(&b.leg, b.row);
+                !lane.is_empty() && lane.0.iter().all(|(k, _)| k != key)
+                    && self.plan.get(key).is_none_or(|b| b.lane.as_ref() != Some(&lane))
+            }).collect()
     }
 
     fn exit_stub(&self, lane: &Leg) -> bool {
@@ -223,8 +281,12 @@ struct ColState<'a> {
     trunk_runs: Vec<(usize, i64, usize, i64, State, std::ops::Range<usize>, crate::facts::draw_model::SpanSites)>,
     trunk_lines: Vec<(State, VerticalLineData, (usize, usize), (usize, usize), &'static str, (Option<SiteId>, Option<SiteId>))>,
     drawn_spans: BTreeMap<Leg, Vec<(usize, usize)>>,
+    /// The lines already placed for this column's `break`s (`break_tracks`).
+    break_tracks: Vec<((f64, f64), (f64, f64))>,
     arm_segments: BTreeMap<Leg, Vec<PendingArmSeg>>,
+    entry_releases: BTreeMap<(Leg, usize), i64>,
     entry_slants: BTreeSet<Leg>,
+    retired_joins: BTreeSet<BranchId>,
     exits_at: BTreeMap<Leg, usize>,
     prep_ends: Vec<(Leg, usize, usize)>,
 }
@@ -247,8 +309,11 @@ impl<'a> ColState<'a> {
             trunk_runs: Vec::new(),
             trunk_lines: Vec::new(),
             drawn_spans: BTreeMap::new(),
+            break_tracks: Vec::new(),
             arm_segments: BTreeMap::new(),
+            entry_releases: BTreeMap::new(),
             entry_slants: BTreeSet::new(),
+            retired_joins: BTreeSet::new(),
             exits_at: BTreeMap::new(),
             prep_ends: Vec::new(),
         }
@@ -350,6 +415,10 @@ fn render_timeline_column(rs: &mut RenderState<'_>, hash: u64, timeline: &crate:
         .filter_map(|(key, pb, a)| { let lane = arm_lane(pb.lane.as_ref()?, key, a.index);
             Some((pb.lane.clone()?, place.plan.lanes.get(&lane)?.spans.iter().map(|sp| sp.to).max()?)) }).collect();
     let mut anchors = SiteLayout::new(plan, x0, &|row| rs.y_of(row).map(|(_, y)| y));
+    let guard_exit = guard_exit::place(body, place, &mut anchors, &rs.col_lanes);
+    if guard_exit.is_none() && crate::text_oracle::v2::enabled() {
+        departures::separate(place, &mut anchors, &rs.col_lanes);
+    }
     rs.col_lanes.entry(hash).or_default().extend(anchors.x.values().map(|x| *x as i64));
     rs.arrow_lanes.entry(hash).or_default().extend(anchors.x.iter().filter(|(lane, _)| !place.plan.lanes.get(*lane)
         .and_then(|l| l.arm.as_ref()).is_some_and(|a| plan.get(&a.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why))))
@@ -357,6 +426,7 @@ fn render_timeline_column(rs: &mut RenderState<'_>, hash: u64, timeline: &crate:
     let parts = part_transfer_boundaries(body, place,
         &|p: &PlaceId| rs.body_cols.column_for_place(body.function.body, p).is_some());
     let cc = ColCtx {
+        guard_exit,
         hash, data, body, place, rap, plan, forked, edge_stub_ends,
         recording: rs.rctx.contract.enabled(),
         body_ix: body.function.body.index.as_u32(),
@@ -371,12 +441,15 @@ fn render_timeline_column(rs: &mut RenderState<'_>, hash: u64, timeline: &crate:
             cols: &rs.body_cols, stated_cleanup: &rs.stated_cleanup,
             stated_staged: &rs.stated_staged, part: Default::default(),
         };
+        let unused=unused_parameter(&cc);
         for (b, part) in place.boundaries.iter().filter(|b| b.after_join.is_none()).map(|b| (b, None))
             .chain(parts.iter().map(|(b, p)| (b, Some(p))))
             .chain(place.boundaries.iter().filter(|b| b.after_join.is_some()).map(|b| (b, None)))
         {
+            if part.is_none() && unused.is_some_and(|(row,_,_)| b.row==row
+                && b.attachment==Some(crate::facts::draw_model::Attachment::LivenessEnd)) {continue}
             if let Some(outcome) = evaluate_boundary_dot(&cc, rs.vd, &ctx, &mut cs.exit_drops, b, part) {
-                qualify_and_record_boundary_dot(&cc, rs.vd, &rs.body_cols, &ctx, &mut cs, b, part, outcome);
+                qualify_and_record_boundary_dot(&cc, rs.vd, &anchors, &ctx, &mut cs, b, part, outcome);
             }
         }
         attach_column_returns_and_release_notes(&cc, rs.vd, &ctx, &mut cs);
@@ -392,10 +465,13 @@ fn render_timeline_column(rs: &mut RenderState<'_>, hash: u64, timeline: &crate:
             emit_lane_span_segments(&cc, rs, &mut cs, anchors, lane, lane_plan, prep);
         }
     }
+    break_routes::connect(&cc, rs, &mut cs, anchors);
+    fork_paths::split(&cc, rs, &mut cs, anchors);
     draw_column_entry_and_exit_slants(&cc, rs, &mut cs, anchors);
     draw_column_fork_and_join_geometry(&cc, rs, &mut cs, anchors);
     flush_column_lines_and_runs(&cc, rs, &mut cs, anchors);
     fold_floating_dots_and_emit_pending_dots(&cc, rs, cs, anchors, &exit_conditions, &parts);
+    fork_paths::cleanup(&cc, rs);
 }
 
 /// Stage 2a: filters a single boundary of a column, computes its pre-boundary
@@ -609,8 +685,21 @@ fn evaluate_boundary_dot<'a>(
     ctx.stated_effects.borrow_mut().clear();
     ctx.identity_ends.borrow_mut().clear();
     ctx.stated_ends.borrow_mut().clear();
-    let (events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing, exit_continues,
+    let (mut events, mut lines, draw_drop, mut keys, mut metas) = ctx.dot(dot_b, starts, before, continues, continues_on_drawing, exit_continues,
         reassigned, leaves_undivided);
+    // `if a && b? { .. }`: the `?` has no lane of its own there. Its exit
+    // is one path's, and must not end the arm's lane it is drawn on.
+    if crate::text_oracle::v2::enabled() && written_exit && continues_on_drawing
+        && !lane.is_empty() && lane.0.len() < b.leg.0.len() && b.leg.0.starts_with(&lane.0)
+    {
+        for e in events.iter_mut() {
+            *e = match *e {
+                "owner_go_out_of_scope" => if draw_drop { "exit_path_drop" } else { "exit_path_scope_end" },
+                "ref_go_out_of_scope" => "exit_path_scope_end",
+                other => other,
+            };
+        }
+    }
     // (D82.3: a mark where a test's false path goes on says why,
     // keyed as the mark's last clause.)
     if b.structure != "guard_fail" {
@@ -648,7 +737,7 @@ fn evaluate_boundary_dot<'a>(
 fn qualify_and_record_boundary_dot<'a>(
     cc: &ColCtx<'a>,
     vd: &VisualizationData,
-    _body_cols: &BodyColumns<'_>,
+    anchors: &SiteLayout,
     ctx: &Ctx<'_>,
     cs: &mut ColState<'a>,
     b: &'a ModelBoundary,
@@ -1073,6 +1162,33 @@ fn qualify_and_record_boundary_dot<'a>(
             }
         }
     }
+    // Keep the two reads of a final range on its existing arm dot.
+    // Both MIR occurrences stay attached. A comparison that can fall
+    // through to a later candidate stays on its original path.
+    let range_lane = || {
+        if !crate::text_oracle::v2::enabled() || events != ["duplicate"] || b.structure != "row"
+            || b.effects.len() != 1 || !b.effects.contains(&Fx::Copy)
+        {
+            return None;
+        }
+        let &upper = body.fallback_bounds.get(&b.at?)?;
+        let peer = place.boundaries.iter().find(|o| o.at == Some(upper) && o.row == b.row && o.structure == "row"
+            && o.selection.is_dot() && o.effects.len() == 1 && o.effects.contains(&Fx::Copy))?;
+        let &(key, index) = peer.leg.0.last()?;
+        let branch = plan.get(&key)?;
+        // A shared fork or arm row already groups tests from
+        // different candidates. Do not split that group.
+        if branch.fork == Some(b.row) || branch.arms.iter().any(|arm| {
+            arm.index != index && arm.rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi)
+        }) {
+            return None;
+        }
+        (branch.divides() && branch.lane.as_ref() == Some(&lane)
+            && body.match_branches.contains(&key) && body.committed.contains(&(key, index, upper.block))
+            && arm_lane(&lane, &key, index) == peer.leg && cc.text_lane_at(&peer.leg, peer.row) == peer.leg)
+            .then(|| peer.leg.clone())
+    };
+    let lane = range_lane().unwrap_or(lane);
     let (lane, mark) = if matches!(b.structure, "fork" | "join") {
         // The lane its own branch leaves (the boundary names the
         // branch: two can fork or join on one row).
@@ -1097,7 +1213,67 @@ fn qualify_and_record_boundary_dot<'a>(
             None => { cc.skipped(b, "branch_not_dividing"); return }
         }
     } else { (lane, None) };
-    if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
+    // A committed irrefutable binding can be scoped to its enclosing
+    // match even when it consumes its operand on just one remaining arm.
+    // Use that arm for the dot and the arrow anchored at its effect site.
+    // Keep the route of the earlier pattern tests and loan ends intact.
+    let placement = || {
+        if !crate::text_oracle::v2::enabled()
+            || mark.is_some()
+            || !["move", "duplicate", "static_lend", "mutable_lend"].iter().any(|e| events.contains(e))
+        {
+            return None;
+        }
+        let &(key, index) = body.model.committed_arms.get(&b.at?)?;
+        let branch = plan.get(&key)?;
+        if !branch.divides() || branch.lane.as_ref() != Some(&lane) {
+            return None;
+        }
+        // When two distinct committed moves already have separate
+        // incoming strokes on this row, each has a unique endpoint.
+        // The move in a final irrefutable arm may still carry the
+        // enclosing match's leg.
+        if branch.arms.iter().any(|a| {
+            a.index != index && a.rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi)
+        }) {
+            let incoming = |id| {
+                let l = arm_lane(&lane, &key, id);
+                place.plan.lanes.get(&l).is_some_and(|path| path.spans.iter().any(|s|
+                    !s.jump && s.from < b.row && s.to == b.row && has_value(&s.state)))
+            };
+            if events != ["move"] || !incoming(index)
+                || !place.boundaries.iter().any(|p| {
+                    p.row == b.row && p.at != b.at && (p.effects.contains(&Fx::Move)
+                        || (p.effects.is_empty() && b.effects.is_empty() && p.changed && b.changed
+                            && p.attachment == Some(crate::facts::draw_model::Attachment::Place)
+                            && p.attachment == b.attachment && p.at.is_some_and(|a| body.model.committed_arms.contains_key(&a))))
+                        && p.leg.0.last().is_some_and(|&(k, i)| k == key && i != index
+                            && p.leg == arm_lane(&lane, &k, i) && incoming(i))
+                })
+            {
+                return None;
+            }
+        }
+        // A borrow and a copy sharing one column and pattern are one
+        // effect group. Never move just the copy onto the later release.
+        // (A `ref` binding's borrow of the same arm moves along with it.)
+        if place.boundaries.iter().any(|other| {
+            other.row == b.row && other.effects.contains(&Fx::Borrow)
+                && !other.at.is_some_and(|a| body.model.committed_arms.get(&a) == Some(&(key, index)))
+                && cc.text_lane_at(&other.leg, other.row) == lane
+        }) {
+            return None;
+        }
+        let arm = arm_lane(&lane, &key, index);
+        (place.plan.lanes.contains_key(&arm) && anchors.x_of(&lane) != anchors.x_of(&arm)).then_some(arm)
+    };
+    let lane = cc.guard_exit.as_ref().and_then(|p| p.release_on(b))
+        .or_else(placement).unwrap_or(lane);
+    // V2 uses the dot's member identities to match an exit to its
+    // compiler boundary, even when no contract census was requested.
+    if recording || crate::text_oracle::v2::enabled() {
+        members.entry((lane.clone(), b.row)).or_default().push(b);
+    }
     if !slot_store.is_empty() || !hold_ids.is_empty() || !stored_refs.is_empty() {
         // Several stores may share a mark. Only a common condition
         // can qualify the combined contents and holder statements.
@@ -1200,7 +1376,12 @@ fn attach_column_returns_and_release_notes(
     // such a dot, joins nothing: no join dot either.
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| at.get(&(lane.to_owned(), row))
         .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "temporary_drop")));
-    let empty_joins: Vec<(Leg, usize)> = at.iter().filter(|(_, e)| e.events == ["branch_join"])
+    // (No fork is drawn there either.)
+    at.retain(|(lane, row), e| e.events != ["branch"] || {
+        let mut here = plan.iter().filter(|(_, b)| b.forks && b.fork == Some(*row) && b.lane.as_ref() == Some(lane)).peekable();
+        here.peek().is_none() || here.any(|(key, _)| { let other = cc.exits_on_another_lane(key, None); other.is_empty() || other.contains(&false) })
+    });
+    let empty_joins: Vec<((Leg, usize), Option<BranchId>)> = at.iter().filter(|(_, e)| e.events == ["branch_join"])
         .filter_map(|((lane, row), e)| {
             let key = e.mark.as_ref().filter(|(join, _)| *join)?.1.clone();
             let pb = plan.get(&key)?;
@@ -1209,10 +1390,21 @@ fn attach_column_returns_and_release_notes(
                 place.plan.lanes.get(&arm).is_some_and(|l| l.spans.iter().any(|sp| sp.to >= *row)) && !ends_at(&at, &arm, *row)
             });
             let all_end = pb.arms.iter().any(|a| ends_at(&at, &arm_lane(pb.lane.as_ref().unwrap_or(&Leg::default()), &key, a.index), *row));
-            (!reaches && all_end && !pb.join_cell.as_ref().is_some_and(has_value)).then(|| (lane.clone(), *row))
+            // The last use on every incoming edge can precede a
+            // nested join. Do not leave an isolated reference dot
+            // with no interval, effect or reachable continuation.
+            let retired = crate::text_oracle::v2::enabled() && !lane.0.is_empty()
+                && !e.drop && e.at.is_empty() && e.identity.effects.is_empty()
+                && pb.join_cell.as_ref().is_some_and(|st| st.reference_live == Some(false)
+                    && st.init == crate::facts::table::Init::Own)
+                && !place.plan.lanes.get(lane).is_some_and(|l| l.spans.iter()
+                    .any(|s| s.from <= *row && s.to >= *row));
+            (!reaches && (retired || all_end && !pb.join_cell.as_ref().is_some_and(has_value)))
+                .then(|| ((lane.clone(), *row), retired.then_some(key)))
         }).collect();
-    for k in empty_joins {
+    for (k, retired) in empty_joins {
         if let Some(e) = at.remove(&k) {
+            if let Some(id) = retired { cs.retired_joins.insert(id); }
             if census {
                 for t in e.identity.effect_tokens() { eprintln!("RV3_ORIGIN\t{}\t{}\t{}\t{}\t{t}\tskipped:empty_join\t{}", body.model.function, rap.name(), k.1, k.0, sites_token(body_ix, &e.identity.sites)); }
             }
@@ -1223,12 +1415,21 @@ fn attach_column_returns_and_release_notes(
     for path in &body.model.return_paths {
         for (&local, (lifetime, inputs)) in &body.tied_ref_params {
             if !place.locals.contains(&local) || path.arguments.contains(&Some(local)) { continue; }
+            // The legacy signature note alone would create an empty
+            // dot in V2. An unused input has no use at this return
+            // expression. Keep other events and the actual scope end.
+            let lane = cc.lane_at(&path.leg, path.row);
+            if lane.is_empty() && unused_parameter(cc).is_some_and(|(cut, ..)| cut == path.row)
+                && !at.contains_key(&(lane.clone(), path.row))
+            {
+                continue;
+            }
             let text = crate::svg_generator::hover_messages::event_dot_tied_param_note(rap.name(), lifetime, inputs.clone());
             let (line, meta) = match path_qualifier(body, &path.leg) {
                 Some(q) => (text, LineMeta::qual(q)),
                 None => (on_path(body, &path.leg, text), LineMeta::default()),
             };
-            let entry = at.entry((cc.lane_at(&path.leg, path.row), path.row)).or_default();
+            let entry = at.entry((lane, path.row)).or_default();
             if !entry.events.contains(&"tied_input") { entry.events.push("tied_input"); }
             let meta = LineMeta { signature_note: true, ..meta };
             entry.add_line_meta(line, Some({ let (x, y) = body.model.exec_key(path.at); (x, y, 0) }), meta);
@@ -2190,9 +2391,26 @@ fn register_column_site_anchors(
     for ((lane, row), entry) in at {
         let Some((_, row_y)) = y_of(*row) else { continue };
         let y = anchors.dot_port(lane, row_y, &entry.mark);
+        // A group's range comparisons take place before the binding.
+        // On a centered arm the group and the committed copy can have
+        // exactly the same port. Keep the tests on the approach.
+        let y = if crate::text_oracle::v2::enabled() && entry.events == ["duplicate"]
+            && entry.at.len() > 1 && entry.at.iter().all(|a| !body.model.committed_arms.contains_key(a))
+            && at.iter().any(|((arm, line), copy)| {
+                let Some(&(key, i)) = arm.0.last() else { return false };
+                *line == *row && copy.events == ["duplicate"] && copy.at.len() == 1
+                    && copy.at.iter().any(|a| body.model.committed_arms.get(a) == Some(&(key, i)))
+                    && body.match_branches.contains(&key) && arm_lane(lane, &key, i) == *arm
+                    && anchors.x_of(lane) == anchors.x_of(arm) && anchors.dot_port(arm, row_y, &copy.mark) == y
+                    && place.plan.lanes.get(arm).is_some_and(|l| l.spans.iter().any(|s|
+                        !s.jump && s.from < *row && *row <= s.to && has_value(&s.state)))
+            })
+        {
+            y - 13
+        } else { y };
         let sites = closure(&entry.identity.sites, phases);
         anchors.register(lane, *row, y, &sites);
-        let x = anchors.x_of(lane) as i64;
+        let x = cc.dot_x(anchors, lane, &entry.mark) as i64;
         let column = site_dots.entry((body.function.body.index, DotColumn(place.place_ix, hash))).or_default();
         let stated = entry.identity.effects.iter().filter_map(|t| effect_sites.get(t)).flatten();
         for (s, tier) in closure(&entry.identity.sites, within).iter().map(|s| (s, 0)).chain(sites.iter().map(|s| (s, 1))).chain(stated.map(|s| (s, 2))) {
@@ -2284,6 +2502,25 @@ fn prepare_lane_spans(
     // lane's last mark before (D30.2: no stub past the last use).
     // Any other end at no mark is reported (`RV3_UNDRAWN_END`).
     let mut spans: Vec<crate::facts::draw_model::LaneSpan> = lane_plan.spans.clone();
+    if spans.is_empty() && lane.is_empty() && first < last {
+        if let Some(span) = unused_receipt(cc, first, last) {
+            spans.push(span);
+            return Some(PreparedLaneSpans {
+                x, fork, join, marks, first, last, parent_x, label, seams: BTreeSet::new(), spans,
+            });
+        }
+    }
+    if let (Some((cut, exit, site)), [span]) = (unused_parameter(cc), spans.as_mut_slice()) {
+        if lane.is_empty() && span.to == cut && last == exit {
+            // Do this before trimming to the last use. There is no
+            // use and the slot holds the input up to the return.
+            span.to = exit;
+            span.sites.to = Some(site);
+            return Some(PreparedLaneSpans {
+                x, fork, join, marks, first, last, parent_x, label, seams: BTreeSet::new(), spans,
+            });
+        }
+    }
     // (bk1 W6: a struct or tuple every field of which was moved out
     // holds nothing usable and nothing to drop (`let (a, b) = pair;`,
     // E0382 on any use of `pair`; MIR never drops it): its line ends
@@ -2340,9 +2577,107 @@ fn prepare_lane_spans(
             }
         }
     }
+    let last = if crate::text_oracle::v2::enabled() {
+        projected::release(cc, body_cols, &vd.state_table).map_or(last, |end| last.min(end))
+    } else { last };
     Some(PreparedLaneSpans {
         x, fork, join, marks, first, last, parent_x, label, seams, spans,
     })
+}
+
+// The MIR visitor that computes unused_args excludes writes and
+// address-taking as well as reads. Check for one unsplit slot.
+fn unused_reference(cc: &ColCtx<'_>) -> bool {
+    let place = cc.place;
+    crate::text_oracle::v2::enabled() && cc.rap.is_ref()
+        && place.plan.lanes.len() == 1 && !place.plan.branches.values().any(|b| b.forks)
+        && place.locals.len() == 1
+        && place.locals.first().is_some_and(|l| cc.body.model.unused_args.contains(l))
+}
+
+// When the incoming loan has no live interval at all the planner
+// omits even the receipt. The parameter is still in the slot. Only
+// connect its own two boundaries if every observation agrees on
+// that state apart from loan liveness. Leave any exit note intact.
+fn unused_receipt(cc: &ColCtx<'_>, first: usize, last: usize)
+    -> Option<crate::facts::draw_model::LaneSpan>
+{
+    use crate::facts::draw_model::{LaneSpan, SpanSites};
+    if !unused_reference(cc) { return None; }
+    let mut start = None;
+    let mut stop = None;
+    for b in &cc.place.boundaries {
+        if !b.last_uses.is_empty() || !b.ends.is_empty() { return None; }
+        if b.effects.is_empty() { continue; }
+        if !b.leg.is_empty() { return None; }
+        let [site] = b.sites.as_slice() else { return None };
+        match (b.effects.len(), b.effects.first()) {
+            (1, Some(Fx::Init)) if start.is_none() && b.row == first => start = Some(*site),
+            (1, Some(Fx::ScopeEnd)) if stop.is_none() && b.row == last => stop = Some(*site),
+            _ => return None,
+        }
+    }
+    let (from, to) = (start?, stop?);
+    let leg = Leg::default();
+    let state = cc.place.observations.get(&leg)?.first()?.state.as_ref()?;
+    if state.init != crate::facts::table::Init::Own || state.reference_live != Some(true)
+        || cc.place.observations.values().flatten().any(|o| {
+            !o.state.as_ref().is_some_and(|s| s.reference_live.is_some()
+                && Permission { reference_live: state.reference_live, ..s.clone() } == *state)
+        })
+    {
+        return None;
+    }
+    Some(LaneSpan {
+        from: first, to: last, state: state.clone(), arrival: Arrival::Boundary,
+        pieces: vec![(first, leg.clone(), Some(from), Some(to))], leg, jump: false,
+        sites: SpanSites { from: Some(from), to: Some(to), through: Vec::new(), rules: vec!["receipt"] },
+        before_latch: None, row_sites: vec![(first, from)], cells: Vec::new(),
+    })
+}
+
+// A liveness transition at the first instruction of an unused
+// reference parameter is not a use. Use the one scope-end site for
+// both the rail and its bracket.
+fn unused_parameter(cc: &ColCtx<'_>) -> Option<(usize, usize, SiteId)> {
+    use crate::facts::draw_model::Attachment;
+    if !unused_reference(cc) { return None; }
+    let place = cc.place;
+    let [span] = place.plan.lanes.values().next()?.spans.as_slice() else { return None };
+    if span.jump || !span.leg.is_empty() || span.state.reference_live != Some(true)
+        || span.sites.rules.as_slice() != ["receipt"]
+    {
+        return None;
+    }
+    let mut scopes = place.boundaries.iter().filter(|b| b.effects.contains(&Fx::ScopeEnd));
+    let scope = scopes.next()?;
+    let [site] = scope.sites.as_slice() else { return None };
+    if scopes.next().is_some() || scope.row <= span.to || !scope.leg.is_empty() {
+        return None;
+    }
+    let mut last = false;
+    for b in &place.boundaries {
+        if !b.last_uses.is_empty() { return None; }
+        // An early return can have a real, separate return note.
+        // Leave it in place on this otherwise unsplit line.
+        if b.structure == "fn_exit" && b.effects.is_empty() && b.ends.is_empty()
+            && span.to < b.row && b.row < scope.row
+        {
+            continue;
+        }
+        if !b.leg.is_empty() { return None; }
+        match (b.effects.len(), b.effects.first()) {
+            (1, Some(Fx::Init)) if b.row == span.from => (),
+            (1, Some(Fx::ScopeEnd)) => (),
+            (1, Some(Fx::HoldEnd)) if b.row == scope.row => (),
+            (0, None) if b.row == span.to && b.attachment == Some(Attachment::LivenessEnd) && b.ends.is_empty() => last = true,
+            // The caller loan's own boundary is still evaluated. It
+            // has no last-use event for this parameter.
+            (0, None) if b.row == span.to && b.attachment == Some(Attachment::Place) => (),
+            _ => return None,
+        }
+    }
+    last.then_some((span.to, scope.row, *site))
 }
 
 /// Stage 2h: emits vertical trunk/arm strokes, fork/join slants, and cell-check
@@ -2381,6 +2716,7 @@ fn emit_lane_span_segments(
     let trunk_lines = &mut cs.trunk_lines;
     let drawn_spans = &mut cs.drawn_spans;
     let arm_segments = &mut cs.arm_segments;
+    let break_tracks = &mut cs.break_tracks;
     let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
     let kind_of_arm = arm_kind(body, arm.map(|(a, _)| a.branch));
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| cc.ends_at(at, lane, row);
@@ -2388,6 +2724,16 @@ fn emit_lane_span_segments(
     let PreparedLaneSpans {
         x, fork, join, marks, first, last, parent_x, label, seams, spans,
     } = prep;
+    // (Another arm's path past the code of the arm the reference ends in.)
+    let mut spans = spans;
+    let past: Vec<_> = spans.iter().filter(|s| !s.jump).flat_map(|s| reference_ends::inactive(cc, lane, s, at).passed.into_iter()
+        .map(|(from, to)| {
+            let mut s = s.clone();
+            (s.from, s.to, s.jump) = (from.max(s.from), to.min(s.to), true);
+            s.sites.rules = vec!["other_arm"];
+            s
+        })).filter(|s| s.from < s.to).collect();
+    spans.extend(past);
     for span in &spans {
         let (from, to) = (span.from.max(first), span.to.min(last));
         if let Some(check) = cell_check.as_mut().filter(|_| !span.jump) {
@@ -2395,6 +2741,22 @@ fn emit_lane_span_segments(
             if span.to > last { check.cx.undrawn.push((lane.clone(), last.max(span.from), span.to, "outside_marks")); }
         }
         if from >= to { continue; }
+        // An arm that moves a guarded field has finished with that
+        // field. A merged observation at the next sibling belongs to
+        // the alternatives together, never to the successful move.
+        if crate::text_oracle::v2::enabled()
+            && !span.jump && span.sites.rules == ["merge"]
+            && span.state.init == crate::facts::table::Init::Maybe
+            && rap.is_member() && join.is_some_and(|r| r > to)
+            && arm.is_some_and(|(a, b)| b.arms.iter().any(|t| t.index == a.index
+                && t.rows == Some((from, from))
+                && t.exit.as_ref().is_some_and(|s| s.init == crate::facts::table::Init::Moved)))
+            && at.get(&(lane.clone(), from)).is_some_and(|e| e.events.contains(&"move")
+                && e.events.contains(&"static_reacquire"))
+            && !at.keys().any(|(l, r)| l == lane && *r > from)
+        {
+            continue;
+        }
         // (Task A: every stroke of the run names the sites it is drawn from.)
         let span_ident = span_identity(body_ix, &span.sites);
         // D15: a runtime path's jump over rows that never run is drawn
@@ -2421,7 +2783,27 @@ fn emit_lane_span_segments(
             let port = (span.sites.rules == ["break_port"]).then(|| plan.iter()
                 .find(|(k, b)| b.divides() && b.join == Some(to) && leg_arms(lane).iter().any(|(bk, _)| bk == *k))).flatten()
                 .and_then(|(k, b)| Some((anchors.join.get(k).copied()?, anchors.x_of(b.lane.as_ref().unwrap_or(&Leg::default())))));
-            let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
+            // (Any other break: into the dot where its loop or block
+            // ends, on the lane drawn there.)
+            let onto = (port.is_none() && span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled())
+                .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
+            let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
+            // (A mark there that states only what the loop's own end does, as
+            // the end of its borrow: the `break` has that behind it, and
+            // joins just below, on the same row.)
+            let port = port.map(|(y, px)| {
+                let past = |e: &DotEntry| !e.identity.effects.is_empty() && !e.events.contains(&"branch_join")
+                    && span.sites.from.and_then(|s| site_location(&body.model, s)).is_some_and(|b| e.identity.effects.iter()
+                        .all(|t| t.occurrence.successor.is_some() && !body.model.exec_order.acyclic_reaches(b, t.occurrence.at)));
+                let below = onto.as_ref().and_then(|l| at.get(&(l.clone(), to))).is_some_and(past);
+                (if below { y + 12 } else { y }, px)
+            });
+            let y1 = if from_fork { key.and_then(|key| anchors.fork_y(lane, &key)).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
+            // (A mark that only ends the reference on the way into the other
+            // arm isn't on this path: it parts just above.)
+            let ends_there = span.sites.rules == ["other_arm"] && at.get(&(lane.clone(), from)).is_some_and(|e| !e.identity.effects.is_empty()
+                && e.identity.effects.iter().all(|t| matches!(t.role, Fx::BorrowEnd | Fx::HoldEnd) && t.occurrence.successor.is_some()));
+            let y1 = if ends_there { y1 - 12 } else { y1 };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
             if y2 <= y1 + 2 * SLANT {
                 if let Some((_, px)) = port.filter(|_| y2 > y1 && !from_fork) {
@@ -2432,6 +2814,7 @@ fn emit_lane_span_segments(
                     strokes.push(((x, y1 as f64), (px, y2 as f64)));
                     arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                         seg: layout::BranchSeg {
+                            paint_only: false,
                             p1: (x, y1 as f64), p2: (px, y2 as f64), state, title,
                             inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(r#" data-rv-leg="{lane}" data-rv-jump="true"{span_ident}{mark}"#),
                         },
@@ -2480,7 +2863,39 @@ fn emit_lane_span_segments(
             group.dedup();
             let rank = group.iter().position(|&f| f == from).unwrap_or(0);
             let jx = x + JUMP_DX * (group.len().max(1) - rank) as f64 / group.len().max(1) as f64;
+            // A jump around an entire loop body must clear both
+            // shoulders of each fork inside it, even when the loop
+            // itself is on the main column.
+            let jx = if crate::text_oracle::v2::enabled() && lane.is_empty()
+                && group.len() <= 1 && span.sites.rules == ["loop_exit"]
+            {
+                dividing(plan, lane).into_iter()
+                    .filter(|(_, b)| b.fork.is_some_and(|r| from < r && r < to)
+                        && b.join.is_some_and(|r| r < to))
+                    .flat_map(|(key, b)| b.arms.iter().map(move |a| arm_lane(lane, key, a.index)))
+                    .map(|leg| anchors.x_of(&leg))
+                    .filter(|&port| port >= jx)
+                    // Leave a full dash at the outer bend.
+                    .map(|port| port + JUMP_DX + 4.0)
+                    .fold(jx, f64::max)
+            } else { jx };
+            // The live reference bracket runs on the right of the
+            // trunk. Send a break past a reborrow on the free side.
+            let jx = if crate::text_oracle::v2::enabled() && lane.is_empty() && rap.is_ref()
+                && jx == x + JUMP_DX && group.len() == 1 && x_in == x && x_out == x
+                && spans.iter().any(|other| !other.jump && other.state.reference_live == Some(true)
+                    && (other.state.mutable || state.mutable) && other.from < to && from < other.to)
+            { x - JUMP_DX } else if span.sites.rules == ["other_arm"] { x - JUMP_DX } else { jx };
+            // A break that goes on in another lane, past a loop or block
+            // the place doesn't divide at, takes the clearest way down.
+            let jx = if let Some((_, px)) = port.filter(|_| onto.is_some() && !from_fork) {
+                let (start, end) = ((x, y1 as f64), (px, y2 as f64));
+                let jx = break_tracks::place(cc, anchors, lane, start, end, break_tracks);
+                break_tracks.extend(break_tracks::pieces(start, jx, end));
+                jx
+            } else { jx };
             let note = if is_break_jump(span) { break_note(from) }
+            else if span.sites.rules == ["other_arm"] { "This path doesn't run the code beside this line.".to_owned() }
             else if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] || span.sites.rules == ["break_port"] {
                 "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned()
             } else if jumped.is_empty() { crate::svg_generator::hover_messages::jump_stroke_note(&[(from + 1, to - 1)], &unreachable) }
@@ -2490,19 +2905,43 @@ fn emit_lane_span_segments(
             // would be, `partly_holds_no_resource`: an enum whose payload
             // may have been moved out holds no resource for sure, never in
             // the owner's style. Its title is the state's, as before.)
-            let shown_state = if state.partial && !rap.is_ref()
-                && partly_holds_no_resource(body, &vd.state_table, place, lane, from, state, &lane_of_cell, Some(&span.leg), false, false,
-                    at.get(&(lane.clone(), to)).is_some_and(|e| e.drop)) {
+            let shown_state = if fork_paths::payload(cc, at, lane, span, state)
+                || state.partial && !rap.is_ref()
+                && (cc.empty_box(vd, state) || partly_holds_no_resource(body, &vd.state_table, place, lane, from, state, &lane_of_cell, Some(&span.leg), false, false,
+                    at.get(&(lane.clone(), to)).is_some_and(|e| e.drop))) {
                 State::FullPrivilege { s: LineState::Uninit }
             } else { shown_state };
             let pieces = [(x_in, y1, jx, y1 + SLANT, title.clone()), (jx, y1 + SLANT, jx, y2 - SLANT, title.clone()), (jx, y2 - SLANT, x_out, y2, title.clone())];
             // (geoM: a `break`'s path is one path of a conditional,
             // drawn beside the lane: a branch line, on the trunk too.)
-            let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
-            for (x1, y1, x2, y2, title) in pieces {
+            let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] && span.sites.rules != ["other_arm"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+            // A loop-local value can be dropped on a break and moved on
+            // the ordinary path. Only the first bend carries the value
+            // on this jump. What remains points back to the lexical end.
+            let ends_on_break = crate::text_oracle::v2::enabled()
+                && lane.is_empty()
+                && is_break_jump(span)
+                && at.get(&(lane.clone(), from)).is_some_and(|d|
+                    d.events.contains(&"break_jump")
+                    && d.events.contains(&"exit_path_drop")
+                    && d.identity.effects.iter().any(|e| matches!(e.role,Fx::Drop|Fx::TempDrop)
+                        && e.occurrence.exit.is_some() && e.occurrence.successor.is_none()));
+            for (piece, (x1, y1, x2, y2, title)) in pieces.into_iter().enumerate() {
+                let shown_state = if ends_on_break && piece != 0 {
+                    State::FullPrivilege { s: LineState::Gray }
+                } else {
+                    shown_state.clone()
+                };
                 let mark = stroke_mark(recording, body_ix, hash, lane, from, to, Some(state), None);
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                 let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&format!("{span_ident}{mark}")).attrs();
+                // Close the bends of a solid jump on the main column.
+                // Leave hollow rails and dashed jumps untouched.
+                let rv = if crate::text_oracle::v2::enabled() && lane.is_empty() && (rap.is_mut() || rap.is_mutref())
+                    && matches!(shown_state, State::FullPrivilege { s: LineState::Full })
+                {
+                    format!(r#"{rv} stroke-linecap="round""#)
+                } else { rv };
                 let line = VerticalLineData {
                     line_class: String::new(), hash, x1, x2, y1, y2,
                     title: title.clone(), opacity: 1.0, dasharray: "none".to_owned(),
@@ -2517,6 +2956,7 @@ fn emit_lane_span_segments(
                 } else {
                     arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                         seg: layout::BranchSeg {
+                            paint_only: false,
                             p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_state.clone(), title: line.title,
                             inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{span_ident}{mark}"),
                         },
@@ -2555,8 +2995,15 @@ fn emit_lane_span_segments(
         cuts.extend(marks.iter().copied().filter(|&m| !neutral(m)).chain(seams.iter().copied()).filter(|&m| m > from && m < to));
         cuts.sort_unstable();
         cuts.dedup();
+        let inactive = reference_ends::inactive(cc, lane, span, at).rows;
         for piece in cuts.windows(2) {
             let (p, q) = (piece[0], piece[1]);
+            if lane.0.is_empty() && cc.forked.iter().any(|id|assertions::returning(cc,id)
+                .is_some_and(|(a,b,_)|a<=p && q<=b)) {continue}
+            if inactive.iter().any(|&(lo, hi)| lo <= p && q <= hi) {
+                if let Some(check) = cell_check.as_mut() { check.cx.undrawn.push((lane.clone(), p, q, "reference_ended_on_arm")); }
+                continue;
+            }
             // A line doesn't go on from a dot that ends its scope
             // (unless the same dot gives it a new value).
             if at.get(&(lane.clone(), p)).is_some_and(|e| e.events.iter().any(|e| e.ends_with("go_out_of_scope"))
@@ -2590,8 +3037,53 @@ fn emit_lane_span_segments(
             let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
                 && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
             let key = arm.map(|(a, _)| a.branch);
-            let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, p, row_y1, true, span.sites.from.filter(|_| p == span.from)) };
+            let y1 = if from_fork { key.and_then(|key| anchors.fork_y(lane, &key)).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, p, row_y1, true, span.sites.from.filter(|_| p == span.from)) };
             let y2 = if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, q, row_y2, false, span.sites.to.filter(|_| q == span.to)) };
+            // A back edge can still carry the intact value, while the
+            // exits disagree because one of them consumed it. Begin
+            // the dashed continuation at the end of that back edge.
+            let y1 = if crate::text_oracle::v2::enabled() && lane.is_empty() && !span.jump
+                && state.init == crate::facts::table::Init::Maybe && p > 0 && !rap.is_ref()
+            {
+                trunk_lines.last().filter(|(_, prev, (_, end), _, _, sites)| {
+                    *end + 1 == p && prev.x2 == x && prev.y2 < y1
+                        && at.get(&(lane.clone(), *end)).is_some_and(|e| {
+                            e.at.is_empty() && (
+                                ((e.events == ["loop_end"] || e.events == ["branch_join"]
+                                    && place.plan.lanes.values().flat_map(|l| &l.spans).any(|s| s.jump && s.to == *end && s.sites.rules == ["break_port"]))
+                                    && at.get(&(lane.clone(), p))
+                                    .is_some_and(|next| next.events == ["branch_join"]))
+                                || (e.events == ["owner_go_out_of_scope"] && span.from == *end
+                                    && sites.1.is_some() && sites.1 == span.sites.from
+                                    && span.sites.rules == ["scope_end"]))
+                        }) && spans.iter().any(|s| !s.jump && s.to == *end && has_value(&s.state)
+                            && s.sites.rules.contains(&"latch"))
+                }).map_or(y1, |(_, prev, ..)| prev.y2)
+            } else {y1};
+            // A break reaching the first observation past the loop
+            // can be cut at its brace. Close only a gap carried by the
+            // same leg and state, with a real destination at that site.
+            let end = (|| {
+                if !crate::text_oracle::v2::enabled() || !lane.is_empty() || span.jump || q != span.to
+                    || span.state.init != crate::facts::table::Init::Maybe
+                    || !span.leg.0.iter().any(|(key, index)| plan.get(key).is_some_and(|pb|
+                        pb.arms.iter().any(|arm| arm.index == *index && arm.breaks_to == Some(q))))
+                {
+                    return None;
+                }
+                let next = spans.iter().filter(|s| !s.jump && s.from >= q).min_by_key(|s| s.from)?;
+                if next.from <= q || next.state != span.state || next.leg != span.leg {
+                    return None;
+                }
+                let to = span.sites.to?;
+                let arrival = place.observations.get(&span.leg)?.iter().find(|o| o.site == to)?;
+                if arrival.row != next.from || arrival.state.as_ref() != Some(&span.state) {
+                    return None;
+                }
+                let row_y = y_of(next.from)?.1;
+                Some(cc.stroke_end_y(anchors, lane, next.from, row_y, true, next.sites.from))
+            })();
+            let y2 = end.unwrap_or(y2);
             if y2 <= y1 { continue; }
             bottom = bottom.max(y2);
             // (K7: the reservation its cells carry, for every part drawn below.)
@@ -2692,8 +3184,17 @@ fn emit_lane_span_segments(
             let left = at.contains_key(&(lane.clone(), q)).then(|| place.legs.get(&span.leg)
                     .and_then(|ivs| ivs.iter().filter(|iv| iv.from == q).last()))
                 .flatten().map(|iv| iv.state.clone());
+            // (What the dot on the join row leaves is asked at that row, as
+            // the stroke's own state is below: `Some(s) => f(s),` moves
+            // the payload there and leaves nothing to use.)
+            let mut emptied: Option<Permission> = None;
             if to_join && left.as_ref().is_none_or(has_value) && !ends_at(&at, lane, q) {
                 let out = left.filter(has_value).unwrap_or_else(|| state.clone());
+                if crate::text_oracle::v2::enabled() && out != *state && out.partial && !rap.is_ref()
+                    && partly_holds_no_resource(body, &vd.state_table, place, lane, q, &out, &lane_of_cell, None, false, false, false)
+                {
+                    emptied = Some(out.clone());
+                }
                 let out_title = || if out == *state { seg_title() } else {
                     stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, None, false, false, q)
                 };
@@ -2751,7 +3252,9 @@ fn emit_lane_span_segments(
             for (x1, y1, x2, y2, title, part_state) in parts {
                 let title = examples::stroke(body, &vd.state_table, place, lane, span, p..q, &part_state, entering,
                     arm.is_some_and(|(a,b)| b.arms[a.index].returns && b.arms[a.index].leaves_branch()), noun(rap), &title).unwrap_or(title);
-                let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
+                let shown_part = if fork_paths::payload(cc, at, lane, span, &part_state)
+                    || maybe_part && part_state == *state && part_state.partial
+                    || emptied.as_ref() == Some(&part_state) { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                 let mut claim_attr = String::new();
                 if let Some(reg) = &body.claims {
                     use crate::facts::claims::{LaneId, MarkRef};
@@ -2920,7 +3423,16 @@ fn emit_lane_span_segments(
                         }
                     }
                 }
-                let mark = stroke_mark(recording, body_ix, hash, lane, p, q, Some(&part_state), None);
+                // A value assigned in an else-if can reach the join over
+                // a returning else. Keep its sites but name the precise
+                // selected arm and show a pause over the code it skips.
+                let skipped = if matches!(shown_part, State::FullPrivilege { s: LineState::Full }) {
+                    late_else::bypass(cc, lane, span, p..q)
+                } else { None };
+                let (leg, shown_part) = if skipped.is_some() {
+                    (&span.leg, State::FullPrivilege { s: LineState::Gray })
+                } else { (lane, shown_part) };
+                let mark = stroke_mark(recording, body_ix, hash, leg, p, q, Some(&part_state), skipped);
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                 let line = VerticalLineData {
                     line_class: String::new(), hash, x1, x2, y1, y2,
@@ -2932,8 +3444,9 @@ fn emit_lane_span_segments(
                 } else {
                     arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                         seg: layout::BranchSeg {
+                            paint_only: false,
                             p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
-                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{span_ident}{mark}{claim_attr}"),
+                            inactive_arm: skipped.map(str::to_owned), own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{leg}\"{span_ident}{mark}{claim_attr}"),
                         },
                         is_jump: false,
                         sites: (span.sites.from, span.sites.to),
@@ -2942,6 +3455,14 @@ fn emit_lane_span_segments(
             }
             drawn_spans.entry(lane.clone()).or_default().push((p, q));
             if lane.is_empty() && rap.is_ref() {
+                // A staged reference can already have a value on one
+                // arm. Keep those waiting strokes, but start the bracket
+                // with the first live stroke at the end of the let.
+                if crate::text_oracle::v2::enabled() && place.boundaries.iter().any(|b| {
+                    b.staged.is_some_and(|sb| b.row <= p && p < sb.row && q <= sb.row)
+                }) {
+                    continue;
+                }
                 trunk_runs.push((r1, y1, r2, y2, shown_state.clone(), p..q, span.sites.clone()));
             }
         }
@@ -2994,14 +3515,15 @@ fn draw_column_entry_and_exit_slants(
         let Some(branch) = plan.get(&arm.branch) else { continue };
         // (geo9: an exit stub leaves on its own exit's row,
         // `PlaceArm::stub_row`.)
-        let stub_row = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.stub_row);
+        let arm_plan = branch.arms.iter().find(|a| a.index == arm.index);
+        let stub_row = arm_plan.and_then(|a| a.stub_row);
         if stub_row.or(branch.fork) != Some(*row) || fork_slanted.contains(lane) { continue; }
         // (What the slant carries: the route into this exact arm before
         // its first effect, else the branch's fork cell. A condition can
         // change the place after the fork's incoming snapshot, notably a
         // let-chain: on the switch edge that change has happened (y2).
         // The slant's state and its title come from this one cell.)
-        let arm_entry = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.entry.as_ref());
+        let arm_entry = arm_plan.and_then(|a| a.entry.as_ref());
         // (Drawn where the place enters the branch with a value. Where
         // the condition moved it before this arm's switch edge, the
         // slant's title says so and its stroke keeps the fork cell's
@@ -3027,9 +3549,9 @@ fn draw_column_entry_and_exit_slants(
                 _ => entry,
             }
         } else { entry };
-        let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.stub_fork.get(lane).or_else(|| anchors.fork.get(&arm.branch)), anchors.top.get(lane)) else { continue };
+        let (Some((r1, _)), Some(y1), Some(&y2)) = (y_of(*row), anchors.fork_y(lane, &arm.branch), anchors.top.get(lane)) else { continue };
         let parent = lane_plan.parent.clone().unwrap_or_default();
-        let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
+        let (px, x) = (cc.fork_x(anchors, &parent, &arm.branch), anchors.x_of(lane));
         let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
         let kind_of_arm = arm_kind(body, Some(arm.branch));
         let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row));
@@ -3053,7 +3575,37 @@ fn draw_column_entry_and_exit_slants(
             slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
         } else { entry.clone() };
         let lv1 = slant_state != entry;
-        let shown_state = state_of(rap, &slant_state);
+        // A pattern may already have taken the payload when ? returns.
+        // The approach to the move may share this row. Only the arm
+        // which actually leaves uses the exit's partial-owner state.
+        let residual = (|| {
+            if !crate::text_oracle::v2::enabled() || staged || rap.is_ref()
+                || !slant_state.partial || arm_plan?.exit_row() != Some(*row)
+            {
+                return None;
+            }
+            let before = exit_departure(place, lane, *row)?;
+            let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
+            let pattern_only = before.init == crate::facts::table::Init::Partly
+                && matches!(typed.as_slice(), [p] if body.flow.array_pattern_moves(p));
+            if !before.partial || !(pattern_only || cc.empty_box(vd, &before) || partly_holds_no_resource(body, &vd.state_table, place, lane,
+                *row, &before, &lane_of_cell, None, false, false, true))
+            {
+                return None;
+            }
+            // A drop later in cleanup can share the same dot. Bind the
+            // shoulder to the residual itself for the access proof.
+            let mut ends = place.boundaries.iter().filter(|b| {
+                b.row == *row && b.structure == "fn_exit" && cc.lane_at(&b.leg, b.row) == *lane
+                    && b.route.as_ref().is_some_and(|r| r.leaves_fn
+                        && r.kind == Some(crate::facts::draw_model::ExitKind::Try))
+            }).flat_map(|b| b.sites.iter().copied());
+            let site = ends.next()?;
+            ends.next().is_none().then_some(site)
+        })();
+        let shown_state = if residual.is_some() || (cc.exit_stub(lane) && cc.empty_box(vd, &slant_state)) {
+            State::FullPrivilege { s: LineState::Uninit }
+        } else { state_of(rap, &slant_state) };
         // (S2: a branch inside a staged `let` initializer: the binding
         // doesn't exist yet, so the slant says what the arm's value is,
         // never that the binding owns it.)
@@ -3112,10 +3664,11 @@ fn draw_column_entry_and_exit_slants(
         // (From the branch's fork to the arm's dot on the fork row.)
         let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some(arm.branch.clone()), role: "fork", point: None },
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
-        let to = at.get(&(lane.clone(), *row)).and_then(|e| e.identity.sites.first().copied());
+        let to = residual.or_else(|| at.get(&(lane.clone(), *row)).and_then(|e| e.identity.sites.first().copied()));
         let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites { from: fork_site, to, through: Vec::new(), rules: vec!["fork_cell"] });
         arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
             seg: layout::BranchSeg {
+                paint_only: false,
                 p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
                 inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-incoming=\"true\"{ident}{mark}"),
             },
@@ -3123,6 +3676,22 @@ fn draw_column_entry_and_exit_slants(
             sites: (fork_site, to),
         });
         entry_slants.insert(lane.clone());
+    }
+    // The further ways into an edge fork's stub, `PlaceArm::entries`: each a
+    // slant from the line that goes on to the stub, in the stub's state.
+    for (key, branch) in plan {
+        let parent = branch.lane.clone().unwrap_or_default();
+        for arm in &branch.arms {
+            let lane = arm_lane(&parent, key, arm.index);
+            for &row in &arm.entries {
+                let Some((r, y)) = y_of(row) else { continue };
+                let (from, to) = ((anchors.x_of(&parent), y as f64), (anchors.x_of(&lane), (y + SLANT) as f64));
+                let Some(state) = arm_segments.get(&lane).and_then(|pieces| pieces.iter().map(|p| &p.seg)
+                    .find(|s| s.p1.0 == to.0 && s.p2.0 == to.0 && s.p1.1 <= to.1 && to.1 <= s.p2.1)).map(|s| s.state.clone()) else { continue };
+                strokes.push((from, to));
+                arm_segments.entry(lane.clone()).or_default().push(break_routes::ink(from, to, state, (r, r)));
+            }
+        }
     }
     // A forked arm whose path leaves (`return`, `break`, `?`) ends at its
     // exit row. Where nothing is said there (a `break` the place lives
@@ -3147,6 +3716,7 @@ fn draw_column_entry_and_exit_slants(
     for (key, branch) in plan.iter().filter(|(key, _)| forked.contains(key)) {
         for arm in branch.arms.iter().filter(|a| a.leaves_branch()) {
             let lane = arm_lane(branch.lane.as_ref().unwrap_or(&Leg::default()), key, arm.index);
+            if cc.exits_on_another_lane(key, Some(arm.index)).contains(&true) { continue; }
             let Some(row) = arm.exits.iter().min().or_else(|| arm.leaves.iter().min()).copied() else { continue };
             if arm.exits.is_empty() && drawn_spans.get(&lane).is_none_or(|spans| spans.is_empty()) { bare_exits.insert(lane.clone()); }
             let exit = exits_at.entry(lane).or_insert(row);
@@ -3243,6 +3813,54 @@ fn draw_column_entry_and_exit_slants(
     rs.bottom = bottom;
 }
 
+// A successful let-else can continue on its own lane until the end of
+// a loop body. Once past the else block the lane no longer skips code.
+// The run planner can omit the last interval of a reference after its
+// last use. Recover that interval only from adjacent observations of
+// the same value on the selected leg, with both real endpoint sites.
+fn after_let_else(
+    cc: &ColCtx<'_>,
+    key: &crate::facts::draw_model::BranchId,
+    arm: &crate::facts::draw_model::PlaceArm,
+    p: usize,
+    q: usize,
+) -> Option<(Permission, SiteId, SiteId)> {
+    if !crate::text_oracle::v2::enabled() || arm.index != 1 || !arm.observed
+        || !cc.body.let_else_branches.contains(key)
+    {
+        return None;
+    }
+    let [leg] = arm.legs.as_slice() else { return None };
+    let (_, end) = cc.plan.get(key)?.arms.iter().find(|a| a.index == 0)?.rows?;
+    if p < end || q <= p {
+        return None;
+    }
+    let mut pairs = cc.place.observations.get(leg)?.windows(2)
+        .filter(|pair| pair[0].row == p && pair[1].row == q);
+    let [start, stop] = pairs.next()? else { return None };
+    let state = start.state.as_ref()?;
+    if pairs.next().is_some() || start.at.is_none() || stop.at.is_none()
+        || !state.init.has_value() || state.reference_live != Some(false)
+        || stop.state.as_ref() != Some(state)
+        || !cc.place.legs.get(leg)?.iter().any(|span|
+            span.from <= p && q <= span.to && span.state == *state)
+    {
+        return None;
+    }
+    Some((state.clone(), start.site, stop.site))
+}
+
+mod continuations;
+mod break_routes;
+mod break_tracks;
+mod fork_paths;
+#[path = "late_else.rs"]
+mod late_else;
+#[path = "decision_paths.rs"]
+mod decision_paths;
+#[path = "skipped_moves.rs"]
+mod skipped_moves;
+
 /// Stage 2j: draws fork/join geometry (slanted arms, inactive arm segments,
 /// branch-join connectors, and stop bars) for every forked branch of the column.
 fn draw_column_fork_and_join_geometry(
@@ -3282,6 +3900,21 @@ fn draw_column_fork_and_join_geometry(
         for arm in &branch.arms {
             let lane = arm_lane(&parent, key, arm.index);
             let x = anchors.x_of(&lane);
+            if let Some((_,_,after))=assertions::returning(cc,key).filter(|&(a,b,_)|arm.index==1 && a==b) {
+                if !drawn_spans.get(&parent).is_some_and(|v|v.iter().any(|&(a,b)|a<=fork && after<=b)) {
+                    if let (Some(state),Some((start,_)),Some((end,y)))=(&branch.fork_cell,y_of(fork),y_of(after)) {
+                        let p1=(parent_x,fork_y as f64);
+                        let p2=(parent_x,y as f64);
+                        strokes.push((p1,p2));
+                        arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
+                            seg:layout::BranchSeg {paint_only:true,p1,p2,state:state_of(rap,state),
+                                title:String::new(),inactive_arm:None,own_row:true,rows:(start,end),
+                                provenance:format!(" data-rv-leg=\"{lane}\"")},
+                            is_jump:false,sites:(None,None),
+                        });
+                    }
+                }
+            }
             let drawn = drawn_spans.get(&lane).cloned().unwrap_or_default();
             let mut covered = drawn.clone();
             // (An arm no path runs, `if true`'s `else`, runs none of its
@@ -3292,7 +3925,7 @@ fn draw_column_fork_and_join_geometry(
             // If every nested arm jumps to this loop exit, their slants
             // cover the rest of the body. No inactive straight continuation.
             covered.extend(dividing(plan, &lane).into_iter().filter_map(|(_, n)| {
-                let leaves = !n.arms.is_empty() && n.arms.iter().all(|a| a.breaks_to == Some(join));
+                let leaves = !n.arms.is_empty() && n.arms.iter().all(|a| a.breaks_past(join));
                 (leaves && n.join.is_none()).then_some((n.fork?, join))
             }));
             covered.sort_unstable();
@@ -3344,6 +3977,22 @@ fn draw_column_fork_and_join_geometry(
                 .and_then(|l| l.spans.iter().filter(|sp| sp.to == hi).max_by_key(|sp| sp.from)).map(|sp| sp.state.clone()))).flatten();
             let exit = broke.or_else(|| arm.exit.clone().filter(has_value)).or_else(|| place.plan.lanes.get(&lane)
                 .and_then(|l| l.spans.iter().rfind(|sp| sp.sites.rules.contains(&"exit"))).map(|sp| sp.state.clone()).filter(has_value));
+            // A loop-ending match can restore the value on more than
+            // one arm. Only those arms feed the pre-latch piece. Bridge
+            // the skipped siblings if the arm and the latch agree.
+            let pass_exit = (|| {
+                if !crate::text_oracle::v2::enabled() || exit.is_some() {
+                    return None;
+                }
+                let latch = arm.latch_row?;
+                let (_, end) = own?;
+                let last = place.plan.lanes.get(&lane)?.spans.iter().find(|s| s.to == end && !s.jump)?;
+                let pass = place.plan.lanes.get(&parent)?.spans.iter().find(|s| s.from == join)?
+                    .before_latch.as_deref()?;
+                (end < join && pass.0 == latch && pass.1 == last.state && has_value(&last.state))
+                    .then(|| last.state.clone())
+            })();
+            let exit = exit.or_else(|| pass_exit.clone());
             let label = labels.get(arm.index).cloned().unwrap_or_default();
             // (A stretch around the arm's own rows, a one-row arm's:
             // before them, and after.)
@@ -3404,8 +4053,28 @@ fn draw_column_fork_and_join_geometry(
                 });
                 if kept.len() == before { break; }
             }
-            for (p0, q0, state0) in kept {
+            for (p0, q0, state0) in kept.iter().cloned() {
                 let Some(state0) = state0 else { continue };
+                if crate::text_oracle::v2::enabled() && arm.index == 0 && own.is_none()
+                    && p0 == fork && q0 == join && drawn.is_empty()
+                {
+                    if let Some(edge) = departures::entered_body(cc, anchors, at, key, &state0, &y_of) {
+                        strokes.push((edge.seg.p1, edge.seg.p2));
+                        arm_segments.entry(lane.clone()).or_default().push(edge);
+                        continue;
+                    }
+                }
+                // An arm can end this reference as soon as it is entered.
+                // Keep its incoming stroke to that dot. With neither a
+                // later port nor a join, a bypass would lead nowhere.
+                if p0 == fork && q0 == join && cs.retired_joins.contains(*key)
+                    && entry_slants.contains(&lane)
+                    && at.get(&(lane.clone(), fork)).is_some_and(|d| d.events.contains(&"hold_end"))
+                    && !at.keys().any(|(l, r)| l == &lane && fork < *r && *r <= join)
+                    && drawn.is_empty()
+                {
+                    continue;
+                }
                 // (What the stretch says holds on every path drawn on it,
                 // stretch of rows by stretch of rows; stretches in one
                 // state are one stroke. A stretch with the arm's label
@@ -3462,15 +4131,83 @@ fn draw_column_fork_and_join_geometry(
                         _ => pieces.push((p, q, state)),
                     }
                 }
+                // A pure continue has no place observation inside its
+                // arm. Separate the active approach from the
+                // skipped stretches on each side of the jump.
+                let jump = match arm.exits.as_slice() {
+                    [row] if crate::text_oracle::v2::enabled() && arm.goes_round
+                        && !arm.observed && own.is_none() && p0 == fork && q0 == join
+                        && fork < *row && *row < join => Some(*row),
+                    _ => None,
+                };
+                if let (Some(row), [(p, q, state)]) = (jump, pieces.as_slice()) {
+                    // Even a pure continue can be a later match arm.
+                    // Skip the earlier siblings before approaching its
+                    // own pattern. Code after the jump is skipped too.
+                    let start = arm.rows.filter(|(first, _)| *first <= row && body.match_branches.contains(*key))
+                        .and_then(|(first, _)| branch.arms.iter().filter(|a| a.index < arm.index)
+                            .filter_map(|a| a.rows.map(|(_, end)| end))
+                            .filter(|end| p < end && *end < first).max())
+                        .unwrap_or(*p);
+                    let mut path = Vec::new();
+                    if *p < start { path.push((*p, start, state.clone())); }
+                    path.push((start, row, state.clone()));
+                    path.push((row, *q, state.clone()));
+                    pieces = path;
+                }
                 for (p, q, state) in pieces {
-                    let gray = match state_of(rap, &state) {
+                    // A while body starts on the true edge of its test.
+                    // The gap into the first observed operation is part
+                    // of this pass. Only the other edge skips the body.
+                    let body_edge = crate::text_oracle::v2::enabled()
+                        && body.model.while_tests.contains(*key) && arm.index == 0
+                        && arm.observed && p == fork && own.is_some_and(|(lo, _)| lo == q)
+                        && q < join;
+                    // The pattern may have taken a loan or a field since
+                    // the fork. Read each leg on arrival at its first
+                    // operation, before any effect of that operation.
+                    let incoming = body_edge.then(|| {
+                        let points = arm.legs.iter().filter_map(|l| place.observations.get(l))
+                            .filter_map(|leg| leg.iter().find(|o| o.row == q && o.at.is_some()))
+                            .collect::<Vec<_>>();
+                        let states = points.iter().map(|o| o.state.clone()).collect::<Option<Vec<_>>>()?;
+                        let first = points.first()?;
+                        let site = points.iter().all(|p| p.site == first.site).then_some(first.site);
+                        Some((merge(states)?, site))
+                    }).flatten();
+                    // The first guard runs immediately after selection.
+                    // A guard and its move can share a dot. A borrowed
+                    // scrutinee can also release the loan at a continue.
+                    let guard = crate::text_oracle::v2::enabled() && p == fork && q == fork + 1
+                        && arm.index == 0 && arm.observed && arm.rows.is_some_and(|(lo, _)| lo == q)
+                        && body.match_branches.contains(*key) && has_value(&state)
+                        && !state.mutable && !rap.is_ref()
+                        && at.get(&(lane.clone(), q)).is_some_and(|e| {
+                            let borrowed = e.events.contains(&"static_lend")
+                                && !state.shared
+                                && (arm.entry.as_ref().is_some_and(|s| s.shared)
+                                    || e.at.iter().any(|loc| body.guard_arm.get(loc) == Some(&(**key, arm.index))));
+                            let released = state.shared && arm.goes_round && arm.exits.as_slice() == [q]
+                                && e.events.contains(&"static_reacquire");
+                            (borrowed || released) && place.boundaries.iter().any(|b| b.row == q
+                                && b.effects.contains(if borrowed { &Fx::Borrow } else { &Fx::BorrowEnd })
+                                && cc.lane_at(&b.leg, b.row) == lane)
+                        });
+                    let resumed = after_let_else(cc, key, arm, p, q);
+                    let entering = guard || incoming.is_some() || resumed.is_some() || jump == Some(q);
+                    let (state, destination) = incoming.unwrap_or((state, None));
+                    let state = resumed.as_ref().map(|(s, ..)| s.clone()).unwrap_or(state);
+                    let shown = match state_of(rap, &state) {
+                        active if entering => active,
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
                         _ => State::FullPrivilege { s: LineState::Gray },
                     };
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
-                    let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!label.is_empty()).then_some(label.as_str()));
-                    let title = if label.is_empty() {
+                    let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!entering && !label.is_empty()).then_some(label.as_str()));
+                    let title = if resumed.is_some() {
+                        String::new()
+                    } else if label.is_empty() {
                         // The skipped arm cannot exercise a reference permission.
                         if rap.is_mutref() && rap.is_mut() && !rap.is_member() && branch.loop_test {
                             format!("This gray segment shows skipped code. {} has mutable reference type", styled_name_html(rap.name()))
@@ -3502,27 +4239,146 @@ fn draw_column_fork_and_join_geometry(
                     let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
                     // (Not into a join the arm's scope end on the join row
                     // ends it before.)
-                    let to_join = join_y.filter(|_| q == join && !ends_at(&at, &lane, join));
-                    let low = match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) };
+                    // A retired join has no continuation. The bypass
+                    // still reaches the arm's own final reference dot.
+                    let stops = cs.retired_joins.contains(*key) && at.contains_key(&(lane.clone(), join));
+                    let to_join = join_y.filter(|_| q == join && !stops && !ends_at(&at, &lane, join));
+                    let success=assertions::returning(cc,key).filter(|&(a,b,_)|arm.index==1 && p==a && q==b && top+SLANT<y2);
+                    let low = if success.is_some(){y2-SLANT} else { match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) } };
+                    // An outer bypass can enclose a second decision
+                    // whose long returning shoulder runs through it.
+                    // Keep the inactive arm on the far side of both
+                    // inner arms, away from the returning shoulder.
+                    let x = if crate::text_oracle::v2::enabled() && p == fork && q == join
+                        && x > parent_x && to_join.is_some() && !entry_slants.contains(&lane)
+                        && !at.keys().any(|(leg, _)| *leg == lane)
+                        && crate::svg_generator::hover_messages::is_temporary_name(rap.name())
+                    {
+                        dividing(plan, &parent).into_iter().find_map(|(inner, b)| {
+                            if b.fork? <= fork || b.join? != join { return None; }
+                            let xs = || b.arms.iter().map(|a| anchors.x_of(&arm_lane(&parent, inner, a.index)));
+                            xs().any(|u| u > x).then(|| xs().fold(parent_x, f64::min) - JUMP_DX)
+                        }).unwrap_or(x)
+                    } else { x };
                     let mut segments = Vec::new();
                     // (An arm entered on a dot of its own already has its
                     // entry slant, in the state it entered with.)
                     if p == fork && !entry_slants.contains(&lane) { segments.push((parent_x, fork_y, x, top)); }
                     if low > top { segments.push((x, top, x, low)); }
                     if let Some(join_y) = to_join { segments.push((x, low, parent_x, join_y)); }
+                    if let Some((_,_,after))=success {
+                        segments.push((x,low,parent_x,y2));
+                        if !drawn_spans.get(&parent).is_some_and(|v|v.iter().any(|&(a,b)|a<=q && after<=b)) {
+                            if let Some((row,y))=y_of(after) {
+                                strokes.push(((parent_x,y2 as f64),(parent_x,y as f64)));
+                                arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
+                                    seg: layout::BranchSeg {
+                                        paint_only:true, p1:(parent_x,y2 as f64), p2:(parent_x,y as f64),
+                                        state:state_of(rap,&state), title:String::new(), inactive_arm:None, own_row:true,
+                                        rows:(r2,row), provenance:format!(" data-rv-leg=\"{lane}\""),
+                                    },is_jump:false,sites:(None,None),
+                                });
+                            }
+                        }
+                    }
                     // (An inactive stretch renders the branch's control edges:
                     // from its fork, into its join, where it reaches them.)
                     let route = crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() };
                     let control = |role| body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role, point: None }, &route);
                     let from_site = (p == fork).then(|| control("fork")).flatten();
-                    let to_site = to_join.and_then(|_| control("join"));
+                    let to_site = destination.or_else(|| to_join.and_then(|_| control("join")));
+                    // A port created solely by moving the binding dot can
+                    // connect a previously undrawn stretch. It needs paint
+                    // only. Existing guides keep their captions and targets.
+                    let target = at.get(&(lane.clone(), q)).filter(|d| {
+                        (d.events.contains(&"move") || d.events.contains(&"duplicate"))
+                            && d.at.iter().any(|loc| {
+                                body.model.committed_arms.get(loc) == Some(&(**key, arm.index))
+                            })
+                    });
+                    let extension = crate::text_oracle::v2::enabled()
+                        && q == q0 && q != join && target.is_some()
+                        && !drawn.iter().any(|&(start, _)| start == q)
+                        && !kept.iter().any(|&(start, _, _)| start == q);
+                    // A failed guard can release a shared view on this very
+                    // arm. Its path to the fallback move is active.
+                    let release = at.get(&(lane.clone(), p)).filter(|d| {
+                        extension && p == fork && entry_slants.contains(&lane)
+                            && (d.events.contains(&"static_reacquire") || d.events.contains(&"conditional_release"))
+                    });
+                    let (from_site, to_site, rule, paint) = if let Some((_, a, b)) = resumed {
+                        (Some(a), Some(b), "observed", shown)
+                    } else if let Some(d) = release {
+                        (d.identity.sites.first().copied(),
+                         target.and_then(|e| e.identity.sites.first().copied()),
+                         "entry", state_of(rap, &state))
+                    } else {
+                        (from_site, to_site, if entering { "entry" } else { "inactive_arm" }, shown)
+                    };
+                    // A committed pattern leading to a break runs on
+                    // the last part of the approach. Only rows belonging
+                    // to earlier siblings are a bypass.
+                    let terminal = extension && arm.breaks_to.is_some()
+                        && target.is_some_and(|d| d.events.contains(&"move"))
+                        && own.is_some_and(|(first, _)| first == q)
+                        && matches!(arm.exits.as_slice(), [exit] if *exit >= q);
+                    let prior = terminal.then(|| branch.arms.iter().filter_map(|a| a.rows.map(|(_, end)| end))
+                        .filter(|&end| p < end && end < q).max().and_then(y_of)).flatten();
+                    let (rule, paint) = if terminal && prior.is_none() {
+                        ("entry", state_of(rap, &state))
+                    } else { (rule, paint) };
+                    let site = target.and_then(|d| d.identity.sites.first().copied());
+                    let mut carry = |sy: i64, ex: f64, ey: i64, rows, state, is_jump: bool, sites| {
+                        strokes.push(((x, sy as f64), (ex, ey as f64)));
+                        arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
+                            seg: layout::BranchSeg {
+                                paint_only: true, p1: (x, sy as f64), p2: (ex, ey as f64),
+                                state, title: String::new(), inactive_arm: None, own_row: !is_jump,
+                                rows, provenance: format!(" data-rv-leg=\"{lane}\""),
+                            },
+                            is_jump, sites,
+                        });
+                    };
+                    if let Some((before, start)) = prior.filter(|&(_, y)| terminal && y > top && y < low) {
+                        if let Some(last) = segments.last_mut() { last.3 = start; }
+                        carry(start, x, low, (before, r2), state_of(rap, &state), false, (None, site));
+                    }
+                    // Only the terminal move reaches the post-loop
+                    // part of a split latch. Run past the repeating
+                    // join on the arm. Use the exit's actual paint,
+                    // which knows if any variant payload is left.
+                    let landing = (|| {
+                        if !terminal || x == parent_x { return None; }
+                        let latch = arm.breaks_to?;
+                        let after = place.plan.lanes.get(&parent)?.spans.iter().find(|s| {
+                            s.from == join && s.before_latch.as_ref().is_some_and(|pass| pass.0 == latch)
+                        })?;
+                        if after.state.init != crate::facts::table::Init::Partly
+                            || branch.arms.iter().any(|a| a.index != arm.index && a.latch_row != Some(latch))
+                            || at.keys().any(|(l, r)| l == &lane && q < *r && *r <= latch)
+                        {
+                            return None;
+                        }
+                        let (end, base) = y_of(latch)?;
+                        let (moved, ..) = cs.trunk_lines.iter().find(|(_, line, (from, _), _, _, sites)| {
+                            *from == latch && line.x1 == parent_x && line.y1 == base
+                                && *sites == (after.sites.from, after.sites.to)
+                        })?;
+                        (low + SLANT < base).then_some((end, base, after.sites.to, moved.clone()))
+                    })();
+                    if let Some((end, base, dest, moved)) = landing {
+                        let corner = base - SLANT;
+                        carry(low, x, corner, (r2, end), moved.clone(), true, (site, dest));
+                        carry(corner, parent_x, base, (r2, end), moved, true, (site, dest));
+                    }
                     let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
-                        from: from_site, to: to_site, through: Vec::new(), rules: vec!["inactive_arm"] });
+                        from: from_site, to: to_site, through: Vec::new(), rules: vec![rule] });
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
                         arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                             seg: layout::BranchSeg {
-                                p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
+                                paint_only: extension || pass_exit.is_some() && own.is_some_and(|(_, hi)| p >= hi),
+                                p1: (sx, sy as f64), p2: (ex, ey as f64), state: paint.clone(), title: title.clone(),
                                 inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}{mark}"),
                             },
                             is_jump: false,
@@ -3533,6 +4389,9 @@ fn draw_column_fork_and_join_geometry(
                 }
             }
         }
+    }
+    if crate::text_oracle::v2::enabled() {
+        continuations::connect(cc, cs, anchors, strokes, &y_of);
     }
     rs.bottom = bottom;
 }
@@ -3573,6 +4432,7 @@ fn flush_column_lines_and_runs(
     let mut trunk_lines = std::mem::take(&mut cs.trunk_lines);
     let prep_strokes = std::mem::take(&mut cs.prep_strokes);
     let mut arm_segments = std::mem::take(&mut cs.arm_segments);
+    split_joins::separate(&mut arm_segments, strokes);
     let mut trunk_runs = std::mem::take(&mut cs.trunk_runs);
     // N2 (answer 4): each region of code that never runs gets one note
     // on this column, on the stroke beside it: one that runs past the
@@ -3614,14 +4474,25 @@ fn flush_column_lines_and_runs(
         }
     }
     for (shown, line, _, display_rows, kind, sites) in trunk_lines {
+        let painted = bindings::stroke(cc, sites);
         let (owner_key, is_member) = line_panel_key(rap, data);
         pending_strokes.push(PendingStroke::Line(PendingLine {
-            owner_key, is_member, hash, rap: rap.clone(), data: data.clone(), state: shown,
+            owner_key, is_member, hash, rap: painted, data: data.clone(), state: shown,
             line, display_rows, is_jump: false, kind, sites,
         }));
     }
     let prep_ends: Vec<(Leg, usize, usize)> = prep_strokes.iter().map(|(l, p, q, _)| (l.clone(), *p, *q)).collect();
     for (lane, from, to, title) in prep_strokes {
+        // Mutually exclusive preparations can wait for the same store on
+        // this lane. End each earlier run at the next preparation. Painting
+        // both runs through to the store can fill the gaps in the dashes.
+        let to = if crate::text_oracle::v2::enabled() {
+            prep_ends.iter()
+                .filter(|(other, start, store)| *other == lane && from < *start && *start < to && *store == to)
+                .map(|(_, start, _)| *start)
+                .min()
+                .unwrap_or(to)
+        } else { to };
         let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(from), y_of(to)) else { continue };
         let (y1, y2) = (cc.stroke_end_y(anchors, &lane, from, row_y1, true, None), cc.stroke_end_y(anchors, &lane, to, row_y2, false, None));
         if y2 <= y1 { continue; }
@@ -3648,6 +4519,35 @@ fn flush_column_lines_and_runs(
         let Some(own) = branch.arms.iter().find(|a| a.index == arm.index) else { continue };
         let branch_id = arm.branch.0;
         segments.sort_by(|a, b| a.seg.p1.1.total_cmp(&b.seg.p1.1).then(a.seg.p2.1.total_cmp(&b.seg.p2.1)));
+        // A loan that rustc ends on the edge selecting this arm is
+        // already over when the arm starts. Put an isolated release at
+        // the end of the bypass, before the first stretch of full use.
+        // A loan both made and returned by a guard stays at the call.
+        if crate::text_oracle::v2::enabled() && body.match_branches.contains(&arm.branch) {
+            if let Some((row, _)) = own.rows {
+                let key = (lane.clone(), row);
+                if let (Some(e), Some(&y)) = (at.get(&key), anchors.dots.get(&key)) {
+                    let releases = || e.ends.iter().map(|&i| &body.model.ends[i]);
+                    if e.events.as_slice() == ["mutable_reacquire"] && e.mark.is_none()
+                        && releases().any(|end| end.kind == crate::facts::semantics::LoanKind::Mutable)
+                        && releases().all(|end| end.conditional && end.leg == lane
+                            && end.occurrence.successor.is_some()
+                            && end.remaining.as_ref().is_some_and(Vec::is_empty))
+                    {
+                        if let Some(turn) = segments.windows(2).find_map(|pair| {
+                            let (prior, active) = (&pair[0].seg, &pair[1].seg);
+                            (prior.p2 == active.p1 && active.p2 == (anchors.x_of(&lane), y as f64)
+                                && active.p1.0 == active.p2.0 && active.p1.1 < active.p2.1
+                                && matches!(prior.state, State::FullPrivilege { s: LineState::Gray })
+                                && matches!(active.state, State::FullPrivilege { s: LineState::Full }))
+                                .then_some(active.p1.1 as i64)
+                        }) {
+                            cs.entry_releases.insert(key, turn);
+                        }
+                    }
+                }
+            }
+        }
         let own_y = own.rows.and_then(|(lo, hi)| Some((y_of(lo)?.1 as f64, y_of(hi)?.1 as f64)));
         let stop_at = exits_at.get(&lane).filter(|&&row| !at.contains_key(&(lane.clone(), row)))
             .and_then(|&row| Some((anchors.x_of(&lane), anchors.on_lane(&lane, y_of(row)?.1) as f64)));
@@ -3994,7 +4894,7 @@ fn fold_floating_dots_and_emit_pending_dots(
         if census && y_of(row).is_none() {
             for t in identity.effect_tokens() { eprintln!("RV3_ORIGIN\t{}\t{}\t{row}\t{leg}\t{t}\tskipped:no_display_row\t{}", body.model.function, rap.name(), sites_token(body_ix, &identity.sites)); }
         }
-        let x = anchors.x_of(&leg) as i64;
+        let x = cc.dot_x(anchors, &leg, &mark) as i64;
         // A change the facts don't explain is only stated on a dot
         // that has nothing else to say.
         if events.len() > 1 {
@@ -4025,7 +4925,13 @@ fn fold_floating_dots_and_emit_pending_dots(
         let (lines, keys): (Vec<_>, Vec<_>) = lk.into_iter().unzip();
         let Some((r, row_y)) = y_of(row) else { continue };
         // (S5d: the dot's contract handle, `data-rv-mark`.)
-        let contract_mark = (recording || crate::text_oracle::v2::enabled()).then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row,
+        // A residual fork drawn on the attempted arm carries the leg of
+        // that arm. The model member and all its sites stay the same.
+        let drawn_leg = match (&mark, &cc.guard_exit) {
+            (Some((false, key)), Some(exit)) if exit.fork_x(key).is_some() => &exit.guard,
+            _ => &leg,
+        };
+        let contract_mark = (recording || crate::text_oracle::v2::enabled()).then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: drawn_leg.clone(), row,
             members: members.get(&(leg.clone(), row)).into_iter().flatten()
                 .filter_map(|b| place.boundaries.iter().position(|o| std::ptr::eq(o, *b)).map(|i| (false, i))
                     .or_else(|| parts.iter().position(|(o, _)| std::ptr::eq(o, *b)).map(|j| (true, j)))).collect(),
@@ -4033,7 +4939,7 @@ fn fold_floating_dots_and_emit_pending_dots(
         // A fork or join dot at its branch's anchor; an arm's other dot
         // on its fork row at the top of the arm's column (the end of
         // the slant from the fork), on its join row at the bottom.
-        let y = anchors.dots.get(&(leg.clone(), row)).copied().unwrap_or_else(|| anchors.dot_port(&leg, row_y, &mark));
+        let y = cs.entry_releases.get(&(leg.clone(), row)).or_else(|| anchors.dots.get(&(leg.clone(), row))).copied().unwrap_or_else(|| anchors.dot_port(&leg, row_y, &mark));
         bottom = bottom.max(y + 5);
         col_dots.entry((body.function.body.index, DotColumn(place.place_ix, hash), row_y)).or_default().push((x, y));
         let exit_conditions = ctx_exit_conditions.iter().filter(|(at, _)| locations.contains(*at)).map(|(at, c)| (*at, c.clone())).collect();
@@ -4066,6 +4972,9 @@ fn fold_floating_dots_and_emit_pending_dots(
                 events.join(","), identity.effect_tokens().join(" "), place.locals.iter().map(|l| l.as_usize().to_string()).collect::<Vec<_>>().join(","));
         }
         pending_dots.push(SingleDot {
+            staged_stem: None,
+            exit_spur: false,
+            exit_junction: None,
             projected_access,
             body: body.function.body.index,
             locals: place.locals.clone(),
@@ -5495,7 +6404,12 @@ fn find_clause_home(
                 dot.y = y;
                 dot.owner_key = owner_key;
                 dot.is_member = is_member;
-                dot.events = vec!["exit_path_drop"];
+                // (`node.next = None` through a Box: the assignment drops
+                // the old value, and nothing leaves.)
+                let replaced = crate::text_oracle::v2::enabled() && !clause.drops.is_empty()
+                    && clause.drops.iter().all(|id| id.occurrence.exit.is_none()
+                        && body.model.drop_records.iter().any(|d| d.id == *id && d.at_reassign));
+                dot.events = vec![if replaced { "owner_drop_at_reassign" } else { "exit_path_drop" }];
                 dot.lines = vec![text.clone()];
                 dot.keys = vec![None];
                 dot.metas = vec![clause.meta.clone()];
@@ -6308,13 +7222,13 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
 /// contract censuses, and renders all `GivenArrow`s.
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
-    arrows: ModelArrows,
+    mut arrows: ModelArrows,
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
 ) -> (i64, i32) {
     let RenderState {
         bodies, output, vd, layout, registry, width, plan_only: _,
         svg_rows, source_to_panel, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, pending_strokes, strokes, own_marks, ..
+        col_lanes: _, arrow_lanes, mut pending_dots, mut pending_strokes, mut strokes, own_marks, ..
     } = rs;
     // A statement about the binding receiving a static reference
     // belongs on its dot. Other static operations have no local home.
@@ -6414,6 +7328,14 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
+    decision_paths::connect(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &mut arrows);
+    let plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
+    fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width, &mut arrows, bodies);
+    fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
+    skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::forks(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::arms(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::corners(&pending_dots, &mut pending_strokes, &mut strokes);
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags
@@ -6490,6 +7412,16 @@ fn finalize_dots_and_render_arrows(
         }
         let mut attrs = dot.identity.attrs(dot.body.as_u32());
         if crate::text_oracle::v2::enabled() {
+            if let Some((x, y)) = dot.exit_junction {
+                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-exit-junction", format!("{x}:{y}"))]));
+            }
+            if dot.exit_spur {
+                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-exit-spur", "1".to_owned())]));
+            }
+            if let Some((x,hollow)) = dot.staged_stem {
+                let brush = if hollow { "hollow" } else { "solid" };
+                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-stem",format!("{x}:{brush}"))]));
+            }
             if dot.locals.len() == 1 {
                 let local = dot.locals.first().unwrap().as_u32();
                 attrs.push_str(&rv_attrs::identity_attrs(&[("v2-local", local.to_string())]));
@@ -6516,7 +7448,7 @@ fn finalize_dots_and_render_arrows(
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
-    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids);
+    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &painted.dots, &plain_ends);
     if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &arrows.census); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
@@ -6528,6 +7460,30 @@ fn finalize_dots_and_render_arrows(
     // return L-arrows take the inner gutter slot (bend_x = 44) rather than
     // being pushed out beside column 1 dots by call `f` icons on that row.
     let mut own_marks = own_marks;
+    if let Some(tokens) = &rctx.source_functions {
+        own_marks.retain(|(body, call, _, glyph, id)| {
+            use crate::facts::draw_model::{EffectKind, EffectSlot};
+            use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
+            // A transfer out of the success binding of a question mark
+            // does not establish a second function invocation. Protect
+            // linked calls and marks with any independent witness.
+            let OwnMarkKind::Call { hash, .. } = &glyph.kind else { return true };
+            let [effect] = id.effects.as_slice() else { return true };
+            let EffectSlot::Place(source) = &effect.slot else { return true };
+            if call.is_none()
+                || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
+                || !source.projection.is_empty() || !id.loans.is_empty()
+                || !id.v2_returns.is_empty() || !id.v2_captures.is_empty() {
+                return true;
+            }
+            !bodies.iter().any(|b| b.function.body.index == *body
+                && b.try_payloads.contains_key(&source.local)
+                && (!tokens.contains(hash) || call.and_then(|at| b.model.calls.get(&at))
+                    .is_some_and(|c| c.protocol == Some("try")))
+                && b.model.arrow_records.iter().any(|r| r.effect.as_ref() == Some(effect)
+                    && r.source_place.as_ref() == Some(source)))
+        });
+    }
     own_marks.sort_by_key(|(_, _, row, m, _)| {
         (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
     });

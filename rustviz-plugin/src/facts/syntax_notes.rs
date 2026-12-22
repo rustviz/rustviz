@@ -224,18 +224,22 @@ fn borrows_its_args(span: Span) -> bool {
 }
 
 fn ty_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
+    // For a guard or a let chain this can be a dereferenced MIR
+    // local. Its inference regions cannot be incremental query keys.
+    let ty = tcx.erase_and_anonymize_regions(ty);
     tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
 }
 
 fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
     let env = typing_env(tcx, owner);
+    let ty = tcx.erase_and_anonymize_regions(ty);
     !ty.needs_drop(tcx, env)
         && !ty_is_special_owner(&ty)
         && !matches!(ty.kind(), TyKind::Ref(..) | TyKind::Closure(..))
 }
 
 fn needs_drop_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
-    ty.needs_drop(tcx, typing_env(tcx, owner))
+    tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, typing_env(tcx, owner))
 }
 
 /// Collect all walk-free syntax annotations and body notes for one body.
@@ -995,7 +999,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         // (`*y` with `y: &mut i32` is an `i32`), not the column's.
         let copy = self
             .tcx
-            .type_is_copy_modulo_regions(self.mir_body.typing_env(self.tcx), typeck.expr_ty(borrowed));
+            .type_is_copy_modulo_regions(self.mir_body.typing_env(self.tcx),
+                self.tcx.erase_and_anonymize_regions(typeck.expr_ty(borrowed)));
         let implicit = if formatting {
             ImplicitRef::FormatArg { place, written, copy }
         } else {
@@ -1151,7 +1156,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                                     written: None,
                                     copy: self.tcx.type_is_copy_modulo_regions(
                                         self.mir_body.typing_env(self.tcx),
-                                        typeck.expr_ty(recv),
+                                        self.tcx.erase_and_anonymize_regions(typeck.expr_ty(recv)),
                                     ),
                                 };
                                 self.emit(
@@ -2162,7 +2167,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         let tcx = self.tcx;
         tcx.trait_of_assoc(def_id)?;
         let env = typing_env(tcx, call.hir_id.owner);
-        let inst = ty::Instance::try_resolve(tcx, env, def_id, gargs).ok()??;
+        let inst = ty::Instance::try_resolve(tcx, env, def_id, tcx.erase_and_anonymize_regions(gargs)).ok()??;
         let ty::InstanceKind::Item(impl_m) = inst.def else {
             return None;
         };
