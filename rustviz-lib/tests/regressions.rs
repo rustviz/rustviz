@@ -22,11 +22,12 @@
 mod common;
 mod regressions {
     pub mod p01;
+    pub mod p02;
 }
 
 use common::figures::{Corpus, Program};
 
-const TABLES: &[&[Program]] = &[regressions::p01::PROGRAMS];
+const TABLES: &[&[Program]] = &[regressions::p01::PROGRAMS, regressions::p02::PROGRAMS];
 
 fn corpus() -> Corpus {
     Corpus { name: "REGRESSIONS", folder: "", programs: TABLES.iter().copied().flatten().collect() }
