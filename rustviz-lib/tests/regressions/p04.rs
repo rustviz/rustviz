@@ -382,4 +382,231 @@ pub const PROGRAMS: &[Program] = &[
         ],
         ..PROGRAM
     },
+    // The same where the reference comes from a call, or where the new one is
+    // written through `*w`: the first lender stays borrowed until o's last use,
+    // though o points to the second one by then.
+    Program {
+        id: "borrow_end_nll_call_deref",
+        must_contain: &[("p@L16-20:line", "borrowed"), ("a@L28-32:line", "borrowed")],
+        must_not_contain: &[("p@L19:dot", "ends"), ("x@L58:dot", "ends")],
+        lines: &[
+            ReadOnly("p", 16, 20), Solid("p", 20, 22), ReadOnly("a", 28, 32), Solid("a", 32, 34), ReadOnly("c", 41, 46), Solid("c", 46, 48),
+            ReadOnly("x", 54, 59), Solid("x", 59, 61), ReadOnly("s", 68, 72), Solid("s", 72, 74),
+        ],
+        ..PROGRAM
+    },
+    // The for loop keeps m and pairs borrowed until it ends. r and y get new
+    // references before they are read again, so a and c are free before that.
+    // `pick(w, &q)` still reads the old w: p's borrow ends there.
+    Program {
+        id: "borrow_end_nll_loop",
+        note: "y is read once more on L48, after it got its value back",
+        must_contain: &[("pairs@L21-24:line", "borrowed"), ("p@L70-71:line", "borrowed")],
+        must_not_contain: &[("p@L71-73:line", "borrowed"), ("pairs@L22:dot", "ends")],
+        lines: &[
+            Unusable("m", 12, 15), Solid("m", 16, 17), ReadOnly("a", 31, 32), Solid("a", 32, 36), ReadOnly("c", 44, 45), Solid("c", 45, 50),
+            Usable("y", 47, 48), Usable("p", 68, 73),
+        ],
+        // Right: "z borrows y mutably here"; y's last use is the println! on L48.
+        known_wrong: &[("y@L43:dot", "This is the last direct use of y")],
+        ..PROGRAM
+    },
+    // In the if arm c gets a new reference before it is read, so x can be changed
+    // there. On the path that skips the if, x stays borrowed until the println!.
+    Program {
+        id: "borrow_end_other_path",
+        must_contain: &[("x@L8-9:line", "borrowed")],
+        lines: &[ReadOnly("x", 8, 9), Solid("x", 9, 12), ReadOnly("x", 12, 13), Solid("x", 13, 14), Usable("y", 7, 14)],
+        ..PROGRAM
+    },
+    // r only reads n, and every arm of the macro's match ends n's borrow.
+    Program {
+        id: "borrow_end_same_display_successors_1869",
+        must_contain: &[("n@L13-14:line", "borrowed")],
+        must_not_contain: &[("n@L15:dot", "is dropped")],
+        lines: &[Usable("n", 12, 15), ReadOnly("r", 13, 14)],
+        ..PROGRAM
+    },
+    // r points to a or to b. Both are free after r's last read before `r = &c`.
+    Program {
+        id: "borrow_end_two_lenders",
+        must_contain: &[("c@L13-14:line", "borrowed"), ("a@L9-10:line", "immutabl"), ("b@L9-10:line", "immutabl")],
+        lines: &[ReadOnly("a", 9, 10), ReadOnly("b", 9, 10), Solid("a", 10, 15), Solid("b", 10, 15), Usable("c", 7, 15)],
+        ..PROGRAM
+    },
+    // In the if arm c gets a new mutable reference, to b, that is never used; a is
+    // free from there. In the else arm a stays borrowed until `*c += 1`.
+    Program {
+        id: "borrow_end_two_loans_mut",
+        note: "c's line runs straight from the reference made on L9 to the use on L11, which are on different paths",
+        must_contain: &[("a@L6-8:line", "borrowed")],
+        lines: &[Unusable("a", 6, 8), Unusable("a", 10, 11), Solid("a", 11, 13), Solid("b", 5, 8), Solid("b", 9, 13)],
+        // Right: c's line forks at the if, as the lines of a and b do.
+        known_wrong_lines: &[OtherLane("c", 9, 11)],
+        ..PROGRAM
+    },
+    // A borrow last used in an if's or match's condition ends there, on every
+    // path, also where an arm returns.
+    Program {
+        id: "borrow_ends_at_condition_exit_1525",
+        must_not_contain: &[("s@L48:dot", "it still"), ("s@L52:dot", "it still")],
+        lines: &[
+            Unusable("s", 6, 7), Solid("s", 7, 12), Unusable("s", 15, 16), Solid("s", 16, 21), Dashed("s2", 30, 32), Usable("s", 34, 44),
+            Unusable("s", 48, 52), Usable("o", 63, 72), Unusable("s", 75, 77), Solid("s", 81, 82), Unusable("s", 85, 87), Solid("s", 87, 91),
+        ],
+        ..PROGRAM
+    },
+    // b's borrow of s starts before a's last use on the same line, so s stays
+    // borrowed until b's last use. Each loop's x borrows its own vector. The copy
+    // q keeps s borrowed after r's last use. w.len() only reads w while r borrows
+    // it.
+    Program {
+        id: "borrow_ends_from_facts_review",
+        must_contain: &[("s@L12-13:line", "borrowed"), ("s@L42-43:line", "borrowed"), ("w@L51-52:line", "borrowed")],
+        must_not_contain: &[("s@L41:dot", "ends"), ("w@L52:dot", " mutabl"), ("s@L43:dot", "returns")],
+        lines: &[
+            Usable("s", 9, 14), Unusable("v", 22, 24), Usable("v", 24, 29), Usable("w", 21, 25), Unusable("w", 25, 27), Usable("w", 27, 29),
+            Usable("w", 49, 59),
+        ],
+        ..PROGRAM
+    },
+    // Writing one field keeps the struct, and its type has one lifetime: s stays
+    // borrowed with t until hold's last use, though hold.r points to t. A plain
+    // reference variable that is overwritten lets go: x is free before `r = &y`.
+    Program {
+        id: "borrow_field_overwrite_direct",
+        must_contain: &[
+            ("s@L16-17:line", "borrowed"), ("t@L16-17:line", "borrowed"), ("a@L25-26:line", "borrowed"), ("b@L25-26:line", "borrowed"),
+            ("x@L34-35:line", "borrowed"), ("y@L36-37:line", "borrowed"),
+        ],
+        must_not_contain: &[("x@L35-38:line", "borrowed"), ("s@L16:dot", "ends"), ("a@L25:dot", "ends")],
+        lines: &[Usable("s", 13, 18), Usable("t", 14, 18), Leads("hold.r", 16, 17), Usable("x", 32, 38)],
+        ..PROGRAM
+    },
+    // A reference stored in a vector's element borrows until the vector's last
+    // use. c owns its String all along and can be used again after that. The
+    // references point stores in h.r and in hs outlive the functions.
+    Program {
+        id: "borrow_into_element",
+        must_contain: &[
+            ("s@L17-19:line", "borrowed"), ("u@L18-19:line", "borrowed"), ("u@L27-28:line", "borrowed"), ("s@L26-28:line", "borrowed"),
+            ("c@L23-24:line", "borrowed"),
+        ],
+        must_not_contain: &[("u@L18:dot", "Anonymous"), ("c@L23:dot", "moved"), ("y@L12:dot", "is dropped")],
+        lines: &[Unusable("c", 23, 24), Usable("c", 24, 29), Unusable("c0", 22, 24), Usable("c0", 24, 29), Usable("s", 15, 29), Usable("u", 16, 29)],
+        ..PROGRAM
+    },
+    // In the if arm c is read, so x stays borrowed until there. In the else arm
+    // c's old reference isn't used again.
+    Program {
+        id: "borrow_made_in_arm_else",
+        must_contain: &[("x@L4-6:line", "borrowed")],
+        must_not_contain: &[("y@L7:dot", "borrow")],
+        lines: &[Usable("x", 3, 11), Usable("y", 2, 11), ReadOnly("c", 4, 6)],
+        ..PROGRAM
+    },
+    // c still points to x only in the arm that reads it; the other arms give it a
+    // reference that is never used.
+    Program {
+        id: "borrow_made_in_arm_match",
+        must_contain: &[("x@L5-7:line", "borrowed")],
+        must_not_contain: &[("y@L10:dot", "borrow"), ("z@L8:dot", "borrow")],
+        lines: &[Usable("x", 4, 12), Usable("y", 2, 12), Usable("z", 3, 12), ReadOnly("c", 5, 7)],
+        ..PROGRAM
+    },
+    // `let z = y` moves the mutable reference and `let b = a` copies the shared
+    // one. Either way the lender stays borrowed until the new holder's last use.
+    Program {
+        id: "borrow_moved_on",
+        must_contain: &[
+            ("s@L7-8:line", "borrowed"), ("s@L8-9:line", "borrowed"), ("t@L12-13:line", "borrowed"), ("t@L13-14:line", "borrowed"),
+            ("y@L8:dot", "move"), ("b@L13:dot", "cop"),
+        ],
+        must_not_contain: &[("s@L8:dot", "ends"), ("a@L13:dot", "moved")],
+        lines: &[Unusable("s", 7, 9), Solid("s", 9, 15), Unusable("y", 8, 15), Usable("t", 11, 15), Arrow("y", "z", 8), Arrow("a", "b", 13)],
+        ..PROGRAM
+    },
+    // (), 5, 7 and Appy hold nothing that needs a drop.
+    Program {
+        id: "borrow_nodrop_referent",
+        must_not_contain: &[
+            ("r@L9:dot", "resource"), ("n@L10:dot", "resource"), ("k@L11:dot", "resource"), ("z@L12:dot", "resource"),
+            ("m@L13:dot", "resource"),
+        ],
+        lines: &[NoNotch("r", 15), NoNotch("n", 15), NoNotch("k", 15), NoNotch("z", 15), NoNotch("m", 15)],
+        ..PROGRAM
+    },
+    // r and m hold references to values without a name. Neither is used again, but
+    // both lines say what was borrowed.
+    Program {
+        id: "borrow_of_temporary_same_line",
+        must_contain: &[("r@L9:dot", "reference"), ("m@L10:dot", "mutabl")],
+        must_not_contain: &[("r@L9:dot", "owns")],
+        lines: &[Told("r", 9), Told("m", 10), Usable("add_one", 11, 14), Usable("y", 12, 14)],
+        ..PROGRAM
+    },
+    // In the if arm x stays borrowed until the println!. In the else arm c's old
+    // reference isn't used again, so x is free there.
+    Program {
+        id: "borrow_read_in_arm_repoint_else",
+        must_contain: &[("x@L7-9:line", "borrowed")],
+        must_not_contain: &[("y@L10:dot", "borrow")],
+        lines: &[Usable("x", 6, 14), Usable("y", 5, 14), ReadOnly("c", 7, 9)],
+        ..PROGRAM
+    },
+    // point, set and put may store their second argument, by their signatures: it
+    // stays borrowed until the holder's last use. look can't store u, so u is free
+    // after that call.
+    Program {
+        id: "borrow_stored_by_call",
+        must_contain: &[
+            ("s@L20-23:line", "borrowed"), ("t@L22-23:line", "borrowed"), ("u@L24-26:line", "borrowed"), ("s@L25-26:line", "borrowed"),
+            ("a@L35-37:line", "borrowed"), ("b@L36-37:line", "borrowed"),
+        ],
+        must_not_contain: &[("u@L21-24:line", "borrowed"), ("t@L22:dot", "ends"), ("b@L36:dot", "ends")],
+        lines: &[Usable("u", 19, 27), Unusable("a", 35, 37), Usable("a", 37, 39), Unusable("b", 36, 37), Usable("b", 37, 39)],
+        ..PROGRAM
+    },
+    // `rh.r = &t` writes hold.r. hold's type has one lifetime, so s and t both
+    // stay borrowed until hold's last use.
+    Program {
+        id: "borrow_stored_through_local_ref",
+        must_contain: &[("s@L18-19:line", "borrowed"), ("t@L18-19:line", "borrowed"), ("a@L28-29:line", "borrowed"), ("b@L28-29:line", "borrowed")],
+        must_not_contain: &[("s@L18:dot", "ends"), ("a@L28:dot", "ends")],
+        lines: &[
+            Unusable("hold", 17, 18), Usable("hold", 18, 20), Usable("s", 14, 20), Usable("t", 15, 20), Unusable("o.inner", 27, 28),
+            Usable("o.inner", 28, 30),
+        ],
+        ..PROGRAM
+    },
+    // Writing o.inner keeps o, and its type has one lifetime: the first lender
+    // stays borrowed with the second until o's last use.
+    Program {
+        id: "borrow_struct_field_overwrite_call",
+        must_contain: &[
+            ("s@L28-30:line", "borrowed"), ("t@L29-30:line", "borrowed"), ("u@L39-42:line", "borrowed"), ("v@L40-42:line", "borrowed"),
+            ("a@L50-52:line", "borrowed"), ("w@L51-52:line", "borrowed"), ("b@L58-59:line", "borrowed"),
+        ],
+        must_not_contain: &[("s@L29:dot", "ends"), ("u@L40:dot", "ends"), ("a@L51:dot", "ends")],
+        lines: &[
+            ReadOnly("s", 28, 30), Solid("s", 30, 32), Usable("t", 27, 32), Unusable("u", 39, 42), Solid("u", 42, 44), Unusable("v", 40, 42),
+            Solid("v", 42, 44),
+        ],
+        ..PROGRAM
+    },
+    // The same with another variable as the new value: other is moved into o.inner
+    // with its reference, and the Copy struct c is copied.
+    Program {
+        id: "borrow_struct_field_overwrite_var",
+        must_contain: &[
+            ("s@L20-23:line", "borrowed"), ("u@L32-36:line", "borrowed"), ("a@L44-47:line", "borrowed"), ("b@L45-47:line", "borrowed"),
+            ("f@L55-57:line", "borrowed"), ("other@L22:dot", "move"),
+        ],
+        must_not_contain: &[("s@L22:dot", "ends"), ("u@L34:dot", "ends"), ("a@L46:dot", "ends"), ("c@L56:dot", "moved")],
+        lines: &[
+            ReadOnly("s", 20, 23), Solid("s", 23, 25), Unusable("other", 22, 25), Unusable("m", 34, 38), Unusable("u", 32, 36),
+            Solid("u", 36, 38), Unusable("v", 33, 36), Usable("c", 55, 58),
+        ],
+        ..PROGRAM
+    },
 ];
