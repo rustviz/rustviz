@@ -167,7 +167,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
 
 /// A value no column ever holds: the calls it comes from and goes into, or
 /// the caller it is returned to.
-struct Unseen { row: usize, from: BTreeSet<Location>, into: BTreeSet<Location>, returned: bool, effects: Vec<EffectId> }
+struct Unseen { row: usize, at: Option<Location>, from: BTreeSet<Location>, into: BTreeSet<Location>, returned: bool, effects: Vec<EffectId> }
 
 fn unseen(body: &SingleBody, arrows: &ModelArrows, dots: &[SingleDot], page_row: &dyn Fn(usize) -> Option<usize>) -> Vec<Unseen> {
     let ix = body.function.body.index;
@@ -185,18 +185,23 @@ fn unseen(body: &SingleBody, arrows: &ModelArrows, dots: &[SingleDot], page_row:
     for t in body.model.transfers.iter().filter(|t| t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
         let from: BTreeSet<Location> = t.producer.into_iter().chain(t.made_by).collect();
         let into: BTreeSet<Location> = (t.how == "argument").then_some(t.at).into_iter().collect();
-        if from.is_empty() && into.is_empty() && !t.returned { continue; }
+        // (What it goes into is no call: that has the value from here on.)
+        if into.is_empty() && !t.returned { continue; }
         let store = t.proof.store.as_ref().map(|p| p.local).into_iter().chain(t.producer.and_then(|at| body.call_destinations.get(&at).copied())).collect();
         if !t.returned && received(t.row, store) { continue; }
-        out.push(Unseen { row: t.row, from, into, returned: t.returned, effects: t.proof.effects.clone() });
+        out.push(Unseen { row: t.row, at: Some(t.at), from, into, returned: t.returned, effects: t.proof.effects.clone() });
     }
     for u in arrows.unhomed.iter().filter(|u| u.body == ix) {
-        out.push(Unseen { row: u.row, from: u.producers.clone(), into: u.receivers.clone(), returned: false, effects: Vec::new() });
+        out.push(Unseen { row: u.row, at: None, from: u.producers.clone(), into: u.receivers.clone(), returned: false, effects: Vec::new() });
+    }
+    for (_, from, into) in arrows.handoffs.iter().filter(|(b, ..)| *b == ix) {
+        let Some(row) = into.iter().chain(from).find_map(|l| body.graph.rows.get(l)).copied() else { continue };
+        out.push(Unseen { row, at: None, from: from.clone(), into: into.clone(), returned: false, effects: Vec::new() });
     }
     // A call's result that is dropped where it was made.
-    for d in body.model.drop_records.iter().filter(|d| d.temporary && d.place.projection.is_empty()) {
+    for d in body.model.drop_records.iter().filter(|d| d.temporary && d.place.projection.is_empty() && d.route != crate::facts::DropRoute::Unwind) {
         let from: BTreeSet<Location> = body.call_destinations.iter().filter(|(_, l)| **l == d.place.local).map(|(at, _)| *at).collect();
-        if !from.is_empty() { out.push(Unseen { row: d.row, from, into: BTreeSet::new(), returned: false, effects: vec![d.id.clone()] }); }
+        if !from.is_empty() { out.push(Unseen { row: d.row, at: None, from, into: BTreeSet::new(), returned: false, effects: vec![d.id.clone()] }); }
     }
     out
 }
@@ -223,21 +228,11 @@ fn call_sign(vd: &VisualizationData, body: &SingleBody, at: Location) -> Option<
 /// the row, unless the page has that call already.
 pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
     use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
-    // The arrows with a call at one end, which bring its sign along.
-    let signs: BTreeSet<usize> = arrows.events.iter().map(|(_, e)| e).filter(|e| {
-        use crate::svg_generator::data::GivenArrow;
-        let (from, to) = e.endpoints();
-        !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. })
-            && from.extract_rap().is_some_and(|r| r.is_fn()) != to.extract_rap().is_some_and(|r| r.is_fn())
-    }).map(|e| e.id()).collect();
     for body in rs.bodies {
         let ix = body.function.body.index;
         if !rs.pending_dots.iter().any(|d| d.body == ix && !d.dead) { continue; }
         let one = |at: &Location| *body.model.macro_sites.get(at).unwrap_or(at);
-        // (A sign on a column says what happens to that column's value, never
-        // to another one that goes into the same call.)
-        let shown = |at: &BTreeSet<Location>| arrows.logos.iter().any(|(b, _, id, l)| *b == ix && signs.contains(id)
-            && l.records.iter().chain(&l.endpoint).any(|r| at.contains(r) || at.contains(&one(r))));
+        let shown = |at: &BTreeSet<Location>| arrows.logos.iter().any(|(b, _, _, l)| *b == ix && l.records.iter().chain(&l.endpoint).any(|r| at.contains(r) || at.contains(&one(r))));
         let display = &rs.display;
         let page_row = |row: usize| display.get(&ModelRow(row)).map(|&SvgRow(r)| r);
         for u in unseen(body, arrows, &rs.pending_dots, &page_row) {
@@ -251,8 +246,9 @@ pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows
                 let Some(at) = into.iter().find(written).or_else(|| from.iter().find(written)).or(into.first()).or(from.first()).copied() else { continue };
                 Some(at)
             };
-            if u.returned && (arrows.caller_arrows.iter().any(|(b, r, ..)| *b == ix && *r == u.row)
-                || arrows.logos.iter().any(|(b, r, id, _)| *b == ix && *r == u.row && arrows.returns.contains(id))) { continue; }
+            // (An arrow has it already: this very value, not one of its parts.)
+            if u.returned && (arrows.caller_arrows.iter().any(|(b, r, _, ats, _)| *b == ix && *r == u.row && u.at.is_some_and(|at| ats.contains(&at)))
+                || arrows.logos.iter().any(|(b, r, id, l)| *b == ix && *r == u.row && arrows.returns.contains(id) && !l.records.is_disjoint(&u.from))) { continue; }
             let mut identity = MarkIdentity::default();
             for e in &u.effects { identity.effect(e.clone()); }
             if let Some((.., have)) = rs.own_marks.iter_mut().find(|(b, at, _, m, _)| *b == ix && *at == call && (call.is_some() || m.row == row)) { have.extend(&identity); continue; }

@@ -75,7 +75,8 @@ impl End {
     }
 }
 
-/// A point of the graph a mark is drawn at.
+/// A point of the graph a mark is drawn at. An `Edge` joins two blocks;
+/// between two statements of one block, the point is `After` the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cut {
     pub at: SegmentPoint,

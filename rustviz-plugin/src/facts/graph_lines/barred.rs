@@ -7,6 +7,7 @@
 //! conflicts with such a loan (`loan_invalidated_at`), rustc refuses the use.
 //! Walked forwards, per variable and loan: from where rustc lets the loan end,
 //! through the conflict, to where the variable gets a new value or ends.
+use crate::facts::graph::View;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, RichLocation};
 use rustc_middle::mir::{Body, Local, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -20,7 +21,7 @@ pub(super) type Barred = BTreeMap<Local, BTreeSet<Location>>;
 fn next(body: &Body<'_>, at: Location) -> Vec<Location> {
     let data = &body[at.block];
     if at.statement_index < data.statements.len() { return vec![at.successor_within_block()]; }
-    data.terminator().successors().filter(|&b| !body[b].is_cleanup).map(|b| b.start_location()).collect()
+    View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location()).collect()
 }
 
 pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, variables: &BTreeSet<Local>) -> Barred {
