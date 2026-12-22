@@ -126,6 +126,26 @@ fn else_if_move_and_calls_reach_the_join() {
 }
 
 #[test]
+fn else_if_two_moves_and_a_call_reach_the_join() {
+    inspect("else_if_two_moves_and_a_call_reach_the_join", r#"fn main() {
+    let a = 3;
+    let x = String::from("x");
+    let y = String::from("y");
+    let chosen = if a == 1 {
+        x
+    } else if a == 2 {
+        y
+    } else {
+        String::from("many")
+    };
+    println!("{chosen}");
+}
+"#, |d| {
+        all_meet(d, &["chosen@L6:dot:staged_init", "chosen@L8:dot:staged_init", "chosen@L10:dot:staged_init"], "chosen@L11:dot:acquire+branch_join");
+    });
+}
+
+#[test]
 fn else_if_after_if_let_reaches_the_join() {
     inspect("else_if_after_if_let_reaches_the_join", r#"fn main() {
     let word: Option<String> = Some(String::from("hi"));
