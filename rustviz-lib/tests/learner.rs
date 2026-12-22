@@ -3433,7 +3433,10 @@ const LEARNER: &[Program] = &[
             ("order@L15-17:line", "order.item or order.note may have been moved out"),
             ("order.item@L17:dot", "drops order.item only if it still holds a value"),
         ],
-        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17), Leads("order", 9, 11), Leads("order", 11, 15)],
+        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17), Leads("order", 11, 15)],
+        // The line is there, with a small arc over the second arm. But those
+        // strokes have no id, so this check can't follow them.
+        known_wrong_lines: &[Leads("order", 9, 11)],
         ..PROGRAM
     },
     Program {

@@ -4482,8 +4482,9 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .filter(|s| s.branch == Some(*branch) && !guards.iter().any(|g| g.contains(body.source_info(s.edge.switch).span)))
             .map(|s| s.edge.switch.block).collect();
         let runs_to: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, true))).collect();
+        let v2 = crate::text_oracle::v2::enabled();
         let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock|
-            runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
+            !v2 && !branch_tests.contains(block) || runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
         // (An arm whose body runs no MIR of its own, `Err(_) =>
         // continue`, has no entry sample, and the switch edge into it
         // commits to no arm. When it is the branch's only arm with no
