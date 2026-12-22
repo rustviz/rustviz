@@ -2051,6 +2051,7 @@ fn guard_arm_info<'tcx>(
                 && !matches!(body.basic_blocks[succ].terminator().kind, TerminatorKind::Unreachable)
         }).collect()
     };
+    let v2 = crate::text_oracle::v2::enabled();
     let mut bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
     for ((branch_key, arm_idx), (branch_hir, gblocks)) in &guard_blocks {
         let mut past: BTreeSet<BasicBlock> = BTreeSet::new();
@@ -2063,7 +2064,7 @@ fn guard_arm_info<'tcx>(
             .map(|s| s.edge.switch.block)
             .filter(|bb| !gblocks.contains(bb) && !any_guard_switch.contains(bb))
             // (A test that only a failed guard leads to is no way past it.)
-            .filter(|bb| past.contains(bb))
+            .filter(|bb| !v2 || past.contains(bb))
             .collect();
         if switch_blocks.is_empty() { continue; }
         // Blocks reachable from this match's pattern switches without entering `gblocks`.
@@ -2093,7 +2094,7 @@ fn guard_arm_info<'tcx>(
         if let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), span, .. }) = tcx.hir_node(*branch_hir) {
             let entry = |a: usize| facts.switches.iter().any(|s| s.branch == Some(*branch_hir) && s.arm == Some(a));
             let last = arms.len() - 1;
-            if last != *arm_idx && !entry(last) {
+            if v2 && last != *arm_idx && !entry(last) {
                 let entries: BTreeSet<BasicBlock> = facts.switches.iter()
                     .filter(|s| s.branch == Some(*branch_hir) && s.arm.is_some())
                     .map(|s| s.edge.successor).collect();
@@ -2140,7 +2141,7 @@ fn guard_arm_info<'tcx>(
         // scope bookkeeping, `StorageDead`s, the guard's false edge carries
         // with the body's span too.)
         // (`=> format!(..)`: the arm's body is the macro's call as written.)
-        let body_span = arm.body.span.source_callsite();
+        let body_span = if v2 { arm.body.span.source_callsite() } else { arm.body.span };
         let in_body = |span: rustc_span::Span| { let span = span.source_callsite(); !span.is_dummy() && body_span.contains(span) };
         let own: BTreeSet<BasicBlock> = body.basic_blocks.iter_enumerated()
             .filter(|(_, data)| !data.is_cleanup)
