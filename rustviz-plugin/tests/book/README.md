@@ -1,72 +1,43 @@
 # Rust Book corpus
 
 127 short programs in the style of *The Rust Programming Language*
-(chapters 4–15, plus extras), each reviewed by hand against real Rust
-semantics. The test is `rustviz-lib/tests/book.rs`; its `BOOK` table says,
-per snippet, what the plugin on `main` gets right and what it gets wrong.
+(chapters 4 to 15, plus extras). The test is `rustviz-lib/tests/book.rs`.
+Its `BOOK` table says what each page must tell the reader. Every claim was
+reviewed by hand against real Rust semantics.
 
 File names start with the probe id (`c4_09`, `m_13`, `x16`, ...) that
 issues and PRs cite. `c<N>` is Book chapter N, `m_` is misc, `x` is crash
-minimizations and controls. Don't renumber or rewrite a snippet, since that
+minimizations and controls. Don't renumber or rewrite a program, since that
 breaks those references. Add a new file instead.
 
-## Categories
+## An entry
 
-| status    | meaning |
-|-----------|---------|
-| `Correct` | Renders, and every tooltip reviewed is true. |
-| `Wrong`   | Renders, but some tooltip is false. The false strings are in `known_wrong`. |
-| `Missing` | Renders and nothing shown is false, but an event is missing or drawn off-canvas (`off_canvas: true`). `note` says which. |
-| `Crash`   | The plugin panics today. `note` gives the panic site. |
+- `says`: a mark, as the start of its `data-rv-id` (`"s1>s2@L4:arrow"`), and
+  a sentence its tooltip must contain.
+- `no_drop`: a scope end where no destructor runs. Its tooltip must not say
+  that one does.
+- `never`: a false sentence a page once showed, with the part of the mark's
+  id it is false on (`"@L3:"`, or `""` for anywhere).
+- `known_wrong`: a false sentence a page still shows.
 
-Each entry also has
+The test also fails when a program doesn't render, a panel is not valid SVG
+or draws outside itself, a tooltip is empty, an entry and a file don't match,
+or a `known_wrong` sentence is gone.
 
-- `must_contain`: correct tooltips that must stay;
-- `must_not_contain`: false tooltips a fix removed, which must not come back;
-- `known_wrong`: false tooltips main still prints.
+## When a page changes
 
-A string written `"L13 text"` only matches a tooltip drawn on source line
-13. Use this when the same text is right on one line and wrong on
-another, e.g. a borrow that ends too early.
-
-## What fails
-
-The test **fails** when:
-
-- a snippet that renders now crashes, errors, draws outside the SVG (unless
-  `off_canvas` is set), or has no timeline annotations;
-- a `must_contain` string is missing;
-- a `must_not_contain` string is present;
-- the table is stale (since chk1; these used to print a note only):
-  a `known_wrong` string is no longer shown, a `Crash` snippet now
-  renders, or an `off_canvas` snippet is now fully on canvas.
-
-Every run ends with a summary like
-`book corpus: 127 render (C correct, W known-wrong, M missing), 0 known crashes; 0 failure(s)`.
-
-## When a fix lands
-
-The stale-table failures tell you which snippets your change affected. For each one:
-
-1. Dump what the plugin prints now:
+1. See what the plugin prints now:
    `RV_BOOK_DUMP=/tmp/book RV_BOOK_ONLY=c4_09 cargo test -p rustviz-lib --test book`
    writes `/tmp/book/c4_09_first_word_str.txt`, one `L<line> <text>` per
    tooltip.
-2. Read the new tooltips as a Rust teacher would. Move each `known_wrong`
-   string that's gone to `must_not_contain`. Add the corrected text to
-   `must_contain`.
-3. Update `status`: `Correct` if nothing false or missing is left (then
-   `known_wrong` must be empty), and edit `note`. For a crash that now
-   renders, review all of its tooltips, then give it a status and lists
-   like any other snippet.
-4. Clear `off_canvas` if the failure says everything is on canvas.
-
-Then confirm the new `must_not_contain` entries fail on the old plugin, as
-for `corpus.rs`. If a change makes a `known_wrong` string disappear but the
-replacement is still false, put the new false text in `known_wrong`.
+2. Decide from the program, not from the page, what is true at the mark. Then
+   change the entry. Don't copy a new sentence into the table before you have
+   checked it.
+3. When a false sentence is gone, move it from `known_wrong` to `never` and
+   add the true one to `says`.
 
 The test runs the installed plugin (`cargo rv-plugin` on PATH), so
 reinstall after plugin changes: `cargo install --locked --path rustviz-plugin`.
-`RV_BOOK_ONLY=c4_,m_1` runs only the snippets whose id starts with one of
-those prefixes; `RV_BOOK_JOBS` sets the number of parallel runs (default: the number of
-cores).
+`RV_BOOK_ONLY=c4_,m_1` runs only the programs whose id starts with one of
+those prefixes; `RV_BOOK_JOBS` sets the number of parallel runs (default: the
+number of cores).
