@@ -30,6 +30,9 @@ enum Reach {
     Some,
     /// "after push on L7": once that line has run.
     After(u32),
+    /// A closure retains exclusive access up to the named conflict.
+    /// Check its capture on the last stroke gap before that event.
+    Before(u32),
     /// At the join of the branch containing the cited move.
     Join(u32),
 }
@@ -143,6 +146,54 @@ fn holders(s: &str) -> Option<Result<(String, bool, Vec<String>), ()>> {
     Some(match (mutable(how), holders.is_empty()) { (Some(m), false) => Ok((lender.to_owned(), m, holders)), _ => Err(()) })
 }
 
+/// The restriction is on the closure. "Through r" names what it captures,
+/// not a route by which the student might try to use the closure.
+fn second_closure(s: &str, var: &str) -> Option<(u32, String)> {
+    let after = s.strip_prefix("You can't use ")?.strip_prefix(var)?.strip_prefix(" after L")?;
+    let (line, lender) = after.split_once(", where another closure takes mutable access through ")?;
+    Some((line.parse().ok()?, place(lender)?))
+}
+
+/// Check the use of the named closure after the conflict and, separately,
+/// the named reference with the closure as its only later user. In the
+/// two-sentence forms accept the explanation only beside its own denial.
+fn closure_access(s: &str, previous: Option<&str>, var: &str, out: &mut Reading) -> bool {
+    let held = |place, line| Denial {
+        access: Access::Read, place, reach: Reach::Before(line), sentence: s.to_owned(),
+        allows: false, holder: Some(var.to_owned()), payload: None,
+    };
+    if s == "Two closures can't share that access" {
+        if previous.and_then(|p| second_closure(p, var)).is_none() {
+            out.unread.push(s.to_owned());
+        }
+    } else if s.contains(", where another closure takes mutable access") {
+        if let Some((line, lender)) = second_closure(s, var) {
+            out.denials.push(Denial {
+                access: Access::Read, place: var.to_owned(), reach: Reach::After(line), sentence: s.to_owned(),
+                allows: false, holder: None, payload: None,
+            });
+            out.denials.push(held(lender, line));
+        } else {
+            out.unread.push(s.to_owned());
+        }
+    } else if let Some(rest) = s.strip_prefix("It keeps mutable access through ") {
+        let lender = rest.strip_suffix("'s last use").and_then(|r| r.split_once(" until "))
+            .filter(|(_, name)| *name == var).and_then(|(p, _)| place(p));
+        let denied = out.denials.last().filter(|d| {
+            Some(d.sentence.as_str()) == previous && d.place == var && d.access == Access::Read
+                && d.holder.is_none() && !d.allows
+        });
+        if let (Some(p), Some(Reach::After(line))) = (lender, denied.map(|d| d.reach)) {
+            out.denials.push(held(p, line));
+        } else {
+            out.unread.push(s.to_owned());
+        }
+    } else {
+        return false;
+    }
+    true
+}
+
 /// The denials in `text`, the caption of a stroke of `var`.
 fn read(text: &str, var: &str) -> Reading {
     let mut out = Reading::default();
@@ -151,7 +202,10 @@ fn read(text: &str, var: &str) -> Reading {
     // The place the last "borrow of X" named: what "it" stands for.
     let mut borrowed: Option<String> = None;
     let mut counted_move = None;
+    let mut last = None;
     for s in text.split_inclusive(". ").map(|s| s.trim().trim_end_matches('.')) {
+        let previous = last.replace(s);
+        if closure_access(s, previous, var, &mut out) { continue }
         if s.contains("never runs") && s.contains("move") {
             counted_move = s.split('L').skip(1).find_map(|tail| {
                 let n = tail.bytes().take_while(u8::is_ascii_digit).count();
@@ -567,6 +621,8 @@ pub fn check(src: &str, timeline: &str, code: &str) -> (Vec<Violation>, Stats) {
                         .map(|c|(c.line,c.entry))).collect()
                 }
                 Reach::After(line) => pts.points.iter().filter(|p| p.func == func && p.line >= line).map(|p| p.line).min().map(|l| (l, None)).into_iter().collect(),
+                Reach::Before(line) => gaps.iter().filter(|p| p.line < line)
+                    .max_by_key(|p| p.line).map(|p| (p.line, p.entry)).into_iter().collect(),
                 _ => gaps.iter().map(|c| (c.line, c.entry)).collect(),
             };
             let sites = at.into_iter().map(|(line, entry)| {
@@ -631,6 +687,65 @@ mod tests {
         let r = read(text, "v");
         assert!(r.unread.is_empty(), "{text}: {:?}", r.unread);
         r.denials.into_iter().filter(|d| !d.allows && d.holder.is_none()).map(|d| (d.access, d.place, d.reach)).collect()
+    }
+
+    #[test]
+    fn diagnostics_belong_to_the_module_that_called_the_macro() {
+        // Extending r's use across assert_eq! is E0502. A diagnostic for
+        // the implicit & on the left is allowed to originate in core.
+        let source = "fn use_it() {\n    let mut value = 0;\n    let r = &mut value;\n    *r += 1;\n    assert_eq!(value, 1);\n}\n";
+        // Let a definition line in a short macro file fall in the first
+        // copy's numerical range. Charging an error from the second copy
+        // to the first could make a false denial pass.
+        let source = format!("{source}{}", "\n".repeat(80));
+        let read = |line| (line, None, Access::Read, "r".to_string(), None, None);
+        let before = read(4);
+        let after = read(5);
+        let refused = Verdict::Refused { here: false };
+        assert_eq!(verdicts(&source, &[before.clone(), after.clone()]).unwrap(), [Verdict::Compiles, refused.clone()]);
+        assert_eq!(verdicts(&source, &[after, before]).unwrap(), [refused, Verdict::Compiles]);
+    }
+
+    #[test]
+    fn an_error_inside_nested_macros_points_to_the_outer_call() {
+        let src = concat!(
+            "macro_rules! inner { ($v:expr) => { assert_eq!($v, 1) } }\n",
+            "macro_rules! outer { ($v:expr) => { inner!($v) } }\n",
+            "fn use_it() {\n",
+            "    let mut value = 0;\n",
+            "    let r = &mut value;\n",
+            "    *r += 1;\n",
+            "    outer!(value);\n",
+            "    let _ = &r;\n",
+            "}\n",
+        );
+        let diags = rustc_errors(src).unwrap();
+        assert!(diags.iter().any(|(c, l, _, _)| c.as_deref() == Some("E0502") && *l == Some(7)), "{diags:?}");
+    }
+
+    #[test]
+    fn a_closure_denial_names_the_lender_and_the_later_use() {
+        for (var, row, words) in [
+            ("f", 19, "You can’t use f after L19, where another closure takes mutable access through r. Two closures can’t share that access."),
+            ("f", 19, "You can’t use f after L19, where another closure takes mutable access through r."),
+            ("add_bang", 10, "You can’t use add_bang after println! on L10. It keeps mutable access through r until add_bang’s last use."),
+        ] {
+            let parsed = read(words, var);
+            assert!(parsed.left_out.is_empty() && parsed.unread.is_empty(), "{parsed:?}");
+            assert!(parsed.denials.iter().any(|d| d.holder.is_none() && d.access == Access::Read
+                && d.reach == Reach::After(row) && d.place == var && !d.allows), "{parsed:?}");
+            assert!(parsed.denials.iter().any(|d| d.holder.as_deref() == Some(var) && d.place == "r"
+                && d.access == Access::Read && !d.allows), "{parsed:?}");
+        }
+        for bad in [
+            "Two closures can’t share that access.",
+            "You can’t use f after L19. Two closures can’t share that access.",
+            "You can’t use f after L19, where another closure takes mutable access through r. Two closures can’t share any access.",
+            "It keeps mutable access through r until f’s last use.",
+            "You can’t use f after println! on L10. It keeps mutable access through r until g’s last use.",
+        ] {
+            assert!(!read(bad, "f").unread.is_empty(), "{bad}");
+        }
     }
 
     #[test]

@@ -1276,8 +1276,6 @@ pub(crate) fn rustc_version() -> &'static str {
     })
 }
 
-/// rustc's errors for `src` as an edition-2024 lib, cached as a JSON list
-/// of `[code, line, message]` keyed by the toolchain and source.
 /// Whether an E0382 message says the place is only partly moved: rustc's own
 /// "partially moved", or a move out of a Box's contents (`let s = *b;`),
 /// which it words as a whole move of `b` while the allocation is still owned.
@@ -1285,10 +1283,29 @@ fn partly_msg(msg: &str, var: &str) -> bool {
     msg.contains("partially") || (msg.contains("[moves out of a deref]") && !var.contains('.') && !var.starts_with('*'))
 }
 
+/// A macro can borrow one of its arguments in its definition, in a
+/// different file. Even a macro defined in this file can be called in
+/// several probes. Attribute the diagnostic to the outermost invocation
+/// in the file we compiled before splitting it into probe modules.
+fn probe_line(mut span: &serde_json::Value, file: &Path) -> Option<u32> {
+    let mut line = None;
+    loop {
+        if span["file_name"].as_str().is_some_and(|name| Path::new(name) == file) {
+            line = span["line_start"].as_u64().and_then(|n| n.try_into().ok());
+        }
+        let Some(caller) = span.get("expansion").and_then(|exp| exp.get("span")) else {
+            return line;
+        };
+        span = caller;
+    }
+}
+
+/// rustc's errors for the probe as an edition-2024 lib. The cache key
+/// includes the diagnostic convention, toolchain and complete source.
 fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
     let tc = toolchain();
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    ("rv-oracle-3", tc.as_str(), rustc_version(), src).hash(&mut h);
+    ("rv-oracle-4", tc.as_str(), rustc_version(), src).hash(&mut h);
     let key = format!("{:016x}{:08x}", h.finish(), src.len());
     let dir = cache_dir();
     let cached = dir.join(format!("{}.json", key));
@@ -1323,9 +1340,12 @@ fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
             continue;
         }
         let code = v["code"]["code"].as_str().map(str::to_owned);
-        let line = v["spans"].as_array().and_then(|ss| {
-            ss.iter().find(|s| s["is_primary"] == true).and_then(|s| s["line_start"].as_u64()).map(|l| l as u32)
-        });
+        let primary = v["spans"].as_array().and_then(|ss| ss.iter().find(|s| s["is_primary"] == true));
+        let line = primary.map(|span| {
+            probe_line(span, &file).ok_or_else(|| format!(
+                "no call site in the probe for {} at {}:{}", v["message"], span["file_name"], span["line_start"]
+            ))
+        }).transpose()?;
         let mut msg = v["message"].as_str().unwrap_or("").to_owned();
         // A move out of a Box's contents (`let s = *b;`) is reported as "moved
         // value: `b`", but the note says "move occurs because `*b` ..." and the
@@ -1340,7 +1360,7 @@ fn rustc_errors(src: &str) -> Result<Vec<Diag>, String> {
         }
         let later: Vec<u32> = v["spans"].as_array().into_iter().flatten()
             .filter(|s| s["label"].as_str().is_some_and(|l| l.contains("later used") || l.contains("might be used")))
-            .filter_map(|s| s["line_start"].as_u64().map(|l| l as u32))
+            .filter_map(|s| probe_line(s, &file))
             .collect();
         diags.push((code, line, msg, later));
     }

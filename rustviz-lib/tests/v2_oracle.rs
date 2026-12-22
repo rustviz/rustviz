@@ -135,3 +135,50 @@ fn a_false_caption_is_caught() {
         assert!(found(&false_timeline).contains(what), "missed a false caption of the kind {what:?}: {:?}", found(&false_timeline));
     }
 }
+
+#[test]
+fn a_false_denial_beside_a_macro_is_caught() {
+    if !on() { return }
+    setup();
+    let src = include_str!("../../rustviz-plugin/tests/rv3_v2_iterator_contents.rs");
+    let rv = Rustviz::new(src).unwrap();
+    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
+    let found = |s: &str| oracle::denials::check(src, s, &code).0;
+    assert!(found(&timeline).is_empty(), "{:?}", found(&timeline));
+    // Read option just before assert_eq!, or an independent value after
+    // it. Keep another copy of the true denial in the very same batch.
+    let claim = "option after the read on L18";
+    assert!(timeline.matches(claim).count() > 1);
+    for (lie, place, line) in [
+        ("option after the read on L17", "option", 17),
+        ("values after the read on L18", "values", 18),
+    ] {
+        let edited = timeline.replacen(claim, lie, 1);
+        let wrong = found(&edited);
+        assert!(wrong.iter().any(|v| v.check == "denial" && v.line == line && v.text.contains(place)), "{lie}: {wrong:?}");
+    }
+}
+
+#[test]
+fn a_wrong_capture_or_a_wrong_row_is_caught() {
+    if !on() { return }
+    setup();
+    for (src, lender, wrong_lender, event, early, row) in [
+        (include_str!("../../rustviz-plugin/tests/known_bugs/1627_closure_unique_capture.rs"),
+         "another closure takes mutable access through r", "another closure takes mutable access through f",
+         "use f after L19", "use f after L18", 18),
+        (include_str!("../../rustviz-plugin/tests/rtfix1_rt03_closure_unique_immutable_capture.rs"),
+         "It keeps mutable access through r", "It keeps mutable access through add_bang",
+         "use add_bang after println! on L10", "use add_bang after println! on L9", 9),
+    ] {
+        let rv = Rustviz::new(src).unwrap();
+        let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
+        let found = |s: &str| oracle::denials::check(src, s, &code).0;
+        assert!(found(&timeline).is_empty(), "{:?}", found(&timeline));
+        assert!(timeline.contains(lender) && timeline.contains(event));
+        let wrong = found(&timeline.replace(lender, wrong_lender));
+        assert!(wrong.iter().any(|v| v.check == "holder"), "{wrong_lender}: {wrong:?}");
+        let wrong = found(&timeline.replace(event, early));
+        assert!(wrong.iter().any(|v| v.check == "denial" && v.line == row), "{early}: {wrong:?}");
+    }
+}
