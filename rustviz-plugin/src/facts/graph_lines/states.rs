@@ -8,7 +8,7 @@ use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, Body, BorrowKind, CallReturnPlaces, FakeReadCause, Local, Location, Place, ProjectionElem, Statement, StatementKind, Terminator, TerminatorEdges, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, BorrowKind, CallReturnPlaces, FakeReadCause, Local, Location, Place, ProjectionElem, RETURN_PLACE, Statement, StatementKind, Terminator, TerminatorEdges, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 use rustc_mir_dataflow::impls::{MaybeInitializedPlaces, MaybeUninitializedPlaces};
 use rustc_mir_dataflow::move_paths::{HasMoveData, MoveData, MovePathIndex};
@@ -162,9 +162,9 @@ pub(super) struct States<'a, 'tcx> {
     /// The ends of the blocks before each block.
     before: BTreeMap<BasicBlock, Vec<Location>>,
     /// Where a drop may look at what a variable borrows.
-    drops: Vec<(PlaceId, Location)>,
-    /// Per place, the points a use of its present value may still follow.
-    used: RefCell<BTreeMap<PlaceId, BTreeSet<Location>>>,
+    drops: Vec<(Local, Location)>,
+    /// Per variable, the points a use of its present value may still follow.
+    used: RefCell<BTreeMap<Local, BTreeSet<Location>>>,
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
@@ -178,7 +178,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         if let Some(facts) = bwf.input_facts.as_ref() {
             let looks: BTreeSet<Local> = facts.drop_of_var_derefs_origin.iter().map(|x| x.0).collect();
             for (b, data) in body.basic_blocks.iter_enumerated() {
-                if let TerminatorKind::Drop { place, .. } = &data.terminator().kind { if looks.contains(&place.local) { drops.push((PlaceId::new(tcx, *place), body.terminator_loc(b))); } }
+                if let TerminatorKind::Drop { place, .. } = &data.terminator().kind { if looks.contains(&place.local) { drops.push((place.local, body.terminator_loc(b))); } }
             }
         }
         States {
@@ -252,29 +252,23 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         if out.len() == n { out.push(own); }
     }
 
-    /// Whether a use of the place's present value may still come: of it, of a
-    /// part of it, or of what it points to. (The Book: a reference lasts
-    /// through the last time it is used. What was reborrowed through a `&mut`
-    /// is a loan of its own.)
-    fn in_use(&self, place: &PlaceId, point: Point) -> bool {
+    /// Whether a variable is still used before it gets a new value: it, a part
+    /// of it, or what it points to. (The Book: a reference lasts through the
+    /// last time it is used. rustc asks it of the variable as a whole, so all
+    /// references in one variable last as long. What was reborrowed through a
+    /// `&mut` is a loan of its own.)
+    fn in_use(&self, local: Local, point: Point) -> bool {
         let at = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
-        self.used(place, at)
-    }
-
-    fn used(&self, place: &PlaceId, at: Location) -> bool {
-        if let Some(points) = self.used.borrow().get(place) { return points.contains(&at); }
-        let touches = |a: &&Access| a.place.local == place.local && (is_part(&a.place, place) || is_part(place, &a.place));
-        let renewed: BTreeSet<Location> = self.accesses.iter().filter(|a| a.act == Act::Store && is_part(place, &a.place)).map(|a| a.at).collect();
-        let mut uses: Vec<Location> = self.accesses.iter().filter(touches).filter(|a| a.act != Act::Store || a.place.projection.len() > place.projection.len()).map(|a| a.at).collect();
-        uses.extend(self.drops.iter().filter(|(p, _)| is_part(place, p)).map(|d| d.1));
-        // (What a function returns is used by its caller.)
-        if place.local == rustc_middle::mir::RETURN_PLACE {
-            uses.extend(self.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| self.body.terminator_loc(b)));
-        }
-        let points = leading_to(&self.before, uses, &renewed);
-        let answer = points.contains(&at);
-        self.used.borrow_mut().insert(place.clone(), points);
-        answer
+        self.used.borrow_mut().entry(local).or_insert_with(|| {
+            let whole = |a: &Access| a.act == Act::Store && a.place.projection.is_empty();
+            let of = || self.accesses.iter().filter(|a| a.place.local == local);
+            let mut uses: Vec<Location> = of().filter(|a| !whole(a)).map(|a| a.at).chain(self.drops.iter().filter(|d| d.0 == local).map(|d| d.1)).collect();
+            // (What a function returns is used by its caller.)
+            if local == RETURN_PLACE {
+                uses.extend(self.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| self.body.terminator_loc(b)));
+            }
+            leading_to(&self.before, uses, &of().filter(|a| whole(a)).map(|a| a.at).collect())
+        }).contains(&at)
     }
 
     /// What a place shows on an edge. `-`: nothing.
@@ -297,7 +291,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         // through it. (Unless it is itself borrowed.)
         let mut references = through(self.tcx, self.body, place);
         if type_of(self.tcx, self.body, place).is_some_and(|t| t.is_ref()) { references.push(place.clone()); }
-        if loans.is_empty() && references.iter().any(|r| !self.in_use(r, point)) { return "-".to_owned(); }
+        if loans.is_empty() && !references.is_empty() && !self.in_use(place.local, point) { return "-".to_owned(); }
         // A value stored for a variable whose `let` isn't done yet.
         let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
         let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
@@ -335,7 +329,12 @@ fn leading_to(before: &BTreeMap<BasicBlock, Vec<Location>>, uses: Vec<Location>,
 /// it runs on the way (a closure's body), the place is the call's.
 fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Vec<(PlaceId, bool)>> {
     let body = &bwf.body;
-    let doms = body.basic_blocks.dominators();
+    // A two-phase loan is a shared one from where it is made until the call
+    // it is made for.
+    let waiting: Vec<BTreeSet<Location>> = bwf.borrow_set.location_map().values().map(|loan| match loan.activation_location() {
+        TwoPhaseActivation::ActivatedAt(done) => until(body, loan.reserve_location(), done),
+        _ => BTreeSet::new(),
+    }).collect();
     let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
     points.iter().map(|point| {
         let (from, to) = match (point.during, point.at) {
@@ -358,7 +357,7 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
             let begun = match loan.activation_location() {
                 TwoPhaseActivation::NotTwoPhase => true,
                 TwoPhaseActivation::NotActivated => false,
-                TwoPhaseActivation::ActivatedAt(at) => begun.is_some_and(|f| at.dominates(f, doms)),
+                TwoPhaseActivation::ActivatedAt(_) => begun.is_some_and(|f| !waiting[l].contains(&f)),
             };
             Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
         }).collect()
@@ -386,4 +385,15 @@ fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
         }
     }
     out
+}
+
+/// The points from one on, up to another.
+pub(super) fn until(body: &Body<'_>, from: Location, done: Location) -> BTreeSet<Location> {
+    let (mut after, mut work) = (BTreeSet::new(), vec![from]);
+    while let Some(l) = work.pop() {
+        if l == done || !after.insert(l) { continue; }
+        if l.statement_index < body[l.block].statements.len() { work.push(l.successor_within_block()); }
+        else { work.extend(View::RuntimeNormal.successors(body, l.block).into_iter().map(|b| b.start_location())); }
+    }
+    after
 }

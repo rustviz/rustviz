@@ -321,7 +321,10 @@ fn on_own_paths(g: &Graph, u: &Unrolled, c: &Column) -> Vec<String> {
     let pairs: Vec<(usize, usize)> = u.edges.iter().map(|x| (x.0, x.1)).collect();
     for n in order(u.nodes.len(), &pairs) {
         let (node, here) = (u.nodes[n].0, into[n].iter().map(|&i| states[i].clone()).collect::<BTreeSet<_>>());
-        if here.is_empty() || here.iter().map(String::as_str).collect::<BTreeSet<_>>() == all[node] { continue; }
+        // (All paths MIR knows come this way: it is right, but for parts. Each
+        // of two parts may be gone while no path took both.)
+        let apart = here.iter().map(String::as_str).collect::<BTreeSet<_>>() != all[node];
+        if here.is_empty() || !apart && here.iter().any(|s| !s.starts_with("partly")) { continue; }
         for &i in &out[n] {
             let unsure = states[i].starts_with("maybe");
             if here.iter().all(|s| s == NOTHING) { if unsure || all[node].contains(states[i].as_str()) && !all[node].contains(NOTHING) { states[i] = NOTHING.to_owned(); } }
@@ -378,14 +381,20 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     }
     let start = group[0];
     if value(&c.enters) || c.given { marks.entry(start).or_default().insert("param".to_owned()); }
-    // A path that ends where it jumps out, or in a call that never returns,
-    // with a value that ends there: the line of the others may go on.
-    let never: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "never").map(|m| m.node).collect();
+    // A path on which the value ends at a dot, given away, dropped, or with
+    // the path itself (a jump, a call that never returns): the line of the
+    // others may go on. (Not if the path has a value again on that row.)
+    let ends: BTreeSet<usize> = c.marks.iter().filter(|m| matches!(m.what.as_str(), "never" | "move" | "part" | "drop")).map(|m| m.node).collect();
+    let here = |s: &String| value(s) && s != "soon";
     for (n, &(orig, jump)) in u.nodes.iter().enumerate() {
-        let here = |s: &&String| value(s) && *s != "soon";
-        let comes = u.edges.iter().zip(&states).any(|(x, s)| x.1 == n && here(&s));
-        let goes = u.edges.iter().zip(&states).any(|(x, s)| x.0 == n && here(&s));
-        if comes && !goes && (jump.is_some() || never.contains(&orig)) { spurs.insert(group[n]); }
+        if !(jump.is_some() || ends.contains(&orig)) || !u.edges.iter().zip(&states).any(|(x, s)| x.1 == n && here(s)) { continue; }
+        let (mut seen, mut work, mut again) = (BTreeSet::from([n]), vec![n], false);
+        while let Some(m) = work.pop() {
+            for (x, s) in u.edges.iter().zip(&states).filter(|(x, _)| x.0 == m) {
+                if here(s) { again = true; } else if group[x.1] == group[n] && seen.insert(x.1) { work.push(x.1); }
+            }
+        }
+        if !again { spurs.insert(group[n]); }
     }
     for &n in &spurs { marks.entry(n).or_default().insert("end".to_owned()); }
     share(&mut pieces, start, &at);
@@ -409,7 +418,8 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         if !structure && (scope_only || what.is_empty()) { continue; }
         let lane = on_line.unwrap_or(0);
         // (Its own lane goes on past the row on which that path ends.)
-        let spur = spurs.contains(&n) && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
+        // (And no line of its own waits for it.)
+        let spur = spurs.contains(&n) && !kept.iter().any(|p| p.from == n && !value(&p.state)) && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !run.contains(&n);
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, unrun });

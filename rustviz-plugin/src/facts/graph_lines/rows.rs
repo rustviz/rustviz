@@ -90,8 +90,9 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         let end_row = g.nodes[head].loop_end;
         for (a, b, e, leaves) in found {
             if !leaves { edges.push((a, b, e)); continue; }
-            // (A way out to code written inside the loop was drawn there.)
-            if next_code(g, &next, b).iter().any(|&r| r < end_row && row.is_none_or(|own| own < r)) { continue; }
+            // (A way out to code written inside the loop was drawn there, and
+            // so was a jump. The loop's own test runs again at its end.)
+            if jumps_out(g, &next, b, end_row) || next_code(g, &next, b).iter().any(|&r| r < end_row && row.is_none_or(|own| own < r)) { continue; }
             if let Some(&t) = index.get(&(b, None)) { edges.push((a, t, e)); }
         }
         for &(from, to, e) in &back { if to == head { edges.push((from, end, e)); } }
@@ -105,6 +106,17 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         if edges.len() == before { break; }
     }
     Unrolled { nodes, edges, kinds }
+}
+
+/// Whether a way out of a loop is a jump written inside it.
+fn jumps_out(g: &Graph, next: &[Vec<usize>], from: usize, end: usize) -> bool {
+    let (mut seen, mut work) = (BTreeSet::new(), vec![from]);
+    while let Some(n) = work.pop() {
+        if !seen.insert(n) { continue; }
+        if g.jumps.contains(&n) { return true; }
+        if g.nodes[n].kind != Kind::Code || g.nodes[n].row < end { work.extend(next[n].iter().map(|&e| g.edges[e].1)); }
+    }
+    false
 }
 
 /// The rows of the first code on each way from a node.

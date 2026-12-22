@@ -1,7 +1,7 @@
 //! A body as a plain graph, for `lines`.
 use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
-use super::states::{accesses, is_part, type_of, writable, Act, Made, Point, States};
+use super::states::{accesses, is_part, type_of, until, writable, Act, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use crate::facts::draw_model::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
@@ -77,17 +77,6 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
         }
     }
     out
-}
-
-/// The points from one on, up to another.
-fn until(body: &Body<'_>, from: Location, done: Location) -> BTreeSet<Location> {
-    let (mut after, mut work) = (BTreeSet::new(), vec![from]);
-    while let Some(l) = work.pop() {
-        if l == done || !after.insert(l) { continue; }
-        if l.statement_index < body[l.block].statements.len() { work.push(l.successor_within_block()); }
-        else { work.extend(View::RuntimeNormal.successors(body, l.block).into_iter().map(|b| b.start_location())); }
-    }
-    after
 }
 
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
@@ -206,6 +195,17 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 Part::Written(span) => {
                     let row = tcx.end_row_of(span).0;
                     if !shown.contains(&place) || row >= places.of(done).0 { continue; }
+                    // (The first thing a body does: before its first point.)
+                    if last.is_none() && first == Location::START && g.edges.iter().all(|e| e.1 != g.start) {
+                        let node = g.nodes.len();
+                        g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
+                        g.edges.push((node, g.start, false));
+                        points.push(Point { at: SegmentPoint::Before(Location::START), during: None, from: node });
+                        g.start = node;
+                        made.push(Made { place, at: None, node: Some(node), after: until(body, Location::START, done) });
+                        last = Some(node);
+                        continue;
+                    }
                     let Some(e) = last.and_then(|n| { let mut out = (0..g.edges.len()).filter(|&e| g.edges[e].0 == n); out.next().filter(|_| out.next().is_none()) }) else { continue };
                     let node = g.nodes.len();
                     g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
