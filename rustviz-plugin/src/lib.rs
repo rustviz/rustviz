@@ -556,6 +556,96 @@ mod render_ctx_tests {
     assert!(log.contains(&format!("warning: {said}")), "{log}");
   }
 
+  /// Damage a single physical occurrence, then a separate proof used
+  /// by another occurrence. Compare the survivors with the clean
+  /// render in both styles, including their XML attachments.
+  #[test]
+  fn a_failed_mark_keeps_independent_explanations() {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+    const FIXTURE: &str = "book/c6_05_match_on_ref";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proofs.json");
+    let run = |fault: &str| {
+      let mut env = vec![("RV3_TOOLTIP_LOG", path.to_str().unwrap())];
+      if !fault.is_empty() { env.push(("RV3_STR7_FAIL", fault)); }
+      let (bytes, log) = render_and_log(FIXTURE, &env);
+      let out: Value = serde_json::from_slice(&bytes).unwrap();
+      let side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+      std::fs::remove_file(&path).unwrap();
+      let xml = out["timeline_panel"].as_str().unwrap().to_owned();
+      (out, side, log, xml)
+    };
+    let (ok, clean, _, xml) = run("");
+    assert!(ok.get("warnings").is_none());
+    let old = roxmltree::Document::parse(&xml).unwrap();
+    let before: Vec<_> = old.descendants().filter(|n| n.is_element()).collect();
+    let rows = clean["records"].as_array().unwrap();
+    let node = |r: &Value| r["node"].as_u64().unwrap() as usize;
+    let intro = rows.iter().find(|r| r["phrase"] == "PatternReference").unwrap();
+    let end = rows.iter().find(|r| r["phrase"] == "PatternEnds").unwrap();
+    let input = rows.iter().find(|r| r["fact"]["kind"] == "Borrow"
+        && r["fact"]["loan"] == end["fact"]["loan"]).unwrap();
+    assert_ne!(node(intro), node(input));
+    let link = |r: &Value| r["fact"]["label"]["Related"]["original"].as_u64();
+    let original = rows.iter().find_map(link).unwrap();
+    let mut linked = BTreeSet::from([node(&rows[original as usize])]);
+    linked.extend(rows.iter().filter(|r| link(r) == Some(original)).map(node));
+    assert!(linked.len() > 1);
+    for (fault, lost) in [
+      ("mark", BTreeSet::from([node(intro)])),
+      ("formatting", BTreeSet::from([node(input), node(intro)])),
+      ("related", linked),
+    ] {
+      let (out, side, log, xml) = run(fault);
+      let warning = out["warnings"][0].as_str().unwrap();
+      assert!(warning.contains(&format!("could not check {} mark", lost.len())), "{warning}");
+      assert!(log.contains(warning), "{log}");
+      let doc = roxmltree::Document::parse(&xml).unwrap();
+      let after: Vec<_> = doc.descendants().filter(|n| n.is_element()).collect();
+      assert_eq!(before.len(), after.len());
+      let errors = side["errors"].as_array().unwrap();
+      assert_eq!(errors.len(), lost.len(), "{fault}: {errors:?}");
+      for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+        assert_eq!(a.tag_name(), b.tag_name());
+        for key in ["data-rv-id", "data-rv-kind", "x", "y", "cx", "cy", "d", "transform"] {
+          assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
+        }
+        if lost.contains(&i) {
+          assert!(errors.iter().any(|e| e.as_str().unwrap().starts_with(&format!(
+              "timeline node {i} ({}):", a.attribute("data-rv-id").unwrap()))));
+          for key in ["data-tooltip-text", "data-tooltip-brief", "data-rv-proofs", "data-rv-before"] {
+            assert!(!b.has_attribute(key), "{fault} {i} {key}");
+          }
+          assert!(!b.attribute("class").unwrap_or_default().split_whitespace()
+              .any(|v| matches!(v, "tooltip-trigger" | "fn-trigger")));
+        } else {
+          for key in ["data-tooltip-text", "data-tooltip-brief", "class"] {
+            assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
+          }
+        }
+      }
+      let kept = side["records"].as_array().unwrap();
+      let expected: Vec<_> = rows.iter().filter(|r| !lost.contains(&node(r))).collect();
+      assert!(!kept.is_empty());
+      assert_eq!(kept.len(), expected.len());
+      for (id, (a, b)) in expected.iter().zip(kept).enumerate() {
+        assert_eq!(b["id"], id);
+        for key in ["node", "witness", "mark", "explain", "brief", "range", "brief_range"] {
+          assert_eq!(a[key], b[key], "{fault} {id} {key}");
+        }
+        if let Some(old) = link(a) {
+          let new = link(b).unwrap();
+          assert_eq!(node(&rows[old as usize]), node(&kept[new as usize]));
+        }
+      }
+    }
+    let (out, side, log, xml) = run("structure");
+    assert!(out["warnings"][0].as_str().unwrap().contains("invalid V2 XML"), "{log}");
+    assert!(!xml.contains("data-tooltip-text="));
+    assert!(!side["records"].as_array().unwrap().iter().any(|r| r["panel"] == "timeline"));
+  }
+
   /// `render_in_separate_process`, with what the child wrote to stderr.
   fn render_and_log(fixture: &str, extra_env: &[(&str, &str)]) -> (Vec<u8>, String) {
     let exe = std::env::current_exe().expect("current test binary");
@@ -591,7 +681,14 @@ mod render_ctx_tests {
   fn render_one_crate_subprocess() {
     let fixture = std::env::var("RV3_STR7_FIXTURE").expect("RV3_STR7_FIXTURE");
     if let Ok(panel) = std::env::var("RV3_STR7_FAIL") {
-      let phase = if panel == "code" { "code" } else { "timeline" };
+      let phase = match panel.as_str() {
+        "code" => "code",
+        "mark" => "mark",
+        "formatting" => "formatting",
+        "related" => "related",
+        "structure" => "structure",
+        _ => "timeline",
+      };
       *FAIL_BODY.lock().unwrap() = Some((phase, "main".to_owned()));
     }
     let out_path = std::env::var("RV3_STR7_OUT").expect("RV3_STR7_OUT");

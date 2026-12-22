@@ -2991,6 +2991,55 @@ fn option_member(lines: &[&Value]) -> Option<()> {
         && s["brief"] == "Its Some payload is a constant.").then_some(())
 }
 
+// Column disambiguation runs after the pattern loan group was sealed.
+// Its one optional trailing note is a separate claim about the Store's
+// exact binding. Require the original column certificate and location
+// as well as the correct dot. Keep the loan grammar unchanged.
+fn pattern_actions<'a, 'b>(
+    lines: &'a [&'b Value],
+    all: &[Value],
+) -> Result<&'a [&'b Value], &'static str> {
+    let Some((&note, actions)) = lines.split_last() else { return Ok(lines) };
+    let d = &note["fact"]["label"]["Declaration"];
+    if d.is_null() {
+        return Ok(lines);
+    }
+    let wrong = "different pattern declaration";
+    let start = actions.first().ok_or(wrong)?;
+    let dest = &start["fact"]["dest"];
+    let name = dest["name"].as_str().ok_or(wrong)?;
+    let site = &d["site"];
+    let mut at = format!("L{}", site["line"].as_u64().ok_or(wrong)?);
+    if !site["column"].is_null() {
+        write!(at, ":C{}", site["column"].as_u64().ok_or(wrong)?).unwrap();
+    }
+    let shared = note["scope_anchor"] == start["id"]
+        && ["arm", "cue", "label", "brief_label"].iter().all(|&k| note[k] == start[k]);
+    let plain = ["arm", "cue", "label", "brief_label", "scope_anchor"]
+        .iter().all(|&k| note[k].is_null());
+    if note["fact"]["kind"] != "Caption" || d["place"] != *dest
+        || !d["alias"].is_null() || !d["hash"].is_u64() || site["inline"] != false
+        || !(plain || shared)
+        || ["body", "panel", "mark", "node", "role", "witness", "home", "view",
+            "window", "order", "route", "context"].iter().any(|&k| note[k] != start[k])
+        || ["phrase", "contrast", "both", "capture", "departure", "expansion"]
+            .iter().any(|&k| !note[k].is_null())
+        || note["explain"] != format!("{name} was declared on {at}.")
+        || note["brief"] != format!("{name} from {at}.")
+        || !all.iter().any(|r| {
+            let header = &r["fact"]["label"]["Column"];
+            r["role"] == "header" && r["node"] != note["node"]
+                && r["body"] == note["body"] && r["panel"] == note["panel"]
+                && r["fact"]["kind"] == "Caption" && header["bracket"] == false
+                && header["hash"] == d["hash"] && header["place"] == *dest
+                && header["declaration"] == *site
+        })
+    {
+        return Err(wrong);
+    }
+    Ok(actions)
+}
+
 fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
     for (i,r) in lines.iter().enumerate() {
         if !r["drop_sequence"].is_null(){
@@ -3317,6 +3366,7 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             continue
         }
         if r["phrase"]=="PatternReference"{
+            let lines = pattern_actions(lines, all)?;
             let &[start, last, end, ref rest @ ..]=lines else{return Err("missing pattern use")};
             let dest=&f["dest"];
             let h=&r["interval"];
@@ -4115,17 +4165,36 @@ pub(super) fn audit(
     approved: &[Value],
     submitted: &[Value],
 ) -> Result<(), &'static str> {
-    if approved != submitted {
+    let failed = rejections(old, new, approved, submitted)?;
+    failed.values().next().map_or(Ok(()), |&reason| Err(reason))
+}
+
+// A broken correspondence between documents cannot be localized. With
+// that correspondence intact, identify every failing *element*, never
+// just a mark name (which two physical occurrences may share). The
+// caller must serialize and audit the surviving proofs from scratch.
+pub(super) fn rejections(
+    old: &Document<'_>,
+    new: &str,
+    approved: &[Value],
+    submitted: &[Value],
+) -> Result<BTreeMap<usize, &'static str>, &'static str> {
+    if approved.len() != submitted.len() {
         return Err("changed proof record");
     }
     let doc = Document::parse(new).map_err(|_| "invalid V2 XML")?;
     let mut before = old.descendants().filter(|n| n.is_element());
     let mut marks = BTreeMap::<usize, Vec<_>>::new();
-    for r in approved {
-        marks
-            .entry(r["node"].as_u64().ok_or("no node")? as usize)
-            .or_default()
-            .push(r);
+    let mut failed = BTreeMap::new();
+    for (r, sent) in approved.iter().zip(submitted) {
+        let node = r["node"].as_u64().ok_or("no node")? as usize;
+        if r != sent {
+            if ["id", "node", "panel"].iter().any(|&key| r[key] != sent[key]) {
+                return Err("changed proof record");
+            }
+            failed.insert(node, "changed proof record");
+        }
+        marks.entry(node).or_default().push(r);
     }
     for (i, n) in doc.descendants().filter(|n| n.is_element()).enumerate() {
         let orig = before.next().ok_or("extra element")?;
@@ -4135,180 +4204,200 @@ pub(super) fn audit(
         if PRIVATE.iter().any(|a| n.has_attribute(*a)) {
             return Err("private attribute survived");
         }
-        let trigger = |n: Node<'_, '_>| {
-            n.attribute("class")
-                .is_some_and(|c| c.split_whitespace().any(|v| v == "tooltip-trigger"))
-        };
-        let highlights=|n: Node<'_, '_>|n.attribute("class").is_some_and(|c|c.split_whitespace().any(|v|v=="fn-trigger"));
-        if highlights(n)!=(highlights(orig)&&marks.contains_key(&i)){
-            return Err("incorrect function hover target");
-        }
         let Some(lines) = marks.remove(&i) else {
+            if highlights(n) {
+                return Err("incorrect function hover target");
+            }
             if trigger(n) || [TEXT, BRIEF, IDS, BEFORE].iter().any(|a| n.has_attribute(*a)) {
                 return Err("unauthorized tooltip");
             }
             continue;
         };
-        if (trigger(n)||highlights(n)) && (!trigger(n) || [TEXT,BRIEF].iter().any(|a|n.attribute(*a).is_none_or(|s|s.trim().is_empty()))){
-            return Err("active hover without both styles")
-        }
-        if trigger(orig) != trigger(n) {
-            return Err("lost tooltip trigger");
-        }
-        let mut ids = String::new();
-        let (mut explain, mut brief) = (String::new(), String::new());
-        if lines.iter().any(|r| r["fact"]["kind"] == "BreakInputs") {
-            break_receipt(&lines, approved).ok_or("wrong alternative break inputs")?;
-        }
-        phrases(&lines,approved)?;
-        for r in &lines {
-            if !r["guarded_move"].is_null() {
-                guarded_move(r,approved).ok_or("wrong switch on a conditional move")?;
-            }
-            if !r["bound_exit"].is_null() {
-                bound_exit(n, r).ok_or("wrong binding or early exit")?;
-            }
-            if !r["match_write"].is_null() {
-                match_write(n, r).ok_or("match assignment outside its closing dot")?;
-            }
-        }
-        for r in &lines {
-            if !r["guard_departure"].is_null() {
-                guard_departure(n,r,approved).ok_or("wrong guard departure")?;
-            }
-            if !r["field_borrows"].is_null() {
-                projected_fields(n, r, approved).ok_or("field borrow does not support its restriction")?;
-            }
-            if !r["owner_after_call"].is_null() {
-                checked_return_stroke(n, r).ok_or("wrong ownership after return")?;
-            }
-        }
-        let head=lines[0];
-        let target = head["before_dot"].as_str();
-        if n.attribute(BEFORE) != target
-            || target.is_some() && head["role"] != "call"
-            || lines[1..].iter().any(|r| !r["before_dot"].is_null()) {
-            return Err("wrong position in shared tooltip");
-        }
-        if lines.iter().any(|r|r["shared_frontier"]==true) {
-            let label=&head["cue"]["Frontier"]["label"];
-            let lead=head["label"].as_str().ok_or("missing frontier heading")?;
-            if head["shared_frontier"]==true || !head["arm"].is_null()
-                || !(label["ShortCircuit"].is_array() || label["Inner"].is_object() || label=="Wildcard")
-                || lead.is_empty() || !head["explain"].as_str().is_some_and(|s|s.starts_with(lead))
-                || !head["brief"].as_str().is_some_and(|s|s.starts_with(lead))
-                || lines.iter().skip(1).any(|q|!q["scope_anchor"].is_null()
-                    || ["body","arm","cue","node","panel"].iter().any(|&k|q[k]!=head[k])
-                    || if q["fact"]["kind"]=="CopyBehavior" {
-                        !q["label"].is_null() || !q["shared_frontier"].is_null()
-                    } else {
-                        q["shared_frontier"]!=true || !q["standalone"].is_array()
-                            || ["label","qualifier","brief_qualifier"].iter().any(|&k|q[k]!=head[k])
-                    })
-            {
-                return Err("different frontier on shared dot");
-            }
-        }
-        if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
-            // A later scope end on a conditional departure needs its
-            // own visible qualifier, even on the identical MIR edge.
-            for r in &lines[1..] {
-                let f = &r["fact"];
-                if lines[0]["fact"]["kind"] == "Store"
-                    && (lines[0]["fact"]["origin"]["Aggregate"].is_object()
-                        || lines[0]["mark"].as_str().is_some_and(|s| s.contains(":dot:staged_init")))
-                    && (f["kind"] == "Store" || f["delivery"]["source_side"] == false
-                        && f["delivery"]["destination"]["Binding"].is_object())
-                    && r["label"] != "On each pass, "
-                {
-                    return Err("shared conditional receipt");
-                }
-                let scope = matches!(f["kind"].as_str(), Some("StorageEnd" | "NoPayload"))
-                    || f["kind"] == "Drop" && !f["scope_resource"].is_null();
-                if !scope {
-                    continue;
-                }
-                let item = r["cue"]["Enum"]["choice"]["Next"] == "Some";
-                let local = r["arm_local_exit"].is_number()
-                    && r["arm_local_exit"] == f["place"]["id"]["local"]
-                    && f["place"]["id"]["projection"].as_array().is_some_and(Vec::is_empty)
-                    && (r["cue"]["Enum"]["choice"]["Variant"].is_string()
-                        || r["cue"]["Pattern"]["otherwise"] == false);
-                let returning = r["early_exits"].as_array().is_some_and(|xs|
-                    xs.iter().any(|exit| !item || exit[1] == true));
-                if !r["return_operand"].is_null() {
-                    return_operand(&lines, n).ok_or("shared conditional scope end")?;
-                    continue;
-                }
-                if !r["jump_origin"].is_null() || returning || !(item || local) {
-                    return Err("shared conditional scope end");
-                }
-            }
-            let prefix=head["label"].as_str().ok_or("no arm heading")?;
-            if prefix.is_empty() || head["arm"].is_null() || head["cue"].is_null()
-                || !head["explain"].as_str().is_some_and(|s|s.starts_with(prefix))
-                || !head["brief"].as_str().is_some_and(|s|s.starts_with(prefix))
-                || lines.iter().skip(1).any(|r|r["scope_anchor"]!=head["id"]
-                    || ["body","arm","cue","label","qualifier","brief_qualifier"].iter().any(|&k|r[k]!=head[k])) {
-                return Err("unproved common arm");
-            }
-        }
-        for r in lines {
-            if let Some(here) = r["jump_here"].as_array() {
-                let [line, kind] = here.as_slice() else { return Err("invalid same-row jump") };
-                let line = line.as_u64().ok_or("invalid same-row jump")?;
-                let kind = kind.as_str().ok_or("invalid same-row jump")?;
-                let heading = format!("On the {kind} at L{line}, ");
-                if !matches!(kind, "break"|"continue") || !r["jump_origin"].is_string()
-                    || n.attribute("data-rv-line").and_then(|s| s.parse().ok()) != Some(line)
-                    || r["fact"]["kind"] != "Drop" || r["fact"]["scope_resource"].is_null()
-                    || !r["jump_dot"].is_null() || r["label"] == "On this path, "
-                    || r["label"].as_str().is_some_and(|s| s.starts_with("On the break at ")
-                        || s.starts_with("On the continue at ")) && r["label"] != heading
-                {
-                    return Err("invalid same-row jump");
-                }
-            }
-            let binding = &r["pending_reference"];
-            if !binding.is_null() {
-                let place = &r["fact"]["place"];
-                let row = |attr| n.attribute(attr).and_then(|s| s.parse::<u64>().ok());
-                let start = row("data-rv-line").ok_or("no reference row")?;
-                let end = row("data-rv-line-end").unwrap_or(start);
-                if r["fact"]["kind"] != "ReferenceType" || place["ty"] != "SharedRef"
-                    || !place["id"]["projection"].as_array().is_some_and(Vec::is_empty)
-                    || !binding["first"].as_u64().is_some_and(|a|a <= start)
-                    || !binding["last"].as_u64().is_some_and(|z|start < z && start <= end && end <= z)
-                {
-                    return Err("reference outside initializer")
-                }
-            }
-            if r["mark"].as_str() != n.attribute("data-rv-id")
-                || r["role"].as_str() != n.attribute("data-rv-kind")
-            {
-                return Err("wrong proof attachment");
-            }
-            if !ids.is_empty() {
-                ids.push(' ');
-                explain.push(' ');
-                brief.push(' ');
-            }
-            let (a, b) = (explain.len(), brief.len());
-            let z = check_line(r, "explain", "range", a)?;
-            let y = check_line(r, "brief", "brief_range", b)?;
-            explain.push_str(r["explain"].as_str().unwrap());
-            brief.push_str(r["brief"].as_str().unwrap());
-            write!(ids, "{}:{a}-{z}:{b}-{y}", r["id"]).unwrap();
-        }
-        if n.attribute(TEXT) != Some(escape(&explain).as_str())
-            || n.attribute(BRIEF) != Some(escape(&brief).as_str())
-            || n.attribute(IDS) != Some(ids.as_str())
-        {
-            return Err("wrong text, range or proof on mark");
+        if let Err(reason) = check_mark(n, orig, lines, approved) {
+            failed.entry(i).or_insert(reason);
         }
     }
     if before.next().is_some() || !marks.is_empty() {
         return Err("missing element");
+    }
+    Ok(failed)
+}
+
+fn trigger(n: Node<'_, '_>) -> bool {
+    n.attribute("class")
+        .is_some_and(|c| c.split_whitespace().any(|v| v == "tooltip-trigger"))
+}
+
+fn highlights(n: Node<'_, '_>) -> bool {
+    n.attribute("class")
+        .is_some_and(|c| c.split_whitespace().any(|v| v == "fn-trigger"))
+}
+
+fn check_mark(
+    n: Node<'_, '_>,
+    orig: Node<'_, '_>,
+    lines: Vec<&Value>,
+    approved: &[Value],
+) -> Result<(), &'static str> {
+    if highlights(n) != highlights(orig) {
+        return Err("incorrect function hover target");
+    }
+    if (trigger(n)||highlights(n)) && (!trigger(n) || [TEXT,BRIEF].iter().any(|a|n.attribute(*a).is_none_or(|s|s.trim().is_empty()))){
+        return Err("active hover without both styles")
+    }
+    if trigger(orig) != trigger(n) {
+        return Err("lost tooltip trigger");
+    }
+    let mut ids = String::new();
+    let (mut explain, mut brief) = (String::new(), String::new());
+    if lines.iter().any(|r| r["fact"]["kind"] == "BreakInputs") {
+        break_receipt(&lines, approved).ok_or("wrong alternative break inputs")?;
+    }
+    phrases(&lines,approved)?;
+    for r in &lines {
+        if !r["guarded_move"].is_null() {
+            guarded_move(r,approved).ok_or("wrong switch on a conditional move")?;
+        }
+        if !r["bound_exit"].is_null() {
+            bound_exit(n, r).ok_or("wrong binding or early exit")?;
+        }
+        if !r["match_write"].is_null() {
+            match_write(n, r).ok_or("match assignment outside its closing dot")?;
+        }
+    }
+    for r in &lines {
+        if !r["guard_departure"].is_null() {
+            guard_departure(n,r,approved).ok_or("wrong guard departure")?;
+        }
+        if !r["field_borrows"].is_null() {
+            projected_fields(n, r, approved).ok_or("field borrow does not support its restriction")?;
+        }
+        if !r["owner_after_call"].is_null() {
+            checked_return_stroke(n, r).ok_or("wrong ownership after return")?;
+        }
+    }
+    let head=lines[0];
+    let target = head["before_dot"].as_str();
+    if n.attribute(BEFORE) != target
+        || target.is_some() && head["role"] != "call"
+        || lines[1..].iter().any(|r| !r["before_dot"].is_null()) {
+        return Err("wrong position in shared tooltip");
+    }
+    if lines.iter().any(|r|r["shared_frontier"]==true) {
+        let label=&head["cue"]["Frontier"]["label"];
+        let lead=head["label"].as_str().ok_or("missing frontier heading")?;
+        if head["shared_frontier"]==true || !head["arm"].is_null()
+            || !(label["ShortCircuit"].is_array() || label["Inner"].is_object() || label=="Wildcard")
+            || lead.is_empty() || !head["explain"].as_str().is_some_and(|s|s.starts_with(lead))
+            || !head["brief"].as_str().is_some_and(|s|s.starts_with(lead))
+            || lines.iter().skip(1).any(|q|!q["scope_anchor"].is_null()
+                || ["body","arm","cue","node","panel"].iter().any(|&k|q[k]!=head[k])
+                || if q["fact"]["kind"]=="CopyBehavior" {
+                    !q["label"].is_null() || !q["shared_frontier"].is_null()
+                } else {
+                    q["shared_frontier"]!=true || !q["standalone"].is_array()
+                        || ["label","qualifier","brief_qualifier"].iter().any(|&k|q[k]!=head[k])
+                })
+        {
+            return Err("different frontier on shared dot");
+        }
+    }
+    if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
+        // A later scope end on a conditional departure needs its
+        // own visible qualifier, even on the identical MIR edge.
+        for r in &lines[1..] {
+            let f = &r["fact"];
+            if lines[0]["fact"]["kind"] == "Store"
+                && (lines[0]["fact"]["origin"]["Aggregate"].is_object()
+                    || lines[0]["mark"].as_str().is_some_and(|s| s.contains(":dot:staged_init")))
+                && (f["kind"] == "Store" || f["delivery"]["source_side"] == false
+                    && f["delivery"]["destination"]["Binding"].is_object())
+                && r["label"] != "On each pass, "
+            {
+                return Err("shared conditional receipt");
+            }
+            let scope = matches!(f["kind"].as_str(), Some("StorageEnd" | "NoPayload"))
+                || f["kind"] == "Drop" && !f["scope_resource"].is_null();
+            if !scope {
+                continue;
+            }
+            let item = r["cue"]["Enum"]["choice"]["Next"] == "Some";
+            let local = r["arm_local_exit"].is_number()
+                && r["arm_local_exit"] == f["place"]["id"]["local"]
+                && f["place"]["id"]["projection"].as_array().is_some_and(Vec::is_empty)
+                && (r["cue"]["Enum"]["choice"]["Variant"].is_string()
+                    || r["cue"]["Pattern"]["otherwise"] == false);
+            let returning = r["early_exits"].as_array().is_some_and(|xs|
+                xs.iter().any(|exit| !item || exit[1] == true));
+            if !r["return_operand"].is_null() {
+                return_operand(&lines, n).ok_or("shared conditional scope end")?;
+                continue;
+            }
+            if !r["jump_origin"].is_null() || returning || !(item || local) {
+                return Err("shared conditional scope end");
+            }
+        }
+        let prefix=head["label"].as_str().ok_or("no arm heading")?;
+        if prefix.is_empty() || head["arm"].is_null() || head["cue"].is_null()
+            || !head["explain"].as_str().is_some_and(|s|s.starts_with(prefix))
+            || !head["brief"].as_str().is_some_and(|s|s.starts_with(prefix))
+            || lines.iter().skip(1).any(|r|r["scope_anchor"]!=head["id"]
+                || ["body","arm","cue","label","qualifier","brief_qualifier"].iter().any(|&k|r[k]!=head[k])) {
+            return Err("unproved common arm");
+        }
+    }
+    for r in lines {
+        if let Some(here) = r["jump_here"].as_array() {
+            let [line, kind] = here.as_slice() else { return Err("invalid same-row jump") };
+            let line = line.as_u64().ok_or("invalid same-row jump")?;
+            let kind = kind.as_str().ok_or("invalid same-row jump")?;
+            let heading = format!("On the {kind} at L{line}, ");
+            if !matches!(kind, "break"|"continue") || !r["jump_origin"].is_string()
+                || n.attribute("data-rv-line").and_then(|s| s.parse().ok()) != Some(line)
+                || r["fact"]["kind"] != "Drop" || r["fact"]["scope_resource"].is_null()
+                || !r["jump_dot"].is_null() || r["label"] == "On this path, "
+                || r["label"].as_str().is_some_and(|s| s.starts_with("On the break at ")
+                    || s.starts_with("On the continue at ")) && r["label"] != heading
+            {
+                return Err("invalid same-row jump");
+            }
+        }
+        let binding = &r["pending_reference"];
+        if !binding.is_null() {
+            let place = &r["fact"]["place"];
+            let row = |attr| n.attribute(attr).and_then(|s| s.parse::<u64>().ok());
+            let start = row("data-rv-line").ok_or("no reference row")?;
+            let end = row("data-rv-line-end").unwrap_or(start);
+            if r["fact"]["kind"] != "ReferenceType" || place["ty"] != "SharedRef"
+                || !place["id"]["projection"].as_array().is_some_and(Vec::is_empty)
+                || !binding["first"].as_u64().is_some_and(|a|a <= start)
+                || !binding["last"].as_u64().is_some_and(|z|start < z && start <= end && end <= z)
+            {
+                return Err("reference outside initializer")
+            }
+        }
+        if r["mark"].as_str() != n.attribute("data-rv-id")
+            || r["role"].as_str() != n.attribute("data-rv-kind")
+        {
+            return Err("wrong proof attachment");
+        }
+        if !ids.is_empty() {
+            ids.push(' ');
+            explain.push(' ');
+            brief.push(' ');
+        }
+        let (a, b) = (explain.len(), brief.len());
+        let z = check_line(r, "explain", "range", a)?;
+        let y = check_line(r, "brief", "brief_range", b)?;
+        explain.push_str(r["explain"].as_str().unwrap());
+        brief.push_str(r["brief"].as_str().unwrap());
+        write!(ids, "{}:{a}-{z}:{b}-{y}", r["id"]).unwrap();
+    }
+    if n.attribute(TEXT) != Some(escape(&explain).as_str())
+        || n.attribute(BRIEF) != Some(escape(&brief).as_str())
+        || n.attribute(IDS) != Some(ids.as_str())
+    {
+        return Err("wrong text, range or proof on mark");
     }
     Ok(())
 }

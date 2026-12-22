@@ -12,6 +12,8 @@ mod staged_geometry;
 mod temporary_receipts;
 #[path = "tooltip_v2/shadow_identity.rs"]
 mod shadow_identity;
+#[path = "tooltip_v2/pattern_declarations.rs"]
+mod pattern_declarations;
 #[path = "tooltip_v2/constructed_members.rs"]
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]

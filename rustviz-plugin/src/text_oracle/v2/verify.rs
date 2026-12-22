@@ -85,6 +85,7 @@ pub(super) mod converted_argument;
 pub(super) use pointer_input::PointerInput;
 mod receipts;
 pub(super) mod receiver_order;
+pub(super) mod recovery;
 mod runtime;
 mod selection;
 pub(super) use selection::Written;

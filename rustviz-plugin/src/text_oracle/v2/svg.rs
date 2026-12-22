@@ -531,7 +531,7 @@ pub(super) fn emit<'tcx>(
     verify::lifetimes::expand(&mut proofs);
     let mut claimed = BTreeSet::new();
     let mut occupied = BTreeMap::new();
-    let mut expected = BTreeMap::<usize, Print>::new();
+    let mut failed = BTreeMap::new();
     // A coroutine body may explain a future only after a separate
     // direct call receipt proves its exact creation and destination.
     let creations:BTreeSet<_>=proofs.iter().filter_map(|p|{
@@ -601,117 +601,172 @@ pub(super) fn emit<'tcx>(
         verify::captions::group_pairs(&mut log.printed,first);
         marks::consecutive_calls(&nodes, &mut log.printed[first..]);
         verify::receiver_order::shared_calls(&nodes, &mut log.printed, first);
-        verify::short_guard::continuations(&mut log.printed, first)?;
+        verify::short_guard::continuations(&mut log.printed, first, &mut failed);
         // Receiver order decides which proof introduces the heading.
         templates::shared_lazy_heading(&mut log.printed[first..]);
     }
-    // One arm heading can scope an entire mark. Never infer shared
-    // scope from identical prose, or across an intervening other
-    // path. Compare MIR body, directed edge and the whole certificate.
-    let mut heads=BTreeMap::new();
-    let mut mixed=BTreeSet::new();
-    let mut separate = verify::receiver_order::copied_loans(&nodes, &log.printed, first);
-    // A break may refer back to a move on the dot for an earlier call.
-    // A heading only on the borrow leaves the later loss of access
-    // sounding unconditional. A physical dot has one common heading
-    // or separate headings on all its proofs, including the move.
-    let prior: BTreeSet<_> = log.printed[first..].iter().filter_map(|p| {
-        p.execution.prior_transfer.as_ref()?;
-        let Fact::Move { source, .. } = p.fact() else { return None };
-        let MarkWitness::Point(Cut::At(at)) = p.domain().witness else { return None };
-        Some((p.domain().body.def_index(), p.arm()?, at, &source.id))
-    }).collect();
-    for (id,p) in log.printed.iter().enumerate().skip(first) {
-        let head=*heads.entry(p.node()).or_insert(id);
-        let a=&log.printed[head];
-        if let (Fact::Borrow { loan, .. }, Fact::Consumed { source, .. },
-                Some(arm), MarkWitness::Point(Cut::At(at))) =
-            (a.fact(), p.fact(), p.arm(), &p.domain().witness)
-        {
-            if source.id.contains(&loan.source.id) &&
-                prior.contains(&(p.domain().body.def_index(), arm, *at, &source.id)) {
-                separate.insert(p.node());
+    // Do not re-plan from a smaller set of facts. In particular, a
+    // different proof must never take over a rejected physical mark.
+    // Each retry removes a nonempty set, including any linked captions,
+    // then reconstructs the two styles and their independent grants.
+    let gaps = log.gaps.len();
+    let mut withheld = BTreeMap::new();
+    loop {
+        if !failed.is_empty() {
+            verify::recovery::discard(&mut log.printed, first, &mut failed)?;
+            log.records.truncate(first);
+            log.gaps.truncate(gaps);
+            for (i, reason) in failed {
+                let mark = nodes[i].attribute("data-rv-id").unwrap_or("(unlabeled)");
+                log.errors.push(format!("{panel} node {i} ({mark}): {reason}"));
+                withheld.insert(i, reason);
             }
         }
-        if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
-            || p.domain().body.def_index()!=a.domain().body.def_index()
-            || p.cue().is_none() || (id != head && separate_clause(a,p))
-            || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
-            mixed.insert(p.node());
-        }
-    }
-    // A long path can be the same witness for scores of columns.
-    // Memoize only its exact Debug encoding, by body and full structural
-    // value. Keep independent tables for emission and validation.
-    let mut encoded = BTreeMap::new();
-    for (id,p) in log.printed.iter().enumerate().skip(first) {
-        let head=heads[&p.node()];
-        let anchor=(id!=head && !mixed.contains(&p.node()) && !separate.contains(&p.node())).then_some(head);
-        let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
-        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor,&mut encoded));
-    }
-    let mut out = String::with_capacity(xml.len());
-    let mut pos = 0;
-    for (i, n) in nodes.iter().enumerate() {
-        for a in n.attributes() {
-            let replacement = if a.name() == TEXT {
-                if let Some(p) = expected.get(&i) {
-                    p.attrs()
-                } else {
-                    log.gaps.push(json!({"panel":panel,"node":i,"mark":n.attribute("data-rv-id"),"role":n.attribute("data-rv-kind"),
-                        "questions":unanswered.get(&i),"reason":if planned.contains(&i){"no distinct proof"}else{"no supported home"}}));
-                    String::new()
-                }
-            } else if a.name() == "class"
-                && !expected.contains_key(&i)
-                && a.value().split_whitespace().any(|v| matches!(v,"tooltip-trigger"|"fn-trigger"))
+        let mut expected = BTreeMap::<usize, Print>::new();
+        // One arm heading can scope an entire mark. Never infer shared
+        // scope from identical prose, or across an intervening other
+        // path. Compare MIR body, directed edge and the whole certificate.
+        let mut heads=BTreeMap::new();
+        let mut mixed=BTreeSet::new();
+        let mut separate = verify::receiver_order::copied_loans(&nodes, &log.printed, first);
+        // A break may refer back to a move on the dot for an earlier call.
+        // A heading only on the borrow leaves the later loss of access
+        // sounding unconditional. A physical dot has one common heading
+        // or separate headings on all its proofs, including the move.
+        let prior: BTreeSet<_> = log.printed[first..].iter().filter_map(|p| {
+            p.execution.prior_transfer.as_ref()?;
+            let Fact::Move { source, .. } = p.fact() else { return None };
+            let MarkWitness::Point(Cut::At(at)) = p.domain().witness else { return None };
+            Some((p.domain().body.def_index(), p.arm()?, at, &source.id))
+        }).collect();
+        for (id,p) in log.printed.iter().enumerate().skip(first) {
+            let head=*heads.entry(p.node()).or_insert(id);
+            let a=&log.printed[head];
+            if let (Fact::Borrow { loan, .. }, Fact::Consumed { source, .. },
+                    Some(arm), MarkWitness::Point(Cut::At(at))) =
+                (a.fact(), p.fact(), p.arm(), &p.domain().witness)
             {
-                format!(r#"class="{}""#, escape(&inactive(a.value())))
-            } else if PRIVATE.contains(&a.name()) {
-                String::new()
-            } else {
-                continue;
-            };
-            out.push_str(&xml[pos..a.range().start]);
-            out.push_str(&replacement);
-            pos = a.range().end;
+                if source.id.contains(&loan.source.id) &&
+                    prior.contains(&(p.domain().body.def_index(), arm, *at, &source.id)) {
+                    separate.insert(p.node());
+                }
+            }
+            if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
+                || p.domain().body.def_index()!=a.domain().body.def_index()
+                || p.cue().is_none() || (id != head && separate_clause(a,p))
+                || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
+                mixed.insert(p.node());
+            }
+        }
+        // A long path can be the same witness for scores of columns.
+        // Memoize only its exact Debug encoding, by body and full structural
+        // value. Keep independent tables for emission and validation.
+        let mut encoded = BTreeMap::new();
+        for (id,p) in log.printed.iter().enumerate().skip(first) {
+            let head=heads[&p.node()];
+            let anchor=(id!=head && !mixed.contains(&p.node()) && !separate.contains(&p.node())).then_some(head);
+            let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
+            log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor,&mut encoded));
+        }
+        let mut out = String::with_capacity(xml.len());
+        let mut pos = 0;
+        for (i, n) in nodes.iter().enumerate() {
+            for a in n.attributes() {
+                let replacement = if a.name() == TEXT {
+                    if let Some(p) = expected.get(&i) {
+                        p.attrs()
+                    } else {
+                        log.gaps.push(json!({"panel":panel,"node":i,"mark":n.attribute("data-rv-id"),"role":n.attribute("data-rv-kind"),
+                            "questions":unanswered.get(&i),"reason":withheld.get(&i).copied().unwrap_or(
+                                if planned.contains(&i){"no distinct proof"}else{"no supported home"})}));
+                        String::new()
+                    }
+                } else if a.name() == "class"
+                    && !expected.contains_key(&i)
+                    && a.value().split_whitespace().any(|v| matches!(v,"tooltip-trigger"|"fn-trigger"))
+                {
+                    format!(r#"class="{}""#, escape(&inactive(a.value())))
+                } else if PRIVATE.contains(&a.name()) {
+                    String::new()
+                } else {
+                    continue;
+                };
+                out.push_str(&xml[pos..a.range().start]);
+                out.push_str(&replacement);
+                pos = a.range().end;
+            }
+        }
+        out.push_str(&xml[pos..]);
+        // Generate the audit grants from the sealed proofs in a second pass.
+        // Recompute both ranges independently of the serializer's cursor.
+        let mut granted = vec![];
+        let mut checked = BTreeMap::new();
+        let mut offsets = BTreeMap::<_, (usize, usize)>::new();
+        for (i, p) in log.printed.iter().enumerate().skip(first) {
+            let (a, c) = offsets.entry(p.node()).or_default();
+            let anchor=if *a!=0 && !separate.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
+                && p.cue().is_some() {
+                let same=|r:&verify::Proven|r.node()==p.node();
+                let mut all=log.printed[first..].iter().filter(|r|same(r)).enumerate();
+                let start = log.printed[first..i].iter().find(|r|same(r)).unwrap();
+                if all.all(|(pos,r)| (pos == 0 || !separate_clause(start,r))
+                    && r.domain().body.def_index()==p.domain().body.def_index()
+                    && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
+                    log.printed[first..i].iter().position(same).map(|n|first+n)
+                }else{None}
+            }else{None};
+            let (e,b)=templates::sentence(p,anchor.is_some());
+            granted.push(record(
+                p,
+                i,
+                nodes[p.node()],
+                panel,
+                [*a, *a + e.len()],
+                [*c, *c + b.len()],
+                anchor,
+                &mut checked,
+            ));
+            *a += e.len() + 1;
+            *c += b.len() + 1;
+        }
+        #[cfg(test)]
+        if panel == "timeline" && withheld.is_empty() {
+            // Damage only the submitted XML. Use a specific witness to
+            // exercise transitive failures across different marks.
+            let inject = |phase| bodies.iter().any(|b|
+                crate::injected(phase, &tcx.def_path_str(b.function.body)));
+            if inject("mark") || inject("formatting") || inject("related") {
+                let intro = granted.iter().find(|r| r["phrase"] == "PatternReference").unwrap();
+                let target = if inject("related") {
+                    let original = granted.iter()
+                        .find_map(|r| r["fact"]["label"]["Related"]["original"].as_u64()).unwrap();
+                    granted.iter().find(|r| r["id"] == original).unwrap()
+                } else if inject("formatting") {
+                    let end = granted.iter().find(|r|
+                        r["node"] == intro["node"] && r["phrase"] == "PatternEnds").unwrap();
+                    granted.iter().find(|r| r["fact"]["kind"] == "Borrow"
+                        && r["fact"]["loan"] == end["fact"]["loan"]).unwrap()
+                } else { intro };
+                let node = target["node"].as_u64().unwrap() as usize;
+                let key = format!(r#"{IDS}="{}""#, expected[&node].ids);
+                assert!(out.contains(&key));
+                out = out.replacen(&key, &format!(r#"{IDS}="invalid""#), 1);
+            }
+            if inject("structure") {
+                out.push_str("<svg/>");
+            }
+        }
+        let sent = &log.records[first..];
+        match audit(doc, &out, &granted, sent) {
+            Ok(()) => return Ok(out),
+            Err(reason) => {
+                failed = rejections(doc, &out, &granted, sent)?;
+                if failed.is_empty() {
+                    return Err(reason);
+                }
+            }
         }
     }
-    out.push_str(&xml[pos..]);
-    // Generate the audit grants from the sealed proofs in a second pass.
-    // Recompute both ranges independently of the serializer's cursor.
-    let mut granted = vec![];
-    let mut checked = BTreeMap::new();
-    let mut offsets = BTreeMap::<_, (usize, usize)>::new();
-    for (i, p) in log.printed.iter().enumerate().skip(first) {
-        let (a, c) = offsets.entry(p.node()).or_default();
-        let anchor=if *a!=0 && !separate.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
-            && p.cue().is_some() {
-            let same=|r:&verify::Proven|r.node()==p.node();
-            let mut all=log.printed[first..].iter().filter(|r|same(r)).enumerate();
-            let start = log.printed[first..i].iter().find(|r|same(r)).unwrap();
-            if all.all(|(pos,r)| (pos == 0 || !separate_clause(start,r))
-                && r.domain().body.def_index()==p.domain().body.def_index()
-                && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
-                log.printed[first..i].iter().position(same).map(|n|first+n)
-            }else{None}
-        }else{None};
-        let (e,b)=templates::sentence(p,anchor.is_some());
-        granted.push(record(
-            p,
-            i,
-            nodes[p.node()],
-            panel,
-            [*a, *a + e.len()],
-            [*c, *c + b.len()],
-            anchor,
-            &mut checked,
-        ));
-        *a += e.len() + 1;
-        *c += b.len() + 1;
-    }
-    audit(doc, &out, &granted, &log.records[first..])?;
-    Ok(out)
 }
 
 fn record<'a>(

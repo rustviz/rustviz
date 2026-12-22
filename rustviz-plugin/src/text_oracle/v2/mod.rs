@@ -1917,9 +1917,8 @@ enum Access {
     ExclusiveLoan,
 }
 
-/// Replaces every caption with checked V2 text. A panel whose text can't be
-/// written has no captions at all; the second value then says so, for the
-/// user to read.
+/// Replace each caption with checked V2 text. Report any rejected
+/// marks to the user. A broken panel mapping invalidates the panel.
 pub(crate) fn finish<'tcx>(
     tcx: TyCtxt<'tcx>,
     code: &mut String,
@@ -1940,6 +1939,8 @@ pub(crate) fn finish<'tcx>(
     // No fall-through to unchecked prose, including on malformed input.
     let tokens = marks::FunctionTokens::read(code);
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
+        let first = audit.records.len();
+        let before = audit.errors.len();
         let result = if bodies.iter().any(|b| crate::injected(panel, &tcx.def_path_str(b.function.body))) {
             Err("injected failure")
         } else {
@@ -1947,13 +1948,19 @@ pub(crate) fn finish<'tcx>(
         };
         match result {
             Ok(s) => {
-                // (No caption left, whatever the reason: say it.)
-                if svg::captioned(xml) && !svg::captioned(&s) {
+                let missing = audit.errors.len() - before;
+                if missing > 0 {
+                    let noun = if missing == 1 { "mark" } else { "marks" };
+                    failed.push(format!("{panel} panel: could not check {missing} {noun}"));
+                } else if svg::captioned(xml) && !svg::captioned(&s) {
                     failed.push(format!("{panel} panel: no caption could be checked"));
                 }
                 *xml = s
             }
             Err(reason) => {
+                // The census credits only words present in the output.
+                audit.records.truncate(first);
+                audit.printed.truncate(first);
                 audit.errors.push(format!("{panel} {reason}"));
                 failed.push(format!("{panel} panel: {reason}"));
                 // Preserve the layout but never expose unchecked V1 text.

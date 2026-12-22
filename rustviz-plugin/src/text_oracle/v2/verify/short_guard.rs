@@ -439,7 +439,8 @@ impl Compiler<'_, '_> {
 pub(in super::super) fn continuations(
     out: &mut Vec<Proven>,
     first: usize,
-) -> Result<(), &'static str> {
+    failed: &mut BTreeMap<usize, &'static str>,
+) {
     let mut occupied = BTreeSet::new();
     for i in first..out.len() {
         let p = &out[i];
@@ -447,10 +448,12 @@ pub(in super::super) fn continuations(
             continue;
         };
         let Fact::End { loan, .. } = p.fact() else {
-            return Err("guard release without a loan");
+            failed.insert(p.node, "guard release without a loan");
+            continue;
         };
         if !occupied.insert(p.node) || out[i + 1..].iter().any(|q| q.node == p.node) {
-            return Err("interleaved guard outcomes");
+            failed.insert(p.node, "interleaved guard outcomes");
+            continue;
         }
         let entry = Cut::Before(guard.entry);
         let mut domain = p.domain.clone();
@@ -484,5 +487,4 @@ pub(in super::super) fn continuations(
             },
         });
     }
-    Ok(())
 }
