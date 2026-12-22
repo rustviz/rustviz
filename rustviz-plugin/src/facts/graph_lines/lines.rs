@@ -459,8 +459,10 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         let structure = kept.iter().any(|p| p.from == n || p.to == n);
         let scope_only = what.iter().all(|w| w == "scope");
         if !structure && (scope_only || what.is_empty()) { continue; }
-        let spur = ends_here(n) && kept.iter().any(|p| p.from == n && p.state != NOTHING);
-        dots.insert(n, Dot { node: n, row: at(n), what, lane: on_line.unwrap_or(0), spur });
+        let lane = on_line.unwrap_or(0);
+        // (Its own lane goes on past the row on which that path ends.)
+        let spur = ends_here(n) && kept.iter().any(|p| p.lane == lane && p.state != NOTHING && at(p.from) <= at(n) && at(n) < at(p.to));
+        dots.insert(n, Dot { node: n, row: at(n), what, lane, spur });
     }
     let mut valued = 0;
     let mut unlined = Vec::new();
