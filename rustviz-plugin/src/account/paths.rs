@@ -502,7 +502,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// way of it: where that arm's code is.
     pub(super) fn beside(&self, spot: super::ways::Spot, line: usize, to: usize) -> Option<super::ways::Spot> {
         let mine = self.steps(spot.0, spot.1.map(|b| b.start_location()));
-        self.points.range(line + 1..to).flat_map(|(_, l)| l).find(|l| self.bodies_around(**l).iter()
+        self.points.range(line + 1..=to).flat_map(|(_, l)| l).find(|l| self.bodies_around(**l).iter()
             .any(|i| mine.iter().any(|s| matches!(s, Step::Arm(a) if a.branch == i.branch && a.index != i.index)))).map(|l| (*l, None))
     }
     /// From here the loop's test can't come again: the way leaves the loop.

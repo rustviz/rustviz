@@ -384,7 +384,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// What else still borrows this column behind the event.
     fn still(&self, e: &Event<'_>, l: &LoanInfo) -> String {
-        let (Some(p), Some(spot)) = (&l.lender_place, self.behind(e)) else { return String::new() };
+        // (Behind all this row still does: `h.r = f(&s)` can end the old one.)
+        let end = self.points.get(&e.row).into_iter().flatten().filter(|l| self.goes_on(self.point(e.ev), **l, &[]) && !self.goes_on((**l, None), e.ev.occurrence.at, &[])).last().and_then(|l| self.next_of((*l, None)).first().map(|l| (*l, None)));
+        let (Some(p), Some(spot)) = (&l.lender_place, end.or(self.behind(e))) else { return String::new() };
         let mut names: Vec<String> = vec![];
         for o in self.facts.loans.iter().filter(|o| o.loan != l.loan && self.loan(o.loan).is_some() && o.lender_place.as_ref().is_some_and(|q| p.contains(q) || q.contains(p))) {
             // (A two-phase borrow counts from its call on.)
@@ -770,6 +772,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// Who takes a value at this call, in the source's words.
     fn callee(&self, name: &str, at: Location) -> Option<String> {
         let f = call(name)?;
+        // (Only the function that is really called here.)
+        if let Some(rustc_middle::mir::TerminatorKind::Call { func, .. }) = self.body[at.block].terminator.as_ref().map(|t| &t.kind).filter(|_| at == self.body.terminator_loc(at.block)) {
+            if let Some((d, _)) = func.const_fn_def() {
+                let real = self.tcx.item_name(d).to_string();
+                let last = f.rsplit("::").next().unwrap_or(f);
+                if !real.starts_with("call") && !last.ends_with('!') && last != real && last.chars().all(|c| c.is_alphanumeric() || c == '_') { return self.callee(&format!("{real}()"), at); }
+            }
+        }
         // (`adder(t)(1)`: the function is a value without a name.)
         if f.contains('(') && f.ends_with(')') && !f.starts_with('(') { return None; }
         if self.called(f, at).is_some() { return Some(f.to_owned()); }
@@ -1496,6 +1506,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(Some(format!("{first} {until}{limits}{either}.")))
     }
 
+    /// What can be done with a place here, as a line shows it.
+    pub(super) fn permission(&self, p: &PlaceId, col: &str, spot: Spot, row: usize) -> crate::facts::marks::Shows {
+        use crate::facts::marks::Shows;
+        if !matches!(self.content(p, spot, row), Some(Told::One(Content::Has)) | None) { return Shows::NoValue; }
+        let mut kinds: Vec<(usize, bool)> = self.facts.row_plan_points.values().chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten())
+            .filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind.is_exclusive())).collect();
+        kinds.sort(); kinds.dedup();
+        kinds.retain(|(l, _)| self.in_force(*l, spot) && self.loan(*l).and_then(|l| self.span(l)).and_then(|s| self.lent(&[s], spot, row)).is_some_and(|t| t.any().into_iter().any(|x| *x)));
+        if kinds.iter().any(|k| k.1) { Shows::Lent } else if !kinds.is_empty() || self.ty(p).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not())) { Shows::ReadOnly } else { Shows::All }
+    }
     /// What holds of a reference wherever it points.
     pub(super) fn plainly(&self, p: &PlaceId) -> Option<String> {
         self.is_ref(p).then(|| self.noun(p)).flatten().map(|n| format!("{} is {}.", self.place(Some(p), "", rustc_middle::mir::START_BLOCK.start_location()), article(&n)))

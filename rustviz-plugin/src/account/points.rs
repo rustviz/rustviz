@@ -245,7 +245,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 for (_, s) in self.value(m, &a.node) { parts.push((vec![K::Element(parts.len() as u64)], s)); }
                 continue;
             }
-            if matches!(t.kind(), TyKind::Closure(..) | TyKind::FnDef(..) | TyKind::FnPtr(..)) { return unknown; }
+            if matches!(t.peel_refs().kind(), TyKind::Closure(..) | TyKind::FnDef(..) | TyKind::FnPtr(..)) { return unknown; }
             for (_, s) in self.value(m, &a.node) {
                 // (`iter.next()`: not into the iterator, into what that one goes over.)
                 let s: BTreeSet<To> = s.into_iter().flat_map(|x| match &x {
