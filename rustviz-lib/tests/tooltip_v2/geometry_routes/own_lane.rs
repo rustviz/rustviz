@@ -178,3 +178,39 @@ fn own_lane_into_the_second_operand() {
         },
     );
 }
+
+#[test]
+fn own_lane_of_an_else_if_reaches_the_outer_join() {
+    inspect_turn(
+        "else_if_value",
+        r#"fn main() {
+    let f = String::from("x");
+    let c = std::env::args().count() > 1;
+    let tf = if c {
+        String::new()
+    } else if !c {
+        println!("{}", f);
+        f
+    } else {
+        String::new()
+    };
+    println!("{}", tf);
+}
+"#,
+        |d| {
+            let mut joins = d
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-rv-id")
+                        .is_some_and(|id| id.starts_with("tf@L11:dot:branch_join"))
+                })
+                .map(continuation_point)
+                .collect::<Vec<_>>();
+            joins.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let &[outer, inner] = joins.as_slice() else {
+                panic!("{joins:?}")
+            };
+            port_ink(d, inner, outer, true);
+        },
+    );
+}

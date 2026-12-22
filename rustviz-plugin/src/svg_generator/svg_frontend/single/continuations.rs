@@ -111,9 +111,11 @@ pub(super) fn connect(
                     .get(&(parent.clone(), join))
                     .is_some_and(|e| e.events == ["branch_join"])
                 && dots.last().is_some_and(|&(r, e)| {
+                    // (An `else if`'s own arms can have met there already.)
                     r == join
-                        && e.events.contains(&"acquire")
-                        && e.identity.effects.iter().any(|t| t.role == Fx::Init)
+                        && (e.events == ["branch_join"]
+                            || e.events.contains(&"acquire")
+                                && e.identity.effects.iter().any(|t| t.role == Fx::Init))
                 })
                 && a.dots.get(&(lane.clone(), join)) == Some(&bottom)
             {
