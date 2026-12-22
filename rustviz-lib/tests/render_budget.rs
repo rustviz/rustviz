@@ -360,11 +360,11 @@ fn long_programs_render_within_budget() {
     let os = std::env::consts::OS;
     let mut over = Vec::new();
     let previous = std::env::var_os("RV3_TOOLTIP_V2");
-    for (mode, v2) in [("default", false), ("V2", true)] {
+    for (mode, v2) in [("V1 opt-out", false), ("default", true)] {
         if v2 {
-            std::env::set_var("RV3_TOOLTIP_V2", "1");
-        } else {
             std::env::remove_var("RV3_TOOLTIP_V2");
+        } else {
+            std::env::set_var("RV3_TOOLTIP_V2", "0");
         }
         for (name, budget) in BUDGETS {
             let budget = budget * scale;

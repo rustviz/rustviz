@@ -29,7 +29,7 @@ fn shared(w: &MarkWitness) -> Option<(Location, &[Choice])> {
     }
 }
 
-fn written_branch<'tcx>(
+pub(super) fn written_branch<'tcx>(
     c: &Compiler<'_, 'tcx>,
     node: roxmltree::Node<'_, '_>,
 ) -> Option<(&'tcx hir::Expr<'tcx>, usize)> {
@@ -57,7 +57,7 @@ fn written_branch<'tcx>(
     Some((expr, index))
 }
 
-fn body_of<'tcx>(expr: &'tcx hir::Expr<'tcx>, index: usize) -> Option<&'tcx hir::Expr<'tcx>> {
+pub(in super::super) fn body_of<'tcx>(expr: &'tcx hir::Expr<'tcx>, index: usize) -> Option<&'tcx hir::Expr<'tcx>> {
     match expr.kind {
         ExprKind::If(_, yes, _) if index == 0 => Some(yes),
         ExprKind::If(_, _, Some(no)) if index == 1 => Some(no),
@@ -139,14 +139,16 @@ impl<'tcx> State<'_, 'tcx> {
         node: roxmltree::Node<'_, '_>,
         rows: &marks::Rows,
     ) -> Option<()> {
-        let Fact::Access {
-            place,
-            access: Access::Moved { possible: true },
-            ..
-        } = &proof.fact
+        let Fact::Access { place, access, .. } = &proof.fact
         else {
             return None;
         };
+        let partial = matches!(access, Access::PartMoved {
+            missing: Some(_), readable: Some(_),
+        });
+        if !partial && !matches!(access, Access::Moved { possible: true }) {
+            return None;
+        }
         let w = &proof.domain.witness;
         let (at, after) = match w {
             MarkWitness::Span { from, to } => {
@@ -199,6 +201,7 @@ impl<'tcx> State<'_, 'tcx> {
         let mut work = vec![*at];
         let mut seen = BTreeSet::new();
         let mut checked = BTreeSet::new();
+        let mut checked_parts = BTreeSet::new();
         let mut real = BTreeSet::new();
         while let Some(q) = work.pop() {
             if !seen.insert(q) {
@@ -223,12 +226,80 @@ impl<'tcx> State<'_, 'tcx> {
                         real.insert((k, r));
                     } else if k == paths[0] {
                         checked.insert(r);
+                    } else {
+                        checked_parts.insert((k, r));
                     }
                 }
                 work.push(r);
             }
         }
-        if checked.len() != 1 || real.len() != 1 {
+        // An irrefutable pattern can also have *only* a checked
+        // field move. The actual arm keeps the entire owner, but
+        // the compiler rejects a whole use starting at the merge.
+        // Require the same incoming edges for parent and child.
+        if checked.is_empty() && real.is_empty() && checked_parts.len() == 1 {
+            let &(path, moved) = checked_parts.first()?;
+            let field = c.named(self.md.move_paths[path].place)?;
+            let span = c.mir.source_info(moved).span;
+            if span.is_dummy() || span.from_expansion() || c.mir[moved.block].is_cleanup
+                || !matches!(field.id.projection.as_slice(), [crate::facts::EndProjection::Field(_)])
+                || !preds.iter().any(|&q| c.real_edge(q, *at))
+                || !preds.iter().filter(|&&q| c.real_edge(q, *at)).all(|&q| {
+                    self.seek(q, true);
+                    paths.iter().all(|&i| self.init.get().contains(i) && !self.uninit.get().contains(i))
+                }) {
+                return None;
+            }
+            let line = rows.get(&c.tcx.row_of(span).0)?.0;
+            let lo = node.attribute("data-rv-line")?.parse::<usize>().ok()?;
+            let hi = node.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+            if lo >= hi || if after { line >= lo } else { !(lo..hi).contains(&line) } {
+                return None;
+            }
+            // "That line never runs" is stronger than absence of the
+            // MoveOut on executable paths. Reject a shared source row.
+            if c.reachable.iter().any(|&q| {
+                let src = c.mir.source_info(q).span.source_callsite();
+                !src.is_dummy() && rows.get(&c.tcx.row_of(src).0).is_some_and(|r| r.0 == line)
+            }) {
+                return None;
+            }
+            let other = match access {
+                Access::PartMoved { missing: Some(m), readable: Some(r) }
+                    if m == &field && place == &whole && r.id.local == field.id.local
+                    && r.id != field.id && matches!(r.id.projection.as_slice(),
+                        [crate::facts::EndProjection::Field(_)]) => Some(r.clone()),
+                Access::Moved { possible: true } if place == &field => None,
+                _ => return None,
+            };
+            let (run, _) = Self::sampling_points(c, w)?;
+            if !run.contains(at) {
+                return None;
+            }
+            for &q in &run {
+                self.seek(q, false);
+                if !self.init.get().contains(path) || !self.uninit.get().contains(path)
+                    || !self.moved_before(c, path, q) || self.reaching_move(c, path, q, true)
+                    || !at.dominates(q, c.mir.basic_blocks.dominators())
+                {
+                    return None;
+                }
+                if let Some(r) = &other {
+                    self.field_readable(c, Self::product_place(c, &r.id)?)?;
+                }
+            }
+            proof.evidence.push_str(&format!(
+                "; checked field MoveOut {path:?} at {moved:?}, real entries to {at:?} initialized, merged cuts {run:?}"
+            ));
+            if let Fact::Access { access, .. } = &mut proof.fact {
+                *access = match other {
+                    Some(readable) => Access::CheckedField { field, readable, line, merge: if after { lo } else { hi } },
+                    None => Access::CheckedMove { line, only_dead: true },
+                };
+            }
+            return Some(());
+        }
+        if partial || checked.len() != 1 || real.len() != 1 {
             return None;
         }
         let moved = *checked.first()?;
@@ -843,7 +914,7 @@ impl<'tcx> State<'_, 'tcx> {
         Some(())
     }
 
-    fn arm_ends(
+    pub(super) fn arm_ends(
         c: &Compiler<'_, 'tcx>,
         arm: rustc_span::Span,
         at: Location,
@@ -1688,7 +1759,7 @@ impl<'tcx> State<'_, 'tcx> {
         if partial && self.before_brace(c, p, node, rows).is_some() {
             return Some(());
         }
-        if !partial && !boxed && self.checked_with_part(c, p, node, rows).is_some() {
+        if !boxed && self.checked_with_part(c, p, node, rows).is_some() {
             return Some(());
         }
         let Fact::Access { place, .. } = &p.fact else {
@@ -1760,7 +1831,11 @@ impl<'tcx> State<'_, 'tcx> {
                 return None;
             }
             if let Fact::Access { access, .. } = &mut p.fact {
-                *access = Access::CheckedMove { line };
+                let only_dead = !c.reachable.iter().any(|&q| {
+                    let src = c.mir.source_info(q).span.source_callsite();
+                    !src.is_dummy() && rows.get(&c.tcx.row_of(src).0).is_some_and(|r| r.0 == line)
+                });
+                *access = Access::CheckedMove { line, only_dead };
             }
             p.evidence.push_str(&format!(
                 "; MoveOut at {moved:?} only checked, all real entries to {at:?} initialized"

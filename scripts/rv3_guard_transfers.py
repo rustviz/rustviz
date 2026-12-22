@@ -429,13 +429,13 @@ def projected_interval(b, h):
         leg = b.d.legs[b.owner, f"{g[5]}.{g[6]}"]
         part = (f"The {src.removeprefix('the ')} moved out." if style else
                 f"Moving {src} out means you can’t use {b.root(l)} as a whole.")
+        conditional = part[:1].lower() + part[1:]
         committed = only(t for t in owned if t.m.line == g[3] and t.m.lane
                          and on_attempt(b, g, t.m)
-                         and t.words[style][:2] == [(SUCCESS, ends(src, style)), ("", part)])
+                         and t.words[style][:2] == [(SUCCESS, ends(src, style)), (SUCCESS, conditional)])
         joined = [t for t in owned if t.m.line == leg[7] and not t.m.lane]
         # The common mark is optional. Any claim that it moved the
         # component must refer to the very same arm.
-        conditional = part[:1].lower() + part[1:]
         correct = all((SUCCESS, conditional) in t.words[style] for t in joined
                       if any("moved out" in s or "moving " in s.lower() for _, s in t.words[style]))
         judge(b, l, style, "guarded projection outcome",

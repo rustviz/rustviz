@@ -52,10 +52,15 @@ fn sibling_call_returns_before_the_join() {
     });
 }
 
-fn check_exits(doc: &Document<'_>, binding: &str, moved: usize, brace: usize) {
+fn check_exits(doc: &Document<'_>, binding: &str, moved: usize, brace: usize, exit: Option<&str>) {
     let dot = at(
         doc,
         &format!("{binding}@L{brace}:dot:owner_go_out_of_scope"),
+    );
+    // The failing test drops the value on a line of its own.
+    let rejected = at(
+        doc,
+        &format!("{binding}@L{brace}:dot:owner_go_out_of_scope#2"),
     );
     let transfer = at(doc, &format!("{binding}@L{moved}:dot:move"));
     for (attr, consequence, after) in [
@@ -68,7 +73,13 @@ fn check_exits(doc: &Document<'_>, binding: &str, moved: usize, brace: usize) {
     ] {
         let failed = format!("If the condition fails after binding {binding}, {binding} goes out of scope. {consequence}");
         let success = format!("After the move on L{moved}, {binding} {after}");
-        assert_eq!(dot.attribute(attr).unwrap(), format!("{failed} {success}"));
+        assert_eq!(rejected.attribute(attr).unwrap(), failed);
+        // A `break` after the move has its own clause behind it.
+        let expected = match exit {
+            Some(heading) => format!("{success} {heading}{binding} {after}"),
+            None => success,
+        };
+        assert_eq!(dot.attribute(attr).unwrap(), expected);
         let moved_words = transfer.attribute(attr).unwrap();
         assert!(
             moved_words.starts_with("When ") && moved_words.contains(binding),
@@ -81,7 +92,7 @@ fn check_exits(doc: &Document<'_>, binding: &str, moved: usize, brace: usize) {
 fn condition_failed_before_drop_call() {
     // Some then either false edge drops _6. Once L3 has moved _6
     // into the argument, &x gives E0382 and no scope drop can run.
-    inspect("dropchain", DROPCHAIN, |doc| check_exits(doc, "x", 3, 4));
+    inspect("dropchain", DROPCHAIN, |doc| check_exits(doc, "x", 3, 4, None));
 }
 
 #[test]
@@ -90,8 +101,8 @@ fn condition_failed_after_one_or_two_bindings() {
     // reaches its destructor only on the final false comparison.
     // Moving both into the tuple makes &x fail with E0382.
     inspect("chain", CHAIN, |doc| {
-        check_exits(doc, "x", 6, 7);
-        check_exits(doc, "y", 6, 7);
+        check_exits(doc, "x", 6, 7, None);
+        check_exits(doc, "y", 6, 7, None);
     });
 }
 
@@ -100,12 +111,12 @@ fn loop_condition_failed_or_body_moved() {
     // A failed guard drops _8. L3 instead moves _8 to _13 on
     // the body edge. &s after push gives E0382. Keep break distinct.
     inspect("guardwhile", GUARDWHILE, |doc| {
-        check_exits(doc, "s", 3, 6);
-        let stop = at(doc, "s@L4:dot:exit_path_scope_end");
+        check_exits(doc, "s", 3, 6, Some("On the break at L4, in the if x.len() &gt; 1 branch, "));
+        let stop = at(doc, "s@L6:dot:owner_go_out_of_scope");
         for attr in [replay::TEXT, replay::BRIEF] {
             let words = stop.attribute(attr).unwrap();
             assert!(
-                words.starts_with("In the if x.len() &gt; 1 branch, "),
+                words.contains(" On the break at L4, in the if x.len() &gt; 1 branch, s "),
                 "{words}"
             );
             assert!(!words.contains("dropped"), "{words}");
@@ -160,6 +171,7 @@ mod outcome_headings {
 }
 "#, |doc| {
             let dot = at(doc, "s@L5:dot:owner_go_out_of_scope");
+            let failed = at(doc, "s@L5:dot:owner_go_out_of_scope#2");
             let m = at(doc, "s@L3:dot:move");
             for (style, drop, end) in [
                 (
@@ -170,8 +182,9 @@ mod outcome_headings {
                 (replay::BRIEF, "Resource dropped.", "leaves scope."),
             ] {
                 let ok = "When c is true and s.len() &gt; 0, s";
-                assert_eq!(dot.attribute(style).unwrap(),
-                    format!("If the condition fails after binding s, s goes out of scope. {drop} {ok} {end}"));
+                assert_eq!(dot.attribute(style).unwrap(), format!("{ok} {end}"));
+                assert_eq!(failed.attribute(style).unwrap(),
+                    format!("If the condition fails after binding s, s goes out of scope. {drop}"));
                 assert!(m.attribute(style).unwrap().starts_with(ok));
             }
         });
@@ -192,6 +205,7 @@ mod outcome_headings {
 }
 "#, |doc| {
             let dot = at(doc, "s@L6:dot:owner_go_out_of_scope");
+            let failed = at(doc, "s@L6:dot:owner_go_out_of_scope#2");
             for (style, drop, end) in [
                 (
                     replay::TEXT,
@@ -200,7 +214,9 @@ mod outcome_headings {
                 ),
                 (replay::BRIEF, "Resource dropped.", "leaves scope"),
             ] {
-                let expect=format!("If the condition fails after binding s, s goes out of scope. {drop} When (x.len() &gt; 1) is false, s {end} after the move on L3. On the break at L4, in the if x.len() &gt; 1 branch, s {end}.");
+                assert_eq!(failed.attribute(style).unwrap(),
+                    format!("If the condition fails after binding s, s goes out of scope. {drop}"));
+                let expect=format!("When (x.len() &gt; 1) is false, s {end} after the move on L3. On the break at L4, in the if x.len() &gt; 1 branch, s {end}.");
                 assert_eq!(dot.attribute(style).unwrap(), expect);
             }
         });

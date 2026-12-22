@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from rv3_words import clauses, interior_subject, replacement_issues
+from rv3_loop_visits import Visits, pass_problem
 
 
 def local_state(r, place, checked=True):
@@ -433,8 +434,11 @@ def read(arg):
     # Reconstruct the visible row mapping without the renderer's rows.
     original = Path("rustviz-plugin/tests") / path.relative_to(root).with_suffix("")
     physical = {}
-    if original.is_file():
-        lines = original.read_text().splitlines()
+    # Generated and combination fixtures can hide a declaration too.
+    # Use their exact digest-checked source and the observed code rows.
+    source = original.read_bytes() if original.is_file() else raw_spelling_input(root, path)
+    if source is not None:
+        lines = source.decode().splitlines()
         panel = [
             n
             for n in ET.fromstring(raw["code_panel"]).iter()
@@ -455,6 +459,7 @@ def read(arg):
                 for i in range(size):
                     physical[int(panel[a + i].get("data-rv-line"))] = b + i + 1
     states = {}
+    visits = {}
     seen = set()
     conflicts = {}
     reported = set()
@@ -512,6 +517,11 @@ def read(arg):
             r = bodies.get(x["body"])
             if not r:
                 continue
+            if any("each pass" in s or "After the loop, " in s for s in strings):
+                if x["body"] not in visits:
+                    visits[x["body"]] = Visits(r)
+                if problem := pass_problem(visits[x["body"]], x, strings, stats):
+                    flag("loop visit", [problem, x["witness"]])
             # The contradicting sentences often have different proof
             # records. Read the whole attribute and consult the static
             # MIR at the drop witness before flagging an ordering

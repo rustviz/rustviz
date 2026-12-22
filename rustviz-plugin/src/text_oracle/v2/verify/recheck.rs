@@ -5,6 +5,8 @@
 use super::*;
 use rustc_hir::intravisit::Visitor;
 
+mod arms;
+
 type Edge = (Location, Location);
 
 #[derive(Default)]
@@ -214,6 +216,8 @@ impl Compiler<'_, '_> {
     // edge taken by each of them, including the otherwise successor.
     fn test_label(&self,(test,to):Edge,cue:&Cue)->Option<()>{
         let value=match cue{
+            Cue::Enum { tested: Some(input), .. } =>
+                return self.check_pattern_subject(test, to, cue, input),
             Cue::AssertSuccess{mac,failure}=>return self.check_report((test,to),mac,Some(failure)),
             Cue::AssertFailure{mac}=>return self.check_report((test,to),mac,None),
             Cue::Boolean{value,..}|Cue::LiteralTest{value,..}|Cue::CallTest{value,..}|
@@ -230,6 +234,21 @@ impl Compiler<'_, '_> {
             if !tested.id.projection.is_empty() {
                 let before = Location { block: test.block, statement_index: test.statement_index.checked_sub(1)? };
                 let (dst, Rvalue::Use(Operand::Copy(src))) = self.assignment(before)? else { return None };
+                if let Some(binding) = self.names.get(&src.local) {
+                    let [ProjectionElem::Deref, ProjectionElem::Field(field, ty)] = &src.projection[..] else { return None };
+                    let ty::Ref(_, base, access) = self.mir.local_decls[src.local].ty.kind() else { return None };
+                    let def = base.ty_adt_def()?;
+                    if access.is_mut() || !def.is_struct() || !ty.is_bool()
+                        || discr.place()? != *dst || PlaceId::new(self.tcx, *src) != tested.id {
+                        return None;
+                    }
+                    let ident = def.non_enum_variant().fields[*field].name;
+                    let span = self.mir.source_info(test).span;
+                    return (tested.name == format!("{binding}.{ident}")
+                        && !span.from_expansion() && span.source_equal(self.mir.source_info(before).span)
+                        && self.tcx.sess.source_map().span_to_snippet(span).ok()? == tested.name).then_some(());
+                }
+                if !self.raw.mir.closure_body || src.local.index() != 1 { return None }
                 let mut path = src.projection.iter();
                 if self.mir.local_decls[src.local].ty.is_ref() && path.next()? != ProjectionElem::Deref {
                     return None
@@ -238,7 +257,7 @@ impl Compiler<'_, '_> {
                 let field = self.tcx.closure_captures(self.mir.source.def_id().as_local()?).get(slot.index())?;
                 if matches!(field.info.capture_kind, ty::UpvarCapture::ByRef(_))
                     && path.next()? != ProjectionElem::Deref { return None }
-                if src.local.index() != 1 || !self.raw.mir.closure_body || path.next().is_some()
+                if path.next().is_some()
                     || !field.place.projections.is_empty() || !src.ty(self.mir, self.tcx).ty.is_bool()
                     || discr.place()? != *dst || PlaceId::new(self.tcx, *src) != tested.id
                     || tested.name != format!("the captured {}", crate::expr_visitor_utils::display_text(
@@ -428,7 +447,35 @@ impl Compiler<'_, '_> {
                 let hir::ExprKind::Binary(op,_,right)=e.kind else {return None};
                 let TerminatorKind::SwitchInt{discr,..}=self.term(last.0)? else {return None};
                 let &[def] = self.definitions.get(&discr.place()?.as_local()?)?.as_slice() else {return None};
-                let (dst,Rvalue::BinaryOp(..)) = self.assignment(def)? else {return None};
+                // A comparison of references can call PartialOrd
+                // or PartialEq. Prove which operation ran, which
+                // result was tested and its exact normal successor.
+                let hir::ExprKind::Binary(comparison,_,_) = right.kind else {return None};
+                let (primitive, name, equality) = match comparison.node {
+                    hir::BinOpKind::Eq => (BinOp::Eq, "eq", true),
+                    hir::BinOpKind::Ne => (BinOp::Ne, "ne", true),
+                    hir::BinOpKind::Gt => (BinOp::Gt, "gt", false),
+                    hir::BinOpKind::Ge => (BinOp::Ge, "ge", false),
+                    hir::BinOpKind::Lt => (BinOp::Lt, "lt", false),
+                    hir::BinOpKind::Le => (BinOp::Le, "le", false),
+                    _ => return None,
+                };
+                let dst = match (self.assignment(def), self.term(def)) {
+                    (Some((dest, Rvalue::BinaryOp(bin,_))), _) if *bin == primitive => dest,
+                    (_, Some(TerminatorKind::Call{func, destination, args, target:Some(to),..})) => {
+                        let (method, _) = func.const_fn_def()?;
+                        let tr = if equality { self.tcx.lang_items().eq_trait()? }
+                            else { self.tcx.lang_items().partial_ord_trait()? };
+                        if self.tcx.trait_of_assoc(method) != Some(tr)
+                            || self.tcx.item_name(method).as_str() != name
+                            || args.len() != 2 || to.start_location() != last.0
+                            || !self.real_edge(def,last.0) || !self.mir.local_decls[destination.local].ty.is_bool() {
+                            return None;
+                        }
+                        destination
+                    }
+                    _ => return None,
+                };
                 return (matches!(op.node,hir::BinOpKind::And | hir::BinOpKind::Or)
                     && right.hir_id.local_id.as_u32()==*expression
                     && !e.span.from_expansion() && !right.span.from_expansion()
@@ -816,6 +863,84 @@ impl Compiler<'_, '_> {
         Some(())
     }
 
+    // A local label must describe the precise nested expression in
+    // which the operation occurs. Re-read it from the HIR owner, then
+    // verify its parent, both test sites and the selected side.
+    fn nested_test(&self, p:&Proven, expression:u32, yes:bool, edges:[Edge;2])->Option<()>{
+        use rustc_hir as hir;
+        let owner=self.tcx.local_def_id_to_hir_id(self.mir.source.def_id().as_local()?).owner;
+        let hir::Node::Expr(e)=self.tcx.hir_owner_nodes(owner).nodes
+            .get(hir::ItemLocalId::from_u32(expression))?.node else{return None};
+        let hir::ExprKind::If(test,then,other)=e.kind else{return None};
+        let at=match p.domain.witness{
+            MarkWitness::Point(Cut::At(x))|MarkWitness::Edge(x,_)=>x,
+            _=>return None,
+        };
+        let point=self.mir.source_info(at).span;
+        let arm=if yes {then}else{other?};
+        if e.span.from_expansion() || point.is_empty() || !arm.span.contains(point)
+            || !self.tcx.hir_parent_iter(e.hir_id).any(|(_,node)|{
+                let hir::Node::Expr(outer)=node else{return false};
+                matches!(outer.kind,hir::ExprKind::If(_,a,b) if a.span.contains(e.span)
+                    || b.is_some_and(|b|b.span.contains(e.span)))
+            }){return None}
+        let test=match test.kind{hir::ExprKind::DropTemps(t)=>t,_=>test};
+        let hir::ExprKind::Binary(op,a,b)=test.kind else{return None};
+        (matches!((op.node,yes),(hir::BinOpKind::Or,true)|(hir::BinOpKind::And,false))
+            && a.span.contains(self.mir.source_info(edges[0].0).span)
+            && b.span.contains(self.mir.source_info(edges[1].0).span)).then_some(())
+    }
+
+    // Walk forward independently of the backward frontier search. A
+    // third arrival, an inverted switch, or a route into the right
+    // operand without first skipping the left exit invalidates the cue.
+    fn check_short_circuit(&self, p: &Proven, at: &str, tests: &[Cue;2], edges: [Edge;2]) -> Option<()> {
+        let mark=match p.domain.witness{
+            MarkWitness::Point(Cut::At(x))=>x,
+            MarkWitness::Edge(x,y) if self.real_edge(x,y) && !self.mir[y.block].is_cleanup=>x,
+            _=>return None
+        };
+        if edges[0].1!=edges[1].1 || format!("{:?}",edges[0].1)!=at{return None}
+        for (&edge,test) in edges.iter().zip(tests){
+            let Cue::Boolean{tested,..}=test else{return None};
+            self.test_label(edge,test)?;
+            let TerminatorKind::SwitchInt{discr,..}=self.term(edge.0)? else{return None};
+            let q=discr.place()?;
+            let read=if q.as_local()==Some(tested.id.local){q}else{
+                let before=Location{block:edge.0.block,statement_index:edge.0.statement_index.checked_sub(1)?};
+                let (dst,Rvalue::Use(Operand::Copy(src)))=self.assignment(before)? else{return None};
+                if *dst!=q{return None}
+                *src
+            };
+            if !read.ty(self.mir,self.tcx).ty.is_bool() || self.named(read)?.id!=tested.id
+                || self.names.get(&read.as_local()?)?!=&tested.name{return None}
+        }
+        let [(first,yes),(second,other)]=edges;
+        let mut work=vec![(START_BLOCK,0_u8)];
+        let mut seen=BTreeSet::new();
+        let mut reached=BTreeSet::new();
+        while let Some((block,choice))=work.pop(){
+            if !seen.insert((block,choice)){continue}
+            if block==mark.block{
+                reached.insert(choice);
+                continue
+            }
+            let last=self.mir.terminator_loc(block);
+            for bb in self.mir[block].terminator().successors(){
+                let next=bb.start_location();
+                if self.mir[bb].is_cleanup || !self.real_edge(last,next){continue}
+                let state=if last==first{
+                    if next==yes {1} else {2}
+                }else if last==second{
+                    if choice!=2{return None}
+                    if next==other {3} else {0}
+                }else{choice};
+                work.push((bb,state))
+            }
+        }
+        (reached==BTreeSet::from([1,3])).then_some(())
+    }
+
     pub(super) fn check_conditions(&self, out: &mut Vec<Proven>, gaps: &mut Vec<Value>) {
         let mut switches = BTreeMap::new();
         for (bb, block) in self.mir.basic_blocks.iter_enumerated() {
@@ -828,6 +953,36 @@ impl Compiler<'_, '_> {
             }
         }
         out.retain(|p|{
+            if p.execution.joined_payload && self.check_joined_payload(p).is_none(){
+                gaps.push(json!({"reason":"recheck: unproven aggregate delivery","node":p.node,
+                    "body":p.domain.body.def_index(),"cue":p.cue}));
+                return false
+            }
+            if let Some(Cue::Frontier{label:Some(ArmLabel::Wildcard),edges,target})=p.cue.as_ref(){
+                if matches!(p.fact,Fact::Consumed{..}|Fact::Move{..}){
+                    let selected=edges.iter().map(|e|switches.get(e).copied()).collect::<Option<Vec<_>>>();
+                    if selected.and_then(|v|self.wildcard_move(p,target,&v)).is_some(){return true}
+                    gaps.push(json!({"reason":"recheck: move in wildcard arm","node":p.node,
+                        "body":p.domain.body.def_index(),"cue":p.cue}));
+                    return false
+                }
+            }
+            if let Some(Cue::Frontier{label:Some(label @ (ArmLabel::ShortCircuit(_)|ArmLabel::Inner{..})),edges,target})=p.cue.as_ref(){
+                if let [a,b]=edges.as_slice(){
+                    if let (Some(&first),Some(&last))=(switches.get(a),switches.get(b)){
+                        let selected=[first,last];
+                        let tests=match label{
+                            ArmLabel::ShortCircuit(tests) if self.forces_test(START_BLOCK,first.0.block)=>Some(tests),
+                            ArmLabel::Inner{tests,expression,yes}=>self.nested_test(p,*expression,*yes,selected).map(|_|tests),
+                            _=>None,
+                        };
+                        if tests.and_then(|t|self.check_short_circuit(p,target,t,selected)).is_some(){return true}
+                    }
+                }
+                gaps.push(json!({"reason":"recheck: short-circuit arm","node":p.node,
+                    "body":p.domain.body.def_index(),"cue":p.cue}));
+                return false
+            }
             if let Some(Cue::Frontier { label: Some(ArmLabel::Pass(pass)), edges, target })=p.cue.as_ref() {
                 let head = match edges.as_slice() {
                     [edge] => switches.get(edge),

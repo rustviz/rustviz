@@ -27,7 +27,89 @@ def keys(bits):
         bits ^= l
 
 
-def painted(e, state):
+def closure_window(d, m):
+    """Locate an actual closure value and the end of its enclosing let."""
+    b = m.binding
+    decl = d.decls.get(b)
+    if (not decl or m.role != "line" or m.column != b.name
+            or not decl[2] <= m.line < decl[3] < m.end):
+        return None
+    local = d.bodies[b.body]["vars"][b.local]
+    if (local.get("closure") is None or not local.get("user")
+            or not decl[0] <= b.start < b.stop <= decl[1]
+            or local["source"]["macros"]):
+        return None
+    return decl[3]
+
+
+def closure_caption(d, m, stop):
+    """The printed row can differ from the HIR row after a hidden line.
+
+    Keep the HIR row for the ink cut. Resolve the Brief citation back
+    through the actual code panel and require a unique printed row.
+    """
+    labels = [line for line, source in d.physical.items() if source == stop]
+    return bool(stop and len(labels) == 1 and m.binding and tuple(m.words) == (
+        f"{m.binding.name} isn’t in scope until its let ends.",
+        f"{m.binding.name} comes into scope after the let on L{labels[0]}.",
+    ))
+
+
+def receiving_let(d, binding, decl):
+    """Recover the particular let, including lets in a closure body.
+
+    HIR ids are relative to the outer owner even when MIR is separate.
+    Require a single matching HIR definition in the pattern and the
+    innermost MIR body around the entire declaration.
+    """
+    a, z, lo, hi = decl
+    v = d.bodies[binding.body]["vars"][binding.local]
+    if not v.get("user") or v["source"]["macros"]:
+        return False
+    owners = sorted((end-start, body) for start,end,_,_,body in d.hir["body"]
+                    if start <= a < z <= end)
+    if not owners or owners[0][1] != binding.body:
+        return False
+    matches = [(owner,l,r) for l,r,_,_,owner,_,start,end,ll,hh,pa,pz,*_ in d.hir["initializer"]
+               if (start,end,ll,hh)==decl and a<=pa<=binding.start<binding.stop<=pz<=l<r<=z]
+    if len(matches) != 1:
+        return False
+    owner = matches[0][0]
+    return sum(1 for l,r,_,_,o,_,s in d.hir["definition"]
+               if (owner,binding.start,binding.stop,binding.name)==(o,l,r,str(s))) == 1
+
+
+def split_ink(line, pattern, window):
+    # Expand the actual non-repeating dash intervals in diagram space.
+    # Require the original vertical, the complete 4px on/off pattern up
+    # to the source boundary, and uninterrupted access after it.
+    y, bound, bottom = window
+    if (line.get("transform") or not y < bound < bottom or not pattern
+            or not re.fullmatch(r"[0-9]+(?: [0-9]+)+", pattern)):
+        return False
+    try:
+        if (float(line.get("x1")) != float(line.get("x2"))
+                or float(line.get("y1")) != y or float(line.get("y2")) != bottom):
+            return False
+        lengths = list(map(int, pattern.split()))
+    except (ValueError, TypeError):
+        return False
+    if len(lengths) % 2 or sum(lengths) != bottom - y:
+        return False
+    for i, span in enumerate(lengths):
+        if not span:
+            continue
+        if y < bound:
+            if i % 2 != ((y - window[0]) // 4) % 2 or span != min(4, bound-y):
+                return False
+        elif i % 2:
+            return False
+        y += span
+    return y == bottom
+
+
+def painted(e, state, window=None):
+    lines = 0
     for item in e.iter():
         if not item.tag.endswith("}line") and item.tag != "line":
             continue
@@ -36,10 +118,14 @@ def painted(e, state):
         lent = "lent" in item.get("class","").split()
         if lent != (state=="revoked"):
             return False
-        if not lent:
+        lines += 1
+        if window:
+            if state != "full" or not split_ink(item,style.get("stroke-dasharray"),window):
+                return False
+        elif not lent:
             if style.get("stroke-dasharray") != ("4 4" if state in ("uninit","gray") else "none"):
                 return False
-    return state is not None
+    return state is not None and (not window or lines in (1, 2))
 
 
 class Cuts:
@@ -339,7 +425,38 @@ class Cuts:
 
     def points(self,m):
         where,points=self.raw_points(m)
+        if where=="next" and not points:
+            from rv3_alternative_fields import nested_match
+            if joint:=nested_match(self,m):
+                return "inner match",joint
+            if tail:=self.matched_tail(m):
+                return "matched tail",tail
         return where,self.before_merge(self.d.leg(m),points)
+
+    def matched_tail(self, m):
+        # HIR exports the successful let-else at the semicolon.
+        # A later use in that lane can run up to the loop's brace.
+        # The else path can have a different end on the same row.
+        # Select by the actual last use, then test every instruction
+        # in the final block from that statement to the slot's end.
+        leg = self.d.leg(m)
+        if not leg or leg[-1] != "matched" or m.line <= leg[3] or not m.binding:
+            return
+        slot = {"local": m.binding.local, "projection": []}
+        uses = [q for q in self.start[m.line] if self.site[q][0] >= leg[5]
+                and any(op["k"] == "ReferenceLastUse" and op["place"] == slot for op in self.ops[q])]
+        if len(uses) != 1:
+            return
+        ends = [q for q in self.start[m.end] if self.dominates(uses[0], q)
+                and any(op["k"] == "ScopeEnd" and op["place"] == slot for op in self.ops[q])]
+        if len(ends) != 1:
+            return
+        block, stop = ends[0]
+        start = (block, 0)
+        if (start not in self.start[m.line] or self.site[start][0] < leg[5]
+                or not self.dominates(uses[0], start)):
+            return
+        return [((block, i), False) for i in range(stop+1)]
 
     def guard_cut(self,m,leg):
         # Match legs include the source rows of the guard *before*
@@ -387,10 +504,10 @@ class Cuts:
             return {}
         return writes
 
-    def predictions(self,m,p,points):
+    def predictions(self,m,p,points,*,fields=()):
         writes=self.guard_slots(m.binding)
         if not writes:
-            return {self.predict(p,*pt) for pt in points}
+            return {self.predict(p,*pt,fields=fields) for pt in points}
         values=set()
         for pt in points:
             q,after=pt[:2]
@@ -487,9 +604,16 @@ class Cuts:
             return
         x,y,u,v=[float(members[0].get(k)) for k in ("x1","y1","x2","y2")]
         cx,cy,r=[float(circles[0].get(k)) for k in ("cx","cy","r")]
-        if (y>=v or (u-cx)**2+(v-cy)**2>r**2 or abs(self.d.axes[m.handle]-x)>r
-                or abs(self.d.axes[m.handle]-cx)<=r):
+        if y>=v or abs(self.d.axes[m.handle]-x)>r or abs(self.d.axes[m.handle]-cx)<=r:
             return
+        # An early return can split above its source row, then run
+        # straight down to the drop. Account for both sides of the
+        # bend and still check the same HIR and MIR locations below.
+        bent = (u-cx)**2+(v-cy)**2>r**2
+        if bent:
+            from rv3_return_stub import elbow, whole
+            if not elbow(self.d, m, dots[0], cx, cy, r):
+                return
         stores=[q for q,(i,j,*_) in self.site.items() if a<=i<j<=z
                 and any(op["place"]=={"local":0,"projection":[]}
                         and op["k"] in ("CallResult","Assignment") for op in self.ops[q])]
@@ -501,6 +625,8 @@ class Cuts:
             seen.add(at)
             if any(op["place"]=={"local":b.local,"projection":[]} and op["k"]=="DropSite"
                    for op in self.ops[at]):
+                if bent and not whole(self, m, at):
+                    return
                 return at
             if len(self.edges[at])!=1:
                 return
@@ -746,7 +872,7 @@ class Cuts:
                 if slot not in absent and re.search(expr,words):
                     self.d.flag(m,"wrong variant field",[name,fields,sorted(absent),points],i)
 
-    def predict(self, p, q, after, into=None):
+    def predict(self, p, q, after, into=None, *, fields=()):
         init,gone,dead,loans = self.f.at(q,after)
         if into is not None:
             loans &= self.f.at(into)[3]
@@ -778,7 +904,7 @@ class Cuts:
             # #1073 keeps the *reference slot* in its ordinary style,
             # even though borrowing the entire referent is forbidden.
             if (len(p)==1 and self.f.shape.get(p) in ("ref","mut") and
-                    len(source)>2 and source[1]=="*" and source[2]!="*"):
+                    len(source)>2 and source[1]=="*" and (source[2]!="*" or k in fields)):
                 continue
             if kind in ("unique","exclusive") or kind=="reserved" and self.active(k,q,after):
                 return "revoked"
@@ -891,11 +1017,26 @@ def actual_binding(d,m,exported):
 
 
 def inspect(d, work):
+    from rv3_stroke_joins import inspect as inside_row
+    from rv3_reference_fields import holder_state, returned_state
     exported = rv3_cuts.load(work,d.source,d.bodies)
     for owner, facts in exported.items():
         d.legs.update({(owner,tag):leg for tag,leg in facts.legs.items()})
     d.anonymous=anonymous(d,exported)
     bodies={}
+    # Distinguish a dot within one row from a gap between two rows.
+    # Reconstruct the two different cuts before grouping rail copies.
+    sides=inside_row(d,exported,bodies,Cuts)
+    from rv3_route_screen import inspect as check_routes
+    routes=check_routes(d,exported,bodies,Cuts)
+    from rv3_loan_connectors import inspect as check_connectors
+    from rv3_match_lifetime import inspect as check_match_arm
+    from rv3_inactive import inspect as check_inactive
+    def resolve(m):
+        return m if m.binding else replace(m,binding=actual_binding(d,m,exported))
+    import rv3_holder_paint
+    conflicts=rv3_holder_paint.checks(d,exported,bodies,Cuts,resolve)
+    incoming=check_connectors(d,exported,bodies,Cuts,resolve)
     seen=set()
     associated={}
     notes = defaultdict(list)
@@ -917,8 +1058,29 @@ def inspect(d, work):
             m=replace(m,binding=binding)
         label=e.get("data-rv-state")
         state=NAMES.get(label)
+        # An accurate brush can still leave the restriction unexplained.
+        # Check the central target even without a browser hit. Decorative
+        # sides inherit its words. Gray guides describe another path.
+        if (label and not label.endswith("_gray") and not e.get("data-rv-part")
+                and (label.startswith("revoked") or label.endswith("_uninit"))):
+            d.stats["restriction word pairs"]+=1
+            if len(m.words)!=2 or not all(text.strip() for text in m.words):
+                d.flag(m,"silent restriction",[label,list(m.words)])
+        if state=="gray" or any(text.startswith("This path skips ") for text in m.words):
+            check_inactive(d,m,e)
         d.stats["shapes "+str(state)]+=1
-        if not painted(e,state) or not re.search(":"+str(label)+r"(?:[#/]|$)",m.id):
+        window = None
+        if stop := closure_window(d, m):
+            window = tuple(d.baselines.get(i,0)-5 for i in (m.line,stop,m.end))
+            if d.baselines.get(stop) is None or not all(y>0 for y in window):
+                d.flag(m,"binding row",[stop,window])
+            if any(m.words) and not closure_caption(d, m, stop):
+                d.flag(m,"binding interval",list(m.words))
+        good_ink=painted(e,state,window)
+        if id(e) in conflicts:
+            good_ink=state=="full" and window is None and rv3_holder_paint.ink(d,m,e,conflicts[id(e)])
+            d.stats["checked conflict boundary"]+=1
+        if not good_ink or not re.search(":"+str(label)+r"(?:[#/]|$)",m.id):
             d.flag(m,"paint",[label,e.get("class"),e.get("style")])
         stem = re.sub(r"/(?:line|side[12]|bevel[12])$","",m.id)
         group = (m.column,m.line,m.end,m.lane)
@@ -927,10 +1089,17 @@ def inspect(d, work):
         # A main stroke and an unlabelled branch piece can share both
         # endpoints but refer to a merge and one predecessor respectively.
         # Comparing just the first would hide a repaint of the other.
-        key = (*group,m.binding,m.role,state)
+        key = (*group,m.binding,m.role,state,sides.get(id(e),(None,))[0])
         # Reuse a state comparison for an identical interval only.
         # Each different tooltip on a side or bevel needs its own
         # interpretation, even when both have the very same paint.
+        if m.role=="branch_line" and m.binding and m.binding.body in exported and any(m.words):
+            owner=m.binding.body
+            if owner not in bodies:
+                bodies[owner]=Cuts(d,owner,exported[owner])
+            axis=bodies[owner]
+            if subject:=axis.identity(m):
+                check_match_arm(axis,m,subject)
         if m.words in notes[key]:
             continue
         notes[key].append(m.words)
@@ -939,7 +1108,7 @@ def inspect(d, work):
                 reader=bodies[m.binding.body]
                 p=reader.identity(m)
                 if p:
-                    _,points=reader.points(m)
+                    _,points=sides.get(id(e)) or reader.points(m)
                     if any(reader.f.shape.get(q)=="enum" for q in (p,p+("*",))):
                         reader.variant_moves(m,p,points)
                     rv3_component_moves.inspect(reader,m,p,points)
@@ -964,18 +1133,22 @@ def inspect(d, work):
         if state=="gray":
             if leg and (m.line>=leg[3] or m.end<=leg[2]):
                 d.stats["gray outside arm"]+=1
+            elif routes.get(m.id,(None,))[0] in ("after continue","after break","for exit"):
+                d.stats["checked skip after exit"]+=1
             else:
                 d.flag(m,"gray overlaps",[leg])
             continue
         # A preparatory line tracks a source name before the end of
         # its let. Check both the HIR extent and the unfilled MIR slot
-        # at declaration. A break can then produce a result *within*
-        # the initializer. A line starting at a receipt on that arm
-        # describes that stored result, not a new in-scope binding.
+        # at declaration. A break can produce a result inside the
+        # initializer. Check that store on the selected arm separately.
+        # Its initialized destination is still inaccessible by name.
         decl=d.decls.get(b)
         preparing=e.get("data-rv-prep")=="true"
-        within=(decl and decl[2]<=m.line<decl[3] and m.end<=decl[3]
-                and not any(a>=decl[0] and z<=decl[1] for a,z,_,_ in reader.inners))
+        inside=decl and decl[2]<=m.line<decl[3] and m.end<=decl[3]
+        pending=inside and m.line<m.end and receiving_let(d,b,decl)
+        within=(inside and (pending or
+                not any(a>=decl[0] and z<=decl[1] for a,z,_,_ in reader.inners)))
         if within:
             assigned=defaultdict(list)
             empty=[]
@@ -1001,10 +1174,21 @@ def inspect(d, work):
                                 (not leg or d.leg(t)==leg) for t in d.marks):
                 pts=assigned[max(assigned)]
                 choices={reader.predict(p,*pt) for pt in pts}
-                if choices!={state}:
+                if pending:
+                    if not empty or state!="uninit" or choices not in ({"full"},{"partial"}):
+                        d.flag(m,"cut staged",[state,sorted(choices),p,pts,leg,decl,empty])
+                    else:
+                        d.stats["checked unbound receipt "+next(iter(choices))]+=1
+                elif choices!={state}:
                     d.flag(m,"cut staged",[state,sorted(choices),p,pts,leg])
                 else:
                     d.stats["checked staged "+state]+=1
+                continue
+            if pending and leg and empty:
+                if state!="uninit":
+                    d.flag(m,"pending arm",[state,decl,empty,leg])
+                else:
+                    d.stats["checked pending arm"]+=1
                 continue
             if not leg:
                 if state!="uninit" or not empty:
@@ -1012,13 +1196,37 @@ def inspect(d, work):
                 else:
                     d.stats["checked staged uninit"]+=1
                 continue
-        kind,points=reader.points(m)
+        kind,points=sides.get(id(e)) or reader.points(m)
+        import rv3_source_cuts
+        chosen=rv3_source_cuts.select(reader,m,p,kind,points,incoming)
+        if chosen:
+            rule,points=chosen
+            d.stats["resolved "+rule]+=1
         if any(reader.f.shape.get(q)=="enum" for q in (p,p+("*",))):
             reader.variant_moves(m,p,points)
         rv3_component_moves.inspect(reader,m,p,points)
-        preds=reader.predictions(m,p,points)
+        returned_state(reader,m,p,e,state)
+        # #1073 also applies through a chain of Box dereferences.
+        # Distinguish slot and referent only for independently verified
+        # field loans at these same points and both restrictions.
+        fields=holder_state(reader,m,p,state,points,e)
+        preds=reader.predictions(m,p,points,fields=fields or ())
+        if preds=={"part"}:
+            import rv3_partial_paint
+            result=rv3_partial_paint.check(reader,m,p,points,state)
+            if result:
+                preds={result}
         preds={"full" if t=="part" else t for t in preds}
-        if preds!={state}:
+        if (chosen and chosen[0]=='before release' and state=="full" and preds=={"partial"}
+                and incoming[m.id][0]=="partial"):
+            # Both sides of the hollow ribbon, the captions and the
+            # loan were checked in rv3_loan_connectors.visible/report.
+            # A never-mutable owner has the same ink while lent.
+            d.stats["checked hollow loan input"]+=1
+            continue
+        if kind in ("entry","start") and not points and routes.get(m.id,(None,))[0]=="continue approach":
+            d.stats["checked approach to continue"]+=1
+        elif preds!={state}:
             d.flag(m,"cut "+kind,[state,sorted(preds),p,points[:7],leg])
         else:
             d.stats["checked "+kind+" "+state]+=1

@@ -413,10 +413,33 @@ def stored_product(b, root, path, j):
             hit = t.match(quote(name+" now holds "+kind),quote(name+" holds "+kind),context=ctx)
             if hit:
                 return hit
-        if b.v[made["place"]["local"]]["copy_type"]:
-            hit = t.match(quote(name+" now holds a copy."),quote(name+" gets a copy."),context=ctx)
-            if hit:
-                return hit
+
+
+def constant_some(b, root, path, j):
+    """A Copy aggregate can be fresh. Its value and its literal payload
+    are two adjacent statements on one member, never a copy by type."""
+    made = b.events[j]
+    product = made["aggregate"]
+    if (made["k"] != "Assignment" or made["op"] != "Aggregate"
+            or made["type"].partition("<")[0] != "std::option::Option"
+            or product.get("adt") != "Option" or product.get("kind") != "enum"
+            or product.get("name") != "Some" or product.get("variant") != 1
+            or product.get("fields") != ["0"] or product.get("arity") != 1
+            or product.get("constants") != [0] or inputs(b, j) != {}):
+        return
+    dest = b.events[root]["place"]["local"]
+    for t in b.participants[dest]:
+        if t.m.role != "dot" or not on_site(b, j, t.m) or not on_site(b, root, t.m):
+            continue
+        name = position(b, root, path, t.m)
+        if not name:
+            continue
+        store = quote(name + " now holds a value of type Option.")
+        hit = t.match([store, quote("Its Some payload is the constant written here.")],
+                      [store, quote("Its Some payload is a constant.")],
+                      context=conditioned(b, j))
+        if hit:
+            return hit
 
 
 def constant(b,root,path):
@@ -460,6 +483,9 @@ def supply(b,root,path,n):
         slots = inputs(b,origin)
         if slots is None:
             return
+        if not slots and (hit := constant_some(b, root, path, origin)):
+            b.record([origin, n], [hit], "Some with one constant operand in this field", via=ancestors)
+            return [origin, n], [hit]
         agg = e["aggregate"]
         hits = []
         known = set()

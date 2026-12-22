@@ -4,11 +4,17 @@
 use super::*;
 mod after_question;
 mod condition;
+mod first_match;
+mod shared_pattern;
+pub(super) mod optional;
 mod ordinal;
 pub(in super::super) use ordinal::Part as InputWords;
 pub(in super::super) use condition::{Outcome,Reading};
+pub(in super::super) use condition::GuardedMove;
 pub(super) use condition::component_parent;
 mod hidden;
+mod invocation;
+pub(in super::super) use invocation::{Expansion, Part as MacroPart};
 pub(in super::super) use hidden::Invocation;
 mod contents;
 mod questions;
@@ -16,6 +22,9 @@ pub(super) mod returning;
 pub(super) use questions::name_operands;
 pub(in super::super) use contents::Contents;
 pub(super) use contents::explain;
+pub(super) use contents::selected_field;
+pub(super) use contents::owned_variant;
+pub(super) use contents::{concrete_part,concrete_field};
 pub(super) mod returns;
 pub(in super::super) use returns::BoundReturns;
 
@@ -60,6 +69,11 @@ pub(super) fn direct_drops(mir: &Body<'_>, local: Local) -> BTreeSet<Location> {
 }
 
 fn exit(p: &Proven) -> Option<(&Named, Location, bool)> {
+    let end = checked_end(p)?;
+    (templates::prefix(p).as_deref() == Some("On this path, ")).then_some(end)
+}
+
+fn checked_end(p: &Proven) -> Option<(&Named, Location, bool)> {
     if p.capture.is_some()
         || p.expansion.is_some()
         || p.both.is_some()
@@ -72,7 +86,6 @@ fn exit(p: &Proven) -> Option<(&Named, Location, bool)> {
         || !p.execution.drop_regions.is_empty()
         || p.execution.moved_string
         || p.execution.binding_case.is_some()
-        || templates::prefix(p).as_deref() != Some("On this path, ")
     {
         return None;
     }
@@ -143,8 +156,17 @@ impl Ends<'_> {
 }
 
 fn shared_switch<'a>(mir: &Body<'_>, p: &'a Proven, q: &Proven) -> Option<Ends<'a>> {
-    let (l, a, left) = exit(p)?;
-    let (r, b, right) = exit(q)?;
+    complementary(mir, p, q, exit)
+}
+
+fn complementary<'a>(
+    mir: &Body<'_>,
+    p: &'a Proven,
+    q: &Proven,
+    point: fn(&Proven) -> Option<(&Named, Location, bool)>,
+) -> Option<Ends<'a>> {
+    let (l, a, left) = point(p)?;
+    let (r, b, right) = point(q)?;
     let (switch, x) = p.arm()?;
     let (other, y) = q.arm()?;
     if l != r
@@ -223,13 +245,33 @@ pub(in super::super) fn pair(
             proofs[j].execution.phrase = Some(phrase);
             continue;
         }
-        if left.domain.body != right.domain.body || exit(left).is_none() || exit(right).is_none() {
+        if left.domain.body != right.domain.body {
             continue;
         }
+        let chain=matches!(left.cue(),Some(Cue::All(_))) && right.cue().is_none()
+            && matches!((left.fact(),right.fact()),(Fact::StorageEnd{..},Fact::StorageEnd{..}));
+        let ordinary=exit(left).is_some() && exit(right).is_some();
+        let repeated = shared_pattern::candidate(left, right);
+        if !(ordinary || chain || repeated) {continue}
         let Some(&id) = owners.get(&left.domain.body.def_index()) else {
             continue;
         };
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
+        if repeated {
+            if let Some(phrase) = shared_pattern::pair(tcx, mir, left, right, proofs) {
+                proofs[i].execution.phrase = Some(phrase);
+                proofs[j].execution.phrase = Some(templates::Phrase::FirstMatchEnd);
+                continue;
+            }
+        }
+        if chain {
+            if let Some(phrase)=first_match::pair(tcx,mir,left,right,proofs) {
+                proofs[i].execution.phrase=Some(phrase);
+                proofs[j].execution.phrase=Some(templates::Phrase::FirstMatchEnd);
+                continue
+            }
+        }
+        if !ordinary {continue}
         let Some(ends) = shared_switch(mir, left, right) else {
             continue;
         };
@@ -257,5 +299,6 @@ pub(in super::super) fn pair(
         proofs[j].execution.phrase = Some(templates::Phrase::EitherOutcome);
     }
     condition::qualify(tcx, owners, proofs);
+    invocation::qualify(tcx, owners, proofs);
     ordinal::arrange(tcx,owners,printed,first);
 }

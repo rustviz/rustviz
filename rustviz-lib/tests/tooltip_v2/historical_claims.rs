@@ -495,9 +495,15 @@ fn conditional_and_unconditional_field_moves_finish_differently() {
     let dir = tempfile::tempdir().unwrap();
     let (panel, side) = render_source(dir.path(), "closing_fields", src, false);
     let rows = side["records"].as_array().unwrap();
-    let id = "pair@L6-7:line:full_privilege";
+    // Both field reads above fail after the second move. Keeping the
+    // first field for conditional destruction cannot enable a read.
+    let id = "pair@L6-7:line:full_privilege_uninit";
     let doc = Document::parse(&panel).unwrap();
     let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap();
+    for side in n.descendants().filter(|q| q.has_tag_name("line")) {
+        assert!(side.attribute("style").unwrap().contains("stroke-dasharray: 4 4;"));
+    }
+    assert!(n.descendants().any(|q| q.has_tag_name("line")));
     assert_eq!(
         n.attribute(replay::TEXT),
         Some("By the end of L6, pair.1 was moved out. pair.0 may have been moved out. You can’t use pair as a whole.")
@@ -538,7 +544,9 @@ fn a_labelled_break_can_skip_a_readable_tail() {
         let prefix = format!("{key}@L3-5:branch_line:full_privilege_uninit");
         let marks: Vec<_> = doc.descendants()
             .filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(&prefix))).collect();
-        assert_eq!(marks.len(), 3);
+        // The way out leaves the line above the move: the route after it
+        // and its way back into the line.
+        assert_eq!(marks.len(), 2);
         for n in marks {
             let id = n.attribute("data-rv-id").unwrap();
             let i = rows.iter().position(|r| r["mark"] == id).unwrap();
@@ -770,5 +778,237 @@ fn match_arm(n: i32) {
         &rows,
         "x@b13_p1@L149-150:line:full_privilege_uninit",
         "x",
+    );
+}
+
+#[test]
+fn the_slope_after_guard_cleanup_describes_the_released_owner() {
+    // The else arm builds _7 at bb4[5]. Its destructor still has
+    // the mutable reference at bb4[10]. The sloping piece starts
+    // on the normal edge to bb5[0], after that destructor returns.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "arm_join_boundaries_1966");
+    let doc = Document::parse(&svg).unwrap();
+    let stem = "value@b9_p0@L14-15:branch_line:";
+    let target = |id: &str| {
+        let mut hits = doc.descendants().filter(|n| n.attribute("data-rv-id") == Some(id));
+        let result = hits.next().unwrap_or_else(|| panic!("missing {id}"));
+        assert!(hits.next().is_none());
+        result
+    };
+    let bend = target("value@b9_p0@L15:dot:mutable_reacquire");
+    let join = target("value@b9_p0@L15:dot:branch_join");
+    let approach = target(&format!("{stem}revoked_privilege/line"));
+    let slope = target(&format!("{stem}full_privilege/line"));
+    for (coord, from, to) in [("cx", "x1", "x2"), ("cy", "y1", "y2")] {
+        assert!(bend.attribute(coord).is_some());
+        assert_eq!(approach.attribute(to), bend.attribute(coord));
+        assert_eq!(slope.attribute(from), bend.attribute(coord));
+        assert_eq!(slope.attribute(to), join.attribute(coord));
+    }
+    let end = rows.iter().find(|r| r["mark"] == bend.attribute("data-rv-id").unwrap()
+        && r["fact"]["kind"] == "End").unwrap();
+    assert_eq!(end["witness"], "Edge(bb4[10], bb5[0])");
+    for suffix in ["", "/line"] {
+        let prior = target(&format!("{stem}revoked_privilege{suffix}"));
+        let later = target(&format!("{stem}full_privilege{suffix}"));
+        assert_eq!(prior.attribute(replay::TEXT), Some("value is mutably borrowed. You can’t use it directly here."));
+        assert_eq!(prior.attribute(replay::BRIEF), Some("No direct access to value."));
+        for attr in [replay::TEXT, replay::BRIEF] {
+            assert_eq!(later.attribute(attr), Some("value owns its String."));
+        }
+    }
+    let proof = rows.iter().find(|r| r["mark"] == format!("{stem}full_privilege")
+        && r["fact"]["kind"] == "Access").unwrap();
+    assert_eq!(proof["fact"]["place"]["id"], end["fact"]["loan"]["source"]["id"]);
+    assert!(proof["witness"].as_str().unwrap().starts_with(
+        "DrawnSpan { from: OnEdge(bb4[10], bb5[0]), to: [Before(bb6[0])]"
+    ));
+}
+
+// Both sides of a rail and its transparent pointer area are
+// independently hoverable. Read the SVG, and verify the bend before
+// comparing the texts on either side with the separate MIR cuts.
+fn check_bend(
+    fixture: &str,
+    stem: &str,
+    incoming: &str,
+    outgoing: &str,
+    dot: &str,
+    before: [&str; 2],
+    after: [&str; 2],
+    cut: &str,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (panel, rows) = render(dir.path(), fixture);
+    let doc = Document::parse(&panel).unwrap();
+    let node = |id: &str| {
+        let mut all = doc
+            .descendants()
+            .filter(|n| n.attribute("data-rv-id") == Some(id));
+        let result = all.next().unwrap_or_else(|| panic!("missing {id}"));
+        assert!(all.next().is_none());
+        result
+    };
+    let center = |id: &str| {
+        let polygon = node(id);
+        let xy: Vec<_> = polygon
+            .attribute("points")
+            .unwrap()
+            .split_whitespace()
+            .map(|v| {
+                let (a, b) = v.split_once(',').unwrap();
+                (a.parse::<f64>().unwrap(), b.parse::<f64>().unwrap())
+            })
+            .collect();
+        assert_eq!(xy.len(), 4);
+        let mid = |a: usize, b: usize| ((xy[a].0 + xy[b].0) / 2., (xy[a].1 + xy[b].1) / 2.);
+        (mid(0, 3), mid(1, 2))
+    };
+    let at = |id: &str| {
+        let d = node(id);
+        (
+            d.attribute("cx").unwrap().parse::<f64>().unwrap(),
+            d.attribute("cy").unwrap().parse::<f64>().unwrap(),
+        )
+    };
+    let prev = format!("{stem}:branch_line:{incoming}");
+    let next = format!("{stem}:branch_line:{outgoing}");
+    let over = at(dot);
+    assert_eq!(center(&prev).1, over);
+    assert_eq!(center(&next).0, over);
+    let join = format!("{}:dot:branch_join", dot.split_once(":dot:").unwrap().0);
+    assert_eq!(center(&next).1, at(&join));
+    assert_ne!(over.0, at(&join).0);
+    assert!(over.1 < at(&join).1);
+    for (id, expected) in [(&prev, before), (&next, after)] {
+        let parts = if node(&prev).attribute("data-rv-state") == Some("revoked_privilege") {
+            &["", "/line"][..]
+        } else {
+            &["", "/side1", "/side2"][..]
+        };
+        for part in parts {
+            let mark = format!("{id}{part}");
+            for (attr, s) in [replay::TEXT, replay::BRIEF].into_iter().zip(expected) {
+                assert_eq!(node(&mark).attribute(attr), Some(s), "{fixture} {mark}");
+            }
+        }
+    }
+    let proof = rows
+        .iter()
+        .find(|r| r["mark"] == next && r["fact"]["kind"] == "Access")
+        .unwrap();
+    assert!(
+        proof["witness"].as_str().unwrap().starts_with(cut),
+        "{proof}"
+    );
+}
+
+#[test]
+fn the_slope_after_refmut_drop_does_not_keep_the_shared_loan() {
+    let src = include_str!("../../../rustviz-plugin/tests/crfix3_scope_end_refcell_arms.rs");
+    edit(
+        src,
+        "let g = c.borrow_mut();",
+        "let g = c.borrow_mut(); drop(c);",
+        Some("E0505"),
+    );
+    edit(src, "for _ in 0..2", "let c = c; for _ in 0..2", None);
+    check_bend("crfix3_scope_end_refcell_arms","c@L11-13","partial_privilege","full_privilege",
+        "c@L13:dot:static_reacquire",
+        ["c is borrowed immutably. This borrow allows reads and calls through &amp;c. You can’t move c, assign to it or borrow it mutably.",
+         "c is borrowed immutably. No move, assignment or mutable borrow."],
+        ["c owns its RefCell.";2],
+        "DrawnSpan { from: OnEdge(bb17[9], bb18[0]), to: [Before(bb19[0])]");
+}
+
+#[test]
+fn the_slope_after_an_else_if_move_has_both_incoming_states() {
+    let src = include_str!("../../../rustviz-plugin/tests/join_below_arm_on_closing_row_1374.rs");
+    edit(
+        src,
+        "} else if d { take(s); }",
+        "} else if d { take(s); } let _ = &s;",
+        Some("E0382"),
+    );
+    check_bend(
+        "join_below_arm_on_closing_row_1374",
+        "s@b10_p6@L42-43",
+        "full_privilege#3",
+        "full_privilege_uninit",
+        "s@b10_p6@L43:dot:move+branch_join",
+        ["s owns its String."; 2],
+        [
+            "s may have been moved out on an earlier path, so you can’t read it here.",
+            "s may have moved. No read here.",
+        ],
+        "DrawnSpan { from: Before(bb10[0]), to: [Before(bb11[0])]",
+    );
+}
+
+#[test]
+fn the_slope_after_clear_is_past_the_parameter_loan() {
+    check_bend("known_bugs/1596_downgraded_arm_loan","text@L26-27","revoked_privilege","full_privilege#3",
+        "text@L27:dot:mutable_reacquire",
+        ["While the mutable borrow of text in first from L20 lasts, you can’t use text directly.",
+         "During text’s mutable borrow from L20, you can’t use text directly."],
+        ["text owns its String.";2],
+        "DrawnSpan { from: OnEdge(bb6[3], bb7[0]), to: [Before(bb8[0])]");
+}
+
+#[test]
+fn the_slope_after_see_is_past_the_immutable_reborrow() {
+    check_bend(
+        "edition2024/normal_fork_ends_1884",
+        "s@b7_p2@L31-32",
+        "partial_privilege",
+        "full_privilege#3",
+        "s@b7_p2@L32:dot:static_reacquire",
+        [
+            "While the immutable reborrow in r from L29 lasts, you can’t change *s through s.",
+            "Immutable reborrow from L29. No writes through s while it lasts.",
+        ],
+        [
+            "s holds a mutable reference here.",
+            "s holds a mutable reference.",
+        ],
+        "DrawnSpan { from: OnEdge(bb3[3], bb4[0]), to: [Before(bb5[0])]",
+    );
+}
+
+fn inline_push_end(fixture: &str, span: &str, end: &str, loan: &str) {
+    check_bend(
+        fixture,
+        span,
+        "revoked_privilege",
+        "full_privilege#3",
+        end,
+        [
+            &format!(
+                "While the mutable borrow of s2 in m from {loan} lasts, you can’t use s2 directly."
+            ),
+            &format!("During s2’s mutable borrow from {loan}, you can’t use s2 directly."),
+        ],
+        ["s2 owns its String."; 2],
+        "DrawnSpan { from: OnEdge(bb5[4], bb6[0]), to: [Before(bb7[0])]",
+    );
+}
+
+#[test]
+fn the_slope_after_push_is_past_the_inline_else_loan() {
+    inline_push_end(
+        "known_bugs/1720_inline_else_loans",
+        "s2@L9-10",
+        "s2@L10:dot:mutable_reacquire",
+        "L5",
+    );
+}
+#[test]
+fn the_slope_after_push_is_past_the_issue_loan() {
+    inline_push_end(
+        "rv3_issues/1720_borrow_in_arm_else_one_line",
+        "s2@L7-8",
+        "s2@L8:dot:mutable_reacquire",
+        "L3",
     );
 }

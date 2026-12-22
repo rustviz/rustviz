@@ -201,10 +201,10 @@ fn only_the_departing_pass_retires_the_reference_on_the_if_row() {
         &records,
         "word@L104:dot:static_lend+static_die+static_reacquire+exit_path_scope_end+branch_join",
         "bb15[3]",
-        "On each pass where leave is true, ",
+        "When leave is true, ",
         [
-            "On each pass where leave is true, word goes out of scope.",
-            "On each pass where leave is true, word leaves scope.",
+            "When leave is true, word goes out of scope.",
+            "When leave is true, word leaves scope.",
         ],
     );
 }

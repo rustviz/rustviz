@@ -26,6 +26,16 @@ operator = dict(Lt="<",Gt=">",Ge=">=",Le="<=",Eq="==",Ne="!=")
 
 def claims(m, s):
     for prefix, text in map(statement, clauses(m.words[s])):
+        # A call result on the selected edge can be unused. Explain
+        # also states that the call must return. Compare the outer
+        # Boolean test in both styles and keep the result clause
+        # attached to this specific destination.
+        if (not s and m.role == "dot" and m.binding and prefix.endswith("if the call returns, ")
+                and text == f"the function never uses the reference it puts in {m.binding.name}."):
+            outer = prefix.removesuffix("if the call returns, ")
+            if returned.fullmatch(outer):
+                yield outer, text
+                continue
         if "evaluates to " in prefix or returned.fullmatch(prefix):
             yield prefix, text
         elif (parts:=pair.fullmatch(prefix)) and comparison.fullmatch(parts[2]):

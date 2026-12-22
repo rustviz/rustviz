@@ -944,6 +944,29 @@ def paired_drop_context(b, event, m):
     return selected[0] if selected[0] == selected[1] else False
 
 
+def inner_branch(b, cases, yes):
+    """Match the full condition of a nested if, with its polarity.
+    An outcome while evaluating only the left operand does not suffice."""
+    legs = [a for a in b.d.hir["leg"] if a[4] == b.owner]
+    for kind, result, k, _, _ in cases:
+        if kind != "bool":
+            continue
+        x, y = b.sites[loc(b.blocks[k]["end"])]["span"]
+        for arm in legs:
+            if arm[-1] != ("if" if yes else "else"):
+                continue
+            a, z = arm[11:13]
+            if not a <= x < y <= z:
+                continue
+            before, after = b.d.source[a:x].strip(), b.d.source[y:z].strip()
+            if after or before not in (b"", b"!") or (result != bool(before)) != yes:
+                continue
+            if any(other[5] != arm[5] and other[0] <= arm[7] < arm[8] <= other[1]
+                   for other in legs):
+                return True
+    return False
+
+
 def check_path(b, event, m, prefix, departure=None, *, edge=None):
     """Read a path prefix against a concrete occurrence."""
     if not b.d.on_branch(m):
@@ -1122,6 +1145,11 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
     if repeated:
         expr, first, second = repeated.groups()
         return first != second and chain(cases, [expr+" is "+v for v in (first, second)])
+    if prefix == "In the else-if branch, ":
+        from rv3_else_if import second_success
+        return second_success(b, cases, here)
+    if prefix in ("In the inner if branch, ", "In the inner else branch, "):
+        return inner_branch(b, here, "else" not in prefix)
     if prefix in ("In the else branch, ", "In the else arm, ", "In the then arm, ", "In the if arm, "):
         return any(kind == "bool" and val == ("else" not in prefix) for kind, val, *_ in here)
     branch = re.fullmatch(r"In the if (.+) branch, ", prefix)

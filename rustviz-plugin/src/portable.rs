@@ -44,6 +44,8 @@ use rustc_middle::util::Providers;
 struct CompilerSession {
   borrowck_facts: BTreeMap<u32, CapturedBody>,
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
+  /// Bodies rustc itself doesn't borrow-check (`has_body`).
+  unchecked: std::collections::BTreeSet<u32>,
 }
 
 struct CapturedBody {
@@ -55,6 +57,7 @@ thread_local! {
   static SESSION: RefCell<CompilerSession> = const { RefCell::new(CompilerSession {
     borrowck_facts: BTreeMap::new(),
     unreachable_built: BTreeMap::new(),
+    unchecked: std::collections::BTreeSet::new(),
   }) };
 }
 
@@ -73,6 +76,7 @@ pub(crate) fn clear_session() {
     let mut s = s.borrow_mut();
     s.borrowck_facts.clear();
     s.unreachable_built.clear();
+    s.unchecked.clear();
   });
 }
 
@@ -104,6 +108,16 @@ fn mir_borrowck(
   tcx: TyCtxt<'_>,
   def_id: LocalDefId,
 ) -> rustc_middle::queries::mir_borrowck::ProvidedValue<'_> {
+  // What rustc's own query skips: a body that failed earlier checks, and
+  // custom MIR (`#[custom_mir]`) written for a phase after borrow checking.
+  let skipped = {
+    let body = tcx.mir_promoted(def_id).0.borrow();
+    body.tainted_by_errors.is_some() || body.should_skip()
+  };
+  if skipped {
+    SESSION.with(|s| s.borrow_mut().unchecked.insert(def_id.local_def_index.as_u32()));
+    return (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_borrowck)(tcx, def_id);
+  }
   let bodies_with_facts = rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
     tcx,
     def_id,
@@ -126,6 +140,19 @@ fn mir_borrowck(
   let mut providers = Providers::default();
   rustc_borrowck::provide(&mut providers.queries);
   (providers.queries.mir_borrowck)(tcx, def_id)
+}
+
+/// Whether `def_id` has a body `get_body_with_borrowck_facts` can give:
+/// not an `extern` block's fn, a trait's required method, a body rustc
+/// makes itself (an async closure's by-move twin), or one it doesn't
+/// borrow-check. `is_mir_available` is true for some of these.
+pub(crate) fn has_body(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  if matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::SyntheticCoroutineBody) || tcx.hir_maybe_body_owned_by(def_id).is_none() {
+    return false;
+  }
+  let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
+  let _ = tcx.mir_borrowck(root);
+  !SESSION.with(|s| s.borrow().unchecked.contains(&root.local_def_index.as_u32()))
 }
 
 /// Gets the MIR body and Polonius borrowck facts captured by `override_queries`

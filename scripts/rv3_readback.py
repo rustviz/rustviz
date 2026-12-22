@@ -475,7 +475,7 @@ class Drawing:
             if a <= x < z <= b and h == line:
                 yield x, z
 
-    def probe(self, m, b, place, op="read"):
+    def probe(self, m, b, place, op="read", *, conflict=False, print_lenders=()):
         # b resolves the actual source name irrespective of diagram subscripts.
         if not re.fullmatch(r"[*]*(?:r#)?\w+(?:\.\w+)*", place):
             return "unspellable"
@@ -487,6 +487,8 @@ class Drawing:
             data = self.source[:x] + code + self.source[z:]
             name = x + len(prefix) + expr.rindex(place.encode()) + place.index(b.name)
             key = digest(data + driver + str((b.start,name)).encode())
+            if print_lenders:
+                key = digest((key + repr(("print loans", m.line, print_lenders))).encode())
             cached = args.work / "edits" / key
             if not cached.exists():
                 # A successful edit which actually used an older, same-
@@ -519,11 +521,33 @@ class Drawing:
                                 break
                     if status == "unknown":
                         status = ",".join(sorted(errors)) or "syntax"
+                    if print_lenders:
+                        # It isn't enough for the edited use to fail.
+                        # Each claimed lender must have its own E0502,
+                        # at this call, from its own mutable loan, with
+                        # the newly inserted use in the same diagnostic.
+                        seen = []
+                        for err in diag:
+                            spans = err.get("spans", [])
+                            if (err.get("level") != "error" or (err.get("code") or {}).get("code") != "E0502"
+                                    or not any(t["byte_start"] <= name < t["byte_end"] for t in spans)):
+                                continue
+                            for t in spans:
+                                if not t["is_primary"] or t["line_start"] != m.line:
+                                    continue
+                                lender = data[t["byte_start"]:t["byte_end"]]
+                                if any(not s["is_primary"] and s["line_start"] < m.line
+                                       and data[s["byte_start"]:s["byte_end"]] == b"&mut " + lender
+                                       for s in spans):
+                                    seen.append(lender.decode())
+                        if errors != {"E0502"} or sorted(seen) != sorted(print_lenders):
+                            status = "different print loans"
                 tmp = cached.with_suffix("."+str(os.getpid()))
                 tmp.write_text(status)
                 tmp.replace(cached)
             status = cached.read_text()
-            if status in ("ok", "E0381", "E0382", "E0425", "E0502", "E0596", "E0505", "E0506", "E0507"):
+            if (status in ("ok", "E0381", "E0382", "E0425", "E0502", "E0596", "E0505", "E0506", "E0507")
+                    or conflict and status in ("E0499", "E0501", "E0503", "E0524")):
                 self.stats["edits "+op] += 1
                 self.stats["arm edits"] += bool(self.leg(m))
                 return status
@@ -641,8 +665,14 @@ class Drawing:
             if result == "ok" or at_exit:
                 moved = self.probe(m, b, spelling, "move")
                 exact = self.break_read(m, b)
+                from rv3_loop_exits import bypass_read
+                from rv3_bypasses import residual_read
                 if exact:
                     self.stats["resolved block exits" if at_exit else "resolved break arguments"] += 1
+                elif result=="ok" and not at_exit and bypass_read(self,m,b,args.work,sysroot,driver):
+                    self.stats["resolved bypass reads"] += 1
+                elif result=="ok" and not at_exit and residual_read(self,m,b,args.work,sysroot,driver):
+                    self.stats["resolved residual reads"] += 1
                 elif result == "ok":
                     self.flag(m, "N1", ["read accepted", spelling, "move", moved, self.leg(m)])
                 else:
@@ -661,7 +691,25 @@ class Drawing:
         if (not first<=m.line<last or not m.line<=m.end<=last or not v.get("user")
                 or not v.get("immutable_ref") or v.get("ty")!="&str"
                 or pattern.get("span")!=[b.start,b.stop]
-                or not a<=b.start<b.stop<=z or m.words!=[f"Once bound, {m.column} holds &str."]*2):
+                or not a<=b.start<b.stop<=z):
+            return False
+        label=m.column
+        if (any(label+"(L" in s for s in m.words) or any(
+                n.role=="header" and n.handle==m.handle and any(label+"(L" in s for s in n.words)
+                for n in self.marks)):
+            # Repeated names in a match. Confirm the receiving let
+            # separately from the bindings used in its initializer.
+            from rv3_contact import declaration_name
+            from rv3_observe import Body
+            if (self.chosen.get(m.handle)!=b or (b.start,b.stop) not in self.tokens[m.handle]
+                    or m.endpoints!=(m.handle,None) or m.symbols[1]
+                    or self.symbol_handles.get(m.symbols[0])!=m.handle
+                    or not m.id.startswith(m.symbols[0]+"@L")):
+                return False
+            label=declaration_name(Body(self,self.bodies[b.body],[]),b,m.handle,m.column)
+            if not label or label==m.column:
+                return False
+        if m.words!=[f"Once bound, {label} holds &str."]*2:
             return False
         leg=self.leg(m)
         if m.lane and not leg:
@@ -700,6 +748,18 @@ class Drawing:
                     if when and self.physical.get(int(when[1]),int(when[1]))==last and " now " not in sentence:
                         self.stats["after let"]+=1
                         continue
+                    # A short result forecast is meaningful only alongside
+                    # the explicit let boundary on the very same mark.
+                    receipt = re.fullmatch(rf"{label} gets Some\(String\) on L(\d+)\.",sentence)
+                    if style == 1 and receipt and m.role == "dot" and not m.lane:
+                        end = int(receipt[1])
+                        full = f"{m.column} owns Some(String) once the let ends on L{end}."
+                        if (self.physical.get(end,end) == last and full in clauses(m.words[0]) and
+                                any(not op["place"]["projection"] and
+                                    a <= self.site(b,op)["callsite"][0] < self.site(b,op)["callsite"][1] <= z
+                                    for op in self.events(b, ("Assignment",)))):
+                            self.stats["short let forecast"] += 1
+                            continue
                     if sentence.endswith(" at binding.") and " now " not in sentence and any(
                         a<=self.site(b,op)["callsite"][0]<self.site(b,op)["callsite"][1]<=z
                         and (not self.leg(m) or self.leg(m)[0] <= self.site(b,op)["callsite"][0] < self.leg(m)[1])
@@ -1294,6 +1354,14 @@ class Drawing:
         branch=self.leg(m)
         sites=[]
         head=s.rsplit(", ",1)[-1].split(" borrows ",1)[0]
+        # An introductory condition lowercases "This", never a
+        # callee name. Count sites only after reading that condition.
+        if head == "this call":
+            from rv3_observe import statement
+            lead, body = statement(s)
+            if not lead or not body.startswith("this call borrows "):
+                return []
+            head = "This call"
         r=self.bodies[b.body]
         for slot in self.equivalent[b.body,b.start,b.stop]:
             for e in self.events(slot,("Borrow","Reservation")):
@@ -1453,6 +1521,8 @@ class Drawing:
         inspect(self)
         from rv3_scope_exits import inspect
         inspect(self)
+        from rv3_before_lender import inspect
+        inspect(self)
         from rv3_closure_moves import inspect
         inspect(self)
         from rv3_panic_paths import inspect
@@ -1479,7 +1549,18 @@ class Drawing:
         inspect(self)
         from rv3_condition_notes import inspect
         inspect(self)
+        from rv3_break_receipts import inspect
+        inspect(self)
+        from rv3_contradictions import inspect
+        inspect(self)
+        from rv3_strokes import closure_caption, closure_window
         for m in self.marks:
+            if (stop := closure_window(self,m)) or any(
+                    "comes into scope after the let on" in w for w in m.words):
+                if not closure_caption(self, m, stop):
+                    self.flag(m,"closure binding scope",[stop,list(m.words)])
+                else:
+                    self.stats["closure binding intervals"]+=1
             self.check_move(m)
             self.check_store(m)
             self.check_holder(m)

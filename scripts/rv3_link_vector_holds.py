@@ -14,6 +14,7 @@ from rv3_link_supplied_refs import input_store
 from rv3_link_updates import dot
 from rv3_observe import LEND, READS, only
 from rv3_paths import written_row
+from rv3_boolean_arm import either_test
 
 
 def holding(b, t, maker, idx, src, adjustment, fields=()):
@@ -51,7 +52,8 @@ def holding(b, t, maker, idx, src, adjustment, fields=()):
     if (not name or not point.hit or not anchored(b, point) or not dot(b, src, point)
             or point.symbols[0].partition("@")[0] != name or point.symbols[1]
             or cue == "On this path, "
-            or any(not on_site(b, i, point) or not condition(b, i, point, cue)
+            or any(not on_site(b, i, point) or not (
+                       condition(b, i, point, cue) or either_test(b, i, point, cue))
                    for i in (src, adjustment, operand, maker))):
         return
     shared = q["kind"] == "Shared"

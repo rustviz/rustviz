@@ -95,6 +95,8 @@ rules("state",
     r"Immutable reference for @item",
     r"@item isn’t in scope (?:until the let ends|yet)",
     r"This temporary owns its @type",
+    r"Only some paths create this temporary",
+    r"Rust won’t let you read @obj here",
     r"This temporary now owns an? @type",
     r"This temporary now holds (?:a tuple with \d+ fields?|an array with \d+ elements?)",
     r"This temporary holds (?:a tuple \(\d+ fields?\)|an array \(\d+ elements?\))",
@@ -105,6 +107,7 @@ rules("state",
     r"@item has no value yet",
     r"Rust is still evaluating its initializer",
     r"(?:The new )?@item isn’t in scope (?:yet|until its let ends)",
+    r"@item comes into scope after the let on L[1-9]\d*",
     r"@item gets its value when Rust finishes constructing @item",
     r"@item is @ref(?: to @obj)?",
 )
@@ -211,8 +214,12 @@ rules("receive",
     r"The closure receives a value as argument \d+",
 )
 rules("permission",
-    r"You can’t use (?:this value of )?@item after (?:@id|the move|the assignment) on @line",
-    r"That would keep @item @how borrowed(?: across the (?:call|move|assignment))?",
+    r"@item stays initialized",
+    r"It keeps mutable access through @item until @item’s last use",
+    r"You can’t use @item after @line, where another closure takes mutable access through @item",
+    r"Two closures can’t share that access",
+    r"You can’t use (?:this value of )?@item after (?:@id|(?:e?print(?:ln)?)!|the move|the assignment|the (?:im)?mutable borrow of @item) on @line",
+    r"That would keep @item @how borrowed(?: across (?:the (?:call|move|assignment)|that (?:im)?mutable borrow))?",
     r"You can read @item, but can’t move, reassign or mutably borrow it",
     r"You can read or copy @item",
     r"No reassignment or mutable borrow",
@@ -311,6 +318,11 @@ rules("permission",
     r"During @obj’s @kind(?: from @line)?, you can’t @deny",
     r"While the @kind of @obj(?: in @obj)?(?: from @line)? lasts, you can’t @deny",
     r"While @obj is borrowed @how through @obj, you can’t @deny",
+    r"While @obj(?: and @obj are| is) mutably borrowed, you can’t use (?:either|@obj) through @obj or borrow the whole target",
+    r"Mutable borrows of @obj and @obj",
+    r"No use of (?:either|@obj) through @obj or borrow of the whole target",
+    r"Through @obj, you can’t use mutably borrowed @obj, assign to immutably borrowed @obj or borrow the whole target",
+    r"Through @obj, no use of mutably borrowed @obj, assignment to immutably borrowed @obj or borrow of the whole target",
     r"(?:Before|After the assignment on) @line, (?:you can still read @list|@list still usable)",
 )
 rules("borrow",
@@ -469,7 +481,8 @@ rules("borrow",
     r"Rust uses a temporary @perm reference to access @obj",
     r"Temporary @perm reference for @obj",
 )
-rules("track", r"Gray lines skip code outside @arm")
+rules("track", r"This line skips code outside @arm",
+      r"This path skips the (?:if body|else branch|loop body|right operand)")
 rules("capture",r"(?:The closure in )?@obj captures @ref to @obj")
 rules("state",
     r"@obj (?:now holds|gets) the @noun copied through the iterator’s next reference",
@@ -501,7 +514,6 @@ rules("return",
     r"The function returns a @perm reborrow of (?:&(?:mut )?)?@obj",
 )
 rules("drop",
-    r"Rust forbids calling Drop::drop directly",
     r"Rust drops @obj (?:only )?if its drop flag is set",
     r"Rust drops @obj here if @item is @tag",
 )
@@ -810,6 +822,7 @@ rules("end",
     r"The @kind of @obj and its @kind end (?:when @call returns|on return from @call)",
     r"Its lifetime continues",
     r"The @kind of @obj ends when @test and continues when @test",
+    r"It continues into the (?:first )?arm if the guard succeeds",
     r"The @kind created for @item ends here",
 )
 rules("receive",
@@ -1149,6 +1162,7 @@ rules("end",
     r"On paths that reborrowed @obj through the temporary, that @perm reborrow ends here",
     r"The temporary’s @perm reborrow of @obj ends where present",
     r"Reassigning @obj ends tracking of this @perm reborrow",
+    r"Reassigning @obj ends tracking of the reborrow through @obj from @line",
     r"Tracking ends for the @perm reborrow through @obj",
     r"The @perm borrow of @obj and its @perm reborrow for @obj end on return in @fn",
     r"The @perm borrow of @obj ends (?:after that drop|when @test and continues when @test)",
@@ -1306,6 +1320,7 @@ rules("receive",
     r"This prepares @obj for @obj before binding",
     r"This supplies @obj for @obj before the let finishes",
     r"@obj gets @obj at binding(?: \(@line\))?",
+    r"@obj gets Some\(String\) on @line",
     r"The success value from \? prepared for @obj",
     r"This prepares the success value from \? in a temporary",
     r"The success value from \? prepared in a temporary for @obj",
@@ -1745,6 +1760,19 @@ def recognize(role,s):
             return "drop",prefix,body
     if returned_predicate(role,prefix,body):
         return "drop",prefix,body
+    if role in ("line","branch_line") and not prefix and body in (
+            "Part of this temporary was moved out, so you can’t use it as a whole",
+            "Temporary partly moved; can’t use it as a whole"):
+        return "move",prefix,body
+    if role=="line" and not prefix and body=="This temporary hasn’t been created yet":
+        return "state",prefix,body
+    if role in ("dot","call") and re.fullmatch(pattern(
+            r"[Tt]he mutable borrow of a temporary mutable reference created for @id ends(?: here)?"),body):
+        return "end",prefix,body
+    if role=="dot" and not prefix and re.fullmatch(pattern(
+            r"(?:@id receives a mutable reference to a temporary mutable reference"
+            r"|a temporary mutable reference borrowed for @id \(mutable\))"),body):
+        return "borrow",prefix,body
     if role=="line" and not prefix and re.fullmatch(r"Parameter [1-9]\d* owns its String",body):
         return "state",prefix,body
     if role=="dot" and body in ("Rust moves the Vec that vec! creates into the for loop",
@@ -1871,8 +1899,69 @@ def qualified_argument(s, m, drawing):
     return moved and len(sites) > 1
 
 
+def short_borrow(s, m, drawing):
+    """The shortened explanation refers to the preceding lender and conflict.
+
+    Read both actual loans and probe the holder across the conflict even on a
+    later span that carries this warning.
+    """
+    from dataclasses import replace
+    from rv3_holder_paint import words
+
+    b = m.binding
+    if m.role != "line" or m.lane or not b or b.name != m.column:
+        return False
+    claim = words(m)
+    if not claim:
+        return False
+    cause, row, owner, access, kind = claim
+    if kind != "borrow" or cause != f"the mutable borrow of {owner}" or row <= b.line:
+        return False
+    body = drawing.bodies[b.body]
+    value = body["vars"][b.local]
+    ty = value["ty"].split("<", 1)[0].rsplit("::", 1)[-1]
+    head = f"{b.name} owns its {ty}. You can’t use {b.name} after {cause} on L{row}. "
+    brief = f"That would keep {owner} {access} borrowed."
+    if (value["copy_type"] or value["ref"] or s != brief[:-1] + " across that borrow."
+            or list(m.words) != [head + s, head + brief]):
+        return False
+    named = [q for q in drawing.bindings.get(owner, ()) if q.body == b.body and q.line <= b.line]
+    if len(named) != 1:
+        return False
+    place = dict(local=named[0].local, projection=[])
+    mutable = "Mut { kind: Default }"
+    before_kind = "Shared" if access == "immutably" else mutable
+    loans = [(body["sites"]["bb%d[%d]" % tuple(loan["at"])]["line"], loan["kind"])
+             for loan in body["loans"] if loan["place"] == place]
+    if loans.count((b.line, before_kind)) != 1 or loans.count((row, mutable)) != 1:
+        return False
+
+    def read(line):
+        return drawing.probe(replace(m, line=line, end=line+1), b, b.name, conflict=True)
+
+    conflict = "E0502" if access == "immutably" else "E0499"
+    return read(row-1) == "ok" and read(row) == conflict
+
+
 def parse(s,m,drawing):
-    if note := getattr(drawing, "conditional_notes", {}).get((m.id, s)):
+    if s.endswith(("’s current reference is last used directly here.", "’s current reference.")):
+        from rv3_boolean_arm import current_reference
+        if current_reference(drawing, m, s):
+            return "borrow"
+    if s.endswith(" across that borrow."):
+        return "permission" if short_borrow(s, m, drawing) else None
+    if joined := getattr(drawing, "break_claims", {}).get((id(m), s)):
+        return joined
+    if "! copies " in s:
+        from rv3_guard_positions import macro_copies
+        if kind := macro_copies(drawing,m,s):
+            return kind
+    if m.id in getattr(drawing, "bypass_results", ()):
+        from rv3_bypasses import caption
+        if m.words == caption(m.column) and any(s in w.split(". ") or s.removesuffix(".") in w.split(". ")
+                                              for w in m.words):
+            return "assignment jump"
+    if note := getattr(drawing, "conditional_notes", {}).get((id(m), s)):
         return note[0]
     if m.id in getattr(drawing, "loop_results", ()):
         from rv3_loop_exits import caption
@@ -1880,7 +1969,7 @@ def parse(s,m,drawing):
         if m.words == expected and (s == expected[0].split(". ")[0] + "." or
                                       s in [w.split(". ")[1] for w in expected]):
             return "loop postcondition"
-    if m.role=="dot" and "If the guard fails on L" in m.words[0] and s.endswith((" scope then.", " scope here.")):
+    if m.role in ("dot","branch_line") and "If the guard fails on L" in m.words[0] and s.endswith((" scope then.", " scope here.")):
         from rv3_guard_ends import read_clause
         return read_clause(s,m,drawing)
     if s.startswith(("If the function reaches the end without returning early, ", "Without an early return, ")):
@@ -1888,13 +1977,32 @@ def parse(s,m,drawing):
     kind,prefix,body=recognize(m.role,s)
     if kind:
         return kind
+    if "else-if branch" in s or "() on L" in s:
+        from rv3_else_if import read
+        if kind := read(s,m,drawing):
+            return kind
     if (("!(" in s and (" returns early" in s or "inside " in s
-            or " finishes without returning early, " in s)) or s.startswith("There's nothing left in ")):
+            or " finishes without returning early, " in s
+            or " succeeds and Rust matches Some, " in s or " reaches the ? operator, " in s)) or s.startswith("There's nothing left in ")):
         from rv3_scope_exits import invocation_clause
         if kind := invocation_clause(s,m,drawing):
             return kind
+    if m.binding and m.role == "dot" and " is dropped. Then " in m.words[0] and (
+            s.startswith("Then ") or "borrow of " in s and " ends when " in s):
+        from rv3_before_lender import ordered
+        from rv3_observe import Body
+        b = Body(drawing, drawing.bodies[m.binding.body], [])
+        if ordered(b, m):
+            if s == "Then " + m.column + " goes out of scope.":
+                return "scope"
+            if s == "Then " + m.column + " leaves scope." and not b.v[m.binding.local]["needs_drop"]:
+                return "scope"
+            if any(w.startswith(s + " Then ") for w in m.words):
+                return "end"
     if (s.startswith("Then ") and "scope." in s or "? is true, " in s
             or "? is false, " in s or " is bound and the condition finishes " in s
+            or " is bound and the condition is false, " in s or " is bound and the function reaches " in s
+            or ".is_empty() is true, " in s or s.startswith(("If it is false, ", "When the condition is true, "))
             or "the first " in s and "?" in s or "the second " in s and "?" in s
             or "the third " in s and "?" in s or s.startswith(("If either ", "If any "))):
         from rv3_scope_exits import condition_clause

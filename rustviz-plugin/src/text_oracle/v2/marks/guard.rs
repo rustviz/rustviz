@@ -187,3 +187,94 @@ pub(super) fn target(
         take,
     })
 }
+// A guard whose residual already has its own exit dot leaves the
+// attempted pattern before the success move. Bind the existing
+// restriction at that fork. Require the same loan on the two ends
+// and the compiler's exact issue among the commit's member sites.
+pub(super) fn residual_fork(
+    proof: &verify::Proven,
+    nodes: &[roxmltree::Node<'_, '_>],
+    indices: &[usize],
+) -> Option<usize> {
+    let Fact::Borrow {
+        loan,
+        usage: Some(BorrowUse::Guard { .. }),
+        ..
+    } = proof.fact()
+    else {
+        return None;
+    };
+    let MarkWitness::Point(Cut::At(at)) = proof.domain().witness else {
+        return None;
+    };
+    if proof.capture().is_some() || proof.expansion.is_some() {
+        return None;
+    }
+    let which = proof.execution.guard_attempt?;
+    let loan = loan.index?.to_string();
+    let has_loan = |n: roxmltree::Node<'_, '_>| n.attribute("data-rv-loan") == Some(loan.as_str());
+    let moved = one(indices.iter().filter_map(|&i| {
+        let n = nodes[i];
+        let MarkHandle::Dot {
+            body, at: members, ..
+        } = MarkHandle::parse(n.attribute("data-rv-mark")?)?
+        else {
+            return None;
+        };
+        (body == proof.domain().body.def_index()
+            && members.contains(&at)
+            && has_loan(n)
+            && n.attribute("data-rv-event")?
+                .split_whitespace()
+                .any(|s| s == "move"))
+        .then_some(n)
+    }))?;
+    let MarkHandle::Dot {
+        leg,
+        row,
+        hash,
+        body,
+        ..
+    } = MarkHandle::parse(moved.attribute("data-rv-mark")?)?
+    else {
+        return None;
+    };
+    let [(id, arm)] = leg.0.as_slice() else {
+        return None;
+    };
+    if id.0 != which.branch.local_id.as_u32()
+        || *arm != which.index
+        || which.branch.owner.def_id.local_def_index.as_u32() != body
+    {
+        return None;
+    }
+    let same_place = |n: roxmltree::Node<'_, '_>| {
+        let MarkHandle::Dot {
+            leg,
+            row: r,
+            hash: h,
+            body: b,
+            ..
+        } = MarkHandle::parse(n.attribute("data-rv-mark")?)?
+        else {
+            return None;
+        };
+        (r == row && h == hash && body == b).then_some(leg)
+    };
+    one(indices.iter().filter(|&&i| {
+        let n = nodes[i];
+        has_loan(n)
+            && n.attribute("data-rv-event") == Some("static_reacquire owner_go_out_of_scope")
+            && same_place(n).is_some_and(|other| other != leg)
+    }))?;
+    let y = moved.attribute("cy")?.parse::<i64>().ok()?;
+    one(indices.iter().copied().filter(|&i| {
+        let n = nodes[i];
+        n.attribute("data-rv-event") == Some("branch")
+            && same_place(n).as_ref() == Some(&leg)
+            && n.attribute("cx") == moved.attribute("cx")
+            && n.attribute("cy")
+                .and_then(|q| q.parse::<i64>().ok())
+                .is_some_and(|v| v < y)
+    }))
+}

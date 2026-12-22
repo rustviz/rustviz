@@ -119,7 +119,43 @@ def chain(b, last):
         tests.append(earlier)
 
 
+ordered = {
+    "When matching Some and the first ? succeeds, ": (0, True),
+    "When matching Some and the first ? fails, ": (0, False),
+    "When matching Some, the first ? succeeds and the second ? fails, ": (1, False),
+    "When matching Some and both ? operators succeed, ": (1, True),
+}
+
+
+def ordinal(b, t, prefix):
+    """One Some arm, two calls on this row, in source and execution order."""
+    position, success_value = ordered[prefix]
+    if t.success != success_value:
+        return False
+    spans = sorted(q[:2] for q in b.d.hir["question"]
+                   if q[4] == b.owner and q[2] == t.row)
+    if len(spans) != 2 or spans[0][1] >= spans[1][0] or spans[position] != t.span:
+        return False
+    pair = [only(q for q in branches(b) if q.success and q.span == span)
+            for span in spans]
+    a, z = pair
+    if not a or not z or a.call == z.call or pair[position].call != t.call:
+        return False
+    left, right = (b.events[v.call]["at"][0] for v in pair)
+    path = outcomes(b, left)
+    if len(path) != 1 or path[0][:2] != ("variant", "Some"):
+        return False
+    _, _, start, arm, _ = path[0]
+    following = outcomes(b, right)
+    return (len(following) == 2 and path[0] in following
+            and only(decode(b, c) for c in following if c != path[0]) == a
+            and backward(b, left, start) == arm and forced(b, arm, left)
+            and backward(b, right, a.split) == a.leg and forced(b, a.leg, right))
+
+
 def agrees(b, t, prefix):
+    if prefix in ordered:
+        return ordinal(b,t,prefix)
     if m := local.fullmatch(prefix):
         return t.success == (m[2] == "succeeds") and spelling(b,t) == m[1]
     if m := (success if t.success else failure).fullmatch(prefix):
@@ -448,6 +484,10 @@ def validate(b, branches, m, style, prefix, words):
                 yield t,"return"
             continue
         if direct and m.role=="dot" and m.binding and b.root(m.binding.local):
+            if h in ordered:
+                if copied(b,t,m,style,words):
+                    yield t,"numbered copy"
+                continue
             item=only(u for u in branches if u.row==m.line and u.success==t.success
                       and b.d.source[slice(*u.span)].decode()==b.root(m.binding.local)+"?")
             if item:
@@ -472,6 +512,9 @@ def inspect(d):
             for prefix,word in map(statement, clauses(w)):
                 h,_=split(prefix)
                 if (local.fullmatch(h) or success.fullmatch(h) or failure.fullmatch(h)
+                        or h in ordered and (effect(m,word) or word in (
+                            "this copies the success value from ?.", "copy from the success value from ?.",
+                            "? returns None to the caller.", "? returns None."))
                         or early.fullmatch(h) or "this assignment moves the success value from ?" in word
                         or re.fullmatch(r"move the success value from \? to \w+\.",word)
                         or h=="On this path, " and word in ("this copies the success value from ?.",

@@ -6,6 +6,10 @@ use rustc_hir::{
     Expr, ExprKind, MatchSource, PatKind,
 };
 use rustc_span::Span;
+mod repeated;
+mod opposed;
+mod conditional_break;
+mod pass_end;
 
 #[derive(Default)]
 struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>,Vec<(rustc_hir::HirId,Span)>);
@@ -935,7 +939,7 @@ impl Compiler<'_, '_> {
             !self.repeats_test(head,at)
     }
 
-    fn repeats_test(&self,head:Location,at:Location)->bool {
+    pub(super) fn repeats_test(&self,head:Location,at:Location)->bool {
         let mut seen=BTreeSet::new();
         let mut work=vec![at];
         while let Some(t)=work.pop(){
@@ -1392,6 +1396,23 @@ impl Compiler<'_, '_>{
                     self.loop_exhaustion((split,leg), &loops, rows, at));
             }
             let variant=matches!(p.cue,Some(Cue::Enum{choice:Choice::Variant(_),..}));
+            // A previous iterator's exhaustion can precede every
+            // visit to a different while-let. Check the current
+            // pattern and a back edge independently of the prefix.
+            if let Some(Cue::All(parts)) = &p.cue {
+                if matches!(parts.as_slice(), [(_, _, Cue::Enum{choice:Choice::Next(end),..}),
+                        (test, taken, last @ Cue::Enum{choice:Choice::Variant(_),..})]
+                    if end == "None"
+                    && *test == format!("{split:?}") && *taken == format!("{leg:?}")
+                    && headers.contains(&self.mir.source_info(split).span)
+                    && self.single_cue(split,leg).as_ref() == Some(last))
+                    && self.repeats_test(split,leg) && self.while_path(p,split,leg)
+                {
+                    p.execution.while_pass = true;
+                    p.evidence.push_str("; earlier iterator exhausted, current while pattern has a back edge and the chosen leg forces this operation");
+                    continue
+                }
+            }
             let header=(variant || matches!(p.cue,Some(Cue::Boolean{..}|Cue::Comparison{..}))) &&
                 headers.contains(&self.mir.source_info(split).span);
             if header && self.while_path(p,split,leg){
@@ -1417,6 +1438,12 @@ impl Compiler<'_, '_>{
             {
                 p.execution.while_exit=true;
                 p.evidence.push_str("; while pattern exit, alternate leg repeats the test");
+                if let Some((take,jump,end,join)) = self.empty_break(p,split,leg) {
+                    p.execution.empty_break = true;
+                    p.evidence.push_str(&format!(
+                        "; sole payload moved at {take:?}, break at {jump:?} retires empty slot at {end:?}, both exits reach {join:?}"
+                    ));
+                }
                 continue
             }
             let loop_exit=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");

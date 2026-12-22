@@ -370,3 +370,37 @@ impl Compiler<'_, '_>{
         Some(())
     }
 }
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // A line crossing the iterator expression describes the binding
+    // on the Some edge. The expression itself precedes that edge.
+    pub(super) fn across_for_header(
+        &self,
+        p: &Proven,
+        n: roxmltree::Node<'_, '_>,
+    ) -> Option<[Location; 3]> {
+        use crate::row_space::RowOf;
+        let Fact::Access { place, access:Access::Read, copy:true, owned_type:None,.. }=p.fact() else{return None};
+        if place.ty!=Category::SharedRef || !place.id.projection.is_empty() ||
+           p.cue.is_some() || p.arm.is_some() || n.attribute("data-rv-kind")?!="line" {
+            return None
+        }
+        let l=place.id.local;
+        let &[bind]=self.definitions.get(&l)?.as_slice() else {return None};
+        let (dest,Rvalue::Use(value))=self.assignment(bind)? else{return None};
+        if dest.as_local()!=Some(l) || self.named(*dest)?!=*place || !self.mir.local_decls[l].is_user_variable(){return None}
+        let (iter,item,next)=self.item(bind,value.place()?)?;
+        let (setup,_)=self.iteration_origin(iter,next)?;
+        let TerminatorKind::Call{args,..}=self.term(setup)? else{return None};
+        let input=args.first()?.span.source_callsite();
+        let ident=self.mir.local_decls[l].source_info.span;
+        let lo=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let hi=n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+        let init=self.rows.get(&self.tcx.row_of(ident).0)?.0;
+        let first=self.rows.get(&self.tcx.row_of(input).0)?.0;
+        let last=self.rows.get(&self.tcx.end_row_of(input).0)?.0;
+        (item.ty==Category::SharedRef && !ident.from_expansion() && !input.is_dummy() &&
+           ident.hi()<=input.lo() && init<=first && first<last && lo<last && hi>init && hi>lo)
+            .then_some([setup,next,bind])
+    }
+}

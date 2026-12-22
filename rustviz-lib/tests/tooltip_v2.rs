@@ -1,13 +1,31 @@
 //! V2 pins run against the installed binaries, in fresh scratch crates.
-//! Only child processes opt in. V1 wording tests keep their environment.
+//! They run with the variable unset, as users do. Tests of V1 wording opt out.
+#[path = "tooltip_v2/dynamic_calls.rs"]
+mod dynamic_calls;
+#[path = "tooltip_v2/arm_occurrences.rs"]
+mod arm_occurrences;
+#[path = "tooltip_v2/retained_access.rs"]
+mod retained_access;
+#[path = "tooltip_v2/staged_geometry.rs"]
+mod staged_geometry;
+#[path = "tooltip_v2/temporary_receipts.rs"]
+mod temporary_receipts;
 #[path = "tooltip_v2/shadow_identity.rs"]
 mod shadow_identity;
+#[path = "tooltip_v2/pattern_declarations.rs"]
+mod pattern_declarations;
+#[path = "tooltip_v2/same_row_tests.rs"]
+mod same_row_tests;
+#[path = "tooltip_v2/extern_never.rs"]
+mod extern_never;
 #[path = "tooltip_v2/constructed_members.rs"]
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]
 mod replay;
 #[path = "tooltip_v2/argument_read.rs"]
 mod argument_read;
+#[path = "tooltip_v2/fallback_bounds.rs"]
+mod fallback_bounds;
 #[path = "tooltip_v2/brief_conditions.rs"]
 mod brief_conditions;
 
@@ -15,6 +33,8 @@ mod brief_conditions;
 mod drop_order;
 #[path = "tooltip_v2/iterator_holders.rs"]
 mod iterator_holders;
+#[path = "tooltip_v2/loop_connections.rs"]
+mod loop_connections;
 
 #[path = "tooltip_v2/transfer_order.rs"]
 mod transfer_order;
@@ -39,6 +59,8 @@ mod paired_literals;
 mod temporary_intervals;
 #[path = "tooltip_v2/review_paths.rs"]
 mod review_paths;
+#[path = "tooltip_v2/slot_loans.rs"]
+mod slot_loans;
 use roxmltree::Document;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
@@ -47,6 +69,35 @@ use std::{collections::BTreeSet, fs, path::Path, process::Command};
 mod guarded_exits;
 #[path = "tooltip_v2/field_nouns.rs"]
 mod field_nouns;
+#[path = "tooltip_v2/field_arms.rs"]
+mod field_arms;
+#[path = "tooltip_v2/mixed_arms.rs"]
+mod mixed_arms;
+#[path = "tooltip_v2/loop_routes.rs"]
+mod loop_routes;
+#[path = "tooltip_v2/staged_choices.rs"]
+mod staged_choices;
+#[path = "tooltip_v2/conditional_scope.rs"]
+mod conditional_scope;
+#[path = "tooltip_v2/guard_retries.rs"]
+mod guard_retries;
+#[path = "tooltip_v2/short_guard.rs"]
+mod short_guard;
+
+#[path = "tooltip_v2/before_lender.rs"]
+mod before_lender;
+#[path = "tooltip_v2/source_paint.rs"]
+mod source_paint;
+#[path = "tooltip_v2/projected_ends.rs"]
+mod projected_ends;
+#[path = "tooltip_v2/reference_rails.rs"]
+mod reference_rails;
+#[path = "tooltip_v2/partial_rails.rs"]
+mod partial_rails;
+#[path = "tooltip_v2/branch_routes.rs"]
+mod branch_routes;
+#[path = "tooltip_v2/paint_paths.rs"]
+mod paint_paths;
 #[path = "tooltip_v2/guarded_moves.rs"]
 mod guarded_moves;
 #[path = "tooltip_v2/iterator_cardinality.rs"]
@@ -92,6 +143,11 @@ fn render_with_census(dir: &Path, fixture: &str, census: bool) -> (String, Value
 }
 
 fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String, Value) {
+    let (panels, side) = render_panels(dir, fixture, src, census);
+    (panels["timeline_panel"].as_str().unwrap().into(), side)
+}
+
+fn render_panels(dir: &Path, fixture: &str, src: &str, census: bool) -> (Value, Value) {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/lib.rs"), src).unwrap();
     fs::write(
@@ -111,7 +167,7 @@ fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String,
     let mut cmd = Command::new("cargo");
     cmd.arg("rv-plugin")
         .current_dir(dir)
-        .env("RV3_TOOLTIP_V2", "1")
+        .env_remove("RV3_TOOLTIP_V2")
         .env("RV3_TOOLTIP_LOG", &log)
         .env_remove("RV3_FACTS")
         .env_remove("RV3_CONTRACT");
@@ -151,7 +207,7 @@ fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String,
         fs::write(target.with_extension("json"),serde_json::to_vec(&side).unwrap()).unwrap();
     }
     assert_eq!(side["errors"], json!([]));
-    (svg.into(), side)
+    (panels, side)
 }
 
 fn check(fixture: &str, expect: &[(&str, &str, &str)], reject: &[&str]) {
@@ -1562,7 +1618,8 @@ fn unused_caller_parameter_has_no_last_read() {
         .find(|r| r["fact"]["kind"] == "CallerBoundary" && r["fact"]["boundary"] == "Unused")
         .unwrap();
     assert_eq!(r["fact"]["holder"]["name"], "self");
-    assert!(r["brief"].as_str().unwrap().contains("unused"));
+    assert_eq!(r["witness"], "Point(Before(bb1[0]))");
+    assert_eq!(r["brief"], "self isn’t used.");
     assert!(rows
         .iter()
         .all(|other| other["body"] != r["body"] || other["fact"]["kind"] != "LastUse"));
@@ -2537,7 +2594,7 @@ fn struct_field_dots_state_the_new_type_and_arrows_state_the_transfer() {
         );
         assert_eq!(
             dot["fact"]["origin"]["Member"],
-            json!({"operand":index,"string":string,"copy":!string,"constant":!string})
+            json!({"operand":index,"string":string,"copy_type":!string,"copied_from":null,"constant":!string})
         );
         if string {
             assert_eq!(
@@ -4808,12 +4865,12 @@ fn several_terminal_inputs_on_one_normal_return() {
             .find(|r| r["fact"]["place"]["id"]["local"] == local)
             .unwrap();
         assert_eq!(r["witness"], format!("Point(At({cut}))"));
-        assert_eq!(r["label"], "On each pass, ");
+        assert_eq!(r["label"], "If the loop gets an item, ");
         assert_eq!(r["scope_anchor"].is_number(),local==15);
         assert_eq!(r["brief"], match local{
-            6=>"On each pass, this iterator dropped.".to_owned(),
+            6=>"If the loop gets an item, this iterator dropped.".to_owned(),
             15=>"u goes out of scope. Resource dropped.".to_owned(),
-            _=>format!("On each pass, {name} goes out of scope. Resource dropped.")});
+            _=>format!("If the loop gets an item, {name} goes out of scope. Resource dropped.")});
         for sample in ["bb9[3]", "bb10[4]", "bb11[0]"] {
             assert!(r["context"]
                 .as_str()
@@ -5946,8 +6003,14 @@ fn the_move_precedes_the_test_the_pattern_receipt_follows_it() {
         w["fact"]["delivery"]["definitions"],
         json!(["bb1[5]", "bb1[4]"])
     );
-    let heading = &side["records"][w["scope_anchor"].as_u64().unwrap() as usize];
-    assert_eq!(heading["id"], w["scope_anchor"]);
+    // The receipt repeats the selecting condition on its own clause.
+    // It and the original heading still name the same physical arm.
+    assert!(w["scope_anchor"].is_null());
+    let heading = side["records"].as_array().unwrap().iter().find(|p|
+        p["mark"]==w["mark"] && p["fact"]["kind"]=="Store" && p["witness"]=="Point(At(bb6[1]))").unwrap();
+    assert_ne!(heading["id"], w["id"]);
+    assert_eq!(w["explain"],"In the Some arm, x receives the value moved from c.");
+    assert_eq!(w["brief"],"In the Some arm, store the value moved from c in x.");
     assert_eq!(heading["mark"], w["mark"]);
     assert_eq!(heading["arm"], w["arm"]);
     assert!(!w["arm"].is_null());
@@ -6205,23 +6268,24 @@ fn hidden_callee_parameter_drop_is_bound_to_its_call() {
 }
 
 #[test]
-fn the_future_body_is_a_distinct_drop_domain() {
+fn the_call_says_what_a_finished_future_drops() {
+    // MIR of get's coroutine (body 5): _3 is s, dropped at bb1[1], before
+    // the return. Its body isn't drawn, so the call that makes the future
+    // is the only place that says it.
     let dir = tempfile::tempdir().unwrap();
     let (_, side) = render_with_census(dir.path(), "approx_async_135", true);
-    let (_, actual) = transport_record(&side, "5#Drop@bb1[1]/_3");
-    assert!(actual["mark"].as_str().unwrap().starts_with("s@b5_p1@L6:dot:"));
-    assert_eq!(actual["body"], 5);
-    assert_eq!(actual["fact"]["place"]["id"]["local"], 3);
-    assert_eq!(actual["label"], "While polling get’s future, ");
-    let receipt=side["records"].as_array().unwrap().iter().find(|p|p["completion"]["fact"]["future"].is_array())
-        .expect("future creation states the condition, with the distinct poll proof");
+    let records=side["records"].as_array().unwrap();
+    assert!(records.iter().all(|p|p["body"]!=5));
+    let mut receipts=records.iter().filter(|p|p["completion"]["fact"]["future"].is_array());
+    let receipt=receipts.next().expect("future creation states the condition, with the distinct poll proof");
+    assert!(receipts.next().is_none());
     assert_eq!(receipt["fact"]["kind"],"Store");
     assert_eq!(receipt["body"],7);
     assert_eq!(receipt["witness"],"Point(AfterNormal(bb1[4]))");
     let r=&receipt["completion"];
-    assert_eq!(r["fact"]["place"]["id"],actual["fact"]["place"]["id"]);
-    assert_eq!(r["body"],actual["body"]);
-    assert_eq!(r["witness"],actual["witness"]);
+    assert_eq!(r["fact"]["place"]["id"],json!({"local":3,"projection":[]}));
+    assert_eq!(r["body"],5);
+    assert_eq!(r["witness"],"Point(At(bb1[1]))");
     assert_eq!(r["fact"]["frame"], "get’s future");
     assert!(r["fact"]["visit"].is_null());
     assert_eq!(r["fact"]["operation"]["retained"]["local"], 3);
@@ -7070,15 +7134,19 @@ fn rc_has_no_deref_mut_and_the_drop_trait_is_not_an_ordinary_call() {
             && r["fact"]["dest"]["name"] == "b"
             && r["explain"]=="b now owns an Rc."
     ));
-    let (_, rows) = render(dir.path(), "c15_09_drop_early");
-    assert!(rows
-        .iter()
-        .any(|r| r["fact"]["to"]["Call"]["explicit_drop"] == true
+    let (svg, rows) = render(dir.path(), "c15_09_drop_early");
+    // The argument moves into std::mem::drop at bb2[5]. A warning
+    // against an explicit destructor call would misdescribe this line.
+    assert!(rows.iter().any(|r| {
+        r["fact"]["to"]["Call"]["explicit_drop"] == true
             && r["fact"]["kind"] == "Move"
-            && r["explain"]
-                .as_str()
-                .unwrap()
-                .contains("Rust forbids calling Drop::drop directly.")));
+            && r["fact"]["source"]["name"] == "c"
+            && r["mark"] == "c>drop@L13:arrow:move"
+            && r["route"] == json!(["bb2[4]", "bb2[5]"])
+            && r["explain"] == "Move from c to drop."
+            && r["brief"] == "Move from c to drop."
+    }));
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
 }
 
 #[test]
@@ -7597,45 +7665,54 @@ fn shared_arm_is_proved_separately_for_every_sentence() {
 }
 
 #[test]
-fn polling_uses_a_separate_frame_and_the_actual_ready_payload() {
+fn async_bodies_have_no_records() {
+    // Bodies 5 and 8 are the coroutines of take and run, 4 and 7 the fns
+    // that make them. Only main (9) is drawn.
     let dir = tempfile::tempdir().unwrap();
     let (svg, side) = render_with_census(dir.path(), "shapes/cr_p06_async", true);
-    for hidden in ["_task_context","poll_context","poll context","get_context"]{
+    for hidden in ["_task_context","poll_context","poll context","get_context","polling",".await"]{
         assert!(!svg.contains(hidden),"{hidden}");
     }
-    let (_, stored) = transport_record(&side, "5#Move@bb0[1]/_1.0");
-    let (_, end) = transport_record(&side, "5#BorrowEnd@bb0[5]~bb1[0]/loan0");
-    let (_, drop) = transport_record(&side, "5#Drop@bb1[1]/_3");
-    assert_eq!(stored["mark"],end["mark"]);
-    assert_eq!(end["mark"],drop["mark"]);
-    assert!(stored["id"].as_u64().unwrap()<end["id"].as_u64().unwrap());
-    assert!(end["id"].as_u64().unwrap()<drop["id"].as_u64().unwrap());
-    for event in [stored, end, drop] {
-        assert_eq!(event["label"], "While polling take’s future, ");
-        assert!(event["mark"].as_str().unwrap().starts_with("s@"));
-    }
+    let records=side["records"].as_array().unwrap();
+    assert!(!records.is_empty() && records.iter().all(|r|r["body"]==9),"{records:?}");
     let (_, call) = transport_record(&side, "9#transport:0");
     assert!(call["explain"].as_str().unwrap().contains("future returned by run"));
-    assert_eq!(call["body"],9);
     assert_eq!(call["label"], Value::Null);
-    // The get_context operand is a compiler ABI step. Its removal
-    // shifts the remaining two real transfers down by one.
-    let (_, input) = transport_record(&side, "8#transport:3");
-    assert!(input["mark"].as_str().unwrap().starts_with("s@"));
-    assert_eq!(input["fact"]["delivery"]["destination"]["Argument"]["callee"],".await");
-    assert_eq!(input["fact"]["delivery"]["read"],"bb2[1]");
-    for style in ["brief","explain"]{
-        let words=input[style].as_str().unwrap();
-        assert!(words.contains(".await") && words.contains("result of take") && !words.contains("into_future"),"{words}");
+}
+
+#[test]
+fn lexical_unit_async_tail() {
+    // In run's coroutine, _4 carries n across L7 and ends at L8.
+    // main makes the future and drops it without entering that body.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_with_census(dir.path(), "shapes/cr_p06_async", true);
+    let doc = Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n| n.attribute("data-rv-line") == Some("10")));
+    assert!(!doc.descendants().any(|n| n.attribute("data-rv-line") == Some("8")));
+    assert!(side["records"].as_array().unwrap().iter().all(|r| {
+        let mark = r["mark"].as_str().unwrap();
+        !mark.starts_with("n@L8:") && r["body"] != 8
+    }));
+}
+
+#[test]
+fn qualified_call_keeps_case_in_a_caption() {
+    // The two ordinary String::from calls and the creation of _future
+    // stay visible. The third call writes _3 inside the coroutine.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_with_census(dir.path(), "vec_closure_cleanup_1779", true);
+    let doc = Document::parse(&svg).unwrap();
+    for id in ["String::from>after_abort@L19:fn:move", "String::from>after_branch@L24:fn:move"] {
+        let call = review_paths::at(&doc, id);
+        for attr in [replay::TEXT, replay::BRIEF] {
+            assert_eq!(call.attribute(attr), Some("String::from"));
+        }
     }
-    let (_, ready) = transport_record(&side, "8#transport:0");
-    let delivery=&ready["fact"]["delivery"];
-    assert_eq!(delivery["definitions"], json!(["bb12[1]","bb7[2]"]));
-    assert_eq!(delivery["origin"]["Projection"]["part"]["id"],
-        json!({"local":11,"projection":[{"downcast":0},{"field":0}]}));
-    assert_eq!(ready["label"],"While polling run’s future, when .await completes, ");
-    assert_eq!(ready["mark"], "n@L6:dot:acquire");
-    assert_eq!(ready["cue"]["Enum"]["choice"],"AwaitReady");
+    let _ = review_paths::at(&doc, "_future@L40:dot:acquire");
+    assert!(!svg.contains("after_panic") && !svg.contains("string::from"));
+    assert!(side["records"].as_array().unwrap().iter().all(|r| {
+        !r["mark"].as_str().unwrap().contains("after_panic")
+    }));
 }
 
 #[test]
@@ -9143,11 +9220,11 @@ fn shared_drop_is_definite_only_on_the_initialized_exit() {
     assert_eq!(success[1]["fact"]["place"]["name"], "t");
     assert_eq!(success[1]["fact"]["flag"], true);
     assert!(success[1]["definite_drop"].is_null());
-    assert_eq!(success[1]["explain"], "Rust checks a drop flag and drops t only if it still holds a value.");
+    assert_eq!(success[1]["explain"], "When ? succeeds, Rust checks a drop flag and drops t only if it still holds a value.");
     let doc = Document::parse(&svg).unwrap();
     let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(mark)).unwrap();
-    assert_eq!(dot.attribute(replay::TEXT), Some("When ? succeeds, the value extracted by ? moves, leaving its old location empty. Rust checks a drop flag and drops t only if it still holds a value. t now owns a String. t receives the success value from ?."));
-    assert_eq!(dot.attribute(replay::BRIEF), Some("When ? succeeds, move from the success payload of ?. Old location empty. t dropped if initialized. t owns a String. Store the success value from ? in t."));
+    assert_eq!(dot.attribute(replay::TEXT), Some("When ? succeeds, the value extracted by ? moves, leaving its old location empty. When ? succeeds, Rust checks a drop flag and drops t only if it still holds a value. When ? succeeds, t now owns a String. When ? succeeds, t receives the success value from ?."));
+    assert_eq!(dot.attribute(replay::BRIEF), Some("When ? succeeds, move from the success payload of ?. Old location empty. When ? succeeds, t dropped if initialized. When ? succeeds, t owns a String. When ? succeeds, store the success value from ? in t."));
 }
 
 #[test]
@@ -9708,12 +9785,21 @@ fn projected_fields_wait_for_the_root_binding() {
     let (_, rows) = render(d.path(), "p4_note_review");
     let fields: Vec<_> = rows.iter().filter(|r|
         r["mark"].as_str().unwrap().starts_with("r@b28_p0.0@L86-87:branch_line:")).collect();
-    assert_eq!(fields.len(), 2);
+    // Both originals and all six physical sides and bevels must
+    // describe the waiting interval before either value is bound.
+    assert_eq!(fields.len(), 8);
+    let (labels,fields):(Vec<_>,Vec<_>)=fields.into_iter().partition(|r|r["fact"]["kind"]=="Caption");
+    assert_eq!(labels.len(),6);
+    for r in labels {
+        assert_eq!(r["explain"],"r isn’t in scope until its let ends.");
+        assert_eq!(r["brief"],"r isn’t in scope until its let ends.");
+    }
+    assert_eq!(fields.len(),2);
     for r in fields {
         let pending = &r["fact"]["access"]["BeforeBinding"];
         assert_eq!(pending["binding"], "r");
         assert_eq!(pending["last"], 87);
-        assert_eq!(r["explain"], "The new r isn’t in scope until its let ends.");
+        assert_eq!(r["explain"], "r isn’t in scope until its let ends.");
         assert_eq!(r["brief"], "r isn’t in scope yet.");
     }
 }
@@ -9840,10 +9926,8 @@ fn an_imaginary_move_blocks_a_read_after_the_join() {
     let d = tempfile::tempdir().unwrap();
     let (_, rows) = render(d.path(), "edition2024/dead_else_987");
     let row=rows.iter().find(|r|r["mark"]=="s2@L34-36:line:full_privilege").unwrap();
-    for style in ["explain","brief"] {
-        let s=row[style].as_str().unwrap();
-        assert!(s.contains("L35") && s.contains("never runs") && s.contains("after the join"), "{s}");
-    }
+    assert_eq!(row["explain"], "Rust counts the move of s2 on L35 even though that line never runs. After the branches meet, you can’t read s2.");
+    assert_eq!(row["brief"], "The move of s2 on L35 never runs but counts. After the branches meet, you can’t read s2.");
     assert!(row["evidence"].as_str().unwrap().contains("bb6[1]"));
 }
 
@@ -9902,7 +9986,8 @@ fn the_let_completes_after_the_branch_value_is_computed() {
     for (case, mark, value) in [
         ("a02_if_value_move","n@L5:dot:staged_init","usize"),
         ("n6_shadow","s₂@L5:dot:staged_init","String moved from s"),
-        ("n6_shadow","s₂@L7:dot:result","String::new"),
+        ("n6_shadow","String::new>s₂@L7:arrow:move","String::new"),
+        ("n6_shadow","s₂@L7:dot:staged_init","String"),
     ] {
         let a=attachment_example(case);
         let row=a["records"].as_array().unwrap().iter().find(|r|
@@ -10059,19 +10144,15 @@ fn a_real_field_move_and_a_checked_whole_move_are_not_alternatives() {
     // &partial is legal inside the dead else before L126.
     let d = tempfile::tempdir().unwrap();
     let (_, rows) = render(d.path(), "edition2024/dead_else_review_1873");
-    for (col, which) in [("partial", "can move"), ("partial.0", "can move")] {
+    for col in ["partial", "partial.0"] {
         let mark = format!("{col}@L125-127:line:");
         let mut n = 0;
         for r in rows.iter().filter(|r|r["mark"].as_str().unwrap().starts_with(&mark)) {
             n += 1;
             let text = r["explain"].as_str().unwrap();
             let brief = r["brief"].as_str().unwrap();
-            assert!(text.contains("L126 even though it never runs")
-                && text.contains(&format!("partial.0 {which} on L123"))
-                && text.contains(&format!("can’t read {col} after the join")), "{text}");
-            assert!(brief.contains("L126") && brief.contains("never runs")
-                && brief.contains("partial.0 may move on L123")
-                && brief.contains(&format!("No read of {col} after the join")), "{brief}");
+            assert_eq!(text, format!("Rust counts L126’s move of partial though it never runs. partial.0 can move on L123. After the branches meet, you can’t read {col}."));
+            assert_eq!(brief, format!("L126’s move of partial never runs but counts. partial.0 may move on L123. No read of {col} after the branches meet."));
             for at in ["bb6[3]", "bb2[2]", "bb8[0]"] {
                 assert!(r["evidence"].as_str().unwrap().contains(at));
             }
@@ -10118,7 +10199,7 @@ fn a_receipt_inside_a_destructuring_let_waits_for_the_binding() {
 fn the_guard_freezes_the_scrutinee_then_copies_only_if_selected() {
     // ForGuard, Eq/Lt switch and the true leg's Copy are distinct.
     let copy = "If it succeeds, x gets a copy of n.";
-    let arm = "This line tracks msg in the x if x &lt; 0 arm.";
+    let arm = "msg isn’t in scope until its let ends.";
     check("c6_10_match_guard", &[
         ("n@L4:dot:", "You can’t reassign n during the guard.", "prevents reassigning n."),
         ("n@L4:dot:", copy, copy),
@@ -10416,9 +10497,9 @@ fn plain_words_for_a_box_whose_payload_moved() {
 fn plain_words_for_a_reference_in_an_option() {
     // Moving out of the Option on this edge is rejected with E0505.
     check("rv3_part_loan_titles", &[("s@b26_p2.v@L70-71:branch_line:partial_privilege/side1",
-        "through the Some part of s.v, you can’t change the same value through the original reference.",
-        "you can’t change the same value through the original reference in the Some part of s.v.")],
-        &["the original the Some"]);
+        "The value behind the Some part of s.v is immutably borrowed. You can’t change it or borrow it mutably here.",
+        "No change or mutable borrow of the value behind the Some part of s.v.")],
+        &["the original the Some", "the same value through the original"]);
 }
 
 #[test]
@@ -10879,15 +10960,6 @@ fn qualified_call_keeps_case_on_a_constructor() {
 }
 
 #[test]
-fn qualified_call_keeps_case_in_a_caption() {
-    check("vec_closure_cleanup_1779", &[(
-        "String::from>after_panic@L41:fn:",
-        "While polling this future, String::from",
-        "While polling this future, String::from",
-    )], &["string::from"]);
-}
-
-#[test]
 fn qualified_call_keeps_case_in_temporary_receipts() {
     check("destructuring_assign_branches_1253", &[(
         "String::new>@L30:fn:",
@@ -11315,11 +11387,11 @@ fn paired_wording(src: &str, expected: &[(&str, &str, &str)]) {
 fn source_path_outer_exit_and_fallthrough() {
     paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_label.rs"), &[
         ("a@L7:dot:exit_path_drop",
-         "On each pass where i * j == 2, a goes out of scope. Its resource is dropped.",
-         "On each pass where i * j == 2, a goes out of scope. Resource dropped."),
+         "When i * j == 2, a goes out of scope. Its resource is dropped.",
+         "When i * j == 2, a goes out of scope. Resource dropped."),
         ("b@L7:dot:exit_path_drop",
-         "On each pass where i * j == 2, b goes out of scope. Its resource is dropped.",
-         "On each pass where i * j == 2, b goes out of scope. Resource dropped."),
+         "When i * j == 2, b goes out of scope. Its resource is dropped.",
+         "When i * j == 2, b goes out of scope. Resource dropped."),
         ("a@L8:call:",
          "On each pass where (i * j == 2) is false, len borrows a immutably.",
          "On each pass where (i * j == 2) is false, immutable borrow of a for len."),
@@ -11330,7 +11402,7 @@ fn source_path_outer_exit_and_fallthrough() {
 fn source_path_later_loop() {
     paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_loops.rs"), &[
         ("s@L9:dot:exit_path_drop",
-         "On each pass where j == 1, s goes out of scope.", "On each pass where j == 1, s goes out of scope."),
+         "When j == 1, s goes out of scope.", "When j == 1, s goes out of scope."),
         ("s>drop@L10:arrow:",
          "On each pass where (j == 1) is false, move from s to drop.",
          "On each pass where (j == 1) is false, move from s to drop."),
@@ -11370,7 +11442,7 @@ fn source_path_wildcard_after_several_patterns() {
 fn source_path_break_value_in_a_loop_with_conditional_entry() {
     paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_value_after.rs"), &[
         ("tmp@L7:dot:exit_path_drop",
-         "On each pass where i == n, tmp goes out of scope.", "On each pass where i == n, tmp goes out of scope."),
+         "When i == n, tmp goes out of scope.", "When i == n, tmp goes out of scope."),
         ("tmp@L9:dot:move",
          "On each pass where (i == n) is false, tmp’s resource has moved into drop. You can’t use tmp.",
          "On each pass where (i == n) is false, tmp moved into drop. Unusable."),
@@ -11417,8 +11489,8 @@ fn source_path_two_nested_exits() {
         // bb17 takes the unequal edge to bb20. The positive
         // comparison there breaks the outer loop and drops _14.
         ("row@L10:dot:exit_path_drop",
-            "On each pass where (j == i) is false and j > 1, row goes out of scope. Its resource is dropped.",
-            "On each pass where (j == i) is false and j > 1, row goes out of scope. Resource dropped."),
+            "When (j == i) is false and j > 1, row goes out of scope. Its resource is dropped.",
+            "When (j == i) is false and j > 1, row goes out of scope. Resource dropped."),
     ]);
     paired_wording(include_str!("../../rustviz-plugin/tests/for_iterator_break_outer.rs"), &[
         ("s@b3_p0@L6:dot:exit_path_drop", r#"In the if s == "a" branch, s goes out of scope."#,
@@ -11487,8 +11559,8 @@ fn source_path_two_question_marks_in_one_iteration() {
          "On each pass where two ? operations succeed, this copies the success value from ?.",
          "On each pass where two ? operations succeed, copy from the success value from ?."),
         ("local@L34:dot:exit_path_drop",
-         "On each pass where one ? succeeds and another fails, local goes out of scope. Its resource is dropped.",
-         "On each pass where one ? succeeds and another fails, local goes out of scope. Resource dropped."),
+         "When one ? succeeds and another fails, local goes out of scope. Its resource is dropped.",
+         "When one ? succeeds and another fails, local goes out of scope. Resource dropped."),
     ]);
 }
 
@@ -11684,7 +11756,8 @@ fn literal_transfer_payload_in_one_arm() {
          "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary.",
          "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary."),
         ("e@L34:dot:acquire",
-         "e receives the value from the String in w.", "Store the value from the String in w in e."),
+         "When Rust matches Some, e receives the value from the String in w.",
+         "When Rust matches Some, store the value from the String in w in e."),
     ]);
 }
 
@@ -12460,8 +12533,8 @@ fn overwrite_order_through_two_dereferences_after_a_return() {
     assert_eq!(a[0]["overwrite"]["base"],json!({"local":2,"projection":["deref","deref"]}));
     assert_eq!(a[0]["explain"],"When c is false, Rust drops the old value in **b before replacing it.");
     assert_eq!(a[0]["brief"],"When c is false, old value in **b dropped.");
-    assert_eq!(a[1]["explain"],"This assignment writes a new value to **b.");
-    assert_eq!(a[1]["brief"],"**b is written here.");
+    assert_eq!(a[1]["explain"],"When c is false, this assignment writes a new value to **b.");
+    assert_eq!(a[1]["brief"],"When c is false, **b is written here.");
 }
 
 #[test]
@@ -12621,9 +12694,30 @@ fn component_certainty_exclusive_bindings_and_intact_path() {
 
 #[test]
 fn component_certainty_nested_alternatives_keep_the_sibling() {
+    // Either Some payload can move on entry. Neither choice touches the
+    // Copy sibling t.0, even though a read of the whole tuple is rejected.
+    let src = include_str!("../../rustviz-plugin/tests/or_pattern_nested_if_let.rs");
+    brief_conditions::edit(src, "println!", "let _ = &t; println!", Some("E0382"));
+    brief_conditions::edit(src, "println!", "let _ = &t.0; println!", None);
     let d = tempfile::tempdir().unwrap();
     let (svg, _) = render(d.path(), "or_pattern_nested_if_let");
-    check_field_gap(&svg, "t@L3-5:branch_line:full_privilege_uninit", "26.0",
+    let key = "t@L3-5:branch_line:full_privilege";
+    let doc = Document::parse(&svg).unwrap();
+    for suffix in ["", "#2", "#3"] {
+        let id = format!("{key}{suffix}");
+        let center = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id.as_str())).unwrap();
+        assert_eq!(center.attribute("data-rv-state"), Some("full_privilege"));
+        for side in ["/side1", "/side2"] {
+            let name = format!("{id}{side}");
+            let rail = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(name.as_str())).unwrap();
+            assert_eq!(rail.attribute("data-rv-state"), Some("full_privilege"));
+            assert_eq!(rail.attribute("data-rv-leg"), Some("26.0"));
+            assert_eq!(rail.attribute("data-hash"), center.attribute("data-hash"));
+            assert!(rail.attribute("class").unwrap().contains("hollow"));
+            assert!(rail.attribute("style").unwrap().contains("stroke-dasharray: none"));
+        }
+    }
+    check_field_gap(&svg, key, "26.0",
         "Either the String in t.1.0 or the String in t.1.1 was moved out. You can’t use t as a whole. You can still read t.0.",
         "Either the String in t.1.0 or the String in t.1.1 moved out. No whole use of t. t.0 still usable.");
 }
@@ -12633,7 +12727,7 @@ fn component_certainty_labeled_break_skips_the_refill() {
     // *b moves at bb2[4]. bb7[4] branches to bb14 without the write at bb11[0].
     let d = tempfile::tempdir().unwrap();
     let (svg, rows) = render(d.path(), "edition2024/progen_1906_2711_remaining_05");
-    let id = "b@L10-12:branch_line:full_privilege";
+    let id = "b@L10-12:branch_line:full_privilege_uninit";
     check_field_gap(&svg, id, "",
         "When r.is_empty() is true, the contents of b were moved out.",
         "When r.is_empty() is true, contents were moved out of b.");
@@ -12882,7 +12976,7 @@ fn scope_outcomes_loop_negation_tests_the_call_result() {
         n.attribute("data-rv-id").is_some_and(|s| s.starts_with("line@L15:dot:"))).unwrap();
     let exit = doc.descendants().find(|n|
         n.attribute("data-rv-id")==Some("line@L13:dot:exit_path_move+exit_path_scope_end")).unwrap();
-    let when = "On each pass where line.is_empty() is false, ";
+    let when = "When line.is_empty() is false, ";
     for (attr, outcome, moved, end) in [
         (replay::TEXT, "Its resource is dropped.", "line’s resource has moved. You can’t use line.",
             "line goes out of scope. This String value isn’t Copy."),
@@ -12903,7 +12997,8 @@ fn scope_outcomes_loop_negation_tests_the_call_result() {
         r["cue"]["LoopPass"]["condition"]["CallTest"]["value"]==false));
     assert!(rows.iter().any(|r| r["fact"]["kind"]=="Move" &&
         r["cue"]["LoopPass"]["condition"]["CallTest"]["value"]==false &&
-        r["explain"]=="On each pass where line.is_empty() is false, move from line to the return value."));
+        r["witness"]=="Point(At(bb6[1]))" &&
+        r["explain"]=="When line.is_empty() is false, move from line to the return value."));
 }
 
 #[test]
@@ -12916,7 +13011,9 @@ fn capture_transfer_argument_and_invocation_end_have_different_witnesses() {
     let index = |id: &str| rows.iter().position(|r| r["body"] == 5 &&
         r["mark"].as_str().unwrap().starts_with(id)).unwrap();
     let (i, j) = (index("v@L20:dot:"), index("v@L22:dot:"));
-    let call = "Inside the closure, move from the captured v to drop. Rust forbids calling Drop::drop directly.";
+    let call = "Inside the closure, move from the captured v to drop.";
+    assert_eq!(rows[i]["fact"]["to"]["Call"]["explicit_drop"], true);
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
     assert_eq!(rows[i]["route"], json!(["bb1[4]", "bb1[5]"]));
     assert_eq!(rows[i]["fact"]["to"]["Call"]["argument"], 1);
     assert_eq!(rows[j]["capture_moved"], "bb1[4]");
@@ -13064,7 +13161,7 @@ fn main() {
     println!("{}", total);
 }"#, true);
     check_loop_drop(&data, "a@L10:dot:", "bb17[6]", "a", "When the loop on L5 runs out of items, ");
-    check_loop_drop(&data, "a@L7:dot:exit_path_drop", "bb28[7]", "a", "On each pass where i * j == 2, ");
+    check_loop_drop(&data, "a@L7:dot:exit_path_drop", "bb28[7]", "a", "When i * j == 2, ");
 }
 
 #[test]
@@ -13276,7 +13373,7 @@ fn jump_end_two_separate_decisions() {
             name,
             11,
             &format!("bb21[{slot}]"),
-            "On each pass where n != 3 and n == 6, ",
+            "When n != 3 and n == 6, ",
         );
     }
 }
@@ -13345,7 +13442,7 @@ fn jump_end_match_arm() {
 }"#,
         true,
     );
-    check_jump_end(&data, "n", 7, "bb22[1]", "On each pass where n == 6, ");
+    check_jump_end(&data, "n", 7, "bb22[1]", "When n == 6, ");
 }
 
 #[test]
@@ -13371,7 +13468,7 @@ fn jump_end_nested_bindings() {
     // Both loops are crossed by the unit assignment at bb20[1].
     // Each comparison operand keeps its own copy on the exit dot.
     for (name, at) in [("i", "bb29[1]"), ("j", "bb28[1]")] {
-        check_jump_end(&data, name, 7, at, "On each pass where i * j == 2, ");
+        check_jump_end(&data, name, 7, at, "When i * j == 2, ");
         assert!(data["records"].as_array().unwrap().iter().any(|r| {
             r["mark"]
                 .as_str()
@@ -13518,7 +13615,7 @@ fn main() {
 }"#,
         true,
     );
-    let condition = "On each pass where i == 0 and j == 1, ";
+    let condition = "When i == 0 and j == 1, ";
     check_jump_end(&data, "i", 13, "bb26[1]", condition);
     check_jump_end(&data, "j", 13, "bb25[1]", condition);
     check_loop_drop(&data, "_g_outer@L13:dot:", "bb25[7]", "_g_outer", condition);
@@ -13552,8 +13649,8 @@ fn main() {
 }"#,
         true,
     );
-    check_jump_end(&data, "ch", 9, "bb22[5]", "On each pass where ch == 'x', ");
-    check_jump_end(&data, "r", 9, "bb22[12]", "On each pass where ch == 'x', ");
+    check_jump_end(&data, "ch", 9, "bb22[5]", "When ch == 'x', ");
+    check_jump_end(&data, "r", 9, "bb22[12]", "When ch == 'x', ");
 }
 
 #[test]
@@ -13575,8 +13672,8 @@ fn jump_end_column_reused_by_two_loops() {
     // This terminal is before bb20[6]. The later n uses _56.
     let dir = tempfile::tempdir().unwrap();
     let (_, data) = render_with_census(dir.path(), "for_tuple_pattern_move", true);
-    check_jump_end(&data, "n", 5, "bb21[1]", "On each pass, ");
-    check_loop_drop(&data, "s@L5:dot:", "bb20[7]", "s", "On each pass, ");
+    check_jump_end(&data, "n", 5, "bb21[1]", "If the loop gets an item, ");
+    check_loop_drop(&data, "s@L5:dot:", "bb20[7]", "s", "If the loop gets an item, ");
 }
 
 #[test]
@@ -13604,7 +13701,7 @@ fn jump_end_after_an_earlier_loop() {
     // On the true edge from bb12, _9 = move _11 precedes StorageDead(_11).
     let (svg, data) = render_with_census(dir.path(), "loop_break_value_local", true);
     let mark = "j@L21:dot:exit_path_move+exit_path_scope_end";
-    let when = "On each pass where n == 6, ";
+    let when = "When n == 6, ";
     let jump = data["records"].as_array().unwrap().iter()
         .filter(|r| r["mark"] == mark).collect::<Vec<_>>();
     assert_eq!(jump.len(), 2);
@@ -13614,14 +13711,14 @@ fn jump_end_after_an_earlier_loop() {
     assert_eq!(jump[1]["fact"]["kind"], "StorageEnd");
     assert_eq!(jump[1]["witness"], "Point(At(bb15[0]))");
     assert_eq!(jump[1]["label"], when);
-    assert_eq!(jump[1]["explain"], "j goes out of scope.");
-    assert_eq!(jump[1]["brief"], "j leaves scope.");
+    assert_eq!(jump[1]["explain"], format!("{when}j goes out of scope."));
+    assert_eq!(jump[1]["brief"], format!("{when}j leaves scope."));
     let doc = Document::parse(&svg).unwrap();
     let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(mark)).unwrap();
     assert_eq!(dot.attribute(replay::TEXT).unwrap(),
-        format!("{when}j’s resource has moved to q. You can’t use j. j goes out of scope."));
+        format!("{when}j’s resource has moved to q. You can’t use j. {when}j goes out of scope."));
     assert_eq!(dot.attribute(replay::BRIEF).unwrap(),
-        format!("{when}j moved to q. Unusable. j leaves scope."));
+        format!("{when}j moved to q. Unusable. {when}j leaves scope."));
     check_loop_drop(
         &data,
         "j@L23:dot:",
@@ -13642,8 +13739,8 @@ fn jump_end_tuple_break_after_an_earlier_loop() {
         "loop_break_value_cond_receivers",
         &[(
             "m@L23:dot:",
-            "On each pass where n == 6, m now holds an i32.",
-            "On each pass where n == 6, m holds an i32.",
+            "When n == 6, m now holds an i32.",
+            "When n == 6, m holds an i32.",
         )],
         &["n == 3 and n == 6"],
     );
@@ -13682,13 +13779,13 @@ fn jump_end_conditional_drop_and_uninitialized_scope() {
         &[
             (
                 "s@b6_p2@L43:dot:",
-                "The scope for s ends here.",
-                "End of scope for s.",
+                "When x &gt; 2, the scope for s ends here.",
+                "When x &gt; 2, end of scope for s.",
             ),
             (
                 "s@b6_p2@L46:dot:",
-                "The scope for s ends here.",
-                "End of scope for s.",
+                "In the if x &gt; 3 branch, the scope for s ends here.",
+                "In the if x &gt; 3 branch, end of scope for s.",
             ),
             (
                 "s@b6_p2@L46:dot:",
@@ -13708,8 +13805,8 @@ fn jump_end_after_nested_move() {
         "exit_maybe_moved_1194",
         &[(
             "k@L71:dot:",
-            "On each pass where x &gt; 1, Rust checks a drop flag and drops k only if it still holds a value.",
-            "On each pass where x &gt; 1, k dropped if initialized.",
+            "When x &gt; 1, Rust checks a drop flag and drops k only if it still holds a value.",
+            "When x &gt; 1, k dropped if initialized.",
         )],
         &[],
     );
@@ -14012,7 +14109,7 @@ fn source_arguments_nested_aggregate() {
     let (svg, rows) = render(dir.path(), "known_bugs/1689_kept_field_loans");
     assert_input(&rows, "Handoff", "p@b17_p1.0@L39:dot:", "Point(At(bb1[6]))", 1,
         "This provides an immutable reference to p.0 for element 0 of argument 1 of save.",
-        "an immutable reference to p.0 supplies element 0 of argument 1 of save.");
+        "An immutable reference to p.0 supplies element 0 of argument 1 of save.");
     assert_input(&rows, "Borrow", "extra@b17_p1@L39:call:", "Point(At(bb1[11]))", 2,
         "Argument 2 of save receives an immutable reborrow of &extra.",
         "Immutable reborrow of &extra for argument 2 of save.");
@@ -14784,13 +14881,6 @@ fn lexical_unit_common_chain_end() {
     ]);
 }
 
-#[test]
-fn lexical_unit_async_tail() {
-    check_lexical_end("shapes/cr_p06_async", &[
-        (8, 4, "Point(At(bb15[2]))", "n@L8:dot:owner_go_out_of_scope", "n"),
-    ]);
-}
-
 // Both exits land on the same brace. Only the call's false
 // result reaches bb15. bb16 is the failed comparison, not
 // the test with the same spelling in the else branch.
@@ -14843,7 +14933,9 @@ fn result_condition_later_test_in_chain() {
     // _5 is bound on the first Some. Either the None leg of
     // bb4 or the false leg of bb6 takes it to bb10.
     let cases = [
-        ("Point(At(bb8[5]))", "When matching Some and matching Some and n > 0, "),
+        // bb2 takes discriminant(_1), bb4 discriminant((*_6))
+        // after _6 = &mut _2. Both Some edges lead to bb6.
+        ("Point(At(bb8[5]))", "When o and y match Some and n > 0, "),
         ("Point(At(bb10[1]))", "When the first Some matches but a later test fails, "),
     ];
     for (point, heading) in cases {
@@ -15154,14 +15246,18 @@ fn pass_path_later_test_keeps_joint_end() {
     // just the shorter heading had split the common end in two.
     let dir = tempfile::tempdir().unwrap();
     let (_, rows) = render(dir.path(), "edition2024/let_chain_use_before_end_1424");
-    for (name, row, a, b) in [("_y4", 33, "bb13[2]", "bb14[1]"), ("_y5", 44, "bb18[5]", "bb19[1]")] {
+    // In the first chain c can bypass the binding before is_empty.
+    for (name, row, a, b, heading) in [
+        ("_y4", 33, "bb13[2]", "bb14[1]", "If _y4 is bound, "),
+        ("_y5", 44, "bb18[5]", "bb19[1]", ""),
+    ] {
         let prefix = format!("{name}@L{row}:dot:");
         let ends = rows.iter().filter(|r| r["mark"].as_str().unwrap().starts_with(&prefix)
             && r["fact"]["kind"]=="StorageEnd").collect::<Vec<_>>();
         assert_eq!(ends.len(),1);
         assert_eq!(ends[0]["witness"],format!("Union([Point(At({a})), Point(At({b}))])"));
-        assert_eq!(ends[0]["explain"],format!("{name} goes out of scope."));
-        assert_eq!(ends[0]["brief"],format!("{name} leaves scope."));
+        assert_eq!(ends[0]["explain"],format!("{heading}{name} goes out of scope."));
+        assert_eq!(ends[0]["brief"],format!("{heading}{name} leaves scope."));
     }
 }
 
@@ -15511,10 +15607,17 @@ fn receiver_sequence(
         } else {
             ("x", "y")
         };
+        let physical = if role=="dot" && node.has_tag_name("g"){
+            let children=node.children().filter(|n| n.is_element()).collect::<Vec<_>>();
+            assert_eq!(children.len(),2);
+            assert!(children[0].has_tag_name("circle"));
+            assert!(children[1].has_tag_name("polygon") && children[1].attribute("style").unwrap().contains("--rv-drop-notch"));
+            children[0]
+        } else {node};
         let on = (
             node.attribute("data-hash").unwrap(),
-            node.attribute(x).unwrap(),
-            node.attribute(y).unwrap(),
+            physical.attribute(x).unwrap(),
+            physical.attribute(y).unwrap(),
         );
         assert_eq!(centre.get_or_insert(on), &on);
         let mut offsets = [0; 2];
@@ -17238,3 +17341,43 @@ mod converted_argument;
 
 #[path = "tooltip_v2/tracking_cut.rs"]
 mod tracking_cut;
+
+#[path = "tooltip_v2/geometry_routes.rs"]
+mod geometry_routes;
+
+#[path = "tooltip_v2/active_paths.rs"]
+mod active_paths;
+
+#[path = "tooltip_v2/source_occurrences.rs"]
+mod source_occurrences;
+
+#[path = "tooltip_v2/opposed_choices.rs"]
+mod opposed_choices;
+
+#[path = "tooltip_v2/write_gaps.rs"]
+mod write_gaps;
+
+#[path = "tooltip_v2/inactive_paths.rs"]
+mod inactive_paths;
+
+#[path = "tooltip_v2/closing_gaps.rs"]
+mod closing_gaps;
+
+#[path = "tooltip_v2/scope_glyphs.rs"]
+mod scope_glyphs;
+#[path = "tooltip_v2/drop_glyphs.rs"]
+mod drop_glyphs;
+#[path = "tooltip_v2/edge_clauses.rs"]
+mod edge_clauses;
+#[path = "tooltip_v2/skipped_moves.rs"]
+mod skipped_moves;
+#[path = "tooltip_v2/field_loans.rs"]
+mod field_loans;
+#[path = "tooltip_v2/arm_lanes.rs"]
+mod arm_lanes;
+#[path = "tooltip_v2/exit_spurs.rs"]
+mod exit_spurs;
+#[path = "tooltip_v2/line_styles.rs"]
+mod line_styles;
+#[path = "tooltip_v2/scope_columns.rs"]
+mod scope_columns;

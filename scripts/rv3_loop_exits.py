@@ -82,6 +82,81 @@ def propagate(body, local):
     return states, exits, edges, events
 
 
+def bypass_read(d, m, binding, work, sysroot, driver):
+    """A loop-exit lane can run past a write inside the body. Identify
+    the actual false edge independently, check its uninterrupted path
+    to the break join, and ask rustc before and after the loop.
+    """
+    from rv3_outcome_claims import edited_read
+    import os
+    b, name = binding, binding.name
+    if (m.role != "branch_line" or m.column != name or not m.lane.endswith(".1")
+            or m.words != [f"{name} may have been moved out on an earlier path, so you can’t read it here.",
+                           f"{name} may have moved. No read here."]):
+        return
+    raw = d.bodies[b.body]
+    if local_id(raw, d.hir, d.source, b.local, name) != (b.start, b.stop):
+        return
+    loop = one((a, z, lo, hi, key) for a,z,lo,hi,owner,key,*_ in d.hir["cycle"]
+               if owner == b.body and m.lane.split("/")[-1] == f"{key}.1"
+               and lo < m.line < m.end == hi and (a,z,lo,hi) in d.hir["loop"]
+               and (a,z,lo,hi) in d.hir["stmt"])
+    if not loop:
+        return
+    a,z,lo,hi,key = loop
+    test = one((l,h) for start,end,x,y,owner,_,index,p,q,_,_,l,h,*rest in d.hir["leg"]
+               if (start,end,x,y,owner,index,p,q,rest[-1]) == (a,z,lo,hi,b.body,1,a,z,"else")
+               and a < l < h < z)
+    jump = one((l,h) for l,h,line,last,owner,_,dest,kind in d.hir["jump"]
+               if (owner,dest,kind) == (b.body,key,"break")
+               and a < l < h < z and m.line <= line <= last < m.end)
+    if not test or not jump or not any((l,h,owner)==(*test,b.body) for l,h,_,_,owner,*_ in d.hir["use"]):
+        return
+    states, exits, edges, _ = propagate(raw, b.local)
+    split = one(block for block in raw["blocks"] if block.get("real") and not block["cleanup"]
+                and block.get("switch") and raw["sites"]["bb{}[{}]".format(*block["end"])]["span"] == list(test))
+    if not split or len(split["switch"])!=1 or split["switch"][0][0]!="0":
+        return
+    at = tuple(split["end"])
+    nonbody = split["switch"][0][1]
+    values = states[at]
+    if (len(values)!=2 or None not in values or "absent" in values
+            or edges[at]!={(nonbody,0),(split["otherwise"],0)}):
+        return
+    end = tuple(raw["blocks"][nonbody]["end"])
+    if not all(states[nonbody,j]==exits[nonbody,j]==values
+               for j in range(end[1]+1)):
+        return
+    join = one(edges[end])
+    if not join or states[join]!=values:
+        return
+    other = one(q for q,targets in edges.items() if q!=end and join in targets)
+    if not other or exits[other]!={None}:
+        return
+    # It is the skipped arm that performed a write. Walk both ways
+    # into the join, rejecting a backedge or another exit.
+    open_blocks = {split["otherwise"]}
+    seen = set()
+    while open_blocks:
+        i = open_blocks.pop()
+        if i in seen:
+            continue
+        seen.add(i)
+        stop = tuple(raw["blocks"][i]["end"])
+        if not edges[stop] or i in (at[0],nonbody):
+            return
+        open_blocks.update(t for t,j in edges[stop] if (t,j)!=join)
+    if other[0] not in seen:
+        return
+    cmd = ["rustc","--edition","2024","--crate-name","rv","--crate-type","lib",
+           "-Awarnings","--emit=metadata","--error-format=json","-o",
+           str(work/f"bypass{os.getpid()}.rmeta"),"-"]
+    probe = edited_read(work, sysroot, cmd, driver, d.source)
+    if probe(*test,name,b.start)!="E0382" or probe(z,z,name,b.start)!="E0382":
+        return
+    return dict(split=at, bypass=nonbody, join=join, also=other, subject=b.local)
+
+
 def derive(r, hir, raw, local, name, row, end):
     loop = one((a, z) for a,z,lo,hi in hir["loop"] if lo < row < hi == end)
     if not loop:
@@ -238,14 +313,26 @@ def inspect(d, work, sysroot, driver):
     Check the location even when both captions have lost their cue.
     """
     import os
+    import rv3_bypasses
     from rv3_outcome_claims import edited_read
     compiler = ["rustc","--edition","2024","--crate-name","rv","--crate-type","lib",
                 "-Awarnings","--emit=metadata","--error-format=json","-o",
                 str(work/f"resolution{os.getpid()}.rmeta"),"-"]
     probe = None
     d.loop_results = set()
+    d.bypass_results = set()
+    strokes = {m.id: n for m, n in d.strokes}
     ends = {z for _,_,_,z in d.hir["loop"]}
     for m in d.marks:
+        if rv3_bypasses.claimed(m.words):
+            if probe is None:
+                probe = edited_read(work, sysroot, compiler, driver, d.source)
+            if m.id in strokes and rv3_bypasses.observe(d, m, strokes[m.id], probe):
+                d.stats["resolved assignment jumps"] += 1
+                d.bypass_results.add(m.id)
+            else:
+                d.flag(m, "assignment jump", "unproven assignment or join on this column")
+            continue
         proof = prove(d,m) if m.end in ends else None
         if not proof:
             if claimed(m.words):

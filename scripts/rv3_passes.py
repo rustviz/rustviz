@@ -780,6 +780,20 @@ def inspect(d):
         for style, parts in enumerate(t.words):
             for p,text in parts:
                 what=statements(p,text)
+                if (not what and effect(m,text)=="ScopeEnd" and
+                        any(statements(q,s)=="lazy operands" for q,s in parts)):
+                    # A later statement about the same object cannot
+                    # inherit a test from an earlier destructor. Check
+                    # the exit itself even if its cue has disappeared
+                    # or has been changed to the opposite outcome.
+                    owner=m.binding.body
+                    if owner in d.bodies:
+                        if owner not in bodies:
+                            bodies[owner]=Body(d,d.bodies[owner],targets)
+                        b=bodies[owner]
+                        if any(returned_field(b,n,m) for n in b.kind["ScopeEnd"]):
+                            d.flag(m,"condition on this pass",["returned field",p,text],style)
+                            continue
                 kind=effect(m,text) if what else None
                 if not kind:
                     continue

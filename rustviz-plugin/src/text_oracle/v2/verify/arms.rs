@@ -167,6 +167,78 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some(cue)
     }
 
+    // A call can change a struct through &mut before an if. Escape
+    // analysis propagates that history to copies of its integer field
+    // and even to the Boolean. Identify the fresh test result itself.
+    // This does not license substitution of the field at any later use.
+    fn fresh_field_test(&self, split: Location, def: Location, result: Local, value: bool) -> Option<Cue> {
+        if def.block != split.block || def.statement_index + 1 != split.statement_index
+            || self.mir.local_kind(result) != rustc_middle::mir::LocalKind::Temp
+            || !self.independent_slot(result) || self.names.contains_key(&result) {
+            return None;
+        }
+        let (dst,Rvalue::BinaryOp(op,operands)) = self.assignment(def)? else {return None};
+        if dst.as_local() != Some(result)
+            || !matches!(op, BinOp::Gt|BinOp::Ge|BinOp::Lt|BinOp::Le|BinOp::Eq|BinOp::Ne) {
+            return None;
+        }
+        let input = operands.0.place()?.as_local()?;
+        let &[copy] = self.definitions.get(&input)?.as_slice() else {return None};
+        let (scratch, Rvalue::Use(Operand::Copy(field))) = self.assignment(copy)? else {return None};
+        let ty = field.ty(self.mir, self.tcx).ty;
+        if copy.block != def.block || copy.statement_index + 1 != def.statement_index
+            || scratch.as_local() != Some(input) || !self.independent_slot(input)
+            || self.mir.local_kind(input) != rustc_middle::mir::LocalKind::Temp
+            || !ty.is_integral() || operands.1.constant()?.const_.ty() != ty
+            || !matches!(&field.projection[..], [ProjectionElem::Field(..)])
+            || !self.exposed.contains(&field.local) {
+            return None;
+        }
+        let source = self.named(*field)?;
+        let span = self.mir.source_info(copy).span;
+        if span.from_expansion() || !self.mir.source_info(def).span.contains(span)
+            || self.tcx.sess.source_map().span_to_snippet(span).ok()? != source.name {
+            return None;
+        }
+        Some(Cue::Comparison {
+            written: Some(self.written_comparison(def)?),
+            slice: None, definition: format!("{def:?}"), value, condition: None,
+        })
+    }
+
+    // This branch tests a single source field through a shared reference.
+    // Require the copy itself, immediately followed by the switch on the
+    // copy. In particular, a transformed or negated test cannot use it.
+    fn reference_field_test(
+        &self,
+        split: Location,
+        def: Location,
+        local: Local,
+        value: bool,
+    ) -> Option<Cue> {
+        if split.block != def.block || split.statement_index != def.statement_index + 1
+            || self.mir.local_kind(local) != rustc_middle::mir::LocalKind::Temp
+            || !self.independent_slot(local) {
+            return None;
+        }
+        let (dst, Rvalue::Use(Operand::Copy(src))) = self.assignment(def)? else { return None };
+        let ty::Ref(_, base, mutability) = self.mir.local_decls[src.local].ty.kind() else { return None };
+        if dst.as_local() != Some(local) || mutability.is_mut()
+            || !self.names.contains_key(&src.local)
+            || !base.ty_adt_def()?.is_struct()
+            || !matches!(&src.projection[..], [ProjectionElem::Deref, ProjectionElem::Field(..)])
+            || !src.ty(self.mir, self.tcx).ty.is_bool() {
+            return None;
+        }
+        let tested = self.named(*src)?;
+        let span = self.mir.source_info(def).span;
+        if span.from_expansion() || !span.source_equal(self.mir.source_info(split).span)
+            || self.tcx.sess.source_map().span_to_snippet(span).ok()? != tested.name {
+            return None;
+        }
+        Some(Cue::Boolean { tested, value })
+    }
+
     pub(super) fn single_cue(&self, split: Location, leg: Location) -> Option<Cue> {
         let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
             return None;
@@ -196,8 +268,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let &[def] = self.definitions.get(&local)?.as_slice() else {
                     return None;
                 };
+                if let Some(cue) = self.reference_field_test(split, def, local, target(1)) {
+                    return Some(cue);
+                }
                 if self.exposed.contains(&local) {
-                    return None;
+                    return self.fresh_field_test(split, def, local, target(1));
                 }
                 let distance = self.straight(def, split)?;
                 if distance != 1 {
@@ -217,7 +292,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let comparison = |condition| {
                     Some(Cue::Comparison {
                         written:self.written_comparison(def),
-                        slice: self.slice_length(def),
+                        slice: self.slice_length(def).map(|(size,_)|size),
                         definition: format!("{def:?}"),
                         value: target(1),
                         condition,
@@ -369,8 +444,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
         } else {
             self.tuple_test(*p,def,v.name.as_str()).unwrap_or_else(||Choice::Variant(v.name.to_string()))
         };
+        let tested = match choice {
+            Choice::Variant(_) => self.pattern_subject(split, def, *p, v.def_id),
+            _ => None,
+        };
         Some(Cue::Enum {
             source,
+            tested,
             def: format!("{def:?}"),
             value: d.val.to_string(),
             selected: v.def_id,
@@ -523,11 +603,11 @@ impl Compiler<'_, '_> {
 // Qualify a use by the source test, not by reevaluating either value
 // at that use. Only the operator on the defining statement counts.
 // This also covers an overloaded comparison lowered to a trait call.
-impl Compiler<'_, '_>{
+impl<'tcx> Compiler<'_, 'tcx>{
     // The comparison introduced for a slice pattern is about length.
     // A successful length test alone does not imply a pattern match
     // (for example, [Some(x), ..] still has to test the element).
-    fn slice_length(&self, def: Location) -> Option<SliceLength> {
+    pub(super) fn slice_length(&self, def: Location) -> Option<(SliceLength, Option<Place<'tcx>>)> {
         let (_, Rvalue::BinaryOp(op @ (BinOp::Eq | BinOp::Ge), pair)) = self.assignment(def)? else {
             return None;
         };
@@ -550,17 +630,18 @@ impl Compiler<'_, '_>{
             (at, lhs) = read(temp.place()?, at)?;
         }
         let Rvalue::UnaryOp(UnOp::PtrMetadata, pointer) = lhs else { return None };
-        match pointer {
+        let reference = match pointer {
             Operand::Copy(p) if matches!(p.ty(self.mir,self.tcx).ty.kind(),
-                ty::Ref(_, t, _) if t.is_slice()) => {}
+                ty::Ref(_, t, _) if t.is_slice()) => Some(*p),
             // For &mut [T] rustc reads the length via a fresh raw
             // pointer. It doesn't copy or move the unique reference.
             Operand::Move(p) => {
                 let (_, Rvalue::RawPtr(_, q)) = read(*p, at)? else { return None };
                 if !q.ty(self.mir, self.tcx).ty.is_slice() { return None }
+                None
             }
             _ => return None,
-        }
+        };
         let rhs = if let Some(n) = pair.1.constant() {
             n
         } else {
@@ -569,7 +650,7 @@ impl Compiler<'_, '_>{
         };
         let count = usize::try_from(rhs.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()?;
         let line = self.tcx.sess.source_map().lookup_char_pos(self.mir.source_info(at).span.lo()).line;
-        Some(SliceLength { line, count, minimum: *op == BinOp::Ge })
+        Some((SliceLength { line, count, minimum: *op == BinOp::Ge }, reference))
     }
 
     pub(super) fn written_comparison(&self,def:Location)->Option<String>{

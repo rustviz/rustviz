@@ -652,7 +652,13 @@ def program(item):
                 break
             else:
                 flag("holder", [idx, h, "no corresponding rustc binding"])
-        if loop_exits.claimed([text, x["brief"]]):
+        import rv3_bypasses
+        if rv3_bypasses.claimed([text, x["brief"]]) or x.get("bypass_assignment") is not None:
+            if not rv3_bypasses.locate(r, rows, raw, n, x, nodes, records, line, end, resolved):
+                flag("F3", ["unproven assignment or join", x.get("bypass_assignment")])
+            else:
+                stats["resolved assignment jumps"] += 1
+        elif loop_exits.claimed([text, x["brief"]]):
             proof = loop_exits.locate(r, rows, raw, n, fact, nodes, records, line, end)
             if not proof or not loop_exits.substantiated(proof, fact["place"]["name"], resolved):
                 flag("F3", ["unproven state after loop", proof])

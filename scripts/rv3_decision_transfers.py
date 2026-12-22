@@ -239,9 +239,14 @@ def replacement_exit(b, n, jump, proof, style):
         return False
     moved = (f"{x} moved. Unusable." if style else
              f"{x}’s resource has moved. You can’t use {x}.")
-    transfer = (f"old value in {y} dropped. Store the value moved from {x} in {y}. " if style else
-                f"Rust drops the old value in {y} before replacing it. {y} receives the value moved from {x}. ")
-    transfer += f"{y} " + ("" if style else "now ") + f"owns the replacement String (requires mut on {y})."
+    # All three statements depend on this branch. Compare each
+    # heading with the one independently proven at the break.
+    loss = (f"old value in {y} dropped." if style else
+            f"Rust drops the old value in {y} before replacing it.")
+    receipt = (f"store the value moved from {x} in {y}." if style else
+               f"{y} receives the value moved from {x}.")
+    owner = f"{y} " + ("" if style else "now ") + f"owns the replacement String (requires mut on {y})."
+    transfer = (" " + lead).join((loss, receipt, owner))
     left = only(t for t in dots(b, source) if t.m.line == row and written(b, read, t.m.binding)
                 and t.m.words[style] == lead + moved and check_path(b, read, t.m, lead))
     right = only(t for t in dots(b, to) if t.m.line == row and written(b, assign, t.m.binding)

@@ -4,6 +4,11 @@
 //! every false boolean to the same direct end and every true edge
 //! to the next test, or to the successful body's end.
 use super::*;
+#[path = "body.rs"]
+mod body;
+#[path = "inner_move.rs"]
+mod inner_move;
+pub(in super::super::super) use inner_move::GuardedMove;
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -45,6 +50,8 @@ pub(in super::super::super) struct Condition {
     #[serde(serialize_with = "location")]
     pub binding: Location,
     pub tests: Vec<Test>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interior: Option<Box<body::Interior>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub occurrences: Vec<Occurrence>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,12 +135,12 @@ impl<'tcx> Visitor<'tcx> for Source {
     }
 }
 
-fn only<T>(mut it: impl Iterator<Item = T>) -> Option<T> {
+pub(super) fn only<T>(mut it: impl Iterator<Item = T>) -> Option<T> {
     let item = it.next()?;
     it.next().is_none().then_some(item)
 }
 
-fn assignment<'a, 'tcx>(mir: &'a Body<'tcx>, local: Local) -> Option<(Location, &'a Rvalue<'tcx>)> {
+pub(super) fn assignment<'a, 'tcx>(mir: &'a Body<'tcx>, local: Local) -> Option<(Location, &'a Rvalue<'tcx>)> {
     only(
         mir.basic_blocks
             .iter_enumerated()
@@ -167,6 +174,7 @@ fn question<'tcx>(
     failure: Location,
     write: Location,
     repeated: bool,
+    second_write: Option<Location>,
 ) -> Option<Residual> {
     let expression = part.question?;
     let written = tcx.sess.source_map().span_to_snippet(part.span).ok()?;
@@ -249,10 +257,11 @@ fn question<'tcx>(
         || !recheck::must_visit(mir, exit.block, write.block)
         || !recheck::must_visit(mir, back, failure.block)
         || !recheck::must_visit(mir, success.block, gate.block)
-        || !mir
+        || !(mir
             .basic_blocks
             .dominators()
             .dominates(write.block, failure.block)
+            || second_write.is_some_and(|other| body::shared(mir, write, other, failure)))
     {
         return None;
     }
@@ -322,7 +331,7 @@ fn boolean<'tcx>(tcx: TyCtxt<'tcx>, mir: &Body<'tcx>, part: Part) -> Option<Test
     }))
 }
 
-fn before(mir: &Body<'_>, a: Location, b: Location) -> bool {
+pub(super) fn before(mir: &Body<'_>, a: Location, b: Location) -> bool {
     if a.block == b.block {
         return a.statement_index < b.statement_index;
     }
@@ -336,6 +345,7 @@ impl Condition {
         ends: &Ends<'_>,
         residuals: &[(&Proven, Location, Location)],
         prior: bool,
+        following: Option<&Residual>,
     ) -> Option<Self> {
         let [rejected, accepted] = ends.points;
         let local = ends.place.id.local;
@@ -354,6 +364,16 @@ impl Condition {
         let [parts] = src.found.as_slice() else {
             return None;
         };
+        if let Some(op) = following {
+            let inside = src.questions.pop()?;
+            if prior
+                || !inside.source_equal(mir.source_info(op.call).span.source_callsite())
+                || parts.last()?.span.hi() >= inside.lo()
+                || !body::terminal(tcx, mir, var.pat_span, inside, op.expression)
+            {
+                return None;
+            }
+        }
         let count = parts.iter().filter(|p| p.question.is_some()).count();
         if !(1..=3).contains(&parts.len())
             || parts.len() == 3 && !matches!(count, 1 | 3)
@@ -414,7 +434,12 @@ impl Condition {
                     .count()
                     > 1;
                 let op = only(residuals.iter().filter_map(|&(p, failed, write)| {
-                    question(tcx, mir, *part, test.split, p, failed, write, repeated)
+                    let shared = following
+                        .filter(|op| op.failure == failed)
+                        .map(|op| op.write);
+                    question(
+                        tcx, mir, *part, test.split, p, failed, write, repeated, shared,
+                    )
                 }))?;
                 let start = op.call;
                 test.question = Some(op);
@@ -432,7 +457,15 @@ impl Condition {
             tests.push(test);
         }
         if tests.last()?.split != ends.switch
-            || !recheck::must_visit(mir, from.block, accepted.block)
+            || !recheck::must_visit(
+                mir,
+                from.block,
+                following.map_or(accepted.block, |op| op.call.block),
+            )
+            || following.is_some_and(|op| {
+                !dom.dominates(op.success.block, accepted.block)
+                    || !dom.dominates(from.block, op.call.block)
+            })
             || !dom.dominates(tests.last()?.split.block, accepted.block)
             || !dom.dominates(binding.block, rejected.block)
             || !dom.dominates(binding.block, accepted.block)
@@ -480,6 +513,7 @@ impl Condition {
             }
         }
         Some(Self {
+            interior: None,
             qualified_line,
             occurrences,
             storage_end,
@@ -503,18 +537,31 @@ pub(in super::super::super) enum Outcome {
     CopyCondition,
     CopyEnd,
     Second,
-    EitherFailure,
     LineFailure,
     LaterLine,
+    FirstFailure,
+    SecondFailure,
+    ThirdFailure,
+    AfterBody,
+    Rejected,
+    Spent,
 }
 
 #[derive(PartialEq, Eq, Debug, Clone, Serialize)]
 pub(in super::super::super) struct Reading {
     pub condition: Condition,
     pub outcome: Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guarded_move: Option<Box<GuardedMove>>,
 }
 
 impl Reading {
+    pub(in super::super::super) fn guard(&self) -> Option<&str> {
+        match self.condition.interior.as_deref() {
+            Some(body::Interior::Fields { test, .. }) => Some(test),
+            _ => None,
+        }
+    }
     // For an ordinary multi-term exit no one question controls the
     // whole path. Only invoke this for an outcome of one operator.
     pub(in super::super::super) fn operand(&self) -> &str {
@@ -529,6 +576,12 @@ impl Reading {
 }
 
 fn plain(p: &Proven) -> Option<Location> {
+    if templates::prefix(p).is_some_and(|s| s != "On this path, ") {
+        return None;
+    }
+    named_point(p)
+}
+fn named_point(p: &Proven) -> Option<Location> {
     let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
         return None;
     };
@@ -552,8 +605,7 @@ fn plain(p: &Proven) -> Option<Location> {
         && matches!(
             p.execution.scope_contents.as_deref(),
             None | Some(Contents::Unknown)
-        )
-        && templates::prefix(p).is_none_or(|s| s == "On this path, "))
+        ))
     .then_some(at)
 }
 
@@ -660,6 +712,16 @@ fn group<'tcx>(
                 leg: None,
                 ..
             } if other == place => {}
+            Fact::Drop {
+                place: other,
+                decision: DropDecision::ConditionalFields { .. },
+                flag: false,
+                scope_resource: None,
+                temporary: false,
+                exit: None,
+                leg: None,
+                ..
+            } if other == place => {}
             _ => return None,
         }
     } else if ids.len() != 2
@@ -694,16 +756,45 @@ fn group<'tcx>(
     {
         return None;
     }
-    let condition = Condition::check(tcx, mir, &ends, &residuals, prior)?;
+    let mut condition = Condition::check(tcx, mir, &ends, &residuals, prior, None)?;
+    if mixed
+        && matches!(
+            right.fact(),
+            Fact::Drop {
+                decision: DropDecision::ConditionalFields { .. },
+                ..
+            }
+        )
+    {
+        condition.interior = Some(Box::new(body::field_moves(
+            tcx, mir, proofs, right, place, &condition,
+        )?));
+    }
     let tests = &condition.tests;
+    let combined = mixed
+        && tests.len() == 2
+        && tests.iter().all(|t| t.question.is_some())
+        && condition.occurrences.is_empty()
+        && left.arm().is_none()
+        && right.arm().is_some()
+        && matches!(
+            right.fact(),
+            Fact::Drop {
+                decision: DropDecision::Partial { .. },
+                ..
+            }
+        );
+    if combined {
+        body::partial(mir, proofs, right, &condition)?;
+    }
     let last = tests.last()?;
-    if if mixed || prior {
+    if if (mixed && !combined) || prior {
         tests.len() != 1
     } else {
         !(2..=3).contains(&tests.len())
     } || (left.arm().is_some() && left.arm() != Some((last.split, last.no)))
         || (right.arm().is_some() && right.arm() != Some((last.split, last.yes)))
-        || (mixed && left.arm().is_none())
+        || (mixed && !combined && left.arm().is_none())
         || (!mixed && right.arm().is_none())
     {
         return None;
@@ -712,6 +803,7 @@ fn group<'tcx>(
         templates::Phrase::Condition(Box::new(Reading {
             condition: condition.clone(),
             outcome,
+            guarded_move: None,
         }))
     };
     if mixed {
@@ -820,7 +912,12 @@ fn group<'tcx>(
         {
             return None;
         }
-        changes.extend(sites.into_iter().map(|(n, _)| (n, phrase(EitherFailure))));
+        // The operands may have identical spellings. Each drop has
+        // its own residual and dot, identified above by its failure
+        // site in HIR test order, independently of SVG node order.
+        for ((n, _), outcome) in sites.into_iter().zip([FirstFailure, SecondFailure, ThirdFailure]) {
+            changes.push((n, phrase(outcome)));
+        }
         return Some(changes);
     }
     if tests.len() == 3 {
@@ -853,6 +950,19 @@ fn group<'tcx>(
     Some(changes)
 }
 
+// The plan for one dot with both ends, worded for a dot each.
+fn each_alone(mut plan: Vec<(usize, templates::Phrase)>) -> Option<Vec<(usize, templates::Phrase)>> {
+    let [(_, templates::Phrase::Condition(a)), (_, templates::Phrase::Condition(b)), ..] = &mut plan[..] else {
+        return None;
+    };
+    (a.outcome, b.outcome) = match (&a.outcome, &b.outcome) {
+        (Outcome::Finished, Outcome::Resource) => (Outcome::Rejected, Outcome::Spent),
+        (Outcome::Negative, Outcome::Positive) | (Outcome::Rejected, Outcome::Spent) => return Some(plan),
+        _ => return None,
+    };
+    Some(plan)
+}
+
 pub(super) fn qualify(
     tcx: TyCtxt<'_>,
     owners: &BTreeMap<u32, hir::def_id::LocalDefId>,
@@ -862,10 +972,25 @@ pub(super) fn qualify(
     for (i, p) in proofs.iter().enumerate() {
         groups.entry(p.node).or_default().push(i);
     }
-    for ids in groups.values() {
+    // The rejected end can have a dot of its own, beside the way that
+    // goes on. The two dots then share one checked condition.
+    let mut shared: Vec<_> = groups.values().cloned().collect();
+    for one in groups.values().filter(|ids| ids.len() == 1) {
+        let p = &proofs[one[0]];
+        let Some(place) = direct(p).filter(|_| plain(p).is_some()) else {
+            continue;
+        };
+        shared.extend(groups.values().filter(|ids| ids.len() < 3 && *ids != one).filter(|ids| {
+            let q = &proofs[ids[0]];
+            q.domain.body == p.domain.body
+                && matches!(q.fact(), Fact::Drop { place: other, .. } | Fact::StorageEnd { place: other, .. } if other == place)
+        }).map(|ids| [&one[..], ids].concat()));
+    }
+    for ids in &shared {
         if !(2..=3).contains(&ids.len()) {
             continue;
         }
+        let apart = proofs[ids[0]].node != proofs[ids[1]].node;
         let first = &proofs[ids[0]];
         let copy = matches!(
             first.fact(),
@@ -886,10 +1011,18 @@ pub(super) fn qualify(
         let plan = if copy {
             copy_ends(tcx, mir, proofs, ids)
         } else {
-            group(tcx, mir, proofs, ids)
+            group(tcx, mir, proofs, ids).or_else(|| body::group(tcx, mir, proofs, ids))
         };
+        // Half of a joint sentence says nothing on a dot of its own.
+        let plan = if apart { plan.and_then(each_alone) } else { plan };
         if let Some(plan) = plan {
-            for (i, phrase) in plan {
+            for (i, mut phrase) in plan {
+                if let templates::Phrase::Condition(reading) = &mut phrase {
+                    if reading.outcome == Outcome::Positive {
+                        reading.guarded_move =
+                            inner_move::qualify(tcx, mir, proofs, i, &reading.condition);
+                    }
+                }
                 proofs[i].execution.phrase = Some(phrase);
             }
         }
@@ -962,7 +1095,7 @@ fn copy_ends<'tcx>(
     {
         return None;
     }
-    let condition = Condition::check(tcx, mir, &ends, &[(early, failure, write)], false)?;
+    let condition = Condition::check(tcx, mir, &ends, &[(early, failure, write)], false, None)?;
     if !(2..=3).contains(&condition.tests.len()) || condition.tests.last()?.yes != to {
         return None;
     }
@@ -970,6 +1103,7 @@ fn copy_ends<'tcx>(
         templates::Phrase::Condition(Box::new(Reading {
             condition: condition.clone(),
             outcome,
+            guarded_move: None,
         }))
     };
     Some(vec![

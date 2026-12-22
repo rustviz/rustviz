@@ -83,6 +83,58 @@ def attempt(b, l):
     return result, line, name, first, last, rhs_if
 
 
+def third_exit(b, proof):
+    """After an accepted guard, a Boolean argument selects an early
+    return or the ordinary arm end. Both must retire this very binding.
+    Reject any unaccounted intermediate fork, end or cycle."""
+    from rv3_paths import backward
+    if len(proof.ends) != 3:
+        return
+    k, j = proof.entry
+    block = b.blocks[k]
+    if (not block.get("switch") or j >= block["end"][1] or
+            any(where == k for where, _ in proof.ends)):
+        return
+    name = input_name(b, k)
+    failure = only(set(proof.failures.values()))
+    if not name or failure is None:
+        return
+    finish = {}
+    for entry, _ in block["targets"]:
+        branch = direct_outcome(b, k, entry)
+        if not branch or branch[0] != "bool" or branch[1] in finish:
+            return
+        seen = set()
+        point = (entry, 0)
+        while point not in proof.ends:
+            if point in seen:
+                return
+            seen.add(point)
+            bb, pos = point
+            current = b.blocks[bb]
+            if current["cleanup"] or not current["real"]:
+                return
+            if pos < current["end"][1]:
+                point = bb, pos + 1
+            else:
+                point = only((dst, at) for dst, at in current["targets"]
+                             if not b.blocks[dst]["cleanup"] and b.blocks[dst]["real"])
+            if point is None:
+                return
+        if backward(b, point[0], k) != entry:
+            return
+        finish[branch[1]] = proof.ends[point]
+    if set(finish) != {False, True} or len({failure, *finish.values()}) != 3:
+        return
+    from rv3_departures import routes
+    paths = routes(b.d, b.raw)
+    early = only(paths.origins(b.events[finish[True]]["at"]))
+    if (not early or early.residual or b.site(failure)["span"] != b.site(finish[False])["span"]
+            or any(any(paths.origins(b.events[r]["at"])) for r in (failure,finish[False]))):
+        return
+    return {False:failure, True:finish[False]}, proof.row, proof.name, name
+
+
 def pair(b, m):
     from rv3_departures import routes
     key = m.binding
@@ -90,8 +142,31 @@ def pair(b, m):
             or m.endpoints != (m.handle, None) or b.d.columns.get(m.handle) != m.column
             or b.binding(m, m.handle) != key):
         return
+    if not b.v[key.local]["ref"]:
+        from rv3_guard_axes import retirement
+        return retirement(b, m)
     receipt = attempt(b, key.local)
+    passed = "If the guard succeeds, "
     if not receipt:
+        from rv3_short_guard import trial, scope_pair
+        receipt = only(result for n in b.kind["GuardView"] if (info := trial(b, n))
+                       and b.events[info.view]["place"]["local"] == key.local
+                       and (result := scope_pair(b, info)))
+        if not receipt:
+            receipt = only(result for n in b.kind["GuardView"]
+                           if (info := trial(b, n, single_input=True))
+                           and b.events[info.view]["place"]["local"] == key.local
+                           and (result := scope_pair(b, info)))
+        if not receipt:
+            receipt = only(result for n in b.kind["GuardView"] if (info := trial(b, n))
+                           and b.events[info.view]["place"]["local"] == key.local
+                           and (result := third_exit(b, info)))
+            if receipt:
+                passed = f"If the guard succeeds and {receipt[3]} is false, "
+    if not receipt:
+        if not b.v[key.local]["immutable_ref"]:
+            from rv3_guard_axes import retirement
+            return retirement(b, m)
         return
     ends, row, name, *_ = receipt
     arm = routes(b.d, b.d.bodies[b.owner])
@@ -103,7 +178,7 @@ def pair(b, m):
     for style, verb in enumerate(("goes out of scope", "leaves scope")):
         visible = list(map(statement, clauses(m.words[style])))
         required = [(f"If the guard fails on L{row}, ", f"{name} {verb} then."),
-                    ("If the guard succeeds, ", f"{name} {verb} here.")]
+                    (passed, f"{name} {verb} here.")]
         if sorted(visible) != sorted(required):
             return
         readings[style] = dict(zip((ends[False], ends[True]), required))
@@ -117,7 +192,11 @@ def read_clause(s, m, drawing):
     if not m.binding:
         return
     b = Body(drawing, drawing.bodies[m.binding.body], [])
-    results = pair(b, m)
+    if m.role == "branch_line":
+        from rv3_guard_axes import retirement
+        results = retirement(b, m)
+    else:
+        results = pair(b, m)
     if results and any(s == prefix + clause for claims in results.values()
                        for prefix, clause in claims.values()):
         return "scope"
@@ -155,22 +234,124 @@ def input_name(b, block):
         return name
 
 
+def reference_outcomes(b, m):
+    """A guard can end use of a reference on failure and reborrow it
+    on success. Both paths must independently end the same binding.
+    """
+    from rv3_guard_positions import identity
+    from rv3_scope_exits import evidence, both, ENDING
+    from rv3_paths import cycle
+    key = m.binding
+    if (not m.hit or not key or not m.symbols[0] or m.symbols[1]
+            or b.d.symbol_handles.get(m.symbols[0]) != m.handle
+            or not m.id.startswith(m.symbols[0] + "@L") or m.column != b.d.columns.get(m.handle)
+            or b.binding(m, m.handle) != key):
+        return
+    receipt = evidence(b, m)
+    if not receipt:
+        return
+    ends, writes, name = receipt
+    l = key.local
+    place = dict(local=l, projection=[])
+    if (len(ends) != 2 or len(writes) != 1 or not b.v[l]["immutable_ref"]
+            or b.v[l]["guard_ref"] or b.v[l]["needs_drop"]):
+        return
+    view = only(info for n in b.kind["GuardView"] if (info := identity(b, n))
+                and b.events[info[0]]["place"] == place)
+    if not view:
+        return
+    issue, _, guard, _ = view
+    switch = switches(b, guard[:2])
+    if (not switch or guard[2] != guard[3] or both(b, ends) != switch[0]
+            or not guard[7] <= key.start < key.stop <= guard[8]
+            or b.d.physical.get(m.line) != guard[2]
+            or not forced(b, b.events[issue]["at"][0], switch[0])):
+        return
+    at, edges = switch
+    # The success clause says "on each pass". Check re-entry at the
+    # actual guard switch and lexical enclosure of that expression.
+    if not cycle(b, at) or not any(a <= guard[0] < guard[1] <= z
+                                    for a, z, *_ in b.d.hir["loop"]):
+        return
+    failed = only(n for n in b.kind["ReferenceBranch"] if b.events[n]["place"] == place)
+    used = only(n for n in b.kind["ReferenceLastUse"] if b.events[n]["place"] == place)
+    if failed is None or used is None:
+        return
+    branch, last = b.events[failed], b.events[used]
+    if (branch["place"] != place or last["place"] != place or branch["imaginary"]
+            or last["also_defines"] or branch["at"] != b.blocks[at]["end"]
+            or branch["successor"] != [edges[False], 0] or last["at"][0] != edges[True]
+            or written_row(b, used) != guard[2] or b.site(used)["macros"]
+            or not only(u for u in b.d.hir["use"] if u[4] == b.owner
+                        and u[5:7] == (key.start, key.stop) and list(u[:2]) == b.site(used)["span"]
+                        and u[-1] == key.name and guard[1] < u[0])):
+        return
+    take = only(n for n in b.peers(last["at"], "Borrow")
+                if b.events[n]["place"] == dict(local=l, projection=["deref"])
+                and b.events[n]["kind"] == "Shared")
+    if take is None:
+        return
+    for result in (False, True):
+        if only(n for n in ends if forced(b, edges[result], b.events[n]["at"][0])) is None:
+            return
+    source = b.d.source[guard[0]:guard[1]].decode()
+    for i, words in enumerate(m.words):
+        seq = clauses(words)
+        failure = "no more direct uses" if i else "there are no more direct uses"
+        success = "last direct use" if i else "this is the last direct use"
+        require = [f"If the guard fails on L{m.line}, {failure} of the current reference in {name}.",
+                   f"On each pass where {source}, {success} of the current reference in {name}.",
+                   name + ENDING]
+        observed = [s for s in seq if "If the guard " in s or "direct use" in s or " scope " in s]
+        if observed != require:
+            return
+    return failed, used, take, ends
+
+
+
 def inspect(d):
     # A second false edge retires the reference only on the actual
     # short-circuit path into that test. The two text styles must each
     # give the right input names, order and outcomes on that binding.
     marked=[m for m in d.marks if m.binding and any("If the guard fails on L" in w for w in m.words)]
-    if not marked:
+    multiline = any(g[2] < g[3] for g in d.hir["guard"])
+    if not marked and not d.hir["guard"]:
         return
     from rv3_observe import pointer_targets
     visible=list(pointer_targets(d))
+    from rv3_guard_conditions import inspect as guard_conditions
+    verified = guard_conditions(d, visible)
+    from rv3_short_guard import inspect as lazy_releases
+    verified.update(lazy_releases(d, visible))
+    marked = [m for m in marked if m.id not in verified]
+    if multiline:
+        from rv3_guard_blocks import inspect as inspect_blocks
+        handled = inspect_blocks(d, visible)
+        marked = [m for m in marked if m.id not in handled]
     for m in marked:
         key=m.binding
         b=Body(d,d.bodies[key.body],visible)
-        if not pair(b,m):
-            d.flag(m,"guard outcomes",[key.local])
+        if not b.v[key.local]["immutable_ref"] and not pair(b, m):
+            from rv3_guard_axes import retirement
+            if not retirement(b, m):
+                d.flag(m,"guard retirement",[key.local])
             continue
-        ends,line,name,first,second,rhs=attempt(b,key.local)
+        if not pair(b, m):
+            # A single guard has no second operand to inspect. Its
+            # failed edge and successful use are checked together.
+            if not reference_outcomes(b, m):
+                d.flag(m,"guard outcomes",[key.local])
+            else:
+                d.stats["single guard limits"] += 1
+            continue
+        receipt = attempt(b, key.local)
+        if not receipt:
+            # Other lazy guards can also have a pair of scope ends.
+            # Neither an inverted operand nor a third test certifies
+            # the two-input direct-use limit below.
+            d.stats["lazy guard retirements"] += 1
+            continue
+        ends,line,name,first,second,rhs=receipt
         a,z=input_name(b,first[0]),input_name(b,second[0])
         if not a or not z or a==z:
             continue

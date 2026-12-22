@@ -20,6 +20,12 @@ pub struct Rustviz {
   /// RustViz 3 facts (`RV3_FACTS`, see `crate::facts`); absent otherwise.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub facts: Option<serde_json::Value>,
+  /// What the reader of this figure must be told: its text is missing.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub warnings: Vec<String>,
+  /// What this figure leaves out by design.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub notes: Vec<String>,
 }
 
 impl Rustviz {
@@ -58,6 +64,6 @@ impl Rustviz {
     ****************************************** */
     let (code_panel, timeline_panel, height) =
       svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, ctx);
-    Ok(Rustviz { code_panel, timeline_panel, height, facts: None })
+    Ok(Rustviz { code_panel, timeline_panel, height, facts: None, warnings: Vec::new(), notes: Vec::new() })
   }
 }

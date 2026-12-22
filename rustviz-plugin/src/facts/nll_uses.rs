@@ -138,6 +138,7 @@ fn successors(body: &Body<'_>, at: Location) -> Vec<Location> {
 /// use" on a stroke after row R is true only where X is used after R.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NllRows {
+    pub(crate) invalidations: BTreeMap<Local, BTreeSet<Location>>,
     /// Row -> the named locals (a temporary borrowing one counting as it) used at a point reachable from a point on
     /// or before the row once the path has gone past it (a later row, or
     /// back around a loop).
@@ -160,6 +161,8 @@ pub(crate) struct NllRows {
     stored_at: BTreeMap<Location, BTreeSet<Local>>,
     pub(crate) names: BTreeMap<Local, String>,
 }
+
+mod reference_ends;
 
 impl NllRows {
     /// `row`: the body's row of a MIR location (its row model's).
@@ -272,7 +275,8 @@ impl NllRows {
         }
         let stored_before = locs.iter().map(|l| (*l, predecessors(body, *l).iter()
             .flat_map(|p| stored_by.get(p).into_iter().flatten().copied()).collect())).collect();
-        NllRows { after, on, holders, first_store, live_after, used_at, stored_before, stored_at, names }
+        let invalidations = Self::invalidated_references(body, bwf, &holders, &stored_before);
+        NllRows { invalidations, after, on, holders, first_store, live_after, used_at, stored_before, stored_at, names }
     }
 
     /// Whether rustc tracks the loan (it has facts of its own).

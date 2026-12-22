@@ -113,8 +113,67 @@ def tuple_source(b, choice):
         return b.root(borrowed["local"])
 
 
+def first_match(b, i):
+    """Check the receipt from slice::first, then prove the full partition
+    ending at the shared scope dot without consulting its tooltip."""
+    from rv3_paths import direct_outcome, outcomes
+    from rv3_scope_exits import forced
+    import re
+    l = b.events[i]["place"]["local"]
+    if not b.v[l].get("immutable_ref") or not b.v[l].get("pattern"):
+        return
+    pair = [n for n in b.users[l] if b.events[n]["k"] == "ScopeEnd" and b.rows[n]["lane"] == "normal"]
+    if len(pair) != 2 or i not in pair or len({tuple(b.site(n)["span"]) for n in pair}) != 1:
+        return
+    ends = {b.events[n]["at"][0] for n in pair}
+    ok = only(k for k in ends if len(outcomes(b, k)) == 3)
+    fail = only(k for k in ends if len(outcomes(b, k)) == 1)
+    if ok is None or fail is None:
+        return
+    first, = outcomes(b, fail)
+    middle = only(t for t in outcomes(b, ok) if t[:2] == ("bool", True))
+    last = only(t for t in outcomes(b, ok) if t != first and t[:2] == ("variant", "Some"))
+    if (first[:2] != ("variant", "Some") or first not in outcomes(b, ok) or not middle or not last
+            or b.sites[loc(b.blocks[first[2]]["end"])]["span"] != b.v[l]["pattern"]["span"]):
+        return
+    def other(t):
+        return only(direct_outcome(b, t[2], k) for k, j in b.blocks[t[2]]["targets"]
+                    if not j and k != t[3] and k not in b.blocks[t[2]].get("invalid", ()))
+    mid_no, last_no = other(middle), other(last)
+    slot = b.events[first[4]]["input"]
+    recv = only(b.defs[slot["local"]])
+    bind = only(b.defs[l])
+    if (slot["projection"] or recv is None or bind is None
+            or b.events[recv]["k"] != "CallResult"
+            or b.events[recv].get("callee") != "core::slice::<impl [T]>::first"
+            or b.events[recv]["place"] != slot
+            or not b.v[slot["local"]]["ty"].startswith("std::option::Option<&")
+            or b.events[bind]["k"] != "Assignment"
+            or b.events[bind]["place"]["projection"]
+            or not any(b.events[n]["k"] == "Copy" and b.events[n]["place"] ==
+                       dict(local=slot["local"], projection=[{"downcast": 1}, {"field": 0}])
+                       for n in b.at[loc(b.events[bind]["at"])])
+            or not mid_no or mid_no[:2] != ("bool", False) or not last_no or last_no[:2] != ("variant", "None")):
+        return
+    a, z = b.site(recv)["span"]
+    written = b.d.source[a:z].decode()
+    allotted = [(b.events[recv]["at"][0], first[2]), (first[3], b.events[bind]["at"][0]),
+                 (b.events[bind]["at"][0], middle[2]), (middle[3], last[2]),
+                 (last[3], ok), (last_no[3], fail), (mid_no[3], fail)]
+    if (re.fullmatch(r"\w+\.first\(\)", written) and all(forced(b, x, y) for x, y in allotted)
+            and sum(b.source(j) == written and b.blocks[b.events[j]["at"][0]].get("call_source") == "Normal"
+                    for j in b.kind["CallResult"]) == 1):
+        return f"When {written} returns Some, "
+
+
+
 def test(b, i, m, p):
     from rv3_paths import outcomes, backward, lowered
+    if p == f"If {m.column} is bound, ":
+        from rv3_optional_binding import conditional
+        return i in (conditional(b, m) or ())
+    if p.endswith(".first() returns Some, "):
+        return p == first_match(b, i)
     if check_path(b,i,m,p):
         return True
     if not b.d.on_branch(m):
@@ -266,6 +325,8 @@ def check_failures(b, targets, receipts):
 
 
 def inspect(d):
+    from rv3_optional_binding import inspect as check_optional
+    check_optional(d)
     todo={k: list(lexical(d,b)) for k,b in d.bodies.items()}
     if not any(todo.values()):
         return

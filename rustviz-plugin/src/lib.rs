@@ -18,6 +18,7 @@ extern crate rustc_ast;
 extern crate rustc_lexer;
 extern crate rustc_driver;
 extern crate rustc_data_structures;
+extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_index;
 extern crate rustc_interface;
@@ -241,16 +242,25 @@ impl BodyFailure {
 }
 
 /// A test-only way to make a body fail (`BodyFailure`): set
-/// `(phase, def path)`, and `maybe_fail(phase, func)` panics there.
+/// `(phase, def path)`, and `maybe_fail(phase, func)` panics there. With a
+/// panel's name (`code`, `timeline`) as the phase, that panel's V2 text fails.
 #[cfg(test)]
 pub(crate) static FAIL_BODY: std::sync::Mutex<Option<(&'static str, String)>> = std::sync::Mutex::new(None);
 
+/// Whether `FAIL_BODY` names this phase and body. (Never outside unit tests.)
+#[inline]
+pub(crate) fn injected(_phase: &str, _func: &str) -> bool {
+  #[cfg(test)]
+  return FAIL_BODY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(p, f)| *p == _phase && f == _func);
+  #[cfg(not(test))]
+  false
+}
+
 /// See `FAIL_BODY`. (No-op outside unit tests.)
 #[inline]
-pub(crate) fn maybe_fail(_phase: &'static str, _func: &str) {
-  #[cfg(test)]
-  if FAIL_BODY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(p, f)| *p == _phase && f == _func) {
-    panic!("injected failure in {_phase}");
+pub(crate) fn maybe_fail(phase: &'static str, func: &str) {
+  if injected(phase, func) {
+    panic!("injected failure in {phase}");
   }
 }
 
@@ -426,9 +436,9 @@ mod body_failure_tests {
   /// request to report it.
   #[test]
   fn refusals_are_not_worded_as_crashes() {
-    let msg = render("shapes/cr_p09_user_macro").expect_err("the user macro is refused");
-    assert_eq!(msg, format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet: user-defined macros that use \
-      a variable (`s`, line 8) aren't supported yet (the use inside `consume!` isn't visualized)."));
+    let msg = render("refused/or_pattern_mut_ref").expect_err("the or-pattern is refused");
+    assert_eq!(msg, format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet: or-patterns that bind the mutable \
+      reference `r` from different places in the value being matched aren't supported yet."));
     let crash = catch_plugin_panic(|| panic!("internal state: no column for x")).expect_err("a panic fails");
     assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
     assert!(crash.ends_with(": no column for x). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
@@ -498,6 +508,13 @@ mod render_ctx_tests {
       "-Zmaximal-hir-to-mir-coverage",
     ]
     .map(str::to_owned);
+    // The driver's private dump directory (`RVPlugin::run`).
+    let mut args = args.to_vec();
+    let dump = tempfile::tempdir().expect("dump directory");
+    if std::env::var_os("RV3_STR7_NO_DUMP").is_none() {
+      args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
+                   format!("-Zdump-mir-dir={}", dump.path().display())]);
+    }
     let mut run = Run(None);
     rustc_driver::run_compiler(&args, &mut run);
     run.0.expect("after_analysis ran").expect("render succeeded")
@@ -506,10 +523,135 @@ mod render_ctx_tests {
   /// Spawn a fresh child process running `render_one_crate_subprocess` for
   /// `fixture` with optional extra env vars, returning its exact output bytes.
   fn render_in_separate_process(fixture: &str, extra_env: &[(&str, &str)]) -> Vec<u8> {
+    render_and_log(fixture, extra_env).0
+  }
+
+  /// A panel whose V2 text can't be written is drawn with no captions. The
+  /// user is told by a compiler warning, even under `-Awarnings` (which the
+  /// driver always gets), and by `warnings` in the output, for the front ends.
+  #[test]
+  fn a_failed_emit_is_a_visible_warning() {
+    let fixture = "book/c4_04_move_let_plain";
+    let (bytes, log) = render_and_log(fixture, &[]);
+    let good: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(good.get("warnings").is_none() && !log.contains("This figure isn't complete"), "{log}");
+    for panel in ["code", "timeline"] {
+      let (bytes, log) = render_and_log(fixture, &[("RV3_STR7_FAIL", panel)]);
+      let out: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+      // (Captions are on the timeline's marks.)
+      let captions = |v: &serde_json::Value| v["timeline_panel"].as_str().unwrap().matches("data-tooltip-text=").count();
+      assert_eq!(captions(&out), if panel == "timeline" { 0 } else { captions(&good) }, "{panel}");
+      assert!(captions(&good) > 0);
+      let said = out["warnings"][0].as_str().unwrap_or_else(|| panic!("{panel}: no warning in the output"));
+      let which = if panel == "timeline" { "the" } else { "some of the" };
+      assert!(said.starts_with(&format!("This figure isn't complete: {which} explanations that appear when you hover over it are missing, ")) && said.contains(&format!("{panel} panel: injected failure")), "{said}");
+      assert!(log.contains(&format!("warning: {said}")), "{panel}: rustc printed no warning:\n{log}");
+    }
+    // The driver couldn't make its dump directory: nothing fails, but no
+    // caption passes its check.
+    let (bytes, log) = render_and_log(fixture, &[("RV3_STR7_NO_DUMP", "1")]);
+    let out: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let said = out["warnings"][0].as_str().expect("no warning in the output");
+    assert!(said.contains("the compiler's borrow regions are missing; timeline panel: no caption could be checked"), "{said}");
+    assert!(log.contains(&format!("warning: {said}")), "{log}");
+  }
+
+  /// Damage a single physical occurrence, then a separate proof used
+  /// by another occurrence. Compare the survivors with the clean
+  /// render in both styles, including their XML attachments.
+  #[test]
+  fn a_failed_mark_keeps_independent_explanations() {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+    const FIXTURE: &str = "book/c6_05_match_on_ref";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proofs.json");
+    let run = |fault: &str| {
+      let mut env = vec![("RV3_TOOLTIP_LOG", path.to_str().unwrap())];
+      if !fault.is_empty() { env.push(("RV3_STR7_FAIL", fault)); }
+      let (bytes, log) = render_and_log(FIXTURE, &env);
+      let out: Value = serde_json::from_slice(&bytes).unwrap();
+      let side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+      std::fs::remove_file(&path).unwrap();
+      let xml = out["timeline_panel"].as_str().unwrap().to_owned();
+      (out, side, log, xml)
+    };
+    let (ok, clean, _, xml) = run("");
+    assert!(ok.get("warnings").is_none());
+    let old = roxmltree::Document::parse(&xml).unwrap();
+    let before: Vec<_> = old.descendants().filter(|n| n.is_element()).collect();
+    let rows = clean["records"].as_array().unwrap();
+    let node = |r: &Value| r["node"].as_u64().unwrap() as usize;
+    let intro = rows.iter().find(|r| r["phrase"] == "PatternReference").unwrap();
+    let end = rows.iter().find(|r| r["phrase"] == "PatternEnds").unwrap();
+    let input = rows.iter().find(|r| r["fact"]["kind"] == "Borrow"
+        && r["fact"]["loan"] == end["fact"]["loan"]).unwrap();
+    assert_ne!(node(intro), node(input));
+    let link = |r: &Value| r["fact"]["label"]["Related"]["original"].as_u64();
+    let original = rows.iter().find_map(link).unwrap();
+    let mut linked = BTreeSet::from([node(&rows[original as usize])]);
+    linked.extend(rows.iter().filter(|r| link(r) == Some(original)).map(node));
+    assert!(linked.len() > 1);
+    for (fault, lost) in [
+      ("mark", BTreeSet::from([node(intro)])),
+      ("formatting", BTreeSet::from([node(input), node(intro)])),
+      ("related", linked),
+    ] {
+      let (out, side, log, xml) = run(fault);
+      let warning = out["warnings"][0].as_str().unwrap();
+      assert!(warning.contains(&format!("could not check {} mark", lost.len())), "{warning}");
+      assert!(log.contains(warning), "{log}");
+      let doc = roxmltree::Document::parse(&xml).unwrap();
+      let after: Vec<_> = doc.descendants().filter(|n| n.is_element()).collect();
+      assert_eq!(before.len(), after.len());
+      let errors = side["errors"].as_array().unwrap();
+      assert_eq!(errors.len(), lost.len(), "{fault}: {errors:?}");
+      for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+        assert_eq!(a.tag_name(), b.tag_name());
+        for key in ["data-rv-id", "data-rv-kind", "x", "y", "cx", "cy", "d", "transform"] {
+          assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
+        }
+        if lost.contains(&i) {
+          assert!(errors.iter().any(|e| e.as_str().unwrap().starts_with(&format!(
+              "timeline node {i} ({}):", a.attribute("data-rv-id").unwrap()))));
+          for key in ["data-tooltip-text", "data-tooltip-brief", "data-rv-proofs", "data-rv-before"] {
+            assert!(!b.has_attribute(key), "{fault} {i} {key}");
+          }
+          assert!(!b.attribute("class").unwrap_or_default().split_whitespace()
+              .any(|v| matches!(v, "tooltip-trigger" | "fn-trigger")));
+        } else {
+          for key in ["data-tooltip-text", "data-tooltip-brief", "class"] {
+            assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
+          }
+        }
+      }
+      let kept = side["records"].as_array().unwrap();
+      let expected: Vec<_> = rows.iter().filter(|r| !lost.contains(&node(r))).collect();
+      assert!(!kept.is_empty());
+      assert_eq!(kept.len(), expected.len());
+      for (id, (a, b)) in expected.iter().zip(kept).enumerate() {
+        assert_eq!(b["id"], id);
+        for key in ["node", "witness", "mark", "explain", "brief", "range", "brief_range"] {
+          assert_eq!(a[key], b[key], "{fault} {id} {key}");
+        }
+        if let Some(old) = link(a) {
+          let new = link(b).unwrap();
+          assert_eq!(node(&rows[old as usize]), node(&kept[new as usize]));
+        }
+      }
+    }
+    let (out, side, log, xml) = run("structure");
+    assert!(out["warnings"][0].as_str().unwrap().contains("invalid V2 XML"), "{log}");
+    assert!(!xml.contains("data-tooltip-text="));
+    assert!(!side["records"].as_array().unwrap().iter().any(|r| r["panel"] == "timeline"));
+  }
+
+  /// `render_in_separate_process`, with what the child wrote to stderr.
+  fn render_and_log(fixture: &str, extra_env: &[(&str, &str)]) -> (Vec<u8>, String) {
     let exe = std::env::current_exe().expect("current test binary");
     let out_path: PathBuf = std::env::temp_dir().join(format!(
       "rv3-str7-{}-{}-{}.json",
-      fixture,
+      fixture.replace('/', "-"),
       std::process::id(),
       extra_env.len(),
     ));
@@ -526,17 +668,29 @@ mod render_ctx_tests {
     for &(k, v) in extra_env {
       cmd.env(k, v);
     }
-    let status = cmd.status().expect("spawn child test process");
-    assert!(status.success(), "child process failed for {fixture}: {status}");
+    let child = cmd.output().expect("spawn child test process");
+    let log = String::from_utf8_lossy(&child.stderr).into_owned();
+    assert!(child.status.success(), "child process failed for {fixture}: {}\n{log}", child.status);
     let bytes = std::fs::read(&out_path).expect("read child output");
     let _ = std::fs::remove_file(&out_path);
-    bytes
+    (bytes, log)
   }
 
   #[test]
   #[ignore = "helper invoked in a fresh child process by multi_crate_in_process_renders_match_separate_processes"]
   fn render_one_crate_subprocess() {
     let fixture = std::env::var("RV3_STR7_FIXTURE").expect("RV3_STR7_FIXTURE");
+    if let Ok(panel) = std::env::var("RV3_STR7_FAIL") {
+      let phase = match panel.as_str() {
+        "code" => "code",
+        "mark" => "mark",
+        "formatting" => "formatting",
+        "related" => "related",
+        "structure" => "structure",
+        _ => "timeline",
+      };
+      *FAIL_BODY.lock().unwrap() = Some((phase, "main".to_owned()));
+    }
     let out_path = std::env::var("RV3_STR7_OUT").expect("RV3_STR7_OUT");
     let bytes = render_in_process(&fixture);
     std::fs::write(&out_path, bytes).expect("write child output");

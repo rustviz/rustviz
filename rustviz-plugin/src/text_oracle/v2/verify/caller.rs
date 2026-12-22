@@ -675,6 +675,7 @@ impl Compiler<'_, '_> {
             approach: None,
             last_read: None,
             contrast: Some(Contrast {
+                guard: None,
                 recipient,
                 other,
                 ended,

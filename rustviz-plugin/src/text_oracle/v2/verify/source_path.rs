@@ -9,6 +9,8 @@ use rustc_hir::{
     ExprKind,
 };
 type Edge = (Location, Location);
+mod distinct;
+mod lazy;
 
 // A return written by itself can never be mistaken for another action
 // on its row. Require the written if, a single straight run through the
@@ -342,23 +344,28 @@ impl Compiler<'_, '_> {
     // can locate cleanup at the end of an if-let's successful block.
     // Compare HIR constructor identities with the MIR discriminant.
     fn selected_pattern(&self, cue: &Cue, pat: &hir::Pat<'_>) -> bool {
+        use hir::{PatKind,PatExpr,PatExprKind};
+        if let PatKind::Expr(PatExpr { kind: PatExprKind::Lit { lit, negated:false }, .. }) = pat.kind {
+            return matches!((&lit.node,cue),
+                (rustc_ast::LitKind::Int(value,_),Cue::Pattern{number,otherwise:false,..})
+                if value.get().to_string()==*number)
+        }
+        let Cue::Enum { selected, .. } = cue else { return false };
+        self.pattern_constructor(pat) == Some(*selected)
+    }
+
+    pub(super) fn pattern_constructor(&self, pat: &hir::Pat<'_>) -> Option<hir::def_id::DefId> {
         use hir::def::{DefKind,Res};
         use hir::{PatKind,PatExpr,PatExprKind};
         let (path, node) = match pat.kind {
-            PatKind::Expr(PatExpr { kind: PatExprKind::Lit { lit, negated:false }, .. }) => {
-                return matches!((&lit.node,cue),
-                    (rustc_ast::LitKind::Int(value,_),Cue::Pattern{number,otherwise:false,..})
-                    if value.get().to_string()==*number)
-            }
             PatKind::TupleStruct(ref q,..) | PatKind::Struct(ref q,..) => (q,pat.hir_id),
             PatKind::Expr(PatExpr { kind: PatExprKind::Path(ref q),hir_id,.. }) => (q,*hir_id),
-            _ => return false,
+            _ => return None,
         };
-        let Cue::Enum { selected, .. } = cue else { return false };
         match self.tcx.typeck(node.owner).qpath_res(path,node) {
-            Res::Def(DefKind::Ctor(..), id) => self.tcx.parent(id)==*selected,
-            Res::Def(DefKind::Variant, id) => id==*selected,
-            _ => false,
+            Res::Def(DefKind::Ctor(..), id) => Some(self.tcx.parent(id)),
+            Res::Def(DefKind::Variant, id) => Some(id),
+            _ => None,
         }
     }
 
@@ -460,7 +467,31 @@ impl Compiler<'_, '_> {
         };
         let joint = scope_exit::joint_ends(self.mir,out);
         for (i,p) in out.iter_mut().enumerate() {
+            if p.arm.is_none() && p.cue.is_none() && p.contrast.is_none() && p.both.is_none()
+                && matches!(p.fact, Fact::DirectLimit { .. } | Fact::Reserve { .. }
+                    | Fact::Activate { .. } | Fact::Store { .. } | Fact::End { .. }
+                    | Fact::Borrow { .. } | Fact::Handoff { .. } | Fact::Caption { .. }
+                    | Fact::Consumed { .. } | Fact::Move { .. })
+            {
+                p.cue = self.lazy_arm(p,matches.get_or_insert_with(index));
+                if matches!(p.cue,Some(Cue::Frontier{label:Some(ArmLabel::Inner{..}),..}))
+                    && self.joined_payload(p).is_some()
+                {
+                    p.execution.joined_payload=true;
+                    p.evidence.push_str("; the only exit is a goto to the matching aggregate, with the moved temporary intact");
+                }
+                if p.cue.is_none() && matches!(p.fact, Fact::Consumed { .. }|Fact::Move{..}) {
+                    if let MarkWitness::Point(Cut::At(at))=p.domain.witness {
+                        p.cue=self.path_union(at).filter(|cue|
+                            matches!(cue, Cue::Frontier{label:Some(ArmLabel::Wildcard),..}));
+                    }
+                }
+            }
             let Some(edge) = p.arm else { continue };
+            if matches!(p.fact, Fact::Copy { to:Destination::Unspecified, .. })
+                && matches!(p.cue,Some(Cue::All(..))) {
+                p.execution.lazy_rhs=self.lazy_rhs(p,edge,matches.get_or_insert_with(index));
+            }
             let choice = match p.cue.as_ref() {
                 Some(Cue::All(terms)) => terms.last().map(|(_,_,last)| last),
                 direct => direct,
@@ -555,6 +586,12 @@ impl Compiler<'_, '_> {
                         return local(arms,p.cue.as_ref())
                     }
                     if route {
+                        if self.match_selection(p,at).is_some() {
+                            if let Some(selected @ Cue::SourceArm{inside:true,..}) =
+                                self.arm_condition(edge,at,arms) {
+                                return Some(selected);
+                            }
+                        }
                         return self
                             .call_condition(edge, arms, p.cue.as_ref())
                             .or_else(|| self.exit_condition(edge, arms, p.cue.as_ref()));
@@ -857,17 +894,26 @@ impl Compiler<'_, '_> {
                 };
                 let [_, arg] = &args[..] else { return None };
                 let scalar = arg.node.constant()?;
-                ch.is_alphanumeric()
-                    && scalar.const_.ty() == self.tcx.types.char
-                    && scalar.const_.try_to_scalar_int()?.to_bits_unchecked()
-                        == u128::from(ch as u32)
+                // Accept literal punctuation too. The complete token,
+                // source character and lowered scalar must agree.
+                if !(ch.is_alphanumeric() || ch.is_ascii_punctuation())
+                    || matches!(ch, '\'' | '"' | '\\' | '&' | '<' | '>')
+                    || scalar.const_.ty() != self.tcx.types.char
+                    || scalar.const_.try_to_scalar_int()?.to_bits_unchecked()
+                        != u128::from(ch as u32)
+                {
+                    return None;
+                }
+                Some(ch)
             }
-            _ => false,
+            _ => None,
         };
         // A qualified name can be part of the actual test. Allow
         // separators only in the HIR callee path, never an argument,
         // type annotation or expansion. Keep quoting the whole test.
-        let check = if written.contains(':') {
+        let check = if let Some(ch) = quoted {
+            written.strip_suffix(&format!("('{ch}')"))?.to_owned()
+        } else if written.contains(':') {
             let ExprKind::Call(f, _) = test.kind else {
                 return None;
             };
@@ -887,7 +933,7 @@ impl Compiler<'_, '_> {
             || written.contains("..")
             || !check
                 .chars()
-                .all(|c| c.is_alphanumeric() || "._()".contains(c) || quoted && c=='\'')
+                .all(|c| c.is_alphanumeric() || "._()".contains(c))
         {
             return None;
         }

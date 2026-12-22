@@ -36,6 +36,11 @@ use crate::ty_notes::{holds_phrase, rc_fields_kind, rc_inside_kind, rc_kind, ty_
 /// the 2.x walk (`ExprVisitor`).
 #[derive(Default)]
 pub struct DrawingColumns {
+    pub(crate) occurrences: crate::annotated_source_gen::Occurrences,
+    /// A captured field expression may be visited both with its declaring
+    /// body's columns and with the closure's. Keep one annotation slot
+    /// (source line, index, resolved by typed place) for that HIR access.
+    pub(crate) field_tokens: HashMap<HirId, (usize, usize, bool)>,
     /// All non-function column RAPs registered across drawn bodies, keyed by hash.
     pub timelines: BTreeMap<u64, Timeline>,
     /// Owning body and unshifted function start line for each column hash.
@@ -2850,7 +2855,20 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
         }
 
         fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-            if matches!(expr.kind, ExprKind::Closure(..)) {
+            if let ExprKind::Closure(closure) = expr.kind {
+                // V2 draws a user macro's uses of a variable, but a closure or
+                // `async` block the macro itself makes has no line of its own,
+                // so what its body does with the variable would go unsaid.
+                if let Some(name) = user_macro_name(expr.span).filter(|_| crate::text_oracle::v2::enabled()) {
+                    let captured = self.tcx.upvars_mentioned(closure.def_id).into_iter().flatten()
+                        .map(|(id, _)| *id).find(|id| !self.tcx.hir_span(*id).from_expansion());
+                    if let Some(id) = captured {
+                        crate::refuse(format!(
+                            "a closure or `async` block made by a user-defined macro that uses a variable (`{}`, line {}) isn't supported yet (the use inside `{}` isn't visualized)",
+                            self.tcx.hir_name(id), span_to_line(&expr.span.source_callsite(), &self.tcx), name
+                        ));
+                    }
+                }
                 return;
             }
             if !crate::text_oracle::v2::enabled() && expr.span.from_expansion() {
@@ -2893,6 +2911,18 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
 
     let mut checker = Checker { tcx, loop_depth: 0 };
     checker.visit_expr(hir_body.value);
+}
+
+/// Whether the shown source has async code, whose inside V2 leaves out of
+/// the figure (`facts::in_async`). Not counted: a fn the author hid or
+/// asked RustViz to skip.
+pub fn omits_async(tcx: TyCtxt<'_>, owners: &[LocalDefId], skip_lines: &HashSet<usize>, hidden: &HashSet<usize>) -> bool {
+    owners.iter().any(|&d| {
+        let line = |id: DefId| span_to_line(&tcx.def_span(id), &tcx);
+        crate::facts::in_async(tcx, d)
+            && !hidden.contains(&line(d.to_def_id()))
+            && !skip_lines.contains(&line(tcx.typeck_root_def_id(d.to_def_id())))
+    })
 }
 
 /// #135 (walkthrough item 8): RustViz doesn't draw the body of an `async fn`

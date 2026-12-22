@@ -110,6 +110,9 @@ def inspect(rows, body, raw, record, lo, hi, stats, flag):
     access = fact["access"]
     tag = access if isinstance(access, str) else next(iter(access))
     detail = {} if isinstance(access, str) else access[tag]
+    from rv3_reference_fields import inspect_record, inspect_return_record
+    inspect_record(body,raw,record,lo,hi,stats,flag)
+    inspect_return_record(body,record,hi,stats,flag)
     claimed = record.get("capture_loan")
     done = record.get("completed_method")
     if tag not in ("ExclusiveLoan", "Constraint", "Contact", "CheckedLoan", "Crossing"):
@@ -190,6 +193,8 @@ def inspect_live(d):
     for m in d.marks:
         if not m.hit or not m.binding or m.role not in ("line", "branch_line") or m.line >= m.end:
             continue
+        from rv3_reference_fields import inspect_mark
+        inspect_mark(d,m)
         words = " ".join(m.words).lower()
         specific = "outside the closure" in words or "closure access" in words or any(
             s in words for s in ("closure borrows", "closure reborrows", "closure has unique access"))

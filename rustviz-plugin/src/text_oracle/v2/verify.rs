@@ -14,14 +14,29 @@ use rustc_mir_dataflow::{
     Analysis, ResultsCursor,
 };
 
+fn only<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let x = iter.next()?;
+    iter.next().is_none().then_some(x)
+}
+
 mod aggregate;
+pub(super) mod break_inputs;
 mod arms;
+mod pattern_subject;
 mod source_path;
 pub(super) mod scope_exit;
 mod attachment;
 mod guarded;
 mod guard_exits;
+mod selected_drop;
+mod unwind_marks;
+pub(super) mod before_lender;
+pub(super) mod short_guard;
+mod guard_departure;
+mod departed;
 mod literal_tests;
+mod local_tests;
+pub(super) use local_tests::LocalTest;
 mod message;
 mod arguments;
 mod binding;
@@ -71,6 +86,7 @@ pub(super) mod converted_argument;
 pub(super) use pointer_input::PointerInput;
 mod receipts;
 pub(super) mod receiver_order;
+pub(super) mod recovery;
 mod runtime;
 mod selection;
 pub(super) use selection::Written;
@@ -104,6 +120,8 @@ pub(super) struct Contrast {
     pub continues: Cue,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chain_test_line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Box<short_guard::Release>>,
     pub use_at: Option<String>,
     pub recipient: Option<(Named, String)>,
 }
@@ -135,12 +153,35 @@ pub(super) enum NestedLoop {
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum PassEnd {
+    Last,
+    After,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum PassHeading {
     AfterExitTest,
     Where,
+    GuardFailed(usize),
     Neither,
     Iterator { row: usize, item: bool },
     After,
+}
+
+// Keep the full checked path even when its tests cannot describe one
+// execution. Only a separate HIR and MIR match may name an inner arm.
+#[derive(Serialize)]
+pub(super) enum BranchDescription {
+    Path,
+    Retest { first: usize, next: usize, written: String, subject: String, variant: String, compact: bool },
+    ElseIf { first: usize, next: usize, written: String },
+    Matched { branch: u32, pattern: String, #[serde(serialize_with="locations")] entries: Vec<Location> },
+    Questions { second: bool, success: bool, #[serde(serialize_with="locations")] calls: Vec<Location> },
+    BreakTest { expression:u32, written:String, #[serde(serialize_with="locations")] sites:Vec<Location> },
+    BreakCondition { expression:u32, condition:String, #[serde(serialize_with="locations")] sites:Vec<Location> },
+    Inner { expression: u32, negated: bool, yes: bool },
+    Guard { expression: u32, line: usize, right: u32, later: String },
+    GuardCall { expression: u32, guard: u32, call: String, written: String },
 }
 
 pub(super) enum ArgumentSource {
@@ -199,9 +240,27 @@ pub(super) struct LoopJoin {
     pub proof: String,
 }
 
+pub(super) enum PriorVariant {
+    Empty {
+        name: String,
+        installed: bool,
+        sites: BTreeSet<Location>,
+    },
+    Uncertain,
+}
+
 #[derive(Default)]
 pub(super) struct Execution {
+    pub bound_exit: Option<Box<BoundExit>>,
+    pub guarded_move: Option<Box<scope_exit::GuardedMove>>,
+    pub copy_again: Option<Location>,
+    pub lazy_rhs: bool,
+    pub joined_payload: bool,
+    pub shared_frontier: bool,
+    break_plan: Option<Box<break_inputs::Branch>>,
     pub pattern_loan: Option<Box<PatternLoan>>,
+    pub simultaneous_loan: Option<Box<[Loan; 2]>>,
+    pub lent_through_slot: bool,
     book_scope: Option<Box<book_scope::Candidate>>,
     // Connected linear visit, instruction offset, then the outgoing edge.
     visit: Option<(Location, isize, bool)>,
@@ -237,11 +296,15 @@ pub(super) struct Execution {
     pub brief_whole_only: bool,
     pub pending_let:Option<usize>,
     pub pending_reference: Option<Box<PendingReference>>,
+    pub crosses_binding: bool,
+    pub shadows_binding: bool,
+    pub qualified_lender: bool,
     pub scope_end:Option<Location>,
     pub break_values:Option<[Location;2]>,
     // Rendered source row, true for a ? residual, and the MIR
     // location of the write to the function result on that exit.
     pub early_exits:Vec<(usize,bool,Location)>,
+    pub drop_sequence:Option<Box<before_lender::Sequence>>,
     pub return_operand: Option<Box<source_path::ReturnOperand>>,
     // On a shared StorageDead, returns after binding have their own clause.
     pub bound_returns: Option<Box<scope_exit::BoundReturns>>,
@@ -261,6 +324,7 @@ pub(super) struct Execution {
     pub jump_fields: Vec<(PlaceId, usize)>,
     pub on_exit_row:bool,
     pub binding_case:Option<bool>,
+    pub skipped_binding:bool,
     // A discriminant or literal test proves a choice. Claim a
     // location only if the particular occurrence is in a branch.
     pub in_arm:bool,
@@ -271,6 +335,7 @@ pub(super) struct Execution {
     pub operator_place:Option<String>,
     pub index_copy: bool,
     pub terminal_pass: bool,
+    pub pass_end: Option<PassEnd>,
     pub byte_view: Option<Location>,
     pub comparison:Option<String>,
     pub guard_copy:Option<Location>,
@@ -300,6 +365,9 @@ pub(super) struct Execution {
     pub addition:bool,
     pub addition_input:bool,
     pub closure_result:bool,
+    /// The checked MIR body that owns this event is a non-coroutine
+    /// closure. Its caller can itself be a function or another closure.
+    pub closure_body: bool,
     pub reference_output:Option<ReferenceOutput>,
     pub intermediate_cut:Option<IntermediateCut>,
     pub result_holder:Option<Box<Named>>,
@@ -314,6 +382,8 @@ pub(super) struct Execution {
     pub while_pass:bool,
     pub pass_heading:Option<PassHeading>,
     pub while_exit:bool,
+    pub empty_break:bool,
+    pub match_write:Option<(usize,usize)>,
     pub simple_activation: Option<Location>,
     pub argument_read: Option<ArgumentRead>,
     pub receiver_limit: Option<ReceiverLimit>,
@@ -321,6 +391,9 @@ pub(super) struct Execution {
     // Number of actual operands on the call that produced the
     // reborrowed reference, not the later call that receives it.
     pub relay_inputs: Option<usize>,
+    // A call on &mut T produced a T, or Iterator::next yielded its
+    // result, in a separate slot for a consuming method.
+    pub name_returned_value: bool,
     pub packed_type:Option<&'static str>,
     pub boxed_fields: Option<[Location; 2]>,
     pub component_move:Option<components_in_call::Transfer>,
@@ -332,12 +405,20 @@ pub(super) struct Execution {
     pub test_row:Option<usize>,
     /// The arm being tested. This does not assert that its guard succeeded.
     pub literal_tests: Option<literal_tests::Pair>,
+    pub local_test: Option<Box<LocalTest>>,
     pub message: Option<(Location, Location)>,
     pub report_input: Option<(Location, Location)>,
     pub prior_transfer:Option<(usize,String)>,
     pub guard_pattern: Option<(usize,Option<bool>,Location,Location)>,
     pub guard_argument: Option<guarded::PassedView>,
     pub guard_writes: Option<(Location,String)>,
+    pub retired_column: Option<u64>,
+    pub empty_after_break: Option<(usize,usize)>,
+    pub repeated_test: bool,
+    pub branch_description: Option<Box<BranchDescription>>,
+    pub guard_departure: Option<Box<guard_departure::Departure>>,
+    // The guard's two retirements can be combined only after placement.
+    possible_guard_limit: Option<Box<guard_departure::Departure>>,
     pub guard_attempt: Option<crate::facts::SourceArm>,
     pub guard_exits: Option<Box<guard_exits::GuardExits>>,
     pub expanded_try:Option<ExpandedTry>,
@@ -352,9 +433,22 @@ pub(super) struct Execution {
     // A conditional destructor in the shared return block can be
     // unconditional on this particular incoming path.
     pub parts:Vec<RetainedPart>,
+    pub aggregate_drop:Option<bool>,
+    pub concrete_part:bool,
+    pub terminal_drop:Option<Location>,
+    pub selected_payload:Option<Location>,
+    pub stale_drop:Option<Location>,
+    pub prior_variant:Option<PriorVariant>,
+    pub empty_temporary:Option<String>,
+    // This end of the scope is reached on a path that drops no part of
+    // the owner: its value was moved out, or it never had one.
+    pub undropped:bool,
+    pub terminal_fields:Vec<PlaceId>,
+    pub open_input:bool,
     pub definite_drop:Option<bool>,
     pub return_resource: bool,
     pub scope_contents: Option<Box<scope_exit::Contents>>,
+    pub drop_handle: Option<book_scope::Handle>,
     pub dispatch:Option<TagDispatch>,
     pub retained_slice:Option<RetainedPart>,
     pub empty_tag:Option<(String,String,String)>,
@@ -383,6 +477,11 @@ pub(super) struct Execution {
     pub exclusive:Option<Named>,
     pub capture_loan:Option<(usize,LoanKind)>,
     pub completed_method:Option<CompletedMethod>,
+    // Separately proved from the call's historical contact.
+    pub connector_loan: Option<LoanKind>,
+    pub owner_after_call: Option<Location>,
+    pub field_borrows: Option<Box<FieldBorrows>>,
+    pub across_for_header: bool,
     pub test_borrow:bool,
     pub moved_elements:Vec<Named>,
     pub exclusive_moves:Vec<Vec<Named>>,
@@ -399,6 +498,7 @@ pub(super) struct Execution {
     // exit at the drop of the aggregate. Name the outgoing state.
     pub closing_move: Option<(usize, Location, Location)>,
     pub block_join: Option<[Location; 4]>,
+    pub bypass_assignment: Option<[Location; 6]>,
     pub loop_join: Option<Box<LoopJoin>>,
     pub field_gap:Option<(usize,bool,Vec<Named>)>,
     pub initializer:Option<String>,
@@ -411,6 +511,36 @@ pub(super) struct Execution {
     pub(super) reborrow: Option<reborrow::Binding>,
     pub(super) horizons: Vec<lifetimes::Horizon>,
     pub(super) construction: Option<Box<constructed_members::Detail>>,
+}
+
+impl Execution {
+    // This end belongs to a `return` or `?`, which has a mark of its own.
+    // It is no arrival at the closing brace.
+    pub(super) fn leaves_early(&self)->bool{
+        !self.early_exits.is_empty() || self.bound_returns.is_some()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct FieldWrite {
+    pub body: u32,
+    pub place: Named,
+    pub mark: String,
+    pub cuts: Vec<(usize, usize, usize)>,
+    /// The line from which on a change is no longer proved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct FieldBorrows {
+    pub loans: Vec<Loan>,
+    // The borrow set records a ClosureCapture loan as unique. Keep
+    // its original identity alongside the typed by-reference upvar.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub captures: Vec<(Loan, BorrowUse)>,
+    #[serde(serialize_with = "locations")]
+    pub cuts: Vec<Location>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -570,12 +700,14 @@ struct Compiler<'a, 'tcx> {
     // key includes all lane stops, exclusions and paths. It contains
     // only traversal results, never a permission or a loan conclusion.
     samples: std::cell::RefCell<BTreeMap<MarkWitness,Option<(BTreeSet<Location>,SpanProof)>>>,
+    phases: std::cell::RefCell<BTreeMap<usize, BTreeMap<Location, state::Phase>>>,
     uses: binding::Uses<'tcx>,
     tcx: TyCtxt<'tcx>,
     mir: &'tcx Body<'tcx>,
     bwf: &'tcx BodyWithBorrowckFacts<'tcx>,
     raw: &'a holders::Body,
     input_scope: std::cell::OnceCell<Option<demand::InputDemand>>,
+    pattern_peers: std::cell::OnceCell<BTreeMap<Location, pattern_subject::Peer>>,
     capture_inputs: BTreeSet<Local>,
     exposed: BTreeSet<Local>,
     next: BTreeMap<Location, Vec<Location>>,
@@ -641,8 +773,10 @@ fn placed_chain_steps(proofs: &mut [Proven]) {
             }
             _ => continue,
         };
+        // A failing end with a dot of its own keeps its heading there.
+        let apart=split.is_none() && proofs.iter().filter(|q|q.node==p.node).count()==1;
         let mut peers=proofs.iter().filter(|q|{
-            q.domain.body==p.domain.body && q.node==p.node
+            q.domain.body==p.domain.body && (q.node==p.node || apart)
                 && q.domain.witness==MarkWitness::Point(Cut::At(end))
                 && matches!(q.fact(), Fact::StorageEnd{place,parameter:false,initialized:Some(true)} if place==name)
                 && match split {
@@ -667,8 +801,19 @@ fn placed_chain_steps(proofs: &mut [Proven]) {
 // after layout, on the same physical dot and the same closing brace.
 // Every normal StorageDead of this local must be accounted for.
 pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::def_id::LocalDefId>,
-    proofs:&mut Vec<Proven>){
+    proofs:&mut Vec<Proven>, nodes:&[roxmltree::Node<'_, '_>]){
     placed_chain_steps(proofs);
+    // An end without a destructor matters where another arrival at the
+    // same dot has one.
+    let dropped:BTreeSet<_>=proofs.iter().filter_map(|p|match p.fact(){
+        Fact::Drop{place,exit:None,..}=>Some((p.node,p.domain.body.def_index(),place.id.local)),
+        _=>None,
+    }).collect();
+    for p in proofs.iter_mut().filter(|p|p.execution.undropped){
+        p.execution.undropped=matches!(p.fact(),Fact::StorageEnd{place,..}
+            if !p.execution.leaves_early()
+                && dropped.contains(&(p.node,p.domain.body.def_index(),place.id.local)));
+    }
     // Layout has now folded the separately proved endpoints onto their
     // physical dots. Keep exact arm labels where possible. When several
     // routes share a tail, name the proven binding history of that tail.
@@ -693,6 +838,9 @@ pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::d
     for (i,p) in proofs.iter().enumerate(){
         let Fact::StorageEnd{parameter:false,initialized:Some(true),place}=&p.fact else{continue};
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{continue};
+        // A failed guard and the completed arm can share one brace.
+        // Both are distinct named exits, also used by the edge claims.
+        if p.execution.guard_exits.is_some(){continue}
         if p.capture.is_some() || p.expansion.is_some() || p.execution.poll.is_some() ||
             p.approach.is_some() || p.contrast.is_some() || p.departure.is_some() || p.cue.is_some(){continue}
         if !p.execution.early_exits.is_empty() || p.execution.jump.is_some(){continue}
@@ -716,10 +864,17 @@ pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::d
         p.arm=None;
         p.execution=Default::default();
         p.evidence=format!("all normal StorageDead({:?}) on the same lexical brace: {all:?}",id.local);
+        if nodes.get(p.node).is_some_and(|n| n.attribute("data-rv-leg").is_none_or(str::is_empty)) {
+            if let Some((write, test, skipped)) = scope_exit::optional::bypass(tcx, mir, id.local, &all) {
+                p.execution.skipped_binding = true;
+                p.evidence.push_str(&format!("; {test:?} → {skipped:?} bypasses binding at {write:?}"));
+            }
+        }
         remove.extend(points.iter().skip(1).map(|&(i,_)|i));
     }
     let mut indices=0..;
     proofs.retain(|_|!remove.contains(&indices.next().unwrap()));
+    guard_departure::shared_limits(proofs,nodes);
 }
 
 pub(super) fn prove<'tcx>(
@@ -969,8 +1124,10 @@ pub(super) fn prove<'tcx>(
         rows: extra.rows,
         extents: if extra.timeline {attachment::Extents::read(tcx.hir_body_owned_by(body))} else {Default::default()},
         samples: Default::default(),
+        phases: Default::default(),
         uses:binding::Uses::read(tcx,mir),
         input_scope: Default::default(),
+        pattern_peers: Default::default(),
         capture_inputs,
         shadowed,
         inline: None,
@@ -1238,7 +1395,19 @@ pub(super) fn prove<'tcx>(
                                 Some(TerminatorKind::Call { args, .. })) => Some(args.len()),
                             _ => None,
                         };
+                        let name_returned_value = matches!((&fact, c.term(at)),
+                            (Fact::Relay { mode: RelayMode::Method { source, how: Pass::Move }, passed, .. },
+                                Some(TerminatorKind::Call { func, args, destination, .. }))
+                            if args.len() == 1 && destination.as_local().is_some()
+                                && destination.local != source.id.local
+                                && PlaceId::new(c.tcx,*destination) == *passed
+                                && matches!(args[0].node.ty(c.mir, c.tcx).kind(),
+                                    ty::Ref(_,inner,m)
+                                        if m.is_mut() && ((!inner.is_ref() && *inner == destination.ty(c.mir,c.tcx).ty)
+                                            || func.const_fn_def().is_some_and(|(id, _)|
+                                                c.tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext)))));
                         answer(fact, 1, 0, evidence);
+                        out[before].execution.name_returned_value = name_returned_value;
                         out[before].execution.relay_inputs = inputs;
                         out[before].route = route;
                         out[before].domain = result.domain;
@@ -1527,6 +1696,12 @@ pub(super) fn prove<'tcx>(
             Question::Access(p) => {
                 if let Some((fact, proof)) = state.access(&mut c, p, &r.domain.witness) {
                     answer(fact, 0, 0, proof);
+                } else if let Some((fact,proof,domain))=state.distinct_column_denial(&mut c,p,r,nodes,extra) {
+                    answer(fact,0,0,proof);
+                    out[before].domain.witness=domain;
+                } else if let Some((fact,proof,domain))=state.chain_owner(&mut c,p,r,nodes,extra) {
+                    answer(fact,0,0,proof);
+                    out[before].domain.witness=domain;
                 } else if let Some((fact,proof,domain))=state.pattern_exit(&c,p,r,nodes,extra) {
                     answer(fact,0,0,proof);
                     out[before].domain.witness=domain;
@@ -1660,6 +1835,8 @@ pub(super) fn prove<'tcx>(
     c.paired_calls(requests, &mut out);
     c.alias_arguments(requests, &mut out);
     c.occurrences(singles, &mut state, &mut out, nodes);
+    out.retain(|p| !matches!((&p.fact, &p.domain.witness), (Fact::End { loan, .. }, MarkWitness::Edge(at, _))
+        if state.behind_ended(&loan.via.as_ref().map_or(&loan.source, |v| &v.base).id, *at)));
     c.end_operands(&mut out);
     c.result_inputs(&mut out);
     let mut spoken = Compiler::result_calls(&out);
@@ -1777,6 +1954,7 @@ pub(super) fn prove<'tcx>(
             c.static_accesses(wanted, extra, nodes, &mut out);
         }
         c.qualify_paths(&mut out[n..]);
+        c.separate_returns(&mut out,nodes,extra);
         if wanted.detached.is_none() {
             c.static_initializer(wanted, extra, &mut out);
         }
@@ -1841,14 +2019,21 @@ pub(super) fn prove<'tcx>(
             *usage=Some(BorrowUse::Guard{slot,binding});
         }
     }
-    state.conflicts(&c,requests,&mut out,nodes,extra.rows);
-    state.occupancy(&c,requests,&mut out,nodes,extra.rows);
+    state.conflicts(&mut c,requests,&mut out,nodes,extra.rows);
+    state.occupancy(&mut c,requests,&mut out,nodes,extra);
+    // Include the incoming restrictions, initialization and scope
+    // drops before separating strokes on opposite sides of a dot.
+    state.cleanup_slopes(&mut c,&mut out,nodes,extra.rows);
     c.assignment_paths(&mut out);
     c.name_selected_paths(&mut out);
     c.name_shared_breaks(&mut out);
     for p in &mut out {
         if let Some(node) = nodes.get(p.node) {
-            if let Some(sites) = state.block_join(&c, p, *node, extra.rows) {
+            if let Some(points) = state.bypass_assignment(&mut c, p, *node) {
+                let [test, other, store, exit, tail, join] = points;
+                p.execution.bypass_assignment = Some(points);
+                p.evidence.push_str(&format!("; if let at {test:?}, String assigned at {store:?} before {exit:?}, unassigned from {other:?} through {tail:?}, mixed at {join:?}"));
+            } else if let Some(sites) = state.block_join(&c, p, *node, extra.rows) {
                 p.execution.block_join = Some(sites);
                 p.evidence.push_str(&format!("; fieldless move in labelled break at {:?}, Gotos {:?} and {:?} join at {:?}", sites[0], sites[1], sites[2], sites[3]));
             } else if let Some(join) = state.loop_join(&c, p, *node, extra.rows) {
@@ -1865,11 +2050,12 @@ pub(super) fn prove<'tcx>(
     scope_exit::name_operands(&c,&mut out);
     if extra.timeline { c.qualify_joined_reborrow(&mut state,&mut out); }
     c.check_conditions(&mut out,gaps);
+    c.local_tests(&mut out);
     c.assertion_continuations(&mut out);
     c.continuations(&mut out,extra.rows);
     c.byte_view_ends(&mut out);
     state.loop_carriers(&c, &mut out, nodes);
-    state.check_restrictions(&c,&mut out,gaps,extra.rows,nodes);
+    state.check_restrictions(&c,&mut out,gaps,extra.rows,nodes,requests);
     // A borrow whose only consumer is a call can identify the actual
     // recipient even in a closure or coroutine body, where there need
     // not be a separately drawn argument arrow.
@@ -1893,6 +2079,9 @@ pub(super) fn prove<'tcx>(
     state.explain_cleanup(&c,&mut out);
     state.explain_empty_drops(&c,&mut out);
     let mut parts=None;
+    c.terminal_marks(&mut out,nodes,extra,&mut parts);
+    c.release_terminals(&mut out, nodes, extra, &mut state);
+    c.unwind_marks(&out,nodes,extra,&mut parts);
     drop_order::certify(&c, &mut parts, &mut out, |execution, step| {
         execution.drop_step = Some(Box::new(step));
     });
@@ -1919,8 +2108,22 @@ pub(super) fn prove<'tcx>(
             }
         }
         let mut empty=false;
+        if let (Fact::Drop{decision:DropDecision::Variant{variant},flag:true,temporary:false,exit:None,leg:None,..},MarkWitness::Point(Cut::At(at)))=(&p.fact,&p.domain.witness){
+            if let Some(entry)=parts.get_or_insert_with(||runtime::Replay::new(&c)).as_ref()
+                .and_then(|rt|rt.variant_gate(&c,*at,variant))
+                .and_then(|()|c.continue_payload(p,variant,*at,nodes,extra,&mut state)){
+                p.execution.selected_payload=Some(entry);
+                p.evidence.push_str(&format!(" | whole payload on continue from {entry:?} into {at:?}"));
+            }
+        }
         let definite=state.definite_drop(&c,p,&mut empty);
         state.skipped_group(&c,p);
+        p.execution.concrete_part=scope_exit::concrete_part(&c,p).is_some();
+        if matches!(p.fact,Fact::Drop{decision:DropDecision::ConditionalFields{..},exit:None,leg:None,..}|
+            Fact::Drop{decision:DropDecision::Runtime{how:Lowering::ConditionalParts,..},temporary:false,exit:None,leg:None,..}){
+            p.execution.aggregate_drop=parts.get_or_insert_with(||runtime::Replay::new(&c)).as_ref()
+                .and_then(|rt|rt.aggregate(&c,p));
+        }
         if matches!(p.fact,Fact::Drop{decision:DropDecision::Partial{..}|DropDecision::ConditionalFields{..}|
             DropDecision::Fields{..}|DropDecision::Runtime{how:Lowering::Parts,..},temporary:false,..}) &&
             p.execution.input_drop.is_none(){
@@ -1951,7 +2154,7 @@ pub(super) fn prove<'tcx>(
         }
         if p.execution.parts.is_empty() && matches!(p.fact,Fact::Drop{temporary:false,
                 decision:DropDecision::Partial{..}|DropDecision::Fields{..}|DropDecision::ConditionalFields{..}|
-                DropDecision::Runtime{how:Lowering::Parts|Lowering::ConditionalParts,..},..}){
+                DropDecision::Runtime{how:Lowering::Parts|Lowering::ConditionalParts|Lowering::Flag,..},..}){
             p.execution.retained_slice=parts.get_or_insert_with(||runtime::Replay::new(&c)).as_ref()
                 .and_then(|rt|rt.retained_slice(&c,p));
             if p.execution.retained_slice.is_some(){
@@ -1961,6 +2164,7 @@ pub(super) fn prove<'tcx>(
         }
     }
     for p in &mut out{
+        c.check_open_variant(p,extra);
         p.execution.static_ref=c.static_reference(p);
         p.execution.input=c.call_input_name(p);
         p.execution.mutable_input=c.mutable_input(p);
@@ -1977,6 +2181,9 @@ pub(super) fn prove<'tcx>(
                 p.execution.packed_type=if t.is_box(){Some("Box")}else if t.ty_adt_def().is_some_and(|d|
                     c.tcx.is_lang_item(d.did(),rustc_hir::LangItem::String)){Some("String")}else{None};
             }
+        }
+        if let Fact::Access { access: Access::Constraint { target, .. }, .. } = &p.fact {
+            p.execution.qualified_lender = c.shadowed.contains(&target.id.local);
         }
         p.execution.adjustment=c.adjustment(p);
         p.execution.written=c.written_operation(p);
@@ -2035,7 +2242,7 @@ pub(super) fn prove<'tcx>(
         // For a direct assignment and a call's normal return use
         // rustc's actual result place. Do not infer a type from a name.
         let value=match p.fact(){
-            Fact::Store{dest,origin:None|Some(StoreOrigin::Member{copy:false,constant:false,string:false,..}),..} if dest.ty==Category::Value=>Some(&dest.id),
+            Fact::Store{dest,origin:None|Some(StoreOrigin::Member{copied_from:None,constant:false,string:false,..}),..} if dest.ty==Category::Value=>Some(&dest.id),
             Fact::Result{via:ResultPath::Scratch,dest,..} if dest.ty==Category::Value=>Some(&dest.id),
             Fact::Result{via:ResultPath::Prepared{slot,..},dest,..} if dest.ty==Category::Value=>Some(slot),
             _=>None,
@@ -2065,19 +2272,35 @@ pub(super) fn prove<'tcx>(
     if extra.timeline && wanted.detached.is_none(){
         c.frame_captions(wanted,nodes,extra.rows,&mut out);
         c.surface_captions(wanted,nodes,extra,requests,&mut out);
+        state.restricted_arms(&mut c,&mut out,nodes,requests,extra,gaps);
     }
     c.bind(&mut out,nodes,extra,gaps);
     state.bracket_access(&c,nodes,extra.rows,&mut out);
     if extra.timeline && wanted.detached.is_none(){
         state.held_lines(&c,wanted,nodes,extra,&mut out);
+        state.held_reborrows(&mut c, &mut out, nodes, requests, extra, gaps);
     }
     if extra.timeline {
         c.source_intervals(&mut out,nodes,extra);
+        state.alternative_fields(&mut c, &mut out, requests, nodes, extra);
+        state.returned_owners(&mut c, &mut out, nodes, extra.rows);
+        state.fields_of_held_references(&c, &mut out, nodes, extra.rows);
+        if wanted.detached.is_none() {
+            state.mutable_rails(&c, nodes, extra, &out);
+        }
         scope_exit::returning::endings(&c, &mut out);
     }
     // In particular, an origin can be live before its multiline let
     // has introduced a visible name. Classify only surviving holders.
     state.iterator_holders(&c, &mut out, nodes);
+    // This includes the actual exits of the iterator itself.
+    c.final_visits(&mut out);
+    for p in &mut out {
+        if let Some(sites) = nodes.get(p.node).and_then(|&n| c.across_for_header(p,n)) {
+            p.execution.across_for_header = true;
+            p.evidence.push_str(&format!("; multiline for input, next and binding {sites:?}"));
+        }
+    }
     c.guard_copies(&mut out);
     c.next_moves(&mut out,extra.rows,nodes);
     state.shadows(&c,&mut out);
@@ -2109,14 +2332,18 @@ pub(super) fn prove<'tcx>(
     if extra.timeline {
         c.message_actions(&mut out, nodes);
         c.guarded_transfers(&mut out, nodes, extra.rows);
-        c.guarded_scope_ends(&mut out, extra.rows);
+        c.guarded_scope_ends(&mut out, extra);
+        c.short_guard_releases(&mut out, nodes, extra.rows);
         c.distinguish_assertions(&mut out);
         c.earlier_exit_moves(&mut out, nodes, extra.rows);
     }
     let pointers=c.raw_arguments(&md);
     c.pointer_inputs(&mut out,&pointers,extra.rows);
     c.distinguish_ends(&mut out,extra.rows,nodes);
-    if extra.timeline { c.literal_tests(&mut out); }
+    if extra.timeline {
+        c.literal_tests(&mut out);
+        c.distinct_headings(&mut out);
+    }
     c.check_overwrites(&mut out);
     c.expanded_questions(&mut out);
     c.success_holders(&mut out,extra.rows);
@@ -2230,6 +2457,12 @@ pub(super) fn prove<'tcx>(
                 && c.tcx.asyncness(id).is_async();
         }
     }
+    for p in &mut out {
+        p.execution.drop_handle = c.dropped_handle(p);
+        if let Some(handle) = p.execution.drop_handle {
+            p.evidence.push_str(&format!(" | rustc diagnostic item for a {handle:?} handle"));
+        }
+    }
     if extra.timeline {
         c.book_candidates(&md, &mut out);
         for proof in &mut out {
@@ -2255,10 +2488,36 @@ pub(super) fn prove<'tcx>(
     c.describe_conversions(&mut out,&pointers,&md);
     c.pointer_destinations(&mut out,&md);
     if extra.timeline {
+        c.guard_departures(&mut out, nodes, extra);
+        c.repeated_tests(&mut out);
+        c.distinguish_choices(&mut out);
+        c.conditional_breaks(&mut out, nodes);
+        c.common_break_inputs(&mut out);
+        c.departing_columns(&mut out, extra.columns);
+        state.empty_continuations(&c,&mut out);
+        state.connector_loans(&c,&mut out,nodes);
+        state.covered_loans(&mut c,&mut out,nodes);
+        if wanted.detached.is_none() {
+            state.partly_moved_owners(&c, &out, nodes, extra);
+        }
         for i in 0..out.len() {
             if !out[i].execution.early_exits.is_empty() {
                 out[i].execution.return_operand = c.return_copy_end(&out[i], &out);
             }
+        }
+        c.order_destructors(&mut out);
+        c.match_writes(nodes, extra, &mut out);
+        c.exit_scope_dots(body.local_def_index.as_u32(), extra, &mut out);
+    }
+    // Include terminal and companion events. A callee name, a closure
+    // type or an enclosing source range says nothing about this body.
+    if c.raw.mir.closure_body
+        && matches!(c.tcx.def_kind(body), rustc_hir::def::DefKind::Closure)
+        && c.tcx.coroutine_kind(body).is_none()
+    {
+        for proof in &mut out {
+            proof.execution.closure_body =
+                proof.domain.body.def_index() == body.local_def_index.as_u32();
         }
     }
     out
@@ -2942,7 +3201,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         }
                     }
                 }
-                if let Some(fact) = self.member_store(p, *dest, rv) {
+                if let Some(fact) = self.member_store(at, p, *dest, rv) {
                     answer(fact, 2, 0, s.stmt.clone())
                 }
                 if let Some(dest) = self.named(*dest).filter(|d| p.contains(&d.id)) {

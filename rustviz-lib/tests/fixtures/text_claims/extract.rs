@@ -16,7 +16,7 @@ mod extract;
 mod text_oracle {
     pub(crate) mod v2 {
         pub(crate) fn enabled() -> bool {
-            std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1")
+            std::env::var_os("RV3_TOOLTIP_V2").is_none_or(|v| v != "0")
         }
     }
 }

@@ -2,7 +2,7 @@
 //! that distinguish an in-scope binding from a reserved MIR slot.
 use super::*;
 
-fn probe(src: &str, error: Option<&str>) {
+pub(super) fn probe(src: &str, error: Option<&str>) {
     let d = tempfile::tempdir().unwrap();
     fs::write(d.path().join("probe.rs"), src).unwrap();
     let out = Command::new("rustc")
@@ -81,7 +81,7 @@ fn question_returns_do_not_share_a_binding_history() {
     }
     let d = tempfile::tempdir().unwrap();
     let (svg, _) = render_source(d.path(), "scope_x15", &src, false);
-    let first = "When ? returns early on L4, Rust hasn’t bound x yet.";
+    let first = "When L4’s ? takes the early exit, x isn’t in scope yet.";
     on_dot(
         &svg,
         "x@L7:dot:",
@@ -92,10 +92,25 @@ fn question_returns_do_not_share_a_binding_history() {
     on_dot(
         &svg,
         "x@L7:dot:",
-        "When ? returns early on L5, x goes out of scope.",
-        "When ? returns early on L5, x leaves scope.",
+        "When L5’s ? takes the early exit, x goes out of scope.",
+        "When L5’s ? takes the early exit, x goes out of scope.",
         &[],
     );
+    let exit = "When ? takes the early exit, x goes out of scope.";
+    on_dot(
+        &svg,
+        "x@L5:dot:exit_path_scope_end",
+        exit,
+        exit,
+        &["drops", "L4", "isn’t in scope"],
+    );
+    for n in Document::parse(&svg).unwrap().descendants().filter(|n| {
+        n.attribute("data-rv-id").is_some_and(|id| id.starts_with("x@L4:dot:"))
+    }) {
+        for attr in [replay::TEXT, replay::BRIEF] {
+            assert!(!n.attribute(attr).unwrap_or_default().contains("goes out of scope"));
+        }
+    }
     on_dot(
         &svg,
         "x@L7:dot:",
@@ -626,6 +641,10 @@ fn f() {
 // One arrival has a real drop and another has no binding to drop.
 // Do not suppress the StorageDead just because a destructor reaches it.
 fn check_shared_end(svg: &str, mark: &str, name: &str, at: usize, later: &str) {
+    if let Some(line) = later.strip_prefix('L').and_then(|s| s.parse::<usize>().ok()) {
+        let expected = format!("When L{at}’s ? takes the early exit, {name} isn’t in scope yet. When L{line}’s ? takes the early exit, {name} goes out of scope.");
+        return on_dot(svg, mark, &expected, &expected, &["the scope for", "end of scope for", "hasn’t bound"]);
+    }
     let before = format!("When ? returns early on L{at}, Rust hasn’t bound {name} yet.");
     let after = format!("When ? returns early on {later}, {name}");
     on_dot(
@@ -710,7 +729,7 @@ fn shared_end_preserves_the_first_declaration_under_a_shadow() {
                 .as_str()
                 .is_some_and(|s| s.starts_with("s4@L39:dot:"))
                 && p["fact"]["kind"] == "StorageEnd"
-                && p["explain"].as_str().unwrap().contains("hasn’t bound")
+                && p["explain"].as_str().unwrap().contains("s4 isn’t in scope yet")
         })
         .collect();
     assert_eq!(ends.len(), 1);
@@ -2266,68 +2285,6 @@ fn test(a: Option<String>, ready: Option<bool>) -> Option<usize> {
     }
 
     #[test]
-    fn two_operator_expansions_have_distinct_residuals() {
-        separate(r#"macro_rules! check { ($x:expr) => { $x? && $x? }; }
-fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
-    if let Some(s) = a && check!(b) {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-"#, "macro_more_than_once");
-    }
-    #[test]
-    fn two_invocations_cannot_share_one_receipt() {
-        separate(r#"macro_rules! check { ($x:expr) => { $x? }; }
-fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
-    let _ = check!(b);
-    if let Some(s) = a && check!(b) {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-"#, "macro_two_invocations");
-    }
-    #[test]
-    fn nested_macro_has_another_call_site() {
-        separate(r#"macro_rules! inner { ($x:expr) => { $x? }; }
-macro_rules! check { ($x:expr) => { inner!($x) }; }
-fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
-    if let Some(s) = a && check!(b) {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-"#, "macro_nested");
-    }
-    #[test]
-    fn earlier_explicit_return_skips_the_question() {
-        separate(r#"macro_rules! check { ($x:expr) => { { if $x.is_none() { return None; } $x? } }; }
-fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
-    if let Some(s) = a && check!(b) {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-"#, "macro_earlier_return");
-    }
-    #[test]
-    fn argument_is_a_computation_not_a_copied_binding() {
-        separate(r#"macro_rules! check { ($x:expr) => { $x? }; }
-fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
-    if let Some(s) = a && check!(b.or(Some(false))) {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-"#, "macro_extra_operand");
-    }
-    #[test]
     fn visible_question_is_outside_the_invocation() {
         separate(r#"macro_rules! check { ($x:expr) => { $x }; }
 fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
@@ -2352,7 +2309,7 @@ mod condition_effects {
         More,
         Two(&'static str, &'static str),
         Fields(usize),
-        Flag,
+        Flag { keep: bool },
     }
     use Effect::*;
 
@@ -2384,18 +2341,21 @@ mod condition_effects {
                     }else{
                         format!("s.{gone} moved out; s.{other} dropped. Then s leaves scope.")
                     };
-                    format!("When b? is false, s goes out of scope. {drop} When b? is true, {action}")
+                    format!("When b? is true, {action}")
                 }
-                Flag=>{
+                Flag { keep }=>{
                     let action=if style==replay::TEXT{
-                        "Rust checks a drop flag and drops s only if it still holds a value. Then s goes out of scope."
+                        format!("Rust drops s here only if c is {keep}. Then s goes out of scope.")
                     }else{
-                        "s dropped if initialized. Then s leaves scope."
+                        format!("s is dropped here only if c is {keep}. Then s leaves scope.")
                     };
-                    format!("When b? is false, s goes out of scope. {drop} When b? is true, {action}")
+                    format!("When b? is true, {action}")
                 }
             };
             assert_eq!(dot(brace, ""), expected, "{label}");
+            if matches!(effect, Fields(_) | Flag { .. }) {
+                assert_eq!(dot(brace, "#2"), format!("When b? is false, s goes out of scope. {drop}"), "{label}");
+            }
             let failure = |op| format!("When {op} fails, s goes out of scope. {drop}");
             match effect {
                 Prior(q) => assert_eq!(dot(3, ""), failure(q)),
@@ -2446,7 +2406,8 @@ mod condition_effects {
             json!("bb777[0]"),
         );
         reject(first, "/fact/flag", json!(true));
-        reject(first + 1, "/witness", json!("Point(At(bb555[3]))"));
+        let accepted = if matches!(effect, Fields(_) | Flag { .. }) { role("Positive") } else { first + 1 };
+        reject(accepted, "/witness", json!("Point(At(bb555[3]))"));
         for (n, t) in tests.iter().enumerate() {
             let q = &t["question"];
             if q.is_null() {
@@ -2499,7 +2460,7 @@ mod condition_effects {
                 "/label",
                 json!("When the other test fails, "),
             ),
-            Fields(_) | Flag => {
+            Fields(_) | Flag { .. } => {
                 let mid = role("Positive");
                 reject(role("End"), "/witness", json!("Point(At(bb887[0]))"));
                 let mut param = records.to_vec();
@@ -2507,6 +2468,15 @@ mod condition_effects {
                 assert!(replay::audit(&doc, &svg, &param, &param).is_err());
                 reject(role("End"), "/fact/initialized", json!(false));
                 reject(mid, "/fact/flag", json!(matches!(effect, Fields(_))));
+                if let Flag { keep } = effect {
+                    let guard = &records[mid]["phrase"]["Condition"]["guarded_move"];
+                    assert_eq!(guard["value"], !keep);
+                    assert_eq!(guard["tested"]["name"], "c");
+                    reject(mid, "/phrase/Condition/guarded_move/value", json!(keep));
+                    reject(mid, "/phrase/Condition/guarded_move/taken", json!("bb798[0]"));
+                    reject(mid, "/phrase/Condition/guarded_move/tested/name", json!("d"));
+                    reject(mid, "/phrase/Condition/guarded_move", Value::Null);
+                }
                 if let Fields(gone) = effect {
                     let child = format!("s.{gone}@L4:dot:owner_go_out_of_scope");
                     let dot = doc
@@ -2641,7 +2611,7 @@ mod condition_effects {
         None
     }
 }
-"#, "after_conditional", 5, Flag);
+"#, "after_conditional", 5, Flag { keep: false });
     }
     #[test]
     fn inner_negation_keeps_the_outer_condition() {
@@ -2653,7 +2623,7 @@ mod condition_effects {
         None
     }
 }
-"#, "conditional_reverse", 5, Flag);
+"#, "conditional_reverse", 5, Flag { keep: true });
     }
 
     fn separate(source: &str, label: &str) {
@@ -2701,7 +2671,7 @@ mod condition_effects {
     }
     #[test]
     fn moving_and_dropping_different_parts() {
-        separate(r#"fn test(a: Option<(String,String)>, b: Option<bool>, c: Option<bool>) -> Option<String> {
+        super::outcomes_in_body::contrast(r#"fn test(a: Option<(String,String)>, b: Option<bool>, c: Option<bool>) -> Option<String> {
     if let Some(s) = a && b? && c? {
         Some(s.0)
     } else {
@@ -2791,8 +2761,8 @@ mod condition_occurrences {
                 }
                 Triple => {
                     assert_eq!(dot(4, ""), format!("{ordinary} {action}"));
-                    for suffix in ["", "#2", "#3"] {
-                        assert_eq!(dot(2,suffix),format!("If any of the three b? operations returns early, s goes out of scope. {action}"));
+                    for (suffix,n) in [("", "first"), ("#2","second"), ("#3","third")] {
+                        assert_eq!(dot(2,suffix),format!("When the {n} b? fails, s goes out of scope. {action}"));
                     }
                 }
                 Prior(q) => {
@@ -2804,10 +2774,10 @@ mod condition_occurrences {
                 }
                 Twice(q) => {
                     assert_eq!(dot(4, ""), format!("{ordinary} {action}"), "{label}");
-                    for suffix in ["", "#2"] {
+                    for (suffix,n) in [("", "first"), ("#2","second")] {
                         assert_eq!(
                             dot(2, suffix),
-                            format!("If either {q} returns early, s goes out of scope. {action}")
+                            format!("When the {n} {q} fails, s goes out of scope. {action}")
                         );
                     }
                 }
@@ -3232,6 +3202,839 @@ mod condition_occurrences {
             "b",
             2,
             false,
+        );
+    }
+}
+
+// Keep the distinction between the invocation as a whole and a single
+// operand receipt. None of these expansions proves the latter.
+mod expanded_exits {
+    use super::*;
+    fn check(src: &str, label: &str, brace: usize, call: Option<&str>, routes: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(dir.path(), label, src, true);
+        let doc = Document::parse(&svg).unwrap();
+        let records = log["records"].as_array().unwrap();
+        let text = |mark: &str, style| {
+            let mut found = doc.descendants().filter(|x| {
+                x.attribute("data-rv-id")
+                    .is_some_and(|s| s.starts_with(mark))
+            });
+            let dot = found.next().unwrap_or_else(|| panic!("missing {mark}"));
+            assert!(found.next().is_none());
+            dot.attribute(style).unwrap().to_string()
+        };
+        for (style, drop) in [
+            (replay::TEXT, "Its resource is dropped."),
+            (replay::BRIEF, "Resource dropped."),
+        ] {
+            let actual = text(&format!("s@L{brace}:dot:owner_go_out_of_scope"), style);
+            let expected=match call{
+                None=>format!("If s is bound and the condition finishes without returning early, s goes out of scope. {drop}"),
+                Some(written)=>format!("When {written} finishes without returning early, s goes out of scope on both paths. {drop}"),
+            };
+            assert_eq!(actual, expected);
+            if matches!(label, "macro_more_than_once" | "macro_earlier_return") {
+                let start = text("s@L3:dot:acquire+exit_path_drop", style);
+                let verb = if style == replay::TEXT {
+                    "now holds"
+                } else {
+                    "gets"
+                };
+                assert_eq!(start,format!("When Rust matches Some, s {verb} a String moved from the String in a. When check!(b) returns early, s goes out of scope. {drop}"));
+            }
+            let short = style == replay::BRIEF;
+            let result = if short {
+                "FromResidual::from_residual’s result is returned."
+            } else {
+                "the call to FromResidual::from_residual supplies this function’s return value."
+            };
+            match label {
+                "macro_two_invocations" => {
+                    let verb = if short { "gets" } else { "now holds" };
+                    assert_eq!(text("s@L4:dot:acquire+exit_path_drop",style),format!("When check!(b) on L3 succeeds and Rust matches Some, s {verb} a String moved from the String in a. When check!(b) on L4 returns early, s goes out of scope. {drop}"));
+                    assert_eq!(
+                        text("↩@L4:fn:output", style),
+                        format!("When check!(b) on L4 returns early, {result}")
+                    );
+                }
+                "macro_more_than_once" => {
+                    assert_eq!(
+                        text("b@L3:dot:duplicate+exit_path_scope_end", style),
+                        if short {
+                            "On Some, pass a copy of b to the first ? inside check!(b). If it gives true, pass a copy of b to the second ? inside check!(b)."
+                        } else {
+                            "When Rust matches Some, the first ? inside check!(b) receives a copy of b. If it succeeds with true, the second ? inside check!(b) receives a copy of b."
+                        }
+                    );
+                    assert_eq!(text("↩@L3:fn:output",style),format!("When the first ? inside check!(b) fails, {result} When the second ? inside check!(b) fails, {result}"));
+                }
+                "macro_earlier_return" => {
+                    assert_eq!(
+                        text("b@L3:dot:branch", style),
+                        if short {
+                            "If check!(b) reaches the ? operator, pass a copy of b to it."
+                        } else {
+                            "If check!(b) reaches the ? operator, that operator receives a copy of b."
+                        }
+                    );
+                    assert_eq!(
+                        text("↩@L3:fn:output", style),
+                        format!("When the ? inside check!(b) fails, {result}")
+                    );
+                }
+                _ => {}
+            }
+            if label == "macro_earlier_return" {
+                let end = text("a@L8:dot:owner_go_out_of_scope", style);
+                assert_eq!(
+                    end,
+                    if style == replay::TEXT {
+                        "Parameter a goes out of scope when the function returns. Any String it held was moved out, so nothing is dropped."
+                    } else {
+                        "a goes out of scope on return. No String left to drop."
+                    }
+                );
+            }
+        }
+        assert!(records
+            .iter()
+            .all(|p| p["phrase"]["AfterInvocation"].is_null()
+                && p["phrase"]["InInvocation"].is_null()));
+        assert_eq!(replay::audit(&doc, &svg, records, records), Ok(()));
+        let at = |part: &str| {
+            records
+                .iter()
+                .position(|p| p["phrase"]["MacroExit"]["part"] == part)
+                .unwrap()
+        };
+        let reject = |part: &str, key: &str, value: serde_json::Value| {
+            let mut bad = records.to_vec();
+            let v = bad[at(part)].pointer_mut(key).unwrap();
+            assert_ne!(*v, value);
+            *v = value;
+            assert!(
+                replay::audit(&doc, &svg, &bad, &bad).is_err(),
+                "{part} {key}"
+            );
+        };
+        match label {
+            "macro_two_invocations" => {
+                reject("PriorStore", "/cue/All/0/0", json!("bb989[1]"));
+                reject("PriorStore", "/label", json!("When matching Some, "));
+                reject("LaterExit", "/early_exits/0/0", json!(3));
+                reject("LaterExit", "/cue/All/2/2/Enum/choice", json!("Continue"));
+                reject(
+                    "LaterResult",
+                    "/arm",
+                    records[at("PriorStore")]["arm"].clone(),
+                );
+                let earlier = records
+                    .iter()
+                    .position(|r| r["mark"].as_str().unwrap().starts_with("↩@L3:fn:output"))
+                    .unwrap();
+                let mut bad = records.to_vec();
+                bad[earlier]["cue"]["Enum"]["source"]["local"] = json!(777);
+                assert!(replay::audit(&doc, &svg, &bad, &bad).is_err());
+            }
+            "macro_more_than_once" => {
+                reject("FirstCopy", "/fact/source/id/local", json!(800));
+                reject("FirstInput", "/fact/delivery/read", json!("bb88[9]"));
+                reject("NextCopy", "/arm", records[at("FirstCopy")]["arm"].clone());
+                reject("NextInput", "/fact/delivery/definitions", json!([]));
+                reject(
+                    "FirstResult",
+                    "/witness",
+                    records[at("NextResult")]["witness"].clone(),
+                );
+                reject(
+                    "NextResult",
+                    "/arm",
+                    records[at("FirstResult")]["arm"].clone(),
+                );
+            }
+            "macro_earlier_return" => {
+                reject(
+                    "GuardedInput",
+                    "/fact/delivery/origin/Binding/mode",
+                    json!("Move"),
+                );
+                reject("GuardedInput", "/arm", json!("bb99[3] -> bb700[0]"));
+                reject("GuardedResult", "/fact/callee", json!("test"));
+                reject("GuardedResult", "/delivery", json!("bb703[1]"));
+            }
+            _ => {}
+        }
+        let i = at(if call.is_some() { "Both" } else { "Complete" });
+        let j = at("Resource");
+        let before = &records[i]["phrase"]["MacroExit"]["proof"];
+        assert_eq!(before, &records[j]["phrase"]["MacroExit"]["proof"]);
+        assert_eq!(before["routes"].as_array().unwrap().len(), routes);
+        let store = records
+            .iter()
+            .position(|p| p["fact"]["kind"] == "Store" && p["fact"]["dest"]["name"] == "s")
+            .unwrap();
+        let early = records
+            .iter()
+            .position(|p| {
+                p["fact"]["kind"] == "Drop"
+                    && p["fact"]["place"]["name"] == "s"
+                    && p["fact"]["exit"].is_array()
+            })
+            .unwrap();
+        if matches!(label, "macro_more_than_once" | "macro_earlier_return") {
+            let (first, second) = (at("Early"), at("EarlyDrop"));
+            assert_ne!(
+                records[first]["fact"]["exit"],
+                records[second]["fact"]["exit"]
+            );
+            assert_eq!(
+                records[first]["witness"] == records[second]["witness"],
+                label == "macro_earlier_return"
+            );
+            for (idx, field, val) in [
+                (first, "/phrase/MacroExit/proof/written", json!("inner!(b)")),
+                (second, "/fact/exit", records[first]["fact"]["exit"].clone()),
+                (second, "/arm", records[first]["arm"].clone()),
+            ] {
+                let mut bad = records.to_vec();
+                *bad[idx].pointer_mut(field).unwrap() = val;
+                assert!(replay::audit(&doc, &svg, &bad, &bad).is_err(), "{field}");
+            }
+        }
+        if label == "macro_earlier_return" {
+            for (item, pointer, bad_value) in [
+                ("Parameter", "/fact/parameter", json!(false)),
+                ("Parameter", "/scope_end", json!("bb800[0]")),
+                ("When", "/fact/moves", json!([])),
+                ("Empty", "/fact/subject/local", json!(77)),
+                ("Empty", "/moved_string", json!(false)),
+                ("Empty", "/witness", records[at("When")]["witness"].clone()),
+            ] {
+                let mut bad = records.to_vec();
+                *bad[at(item)].pointer_mut(pointer).unwrap() = bad_value;
+                assert!(replay::audit(&doc, &svg, &bad, &bad).is_err(), "{pointer}");
+            }
+        }
+        for (index, path, value) in [
+            (i, "/phrase/MacroExit/proof/written", json!("other!(b)")),
+            (i, "/phrase/MacroExit/proof/routes/0/end", json!("bb800[0]")),
+            (
+                i,
+                "/phrase/MacroExit/proof/routes/0/forks/0/test",
+                json!("bb801[0]"),
+            ),
+            (j, "/phrase/MacroExit/part", json!("Both")),
+            (j, "/fact/flag", json!(true)),
+            (j, "/witness", json!("Point(At(bb888[0]))")),
+            (store, "/fact/stored/read", json!("bb889[0]")),
+            (store, "/fact/stored/mode", json!("Copy")),
+            (store, "/fact/stored/input/projection/0/downcast", json!(0)),
+            (store, "/fact/stored/input/projection/1/field", json!(1)),
+            (store, "/fact/stored/input/local", json!(77)),
+            (early, "/fact/exit", json!([700, 0])),
+            (early, "/arm", json!("bb777[0] -> bb778[0]")),
+            (early, "/fact/place/id/local", json!(777)),
+        ] {
+            let mut bad = records.to_vec();
+            *bad[index].pointer_mut(path).unwrap() = value;
+            assert!(replay::audit(&doc, &svg, &bad, &bad).is_err(), "{path}");
+        }
+    }
+    #[test]
+    fn inverted_bool() {
+        check(r#"macro_rules! check { ($x:expr) => { !$x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#, "macro_not", 5, Some("check!(b)"), 3)
+    }
+    #[test]
+    fn nested_call() {
+        check(r#"macro_rules! inner { ($x:expr) => { $x? }; }
+macro_rules! check { ($x:expr) => { inner!($x) }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#, "macro_nested", 6, Some("check!(b)"), 3)
+    }
+    #[test]
+    fn evaluated_argument() {
+        check(
+            r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b.or(Some(false))) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "macro_extra_operand",
+            5,
+            Some("check!(b.or(Some(false)))"),
+            3,
+        )
+    }
+    #[test]
+    fn move_then_test() {
+        check(r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a: Option<String>, b: Option<String>) -> Option<usize> {
+    if let Some(s) = a && check!(b).is_empty() {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#, "macro_moves", 5, Some("check!(b)"), 3)
+    }
+    #[test]
+    fn prior_invocation_cannot_end_this_binding() {
+        check(
+            r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    let _ = check!(b);
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "macro_two_invocations",
+            6,
+            Some("check!(b) on L4"),
+            3,
+        )
+    }
+    #[test]
+    fn further_guard() {
+        check(r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) && s.is_empty() {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#, "macro_guard", 5, None, 4)
+    }
+    #[test]
+    fn two_operators_inside_one_call() {
+        check(
+            r#"macro_rules! check { ($x:expr) => { $x? && $x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "macro_more_than_once",
+            5,
+            None,
+            5,
+        )
+    }
+    #[test]
+    fn early_return_before_the_operator() {
+        check(
+            r#"macro_rules! check { ($x:expr) => { { if $x.is_none() { return None; } $x? } }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "macro_earlier_return",
+            5,
+            None,
+            4,
+        )
+    }
+
+    #[test]
+    fn pure_invocation_has_no_residual() {
+        let dir = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(dir.path(), "macro_pure", r#"macro_rules! check { ($x:expr) => { $x.unwrap_or(false) }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#, true);
+        let doc = Document::parse(&svg).unwrap();
+        let records = log["records"].as_array().unwrap();
+        assert!(records.iter().all(|p| p["phrase"]["MacroExit"].is_null()));
+        assert!(records
+            .iter()
+            .any(|p| p["fact"]["place"]["name"] == "s" && p["phrase"] == "EitherScope"));
+        assert_eq!(replay::audit(&doc, &svg, records, records), Ok(()));
+    }
+    fn decline(src: &str, label: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(dir.path(), label, src, true);
+        let doc = Document::parse(&svg).unwrap();
+        let records = log["records"].as_array().unwrap();
+        assert!(records.iter().any(|p| p["fact"]["place"]["name"] == "s"));
+        assert!(records.iter().all(|p| p["phrase"]["MacroExit"].is_null()));
+        assert!(!svg.contains("When check!(b) finishes without returning early, s"));
+        assert_eq!(replay::audit(&doc, &svg, records, records), Ok(()));
+    }
+    #[test]
+    fn distinct_calls_leave_different_conditions() {
+        decline(
+            r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a:Option<String>,b:Option<bool>,c:Option<bool>)->Option<usize>{
+    if let Some(s)=a && check!(b) && check!(c) {
+        Some(s.len())
+    }else{None}
+}
+"#,
+            "two_macros",
+        );
+    }
+    #[test]
+    fn a_line_number_must_disambiguate_the_call() {
+        decline(
+            r#"macro_rules! check { ($x:expr) => { !$x? }; }
+fn test(a:Option<String>,b:Option<bool>)->Option<usize>{
+    let _=check!(b); if let Some(s)=a && check!(b) {
+        Some(s.len())
+    }else{None}
+}
+"#,
+            "same_row_macros",
+        );
+    }
+    #[test]
+    fn a_body_question_has_another_origin() {
+        decline(
+            r#"macro_rules! check { ($x:expr) => { !$x? }; }
+fn test(a:Option<String>,b:Option<bool>,c:Option<usize>)->Option<usize>{
+    if let Some(s)=a && check!(b) {
+        Some(c?+s.len())
+    }else{None}
+}
+"#,
+            "macro_then_question",
+        );
+    }
+    #[test]
+    fn a_consumed_binding_has_no_common_live_drop() {
+        decline(
+            r#"macro_rules! check { ($x:expr) => { !$x? }; }
+fn test(a:Option<String>,b:Option<bool>)->Option<usize>{
+    if let Some(s)=a && check!(b) {
+        drop(s);
+        Some(1)
+    }else{None}
+}
+"#,
+            "macro_then_move",
+        );
+    }
+}
+
+// Check complete physical marks in both styles. The coincident marks
+// are combined by the viewer and must agree word for word.
+mod outcomes_in_body {
+    use super::*;
+    fn check(src: &str, label: &str, body: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(dir.path(), label, src, true);
+        let doc = Document::parse(&svg).unwrap();
+        let rows = log["records"].as_array().unwrap();
+        for (style, action) in [
+            (replay::TEXT, "Its resource is dropped."),
+            (replay::BRIEF, "Resource dropped."),
+        ] {
+            let dot = |line: usize, name: &str| {
+                let id = format!("s@L{line}:dot:{name}");
+                let mut found = doc
+                    .descendants()
+                    .filter(|x| x.attribute("data-rv-id") == Some(&id));
+                let node = found.next().unwrap_or_else(|| panic!("{label} lost {id}"));
+                assert!(found.next().is_none());
+                node.attribute(style).unwrap().to_string()
+            };
+            let end = "owner_go_out_of_scope";
+            if body {
+                let verb = if style == replay::TEXT {
+                    "now holds"
+                } else {
+                    "gets"
+                };
+                assert_eq!(dot(2,"acquire+exit_path_drop+branch"),format!("When Rust matches Some, s {verb} a String moved from the String in a. When the second b? fails, s goes out of scope. {action}"));
+                assert_eq!(
+                    dot(2, end),
+                    format!("When the first b? fails, s goes out of scope. {action}")
+                );
+                assert_eq!(
+                    dot(3, "exit_path_drop"),
+                    format!("When c? fails, s goes out of scope. {action}")
+                );
+                assert_eq!(dot(5,end),format!("If s is bound and the function reaches the end without returning early, s goes out of scope. {action}"));
+            } else {
+                assert_eq!(dot(5,end),"When the condition is true, s goes out of scope.");
+                assert_eq!(dot(5,&format!("{end}#2")),format!("If s is bound and the condition is false, s goes out of scope. {action}"));
+                for (suffix,n) in [("", "first"), ("#2","second")] {
+                    assert_eq!(
+                        dot(2, &format!("{end}{suffix}")),
+                        format!("When the {n} b? fails, s goes out of scope. {action}")
+                    );
+                }
+                assert_eq!(
+                    dot(3, "move"),
+                    if style == replay::TEXT {
+                        "On this path, s’s resource has moved into drop. You can’t use s."
+                    } else {
+                        "On this path, s moved into drop. Unusable."
+                    }
+                );
+            }
+        }
+        assert_eq!(replay::audit(&doc, &svg, rows, rows), Ok(()));
+        let role = |s: &str| {
+            rows.iter()
+                .position(|p| p["phrase"]["Condition"]["outcome"] == s)
+                .unwrap()
+        };
+        let ordinary = role(if body { "AfterBody" } else { "Rejected" });
+        let proof = &rows[ordinary]["phrase"]["Condition"]["condition"];
+        let first = &proof["tests"][0]["question"];
+        let second = &proof["tests"][1]["question"];
+        assert_ne!(first["write"], second["write"]);
+        assert_ne!(first["failure"], second["failure"]);
+        let mutate = |index: usize, path: &str, value: serde_json::Value| {
+            let mut bad = rows.to_vec();
+            let target = bad[index].pointer_mut(path).unwrap();
+            assert_ne!(*target, value);
+            *target = value;
+            assert!(replay::audit(&doc, &svg, &bad, &bad).is_err(), "{path}");
+        };
+        mutate(
+            ordinary,
+            "/phrase/Condition/condition/tests/0/question/write",
+            second["write"].clone(),
+        );
+        mutate(ordinary, "/arm", json!("bb991[0] -> bb992[0]"));
+        let failures = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p["fact"]["place"]["name"] == "s" && p["fact"]["exit"].is_array())
+            .collect::<Vec<_>>();
+        assert_eq!(failures.len(), if body { 3 } else { 2 });
+        for (n, _) in failures {
+            mutate(n, "/early_exits/0/2", json!("bb998[0]"));
+            mutate(n, "/fact/scope_resource", json!(false));
+        }
+        if body {
+            let store = rows
+                .iter()
+                .position(|p| p["fact"]["kind"] == "Store" && p["fact"]["dest"]["name"] == "s")
+                .unwrap();
+            mutate(store, "/fact/stored/read", json!("bb999[0]"));
+            mutate(store, "/fact/stored/input/local", json!(998));
+            let tail = &proof["interior"]["Question"];
+            assert_eq!(second["failure"], tail["failure"]);
+            assert_ne!(second["write"], tail["write"]);
+            mutate(
+                role("SecondFailure"),
+                "/phrase/Condition/outcome",
+                json!("FirstFailure"),
+            );
+            let late = rows
+                .iter()
+                .position(|p| p["mark"] == "s@L3:dot:exit_path_drop")
+                .unwrap();
+            mutate(late, "/cue/Question/call", second["call"].clone());
+        } else {
+            let movement = rows
+                .iter()
+                .position(|p| p["mark"] == "s@L3:dot:move")
+                .unwrap();
+            mutate(movement, "/fact/source/id/local", json!(808));
+            mutate(movement, "/witness", json!("Point(At(bb992[1]))"));
+            mutate(role("Spent"), "/fact/initialized", json!(false));
+        }
+    }
+    #[test]
+    fn two_operations_can_reach_one_end() {
+        check(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && b? && b? {
+        let _ = c?;
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "body_repeats",
+            true,
+        );
+    }
+    #[test]
+    fn a_move_changes_only_the_accepted_path() {
+        check(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && b? && b? {
+        drop(s);
+        Some(0)
+    } else {
+        None
+    }
+}
+"#,
+            "twice_then_consume",
+            false,
+        );
+    }
+    pub(super) fn contrast(source: &str, label: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(dir.path(), label, source, true);
+        let doc = Document::parse(&svg).unwrap();
+        let rows = log["records"].as_array().unwrap();
+        let spent = label == "before_conflict";
+        let guard = label == "partial_under_guard";
+        let key = if spent {
+            "s@L5:dot:owner_go_out_of_scope"
+        } else {
+            "s@L4:dot:owner_go_out_of_scope"
+        };
+        let nodes = [key.to_string(), format!("{key}#2")].map(|key| {
+            let mut found = doc.descendants().filter(|x| x.attribute("data-rv-id") == Some(&key));
+            let node = found.next().unwrap_or_else(|| panic!("missing {key}"));
+            assert!(found.next().is_none());
+            node
+        });
+        for (style, drop, leave) in [
+            (
+                replay::TEXT,
+                "Its resource is dropped.",
+                "Then s goes out of scope.",
+            ),
+            (replay::BRIEF, "Resource dropped.", "Then s leaves scope."),
+        ] {
+            let explain = style == replay::TEXT;
+            let (expected, rejected) = if guard {
+                let tail = if explain {
+                    "If s.0.is_empty() is true, s.1 was moved out, so Rust drops only s.0. If it is false, s.0 was moved out, so Rust drops only s.1."
+                } else {
+                    "If s.0.is_empty() is true, s.1 moved out and s.0 is dropped. If it is false, s.0 moved out and s.1 is dropped."
+                };
+                (format!("When b? is true, Rust checks which fields s still holds. {tail} {leave}"),
+                    format!("When b? is false, s goes out of scope. {drop}"))
+            } else {
+                let accepted = if spent {
+                    "s goes out of scope.".to_string()
+                } else if explain {
+                    format!("s.0 was moved out, so Rust drops only s.1. {leave}")
+                } else {
+                    format!("s.0 moved out; s.1 dropped. {leave}")
+                };
+                (format!("When the condition is true, {accepted}"),
+                    format!("If s is bound and the condition is false, s goes out of scope. {drop}"))
+            };
+            assert_eq!(nodes[0].attribute(style).unwrap(), expected);
+            assert_eq!(nodes[1].attribute(style).unwrap(), rejected);
+        }
+        assert_eq!(replay::audit(&doc, &svg, rows, rows), Ok(()));
+        let pos = |role: &str| {
+            rows.iter()
+                .position(|p| p["phrase"]["Condition"]["outcome"] == role)
+                .unwrap()
+        };
+        let alter = |i: usize, path: &str, value: serde_json::Value| {
+            let mut bad = rows.to_vec();
+            let slot = bad[i]
+                .pointer_mut(path)
+                .unwrap_or_else(|| panic!("{label} {i} missing {path}"));
+            assert_ne!(*slot, value);
+            *slot = value;
+            assert!(
+                replay::audit(&doc, &svg, &bad, &bad).is_err(),
+                "{label} {i} {path}"
+            );
+        };
+        let denied = pos(if spent { "Rejected" } else { "Negative" });
+        let accepted = pos(if spent { "Spent" } else { "Positive" });
+        assert_ne!(rows[denied]["witness"], rows[accepted]["witness"]);
+        alter(denied, "/fact/scope_resource", json!(false));
+        alter(accepted, "/arm", json!("bb991[0] -> bb992[0]"));
+        alter(
+            denied,
+            "/phrase/Condition/condition/tests/0/yes",
+            json!("bb994[0]"),
+        );
+        let mut count = 0;
+        for (i, p) in rows.iter().enumerate() {
+            if p["fact"]["place"]["name"] == "s" && p["fact"]["exit"].is_array() {
+                alter(i, "/early_exits/0/2", json!("bb997[1]"));
+                alter(i, "/departure", json!("bb997[1]"));
+                count += 1;
+            }
+        }
+        assert_eq!(count, if guard || spent { 1 } else { 2 });
+        if spent {
+            alter(accepted, "/fact/initialized", json!(false));
+            let n = rows
+                .iter()
+                .position(|p| p["fact"]["kind"] == "Consumed" && p["fact"]["source"]["name"] == "s")
+                .unwrap();
+            alter(n, "/fact/source/id/local", json!(404));
+            return;
+        }
+        alter(pos("End"), "/fact/initialized", json!(false));
+        alter(accepted, "/scope_end", json!("bb994[0]"));
+        if guard {
+            alter(accepted, "/fact/field_flag/projection/0/field", json!(1));
+            alter(accepted, "/parts/0/action", json!("Skip"));
+            alter(accepted, "/parts/1/guard", serde_json::Value::Null);
+            alter(accepted, "/parts/1/place/projection/0/field", json!(0));
+            for (i, p) in rows.iter().enumerate() {
+                match p["fact"]["kind"].as_str() {
+                    Some("Move")
+                        if p["fact"]["source"]["id"]["local"]
+                            == rows[denied]["fact"]["place"]["id"]["local"] =>
+                    {
+                        alter(i, "/fact/source/id/projection/0/field", json!(42));
+                        alter(i, "/arm", json!("bb998[0] -> bb999[0]"));
+                    }
+                    Some("Borrow") => alter(i, "/fact/to/Call/callee", json!("other")),
+                    Some("End") if p["fact"]["returning"]["Named"] == "is_empty" => {
+                        alter(i, "/fact/loan/issue", json!("bb777[1]"))
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let key = "s.0@L4:dot:owner_go_out_of_scope";
+            let mut found = doc
+                .descendants()
+                .filter(|n| n.attribute("data-rv-id") == Some(key));
+            let child = found.next().unwrap();
+            assert!(found.next().is_none());
+            assert_eq!(
+                child.attribute(replay::TEXT),
+                Some("If s is bound and the condition is false, s.0 goes out of scope with s.")
+            );
+            assert_eq!(
+                child.attribute(replay::BRIEF),
+                Some("If s is bound and the condition is false, s.0 leaves scope with s.")
+            );
+            let field = rows.iter().position(|p| p["mark"] == key).unwrap();
+            let link = &rows[field]["fact"]["label"]["Related"];
+            assert_eq!(link["original"], rows[denied]["id"]);
+            assert_eq!(link["component"][1], rows[denied]["scope_end"]);
+            assert!(rows[denied]["arm"].is_null() && rows[field]["arm"].is_null());
+            assert_eq!(rows[field]["witness"], rows[denied]["witness"]);
+            alter(
+                field,
+                "/fact/label/Related/original",
+                rows[accepted]["id"].clone(),
+            );
+            alter(
+                field,
+                "/fact/label/Related/component/0/id/projection/0/field",
+                json!(1),
+            );
+            alter(field, "/fact/label/Related/component/1", json!("bb999[0]"));
+            alter(field, "/witness", rows[accepted]["witness"].clone());
+            alter(accepted, "/parts/0/action", json!("Skip"));
+            let taken = rows
+                .iter()
+                .position(|q| {
+                    q["fact"]["kind"] == "PartTaken"
+                        && q["fact"]["place"] == rows[denied]["fact"]["place"]
+                        && q["fact"]["part"] == link["component"][0]
+                })
+                .unwrap();
+            alter(taken, "/fact/part/id/projection/0/field", json!(1));
+            // In the NLL MIR, b? and c? each continue with a bool.
+            // Either false edge reaches the same whole drop, while
+            // the second true edge enters the move of field zero.
+            let proof = &rows[denied]["phrase"]["Condition"]["condition"];
+            let tests = proof["tests"].as_array().unwrap();
+            assert_eq!(tests.len(), 2);
+            assert_eq!(proof["rejected"], "bb20[0]");
+            assert_eq!(rows[field]["witness"], "Point(At(bb20[0]))");
+            assert_eq!(rows[denied]["scope_end"], "bb21[0]");
+            assert_ne!(tests[0]["split"], tests[1]["split"]);
+            assert_ne!(tests[0]["no"], tests[1]["no"]);
+            for (i, word, split, no, yes) in [
+                (0, "b?", "bb6[4]", "bb10[0]", "bb9[0]"),
+                (1, "c?", "bb14[4]", "bb18[0]", "bb17[0]"),
+            ] {
+                let test = &tests[i];
+                assert_eq!(test["question"]["written"], word);
+                assert_eq!(test["split"], split);
+                assert_eq!(test["no"], no);
+                assert_eq!(test["yes"], yes);
+                let path = format!("/phrase/Condition/condition/tests/{i}/no");
+                alter(denied, &path, json!(yes));
+                // Even a consistent edit across all three receipts
+                // must not let one false edge stand for both.
+                for wrong in [json!(yes), tests[1 - i]["no"].clone()] {
+                    let mut bad = rows.to_vec();
+                    for p in [denied, accepted, pos("End")] {
+                        *bad[p].pointer_mut(&path).unwrap() = wrong.clone();
+                    }
+                    assert!(
+                        replay::audit(&doc, &svg, &bad, &bad).is_err(),
+                        "{word} false edge"
+                    );
+                }
+            }
+            alter(accepted, "/fact/parts/moved", json!(false));
+            alter(
+                accepted,
+                "/fact/parts/retained/id/projection/0/field",
+                json!(0),
+            );
+        }
+    }
+    #[test]
+    fn a_false_first_term_keeps_the_whole_value() {
+        contrast(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
+    if let Some(s) = a && c && b? {
+        drop(s);
+        Some(1)
+    } else {
+        None
+    }
+}
+"#,
+            "before_conflict",
+        );
+    }
+    #[test]
+    fn a_field_guard_sends_the_other_field_to_the_return_value() {
+        contrast(
+            r#"fn test(a: Option<(String,String)>, b: Option<bool>) -> Option<String> {
+    if let Some(s) = a && b? {
+        if s.0.is_empty() { Some(s.1) } else { Some(s.0) }
+    } else {
+        None
+    }
+}
+"#,
+            "partial_under_guard",
         );
     }
 }

@@ -271,6 +271,43 @@ def projected_move(d,m):
     return evidence
 
 
+def whole_at_outer_exit(d, mark, span, parts, field):
+    """An inner match and its enclosing if may close on the same row.
+    The next common stroke is reached from the opposite arm as well.
+    Verify an actual whole move there and a common continuation. Neither
+    a field move alone nor two unrelated final braces suffice."""
+    b = mark.binding
+    body = d.bodies[b.body]
+    if mark.lane or mark.role != "line" or not parts or mark.words != [
+            f"{b.name} may have been moved out on an earlier path, so you can’t read it here.",
+            f"{b.name} may have moved. No read here."]:
+        return False
+    for (owner, _), leg in d.legs.items():
+        if (owner != b.body or leg[-1] != "else" or leg[7] != mark.line or not inside(span, leg)
+                or leg[4:6] == span or not any(x[:2] == leg[4:6] for x in d.hir["tail"])):
+            continue
+        other = [q for (k,_),q in d.legs.items() if k==owner and q[-1]=="if" and q[4:6]==leg[4:6]]
+        if len(other)!=1:
+            continue
+        moves = [q for q in d.events(b, ("Move",)) if q.get("move_out") and not q["copy_type"]
+                 and not q["place"]["projection"] and inside(d.site(b,q)["callsite"],other[0])
+                 and body["blocks"][q["at"][0]]["real"] and not body["blocks"][q["at"][0]]["cleanup"]]
+        if len(moves)!=1 or any(inside(d.site(b,q)["callsite"],leg[4:6])
+                                for q in d.events(b,("Assignment","StorageDead","StorageLive"))):
+            continue
+        whole,=moves
+        common=continued(body,whole)
+        for op in parts:
+            route=continued(body,op)
+            if op["at"][0] in continued(body,whole) or whole["at"][0] in route:
+                return False
+            common &= route
+        if common and all(d.probe(mark,b,name,mode)=="E0382"
+                          for name in (b.name, field) for mode in ("read","move")):
+            return True
+    return False
+
+
 def inspect(d, report=None):
     cases=defaultdict(list)
     for m,n in d.strokes:
@@ -360,4 +397,7 @@ def inspect(d, report=None):
                             and not unavailable and not any(says(missing,col+"."+slots[key[:j]])
                                 for j in range(1,len(key)) if key[:j] in slots)
                             and not any(not op["place"]["projection"] for op in chosen)):
-                        d.flag(x,"moved field not named",[name,read,moved,leg],style)
+                        if leg is None and whole_at_outer_exit(d,x,span,operands[key],name):
+                            d.stats["whole move on enclosing alternative"] += 1
+                        else:
+                            d.flag(x,"moved field not named",[name,read,moved,leg],style)

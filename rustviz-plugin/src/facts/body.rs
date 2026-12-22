@@ -740,6 +740,7 @@ fn divergence_of<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, depth: usize) ->
         None => {
             let local = def_id.as_local()?;
             if !matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) { return None; }
+            if !crate::portable::has_body(tcx, local) { return None; }
             &crate::portable::get_body_with_borrowck_facts(tcx, local).body
         }
     };

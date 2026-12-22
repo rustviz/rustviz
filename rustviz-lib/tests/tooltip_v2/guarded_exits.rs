@@ -243,10 +243,18 @@ fn main() { let _ = run(Some(Guard(1)), false); }
         .unwrap();
     let full = success.attribute(replay::TEXT).unwrap();
     let brief = success.attribute(replay::BRIEF).unwrap();
-    assert!(full.starts_with("In the Some arm, the guard’s immutable borrow of the Some part of opt for g prevents reassignment. If the guard succeeds, the immutable borrow of the Some part of opt ends here."), "{full}");
-    assert!(brief.starts_with("In the Some arm, the guard borrows the Some part of opt immutably for g, preventing reassignment. If the guard succeeds, the immutable borrow of the Some part of opt ends."), "{brief}");
-    assert!(full.ends_with("Moving the Some part of opt out means you can’t use opt as a whole."));
-    assert!(brief.ends_with("The Some part of opt moved out. You can’t use opt as a whole."));
+    // The loan starts on entering Some. Releasing it and moving the
+    // payload also require success, even on this shared dot.
+    assert_eq!(full, concat!(
+        "In the Some arm, the guard’s immutable borrow of the Some part of opt for g prevents reassignment. ",
+        "If the guard succeeds, the immutable borrow of the Some part of opt ends here. ",
+        "If the guard succeeds, moving the Some part of opt out means you can’t use opt as a whole."
+    ));
+    assert_eq!(brief, concat!(
+        "In the Some arm, the guard borrows the Some part of opt immutably for g, preventing reassignment. ",
+        "If the guard succeeds, the immutable borrow of the Some part of opt ends. ",
+        "If the guard succeeds, the Some part of opt moved out. You can’t use opt as a whole."
+    ));
     assert_eq!(dots.len(), 2, "{svg}");
     let id = success.attribute("data-rv-id").unwrap();
     let placed: Vec<_> = records["records"].as_array().unwrap().iter().filter(|r| r["mark"] == id).collect();

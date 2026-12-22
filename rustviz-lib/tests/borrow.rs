@@ -25,6 +25,7 @@ use rustviz_lib::Rustviz;
 
 fn run(src: &str) -> Rustviz {
     env::set_var("RV_RUNNER", "local");
+    common::use_v1_text();
     common::use_render_cache();
     Rustviz::new(src).unwrap_or_else(|e| panic!("plugin error:\n{}", e))
 }
