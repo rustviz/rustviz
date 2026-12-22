@@ -119,7 +119,7 @@ fn next_code(g: &Graph, next: &[Vec<usize>], from: usize) -> BTreeSet<usize> {
 }
 
 /// The nodes, each after all that lead to it.
-fn order(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
+pub(super) fn order(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
     let mut into = vec![0; count];
     let mut next = vec![Vec::new(); count];
     for &(a, b) in edges { into[b] += 1; next[a].push(b); }
@@ -148,8 +148,6 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
     }
     let last = g.source.last().map_or(usize::MAX, |s| s.0);
     let mut row = vec![0; u.nodes.len()];
-    // The last row of code on the way to each node.
-    let mut code = vec![0; u.nodes.len()];
     for &n in &order {
         let floor = prev[n].iter().map(|&m| row[m]).max().unwrap_or(0);
         let (own, kind) = u.kinds[n];
@@ -161,16 +159,9 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
             _ if u.nodes[n].1.is_some() => floor,
             Kind::Code => own.max(floor),
             Kind::ScopeEnd => own.min(below).max(floor),
-            // (Code of one of several paths on that row: they meet below it.)
-            Kind::Meet => {
-                let own = own.max(floor);
-                let ran = prev[n].iter().map(|&m| code[m]).max().unwrap_or(0);
-                let apart = ran == own && prev[n].iter().any(|&m| code[m] < ran);
-                (own + usize::from(apart)).min(first).min(last).max(floor)
-            }
+            Kind::Meet => own.min(first).min(last).max(floor),
             Kind::Silent => floor,
         };
-        code[n] = if kind == Kind::Code { row[n] } else { prev[n].iter().map(|&m| code[m]).max().unwrap_or(0) };
     }
     row
 }

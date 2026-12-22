@@ -1,6 +1,7 @@
 //! Trial (`RV3_GRAPH_LINES=1`): a variable's lines straight from the
 //! control-flow graph. Nothing of the present drawing reads this.
 //!
+//! - `barred`: where rustc would refuse any use of a variable.
 //! - `collect`: the only part that knows rustc. It writes a body down as a
 //!   plain graph: MIR's running edges, the source row of each location, and
 //!   each column's state on every edge.
@@ -12,6 +13,7 @@
 //! `RV3_GRAPH_LINES_OUT=DIR` says where the files go (default: the current
 //! directory): `NAME.graph` (the input of `lines`), `NAME.lines` and
 //! `NAME.svg` per body.
+mod barred;
 mod collect;
 pub(crate) mod lines;
 pub(crate) mod rows;

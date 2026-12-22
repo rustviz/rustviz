@@ -1,5 +1,6 @@
 //! Strokes for `lines::Drawn`, in the look of today's page.
 use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING, UNRUN};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const ROW: f64 = 30.0;
@@ -22,10 +23,11 @@ pub(crate) struct Sheet { pub text: String, #[allow(dead_code)] pub width: f64, 
 
 fn escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\'', "&apos;") }
 
-/// No usable value: moved, not there yet, perhaps moved, partly moved.
+/// No usable value: moved, not there yet, perhaps moved, partly moved, or
+/// what it borrows is gone.
 fn unusable(state: &str) -> bool {
     let state = seen(state);
-    state == NOTHING || state == "soon" || state.starts_with("maybe") || state.starts_with("partly")
+    matches!(state, NOTHING | "soon" | "barred") || state.starts_with("maybe") || state.starts_with("partly")
 }
 
 fn stroke(points: &[(f64, f64)], color: &str, brush: &str, dash: &str, dim: bool, rv: &str) -> String {
@@ -42,12 +44,13 @@ fn stroke(points: &[(f64, f64)], color: &str, brush: &str, dash: &str, dim: bool
 pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
     let first = g.source.first().map_or(1, |s| s.0);
     let y = |row: usize| 65.0 + (row - first) as f64 * ROW;
-    let widest = g.source.iter().map(|s| s.1.trim_end().chars().count()).max().unwrap_or(0) as f64;
+    let widest = g.source.iter().map(|s| s.2.trim_end().chars().count()).max().unwrap_or(0) as f64;
     let mut x0 = 90.0 + widest * 8.4;
     let height = y(first + g.source.len()) - 10.0;
     let mut body = String::new();
-    for (row, text) in &g.source {
-        let _ = write!(body, "<text class='code' x='20' y='{}' data-rv-line='{row}' xml:space='preserve' fill='#6e6b5e'><tspan fill='#aaa'>{row:>2}  </tspan>{}</text>", y(*row) + 5.0, escape(text.trim_end()));
+    let shown: BTreeMap<usize, usize> = g.source.iter().map(|s| (s.0, s.1)).collect();
+    for (row, printed, text) in &g.source {
+        let _ = write!(body, "<text class='code' x='20' y='{}' data-rv-line='{printed}' xml:space='preserve' fill='#6e6b5e'><tspan fill='#aaa'>{printed:>2}  </tspan>{}</text>", y(*row) + 5.0, escape(text.trim_end()));
     }
     for d in drawn {
         if d.pieces.is_empty() && d.dots.is_empty() { continue; }
@@ -57,7 +60,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
         let rail = if d.reference == "own" { 0.0 } else { 15.0 };
         let center = x0 + half.max(8.0);
         let x = |lane: usize| center + lane as f64 * LANE;
-        let rv = |kind: &str, from: usize, to: usize| format!(" data-rv-line='{from}' data-rv-line-end='{to}' data-rv-mark='k={kind};b={};h={}'", g.body, d.hash);
+        let rv = |kind: &str, from: usize, to: usize| format!(" data-rv-line='{}' data-rv-line-end='{}' data-rv-mark='k={kind};b={};h={}'", shown[&from], shown[&to], g.body, d.hash);
         let _ = write!(body, "<text x='{center}' y='35' style='text-anchor:middle' fill='{color}' font-weight='bold'>{}</text>", escape(&label));
         let node_lane = |n: usize| d.dots.iter().find(|x| x.node == n).map(|x| x.lane);
         for p in &d.pieces {
@@ -80,7 +83,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
                     Dashes::One if unusable(state) => ("hollow", "4 4"),
                     _ if state.ends_with("+mut") => ("lent", ""),
                     _ => (if state.ends_with("+shared") || !d.writable { "hollow" } else { "solid" },
-                        if waits(d, p, from, to) { if dashes == Dashes::Two { "9 5" } else { "4 4" } } else { "" }),
+                        if waits(d, from, to) { if dashes == Dashes::Two { "9 5" } else { "4 4" } } else { "" }),
                 };
                 body.push_str(&stroke(&points, color, brush, dash, dim, &rv("stroke", from, to)));
             }
@@ -91,7 +94,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
             if dot.spur { let _ = write!(body, "<path d='M{cx} {cy}l11 0m0 -5l0 10' stroke='{color}' stroke-width='2' fill='none'/>"); }
             let what = dot.what.iter().cloned().collect::<Vec<_>>().join(" ");
             let dim = if dot.unrun { " opacity='0.4'" } else { "" };
-            let _ = write!(body, "<circle cx='{cx}' cy='{cy}' r='5' fill='{color}' data-rv-kind='dot' data-rv-event='{what}'{}{dim}><title>L{} {what}</title></circle>", rv("dot", dot.row, dot.row), dot.row);
+            let _ = write!(body, "<circle cx='{cx}' cy='{cy}' r='5' fill='{color}' data-rv-kind='dot' data-rv-event='{what}'{}{dim}><title>L{} {what}</title></circle>", rv("dot", dot.row, dot.row), shown[&dot.row]);
             if d.needs_drop && dot.what.contains("drop") { let _ = write!(body, "<polygon points='{},{} {},{} {cx},{}' fill='#fff'/>", cx - 3.0, cy - 1.0, cx + 3.0, cy - 1.0, cy + 3.0); }
         }
         x0 = center + (half + 10.0).max((d.lanes.max(1) - 1) as f64 * LANE + rail + 18.0);
@@ -103,7 +106,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
 /// A reference's bracket: along each stretch on which it is in use, over all
 /// its lanes. Dashed for `&`, unbroken for `&mut`, as today.
 fn brackets(body: &mut String, d: &Drawn, color: &str, y: &dyn Fn(usize) -> f64, x: &dyn Fn(usize) -> f64, rv: &dyn Fn(&str, usize, usize) -> String) {
-    let live = |p: &&Piece| { let s = seen(&p.state); s != NOTHING && s != "soon" };
+    let live = |p: &&Piece| { !matches!(seen(&p.state), NOTHING | "soon" | "barred") };
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();
     spans.sort_unstable();
     let mut whole: Vec<(usize, usize, usize)> = Vec::new();

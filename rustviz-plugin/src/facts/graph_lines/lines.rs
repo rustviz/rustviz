@@ -1,6 +1,6 @@
 //! The rules: from a body's graph to the lines of each column. Nothing here
 //! knows rustc, and no rule asks which Rust construct is written somewhere.
-use super::rows::{rows, unroll, Kind, Unrolled};
+use super::rows::{order, rows, unroll, Kind, Unrolled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -20,6 +20,8 @@ pub(crate) struct Column {
     pub writable: bool,
     /// The state the function starts with.
     pub enters: String,
+    /// It is there from the start: a parameter, a `static`.
+    pub given: bool,
     /// Per edge of the graph.
     pub states: Vec<String>,
     pub marks: Vec<Mark>,
@@ -29,7 +31,8 @@ pub(crate) struct Graph {
     pub name: String,
     /// The function's own number.
     pub body: usize,
-    pub source: Vec<(usize, String)>,
+    /// Row, the number the page prints on it, text.
+    pub source: Vec<(usize, usize, String)>,
     pub nodes: Vec<Node>,
     /// From, to, and whether it goes back to a loop's start.
     pub edges: Vec<(usize, usize, bool)>,
@@ -68,6 +71,8 @@ pub(crate) struct Drawn {
     pub pieces: Vec<Piece>,
     pub dots: Vec<Dot>,
     pub lanes: usize,
+    /// The rows on which some path runs code.
+    pub code: BTreeSet<usize>,
     /// Row of each row node.
     pub rows: BTreeMap<usize, usize>,
     /// Edges between two rows with a value on them, and those of them that
@@ -301,14 +306,57 @@ fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize) -> BT
     way_of.into_iter().map(|(n, w)| (n, ways[w].lane)).collect()
 }
 
+/// The column's state on each edge as its own paths have it. MIR joins paths
+/// that are drawn apart (the drops several `return`s share), and says there
+/// what holds for all of them together: a value that no path here brought
+/// isn't here, and one that every path here has isn't in doubt.
+fn on_own_paths(g: &Graph, u: &Unrolled, c: &Column) -> Vec<String> {
+    let mut states: Vec<String> = u.edges.iter().map(|x| c.states[x.2].clone()).collect();
+    let (mut into, mut out) = (vec![Vec::new(); u.nodes.len()], vec![Vec::new(); u.nodes.len()]);
+    for (i, x) in u.edges.iter().enumerate() { into[x.1].push(i); out[x.0].push(i); }
+    let mut all: Vec<BTreeSet<&str>> = vec![BTreeSet::new(); g.nodes.len()];
+    for (e, x) in g.edges.iter().enumerate() { all[x.1].insert(&c.states[e]); }
+    all[g.start].insert(&c.enters);
+    let acts: BTreeSet<usize> = c.marks.iter().map(|m| m.node).collect();
+    let pairs: Vec<(usize, usize)> = u.edges.iter().map(|x| (x.0, x.1)).collect();
+    for n in order(u.nodes.len(), &pairs) {
+        let (node, here) = (u.nodes[n].0, into[n].iter().map(|&i| states[i].clone()).collect::<BTreeSet<_>>());
+        if here.is_empty() || here.iter().map(String::as_str).collect::<BTreeSet<_>>() == all[node] { continue; }
+        for &i in &out[n] {
+            let unsure = states[i].starts_with("maybe");
+            if here.iter().all(|s| s == NOTHING) { if unsure || all[node].contains(states[i].as_str()) && !all[node].contains(NOTHING) { states[i] = NOTHING.to_owned(); } }
+            else if let (true, false, Some(only)) = (unsure, acts.contains(&node), (here.len() == 1).then(|| here.first()).flatten()) { states[i] = only.clone(); }
+        }
+    }
+    states
+}
+
+/// R1 holds along a line: where one begins, nothing stands above it, so it
+/// begins on the row its value is written on, whatever ran further down.
+fn beginnings(u: &Unrolled, group: &[usize], row: &[usize], states: &[String], c: &Column) -> BTreeMap<usize, usize> {
+    let arrives: BTreeSet<usize> = u.edges.iter().zip(states).filter(|(x, s)| value(s) && group[x.0] != group[x.1]).map(|(x, _)| group[x.1]).collect();
+    let stores: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "init").map(|m| m.node).collect();
+    let mut out: BTreeMap<usize, usize> = BTreeMap::new();
+    for (n, &(node, jump)) in u.nodes.iter().enumerate() {
+        let (own, kind) = u.kinds[n];
+        if kind == Kind::Code && jump.is_none() && own < row[n] && stores.contains(&node) && !arrives.contains(&group[n]) {
+            out.entry(group[n]).and_modify(|r| *r = own.min(*r)).or_insert(own);
+        }
+    }
+    out
+}
+
 fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -> Drawn {
-    let at = |n: usize| row[n];
+    let states = on_own_paths(g, u, c);
+    let begins = beginnings(u, group, row, &states, c);
+    let at = |n: usize| begins.get(&group[n]).copied().unwrap_or(row[n]);
     let mut pieces: Vec<Piece> = Vec::new();
-    for &(a, b, e) in &u.edges {
+    for (&(a, b, e), state) in u.edges.iter().zip(&states) {
         let (from, to) = (group[a], group[b]);
-        if from == to { continue; }
-        let state = if g.dead.get(e) == Some(&true) { format!("{UNRUN}{}", c.states[e]) } else { c.states[e].clone() };
-        let p = Piece { from, to, state, rows: BTreeSet::from([row[a], row[b]]), edges: BTreeSet::from([e]), lane: 0 };
+        // (Nothing leads to a beginning.)
+        if from == to || begins.contains_key(&to) { continue; }
+        let state = if g.dead.get(e) == Some(&true) { format!("{UNRUN}{state}") } else { state.clone() };
+        let p = Piece { from, to, state, rows: BTreeSet::from([at(a), at(b)]), edges: BTreeSet::from([e]), lane: 0 };
         match pieces.iter_mut().find(|q| (q.from, q.to, &q.state) == (from, to, &p.state)) {
             Some(q) => { q.edges.insert(e); }
             None => pieces.push(p),
@@ -320,7 +368,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let known: BTreeSet<usize> = u.nodes.iter().map(|n| n.0).collect();
     // (An empty slot's end is no event: a scope's end after a move. What
     // comes and goes within a row still is one.)
-    let held: BTreeSet<usize> = u.edges.iter().filter(|e| c.states[e.2] != NOTHING).flat_map(|e| [e.0, e.1]).collect();
+    let held: BTreeSet<usize> = u.edges.iter().zip(&states).filter(|(_, s)| *s != NOTHING).flat_map(|(e, _)| [e.0, e.1]).collect();
     for m in c.marks.iter().filter(|m| known.contains(&m.node)) {
         for (n, &(orig, jump)) in u.nodes.iter().enumerate() {
             let gone = !held.contains(&n) && (matches!(m.what.as_str(), "scope" | "never") || m.what == "drop" && !held.is_empty());
@@ -330,7 +378,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         }
     }
     let start = group[0];
-    if value(&c.enters) { marks.entry(start).or_default().insert("param".to_owned()); }
+    if value(&c.enters) || c.given { marks.entry(start).or_default().insert("param".to_owned()); }
     // A path that ends on a row others go on from, and drops the value there.
     let ends_here = |n: usize| spurs.contains(&n) && c.needs_drop;
     share(&mut pieces, start, &at);
@@ -361,13 +409,14 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     }
     let mut valued = 0;
     let mut unlined = Vec::new();
-    for &(a, b, e) in u.edges.iter().filter(|x| group[x.0] != group[x.1] && c.states[x.2] != NOTHING) {
+    for (&(a, b, e), state) in u.edges.iter().zip(&states).filter(|(x, s)| group[x.0] != group[x.1] && *s != NOTHING) {
         valued += 1;
-        if !kept.iter().any(|p| p.edges.contains(&e) && seen(&p.state) == c.states[e]) { unlined.push(format!("L{}-{} {}", row[a], row[b], c.states[e])); }
+        if !kept.iter().any(|p| p.edges.contains(&e) && seen(&p.state) == state) { unlined.push(format!("L{}-{} {state}", at(a), at(b))); }
     }
+    let code = u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect();
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), needs_drop: c.needs_drop, writable: c.writable, pieces: kept, dots: dots.into_values().collect(), lanes, rows, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), needs_drop: c.needs_drop, writable: c.writable, code, pieces: kept, dots: dots.into_values().collect(), lanes, rows, valued, unlined }
 }
 
 pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {
@@ -395,10 +444,9 @@ pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {
     }).collect()
 }
 
-/// Whether a path between two rows only waits: another lane runs code there.
-pub(crate) fn waits(d: &Drawn, p: &Piece, above: usize, below: usize) -> bool {
-    below > above + 1 && d.pieces.iter().any(|q| !std::ptr::eq(p, q) && q.lane != p.lane && q.rows.iter().any(|&r| above < r && r < below))
-}
+/// Whether a path only waits between two rows it runs code on, one after the
+/// other: what runs in between is another path's.
+pub(crate) fn waits(d: &Drawn, above: usize, below: usize) -> bool { d.code.range(above + 1..below.max(above + 1)).next().is_some() }
 
 // ---------------------------------------------------------------- as text
 
@@ -420,13 +468,13 @@ pub(crate) fn to_text(drawn: &[Drawn]) -> String {
 impl Graph {
     pub(crate) fn to_text(&self) -> String {
         let mut out = format!("B\t{}\t{}\t{}\n", self.start, self.name, self.body);
-        for (r, s) in &self.source { let _ = writeln!(out, "S\t{r}\t{}", s.trim_end_matches('\n')); }
+        for (r, n, s) in &self.source { let _ = writeln!(out, "S\t{r}\t{n}\t{}", s.trim_end_matches('\n')); }
         for n in &self.nodes { let _ = writeln!(out, "N\t{}\t{}\t{:?}\t{}", n.row, n.loop_end, n.kind, n.label); }
         for ((a, b, back), dead) in self.edges.iter().zip(&self.dead) { let _ = writeln!(out, "E\t{a}\t{b}\t{}\t{}", u8::from(*back), u8::from(*dead)); }
         for j in &self.jumps { let _ = writeln!(out, "J\t{j}"); }
         for (n, j) in &self.tails { let _ = writeln!(out, "T\t{n}\t{j}"); }
         for c in &self.columns {
-            let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.join(" "), c.hash, c.reference, c.places);
+            let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.join(" "), c.hash, c.reference, c.places, u8::from(c.given));
             for m in &c.marks { let _ = writeln!(out, "M\t{}\t{}", m.node, m.what); }
         }
         out
@@ -440,13 +488,13 @@ impl Graph {
             let n = |i: usize| f.get(i).and_then(|x| x.parse::<usize>().ok());
             match f[0] {
                 "B" => { g.start = n(1)?; g.name = f[2].to_owned(); g.body = n(3)?; }
-                "S" => g.source.push((n(1)?, f[2..].join("\t"))),
+                "S" => g.source.push((n(1)?, n(2)?, f[3..].join("\t"))),
                 "N" => g.nodes.push(Node { row: n(1)?, loop_end: n(2)?, label: f[4].to_owned(),
                     kind: match f[3] { "Code" => Kind::Code, "ScopeEnd" => Kind::ScopeEnd, "Meet" => Kind::Meet, _ => Kind::Silent } }),
                 "E" => { g.edges.push((n(1)?, n(2)?, f[3] == "1")); g.dead.push(f[4] == "1"); }
                 "T" => g.tails.push((n(1)?, n(2)?)),
                 "J" => g.jumps.push(n(1)?),
-                "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), needs_drop: f[2] == "1", writable: f[3] == "1", enters: f[4].to_owned(),
+                "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", needs_drop: f[2] == "1", writable: f[3] == "1", enters: f[4].to_owned(),
                     states: f[5].split(' ').map(str::to_owned).collect(), marks: Vec::new() }),
                 "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned() }),
                 _ => return None,
