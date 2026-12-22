@@ -136,7 +136,7 @@ fn separate(a: &String) -> usize {
         |d| {
             crossing(
                 d,
-                "b@L4:dot:static_lend+static_reacquire+branch_join",
+                "b@L4:dot:static_lend+static_reacquire",
                 "b@L7:dot:guard_fail",
                 false,
             );

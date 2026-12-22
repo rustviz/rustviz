@@ -2874,7 +2874,8 @@ fn main() {
                     && n.attribute("data-rv-kind") == Some("branch_line")
                     && n.attribute("data-rv-leg") == Some("6.2")
                     && n.attribute("data-rv-line") == Some("6")));
-            port_id(d, "req.1@L6:dot:conditional_release");
+            // (`(_, url)` always matches. Only its guard's failure leads to `_`.)
+            port_id(d, "req.1@L6:dot:static_reacquire");
         },
     );
 }

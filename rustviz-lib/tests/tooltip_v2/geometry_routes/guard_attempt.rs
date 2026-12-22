@@ -633,3 +633,18 @@ mod guard_chain;
 
 #[path = "guard_ref.rs"]
 mod guard_ref;
+
+#[path = "guard_group.rs"]
+mod guard_group;
+
+#[path = "guard_copy.rs"]
+mod guard_copy;
+
+#[path = "guard_lane.rs"]
+mod guard_lane;
+
+#[path = "guard_line.rs"]
+mod guard_line;
+
+#[path = "guard_rest.rs"]
+mod guard_rest;

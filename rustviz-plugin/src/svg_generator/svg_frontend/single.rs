@@ -2053,10 +2053,17 @@ fn guard_arm_info<'tcx>(
     };
     let mut bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
     for ((branch_key, arm_idx), (branch_hir, gblocks)) in &guard_blocks {
+        let mut past: BTreeSet<BasicBlock> = BTreeSet::new();
+        let mut queue = vec![rustc_middle::mir::START_BLOCK];
+        while let Some(bb) = queue.pop() {
+            if !gblocks.contains(&bb) && past.insert(bb) { queue.extend(real_succs(bb)); }
+        }
         let switch_blocks: BTreeSet<BasicBlock> = facts.switches.iter()
             .filter(|s| s.branch == Some(*branch_hir))
             .map(|s| s.edge.switch.block)
             .filter(|bb| !gblocks.contains(bb) && !any_guard_switch.contains(bb))
+            // (A test that only a failed guard leads to is no way past it.)
+            .filter(|bb| past.contains(bb))
             .collect();
         if switch_blocks.is_empty() { continue; }
         // Blocks reachable from this match's pattern switches without entering `gblocks`.
@@ -2078,6 +2085,30 @@ fn guard_arm_info<'tcx>(
             {
                 if let Some(other) = s.arm.filter(|&a| a != *arm_idx) {
                     others.insert(other);
+                }
+            }
+        }
+        // (`_ => ()` has neither a test nor code of its own. A mismatch
+        // that gets past every other arm's entry is on its path.)
+        if let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), span, .. }) = tcx.hir_node(*branch_hir) {
+            let entry = |a: usize| facts.switches.iter().any(|s| s.branch == Some(*branch_hir) && s.arm == Some(a));
+            let last = arms.len() - 1;
+            if last != *arm_idx && !entry(last) {
+                let entries: BTreeSet<BasicBlock> = facts.switches.iter()
+                    .filter(|s| s.branch == Some(*branch_hir) && s.arm.is_some())
+                    .map(|s| s.edge.successor).collect();
+                let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
+                let mut queue: Vec<BasicBlock> = switch_blocks.iter().copied()
+                    .filter(|bb| !entries.contains(bb)).collect();
+                while let Some(bb) = queue.pop() {
+                    if gblocks.contains(&bb) || entries.contains(&bb) || !seen.insert(bb) { continue; }
+                    let data = &body.basic_blocks[bb];
+                    let outside = (0..=data.statements.len()).any(|idx| {
+                        let at = body.source_info(Location { block: bb, statement_index: idx }).span.source_callsite();
+                        !at.is_dummy() && !span.contains(at)
+                    });
+                    if outside { others.insert(last); break; }
+                    queue.extend(real_succs(bb));
                 }
             }
         }
@@ -2108,7 +2139,8 @@ fn guard_arm_info<'tcx>(
         // (The arm's body's own code: an assignment or a call, not the
         // scope bookkeeping, `StorageDead`s, the guard's false edge carries
         // with the body's span too.)
-        let body_span = arm.body.span;
+        // (`=> format!(..)`: the arm's body is the macro's call as written.)
+        let body_span = arm.body.span.source_callsite();
         let in_body = |span: rustc_span::Span| { let span = span.source_callsite(); !span.is_dummy() && body_span.contains(span) };
         let own: BTreeSet<BasicBlock> = body.basic_blocks.iter_enumerated()
             .filter(|(_, data)| !data.is_cleanup)
@@ -2691,6 +2723,18 @@ fn flush_pending_strokes(
                                 ends.resize(2,layout::HollowEnds::default());
                                 ends[0].end=Some(offset);
                                 ends[1].start=Some(offset);
+                            }
+                        }
+                    }
+                    // (A small arc over another lane is drawn in short pieces.)
+                    if arm.segments.len()>=8 {
+                        ends.resize(arm.segments.len(),layout::HollowEnds::default());
+                        for i in 1..arm.segments.len() {
+                            let (a,b)=(&arm.segments[i-1].seg,&arm.segments[i].seg);
+                            if a.p2!=b.p1 { continue; }
+                            if let Some(offset)=layout::hollow_turn(a.p1,a.p2,b.p2) {
+                                ends[i-1].end=Some(offset);
+                                ends[i].start=Some(offset);
                             }
                         }
                     }

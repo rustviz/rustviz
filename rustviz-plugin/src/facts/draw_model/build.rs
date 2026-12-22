@@ -4482,8 +4482,8 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .filter(|s| s.branch == Some(*branch) && !guards.iter().any(|g| g.contains(body.source_info(s.edge.switch).span)))
             .map(|s| s.edge.switch.block).collect();
         let runs_to: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, true))).collect();
-        let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock| !branch_tests.contains(block)
-            || runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
+        let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock|
+            runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
         // (An arm whose body runs no MIR of its own, `Err(_) =>
         // continue`, has no entry sample, and the switch edge into it
         // commits to no arm. When it is the branch's only arm with no
@@ -4539,7 +4539,14 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             if join.is_none() { continue; }
             match only_reaching(&reached, &at.block) {
                 Some(arm) if arm_runs_to(arm, &at.block) => { exit_paths.insert(index, arm); }
-                Some(_) => { routes.arm_tests.insert(at, branch_key(*branch)); }
+                Some(_) if branch_tests.contains(&at.block) => { routes.arm_tests.insert(at, branch_key(*branch)); }
+                // (Nor is a later arm's pattern or guard on the path of an
+                // arm that leads there by false edges only: `None => ..`
+                // before `Some(n) if key == n.key`. The guard's own arm
+                // names its lane, `Routes::in_arm`.)
+                Some(arm) if crate::facts::control::guarded_arm_attempt(tcx, body.location_to_hir_id(at), body.source_info(at).span)
+                    .is_some_and(|attempt| attempt.branch == *branch && attempt.index > arm.index) => {}
+                Some(arm) => { exit_paths.insert(index, arm); }
                 None => {}
             }
         }

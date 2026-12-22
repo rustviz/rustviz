@@ -1416,6 +1416,12 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
                     table.row_plan_cell(function, column, s.output)
                         .is_some_and(|c| c.reference_live() == Some(true)))) { continue; }
             if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
+            // (Below a fork the parent leg has no line, `None if line ==
+            // "quit"` after another arm: an arm's own dot on this row
+            // states the end.)
+            if boundaries.iter().any(|x: &ModelBoundary| x.row == *r1 && x.selection.is_dot()
+                && x.leg.0.len() > label.0.len() && x.leg.0.starts_with(&label.0)
+                && boundaries.iter().any(|f| f.structure == "fork" && f.row < *r1 && f.branch == Some(x.leg.0[label.0.len()].0))) { continue; }
             // (vfix14b NC8: the two observations straddle arms drawn on
             // their own legs, `match o { Some(x) if x.len() > 1 => { let
             // _r2 = r; } Some(_) => { … r … } None => {} }` observed at the

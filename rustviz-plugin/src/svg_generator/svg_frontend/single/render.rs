@@ -7371,6 +7371,8 @@ fn finalize_dots_and_render_arrows(
         bodies.iter().map(|b| (b.function.body.index, b.model.effect_ids.iter().map(|(id, _)| (id.clone(),
             (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
     } else { BTreeMap::new() };
+    // (A dot split in two has a second disk, which arrows also hop.)
+    let ports: Vec<_> = pending_dots.iter().filter(|d| !d.dead).filter_map(|d| d.exit_junction.filter(|&j| j == (d.x, d.y + 12))).collect();
     for dot in pending_dots {
         // (D41.1, lfH, Book c13_10: a dot whose every note is about a
         // macro's own panicking leg, narration that is off by default, adds
@@ -7480,7 +7482,7 @@ fn finalize_dots_and_render_arrows(
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
-    painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
+    painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).chain(ports).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     // Place Return OwnMarks ahead of Call OwnMarks on the same row so wide
     // return L-arrows take the inner gutter slot (bend_x = 44) rather than
