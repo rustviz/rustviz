@@ -140,7 +140,7 @@ impl Account<'_, '_> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         let from = self.events.iter().filter(|e| e.row == line).map(|e| e.ev.occurrence.at).next().or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
             .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
-        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, Said::Plain(self.delivered(f, c)))], line)).filter(|t| !t.is_empty())
+        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, Said::Plain(self.delivered(f, c, line)))], line)).filter(|t| !t.is_empty())
     }
 }
 
@@ -177,7 +177,11 @@ impl<'a> Account<'a, '_> {
                         let there = arms(first);
                         let head = self.body.basic_blocks.predecessors()[b].iter().any(|p| self.body.basic_blocks.dominators().dominates(b, *p));
                         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT ways meet at {b:?} for {line}-{to}: head {head} first {first:?} in {there:?} from {:?}", arms(from.0)); }
-                        if head || there.is_empty() || !arms(from.0).iter().all(|a| there.contains(a)) { return best; }
+                        // (Not where another arm of the same test ends.)
+                        let ends = self.body.basic_blocks.predecessors()[b].iter().filter(|p| !self.body[**p].is_cleanup).any(|p| self.arms_on(self.body.terminator_loc(*p), b).iter().any(|a| there.iter().any(|t| t.branch == a.branch && t.index != a.index)));
+                        // (Nor if the line has entered its arm already.)
+                        let entered = from.1.is_some_and(|n| self.facts.entered(from.0, Some(n.start_location())).is_some());
+                        if head || ends || entered || there.is_empty() || !arms(from.0).iter().all(|a| there.contains(a)) { return best; }
                         best = (b.start_location(), None);
                     }
                     b.start_location()
@@ -296,6 +300,12 @@ impl<'a> Account<'a, '_> {
         let spot = if matches!(m.kind, MarkKind::Line { beside: false }) {
             // (Not where the variable itself is gone.)
             self.beside(spot, line, to).filter(|s| column.first().is_some_and(|p| !matches!(self.content(p, *s, line), Some(super::ways::Told::One(super::ways::Content::Empty)) | None))).unwrap_or(spot)
+        } else { spot };
+        // What a line says holds between its rows. If its own point can't come
+        // to the next one (it lies where another way leaves), that row counts.
+        let below: Vec<Location> = self.points.range(line + 1..=to).flat_map(|(_, l)| l.iter().copied()).collect();
+        let spot = if matches!(m.kind, MarkKind::Line { beside: false }) && !below.is_empty() && !below.iter().any(|p| self.can_reach(spot.1.map_or(spot.0, |b| b.start_location()), *p)) {
+            below.first().map(|p| (*p, None)).filter(|s| column.first().is_some_and(|p| !matches!(self.content(p, *s, line), Some(super::ways::Told::One(super::ways::Content::Empty)) | None))).unwrap_or(spot)
         } else { spot };
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT line {name} {line}-{to} near {near:?} spot {spot:?}"); }
         // Walk on to the next sampled point, as long as nothing happens to the column.
@@ -441,7 +451,7 @@ impl Account<'_, '_> {
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
         let text = self.tell(items, line);
         if !text.is_empty() { return text; }
-        let from_call = !self.is_var(label);
+        let from_call = !self.is_var(label) && !label.starts_with('(');
         if matches!(m.kind, MarkKind::Arrow | MarkKind::Function) && from_call && m.on != Some(End::Returned) {
             if m.to == Some(End::Caller) {
                 use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};

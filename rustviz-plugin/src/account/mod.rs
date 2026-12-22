@@ -50,13 +50,14 @@ pub(crate) struct Account<'a, 'tcx> {
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
     alive: Option<keepers::Alive<'a>>,
+    touched: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, (Vec<Location>, Vec<ways::Spot>)>>,
     kept: std::cell::RefCell<BTreeMap<(usize, ways::Spot), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
 }
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, raw: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
         let body = &raw.body;
-        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), kept: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

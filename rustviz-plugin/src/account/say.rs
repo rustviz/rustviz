@@ -429,13 +429,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let holder = PlaceId { local: p.local, projection: p.projection[..deref].to_vec() };
         if !self.is_ref(&holder) { return None; }
         let root = self.column_name(base.local)?;
-        let name = self.facts.column(&holder).map_or(root, |c| c.name.as_str());
+        let name = self.place(Some(&holder), root, e.ev.occurrence.at);
         let lenders = self.targets(&holder, Some((e.ev.occurrence.at, None)), e.row);
         let sure = self.aims(&holder, (e.ev.occurrence.at, None), e.row, &lenders);
         Some(match sure {
-            Some((to, true)) => (self.shown(name), to, "inside"),
-            Some((to, false)) => (self.shown(name), to, "exact"),
-            None => (self.shown(name), lenders, "borrowed"),
+            Some((to, true)) => (name, to, "inside"),
+            Some((to, false)) => (name, to, "exact"),
+            None => (name, lenders, "borrowed"),
         })
     }
 
@@ -501,7 +501,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub fn event(&self, e: &Event<'_>, column: &[PlaceId], label: &str, rel: Rel) -> Option<Said> {
         let at = e.ev.occurrence.at;
         let place = e.ev.place.as_ref();
-        let me = self.shown(label);
+        let me = place.and_then(|p| column.iter().find(|c| c.local == p.local)).map_or_else(|| self.shown(label), |c| self.told_as(c.local, label));
         if rel == Rel::Whole { return self.with_whole(e, column.first()?, &me); }
         Some(Said::Plain(match &e.ev.fact {
             Fact::Init { path, from, reassign, .. } => match self.waits(e, place?.local) {
@@ -528,7 +528,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.events.iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return None; }
                 let x = self.place(place, path, at);
                 match self.target(e, to) {
-                    Some(t) if to != "<return>" => cap(&format!("{x} is copied {} {t}.", if call(to).is_some() { "into" } else { "to" })),
+                    Some(t) if to != "<return>" => cap(&format!("{x} is copied {} {t}.", if call(to).is_some() || self.into_call(at).is_some() { "into" } else { "to" })),
                     Some(_) if place.is_some_and(|p| self.is_ref(p)) => format!("{x} is copied to the caller, so what {x} points to stays borrowed while the result is used."),
                     Some(_) => format!("{x} is copied to the caller."),
                     None if self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)))) => format!("{x} is copied into a new value."),
@@ -797,6 +797,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let at = e.ev.occurrence.at;
         match e.ev.dest.as_ref() {
             Some(FactDest::Call(c)) => self.reaches_always(at, &[(*c, None)]).then(|| self.callee(to, *c)).flatten(),
+            Some(FactDest::Place(_)) if self.into_call(at).is_some() => self.into_call(at),
             Some(FactDest::Place(p) | FactDest::ClosurePlace(p)) if self.is_var(to) => {
                 let sites: Vec<_> = self.events.iter().filter(|i| matches!(i.ev.fact, Fact::Init { .. })
                     && i.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q))).map(|i| (i.ev.occurrence.at, None)).collect();
@@ -839,6 +840,22 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ if self.wrapped(e.ev.occurrence.at) || !matches!(e.ev.dest, Some(FactDest::Call(_) | FactDest::Operand(_) | FactDest::Temporary(_))) => (format!("{x} moves out here, into a value that is being built."), false),
             _ => (format!("{x} moves into this call."), false),
         }
+    }
+    /// The value is an argument of a call the source names, on its way to
+    /// where the call's result goes.
+    fn into_call(&self, at: Location) -> Option<String> {
+        use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
+        let StatementKind::Assign(a) = &self.body[at.block].statements.get(at.statement_index)?.kind else { return None };
+        let l = a.0.as_local().filter(|l| matches!(a.1, Rvalue::Use(..)) && !self.facts.bindings.locals.contains_key(l))?;
+        let mut b = at.block;
+        for _ in 0..12 {
+            let from = if b == at.block { at.statement_index + 1 } else { 0 };
+            if self.body[b].statements.iter().skip(from).any(|s| matches!(&s.kind, StatementKind::Assign(x) if match &x.1 { Rvalue::Aggregate(_, o) => o.iter().any(|o| o.place().is_some_and(|p| p.local == l)), Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) => o.place().is_some_and(|p| p.local == l), _ => false })) { return None; }
+            if let TerminatorKind::Call { args, .. } = &self.body[b].terminator().kind { if args.iter().any(|a| a.node.place().is_some_and(|p| p.local == l)) { return self.written_call(self.body.terminator_loc(b)); } }
+            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return None };
+            b = next;
+        }
+        None
     }
     /// The value goes into a tuple, struct or variant before the call.
     fn wrapped(&self, at: Location) -> bool {
@@ -1095,7 +1112,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             let root = l.lender_place.as_ref().map_or(x.clone(), |p| self.root(p));
             return Some(format!("The caller gets back {} reference into {}, so {root} stays borrowed while the result is used.",
-                if l.kind == FactBorrowKind::Shared { "an immutable" } else { "a mutable" }, x.trim_start_matches('*')));
+                if self.ty(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).and_then(|t| t.ref_mutability()).is_none_or(|m| m.is_not()) { "an immutable" } else { "a mutable" }, x.trim_start_matches('*')));
         }
         if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(x.trim_start_matches('*')) { return Some(format!("This call borrows {x} {how}{}.", if self.one_line(l) { ", only on this line" } else { "" })); }
         if self.looped(l) {
@@ -1231,6 +1248,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if let Some(f) = call(from) {
             return Some(match self.callee(from, at) {
                 Some(_) if self.shares(p) && f.rsplit("::").next() == Some("clone") => format!("{x} is one more {t} for the same value. The value itself isn’t cloned."),
+                Some(o) if o.ends_with(" operator") => format!("{x} gets the {t} that {o} returns.{kept}"),
                 Some(_) if !f.is_empty() && self.called(f, at).is_some() && self.callee(from, at).as_deref() != Some("the ?") => format!("{x} gets the {t} that {f} returns.{kept}"),
                 _ => format!("{x} now {verb} {}.{kept}", if t == "value" { "a value".into() } else { article(&t) }),
             });
@@ -1258,9 +1276,29 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// A call's result on its way into a larger value.
-    pub fn delivered(&self, f: &str, c: &crate::facts::ColumnInfo) -> String {
-        let (x, t) = (self.shown(&c.name), self.thing(&c.place));
-        if self.is_copy(&c.place) { format!("{x} gets the {t} that {f} returns.") } else { format!("The {t} that {f} returns moves into {x}.") }
+    pub fn delivered(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> String {
+        let x = self.shown(&c.name);
+        // The type the call itself returns: `Some(String::from("a"))` goes on as an Option.
+        let made = self.points.get(&line).into_iter().flatten().chain(&self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b)).collect::<Vec<_>>()).find_map(|l| {
+            let rustc_middle::mir::TerminatorKind::Call { func, destination, .. } = &self.body[l.block].terminator().kind else { return None };
+            let (d, _) = func.const_fn_def()?;
+            (self.tcx.item_name(d).as_str() == f.rsplit("::").next().unwrap_or(f) && self.row_at(*l) == line).then(|| PlaceId::local(destination.local))
+        });
+        let (own, theirs) = (self.thing(&c.place), made.as_ref().map(|p| self.thing(p)));
+        match theirs {
+            Some(t) if t == own && self.is_copy(&c.place) => format!("{x} gets the {t} that {f} returns."),
+            Some(t) if t == own || self.needs_drop(&c.place) && self.holds_type(&c.place, made.as_ref()) => format!("The {t} that {f} returns moves into {x}."),
+            _ => format!("{x} gets its value from what {f} returns."),
+        }
+    }
+    fn row_at(&self, l: Location) -> usize { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(l).span.source_callsite()).0 }
+    /// A value of the first place can hold one of the second's type.
+    fn holds_type(&self, p: &PlaceId, q: Option<&PlaceId>) -> bool {
+        let (Some(a), Some(b)) = (self.ty(p), q.and_then(|q| self.ty(q))) else { return false };
+        fn look<'t>(tcx: TyCtxt<'t>, a: rustc_middle::ty::Ty<'t>, b: rustc_middle::ty::Ty<'t>, deep: usize) -> bool {
+            a == b || deep < 4 && match a.kind() { TyKind::Adt(d, args) => d.all_fields().any(|f| look(tcx, tcx.erase_and_anonymize_regions(f.ty(tcx, args)), b, deep + 1)), TyKind::Tuple(f) => f.iter().any(|t| look(tcx, t, b, deep + 1)), _ => false }
+        }
+        look(self.tcx, a, b, 0)
     }
 
     /// A parameter where the function starts.
@@ -1326,7 +1364,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         };
         Some(match &told {
             // (Only code that never runs empties it: borrow checking counts that too.)
-            Told::One(Content::Has) if matches!(init, Init::Maybe | Init::Moved | Init::Unassigned) => Some(format!("You can’t use {x} here, because Rust also counts code that never runs.")),
+            Told::One(Content::Has) if matches!(init, Init::Maybe) && st.is_some_and(|st| st.cause.get(col) == Some(&crate::facts::availability::EmptyCause::Imaginary) || st.borrowck_maybe.contains(col)) => Some(format!("You can’t use {x} here, because Rust also counts code that never runs.")),
             Told::One(Content::Has) => None,
             Told::One(Content::Empty) => {
                 let before = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.contains(p)) && self.can_reach(i.ev.occurrence.at, spot.0));
@@ -1352,6 +1390,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let all = told.any();
                 let whole = all.iter().all(|c| matches!(c, Content::Has | Content::Parts(_)));
                 Some(if whole { format!("A part of {x} moved out on some of the ways here, so you can’t use {x} as a whole.") }
+                    else if all.iter().any(|c| matches!(c, Content::Parts(_))) && !all.iter().any(|c| matches!(c, Content::Has)) { format!("{x}’s value moved out, all of it or a part, so you can’t use {x} as a whole.") }
                     else if !all.iter().any(|c| matches!(c, Content::Has)) { format!("{x} has no value here, so you can’t use it.") }
                     else if !all.iter().any(|c| matches!(c, Content::Empty)) { format!("{x}’s value may have moved out, so you can’t use {x}.") }
                     else { format!("{x} has a value on only some of the ways here, so you can’t use it.") })
@@ -1378,6 +1417,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // values point says whether it is their own borrow.
         let ids: Vec<usize> = use_.iter().map(|l| l.loan).collect();
         let holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot).into_iter().filter(|h| self.let_ends(h.local).is_none_or(|r| r <= row)).collect();
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT borrowed {col} {row} at {spot:?} loans {ids:?} keepers {:?} holders {holders:?}", ids.iter().map(|l| (self.named_keepers(*l, spot), self.keepers(*l, spot, true))).collect::<Vec<_>>()); }
         use_.retain(|l| self.in_force(l.loan, spot));
         if use_.is_empty() { return Some(None); }
         use_.retain(|l| self.loan(l.loan).is_some_and(|i| self.span(i).is_some() && i.lender_place.is_some()));
@@ -1453,6 +1493,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut names: Vec<String> = vec![];
         let mut sure = true;
         for v in told.any() { let (n, s) = who(v); sure &= s; for n in n { if !names.contains(&n) { names.push(n); } } }
+        // (A collected value has it as well as the loop that goes on.)
+        let looping = |s: Spot| self.facts.iterators.iter().any(|i| ids.iter().any(|l| i.loans.contains(l) && self.keepers(*l, s, false).contains(&i.storage)));
+        if !names.is_empty() && !names.iter().any(|n| n == "the loop") && looping(spot) && !holders.iter().any(|h| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == h.local))) { names.push("the loop".into()); }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = "";
         let first = match &told {
@@ -1510,12 +1553,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn permission(&self, p: &PlaceId, col: &str, spot: Spot, row: usize) -> crate::facts::marks::Shows {
         use crate::facts::marks::Shows;
         if !matches!(self.content(p, spot, row), Some(Told::One(Content::Has)) | None) { return Shows::NoValue; }
-        let mut kinds: Vec<(usize, bool)> = self.facts.row_plan_points.values().chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten())
+        let mut kinds: Vec<(usize, bool)> = self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten())
             .filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind.is_exclusive())).collect();
         kinds.sort(); kinds.dedup();
         kinds.retain(|(l, _)| self.in_force(*l, spot) && self.loan(*l).and_then(|l| self.span(l)).and_then(|s| self.lent(&[s], spot, row)).is_some_and(|t| t.any().into_iter().any(|x| *x)));
         if kinds.iter().any(|k| k.1) { Shows::Lent } else if !kinds.is_empty() || self.ty(p).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not())) { Shows::ReadOnly } else { Shows::All }
     }
+    /// Its type has a lifetime: it can have held a borrow.
+    fn has_lifetime(&self, p: &PlaceId) -> bool { self.body.local_decls[p.local].ty.walk().any(|a| matches!(a.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)) || matches!(a.kind(), rustc_middle::ty::GenericArgKind::Type(t) if t.is_ref())) }
     /// What holds of a reference wherever it points.
     pub(super) fn plainly(&self, p: &PlaceId) -> Option<String> {
         self.is_ref(p).then(|| self.noun(p)).flatten().map(|n| format!("{} is {}.", self.place(Some(p), "", rustc_middle::mir::START_BLOCK.start_location()), article(&n)))
@@ -1562,8 +1607,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let keeps = if whole { self.targets(p, Some(spot), row) } else { vec![] };
         if let Some((b, _)) = self.borrows(p, &keeps, Some(spot), row) { return Some(format!("{x} {verb} {what} that {b}.")); }
         // Its borrow is over: another use would have to keep it alive.
-        if whole && !self.is_copy(p) && self.events.iter().any(|e| matches!(&e.ev.fact, Fact::BorrowEnd { holder, .. } if holder.split('.').next() == Some(col))
-            && self.can_reach(e.ev.occurrence.at, spot.0) && !self.refilled(e, p)) && !self.needs_drop(p) { return Some(format!("{x} isn’t used any more.")); }
+        if whole && !self.is_copy(p) && !self.needs_drop(p) && self.has_lifetime(p) && !self.read_again(p.local, spot) { return Some(format!("{x} isn’t used any more.")); }
         let behind = p.projection.contains(&EndProjection::Deref);
         Some(if mutable && !behind { format!("{x} {verb} {what}. You can read and change it.") }
             else if behind { match self.through(p) {

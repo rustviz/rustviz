@@ -487,6 +487,10 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn goes_on(&self, from: Point, to: Location, avoid: &[Point]) -> bool {
         self.next_of(from).into_iter().any(|s| self.slips(s, to, avoid))
     }
+    /// The arms that every way over this edge has taken.
+    pub(super) fn arms_on(&self, at: Location, to: BasicBlock) -> Vec<SourceArm> {
+        self.steps(at, Some(to.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
+    }
     /// The arms whose own code this place is in, by the source. (Code from a
     /// macro has no other tie to it.)
     pub(super) fn bodies_around(&self, l: Location) -> Vec<SourceArm> {

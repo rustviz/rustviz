@@ -65,6 +65,20 @@ impl Question for Last<'_, '_, '_> {
     fn answer(&self, s: &Self::State) -> Self::Value { s.0.then(|| s.1.clone()) }
 }
 
+/// Where a variable is read, and where it gets a whole new value or ends.
+struct Touches { of: Local, reads: Vec<Location>, writes: Vec<Point> }
+impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for Touches {
+    fn visit_local(&mut self, l: Local, how: rustc_middle::mir::visit::PlaceContext, at: Location) {
+        use rustc_middle::mir::visit::{MutatingUseContext as M, NonMutatingUseContext as N, NonUseContext as U, PlaceContext as C};
+        if l != self.of { return; }
+        match how {
+            C::MutatingUse(M::Store | M::Call | M::SetDiscriminant) | C::NonUse(U::StorageDead | U::StorageLive) => self.writes.push((at, None)),
+            C::NonUse(_) | C::MutatingUse(M::Drop) | C::NonMutatingUse(N::PlaceMention) => {}
+            _ => self.reads.push(at),
+        }
+    }
+}
+
 impl<'a, 'tcx> Account<'a, 'tcx> {
     fn alive(&self) -> Option<&Alive<'a>> { self.alive.as_ref() }
     /// rustc tracks this loan. (Not one through a shared reference.)
@@ -84,7 +98,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// Every variable and temporary that keeps this loan alive here.
     /// `rule`: by the rule rustc uses today, which knows one lifetime per
     /// variable for the whole function. It can keep a loan longer.
-    fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
+    pub(super) fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
         let Some(a) = self.alive() else { return BTreeSet::new() };
         let (held, lives) = match spot {
             (l, None) => (a.table.start_index(l), a.table.start_index(l)),
@@ -116,9 +130,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The variable's value is read again, on some way from here.
     pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
-        let Some(a) = self.alive() else { return true };
-        let at = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
-        a.out.var_live_on_entry.get(&a.table.start_index(at)).is_some_and(|l| l.contains(&v))
+        let from = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
+        let mut touched = self.touched.borrow_mut();
+        let (reads, writes) = &*touched.entry(v).or_insert_with(|| {
+            let mut t = Touches { of: v, reads: vec![], writes: vec![] };
+            for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { rustc_middle::mir::visit::Visitor::visit_basic_block_data(&mut t, b, d); }
+            (t.reads, t.writes)
+        });
+        // (`v = f(v)` reads it first.)
+        reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>()))
     }
     /// The variables that keep the loan when it ends at this event.
     pub(super) fn last_keepers(&self, e: &Event<'_>, loan: usize, span: &Span) -> Option<BTreeSet<Local>> {
