@@ -131,8 +131,9 @@ fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
 
 /// The row each `let`'s pattern gets its value on: the last one of what is
 /// right of the `=`. (MIR writes it on the pattern's own row.)
-fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<(rustc_span::Span, usize)> {
-    struct Lets<'tcx>(TyCtxt<'tcx>, Vec<(rustc_span::Span, usize)>);
+/// (And where every expression is written.)
+fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> (Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>) {
+    struct Lets<'tcx>(TyCtxt<'tcx>, Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>);
     impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Lets<'tcx> {
         fn visit_local(&mut self, l: &'tcx rustc_hir::LetStmt<'tcx>) {
             if let (Some(init), None, false) = (l.init, l.els, l.span.from_expansion()) {
@@ -140,10 +141,14 @@ fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<(rustc_span::Span
             }
             rustc_hir::intravisit::walk_local(self, l);
         }
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            self.2.push(e.span.source_callsite());
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
     }
-    let mut lets = Lets(tcx, Vec::new());
+    let mut lets = Lets(tcx, Vec::new(), Vec::new());
     if let Some(def) = body.source.def_id().as_local() { rustc_hir::intravisit::Visitor::visit_body(&mut lets, tcx.hir_body_owned_by(def)); }
-    lets.1
+    (lets.1, lets.2)
 }
 
 /// Whether the place can be changed when nothing restricts it.
@@ -171,7 +176,8 @@ fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool
         }
         variant = rustc_abi::FIRST_VARIANT;
     }
-    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
+    // (A variable that is a `&` keeps today's look: what it points to is read only.)
+    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, TyKind::Ref(..) if place.projection.is_empty() => false, _ => can }
 }
 
 /// A block's own `()`: nothing of it is written anywhere.
@@ -209,7 +215,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         to.retain(|b| seen.contains(b));
         to
     };
-    let lets = let_rows(tcx, body);
+    let (lets, exprs) = let_rows(tcx, body);
     let doms = body.basic_blocks.dominators();
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
@@ -223,17 +229,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     for &bb in &seen {
         let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
         if incoming.len() > 1 || incoming.iter().any(|&p| doms.dominates(bb, p)) {
-            // Where paths meet no code runs. A plain jump carries the span of
-            // what it leaves, so its last row is where that ends.
+            // Paths meet where the smallest expression that holds them all
+            // ends; a loop goes round where its jumps back end.
+            let spans = |back: bool| incoming.iter().filter(move |&&p| doms.dominates(bb, p) == back)
+                .map(|&p| body[p].terminator().source_info.span.source_callsite()).filter(|s| !s.is_dummy());
             let ends = |back: bool| incoming.iter().filter(|&&p| doms.dominates(bb, p) == back
                     && matches!(body[p].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseUnwind { .. }))
                 .map(|&p| body[p].terminator().source_info.span).filter(|s| !s.is_dummy()).map(|s| tcx.end_row_of(s.source_callsite()).0).max().unwrap_or(0);
-            // (So does the unit value stored there.)
-            let unit = body[bb].statements.iter().enumerate().take_while(|(i, s)| !matches!(s.kind, StatementKind::Assign(_))
-                    || facts.floor_exempt.contains(&Location { block: bb, statement_index: *i }))
-                .filter(|(_, s)| matches!(s.kind, StatementKind::Assign(_))).map(|(i, _)| rows.own_row(Location { block: bb, statement_index: i })).max().unwrap_or(0);
+            let all = spans(false).reduce(|a, b| a.with_lo(a.lo().min(b.lo())).with_hi(a.hi().max(b.hi())));
+            let whole = all.and_then(|all| exprs.iter().filter(|e| e.contains(all)).min_by_key(|e| e.hi().0 - e.lo().0)).map_or(0, |e| tcx.end_row_of(*e).0);
+            let meets = if whole > 0 { whole } else { ends(false) };
             entry.insert(bb, g.nodes.len());
-            g.nodes.push(Node { row: ends(false).max(unit).min(last), loop_end: ends(true).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
+            g.nodes.push(Node { row: meets.min(last), loop_end: ends(true).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
         }
         for i in 0..=body[bb].statements.len() {
             let loc = Location { block: bb, statement_index: i };
