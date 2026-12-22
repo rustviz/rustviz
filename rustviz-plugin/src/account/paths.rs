@@ -245,7 +245,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// the hidden one that `?` binds.
     pub(super) fn unwrapped(&self, ev: &Ev, from: &PlaceId) -> Option<&'static str> {
         let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == from.local)?;
-        if !self.tcx.hir_parent_iter(*id).take(3).any(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))) { return None; }
+        if !self.tcx.hir_parent_iter(*id).take(7).any(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))) { return None; }
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
             let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
@@ -257,10 +257,45 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
-    /// The edge out of a `for` loop when there is no next element.
+    /// The hidden `None => break` of a `for` loop.
+    fn no_more(&self, a: SourceArm) -> bool {
+        matches!(self.tcx.hir_node(a.branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, MatchSource::ForLoopDesugar)
+            if arms.get(a.index).is_some_and(|x| matches!(x.body.peel_blocks().kind, ExprKind::Break(..)))))
+    }
+    /// The very edge out of a `for` loop when there is no next element.
     pub(super) fn exhausted(&self, ev: &Ev) -> bool {
-        self.steps_of(ev).iter().rev().take(1).any(|s| matches!(s, Step::Arm(a) if matches!(self.tcx.hir_node(a.branch),
-            Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) if arms.get(a.index).is_some_and(|x| !x.pat.walk_short_binds())))))
+        self.facts.entered(ev.occurrence.at, ev.occurrence.successor).is_some_and(|a| self.no_more(a))
+    }
+
+    /// The value read here reaches the function's result on a straight way,
+    /// and the caller's loan in `param` never ends after it.
+    pub(super) fn handed_back(&self, from: Location, param: rustc_middle::mir::Local) -> bool {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind, RETURN_PLACE};
+        let Some(loan) = self.facts.loans.iter().find(|l| l.source == crate::facts::schema::LoanSource::Caller && l.lender_local == Some(param)) else { return false };
+        if self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { loan: k, .. } if k == loan.loan) && self.can_reach(from, e.ev.occurrence.at)) { return false; }
+        let mut carried: Vec<rustc_middle::mir::Local> = vec![];
+        let has = |c: &[rustc_middle::mir::Local], o: &Operand<'_>| o.place().is_some_and(|p| c.contains(&p.local));
+        let (mut b, mut i) = (from.block, from.statement_index);
+        for _ in 0..40 {
+            for (n, st) in self.body[b].statements.iter().enumerate().skip(i) {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                let here = b == from.block && n == from.statement_index;
+                let uses = here || match &a.1 {
+                    Rvalue::Use(o) | Rvalue::Cast(_, o, _) => has(&carried, o),
+                    Rvalue::Ref(_, _, p) => carried.contains(&p.local),
+                    Rvalue::Aggregate(_, ops) => ops.iter().any(|o| has(&carried, o)),
+                    _ => false,
+                };
+                if uses { if a.0.local == RETURN_PLACE { return true; } carried.push(a.0.local); }
+            }
+            let term = self.body[b].terminator();
+            if let TerminatorKind::Call { args, destination, .. } = &term.kind {
+                if args.iter().any(|a| has(&carried, &a.node)) { if destination.local == RETURN_PLACE { return true; } carried.push(destination.local); }
+            }
+            let [next] = graph::executable(self.body, b)[..] else { return false };
+            (b, i) = (next, 0);
+        }
+        false
     }
 
     fn declared_in(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
@@ -316,8 +351,8 @@ impl<'tcx> Account<'_, 'tcx> {
             Node::Expr(e) => match e.kind {
                 ExprKind::Loop(_, _, LoopSource::While, _) => Some(if a.index == 0 { "On each pass, " } else { "After the loop, " }.into()),
                 ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) => {
-                    let binds = arms.get(a.index)?.pat.walk_short_binds();
-                    Some(if binds { "On each pass, " } else { "After the last pass, " }.into())
+                    let _ = arms;
+                    Some(if self.no_more(a) { "After the last pass, " } else { "On each pass, " }.into())
                 }
                 _ if foreign => None,
                 ExprKind::Match(operand, arms, MatchSource::TryDesugar(_)) => {
@@ -367,13 +402,5 @@ impl<'tcx> Account<'_, 'tcx> {
             },
             _ => None,
         }
-    }
-}
-
-trait Binds { fn walk_short_binds(&self) -> bool; }
-impl Binds for rustc_hir::Pat<'_> {
-    /// The `Some(x)` arm of a `for` loop's hidden match, by its shape.
-    fn walk_short_binds(&self) -> bool {
-        matches!(self.kind, rustc_hir::PatKind::Struct(_, [_, ..], _) | rustc_hir::PatKind::TupleStruct(_, [_, ..], _))
     }
 }

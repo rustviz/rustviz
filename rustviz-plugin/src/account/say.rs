@@ -332,6 +332,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let x = self.place(place, path, at);
                 match self.target(e, to) {
                     Some(t) if to != "<return>" => cap(&format!("{t} gets a copy of {x}.")),
+                    Some(_) if place.is_some_and(|p| self.is_ref(p)) => format!("The caller gets back {x}, so what {x} points to stays borrowed while the result is used."),
                     Some(_) => format!("The caller gets a copy of {x}."),
                     None => format!("This only reads {x}."),
                 }
@@ -554,6 +555,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => self.keeper(l).map(|c| self.shown(&c.name)),
         };
         if let Some(r) = self.copied(l) {
+            if (1..=self.body.arg_count).contains(&r.local.as_usize()) && self.handed_back(at, r.local) {
+                let r = self.root(&r);
+                return Some(format!("The caller gets back a reference that comes from {r}, so {r} stays borrowed while the result is used."));
+            }
             let r = self.place(Some(&r), self.facts.column(&r).map_or(l.lender.trim_start_matches('*'), |c| c.name.as_str()), at);
             return Some(match (returned, by, keeper) {
                 (true, ..) => format!("The caller gets a copy of {r}."),

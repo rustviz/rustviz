@@ -73,6 +73,14 @@ impl Account<'_, '_> {
             if own { out.push_str(&s[..1].to_lowercase()); out.push_str(&s[1..]); } else { out.push_str(&s); }
             now = head;
         }
+        // Two fields leave together: what that means for the whole, once.
+        if let Some(i) = out.rfind(" You can’t use ") {
+            let tail = out[i..].split_inclusive(". ").next().unwrap_or("").trim_end().to_owned();
+            if tail.ends_with(" as a whole after this.") && out.matches(tail.as_str()).count() > 1 {
+                let keep = out.rfind(tail.as_str()).unwrap_or(0);
+                out = format!("{}{}", out[..keep].replace(tail.as_str(), ""), &out[keep..]);
+            }
+        }
         out
     }
 
@@ -164,7 +172,7 @@ impl<'a> Account<'a, '_> {
         // Walk on to the next sampled point, as long as nothing happens to the column.
         let mut at = match cut {
             SegmentPoint::Before(l) => l,
-            SegmentPoint::After(l) => { if let Some(s) = sampled(cut) { return (Some(l), Some(s)); } l.successor_within_block() }
+            SegmentPoint::After(l) => { if let Some(s) = sampled(cut) { return (Some(l.successor_within_block()), Some(s)); } l.successor_within_block() }
             SegmentPoint::Edge { to, .. } => { if let Some(s) = sampled(cut) { return (Some(to), Some(s)); } to }
         };
         for _ in 0..200 {
@@ -172,7 +180,7 @@ impl<'a> Account<'a, '_> {
             let touched = self.events.iter().any(|e| e.ev.occurrence.at == at && e.ev.place.as_ref().is_some_and(|p| self.rel(column, p).is_some())
                 && !matches!(e.ev.fact, Fact::Copy { .. }));
             if touched { break; }
-            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(at), Some(s)); }
+            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(at.successor_within_block()), Some(s)); }
             if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
             let next = crate::facts::graph::executable(self.body, at.block);
             let [one] = next[..] else { break };

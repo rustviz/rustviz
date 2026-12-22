@@ -10,7 +10,7 @@ for arg in sys.argv[1:]:
         want = set()
         for p in r.split(","):
             a, _, b = p.partition("-"); want |= set(range(int(a), int(b or a) + 1))
-    src = [p for p in Path("rustviz-plugin/tests").rglob(f.stem + ".rs")]
+    src = [p for p in [*Path("rustviz-plugin/tests").rglob(f.stem + ".rs"), *Path("cp90.artifacts/programs").glob(f.stem + ".rs")]]
     lines = src[0].read_text().split("\n") if src else []
     ms = marks(f); print("=====", f.stem)
     for n in range(1, len(lines) + 1):
