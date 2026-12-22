@@ -4372,11 +4372,11 @@ fn carry_path_nested_break_return() {
         "mixed_loop",
         include_str!("../../../rustviz-plugin/tests/loop_break_join_1296.rs"),
         |d| {
-            after_mixed_break(
-                d,
-                "s@L51:dot:branch_join",
-                "s@L52-53:line:full_privilege_uninit",
-            )
+            let after = "s@L52-53:line:full_privilege_uninit";
+            after_mixed_break(d, "s@L51:dot:branch_join", after);
+            // The join says nothing itself, the line out of it says why.
+            let words = port_id(d, after).attribute("data-tooltip-text").unwrap();
+            assert!(words.contains("may have been moved out on an earlier path"));
         },
     );
 }
