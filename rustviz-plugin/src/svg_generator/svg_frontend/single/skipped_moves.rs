@@ -267,9 +267,17 @@ pub(super) fn forks(
                 *edge = (turn, foot);
             }
         }
-        geometry.push((from, into));
         let way = entry(from, into, &a.segments[i + 1]);
-        pending.push(connector(d, rap, way));
+        // The later test of the condition can have drawn this way over.
+        let drawn = pending.iter().any(|p| {
+            matches!(p, PendingStroke::Arm(w) if w.decorative && w.hash == d.hash
+                && w.segments.first().is_some_and(|s| s.seg.p1.0 == from.0 && (from.1..=into.1).contains(&s.seg.p1.1))
+                && w.segments.last().is_some_and(|s| s.seg.p2.0 == into.0 && s.seg.p2.1 >= from.1))
+        });
+        if !drawn {
+            geometry.push((from, into));
+            pending.push(connector(d, rap, way));
+        }
     }
 }
 
