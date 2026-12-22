@@ -280,7 +280,7 @@ pub(super) fn connect(
             // pattern payload and break in the same arm. The view
             // still protects this place right up to the exit dot,
             // even when the cleanup shares the loop's join row.
-            if arm.breaks_to == Some(join)
+            if arm.breaks_past(join)
                 && cc.body.match_branches.contains(*key)
                 && !cc.rap.is_ref()
                 && arm.entry.as_ref().is_some_and(|p| p.shared)

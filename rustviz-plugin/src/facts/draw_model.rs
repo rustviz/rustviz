@@ -4426,6 +4426,12 @@ pub(crate) struct PlaceArm {
 }
 
 impl PlaceArm {
+    /// The arm's `break` goes to `join` or to a row below it. (In V2 the arms of
+    /// a match inside a loop meet on the match's own last row, above the loop's end.)
+    pub(crate) fn breaks_past(&self, join: usize) -> bool {
+        self.breaks_to.is_some_and(|end| end == join || end > join && crate::text_oracle::v2::enabled())
+    }
+
     /// Whether the arm's path never reaches its branch's join: it leaves
     /// (a `break`, a `return`, `PlaceArm::leaves` and `exits`) or diverges
     /// (`cut`) and has no edge into the join (`exit`). An arm one of whose

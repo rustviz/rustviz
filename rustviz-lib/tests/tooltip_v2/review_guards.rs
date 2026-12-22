@@ -50,7 +50,7 @@ fn unique_reference_moves_on_the_success_edge() {
     );
 }
 
-fn exit(name: &str, src: &str, decision: usize, tail: usize) {
+fn exit(name: &str, src: &str, decision: usize, join: usize, tail: usize) {
     // In the arm one can use x, but dropping it and using it again
     // fails E0382. At the tail x is out of scope (E0425). The while
     // example can still read the whole t there.
@@ -62,10 +62,20 @@ fn exit(name: &str, src: &str, decision: usize, tail: usize) {
             .attribute("data-rv-id")
             .is_some_and(|id| id.starts_with(&late))));
         let subject = at(doc, &format!("t@L{decision}:dot:exit_path_scope_end"));
-        let parent = at(
-            doc,
-            &format!("t@L{tail}:dot:static_reacquire+move+branch_join+owner_go_out_of_scope"),
-        );
+        // The arms meet on the last row of the match. In guardloop that
+        // is above the tail, the last row of the loop's body.
+        let parent = if join == tail {
+            at(
+                doc,
+                &format!("t@L{tail}:dot:static_reacquire+move+branch_join+owner_go_out_of_scope"),
+            )
+        } else {
+            at(doc, &format!("t@L{join}:dot:branch_join"));
+            at(
+                doc,
+                &format!("t@L{tail}:dot:static_reacquire+move+owner_go_out_of_scope"),
+            )
+        };
         for key in [replay::TEXT, replay::BRIEF] {
             let text = before.attribute(key).unwrap();
             let (receipt, drop) = text.split_once("moved from the String in t").expect(text);
@@ -95,11 +105,11 @@ fn exit(name: &str, src: &str, decision: usize, tail: usize) {
 }
 #[test]
 fn guard_moves_and_drops_before_the_while_exit() {
-    exit("guardloop", GUARDLOOP, 7, 10);
+    exit("guardloop", GUARDLOOP, 7, 9, 10);
 }
 #[test]
 fn earlier_continue_and_return_leave_distinct_for_exits() {
-    exit("guardjump", GUARDJUMP, 9, 13);
+    exit("guardjump", GUARDJUMP, 9, 13, 13);
 }
 
 #[test]

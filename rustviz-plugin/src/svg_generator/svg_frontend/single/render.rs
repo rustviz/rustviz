@@ -3884,7 +3884,7 @@ fn draw_column_fork_and_join_geometry(
             // If every nested arm jumps to this loop exit, their slants
             // cover the rest of the body. No inactive straight continuation.
             covered.extend(dividing(plan, &lane).into_iter().filter_map(|(_, n)| {
-                let leaves = !n.arms.is_empty() && n.arms.iter().all(|a| a.breaks_to == Some(join));
+                let leaves = !n.arms.is_empty() && n.arms.iter().all(|a| a.breaks_past(join));
                 (leaves && n.join.is_none()).then_some((n.fork?, join))
             }));
             covered.sort_unstable();
