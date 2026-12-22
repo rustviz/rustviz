@@ -319,7 +319,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
     let storage = &mut cursors.storage;
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
     let option_ref_region = |ty: Ty<'tcx>| env.option_ref_region(ty);
-    let executed_successors = |loc: Location| env.executed_successors(loc);
     let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
     let _ = (stores, evs, drop_route);
     // ---- per-row state ------------------------------------------------------------
@@ -405,7 +404,7 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
                 if next > row && !cx.rows.exit_only.contains(&to) && !cx.rows.early_exit.contains_key(&to)
                     && !cx.rows.shared_exits.get(&to).is_some_and(|sites| drop_route(to, sites) == DropRoute::ExitOnly) {
                     entries.entry(next).or_default().insert(to);
-                    if executed_successors(from).contains(&to) {
+                    if env.executes_edge(from, to) {
                         forward_edges.entry(row).or_default().push((from, to, next));
                     }
                 }
@@ -1423,10 +1422,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let is_join = |bb: rustc_middle::mir::BasicBlock| {
             preds[bb]
                 .iter()
-                .filter(|p| {
-                    let end = Location { block: **p, statement_index: body.basic_blocks[**p].statements.len() };
-                    !body.basic_blocks[**p].is_cleanup && cx.r.real_succs(end).iter().any(|s| s.block == bb)
-                })
+                .filter(|p| !body.basic_blocks[**p].is_cleanup && crate::facts::graph::executes(body, **p, bb))
                 .count()
                 > 1
         };

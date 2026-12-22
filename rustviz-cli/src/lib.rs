@@ -204,7 +204,9 @@ fn render_html(input: &Path, output: Option<&Path>, title: Option<&str>) -> Resu
     html.push_str(&code_panel);
     html.push_str("\n");
     html.push_str(&tl_panel);
-    html.push_str("\n  </div>\n  <script>\n");
+    html.push_str("\n  </div>\n");
+    html.push_str(&beside_the_figure(&rv));
+    html.push_str("  <script>\n");
     html.push_str(HELPERS_JS);
     html.push_str("\n  </script>\n</body>\n</html>\n");
 
@@ -212,6 +214,14 @@ fn render_html(input: &Path, output: Option<&Path>, title: Option<&str>) -> Resu
         .with_context(|| format!("failed to write {}", out_path.display()))?;
     eprintln!("wrote {}", out_path.display());
     Ok(())
+}
+
+/// What the figure leaves out, for whoever has only the page: the terminal's
+/// warnings and notes, in the form the mdBook preprocessor gives them.
+fn beside_the_figure(rv: &Rustviz) -> String {
+    let line = |class: &str, label: &str, text: &String| format!("  <p class=\"{class}\"><b>{label}:</b> {}</p>\n", html_escape(text));
+    let warnings = rv.warnings().iter().map(|w| line("rv-warning", "Warning", w));
+    warnings.chain(rv.notes().iter().map(|n| line("rv-note", "Note", n))).collect()
 }
 
 /// Inject a `class="…"` attribute into the leading `<svg …>` tag of

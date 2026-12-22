@@ -2,7 +2,7 @@
 //! callee never stores the supplied reference. Trace MIR writes separately.
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{BasicBlock, Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
-use rustc_middle::ty::{TyCtxt, TyKind};
+use rustc_middle::ty::{TyCtxt, TyKind, TypingEnv};
 use rustc_span::Symbol;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -130,7 +130,7 @@ pub(crate) fn result_ties<'tcx>(
             (&Projection::Variant(v), TyKind::Adt(adt, _)) if adt.is_enum() => { variant = Some(v); continue }
             (&Projection::Field(f), TyKind::Adt(adt, formal)) => {
                 let fields = &adt.variant(rustc_abi::VariantIdx::from_usize(variant.take().unwrap_or(0))).fields;
-                fields.get(rustc_abi::FieldIdx::from_usize(f))?.ty(tcx, formal)
+                super::type_parts::field_ty(tcx, TypingEnv::non_body_analysis(tcx, def), fields.get(rustc_abi::FieldIdx::from_usize(f))?, formal)
             }
             (&Projection::Field(f), TyKind::Tuple(fields)) => *fields.get(f)?,
             _ => return None,
@@ -194,7 +194,7 @@ pub(crate) fn result_ties<'tcx>(
             let TyKind::Ref(outer, formal, _) = sig.inputs()[i].kind() else { return false };
             let TyKind::Ref(_, referent, _) = args[i].node.ty(&body.local_decls, tcx).kind() else { return false };
             (outer.is_static() || own.0.contains(outer)) && !mentions(*formal, &own)
-                && !may_lead_to(tcx, *referent, pointee)
+                && !may_lead_to(tcx, body.typing_env(tcx), *referent, pointee)
         };
         if !tied.is_empty() && tied.iter().all(|&i| names(i)) { referents.extend(tied); }
     }
@@ -220,15 +220,15 @@ fn declared_bounds<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_hir::def_id::DefId) -> Ve
 /// its own data (a `Vec`'s or `Box`'s heap data is its own). A type that
 /// could hide a reference (a type parameter, an alias, a trait object, a
 /// closure, an ADT with lifetime parameters) might lead anywhere.
-fn may_lead_to<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>) -> bool {
+fn may_lead_to<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>) -> bool {
     match *ty.kind() {
-        TyKind::Ref(_, inner, _) => owns(tcx, inner, pointee, &mut Vec::new()) || may_lead_to(tcx, inner, pointee),
+        TyKind::Ref(_, inner, _) => owns(tcx, env, inner, pointee) || may_lead_to(tcx, env, inner, pointee),
         TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) | TyKind::Str | TyKind::Never => false,
-        TyKind::Array(elem, _) | TyKind::Slice(elem) => may_lead_to(tcx, elem, pointee),
-        TyKind::Tuple(fields) => fields.iter().any(|f| may_lead_to(tcx, f, pointee)),
+        TyKind::Array(elem, _) | TyKind::Slice(elem) => may_lead_to(tcx, env, elem, pointee),
+        TyKind::Tuple(fields) => fields.iter().any(|f| may_lead_to(tcx, env, f, pointee)),
         TyKind::Adt(adt, args) => tcx.generics_of(adt.did()).own_params.iter()
             .any(|p| matches!(p.kind, rustc_middle::ty::GenericParamDefKind::Lifetime))
-            || args.types().any(|t| may_lead_to(tcx, t, pointee)),
+            || args.types().any(|t| may_lead_to(tcx, env, t, pointee)),
         _ => true,
     }
 }
@@ -236,36 +236,33 @@ fn may_lead_to<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee:
 /// Whether a value of type `ty` holds another value of its own type in its
 /// own data (`struct Node { children: Vec<Node> }`): a place of that type
 /// inside it need not be the value itself.
-pub(crate) fn nests_itself<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> bool {
-    let ty = tcx.erase_and_anonymize_regions(ty);
-    let mut seen = vec![ty];
-    match *ty.kind() {
-        TyKind::Array(elem, _) | TyKind::Slice(elem) => owns(tcx, elem, ty, &mut seen),
-        TyKind::Tuple(fields) => fields.iter().any(|f| owns(tcx, f, ty, &mut seen)),
-        TyKind::Adt(adt, args) if adt.did().is_local() => adt.all_fields().any(|f| owns(tcx, f.ty(tcx, args), ty, &mut seen)),
-        TyKind::Adt(_, args) => args.types().any(|t| owns(tcx, t, ty, &mut seen)),
-        _ => false,
-    }
+pub(crate) fn nests_itself<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> bool {
+    let (ty, env) = (tcx.erase_and_anonymize_regions(ty), body.typing_env(tcx));
+    let mut parts = Vec::new();
+    own_parts(tcx, env, ty, &mut parts);
+    parts.into_iter().any(|part| owns(tcx, env, part, ty))
 }
 
 /// Whether a value of type `ty` holds a place of type `pointee` in its own
-/// data: itself, a field (of this crate's types; a library type's by its
-/// type arguments), an element.
-fn owns<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>,
-    seen: &mut Vec<rustc_middle::ty::Ty<'tcx>>) -> bool {
-    let ty = tcx.erase_and_anonymize_regions(ty);
-    if ty == pointee { return true; }
-    if seen.contains(&ty) { return false; }
-    seen.push(ty);
-    let found = match *ty.kind() {
-        TyKind::Array(elem, _) | TyKind::Slice(elem) => owns(tcx, elem, pointee, seen),
-        TyKind::Tuple(fields) => fields.iter().any(|f| owns(tcx, f, pointee, seen)),
-        TyKind::Adt(adt, args) if adt.did().is_local() => adt.all_fields().any(|f| owns(tcx, f.ty(tcx, args), pointee, seen)),
-        TyKind::Adt(_, args) => args.types().any(|t| owns(tcx, t, pointee, seen)),
-        _ => false,
-    };
-    seen.pop();
-    found
+/// data: itself or one of its `own_parts`, at any depth.
+fn owns<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>) -> bool {
+    super::type_parts::find(tcx.erase_and_anonymize_regions(ty), |part, parts| {
+        own_parts(tcx, env, part, parts);
+        (part == pointee).then_some(true)
+    })
+}
+
+/// What a value holds in its own data: the elements, the fields (of this
+/// crate's types; of a library type the values of its type arguments).
+fn own_parts<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, parts: &mut Vec<rustc_middle::ty::Ty<'tcx>>) {
+    match *ty.kind() {
+        TyKind::Array(elem, _) | TyKind::Slice(elem) => parts.push(elem),
+        TyKind::Tuple(fields) => parts.extend(fields.iter()),
+        TyKind::Adt(adt, args) if adt.did().is_local() => parts.extend(adt.all_fields().map(|f| super::type_parts::field_ty(tcx, env, f, args))),
+        TyKind::Adt(_, args) => parts.extend(args.types()),
+        _ => {}
+    }
+    parts.iter_mut().for_each(|t| *t = tcx.erase_and_anonymize_regions(*t));
 }
 
 /// A source argument whose value may be written behind a destination argument.

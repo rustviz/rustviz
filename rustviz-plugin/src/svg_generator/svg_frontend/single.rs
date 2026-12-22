@@ -569,7 +569,7 @@ pub(crate) fn array_copies<'tcx>(
         if installed.next().is_some() || !loan.holder_stores.iter().any(|st| stored(st) && st.complete) { continue; }
         let Some(lender_local) = loan.lender_local else { continue };
         let read_only = if column(loan) {
-            tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty).is_freeze(tcx, typing_env)
+            crate::facts::type_parts::is_freeze(tcx, typing_env, tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty))
         } else if bare_deref(loan) && loan.through.is_some() { false } else { continue };
         let active = &bindings[&location];
         let restrictions: BTreeSet<String> = facts.loans.iter().filter(|l| l.runs && l.source == LoanSource::Borrow
@@ -3165,7 +3165,7 @@ pub(crate) fn single_body<'tcx>(
                                 rustc_middle::ty::TyKind::Adt(adt, args) => {
                                     let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
                                     let Some(f) = adt.variant(v).fields.get(field_idx) else { return false };
-                                    f.ty(tcx, args)
+                                    crate::facts::type_parts::field_ty(tcx, body, f, args)
                                 }
                                 rustc_middle::ty::TyKind::Tuple(elems) => {
                                     let Some(t) = elems.get(*idx) else { return false };
@@ -3224,7 +3224,7 @@ pub(crate) fn single_body<'tcx>(
                             ty = match ty.kind() {
                                 rustc_middle::ty::TyKind::Adt(adt, args) => {
                                     let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
-                                    adt.variant(v).fields.get(field_idx)?.ty(tcx, args)
+                                    crate::facts::type_parts::field_ty(tcx, body, adt.variant(v).fields.get(field_idx)?, args)
                                 }
                                 rustc_middle::ty::TyKind::Tuple(elems) => *elems.get(*idx)?,
                                 rustc_middle::ty::TyKind::Closure(_, args) => *args.as_closure().upvar_tys().get(*idx)?,
@@ -3273,7 +3273,7 @@ pub(crate) fn single_body<'tcx>(
                             if !adt.is_box() && !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) {
                                 for v in adt.variants() {
                                     for f in &v.fields {
-                                        stack.push((f.ty(tcx, args), depth + 1));
+                                        stack.push((crate::facts::type_parts::field_ty(tcx, body, f, args), depth + 1));
                                     }
                                 }
                             }
@@ -13953,10 +13953,12 @@ pub(crate) fn collapsed_branches(vd: &VisualizationData, bodies: &[SingleBody]) 
 /// row below. Stacked arrow lane rows are computed separately from the exact
 /// arrows `model_arrow_events` draws (`timeline_panel::plan_arrow_stack_rows`).
 pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodies: &[SingleBody]) -> usize {
-    let body_cols = BodyColumns::from_registration(vd);
-        if bodies.iter().any(|b| b.fn_line == source_line) {
+        // (Only a branch that begins and ends on this line can need rows.)
+        let on_line = |b: &SingleBody| b.branches.values().any(|&(fork, join)| fork == Some(source_line) && join == Some(source_line));
+        if bodies.iter().any(|b| b.fn_line == source_line) || !bodies.iter().any(on_line) {
             return 0;
         }
+        let body_cols = BodyColumns::from_registration(vd);
 
         let mut var_arrows: Vec<(u64, u64)> = Vec::new();
         let mut collapsed_count = 0usize;

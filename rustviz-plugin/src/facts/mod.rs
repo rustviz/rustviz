@@ -65,6 +65,7 @@ pub mod table;
 pub(crate) mod value_flow;
 pub(crate) mod teaching;
 pub(crate) mod syntax_notes;
+pub(crate) mod type_parts;
 
 use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;

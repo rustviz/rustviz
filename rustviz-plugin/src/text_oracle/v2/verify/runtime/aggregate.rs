@@ -31,7 +31,7 @@ impl<'tcx> Tested<'tcx> {
     /// Whether nothing in the variant with this tag needs a drop.
     fn empty(&self, c: &Compiler<'_, 'tcx>, tag: u128) -> bool {
         !self.adt.has_dtor(c.tcx) && self.adt.discriminants(c.tcx).find(|(_, d)| d.val == tag).is_some_and(|(v, _)| {
-            self.adt.variant(v).fields.iter().all(|f| !f.ty(c.tcx, self.args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)))
+            self.adt.variant(v).fields.iter().all(|f| !crate::facts::type_parts::field_ty(c.tcx, c.mir, f, self.args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)))
         })
     }
 

@@ -1357,12 +1357,13 @@ impl ArrowPass {
     }
 
     fn budget_spent(&self) -> bool {
-        self.budget.borrow().as_ref().is_some_and(|b|
+        self.budget.borrow().as_ref().is_some_and(|b| b.pairs >= FIGURE_PAIRS ||
             b.row.is_some_and(|r| b.probes.get(&(b.stage, r)).copied().unwrap_or(0) >= b.per_row))
     }
 
-    fn budget_charge_probe(&self) {
+    fn budget_charge_probe(&self, arrows: usize) {
         if let Some(b) = self.budget.borrow_mut().as_mut() {
+            b.pairs += arrows * arrows;
             if let Some(r) = b.row { *b.probes.entry((b.stage, r)).or_default() += 1; }
         }
     }
@@ -1379,8 +1380,8 @@ impl ArrowPass {
     fn budget_report(&self, stage: &str) {
         if let Some(b) = self.budget.borrow().as_ref() {
             let spent: Vec<_> = b.probes.iter().filter(|(_, n)| **n >= b.per_row).map(|(r, _)| *r).collect();
-            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows; spent {:?}", b.probes.values().sum::<usize>(),
-                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), spent);
+            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows, {} arrow pairs; spent {:?}", b.probes.values().sum::<usize>(),
+                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), b.pairs, spent);
         }
     }
 }
@@ -1478,11 +1479,18 @@ impl Bundles {
 /// arrows, and how many improvements of them it may keep.
 const ROW_PROBES: usize = 300;
 const ROW_STEPS: usize = 24;
+/// How many pairs of arrows all probe drawings of a figure may compare. Each
+/// probe draws the whole figure and looks at each arrow beside each other,
+/// so a file with a hundred functions would spend a minute on tracks that
+/// differ in one of them. Then every row keeps the best drawing so far.
+const FIGURE_PAIRS: usize = 100_000_000;
 
 /// D59 (lanerev §3.1): the arrow search's budget, row by row.
 #[derive(Default)]
 struct ArrowBudget {
     per_row: usize,
+    /// Pairs of arrows compared by probes so far (`FIGURE_PAIRS`).
+    pairs: usize,
     stage: Option<RouteRepair>,
     row: Option<usize>,
     probes: BTreeMap<(Option<RouteRepair>, usize), usize>,
@@ -4940,11 +4948,11 @@ fn probe_arrows(
 ) -> Vec<Drawn> {
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
-    ctx.arrows.budget_charge_probe();
     dots.lanes.probing = true;
     dots.lanes.drawn.clear();
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry, ctx);
     dots.lanes.probing = false;
+    ctx.arrows.budget_charge_probe(dots.lanes.drawn.len());
     std::mem::take(&mut dots.lanes.drawn)
 }
 

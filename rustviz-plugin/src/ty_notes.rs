@@ -45,7 +45,7 @@ pub fn rc_fields_kind<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx
   let rustc_middle::ty::TyKind::Adt(_, args) = ty.kind() else { return None };
   let mut kind = None;
   for field in adt.all_fields() {
-    let fty = field.ty(tcx, args);
+    let fty = crate::facts::type_parts::field_ty(tcx, env, field, args);
     if !needs_drop_in(tcx, fty, env) { continue; }
     let k = rc_kind(tcx, fty)?;
     if kind.is_some_and(|o| o != k) { return None; }
@@ -197,7 +197,7 @@ fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>
   let mut some_variant_many = false;
   for v in def.variants() {
     let held: Vec<String> = v.fields.iter()
-      .map(|f| tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new(f.ty(tcx, args))))
+      .map(|f| crate::facts::type_parts::field_ty(tcx, env, f, args))
       .filter(|t| needs_drop_in(tcx, *t, env))
       .map(|t| if t.is_box() { "boxed value".to_owned() } else { short_ty_name(tcx, t) })
       .collect();
@@ -251,8 +251,8 @@ pub fn ty_has_interior_mut<'tcx>(
       TyKind::Adt(def, args) => {
         if def.is_unsafe_cell() { return InteriorMut::Yes; }
         let mut parts: Vec<Ty<'tcx>> = args.types().collect();
-        if def.did().is_local() || !tcx.erase_and_anonymize_regions(ty).is_freeze(tcx, env) {
-          parts.extend(def.all_fields().map(|f| f.ty(tcx, args)));
+        if def.did().is_local() || !crate::facts::type_parts::is_freeze(tcx, env, tcx.erase_and_anonymize_regions(ty)) {
+          parts.extend(def.all_fields().map(|f| crate::facts::type_parts::field_ty(tcx, env, f, args)));
         }
         any(parts.into_iter().map(|t| go(tcx, env, t, depth + 1, seen)))
       }

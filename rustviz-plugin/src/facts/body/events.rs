@@ -418,7 +418,7 @@ fn record_scope<'a, 'bwf, 'tcx>(
                 && sites.iter().all(|&at| source_slots.fieldless_at(original_location(at), after, *place)),
             may_have_empty_variant: match place.ty(&body.local_decls, tcx).ty.kind() {
                 TyKind::Adt(def, args) if def.is_enum() && !def.has_dtor(tcx) => def.variants().iter()
-                    .any(|variant| variant.fields.iter().all(|field| !ty_info(field.ty(tcx, args)).1)),
+                    .any(|variant| variant.fields.iter().all(|field| !ty_info(crate::facts::type_parts::field_ty(tcx, body, field, args)).1)),
                 _ => false,
             },
             field_order: place.projection.iter().filter_map(|e| match e {

@@ -154,9 +154,7 @@ fn transfers<'tcx>(
             if matches!(k, BorrowKind::Shared | BorrowKind::Mut { kind: MutBorrowKind::Default }) {
                 writeln!(out, "DIRECT_REF {bb} {i}").unwrap();
             }
-            if matches!(k, BorrowKind::Shared) && tcx
-                .erase_and_anonymize_regions(p.ty(body, tcx).ty)
-                .is_freeze(tcx, body.typing_env(tcx)) {
+            if matches!(k, BorrowKind::Shared) && crate::facts::type_parts::is_freeze(tcx, body.typing_env(tcx), tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)) {
                 writeln!(out, "FROZEN_REF {bb} {i}").unwrap();
             }
             let mode = if matches!(k, BorrowKind::Mut { .. }) {
@@ -465,14 +463,14 @@ pub(super) fn extract<'tcx>(
             writeln!(p.0, "NEEDS_DROP {} 0", l.index()).unwrap();
             // A parameter destructured by a pattern can have a drawn
             // column but no user-variable declaration of its own.
-            if l.index() > 0 && l.index() <= body.arg_count && owns_payload(tcx, d.ty, &mut 64) {
+            if l.index() > 0 && l.index() <= body.arg_count && owns_payload(tcx, body.typing_env(tcx), d.ty, &mut 64) {
                 writeln!(p.0, "PARAM_DROP {} 1", l.index()).unwrap();
             }
         }
         if let ty::Ref(_, target, mutability) = d.ty.kind() {
             let ty = tcx.erase_and_anonymize_regions(*target);
             let resource = ty.needs_drop(tcx, body.typing_env(tcx))
-                && owns_payload(tcx, ty, &mut 64);
+                && owns_payload(tcx, body.typing_env(tcx), ty, &mut 64);
             if d.is_user_variable() {
                 writeln!(p.0, "TARGET {} {}", l.index(), resource as u8).unwrap();
             }
@@ -816,7 +814,7 @@ fn binding_types<'tcx>(
             }
         }
         let copy = tcx.type_is_copy_modulo_regions(env, ty);
-        let resource = ty.needs_drop(tcx, env) && owns_payload(tcx, ty, &mut 64);
+        let resource = ty.needs_drop(tcx, env) && owns_payload(tcx, env, ty, &mut 64);
         if depth == 0 {
             // Naming a field of a Drop type for a conditional loan
             // doesn't permit disassembling it into independent owners.
@@ -871,7 +869,7 @@ fn binding_types<'tcx>(
             }
             ty::Adt(a, args) if a.did().is_local() && a.is_struct() && !a.has_dtor(tcx) => {
                 for (i, field) in a.non_enum_variant().fields.iter().enumerate().take(remaining) {
-                    push(i, field.name.to_string(), field.ty(tcx, args));
+                    push(i, field.name.to_string(), crate::facts::type_parts::field_ty(tcx, env, field, args));
                 }
             }
             _ => {}
@@ -885,6 +883,7 @@ fn binding_types<'tcx>(
 
 fn owns_payload<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    env: rustc_middle::ty::TypingEnv<'tcx>,
     ty: rustc_middle::ty::Ty<'tcx>,
     budget: &mut usize,
 ) -> bool {
@@ -902,11 +901,11 @@ fn owns_payload<'tcx>(
                 || (!a.variants().is_empty()
                     && a.variants()
                         .iter()
-                        .all(|v| v.fields.iter().any(|f| owns_payload(tcx, f.ty(tcx, args), budget))))
+                        .all(|v| v.fields.iter().any(|f| owns_payload(tcx, env, crate::facts::type_parts::field_ty(tcx, env, f, args), budget))))
         }
-        ty::Closure(_, args) => owns_payload(tcx, args.as_closure().tupled_upvars_ty(), budget),
-        ty::Tuple(ts) => ts.iter().any(|t| owns_payload(tcx, t, budget)),
-        ty::Array(elem, n) => n.try_to_target_usize(tcx).is_some_and(|n| n > 0) && owns_payload(tcx, elem, budget),
+        ty::Closure(_, args) => owns_payload(tcx, env, args.as_closure().tupled_upvars_ty(), budget),
+        ty::Tuple(ts) => ts.iter().any(|t| owns_payload(tcx, env, t, budget)),
+        ty::Array(elem, n) => n.try_to_target_usize(tcx).is_some_and(|n| n > 0) && owns_payload(tcx, env, elem, budget),
         _ => false,
     }
 }

@@ -168,7 +168,7 @@ impl NllRows {
     /// `row`: the body's row of a MIR location (its row model's).
     pub(crate) fn new<'tcx>(body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
         names: &BTreeMap<Local, String>, row: &dyn Fn(Location) -> usize) -> Self {
-        let Some(nll) = NllUses::new(bwf) else { return NllRows::default() };
+        let Some(nll) = crate::portable::nll_uses(bwf) else { return NllRows::default() };
         // (Only locals a tooltip can name: a binding with a non-empty name.)
         let names: BTreeMap<Local, String> = names.iter().filter(|(_, n)| !n.is_empty()).map(|(l, n)| (*l, n.clone())).collect();
         let mut locs: Vec<Location> = Vec::new();

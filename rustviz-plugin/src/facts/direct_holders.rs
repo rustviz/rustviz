@@ -100,7 +100,7 @@ pub(super) fn operand_place<'tcx>(
         (AggregateKind::Adt(_, variant, ..), TyKind::Adt(def, args)) if !def.is_union() => {
             let v = def.variant(*variant);
             let base = if def.is_enum() { tcx.mk_place_downcast(place, *def, *variant) } else { place };
-            Some(tcx.mk_place_field(base, f, crate::portable::field_ty(tcx, body, v.fields.get(f)?, args)))
+            Some(tcx.mk_place_field(base, f, crate::facts::type_parts::field_ty(tcx, body, v.fields.get(f)?, args)))
         }
         (AggregateKind::Array(_), TyKind::Array(_, len)) => {
             Some(element(tcx, place, f.index() as u64, len.try_to_target_usize(tcx)?))
@@ -122,27 +122,21 @@ impl<'tcx> HoldsReference<'tcx> {
         if let Some(&known) = self.0.get(&ty) {
             return known;
         }
-        let mut seen = HashSet::from([ty]);
-        let mut looked = vec![ty];
-        let mut work = vec![ty];
-        let mut found = false;
-        while let Some(t) = work.pop() {
-            // (A type can also name ever larger ones: `Nest<(T, T)>` inside
-            // `Nest<T>`. Then stop looking; `MAX_SLOTS` still bounds the walk.)
-            if t.is_ref() || self.0.get(&t) == Some(&true) || seen.len() > 4096 {
-                found = true;
-                break;
-            }
-            let mut part = |t| if seen.insert(t) { looked.push(t); work.push(t) };
-            match t.kind() {
-                TyKind::Tuple(fields) => fields.iter().for_each(&mut part),
+        let mut looked = Vec::new();
+        let found = super::type_parts::find(ty, |part, parts| {
+            looked.push(part);
+            match part.kind() {
+                _ if part.is_ref() => return Some(true),
+                _ if self.0.contains_key(&part) => return self.0.get(&part).copied(),
+                TyKind::Tuple(fields) => parts.extend(fields.iter()),
                 TyKind::Adt(def, args) if !def.is_union() && !def.is_box() =>
-                    def.all_fields().for_each(|f| part(crate::portable::field_ty(tcx, body, f, args))),
-                TyKind::Closure(_, args) => args.as_closure().upvar_tys().iter().for_each(&mut part),
-                TyKind::Array(t, _) => part(*t),
+                    parts.extend(def.all_fields().map(|f| super::type_parts::field_ty(tcx, body, f, args))),
+                TyKind::Closure(_, args) => parts.extend(args.as_closure().upvar_tys().iter()),
+                TyKind::Array(t, _) => parts.push(*t),
                 _ => {}
             }
-        }
+            None
+        });
         if !found {
             // (Nothing below `ty` has one either.)
             self.0.extend(looked.into_iter().map(|t| (t, false)));
@@ -199,7 +193,7 @@ pub(super) fn reference_slots<'tcx>(
                 for (v, variant) in def.variants().iter_enumerated() {
                     let base = if def.is_enum() { tcx.mk_place_downcast(place, *def, v) } else { place };
                     for (f, field) in variant.fields.iter_enumerated() {
-                        let ty = crate::portable::field_ty(tcx, body, field, args);
+                        let ty = crate::facts::type_parts::field_ty(tcx, body, field, args);
                         visit(tcx, body, tcx.mk_place_field(base, f, ty), ty, offsets, parents, holds, out);
                     }
                 }
@@ -280,17 +274,17 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         use super::semantics::Occupancy;
         let mut slots = Vec::new();
         reference_slots(self.stores.tcx, self.stores.body, place, offsets, &mut slots);
-        fn transparent<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, seen: &mut Vec<Ty<'tcx>>, passed: &mut HashSet<Ty<'tcx>>) -> bool {
+        fn transparent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, seen: &mut Vec<Ty<'tcx>>, passed: &mut HashSet<Ty<'tcx>>) -> bool {
             // (The first part that isn't ends the walk: a type looked at before passed.)
             if passed.contains(&ty) { return true; }
             if seen.contains(&ty) { return false; }
             seen.push(ty);
             let result = match ty.kind() {
                 TyKind::Ref(..) => true,
-                TyKind::Tuple(fields) => fields.iter().all(|t| transparent(tcx, t, seen, passed)),
-                TyKind::Array(t, _) => transparent(tcx, *t, seen, passed),
+                TyKind::Tuple(fields) => fields.iter().all(|t| transparent(tcx, body, t, seen, passed)),
+                TyKind::Array(t, _) => transparent(tcx, body, *t, seen, passed),
                 TyKind::Adt(def, args) if !def.is_union() && !def.is_box() =>
-                    def.all_fields().all(|f| transparent(tcx, f.ty(tcx, args), seen, passed)),
+                    def.all_fields().all(|f| transparent(tcx, body, super::type_parts::field_ty(tcx, body, f, args), seen, passed)),
                 TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => true,
                 _ => false,
             };
@@ -299,7 +293,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             result
         }
         let mut complete = !slots.is_empty() && !boundaries.is_empty()
-            && transparent(self.stores.tcx, place.ty(self.stores.body, self.stores.tcx).ty, &mut Vec::new(), &mut HashSet::new());
+            && transparent(self.stores.tcx, self.stores.body, place.ty(self.stores.body, self.stores.tcx).ty, &mut Vec::new(), &mut HashSet::new());
         let mut definite = complete;
         let mut loans = BTreeSet::new();
         for slot in slots {

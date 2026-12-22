@@ -32,8 +32,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput, PoloniusOutput};
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_middle::mir::Body;
-use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt};
+use rustc_middle::ty::{self, TyCtxt};
 use rustc_middle::util::Providers;
 
 /// The single compiler-session bridge required by rustc's bare-`fn` query/hook
@@ -47,6 +46,8 @@ struct CompilerSession {
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
   /// Bodies rustc itself doesn't borrow-check (`has_body`).
   unchecked: std::collections::BTreeSet<u32>,
+  /// Whether a function (by its root body) is `too_large`.
+  too_large: BTreeMap<u32, bool>,
   /// Functions RustViz panicked on (`leave_out`).
   left_out: std::collections::BTreeSet<u32>,
 }
@@ -54,6 +55,8 @@ struct CompilerSession {
 struct CapturedBody {
   facts: Pin<Box<BodyWithBorrowckFacts<'static>>>,
   full: OnceCell<Rc<PoloniusOutput>>,
+  /// `nll_uses`.
+  uses: OnceCell<Option<Rc<crate::facts::nll_uses::NllUses>>>,
 }
 
 thread_local! {
@@ -61,6 +64,7 @@ thread_local! {
     borrowck_facts: BTreeMap::new(),
     unreachable_built: BTreeMap::new(),
     unchecked: std::collections::BTreeSet::new(),
+    too_large: BTreeMap::new(),
     left_out: std::collections::BTreeSet::new(),
   }) };
 }
@@ -81,6 +85,7 @@ pub(crate) fn clear_session() {
     s.borrowck_facts.clear();
     s.unreachable_built.clear();
     s.unchecked.clear();
+    s.too_large.clear();
     s.left_out.clear();
   });
 }
@@ -139,24 +144,12 @@ fn mir_borrowck(
       s.borrow_mut()
         .borrowck_facts
         .entry(def_id.local_def_index.as_u32())
-        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new() });
+        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), uses: OnceCell::new() });
     });
   }
   let mut providers = Providers::default();
   rustc_borrowck::provide(&mut providers.queries);
   (providers.queries.mir_borrowck)(tcx, def_id)
-}
-
-/// The type of `field` in a value of its struct or enum with arguments
-/// `args`, as `body` sees it. A field can be declared with a type the
-/// program only names (`offsets: <Global<[u32; 2]> as DataBind>::Data`):
-/// a place made with that name panics in `Place::ty` at the next step
-/// (`d.offsets[0]`), so resolve it as rustc does for its own places.
-pub(crate) fn field_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, field: &ty::FieldDef, args: ty::GenericArgsRef<'tcx>) -> ty::Ty<'tcx> {
-  let declared = field.ty(tcx, args);
-  if !declared.has_aliases() { return declared; }
-  let env = ty::TypingEnv::non_body_analysis(tcx, body.source.def_id());
-  tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(declared)).unwrap_or(declared)
 }
 
 /// Whether `def_id` has a body `get_body_with_borrowck_facts` can give:
@@ -216,25 +209,63 @@ pub(crate) fn get_body_with_borrowck_facts<'tcx>(
 /// 7,430 programs under 5.1 million.
 const MAX_POLONIUS_WORK: usize = 15_000_000;
 
-/// What predicts the time of a solve best: the engine asks for every place
-/// at every point whether it may be initialized, and relates lifetimes.
+/// What predicts the time and memory of a solve best. The engine asks for
+/// every place at every point whether it may be initialized. And at every
+/// point it relates each lifetime to all it must outlive, through others: it
+/// joins every pair of them in each one between. Most lifetimes are related
+/// to a few others. But twenty-four `let x: &'static u8 = ..;` make 72 that
+/// all outlive each other, at each of 436 points: 165 million joins and 2 GB
+/// in a function of 24 lines.
 fn polonius_work(input: &PoloniusInput) -> usize {
-  input.cfg_edge.len() * (input.path_is_var.len() + input.child_path.len()) + 2 * input.subset_base.len()
+  let places = input.cfg_edge.len() * (input.path_is_var.len() + input.child_path.len()) + 2 * input.subset_base.len();
+  if places > MAX_POLONIUS_WORK { return places; }
+  let mut outlives: Vec<_> = input.subset_base.iter().map(|&(a, b, point)| (point, a.as_u32(), b.as_u32())).collect();
+  outlives.sort_unstable();
+  // (Most points have the relations of the point before.)
+  let mut points: BTreeMap<Vec<(u32, u32)>, usize> = BTreeMap::new();
+  for here in outlives.chunk_by(|x, y| x.0 == y.0) {
+    *points.entry(here.iter().map(|&(_, a, b)| (a, b)).collect()).or_default() += 1;
+  }
+  let joins: usize = points.iter().map(|(outlives, points)| {
+    let (mut incoming, mut outgoing) = (BTreeMap::<u32, usize>::new(), BTreeMap::<u32, usize>::new());
+    for here in outlives.chunk_by(|x, y| x.0 == y.0) {
+      let from = here[0].0;
+      let (mut seen, mut work) = (std::collections::BTreeSet::new(), vec![from]);
+      while let Some(at) = work.pop() {
+        let first = outlives.partition_point(|&(a, _)| a < at);
+        work.extend(outlives[first..].iter().take_while(|&&(a, _)| a == at).map(|&(_, b)| b).filter(|&b| seen.insert(b)));
+      }
+      outgoing.insert(from, seen.len());
+      for to in seen { *incoming.entry(to).or_default() += 1; }
+    }
+    points * outgoing.iter().map(|(at, out)| out * incoming.get(at).copied().unwrap_or(0)).sum::<usize>()
+  }).sum();
+  places + joins / LIFETIME_JOINS
 }
+/// How many joins of lifetimes take the time of one place at one point.
+const LIFETIME_JOINS: usize = 7;
 
 /// Whether the function `def_id` is in, closures included, is too large to
 /// draw. Its facts would take minutes and more memory than there is, so the
 /// function is left out and the page says so (`TOO_LARGE`). Known before
 /// the first solve. (`RV3_MAX_WORK`: a smaller bound, for tests.)
 pub(crate) fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
+  let key = root.local_def_index.as_u32();
+  if let Some(known) = SESSION.with(|s| s.borrow().too_large.get(&key).copied()) { return known; }
   let bound = std::env::var("RV3_MAX_WORK").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_POLONIUS_WORK);
-  let root = tcx.typeck_root_def_id(def_id.to_def_id());
-  let _ = tcx.mir_borrowck(root.expect_local());
-  SESSION.with(|s| s.borrow().borrowck_facts.iter().any(|(&index, body)| {
-    let id = LocalDefId { local_def_index: rustc_span::def_id::DefIndex::from_u32(index) };
-    tcx.typeck_root_def_id(id.to_def_id()) == root
-      && body.facts.input_facts.as_deref().is_some_and(|input| polonius_work(input) > bound)
-  }))
+  let _ = tcx.mir_borrowck(root);
+  SESSION.with(|s| {
+    let session = &mut *s.borrow_mut();
+    // (The solves of a function's closures are all kept until it is drawn.)
+    let work: usize = session.borrowck_facts.iter().filter(|(index, _)| {
+      let id = LocalDefId { local_def_index: rustc_span::def_id::DefIndex::from_u32(**index) };
+      tcx.typeck_root_def_id(id.to_def_id()) == root.to_def_id()
+    }).filter_map(|(_, body)| body.facts.input_facts.as_deref()).map(polonius_work).sum();
+    let large = work > bound;
+    session.too_large.insert(key, large);
+    large
+  })
 }
 
 /// From now on, leave out the function `def_id` is in, closures included
@@ -248,6 +279,16 @@ pub(crate) fn leave_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
 pub(crate) fn left_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
   SESSION.with(|s| s.borrow().left_out.contains(&root.local_def_index.as_u32()))
+}
+
+/// `NllUses` of a body, built once: a function has hundreds of borrow ends
+/// that ask, and each building reads all of the borrow checker's input.
+pub(crate) fn nll_uses(bwf: &BodyWithBorrowckFacts<'_>) -> Option<Rc<crate::facts::nll_uses::NllUses>> {
+  let key = bwf.body.source.def_id().expect_local().local_def_index.as_u32();
+  SESSION.with(|s| {
+    s.borrow().borrowck_facts.get(&key).filter(|b| std::ptr::eq(&*b.facts as *const _ as *const (), bwf as *const _ as *const ()))
+      .map(|b| b.uses.get_or_init(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new)).clone())
+  }).unwrap_or_else(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new))
 }
 
 /// The full Polonius relations on rustc's unmodified input. Both the

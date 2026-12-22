@@ -491,7 +491,7 @@ impl<'tcx> Replay<'tcx> {
                     ty::Adt(adt, args)
                         if adt.is_struct() && !adt.has_dtor(c.tcx) && !adt.is_manually_drop() =>
                     {
-                        adt.non_enum_variant().fields.get(i)?.ty(c.tcx, args)
+                        crate::facts::type_parts::field_ty(c.tcx, c.mir, adt.non_enum_variant().fields.get(i)?, args)
                     }
                     ty::Tuple(ts) => *ts.get(i.index())?,
                     ty::Closure(id,args) if q.local.index()==1 && *id==c.mir.source.def_id() &&
