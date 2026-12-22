@@ -9,6 +9,7 @@ use rustc_middle::mir::Local;
 #[derive(Default)]
 pub(in super::super) struct Paint {
     pub(in super::super) unwind_owners: BTreeSet<usize>,
+    pub(super) freed_boxes: BTreeSet<usize>,
     pub(super) empty_forks:BTreeSet<usize>,
     pub(in super::super) fields: BTreeMap<usize, verify::FieldWrite>,
     pub(in super::super) mutable: BTreeMap<usize, Option<i64>>,

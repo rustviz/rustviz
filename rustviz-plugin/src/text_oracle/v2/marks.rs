@@ -9,6 +9,7 @@ mod arm_occurrences;
 mod guard;
 mod invalidation;
 mod committed;
+mod freed_box;
 mod returned;
 pub(super) mod variants;
 mod departed;
@@ -262,9 +263,15 @@ impl<'a> Extra<'a> {
             guard::target(tcx, &self, &nodes, proofs, p).map(|target|(i,target))).collect();
         let reborrows: BTreeMap<_,_> = (0..proofs.len()).filter_map(|i|
             arm_occurrences::reborrow(tcx, facts, &nodes, proofs, registered, i).map(|target|(i,target))).collect();
+        let freed = freed_box::targets(tcx, facts, &nodes, registered, proofs);
         let mut after_issues=Vec::new();
         let mut pending_guards=Vec::new();
         for (position,p) in proofs.iter_mut().enumerate() {
+            if let Some(&dot) = freed.get(&position) {
+                p.placed(dot);
+                self.alternatives.freed_boxes.insert(dot);
+                continue;
+            }
             // A fallible initializer may write the return place
             // and end the slot on the ? row. Reuse a single existing
             // dot of this binding there. Never create a mark for

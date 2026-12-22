@@ -5782,3 +5782,6 @@ fn decision_path_both_patterns_call() {
 
 #[path = "geometry_routes/guard_attempt.rs"]
 mod guard_attempt;
+
+#[path = "geometry_routes/freed_box.rs"]
+mod freed_box;

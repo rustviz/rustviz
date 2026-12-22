@@ -240,7 +240,8 @@ pub(super) fn owners(
     let mutable = std::mem::take(&mut alternatives.mutable);
     let parents = std::mem::take(&mut alternatives.parents);
     let side_hits = std::mem::take(&mut alternatives.side_hits);
-    let unwind_owners = std::mem::take(&mut alternatives.unwind_owners);
+    let mut resources = std::mem::take(&mut alternatives.unwind_owners);
+    resources.append(&mut alternatives.freed_boxes);
     alternatives.staged(nodes,registered,rows);
     let mut edits = alternatives.changes();
     edits.extend(hops);
@@ -257,7 +258,7 @@ pub(super) fn owners(
             }
         }
     }
-    for i in unwind_owners {
+    for i in resources {
         if !removed.contains(&i) {
             if let Some(group) = variants::resource(xml, nodes[i]) {
                 edits.push((nodes[i].range(),group));
