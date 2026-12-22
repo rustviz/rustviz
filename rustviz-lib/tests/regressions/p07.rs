@@ -273,7 +273,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "const_static_read",
         must_contain: &[("n@L13:dot", "n"), ("g@L17:dot", "g"), ("v@L18:dot", "Vec")],
-        must_not_contain: &[("k@L16:dot", "moves"), ("v@L18:dot", "copy of EMPTY"), ("g@L17:dot", "constant")],
+        must_not_contain: &[("k@L16:dot", "initial"), ("k@L16:dot", "moves"), ("v@L18:dot", "copy of EMPTY"), ("g@L17:dot", "constant")],
         absent_marks: &["LIMIT@", "EMPTY@", "GREETING@L20", "LIMIT>", "EMPTY>"],
         lines: &[Usable("g", 17, 19), Usable("v", 18, 20), Notch("v", 20), NoNotch("g", 20), NoNotch("n", 20)],
         ..PROGRAM
@@ -357,8 +357,8 @@ pub const PROGRAMS: &[Program] = &[
     // to drop. process::exit never returns, so q's scope doesn't end.
     Program {
         id: "copy_local_exit_scope_1348",
-        must_contain: &[("n@L9:dot", "n goes out of scope"), ("s@L9:dot", "dropped"), ("n@L17:dot", "n goes out of scope"), ("k@L28:dot", "k goes out of scope"), ("x>n@L35:arrow", "cop")],
-        must_not_contain: &[("x@L42:dot", "dropped"), ("n@L9:dot", "dropped"), ("v@L43:dot", "Its resource is dropped"), ("q@L57:dot", "out of scope")],
+        must_contain: &[("x>m@L39:arrow", "m"), ("n@L9:dot", "n goes out of scope"), ("s@L9:dot", "dropped"), ("n@L17:dot", "n goes out of scope"), ("k@L28:dot", "k goes out of scope"), ("x>n@L35:arrow", "cop")],
+        must_not_contain: &[("x>m@L39:arrow", "When x > 2 is false, copy"), ("x@L42:dot", "dropped"), ("n@L9:dot", "dropped"), ("v@L43:dot", "Its resource is dropped"), ("q@L57:dot", "out of scope")],
         absent_marks: &["n@L10:dot", "n@L18:dot", "k@L29:dot", "q@L59:dot", "q@L57:dot"],
         lines: &[Notch("s", 9), Notch("s", 17), NoNotch("n", 9), Unusable("v", 33, 43), NoNotch("v", 43), ReadOnly("k", 26, 27), NoNotch("x", 42)],
         ..PROGRAM
@@ -459,8 +459,6 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[("std::panic::catch_unwind>r@L9:arrow", "r"), ("téééééééééééééééééééééééé@L9:dot", "dropped"), ("séééééééééééééééééééééééé@L11:dot", "dropped")],
         must_not_contain: &[("séééééééééééééééééééééééé@L5:dot", "captur"), ("séééééééééééééééééééééééé@L9:dot", "dropped")],
         lines: &[Usable("séééééééééééééééééééééééé", 4, 11), Usable("téééééééééééééééééééééééé", 6, 8), Notch("séééééééééééééééééééééééé", 11), Notch("téééééééééééééééééééééééé", 9), Notch("r", 11)],
-        // Right: "When its length isn't over 10, téé… goes out of scope. Its resource is dropped."
-        known_wrong: &[("téééééééééééééééééééééééé@L9:dot", "When the comparison is false, ")],
         ..PROGRAM
     },
     // The guard only borrows the String inside o. s gets it by a move, in one

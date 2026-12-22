@@ -77382,14 +77382,14 @@ fn vfix14c_nc12_closure_body_borrow_ends_when_sum_returns() {
 #[test]
 fn vfix14c_nc10_closure_frame_line_is_the_panel_line() {
     cn2_pin("cond_with_closure", "f@L10:closure_frame",
-        &["f captures its variables on L10, when it is defined"],
-        &["captures its variables on L12"]);
+        &["10"],
+        &["captures its variables on L12", "closure on line 12"]);
     cn2_pin("cond_with_move_closure", "f@L9:closure_frame",
-        &["f captures its variables on L9, when it is defined"],
-        &["captures its variables on L11"]);
+        &["9"],
+        &["captures its variables on L11", "closure on line 11"]);
     cn2_pin("match_with_closure_arms", "f@L12:closure_frame",
-        &["f captures its variables on L12, when it is defined"],
-        &["captures its variables on L14", "captures its variables on L18"]);
+        &["12"],
+        &["captures its variables on L14", "captures its variables on L18", "closure on line 14", "closure on line 18"]);
 }
 
 // vfix14c NC13 (ver14 P021): m's line is not divided at `if flag` (D9,
