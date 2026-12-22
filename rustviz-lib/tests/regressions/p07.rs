@@ -208,4 +208,202 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Usable("list", 9, 10), Unusable("list", 10, 11), Notch("_l", 11), NoNotch("list", 11)],
         ..PROGRAM
     },
+    // The same with the variants written out as `List::Cons`: `list` owns the
+    // Cons, moves to _l, and only _l has something to drop.
+    Program {
+        id: "cons_list_qualified_nested",
+        must_contain: &[("list@L8:dot", "moves to _l")],
+        must_not_contain: &[("list@L9:dot", "Its resource is dropped")],
+        absent_marks: &["List::Cons>list@", "list>List::Cons@"],
+        lines: &[Usable("list", 7, 8), Unusable("list", 8, 9), Notch("_l", 9), NoNotch("list", 9)],
+        ..PROGRAM
+    },
+    // The pattern moves the Box out of list, and `list = *rest` moves the List
+    // out of the Box: only the empty Box is left to free at the end of a pass.
+    // The loop ends on Nil, which has nothing to drop.
+    Program {
+        id: "cons_list_while_let_2018",
+        must_contain: &[("x@L6:dot", "cop"), ("rest@L6:dot", "move"), ("rest>list@L8:arrow", "move")],
+        must_not_contain: &[("rest@L9:dot", "Its resource is dropped"), ("list@L10:dot", "Its resource is dropped"), ("list@L8:dot", "copied")],
+        lines: &[Usable("list", 5, 6), Unusable("list", 6, 8), Usable("rest", 6, 8), NoNotch("list", 10), Usable("x", 6, 9)],
+        ..PROGRAM
+    },
+    // `cur = next` gives cur a reference to the List in next's Box; no List
+    // moves. l stays borrowed only for the calls. s is changed by `+=`.
+    Program {
+        id: "cons_walks_2026",
+        must_contain: &[("list>cur@L9:arrow", "list"), ("list>cur@L18:arrow", "list"), ("next>cur@L12:arrow", "cur"), ("l@L30:dot", "mutabl"), ("l@L31:dot", "immutabl"), ("s>caller@L25:arrow", "s")],
+        must_not_contain: &[("list>cur@L9:arrow", "Copy"), ("list>cur@L18:arrow", "Move"), ("cur@L22:dot", "dropped"), ("next@L13:dot", "dropped"), ("list@L14:dot", "dropped"), ("cur@L12:dot", "List moves")],
+        lines: &[Unusable("list", 9, 14), Usable("cur", 9, 10), Usable("cur", 18, 20), Usable("l", 29, 32), Notch("l", 32), NoNotch("list", 14)],
+        ..PROGRAM
+    },
+    // `let x = N` gives x a copy of the constant's value. A constant is no
+    // variable: it has no column, and nothing moves out of it.
+    Program {
+        id: "const_basic",
+        must_contain: &[("x@L9:dot", "x"), ("x>y@L10:arrow", "x")],
+        must_not_contain: &[("x@L9:dot", "moves"), ("x@L10:dot", "moves"), ("x>y@L10:arrow", "Move")],
+        absent_marks: &["N@", "N>x@"],
+        lines: &[Usable("x", 9, 11), NoNotch("x", 12), NoNotch("y", 12)],
+        ..PROGRAM
+    },
+    // The range isn't empty and the body ends in a `break`: s moves into drop
+    // in the only pass. rustc doesn't count passes, so s can't be used after
+    // the loop.
+    Program {
+        id: "const_range_loop_enters",
+        must_contain: &[("s>drop@L6:arrow", "s"), ("s@L6:dot", "drop")],
+        must_not_contain: &[("s@L6:dot", "on the next pass"), ("s@L9:dot", "Its resource is dropped")],
+        lines: &[Usable("s", 4, 5), Unusable("s", 8, 9), NoNotch("s", 9)],
+        ..PROGRAM
+    },
+    // The first loop makes and drops a t in each pass. The second runs its
+    // body once, because of the `break`, and moves s.
+    Program {
+        id: "const_range_loop_enters_second",
+        must_contain: &[("t@L8:dot", "dropped"), ("s@L10:dot", "drop")],
+        must_not_contain: &[("s@L13:dot", "Its resource is dropped"), ("i@L8:dot", "dropped")],
+        lines: &[Usable("s", 4, 9), Unusable("s", 12, 13), Usable("t", 6, 8), Notch("t", 8), NoNotch("s", 13), NoNotch("i", 8)],
+        ..PROGRAM
+    },
+    // Each use of a constant makes a new value: a constant has no column. The
+    // static is there for the whole program and is never dropped; g copies the
+    // reference in it. v owns an empty Vec of its own.
+    Program {
+        id: "const_static_read",
+        must_contain: &[("n@L13:dot", "n"), ("g@L17:dot", "g"), ("v@L18:dot", "Vec")],
+        must_not_contain: &[("k@L16:dot", "moves"), ("v@L18:dot", "copy of EMPTY"), ("g@L17:dot", "constant")],
+        absent_marks: &["LIMIT@", "EMPTY@", "GREETING@L20", "LIMIT>", "EMPTY>"],
+        lines: &[Usable("g", 17, 19), Usable("v", 18, 20), Notch("v", 20), NoNotch("g", 20), NoNotch("n", 20)],
+        ..PROGRAM
+    },
+    // Each variant holds the u32 that number returns, or a constant. `One(n)`
+    // copies n, and the pattern copies it again. All of these are Copy: after
+    // `let _ = (one, ..)` nothing has moved. (Article: a One, a Unit, an
+    // Onerous, an Ok.)
+    Program {
+        id: "constructor_articles_1950",
+        must_contain: &[("one@L7:dot", "one now"), ("onerous@L9:dot", "onerous now"), ("n@L19:dot", "n")],
+        must_not_contain: &[("one@L7:dot", "an One"), ("unit@L8:dot", "an Unit"), ("onerous@L9:dot", "a Onerous"), ("ok@L10:dot", "a Ok"), ("direct@L18:dot", "an One"), ("n@L19:dot", "moves"), ("one@L12:dot", "moves")],
+        lines: &[Usable("one", 7, 13), Usable("onerous", 9, 13), Usable("n", 17, 21), Usable("direct", 18, 21), NoNotch("one", 13)],
+        ..PROGRAM
+    },
+    // x, y and n are copied into the values that are built; s, t2 and v move
+    // into them and can't be used again. `Holder { r: &k, n }` borrows k until
+    // h.r's last use on L27.
+    Program {
+        id: "constructor_provenance_st2",
+        must_contain: &[("s@L16:dot", "s"), ("t2@L19:dot", "t2"), ("k@L21:dot", "k"), ("v@L24:dot", "v"), ("n>big.2@L25:arrow", "n")],
+        must_not_contain: &[("n@L19:dot", "moves"), ("x@L14:dot", "moves"), ("k@L21:dot", "moves"), ("k@L21:dot", "cop"), ("n@L26:dot", "moves"), ("n>big.2@L25:arrow", "Move"), ("r@L32:dot", "tuple"), ("vv@L45:dot", "returned by vec!")],
+        lines: &[Unusable("s", 16, 29), Unusable("t2", 19, 29), Unusable("v", 24, 29), ReadOnly("k", 21, 27), Usable("x", 12, 29), Usable("n", 17, 29), Usable("k", 27, 29), Unusable("o", 28, 29), Notch("k", 29), NoNotch("s", 29)],
+        ..PROGRAM
+    },
+    // `?` on a ControlFlow returns early on Break, and gives back the value in
+    // Continue. ControlFlow<()> is Copy, so o stays usable; the one with a
+    // String moves. The local s is dropped on either way out.
+    Program {
+        id: "control_flow_try_1607",
+        must_contain: &[("s@L5:dot", "dropped"), ("s@L7:dot", "dropped"), ("input@L10:dot", "input"), ("value@L11:dot", "drop")],
+        must_not_contain: &[("o@L5:dot", "Err"), ("o@L5:dot", "None"), ("input@L10:dot", "Err"), ("input@L10:dot", "None"), ("o@L5:dot", "moves"), ("input@L13:dot", "Its resource is dropped")],
+        lines: &[Usable("o", 3, 6), Unusable("input", 10, 13), Usable("value", 10, 11), Unusable("value", 11, 13), Notch("s", 5), Notch("s", 7), NoNotch("value", 13)],
+        ..PROGRAM
+    },
+    // h, c2 and g2 hold copies of a reference and move into drop, which ends
+    // only their part: the lender stays borrowed as long as r, c or g may be
+    // used in a later pass, or later on. Nothing of the String is dropped.
+    Program {
+        id: "copied_ref_field_end_1568",
+        must_contain: &[("h@L20:dot", "drop"), ("c2@L31:dot", "drop"), ("g2@L56:dot", "drop"), ("c.r>c2.r@L30:arrow", "c.r"), ("s1@L33:dot", "s1"), ("p@L39:dot", "p")],
+        must_not_contain: &[("s@L20:dot", "ends"), ("s@L19:dot", "ends"), ("e@L56:dot", "ends"), ("s1@L31:dot", "ends"), ("k@L41:dot", "dropped")],
+        lines: &[ReadOnly("s", 16, 17), Unusable("h", 20, 21), Unusable("c2", 31, 32), Unusable("g2", 56, 57), ReadOnly("s1", 28, 29), ReadOnly("e", 50, 52), Notch("s", 24), Notch("s1", 35), Notch("e", 60), NoNotch("h", 21), NoNotch("c2", 32)],
+        ..PROGRAM
+    },
+    // y is a u32: returning it copies it to the caller, and no String or other
+    // resource moves.
+    Program {
+        id: "copy2Caller",
+        must_contain: &[("x@L2:dot", "x"), ("y>caller@L8:arrow", "cop")],
+        must_not_contain: &[("y@L8:dot", "move"), ("y>caller@L8:arrow", "move"), ("y@L8:dot", "resource")],
+        lines: &[Usable("y", 7, 8), NoNotch("y", 9), NoNotch("x", 3)],
+        ..PROGRAM
+    },
+    // The pattern or the `?` takes the value out of the Option or Result that
+    // the call returned: t, m, n and d get only the number inside. w gets a
+    // reference to the last element, so words stays borrowed until w's last
+    // use. Of pair's tuple the String moves to s and the number to n.
+    Program {
+        id: "copy_arrow_partial_result",
+        note: "\"matching None then Some\" is the desugared test: only the Some that checked_mul returns is matched",
+        must_contain: &[("v@L19:dot", "pop"), ("m@L24:dot", "checked_mul"), ("words@L29:dot", "ends"), ("s@L33:dot", "String")],
+        must_not_contain: &[("t@L19:dot", "t receives the value returned by pop"), ("m@L24:dot", "m receives the value returned by checked_mul"), ("n@L33:dot", "copied from s"), ("words@L28:dot", "ends"), ("s@L33:dot", "copied")],
+        lines: &[Usable("v", 18, 19), Usable("v", 22, 36), ReadOnly("words", 28, 29), Usable("words", 30, 36), Usable("s", 33, 36), Notch("s", 36), Notch("v", 36), NoNotch("n", 36)],
+        // Right: "When checked_mul returns Some, m now holds a copy of the number in it."
+        known_wrong: &[("m@L24:dot", "When matching None then Some, ")],
+        ..PROGRAM
+    },
+    // Each of these lines gives a place of a Copy type a new value; the old
+    // one needs no drop. z and m are copied and stay usable.
+    Program {
+        id: "copy_field_assign",
+        must_contain: &[("p.x@L11:dot", "p.x"), ("p.y@L13:dot", "p.y"), ("m>n@L17:arrow", "m")],
+        must_not_contain: &[("p.x@L11:dot", "drop"), ("p.y@L13:dot", "moves"), ("n@L17:dot", "move"), ("m@L17:dot", "moves"), ("m>n@L17:arrow", "Move"), ("b@L18:dot", "own"), ("b@L19:dot", "drop")],
+        lines: &[Usable("z", 12, 22), Usable("m", 16, 22), Usable("n", 14, 22), Usable("p.x", 11, 22), NoNotch("n", 17), NoNotch("b", 22), NoNotch("p.x", 22)],
+        ..PROGRAM
+    },
+    // A local ends where the function is left: at the `return`, `break` or
+    // `continue` of its own way. Only s is dropped there; a number has nothing
+    // to drop. process::exit never returns, so q's scope doesn't end.
+    Program {
+        id: "copy_local_exit_scope_1348",
+        must_contain: &[("n@L9:dot", "n goes out of scope"), ("s@L9:dot", "dropped"), ("n@L17:dot", "n goes out of scope"), ("k@L28:dot", "k goes out of scope"), ("x>n@L35:arrow", "cop")],
+        must_not_contain: &[("x@L42:dot", "dropped"), ("n@L9:dot", "dropped"), ("v@L43:dot", "Its resource is dropped"), ("q@L57:dot", "out of scope")],
+        absent_marks: &["n@L10:dot", "n@L18:dot", "k@L29:dot", "q@L59:dot", "q@L57:dot"],
+        lines: &[Notch("s", 9), Notch("s", 17), NoNotch("n", 9), Unusable("v", 33, 43), NoNotch("v", 43), ReadOnly("k", 26, 27), NoNotch("x", 42)],
+        ..PROGRAM
+    },
+    // `read(n)` gets a copy, so n goes on; `n += 1` changes n itself.
+    Program {
+        id: "copy_owner_tooltip",
+        must_contain: &[("n>read@L12:arrow", "cop"), ("n@L13:dot", "n")],
+        must_not_contain: &[("n@L12:dot", "move"), ("n@L13:dot", "own"), ("n>read@L12:arrow", "move"), ("n@L15:dot", "dropped")],
+        lines: &[Usable("n", 10, 15), NoNotch("n", 15)],
+        ..PROGRAM
+    },
+    // c and a hold their own copies of the caller's values. s owns the String
+    // the caller moved in, and drops it at the end of take.
+    Program {
+        id: "copy_param_wording",
+        must_contain: &[("c@L3:dot", "caller"), ("s@L6:dot", "caller"), ("a>unwrap_or@L4:arrow", "cop"), ("s@L8:dot", "dropped")],
+        must_not_contain: &[("c@L3:dot", "move"), ("a@L4:dot", "moves"), ("s@L6:dot", "copy"), ("c@L3:dot", "own"), ("a@L5:dot", "dropped")],
+        lines: &[Usable("c", 3, 4), Usable("a", 3, 4), Usable("s", 6, 7), Notch("s", 8), NoNotch("a", 5)],
+        ..PROGRAM
+    },
+    // e, f, g, h, x and sl point to a part. The Vec or String is borrowed as a
+    // whole through an index, but of the struct p only the field is. Every
+    // borrow ends at the reference's last use.
+    Program {
+        id: "copy_part_borrow_value_1233",
+        must_contain: &[("v@L8:dot", "mutabl"), ("v@L9:dot", "ends"), ("v@L11:dot", "ends"), ("p.age@L14:dot", "p.age"), ("p.name@L16:dot", "ends"), ("w@L19:dot", "ends"), ("s@L22:dot", "ends")],
+        must_not_contain: &[("e@L8:dot", "String"), ("v@L8:dot", "moves"), ("p.name@L13:dot", "borrow"), ("p.age@L15:dot", "borrow"), ("e@L9:dot", "dropped")],
+        lines: &[Unusable("v", 8, 9), ReadOnly("v", 10, 11), Unusable("p.age", 13, 14), ReadOnly("p.name", 15, 16), Usable("p.age", 15, 23), ReadOnly("w", 18, 19), ReadOnly("s", 21, 22), Notch("v", 23), Notch("w", 23), NoNotch("p.age", 23)],
+        ..PROGRAM
+    },
+    // Numbers and bools are copied, into a call and back out of it.
+    Program {
+        id: "copy_return_param",
+        must_contain: &[("x>caller@L3:arrow", "cop"), ("big>caller@L8:arrow", "cop"), ("a>add_one@L13:arrow", "a"), ("b>is_big@L14:arrow", "b")],
+        must_not_contain: &[("x@L3:dot", "move"), ("big@L8:dot", "move"), ("a@L13:dot", "moves"), ("a>add_one@L13:arrow", "Move"), ("b>is_big@L14:arrow", "Move"), ("x@L3:dot", "resource"), ("b@L13:dot", "moves")],
+        lines: &[Usable("a", 12, 16), Usable("b", 13, 16), Usable("x", 1, 3), NoNotch("x", 4), NoNotch("a", 16)],
+        ..PROGRAM
+    },
+    // A number just goes out of scope. The String in d.data and in take's pair
+    // is dropped; c and main's pair were moved as a whole, so nothing of them
+    // is left to drop.
+    Program {
+        id: "copy_scope_end_uniform",
+        must_contain: &[("c@L15:dot", "moves to d"), ("pair@L17:dot", "take"), ("x@L19:dot", "x goes out of scope"), ("d.n@L19:dot", "d.n goes out of scope")],
+        must_not_contain: &[("x@L19:dot", "dropped"), ("d.n@L19:dot", "dropped"), ("d.data@L15:dot", "cop"), ("c@L19:dot", "Its resource is dropped")],
+        lines: &[Unusable("c", 15, 19), Unusable("pair", 17, 19), Usable("d.data", 15, 19), Notch("d.data", 19), Notch("pair.0", 10), NoNotch("x", 19), NoNotch("d.n", 19)],
+        ..PROGRAM
+    },
 ];
