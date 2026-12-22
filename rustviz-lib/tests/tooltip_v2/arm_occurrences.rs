@@ -34,10 +34,14 @@ fn on_arm(
     assert!(dots.next().is_none());
     let hash = dot.attribute("data-hash").unwrap();
     let (x, y) = (point(dot, "cx"), point(dot, "cy"));
+    // (A supplemental dot names its arm itself, a placed one in its mark.)
+    let leg = dot.attribute("data-rv-leg").or_else(|| {
+        dot.attribute("data-rv-mark")?.split(';').find_map(|s| s.strip_prefix("g="))
+    });
     let covered=doc.descendants().any(|s|{
         if s.attribute("data-hash")!=Some(hash){return false}
         let group=if s.has_tag_name("polygon") && s.attribute("data-rv-kind").is_none(){s.parent_element().unwrap()}else{s};
-        if dot.attribute("data-rv-leg")!=group.attribute("data-rv-leg"){return false}
+        if leg!=group.attribute("data-rv-leg"){return false}
         if !group.attribute("data-rv-leg").and_then(|v|v.rsplit_once('.')).is_some_and(|(_,i)|i.parse()==Ok(arm))
         || group.attribute("data-rv-state").is_some_and(|t|t.ends_with("_gray"))
         || (group.attribute("data-rv-prep")==Some("true"))!=prep{return false}

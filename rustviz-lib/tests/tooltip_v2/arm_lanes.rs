@@ -64,6 +64,11 @@ pub(super) fn leads(d: &Document<'_>, from: &str, to: &str) -> bool {
             if near && !seen[i] {
                 seen[i] = true;
                 work.push(b);
+                // An exit's spur leaves the line part of the way down.
+                work.extend(strokes.iter().map(|s| s.0).filter(|q| {
+                    let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                    q.1 >= p.1 && (a.0 + t * dx - q.0).hypot(a.1 + t * dy - q.1) < 3.0
+                }));
             }
         }
     }
@@ -122,6 +127,26 @@ fn else_if_move_and_calls_reach_the_join() {
 }
 "#, |d| {
         all_meet(d, &["chosen@L5:dot:staged_init", "chosen@L7:dot:staged_init", "chosen@L9:dot:staged_init"], "chosen@L10:dot:acquire+branch_join");
+    });
+}
+
+#[test]
+fn else_if_two_moves_and_a_call_reach_the_join() {
+    inspect("else_if_two_moves_and_a_call_reach_the_join", r#"fn main() {
+    let a = 3;
+    let x = String::from("x");
+    let y = String::from("y");
+    let chosen = if a == 1 {
+        x
+    } else if a == 2 {
+        y
+    } else {
+        String::from("many")
+    };
+    println!("{chosen}");
+}
+"#, |d| {
+        all_meet(d, &["chosen@L6:dot:staged_init", "chosen@L8:dot:staged_init", "chosen@L10:dot:staged_init"], "chosen@L11:dot:acquire+branch_join");
     });
 }
 
