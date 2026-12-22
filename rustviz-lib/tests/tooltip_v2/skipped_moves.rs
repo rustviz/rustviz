@@ -574,3 +574,48 @@ fn a_move_and_the_drop_of_the_rest_share_a_mark() {
         },
     );
 }
+
+// rc can still be written through on the way out: `rc.push('x'); break rc;`
+// compiles. The way out is solid like the line. An owner without `mut`
+// stays read-only, so its way out stays hollow.
+#[test]
+fn a_mutable_reference_s_way_out_is_solid() {
+    for (name, value, solid) in [("break_mut", "&mut c", true), ("break_owned", "c", false)] {
+        let source = format!(
+            r#"fn run(go: bool) {{
+    let mut c = String::from("c");
+    let rc = {value};
+    let r = loop {{
+        if go {{ break rc; }}
+    }};
+    println!("{{}}", r);
+}}
+"#
+        );
+        draw(name, &source, |d| {
+            let (hash, dot) = mark(d, "rc", "5", "exit_path_move");
+            let stubs: Vec<_> = d
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-rv-exit-stub").is_some()
+                        && n.attribute("data-hash") == Some(hash.as_str())
+                })
+                .collect();
+            let class = if solid { "solid" } else { "hollow" };
+            assert_eq!(stubs.len(), if solid { 1 } else { 2 }, "{name}");
+            for n in &stubs {
+                assert_eq!(n.attribute("class"), Some(class));
+                assert!((num(*n, "x2") - dot.0).hypot(num(*n, "y2") - dot.1) < 3.);
+            }
+            // The stretch it leaves has the same brush.
+            assert!(d.descendants().any(|n| {
+                n.has_tag_name("line")
+                    && n.attribute("data-hash") == Some(hash.as_str())
+                    && n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == class))
+                    && n.attribute("data-rv-exit-stub").is_none()
+                    && num(n, "y1") < dot.1 - 24.
+                    && num(n, "y2") >= dot.1
+            }));
+        });
+    }
+}

@@ -353,10 +353,12 @@ pub(super) fn owners(
         .filter_map(|(i, n)| n.attribute("data-rv-id").map(|v| (v, i)))
         .collect::<BTreeMap<_, _>>();
     let mut done = BTreeSet::new();
+    let mut solid = Vec::new();
     for p in proofs.iter().filter(|p| loans::changeable(p)) {
         if done.insert(p.node()) {
             let change = loans::entry_field(p, nodes, &by_id, registered, rows)
                 .ok_or("invalid entry field")?;
+            solid.push((p.node(), None));
             children.extend(change.children);
             edits.extend(change.edits);
         }
@@ -369,6 +371,7 @@ pub(super) fn owners(
             }
             let change = loans::field_rails(index, field.body, &field.place, nodes, &by_id, registered, rows)
                 .ok_or("invalid writable field")?;
+            solid.push((index, None));
             children.extend(change.children);
             edits.extend(change.edits);
         }
@@ -395,8 +398,18 @@ pub(super) fn owners(
     for (index, restored) in mutable {
         if !removed.contains(&index) && done.insert(index) {
             if let Some(change) = loans::exclusive_rail(index, nodes, &by_id, restored) {
+                solid.push((index, restored));
                 children.extend(change.children);
                 edits.extend(change.edits);
+            }
+        }
+    }
+    if xml.contains("data-rv-exit-stub=") {
+        for (index, restored) in solid {
+            if let Some((change, gone)) = loans::way_out(index, nodes, restored) {
+                if removed.insert(gone) {
+                    edits.extend(change);
+                }
             }
         }
     }

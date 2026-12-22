@@ -138,3 +138,60 @@ pub(in super::super) fn exclusive_rail(
         children: vec![(index, children)],
     })
 }
+
+/// A way out of this rail, painted beside it with two bare lines. Up to the
+/// exit's move the value is as writable there as on the rail: `break rc;`
+/// could follow `rc.push('x')`. Give the edits, and the line that goes.
+pub(in super::super) fn way_out(
+    index: usize,
+    nodes: &[Node<'_, '_>],
+    restored: Option<i64>,
+) -> Option<(Vec<Edit>, usize)> {
+    let n = *nodes.get(index)?;
+    let hash = n.attribute("data-hash").or_else(|| {
+        n.children().find(|t| t.is_element())?.attribute("data-hash")
+    })?;
+    let ribbon = if n.has_tag_name("g") {
+        ribbon_nodes(n, hash.parse().ok()?)?.2
+    } else {
+        Ribbon::from_polygon(n)?
+    };
+    let ((x, top), (u, bottom)) = ribbon.center;
+    if x != u {
+        return None;
+    }
+    let top = restored.map_or(top, |cut| cut as f64);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.11;
+    let bare = |t: Node<'_, '_>| {
+        t.has_tag_name("line")
+            && t.attribute("data-rv-exit-stub") == Some("true")
+            && t.attribute("data-hash") == Some(hash)
+            && t.attribute("class") == Some("hollow")
+            && !t.has_attribute("data-rv-id")
+            && t.attribute("style").is_some_and(|s| s.contains("stroke-dasharray: none;"))
+    };
+    (0..nodes.len().saturating_sub(1)).find_map(|i| {
+        let (a, b) = (nodes[i], nodes[i + 1]);
+        if !bare(a) || !bare(b) || a.parent() != b.parent() {
+            return None;
+        }
+        let ((p, q), (r, s)) = (line(a)?, line(b)?);
+        if !near(q.0 - p.0, s.0 - r.0)
+            || !near(q.1 - p.1, s.1 - r.1)
+            || !near((r.0 - p.0).hypot(r.1 - p.1), 3.5)
+        {
+            return None;
+        }
+        let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
+        let (from, to) = (middle(p, r), middle(q, s));
+        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
+            return None;
+        }
+        let mut edits = vec![(a.attribute_node("class")?.range(), r#"class="solid""#.to_owned())];
+        for (key, value) in [("x1", from.0), ("y1", from.1), ("x2", to.0), ("y2", to.1)] {
+            edits.push((a.attribute_node(key)?.range(), format!(r#"{key}="{value}""#)));
+        }
+        edits.push((b.range(), String::new()));
+        Some((edits, i + 1))
+    })
+}

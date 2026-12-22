@@ -7,7 +7,7 @@ mod parents;
 mod exits;
 pub(super) use exits::exit_pair;
 pub(super) use parents::{dashed_side, owner_rail};
-pub(super) use rails::exclusive_rail;
+pub(super) use rails::{exclusive_rail, way_out};
 use crate::facts::table::Init;
 use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
 use roxmltree::Node;
