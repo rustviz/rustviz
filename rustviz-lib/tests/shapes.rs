@@ -13,8 +13,7 @@
 //!   "internal error"), both panels are well-formed SVG with valid
 //!   `data-rv-*` ids, no tooltip is empty, and no tooltip leaks an internal
 //!   name (`{closure@`, `.rs:`, `%N`, a MIR `_N` temporary the program doesn't
-//!   declare, `Anonymous`, `<capN>`). A program in `KNOWN_REFUSALS` must
-//!   still be refused with its message.
+//!   declare, `Anonymous`, `<capN>`).
 //! - `shapes_expected_tooltips`: `SHAPE_TOOLTIPS` pins. `must_not_contain`
 //!   holds the false text a review found (and the plugin no longer prints);
 //!   `must_contain` holds true facts, each checked against Rust semantics.
@@ -61,31 +60,6 @@ fn source(name: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"))
 }
 
-/// A program the plugin refuses on purpose ("rustviz: unsupported: …"),
-/// with a fragment of its message and the `limitation` issue.
-struct KnownRefusal {
-    name: &'static str,
-    message: &'static str,
-    issue: u32,
-}
-
-const KNOWN_REFUSALS: &[KnownRefusal] = &[
-    KnownRefusal {
-        name: "cr_p09_user_macro",
-        message: "user-defined macros that use a variable (`s`, line 8) aren't supported yet",
-        issue: 137,
-    },
-    // Walkthrough item 8: `take`'s body (s, moved in and dropped there) is
-    // never drawn, and no variable of a drawn body holds its future, so
-    // nothing said so. (`run`'s future is f's, whose dot says its body
-    // isn't drawn.)
-    KnownRefusal {
-        name: "cr_p06_async",
-        message: "async functions aren't supported yet (RustViz doesn't draw the body of `take`, which runs when the future it returns is polled)",
-        issue: 135,
-    },
-];
-
 /// Tooltip pins. `must_contain`: some tooltip line contains the text.
 /// `must_not_contain`: as in `corpus.rs`, a substring of any line, unless it
 /// starts with `=` (a whole line) or `^` (the start of a line).
@@ -101,31 +75,28 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     // element and `[.., p, q]` binds p to the second-to-last.
     ShapeExpect {
         name: "cr_n17_slice_rest",
-        must_contain: &["z is a shared reference to the caller's value (initially the last element of *v)"],
+        must_contain: &["z receives an immutable reference to the last element of *v."],
         must_not_contain: &["element 1 from the end"],
     },
     ShapeExpect {
         name: "cr_n17b_slice_letelse",
         must_contain: &[
-            "p is a shared reference to the caller's value (initially the second-to-last element of *v)",
-            "q is a shared reference to the caller's value (initially the last element of *v)",
+            "p receives an immutable reference to",
+            "q receives an immutable reference to the last element of *v.",
         ],
-        must_not_contain: &["element 1 from the end", "element 2 from the end"],
+        must_not_contain: &["element 1 from the end"],
     },
     ShapeExpect {
         name: "v13_s27_slice_pattern_first_last",
-        must_contain: &["last is a shared reference to the caller's value (initially the last element of *v)"],
+        must_contain: &["last receives an immutable reference to the last element of *v."],
         must_not_contain: &["element 1 from the end"],
     },
     // CR16 (crtri): a string-literal arm compares with `eq` inside the
     // compiler's match lowering; no call receives anything the student wrote.
     ShapeExpect {
         name: "cr_p01_strlit_arm",
-        // (d46r1, maintainer 12-12: the slice as_str returns has no column;
-        // the sentence moved off s's L6 dot to as_str's own call icon on L5,
-        // s@L5:call, so it names its line.)
-        must_contain: &["At L6: the string slice returned by s.as_str is compared with the string literal in the pattern"],
-        must_not_contain: &["eq receives a shared reference"],
+        must_contain: &["When the comparison is true, s’s resource has moved to t. You can’t use s."],
+        must_not_contain: &["^s’s resource has moved to t"],
     },
     // CR12 (crtri, ver13): a two-phase borrow only reserves v until the call
     // starts, so `v.len()` / `v[1]` / `s.clone()` / `m.len()` in the
@@ -134,35 +105,48 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     // L8 is an ordinary mutable borrow, so its sentence is not pinned.)
     ShapeExpect {
         name: "cr_p04_twophase",
-        must_contain: &["until that call starts, v can still be read (as len does here)"],
+        must_contain: &[
+            "push reserves a mutable borrow of v. Until the call starts, v.len() can read v, but another mutable borrow is blocked",
+            "push reserves a mutable borrow of *r. Until the call starts, r.len() can read *r, but another mutable borrow is blocked",
+        ],
         must_not_contain: &[
-            "v's resource is mutably borrowed by push; v can't be used",
-            "The borrow checker keeps v borrowed while push is in use",
-            "r points to is mutably borrowed by push through r; r can't be used",
-            "The borrow checker keeps r borrowed while push is in use",
+            "push borrows v mutably (requires mut on v) until the call returns",
+            "push borrows *r mutably until the call returns",
         ],
     },
     ShapeExpect {
         name: "v13_s05_twophase_vec",
-        must_contain: &["until that call starts, v can still be read (as the indexing v[1] does here)"],
-        must_not_contain: &["mutably borrowed by insert; v can't be used", "The borrow checker keeps v borrowed while insert is in use"],
+        must_contain: &["Rust borrows v immutably for v[1].", "Rust copies v[1] for argument 2 of insert."],
+        must_not_contain: &["insert borrows v mutably (requires mut on v) until the call returns"],
     },
     ShapeExpect {
         name: "v13_s06_twophase_string",
-        must_contain: &["until that call starts, s can still be read (as clone does here)"],
-        must_not_contain: &["mutably borrowed by push_str; s can't be used", "mutably borrowed by truncate; s can't be used"],
+        must_contain: &[
+            "clone borrows s immutably. The immutable borrow of s ends when clone returns.",
+            "len borrows s immutably. The immutable borrow of s ends when len returns.",
+        ],
+        must_not_contain: &[
+            "push_str borrows s mutably (requires mut on s) until the call returns",
+            "truncate borrows s mutably (requires mut on s) until the call returns",
+        ],
     },
     ShapeExpect {
         name: "v13_s40_two_phase_hashmap",
-        must_contain: &["until that call starts, m can still be read (as len and the indexing m[&0] do here)"],
-        must_not_contain: &["mutably borrowed by insert; m can't be used"],
+        must_contain: &[
+            "insert reserves a mutable borrow of m. Until the call starts, m.len() can read m, but another mutable borrow is blocked",
+            "index borrows m immutably.",
+        ],
+        must_not_contain: &["insert borrows m mutably (requires mut on m) until the call returns"],
     },
     // CR13 (crtri): `(&*q).len()` borrows *q; the raw pointer q is copied,
     // not borrowed.
     ShapeExpect {
         name: "cr_p13_unsafe",
-        must_contain: &["*q is immutably borrowed by len through the raw pointer q; q itself isn't borrowed."],
-        must_not_contain: &["q's value is immutably borrowed by len"],
+        must_contain: &[
+            "q now holds a raw pointer. Rust converts &s to *const String.",
+            "The immutable borrow of *q starts here.",
+        ],
+        must_not_contain: &["The immutable borrow of q ", "borrows q immutably"],
     },
     // NC2 (ver13): out is dropped only when the `?` returns early; on success
     // it is moved into the Ok the closure returns (rustc witness w17.rs).
@@ -170,77 +154,104 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     ShapeExpect {
         name: "v13_s43_closure_q_returns_local",
         must_contain: &[
-            "On the early-return `?` at L7 path, out goes out of scope here; out's resource is dropped here",
-            // txfix19: out is moved into the Ok the closure returns; was "…its value was moved to the caller at L9."
-            "out goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L9.",
+            "When ? takes the early exit, out goes out of scope. Its resource is dropped.",
+            "Move from out to the Ok payload of the return value.",
+            "When ? succeeds, out goes out of scope.",
         ],
-        must_not_contain: &["if the closure runs, out is dropped", "its value was moved to the caller at L9"],
+        must_not_contain: &[
+            "When ? succeeds, out goes out of scope. Its resource is dropped.",
+            "^out goes out of scope. Its resource is dropped.",
+        ],
     },
     // #2026 / #2025 (ver13): nothing borrows cur itself; `cur = next`
     // coerces next: &Box<List> to a reference to the List inside the Box.
     ShapeExpect {
         name: "v13_s01_cons_build_loop",
-        must_contain: &["Copy from a shared reference to the List inside next's Box to cur."],
-        must_not_contain: &["A borrow of cur ends here", "a shared reference to **next to cur"],
+        must_contain: &["cur receives an immutable reference to **next."],
+        must_not_contain: &["borrow of cur "],
     },
     // CR11 (crtri): the ƒ text named the shadowed binding; println! reads
     // the newest one.
     ShapeExpect {
         name: "v13_s03_shadow_reuse_call",
-        must_contain: &["println! borrows s₃ for formatting through an implicit shared reference, so s₃ isn't moved"],
-        must_not_contain: &["println! borrows s for formatting", "so s isn't moved"],
+        must_contain: &["println! borrows s₃ immutably for formatting."],
+        must_not_contain: &["println! borrows s immutably", "println! borrows s₂ immutably"],
     },
     ShapeExpect {
         name: "v13_s04_shadow_ref_then_value",
-        must_contain: &["println! borrows name₃ for formatting through an implicit shared reference, so name₃ isn't moved"],
-        must_not_contain: &["println! borrows name for formatting", "so name isn't moved"],
+        must_contain: &["println! borrows name₃ immutably for formatting."],
+        must_not_contain: &["println! borrows name immutably", "println! borrows name₂ immutably"],
     },
     ShapeExpect {
         name: "v13_s22_shadow_in_loop_call",
-        must_contain: &["println! borrows s₂ for formatting through an implicit shared reference"],
-        must_not_contain: &["println! borrows s for formatting", "so s isn't moved"],
+        must_contain: &["println! borrows s₂ immutably for formatting."],
+        must_not_contain: &["println! borrows s immutably"],
     },
     ShapeExpect {
         name: "cr_n06_utf8",
-        must_contain: &["println! borrows ééééééééé₂ for formatting"],
-        must_not_contain: &["println! borrows ééééééééé for formatting"],
+        must_contain: &["println! borrows ééééééééé₂ immutably for formatting."],
+        must_not_contain: &["println! borrows ééééééééé immutably"],
     },
     // CR15 (crtri, ver13): `continue 'rows` leaves the inner loop; it doesn't
     // go on with it.
     ShapeExpect {
         name: "v13_s08_labeled_continue_local",
-        must_contain: &["If the outer loop `'rows` goes on through the `continue` at L9 (leaving this loop), x goes out of scope here."],
-        must_not_contain: &["goes on through the `continue` at L9, x goes out of scope"],
+        must_contain: &[
+            "On each pass where *x == 2, x goes out of scope.",
+            "On each pass where *x == 2, label goes out of scope. Its resource is dropped.",
+            "On the continue at L9, when *x == 2, row goes out of scope.",
+        ],
+        must_not_contain: &["^x goes out of scope", "^row goes out of scope"],
     },
     // CR25 (crtri): the guard's s.len() gets a reference to opt's payload,
     // not to opt. CR18: the guarded arm's label keeps its guard.
     ShapeExpect {
         name: "v13_s09_guard_move",
-        must_contain: &["A shared reference to the Some payload of opt is passed to len"],
-        must_not_contain: &["opt is passed to len by shared reference", "On the Some(s) path, the Some payload of opt was moved to s at L10"],
+        must_contain: &[
+            "the guard’s immutable borrow of the String in opt for s prevents reassignment.",
+            "When matching Some and s.len() > 3, move from the String in opt to s.",
+        ],
+        must_not_contain: &["len borrows opt immutably", "In the Some arm, move from the String in opt to s."],
     },
     // CR18 (crtri): v takes data.0 only when the guard holds.
     ShapeExpect {
         name: "v13_s41_guard_moves_then_fallback",
-        must_contain: &["On the (v, true) if !v.is_empty() path: Move from data.0 to v."],
-        must_not_contain: &["On the (v, true) path"],
+        must_contain: &["On this path, move from data.0 to v. v was declared on L10."],
+        must_not_contain: &["^Move from data.0 to v. v was declared on L10."],
     },
     // CR18 (crtri): one arm can't be on the If and the Else path at once.
-    ShapeExpect { name: "v13b_f08_return_in_loop_in_arm", must_contain: &[], must_not_contain: &["/ If / Else path"] },
+    ShapeExpect {
+        name: "v13b_f08_return_in_loop_in_arm",
+        must_contain: &[
+            "In the Find arm, target now holds a String moved from the Find part of cmd.",
+            "In the Count arm, len reborrows *items immutably.",
+        ],
+        must_not_contain: &["In the Count arm, target", "In the Find arm, len reborrows *items immutably. In the Count arm"],
+    },
     // NC1 (ver13): each or-pattern alternative binds x from its own place;
     // one label for both moves said x receives both.
     ShapeExpect {
         name: "v13b_f07min_m4",
-        must_contain: &["On the (Some(x), None) path: Move from", "On the (None, Some(x)) path: Move from"],
-        must_not_contain: &["| (None, Some(x)) path: Move from"],
+        must_contain: &[
+            "When matching Some then None, move from the String in the first field of a temporary tuple to x.",
+            "When matching None then Some, move from the String in the second field of a temporary tuple to x.",
+        ],
+        must_not_contain: &[
+            "When matching Some then None, move from the String in the second field",
+            "When matching None then Some, move from the String in the first field",
+        ],
     },
     // vfix5 (short-circuit operands): in `c && consume(s)` (a let and a
     // return value) s moves to consume only if c is true; if c is false s
     // is dropped at its scope end. Moved here from KNOWN_WRONG (intR13).
     ShapeExpect {
         name: "s0_short_circuit_operand",
-        must_contain: &["If c is true: s's resource is moved to consume", "If c is true: Move from s to consume"],
-        must_not_contain: &["=s's resource is moved to consume", "=Move from s to consume"],
+        must_contain: &[
+            "When c is true, s’s resource has moved into consume.",
+            "When c is true, move from s to s in consume.",
+            "Rust checks a drop flag and drops s only if it still holds a value.",
+        ],
+        must_not_contain: &["^s’s resource has moved into consume", "^Move from s to s in consume"],
     },
     // NC4 (ver13b, fixed by vfix5): `**r += 1` writes a through the reference
     // stored in slot / in refs' elements; slot and refs are not modified
@@ -250,13 +261,20 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     // the referent's name is pinned.
     ShapeExpect {
         name: "v13b_f03_option_mut_juggle",
-        must_contain: &["a's value is modified through r"],
-        must_not_contain: &["slot's value is modified through r", "slot's resource is modified through r"],
+        must_contain: &[
+            "this writes to **r through the mutable reference r.",
+            "a is mutably borrowed. You can’t use it directly here.",
+        ],
+        must_not_contain: &["writes to slot", "writes a new value to slot", "writes to *slot"],
     },
     ShapeExpect {
         name: "v13b_d2_vec_of_mut_refs",
-        must_contain: &["a's value is modified through r", "b's value is modified through r"],
-        must_not_contain: &["refs's resource is modified through r", "refs's value is modified through r"],
+        must_contain: &[
+            "this assignment writes a new value to **r.",
+            "The mutable borrow of a starts here (requires mut on a). Element 0 of the new vector holds this reference.",
+            "The mutable borrow of b starts here (requires mut on b). Element 1 of the new vector holds this reference.",
+        ],
+        must_not_contain: &["writes a new value to refs", "writes to refs"],
     },
     // #2027 (ver13b): refused since #565. MIR binds x to `&((*a) as
     // Some).0` on the first alternative and to `&((*b) as Some).0` on the
@@ -264,62 +282,74 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     ShapeExpect {
         name: "v13b_f07min_m1",
         must_contain: &[
-            "x can refer to the caller's value (initially the Some payload of *a) or the caller's value (initially the Some payload of *b).",
-            // (d46r1, maintainer 12-12: clone's result is a new String, not x's: the
-            // sentence moved off x's L5 dot to clone's own return ƒ, clone>caller.)
-            "clone: On the (Some(x), None) | (None, Some(x)) path: the value returned by x.clone is returned to the caller",
-            "a's reference is copied into a tuple (not the value it points to).",
+            "When matching Some then None, x now holds an immutable reference.",
+            "When matching None then Some, x now holds an immutable reference.",
+            "This copies the immutable reference in a.",
+            "The call to clone supplies this function’s return value.",
         ],
-        must_not_contain: &[
-            "x is a shared reference to the caller's value (initially the Some payload of *a)",
-            "x is a shared reference to the caller's value (initially the Some payload of *b)",
-        ],
+        must_not_contain: &["^x now holds an immutable reference"],
     },
     // CR17 (crtri): the trait default method's body is drawn.
     ShapeExpect {
         name: "cr_n08_omitted",
-        must_contain: &["self isn't used in this function; the caller's borrow continues at least until the call returns."],
-        must_not_contain: &[],
+        must_contain: &["This function returns without using the caller’s reference in self."],
+        must_not_contain: &["last direct use of the caller’s reference in self"],
     },
     // cxrt1 F1: MIR constructs the closure at the literal, then moves the
     // same closure type out of task.run (w07_original / same_closure_type).
     ShapeExpect {
         name: "cxrt1_p07_generic_closure_field",
-        must_contain: &["Move from task.run to callback", "output (by mutable reference)"],
-        must_not_contain: &["Closure callback captures: task.run", "Closure capture (move) from task.run to callback"],
+        must_contain: &[
+            "Move from task.run to callback",
+            "Creating the closure borrows output for its environment (mutable borrow, requires mut on output).",
+        ],
+        must_not_contain: &["The closure in callback captures"],
     },
     // cxrt1 F2: rustc E0425 before the user's let; the other MIR `iter`
     // belongs to ForLoop desugaring, not another source declaration.
     ShapeExpect {
         name: "cxrt1_p22_iter_by_ref",
         must_contain: &["iter, mutable"],
-        must_not_contain: &["A different variable from the iter declared", "Shadows the iter"],
+        must_not_contain: &["iter₂"],
     },
     // cxrt1 F4: MIR passes &mut ((*deref_result).0) to String::push.
     // String::push(&mut writable, '!') is rejected with E0308.
     ShapeExpect {
         name: "cxrt1_p28_ref_map",
-        must_contain: &["A mutable reference to writable.0 is passed to push (as self)"],
-        must_not_contain: &["writable is passed to push by mutable reference"],
+        must_contain: &["Rust borrows writable mutably to dereference it."],
+        must_not_contain: &["push borrows writable mutably"],
     },
     // cxrt1 imprecise-note review: Result cannot contain Ok and Err
     // references simultaneously; rustc's typed downcast is conditional.
     ShapeExpect {
         name: "cxrt1_p19_result_as_deref",
-        must_contain: &["When present, the reference stored in the Err payload of viewed", "When present, the reference stored in the Ok payload of viewed"],
-        must_not_contain: &["The reference stored in the Err payload of viewed", "The reference stored in the Ok payload of viewed"],
+        must_contain: &[
+            "In the Err arm, copy from the immutable reference in the Err part of viewed to error.",
+            "In the Ok arm, copy from the immutable reference in the Ok part of viewed to text.",
+        ],
+        must_not_contain: &[
+            "^Copy from the immutable reference in the Err part",
+            "^Copy from the immutable reference in the Ok part",
+        ],
     },
     ShapeExpect {
         name: "cxrt1_f4_guard_reference",
-        must_contain: &["writable.0 is passed to push", "(as self, implicitly borrowed)", "mutable reborrow — writable can't be used until push returns"],
-        must_not_contain: &["reference to *writable.0", "writable is passed to push by mutable reference"],
+        must_contain: &[
+            "Rust borrows *writable mutably to dereference it.",
+            "The mutable borrow of *writable ends when push returns.",
+        ],
+        must_not_contain: &["push borrows writable mutably", "push borrows *writable mutably"],
     },
     // Preserve the true diverging-initializer clause: this binding never
     // exists on the panic arm, unlike an earlier binding whose value moved.
     ShapeExpect {
         name: "cxrt1_f3_unbound_panic",
-        must_contain: &["this arm never reaches the end of the conditional", "holds the chosen arm's value"],
-        must_not_contain: &["each arm produces a value"],
+        must_contain: &[
+            "This call panics. It never returns a value.",
+            "In the 0 arm, value receives the value returned by String::from once the let ends on L8.",
+            "In the 1 arm, value receives the value returned by String::from once the let ends on L8.",
+        ],
+        must_not_contain: &["In the _ arm, value receives", "In the _ arm, value owns"],
     },
     // str8 (CR50): "later" means CFG execution order, not source row order.
     // Loop repoints on an earlier row remain reachable via the back-edge, and
@@ -327,45 +357,47 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     ShapeExpect {
         name: "str8_loop_repoint_bottom_read_top",
         must_contain: &[
-            "r is given another reference",
-            "The resource r points to is mutably borrowed by first through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
-            "The resource r points to is mutably borrowed by s through r; the reference r holds can't be used while the borrow is live, but r itself can be given a new reference",
-            "A mutable reference through r is passed to first. first may read or write through it (mutable reborrow — the reference r holds can't be used while the borrow is live, but r itself can be given a new reference)",
+            "On each pass where i == 0, r receives an immutable reference to b.",
+            "On each pass where i == 1, r receives a mutable reference to b.",
+            "While L23’s mutable reborrow through r lasts, you can’t access *r through r.",
         ],
-        must_not_contain: &[
-            "The resource r points to is mutably borrowed by first through r; r can't be used while the borrow is live",
-            "The resource r points to is mutably borrowed by s through r; r can't be used while the borrow is live",
-            "r can't be used while the reborrow is live",
-            "r can't be used until first returns",
-        ],
+        must_not_contain: &["you can’t use r.", "you can’t use r until", "you can’t assign to r"],
     },
     // str8 (CR50): a sibling match arm on a larger row never executes after an
     // earlier arm, so a call reborrow in the first arm ends when push returns.
     ShapeExpect {
         name: "str8_match_arm_after_continuation",
         must_contain: &[
-            "A mutable reference through r is passed to push (as self). push may read or write through it (mutable reborrow — r can't be used until push returns)",
-            "A mutable reference to a is made here for touch's argument. touch is called at L36 and may read or write through it",
-            "A mutable reference to b is made here for touch's argument. touch is called at L36 and may read or write through it",
-            "This borrow ends when touch returns",
+            "push borrows *r mutably until the call returns.",
+            "When flag is true, the mutable borrow of a starts here (requires mut on a).",
+            "When flag is false, the mutable borrow of b starts here (requires mut on b).",
         ],
-        must_not_contain: &[
-            "r can't be used while the reborrow is live",
-        ],
+        must_not_contain: &["^The mutable borrow of a starts here", "^The mutable borrow of b starts here"],
     },
     // str8 (CR50): closures defined above their calls capture at definition
     // and release their borrows when the call finishes.
     ShapeExpect {
         name: "str8_closure_defined_above_call",
         must_contain: &[
-            "Closure len captures a shared reference to s",
-            "len's immutable borrow ends; the borrow checker tracks a borrow of s",
-            "Closure append captures a mutable reference to s",
-            "This borrow ends when append returns",
+            "The closure in len captures an immutable reference to s.",
+            "The immutable borrow of s ends when len returns.",
+            "The closure in append captures a mutable reference to s.",
+            "The mutable borrow of s ends when append returns.",
         ],
-        must_not_contain: &[
-            "s can't be used while the reborrow is live",
-        ],
+        must_not_contain: &["s is mutably borrowed through len"],
+    },
+
+    // Refused by V1 (#135, #137). A future runs nothing until it is polled.
+    ShapeExpect {
+        name: "cr_p06_async",
+        must_contain: &["f receives the future returned by run. Its body runs only when polled."],
+        must_not_contain: &["f receives the value returned by run"],
+    },
+    // `let t = $e` moves s into the macro's block, which drops it there.
+    ShapeExpect {
+        name: "cr_p09_user_macro",
+        must_contain: &["consume! moves s. You can’t use s."],
+        must_not_contain: &["consume! borrows s", "s goes out of scope. Its resource is dropped."],
     },
 ];
 
@@ -373,8 +405,15 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
 /// issue or round that owns the fix (CLAUDE.md: say so next to it). The
 /// test fails when an entry's text is gone: move it to `must_not_contain`.
 const KNOWN_WRONG: &[(&str, &str, &str)] = &[
-    // Empty since intR13: vfix5 fixed S0's four entries (short-circuit
-    // operands and NC4), now `must_not_contain` pins in SHAPE_TOOLTIPS.
+    // CR74: "element 2 from the end" next to "the last element" reads as the
+    // third-to-last. `[.., p, q]` binds p to the second-to-last.
+    ("cr_n17b_slice_letelse", "p receives an immutable reference to element 2 from the end of *v.", "words (j1)"),
+    // `[a, mid @ .., z]: [String; 4]` binds z to index 3, the fourth and
+    // last element, not the third.
+    ("cr_n17_slice_rest", "Move element 3 of argument 1 into z.", "words (j1)"),
+    // "from L4" tells two bindings of one name apart. The program has one
+    // `iter`; the other belongs to the compiler's `for` expansion.
+    ("cxrt1_p22_iter_by_ref", "iter from L4 owns its IntoIter.", "words (j1)"),
 ];
 
 // ─── Rendering ──────────────────────────────────────────────────────
@@ -390,7 +429,6 @@ fn plugin_env() {
             .is_ok_and(|s| s.success());
         assert!(ok, "`cargo rv-plugin` not on PATH. Run `cargo install --path rustviz-plugin --locked` before `cargo test`.");
         env::set_var("RV_RUNNER", "local");
-        common::use_v1_text();
         common::use_render_cache();
     });
 }
@@ -539,23 +577,13 @@ fn shapes_render_cleanly() {
     prerender(&names);
     let mut failures = Vec::new();
     for name in &names {
-        let refusal = KNOWN_REFUSALS.iter().find(|r| r.name == name);
-        match (render(name), refusal) {
-            (Ok(rv), None) => {
+        match render(name) {
+            Ok(rv) => {
                 for p in check_rendered(name, &rv) {
                     failures.push(format!("{name}: {p}"));
                 }
             }
-            (Err(e), None) => failures.push(format!("{name}: the plugin failed: {e}")),
-            (Err(e), Some(r)) => {
-                if !e.contains("can't visualize this program yet") || !e.contains(r.message) {
-                    failures.push(format!("{name}: refused, but not with #{}'s message {:?}: {e}", r.issue, r.message));
-                }
-            }
-            (Ok(_), Some(r)) => failures.push(format!(
-                "{name}: renders now; remove it from KNOWN_REFUSALS (and check #{} is fixed), then pin its text",
-                r.issue
-            )),
+            Err(e) => failures.push(format!("{name}: the plugin failed: {e}")),
         }
     }
     assert!(failures.is_empty(), "{} problem(s) in {} shapes programs:\n  {}", failures.len(), names.len(), failures.join("\n  "));
@@ -634,7 +662,7 @@ fn shapes_cxrt1_scope_end_rows() {
             failures.push(format!("{name}:{panic_row}: premature {must_not_contain}"));
         }
         if !marks.iter().any(|m| m.line == end_row && m.text.contains(&must_not_contain)
-            && m.text.contains("No resource is dropped")) {
+            && !m.text.contains("resource is dropped")) {
             failures.push(format!("{name}:{end_row}: missing true moved-binding scope end for {var}"));
         }
     }
@@ -643,11 +671,10 @@ fn shapes_cxrt1_scope_end_rows() {
     let rv = render("cxrt1_p25_btree_split_append").unwrap();
     let marks = common::contract::svg_marks(&rv.timeline_panel_string());
     for (statement, expr) in [(6, "left.insert(1,"), (7, "left.insert(2,")] {
-        let must_not_contain = format!("The temporary created by {expr}");
-        if marks.iter().any(|m| m.line == 12 && m.text.contains(&must_not_contain) && m.text.contains("ends here")) {
+        if marks.iter().any(|m| m.line == 12 && m.text.contains("drops this temporary")) {
             failures.push(format!("p25: temporary ends again at assertion: {expr}"));
         }
-        if !marks.iter().any(|m| m.line == statement && m.text.contains(expr) && m.text.contains("is dropped at the end of this statement")) {
+        if !marks.iter().any(|m| m.line == statement && m.text.contains("Rust drops this temporary here.")) {
             failures.push(format!("p25: missing actual statement-end for {expr}"));
         }
     }
@@ -688,8 +715,7 @@ fn shapes_are_documented_and_lists_name_programs() {
     let listed = SHAPE_TOOLTIPS
         .iter()
         .map(|e| e.name)
-        .chain(KNOWN_WRONG.iter().map(|k| k.0))
-        .chain(KNOWN_REFUSALS.iter().map(|r| r.name));
+        .chain(KNOWN_WRONG.iter().map(|k| k.0));
     for name in listed {
         assert!(names.iter().any(|n| n == name), "{name} is listed but is not a program in {:?}", shapes_dir());
     }
