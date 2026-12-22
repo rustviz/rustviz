@@ -254,7 +254,13 @@ fn a_store_in_the_condition_is_skipped_above_its_dot() {
                 let lane = above.iter().find(|q| q.0 > dot.0 + 10.).copied();
                 let lane = lane.unwrap_or_else(|| panic!("{var} is not skipped above its dot"));
                 assert!(ways(d, &hash, dot).iter().all(|q| q.0 < dot.0 + 10.));
-                assert!(ways(d, &hash, stored).iter().any(|q| (q.0 - lane.0).abs() < 4.));
+                // One way over, in one piece or two (solid, then dashed).
+                let over = ways(d, &hash, stored).into_iter().filter(|q| q.0 > stored.0 + 10. && q.1 > stored.1);
+                let over = over.collect::<Vec<_>>();
+                let first = *over.first().unwrap_or_else(|| panic!("{var} has no way over"));
+                assert!(over.iter().all(|q| (q.0 - first.0).hypot(q.1 - first.1) < 4.), "{var}: {over:?}");
+                let arrives = |q: &Point| (q.0 - lane.0).abs() < 4.;
+                assert!(arrives(&first) || ways(d, &hash, first).iter().any(arrives), "{var}");
             }
         },
     );
