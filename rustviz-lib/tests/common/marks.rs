@@ -243,6 +243,11 @@ impl Mark {
 pub fn marks(svg: &str) -> Vec<Mark> {
     let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
     let compiler_ids = doc.descendants().any(|n| n.attribute("data-rv-site").is_some() || n.attribute("data-rv-effect").is_some());
+    let is_hollow = |n: roxmltree::Node| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "hollow"));
+    // A lane's two sides are parts of their own (`<id>/side1`), next to the mark.
+    let hollow_sides: std::collections::HashSet<&str> = doc.descendants()
+        .filter(|n| n.attribute("data-rv-part").is_some() && is_hollow(*n))
+        .filter_map(|n| n.attribute("data-rv-id")?.rsplit_once('/').map(|(id, _)| id)).collect();
     let mut out = Vec::new();
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some() && n.attribute("data-rv-part").is_none()) {
         let a = |k: &str| n.attribute(k).unwrap_or("");
@@ -283,7 +288,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             dash: n.descendants().find_map(|d| d.attribute("style")?.split("stroke-dasharray:").nth(1)).map(|d| {
                 d.split(';').next().unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect()
             }).unwrap_or_default(),
-            hollow: n.descendants().any(|d| d.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "hollow"))),
+            hollow: n.descendants().any(is_hollow) || hollow_sides.contains(a("data-rv-id")),
             xs: range(&xs),
             ys: range(&ys),
         });
