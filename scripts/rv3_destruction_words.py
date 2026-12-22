@@ -309,10 +309,10 @@ def option(b, site, graph):
                 or not path_context(b, yes, t) or not path_context(b, no, t, early)):
             continue
         hit = complete(t, f"Parameter {name} goes out of scope when the function returns. "
-                       f"Nothing is left to drop: if {name} matches Some({dest}), its String moved to {dest}; "
-                       f"if not, the function returned at L{early.line} and {name} held no String.",
-                       f"{name} goes out of scope on return. Nothing to drop: Some’s String moved to {dest}; "
-                       f"None returned at L{early.line}.", None)
+                       f"Nothing is left to drop. If {name} matches Some({dest}), its String moved to {dest}. "
+                       f"If {name} was None, it held no String and the function returned at L{early.line}.",
+                       f"{name} goes out of scope on return. Nothing to drop. Some’s String moved to {dest}. "
+                       f"On None, the function returned at L{early.line}.", None)
         if hit:
             b.record([yes, no], [hit], "both empty option returns", via=[n, x[4]])
             return bool(b.reasons[site])

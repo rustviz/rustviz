@@ -24,6 +24,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// The single-source renderer (round B2).
 #[path = "single.rs"]
 pub(crate) mod single;
+#[path = "source_fan.rs"]
+mod source_fan;
 use serde::Serialize;
 use std::cmp;
 
@@ -558,7 +560,20 @@ struct VerticalLineData {
 }
 
 #[derive(Serialize, Clone, Debug)]
+struct HollowPaint {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    x3: f64,
+    y3: f64,
+    x4: f64,
+    y4: f64,
+}
+
+#[derive(Serialize, Clone, Debug)]
 struct HollowLineData {
+    paint: HollowPaint,
     line_class: String,
     hash: u64,
     x1: f64,
@@ -749,7 +764,7 @@ fn prepare_registry(registry: &mut Handlebars) {
     // wrapping `<g>`'s tooltip + glow. Without it, the cursor had
     // to land on one of the 1.5px line strokes to highlight.
     // (Same hover-capture pattern as branch strips in render_branch_run.)
-    let new_hollow_line_template = "<g class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{x1}}\" y1=\"{{y1}}\" x2=\"{{x2}}\" y2=\"{{y2}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{x4}}\" y1=\"{{y4}}\" x2=\"{{x3}}\" y2=\"{{y3}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <polygon data-hash=\"{{hash}}\" points=\"{{x1}},{{y1}} {{x2}},{{y2}} {{x3}},{{y3}} {{x4}},{{y4}}\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n        </g>\n";
+    let new_hollow_line_template = "<g class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x1}}\" y1=\"{{paint.y1}}\" x2=\"{{paint.x2}}\" y2=\"{{paint.y2}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x4}}\" y1=\"{{paint.y4}}\" x2=\"{{paint.x3}}\" y2=\"{{paint.y3}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <polygon data-hash=\"{{hash}}\" points=\"{{x1}},{{y1}} {{x2}},{{y2}} {{x3}},{{y3}} {{x4}},{{y4}}\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n        </g>\n";
     // Borrow-region trapezoids — visible as outlines (fill is
     // transparent), but `pointer-events:all` makes the fill area
     // hit-test too so hovering anywhere inside the trapezoid fires
@@ -894,8 +909,18 @@ fn compute_column_layout<'a>(
             }
         }
     }
-    for (_fn_line, hashes) in by_fn.iter() {
-        let mut x: i64 = 0; // reset per fn
+    // If two functions share a source row, the next header is
+    // already visible at the end of the first function's timeline.
+    // Reserve disjoint column intervals on that boundary. In every
+    // other case the new function can start at the left as usual.
+    let mut boundary = BTreeMap::<usize, i64>::new();
+    let starts = &visualization_data.fn_source_lines;
+    for hashes in by_fn.values() {
+        // Panel rows can be shifted by arrow lanes. Compare source
+        // lines on both sides, before the panel's inserted rows.
+        let mut x = hashes.iter()
+            .filter_map(|h| boundary.get(&starts.get(h)?.line))
+            .copied().max().unwrap_or(0);
         let mut owner: i64 = -1;
         let mut owner_x: i64 = 0;
         let mut last_x: i64 = 0;
@@ -1022,6 +1047,14 @@ fn compute_column_layout<'a>(
             structs_info.structs.push((owner, owner_x, last_x, owner_half, last_half));
         }
         max_x = cmp::max(max_x, x);
+        if crate::text_oracle::v2::enabled() {
+            for body in bodies.iter().filter(|b| b.closing_line > b.fn_line &&
+                hashes.iter().any(|h| starts.get(h).is_some_and(|start| start.body == b.function.body))) {
+                let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
+                let prior = boundary.entry(body.closing_line).or_default();
+                *prior = (*prior).max(edge + LABEL_GAP);
+            }
+        }
     }
 
     (resource_owners_layout, (max_x as i32) + 100)
@@ -1131,6 +1164,41 @@ fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64, arrows: &Ar
     arrows.lanes.get(hash).and_then(|lanes| lanes.iter()
         .filter(|&&lx| if right { lx > x && lx - x <= reach } else { lx < x && x - lx <= reach })
         .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0))
+}
+
+/// Leave the same end of the arrow at its dot. Move the other end
+/// and its italic f together if a branch shoulder runs through the f.
+/// The cap, stem and foot are offset from the text's baseline origin.
+fn clear_logo(dots: &DotLayer, x: i64, y: i64, right: bool, inward: i64) -> i64 {
+    if !crate::text_oracle::v2::enabled() {
+        return 0;
+    }
+    let y = y as f64;
+    let near = |&((a, b), (c, d)): &Piece| {
+        b.min(d) < y + 9.0 && b.max(d) > y - 19.0
+            && a.min(c) < x as f64 + 35.0 && a.max(c) > x as f64 - 29.0
+    };
+    let free = |offset: i64| {
+        let x = (x + if right { offset } else { -offset }) as f64;
+        dots.legs.iter().chain(&dots.cols).chain(&dots.branch_cols)
+            .copied().filter(near).all(|piece| {
+                off_piece((x + 6.0, y - 11.0), piece) > 8.5
+                    && off_piece((x + 3.5, y - 5.0), piece) > 6.5
+                    && off_piece((x - 1.0, y + 2.5), piece) > 8.0
+            })
+    };
+    if free(0) {
+        return 0;
+    }
+    // A call taking a value has a short head. Fit that head and
+    // the glyph before the neighbouring rail whenever possible.
+    // A result pointing back at its dot needs its whole shaft.
+    (-inward..0).rev().chain(1..=20).find(|&d| {
+        let next = x + if right { d } else { -d };
+        next >= 3 && free(d) && !dots.positions.iter().any(|&(u,v)| {
+            (v as f64 - y + 5.0).abs() < 15.0 && (u - next - 3).abs() < 13
+        })
+    }).unwrap_or(0)
 }
 
 /// Explicit per-pass arrow state owned by `RenderCtx::arrows`, replacing the
@@ -2585,9 +2653,14 @@ impl ArrowLanes {
                 if !fan.windows(2).any(|w| (w[0].1 || w[1].1) && w[1].0 - w[0].0 < HEAD_WIDTH_DEG) {
                     continue;
                 }
+                let outgoing = level.len() == 1 && !level[0].1 && crate::text_oracle::v2::enabled();
                 let level = !level.is_empty();
                 let angles: &[f64] = match (level, side.len()) {
                     (true, 1) => &[42.0],
+                    // Heads beside a level outgoing shaft
+                    // can use its narrower clearance. Leave more
+                    // than one head width between the incoming legs.
+                    (true, 2..=3) if outgoing && side.iter().all(|l| l.1) => &[31.0, 69.0],
                     (true, _) => &[32.0, 65.0],
                     (false, 2) => &[28.0, 72.0],
                     _ => &[20.0, 55.0, 85.0],
@@ -3671,6 +3744,8 @@ fn render_generic_arrow(
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_left;
             let ext = given_lane_extension(to_variable.hash(), x1, !flip, arrow_length + clearance, &ctx.arrows);
+            let origin = if flip { x1 - arrow_length - 12 - ext } else { x1 + arrow_length + clearance + 3 + ext };
+            let ext = ext + clear_logo(dots, origin, y2 + 5, !flip, 0);
             let (x2, logo_x) = if flip {
                 (x1 - arrow_length - ext, x1 - arrow_length - 12 - ext)
             } else {
@@ -3800,12 +3875,29 @@ fn render_generic_arrow(
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_right;
             let ext = given_lane_extension(from_variable.hash(), cx, flip, 5 + arrow_length, &ctx.arrows);
+            let y1 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y1 + track_dip);
+            let origin = if flip { cx + 5 + arrow_length + 5 + ext } else { cx - 5 - arrow_length - 10 - ext };
+            let ext = ext + clear_logo(dots, origin, y1 + 5, flip, ext + 3);
+            // A break can keep the intact owner beside the path passing it
+            // to a call and returning. The head extends ten units inwards
+            // from the routed end. Keep its base off both hollow sides of
+            // that bypass. The call icon must still fit at the new origin.
+            let ext = if crate::text_oracle::v2::enabled() && !flip
+                && matches!(arrow, GivenArrow::Move { .. }) && origin >= 6
+                && dots.branch_cols.iter().any(|&((x, top), (u, end))| {
+                    let base = (cx - 5 - arrow_length - ext) as f64 + head_offset;
+                    x == u && top < y1 as f64 - 6.0 && end > y1 as f64 + 6.0
+                        && x > base && x - base < 4.0 && x - base + 3.0 >= 4.0
+                        && dots.legs.iter().any(|&(a, b)| a == (x, end) && b.0 == cx as f64 && b.1 > end)
+                })
+                && clear_logo(dots, origin - 3, y1 + 5, false, 0) == 0
+                && !dots.positions.iter().any(|&(x, y)| (y - y1).abs() < 15 && (x - origin).abs() < 13)
+            { ext + 3 } else { ext };
             let (x1, x2, logo_x) = if flip {
                 (cx + 5 + arrow_length + ext, cx + 5, cx + 5 + arrow_length + 5 + ext)
             } else {
                 (cx - 5 - arrow_length - ext, cx - 5, cx - 5 - arrow_length - 10 - ext)
             };
-            let y1 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y1 + track_dip);
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
 
@@ -5051,7 +5143,10 @@ fn untangle(
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Heads);
     probes("heads", dots);
     ctx.arrows.budget_stage(Some(RouteRepair::Gutter));
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Gutter);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, ctx, drawn, RouteRepair::Gutter);
+    if crate::text_oracle::v2::enabled() {
+        source_fan::separate(dots, &drawn, |dots| probe(visualization_data, resource_owners_layout, dots, registry, ctx));
+    }
     probes("gutter", dots);
 }
 
@@ -5718,7 +5813,7 @@ fn lent_line_string(data: &VerticalLineData) -> String {
     )
 }
 
-fn compute_hollow_line_data(v_data: VerticalLineData, w: f64) -> HollowLineData{
+fn compute_hollow_line_data(v_data: VerticalLineData, w: f64, ends: layout::HollowEnds) -> HollowLineData{
     // Direction vector components
     let x1 = v_data.x1 as f64;
     let x2 = v_data.x2 as f64;
@@ -5759,7 +5854,21 @@ fn compute_hollow_line_data(v_data: VerticalLineData, w: f64) -> HollowLineData{
     let x4 = x2 + px;
     let y4 = y2 + py;
 
+    let mut paint = HollowPaint {x1,y1,x2,y2,x3:x4,y3:y4,x4:x3,y4:y3};
+    if let Some((dx,dy))=ends.start {
+        paint.x1=v_data.x1+dx;
+        paint.y1=v_data.y1 as f64+dy;
+        paint.x4=v_data.x1-dx;
+        paint.y4=v_data.y1 as f64-dy;
+    }
+    if let Some((dx,dy))=ends.end {
+        paint.x2=v_data.x2+dx;
+        paint.y2=v_data.y2 as f64+dy;
+        paint.x3=v_data.x2-dx;
+        paint.y3=v_data.y2 as f64-dy;
+    }
     HollowLineData {
+        paint,
         line_class: v_data.line_class,
         hash: v_data.hash,
         x1: x1, x2: x2, x3: x4, x4: x3,
@@ -5777,6 +5886,7 @@ fn create_owner_line_string(
     state: &State,
     data: &mut VerticalLineData,
     registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> String {
     // TODO: prevent creating line when function dot already exists
     let style = determine_owner_line_styles(rap, state);
@@ -5809,7 +5919,7 @@ fn create_owner_line_string(
         },
         OwnerLine::Hollow => {
             let hollow_line_data = data.clone();
-            let new_hollow_line_data = compute_hollow_line_data(hollow_line_data, 3.5);
+            let new_hollow_line_data = compute_hollow_line_data(hollow_line_data, 3.5, ends);
             registry.render("new_hollow_line_template", &new_hollow_line_data).unwrap()
         },
         OwnerLine::Dotted => lent_line_string(data),
@@ -5823,6 +5933,7 @@ fn create_reference_line_string(
     state: &State,
     data: &mut VerticalLineData,
     registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> String {
     // Gray-state segments: render at full opacity so they read as
     // the same line as the active solid segments, just textured
@@ -5843,12 +5954,12 @@ fn create_reference_line_string(
         },
         (State::FullPrivilege{..}, false) => {
             let hollow_line_data = data.clone();
-            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5)).unwrap()
+            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5, ends)).unwrap()
         },
         (State::PartialPrivilege{ .. }, _muta) => {
             data.line_class = String::from("solid");
             let hollow_line_data = data.clone();
-            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5)).unwrap()
+            registry.render("new_hollow_line_template", &compute_hollow_line_data(hollow_line_data, 3.5, ends)).unwrap()
         },
         // Mutably reborrowed (`let r2 = &mut *r;`) or, for a `&T`
         // binding, itself borrowed `&mut` (#722).
@@ -5865,13 +5976,14 @@ fn append_line(
     rap: &ResourceAccessPoint,
     timeline_data: &TimelineColumnData,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    registry: &Handlebars
+    registry: &Handlebars,
+    ends: layout::HollowEnds,
 ) -> bool {
     data.title = super::statement::serialize_plain(&data.title);
     let line = match rap {
         ResourceAccessPoint::Function(_) => return false, // Don't do anything
-        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry),
-        ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_) => create_reference_line_string(rap, state, data, registry),
+        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry, ends),
+        ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_) => create_reference_line_string(rap, state, data, registry, ends),
     };
     match rap {
         ResourceAccessPoint::Function(_) => {},

@@ -2739,6 +2739,7 @@ fn book_corpus() {
 
     ensure_plugin_installed();
     env::set_var("RV_RUNNER", "local");
+    common::use_v1_text();
     common::use_render_cache();
 
     let only: Vec<String> = env::var("RV_BOOK_ONLY")

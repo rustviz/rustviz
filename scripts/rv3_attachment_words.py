@@ -7,6 +7,7 @@ stdout, coverage to stderr. Failed renders are separately reported, never kills.
 import collections
 import concurrent.futures
 import difflib
+import hashlib
 import html
 import json
 import os
@@ -17,6 +18,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from rv3_words import clauses, interior_subject, replacement_issues
+from rv3_loop_visits import Visits, pass_problem
 
 
 def local_state(r, place, checked=True):
@@ -86,6 +88,75 @@ def entries(r, witness):
                     yield dest, offset
 
 
+def variant_subject(r, parent, child, name, arrival):
+    """Read the variant from rustc's discriminant assignment. Require
+    a unique tested edge and its exact payload MoveOut before arrival.
+    This deliberately does not infer the active variant from the text
+    of the type, the pattern, or the producer's name for the field.
+    """
+    blocks = r["blocks"]
+    incoming = collections.defaultdict(set)
+    for i, b in enumerate(blocks):
+        if b["real"] and not b["cleanup"]:
+            for target, offset in b["targets"]:
+                if not offset and not blocks[target]["cleanup"]:
+                    incoming[target].add(i)
+    # Walk only forced predecessors. A witness from a different choice
+    # or from a sibling move in a previous arm cannot qualify this cut.
+    chain = [arrival[0]]
+    while len(incoming[chain[-1]]) == 1:
+        prev, = incoming[chain[-1]]
+        if prev in chain:
+            return None
+        chain.append(prev)
+        if "switch" in blocks[prev]:
+            break
+    if len(chain) < 2:
+        return None
+    test = blocks[chain[-1]]
+    b, i = test["end"]
+    choices = [tag for tag, dest in test.get("switch", ()) if dest == chain[-2]]
+    if len(choices) != 1 or test.get("otherwise") == chain[-2]:
+        return None
+    tests = [e for e in r["events"] if e["at"] == [b, i - 1]
+             and e["k"] == "Assignment" and e.get("op") == "Discriminant"
+             and e.get("input") == parent and e.get("place") == test.get("tested")]
+    if len(tests) != 1:
+        return None
+    matching = [v for v in (tests[0].get("variants") or ()) if v["tag"] == choices[0]]
+    if len(matching) != 1:
+        return None
+    variant, = matching
+    # Resolve the field from the ordered parts of this discriminant.
+    # A two-field payload can lose one part and retain its sibling.
+    size = variant["arity"]
+    fields = [dict(local=parent["local"], projection=[{"downcast": variant["index"]}, {"field": i}])
+              for i in range(size)]
+    if variant["parts"] != fields or child not in fields:
+        return None
+    index = fields.index(child)
+    expected = fields[index]
+    if r["vars"][parent["local"]]["ty"].startswith("std::result::Result<"):
+        if size != 1 or variant["name"] not in {"Ok", "Err"}:
+            return None
+        subject = f"The {variant['name']} part of {name}"
+    elif size == 2:
+        ordinal = ("first", "second")[index]
+        subject = f"The {ordinal} field of {variant['name']}(…) in {name}"
+        if local_state(r, fields[1 - index], checked=False).get(arrival) != 1:
+            return None
+    else:
+        return None
+    effects = [e for e in r["events"] if e["at"][0] in chain[:-1]
+               and (e.get("place") or {}).get("local") == parent["local"]
+               and e["k"] in ("Assignment", "CallResult", "Move", "ScopeEnd", "DropSite")]
+    if len(effects) != 1 or effects[0]["k"] != "Move" or effects[0]["place"] != expected:
+        return None
+    if effects[0]["copy_type"] or not effects[0].get("move_out"):
+        return None
+    return subject
+
+
 def payload_on_arrival(r, node, record, strings, parent, at):
     """A whole drop or move on a different path can contribute to a
     joined Moved denial. Check a *field* sentence at the predecessor
@@ -112,15 +183,29 @@ def payload_on_arrival(r, node, record, strings, parent, at):
     local = parent["local"]
     info = r["vars"][local]
     arg = re.fullmatch(r"std::option::Option<((?:\w+::)*\w+)>", info["ty"])
-    names = {n["name"] for n in info["names"] if n["place"] == parent}
-    if not arg or len(names) != 1:
+    names = {n["name"] for n in info.get("names", ()) if n["place"] == parent}
+    if len(names) != 1:
         return False
     name, = names
-    subject = "The " + arg[1].split("::")[-1] + " in " + name
+    if arg:
+        child = dict(local=local, projection=[{"downcast": 1}, {"field": 0}])
+        subject = "The " + arg[1].split("::")[-1] + " in " + name
+    else:
+        child = record.get("real_partial", {}).get("id")
+        subject = variant_subject(r, parent, child, name, a)
+        if subject is None:
+            return False
+        marker = dict(part.split("=", 1) for part in node.get("data-rv-mark", "").split(";") if "=" in part)
+        if (record["body"] != r["body"] or node.get("data-rv-id") != record["mark"]
+                or node.get("data-hash") != str(record["column_hash"])
+                or node.get("data-rv-var") != name or marker.get("b") != str(r["body"])
+                or marker.get("g") != node.get("data-rv-leg")
+                or marker.get("h") != str(record["column_hash"])
+                or record["real_partial"].get("name") != "the" + subject[3:]):
+            return False
     if strings != [f"{subject} was moved out, so you can’t use {name} as a whole.",
                    f"{subject} moved out. No whole use of {name}."]:
         return False
-    child = dict(local=local, projection=[{"downcast": 1}, {"field": 0}])
     if record.get("real_partial", {}).get("id") != child:
         return False
     # All real histories at this cut must have lost this field, not
@@ -214,6 +299,70 @@ def inside(region, b, i):
     return False
 
 
+def raw_call_source(text, timeline, node, record, r, borrow, strings, name):
+    """Validate the raw identifier twice, at its binding and at the read.
+    Rustc records the symbol without the raw prefix. Require the exact
+    byte ranges and the receiver operand of this particular call.
+    """
+    place = borrow["place"]
+    loan = record["fact"]["loan"]
+    token = "r#" + name
+    handle = node.get("data-hash")
+    issue = "bb%d[%d]" % tuple(borrow["at"])
+    if (not text or not handle or not name or place["projection"] or not borrow["store"]
+            or record["body"] != r["body"] or record["mark"] != node.get("data-rv-id")
+            or str(record["column_hash"]) != handle or node.get("data-rv-kind") != "call"
+            or node.get("data-rv-var") != token or loan["source"]["name"] != token
+            or not record["mark"].startswith(token + "@L")
+            or loan["source"]["id"] != place or loan["index"] != borrow["loan"]
+            or loan["region"] != borrow["region"] or loan["issue"] != issue
+            or len(strings) != 2 or any(s.count(token) != 1 for s in strings)):
+        return False
+    decls = [n for n in r["vars"][place["local"]].get("names", ())
+             if n["place"] == place and n["name"] == name]
+    site = r["sites"][issue]
+    if len(decls) != 1 or node.get("data-rv-line") != str(site["line"]):
+        return False
+    for anchor in [decls[0]["source"], site]:
+        lo, hi = anchor["span"]
+        if (anchor["macros"] or anchor["lowering"] or anchor["callsite"] != [lo, hi]
+                or not 0 <= lo < hi <= len(text) or text[lo:hi] != token.encode()):
+            return False
+    block = r["blocks"][borrow["at"][0]]
+    call = (record["fact"].get("to") or {}).get("Call")
+    if (not call or call["argument"] != 1 or call["at"] != "bb%d[%d]" % tuple(block["end"])
+            or block["end"][1] != borrow["at"][1] + 1 or not block.get("arguments")
+            or block["arguments"][0] != site
+            or not any(e["at"] == block["end"] and e["k"] == "Move" and e["op"] == "Call"
+                       and e["place"] == borrow["store"] for e in r["events"])):
+        return False
+    headers = [h for h in timeline.iter() if h.get("data-rv-kind") == "header"
+               and (h.get("data-hash") == handle or h.get("data-rv-var") == token)]
+    return (len(headers) == 1 and headers[0].get("data-rv-id") == "hdr:" + token
+            and headers[0].get("data-hash") == handle and headers[0].get("data-rv-var") == token
+            and "".join(headers[0].itertext()) == token)
+
+
+def raw_spelling_input(root, path):
+    # Only original bytes matching the rendered input manifest.
+    relative = path.relative_to(root).with_suffix("")
+    manifest = root.parent / "sources.tsv"
+    if not manifest.is_file():
+        return None
+    if relative.parts[0] == "generated":
+        candidates = [root.parent / key / relative.name for key in ("examples", "generated")]
+    elif relative.parts[0] == "combos" and "COMBOS" in os.environ:
+        candidates = [Path(os.environ["COMBOS"]) / relative.name]
+    else:
+        candidates = [Path("rustviz-plugin/tests") / relative]
+    files = [p for p in candidates if p.is_file()]
+    if len(files) == 1:
+        data = files[0].read_bytes()
+        if hashlib.sha256(data).hexdigest() + "\t" + str(relative) in manifest.read_text().splitlines():
+            return data
+    return None
+
+
 def qualified_shadow(raw, timeline, node, record, r, borrow, physical, strings, name):
     """A shared header can have several distinct declarations.
 
@@ -285,8 +434,11 @@ def read(arg):
     # Reconstruct the visible row mapping without the renderer's rows.
     original = Path("rustviz-plugin/tests") / path.relative_to(root).with_suffix("")
     physical = {}
-    if original.is_file():
-        lines = original.read_text().splitlines()
+    # Generated and combination fixtures can hide a declaration too.
+    # Use their exact digest-checked source and the observed code rows.
+    source = original.read_bytes() if original.is_file() else raw_spelling_input(root, path)
+    if source is not None:
+        lines = source.decode().splitlines()
         panel = [
             n
             for n in ET.fromstring(raw["code_panel"]).iter()
@@ -307,6 +459,7 @@ def read(arg):
                 for i in range(size):
                     physical[int(panel[a + i].get("data-rv-line"))] = b + i + 1
     states = {}
+    visits = {}
     seen = set()
     conflicts = {}
     reported = set()
@@ -364,6 +517,11 @@ def read(arg):
             r = bodies.get(x["body"])
             if not r:
                 continue
+            if any("each pass" in s or "After the loop, " in s for s in strings):
+                if x["body"] not in visits:
+                    visits[x["body"]] = Visits(r)
+                if problem := pass_problem(visits[x["body"]], x, strings, stats):
+                    flag("loop visit", [problem, x["witness"]])
             # The contradicting sentences often have different proof
             # records. Read the whole attribute and consult the static
             # MIR at the drop witness before flagging an ordering
@@ -508,7 +666,11 @@ def read(arg):
                         raw, timeline, node, x, r, borrow, physical, strings, names[0])
                     if qualified:
                         stats["qualified call source"] += 1
-                    if (not qualified and not re.fullmatch(
+                    spelled = display.startswith("r#") and raw_call_source(
+                        raw_spelling_input(root, path), timeline, node, x, r, borrow, strings, names[0])
+                    if spelled:
+                        stats["raw call source"] += 1
+                    if (not qualified and not spelled and not re.fullmatch(
                         re.escape(names[0]) + r"[₀-₉]*", display
                     )) or not all(
                         re.search(r"(?<!\w)" + re.escape(display) + r"(?!\w)", t)

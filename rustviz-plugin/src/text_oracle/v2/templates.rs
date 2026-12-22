@@ -12,6 +12,7 @@ mod intermediate_cut;
 const IMMUTABLE:&str=immutable!("");
 const IMMUTABLY:&str="immutably";
 mod tracking_cut;
+mod holder;
 
 // Some labels already describe the value rather than spelling a
 // Rust type. Do not introduce those a second time as a type name.
@@ -156,7 +157,7 @@ fn stroke_value(proof: &verify::Proven, name: &str) -> (String, String) {
 
 fn type_article(name:&str)->&'static str {
     if ["unit ","User","Uni","Use","Uti"].iter().any(|s|name.starts_with(s)) {"a"}
-    else if name.starts_with(['A','E','I','O','i','a']) || matches!(name,"Rc"|"RwLock") {"an"} else {"a"}
+    else if name.starts_with(['A','E','I','O','i','a']) || matches!(name,"Rc"|"RwLock"|"f32"|"f64") {"an"} else {"a"}
 }
 fn with_article(what:&str)->String{
     let a=if what.starts_with(IMMUTABLE){"an"}else{"a"};
@@ -203,10 +204,118 @@ pub(super) fn brief_prefix<'a>(proof:&verify::Proven,path:&'a str)->&'a str{
     }else{path}
 }
 
+fn guard_failed(line: usize) -> String {
+    format!("If the guard fails on L{line}, ")
+}
+
 pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
+    if proof.execution.bound_exit.is_some() { return None; }
+    if let Some(test) = &proof.execution.guarded_move {
+        return Some(format!("When {} is true and {} is {}, ", test.question, test.tested.name, test.value));
+    }
+    if question_stages(proof).is_some() { return None; }
+    if proof.execution.drop_sequence.is_some() && matches!(proof.fact(),Fact::Drop{..}|Fact::StorageEnd{..}) {
+        return Some("Then ".into());
+    }
+    if let Some(desc)=proof.execution.branch_description.as_deref() {
+        use verify::BranchDescription::*;
+        return Some(match desc {
+            Path => "On this path, ".into(),
+            ElseIf { .. } => "In the else-if branch, ".into(),
+            Retest { first, next, written, subject, variant, compact } => if *compact {
+                format!("In the else-if branch, when {subject} matches {variant}, ")
+            } else {
+                format!("When {written} on L{first} is false, {written} on L{next} is true and {subject} matches {variant}, ")
+            },
+            Matched { pattern, .. } => format!("In the {pattern} arm, "),
+            Questions { second, success, .. } => match (*second,*success) {
+                (false,false) => "When matching Some and the first ? fails, ",
+                (false,true) => "When matching Some and the first ? succeeds, ",
+                (true,false) => "When matching Some, the first ? succeeds and the second ? fails, ",
+                (true,true) => "When matching Some and both ? operators succeed, ",
+            }.into(),
+            Inner { yes:true, .. } => "In the inner if branch, ".into(),
+            Inner { yes:false, .. } => "In the inner else branch, ".into(),
+            Guard { line,.. } => guard_failed(*line),
+            GuardCall { written,.. } | BreakTest { written,.. } => format!("When {written} is true, "),
+            BreakCondition { condition,.. } => format!("When {condition}, "),
+        })
+    }
+    if let Some(d) = &proof.execution.guard_departure {
+        return Some(guard_failed(d.line));
+    }
+    if let Some(pair) = &proof.execution.guard_exits {
+        match pair.passed {
+            Some(true) => return Some(match &pair.continuing {
+                Some(other) => format!("If the guard succeeds and {} is false, ",other.name),
+                None => "If the guard succeeds, ".into(),
+            }),
+            Some(false) => return Some(guard_failed(pair.line)),
+            None => {
+                if let Some(Cue::All(terms)) = proof.cue() {
+                    let condition = |term:&(String,String,Cue)| match &term.2 {
+                        Cue::Boolean{tested,value}=>Some(format!("{} is {value}",tested.name)),
+                        _=>None,
+                    };
+                    match terms.as_slice() {
+                        [_,a,b]=>return Some(format!("When {} and {}, ",condition(a)?,condition(b)?)),
+                        [_,a,b,c]=>return Some(format!("When {}, {} and {}, ",condition(a)?,condition(b)?,condition(c)?)),
+                        _=>()
+                    }
+                }
+            }
+        }
+    }
     // The two arms at a parameter exit keep their witnesses. Each
     // style names both outcomes inside the paired sentence.
     if matches!(proof.execution.phrase,Some(Phrase::Scope(_))) {return None}
+    match proof.execution.phrase.as_ref() {
+        Some(Phrase::RepeatedInput(_))=>return None,
+        Some(Phrase::Condition(reading)) => {
+            use verify::scope_exit::Outcome::*;
+            return match reading.outcome {
+                Success|Finished|Resource|CopyCondition|CopyEnd|Second|LaterLine|AfterBody=>None,
+                Positive if reading.condition.tests.len()>1=>Some("When the condition is true, ".into()),
+                Negative if reading.condition.tests.len()>1=>{
+                    let Fact::Drop{place,..}=proof.fact() else{return None};
+                    Some(format!("If {} is bound and the condition is false, ",place.name))
+                }
+                Rejected=>{
+                    let Fact::Drop{place,..}=proof.fact() else{return None};
+                    Some(format!("If {} is bound and the condition is false, ",place.name))
+                }
+                Spent=>Some("When the condition is true, ".into()),
+                FirstFailure=>Some(format!("When the first {} fails, ",reading.operand())),
+                SecondFailure=>Some(format!("When the second {} fails, ",reading.operand())),
+                ThirdFailure=>Some(format!("When the third {} fails, ",reading.operand())),
+                LineFailure=>Some(format!("When {} on L{} fails, ",reading.operand(),reading.condition.qualified_line?)),
+                Negative=>Some(format!("When {} is false, ",reading.operand())),
+                Positive=>Some(format!("When {} is true, ",reading.operand())),
+                Failed=>Some(format!("When {} fails, ",reading.operand())),
+                End if reading.guard().is_some()=>Some("If it is false, ".into()),
+                End=>Some("Then ".into()),
+            }
+        }
+        Some(Phrase::MacroExit{part,proof:info})=>{
+            use verify::scope_exit::MacroPart::*;
+            let written=&info.written;
+            return match part{
+                PriorStore=>Some(format!("When {written} on L{} succeeds and Rust matches Some, ",info.prior?)),
+                LaterExit|LaterResult=>Some(format!("When {written} on L{} returns early, ",info.line)),
+                FirstResult=>Some(format!("When the first ? inside {written} fails, ")),
+                NextResult=>Some(format!("When the second ? inside {written} fails, ")),
+                GuardedResult=>Some(format!("When the ? inside {written} fails, ")),
+                _=>None,
+            }
+        }
+        Some(Phrase::AfterInvocation(_)) => return None,
+        Some(Phrase::InInvocation(info)) => match proof.fact() {
+            Fact::Drop{..}|Fact::Result{..} => return Some(format!("When {} returns early, ",info.written)),
+            Fact::NoPayload{..} => return Some(format!("When {} returns early on L{}, ",info.written,info.line)),
+            _=>{}
+        },
+        _=>{}
+    }
     if let Some(n)=proof.execution.reassignment{
         let step=ordinal(n);
         let when=if matches!(proof.fact(),Fact::Drop{..}){"Before"}else{"After"};
@@ -233,7 +342,7 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     // so replay can still require the exact same transfer.
     if matches!(proof.fact(),Fact::CopyBehavior{..}|Fact::ReferenceType{..}){return None}
     if matches!(proof.execution.phrase,Some(Phrase::CommonScope|Phrase::CommonEmpty|Phrase::GuardLoan{..}|Phrase::GuardExits|
-        Phrase::EitherScope|Phrase::EitherOutcome|
+        Phrase::EitherScope|Phrase::ScopeAfterQuestion{..}|Phrase::EitherOutcome|Phrase::FirstMatch{..}|Phrase::FirstMatchEnd|
         Phrase::TrueMove|Phrase::FalseMove|Phrase::Unavailable|Phrase::EitherMove)){return None}
     let path=match proof.execution.binding_case{
         Some(true)=>Some("After initialization, ".to_owned()),
@@ -295,6 +404,22 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     })
 }
 fn path_prefix(proof:&verify::Proven)->Option<String>{
+    if let Some(test) = proof.execution.local_test.as_deref() {
+        return match test {
+            verify::LocalTest::Call(cue) => displayed_path(proof, Some(cue)),
+            verify::LocalTest::First { count, text, matches, .. } => {
+                let verb = if *matches { "starts" } else { "doesn’t start" };
+                let size = match count {
+                    1 => "one".to_owned(),
+                    2 => "two".to_owned(),
+                    3 => "three".to_owned(),
+                    n => n.to_string(),
+                };
+                let items = if *count==1 { "element" } else { "elements" };
+                Some(format!("When the slice has {size} {items} and {verb} with {text:?}, "))
+            }
+        };
+    }
     if let Some(pair)=&proof.execution.literal_tests {
         if matches!(proof.fact(),Fact::DirectLimit{..}) {
             return Some(format!("When neither {:?} nor {:?} matches, ",pair.test,pair.retry));
@@ -324,13 +449,15 @@ fn path_prefix(proof:&verify::Proven)->Option<String>{
             None=>format!("With the {order} pattern, "),
         });
     }
-    match (proof.execution.chain_step, proof.fact()) {
+    match (proof.execution.chain_step.as_ref(), proof.fact()) {
         (Some(verify::ChainStep::Failed),Fact::Drop{place,..}) =>
             return Some(format!("If the condition fails after binding {}, ",place.name)),
         (Some(verify::ChainStep::Moved),Fact::Consumed{..}) =>
             return Some("When the condition passes, ".into()),
         (Some(verify::ChainStep::LeftAfterMove(line)),Fact::StorageEnd{..}) =>
             return Some(format!("After the move on L{line}, ")),
+        (Some(verify::ChainStep::LeftOnFalse(_,info)),Fact::StorageEnd{..}) =>
+            return Some(format!("When ({}) is false, ", info.0)),
         _=>{}
     }
     if matches!(
@@ -370,7 +497,14 @@ fn path_prefix(proof:&verify::Proven)->Option<String>{
             _ => ()
         }
     }
-    if proof.execution.while_pass {return Some("On each pass, ".into())}
+    if proof.execution.while_pass {
+        if let Some(Cue::All(parts)) = proof.cue() {
+            if let Some((_,_,Cue::Enum{choice:Choice::Variant(v),..})) = parts.last() {
+                return Some(format!("On each pass where Rust matches {v}, "))
+            }
+        }
+        return Some("On each pass, ".into())
+    }
     if proof.execution.while_exit {
         if let Some(Cue::Enum{choice:Choice::Variant(v),..})=proof.cue(){
             return Some(format!("After the loop ends on {v}, "))
@@ -430,9 +564,27 @@ pub(super) fn alternative(cue: &Cue) -> Option<String> {
     }
 }
 
+fn item_heading(proof: &verify::Proven) -> String {
+    if proof.execution.terminal_pass || proof.execution.pass_end.is_some() {
+        "If the loop gets an item, ".into()
+    } else {
+        "On each pass, ".into()
+    }
+}
+
+fn pass_condition(proof: &verify::Proven, condition: &str) -> String {
+    match proof.execution.pass_end {
+        Some(verify::PassEnd::After) => "After the loop, ".into(),
+        Some(verify::PassEnd::Last) => format!("When {condition}, "),
+        None => format!("On each pass where {condition}, "),
+    }
+}
+
 // Keep the full conjunction for rechecking. Assertion success by
 // itself does not distinguish two continuing paths.
 fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
+    let unnamed = || proof.execution.jump_here.map_or_else(
+        || "On this path, ".into(), |(line, kind)| at_jump(None, line, kind));
     Some(match cue {
         Some(Cue::GuardCommit{..})=>"If the guard succeeds, ".into(),
         Some(Cue::Evaluated { chain, line, .. }) => {
@@ -442,7 +594,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
                 return Some(format!("When {written}{row} returns {value}, "))
             }
             if let [..,(_,_,Cue::Boolean { .. }),_] = terms.as_slice() {
-                if let Some(both)=conjunction(&terms[terms.len()-2..],false,None) {
+                if let Some(both)=conjunction(proof,&terms[terms.len()-2..],false,None) {
                     return Some(both)
                 }
             }
@@ -459,7 +611,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         }
         Some(Cue::FailedChain{..})=>"When the first Some matches but a later test fails, ".into(),
         Some(Cue::PassExits{arms,..})=>match arms.as_slice() {
-            [(_,_,a)] => format!("On each pass where {}, ",alternative(a)?),
+            [(_,_,a)] => pass_condition(proof,&alternative(a)?),
             [(_,_,a),(_,_,b)] => format!("When {} or {}, ",alternative(a)?,alternative(b)?),
             _ => return None,
         },
@@ -467,14 +619,17 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::SourceArm{label,inside:true,..})=>format!("In {label}, "),
         Some(Cue::SourceArm{label,inside:false,..})=>format!("When {label} runs, "),
         Some(Cue::ForPass{item:false,..})=>exhaustion(proof.execution.exhausted_loop),
-        Some(Cue::ForPass{item:true,condition:None,..})=>"On each pass, ".into(),
+        Some(Cue::ForPass{item:true,condition:None,..}) => item_heading(proof),
         Some(Cue::ForPass{item:true,condition:Some(c),..} | Cue::LoopPass{condition:c,..})=>{
+            if proof.execution.terminal_pass {
+                return displayed_path(proof, Some(c));
+            }
             if let Cue::All(terms)=c.as_ref(){
                 let [(_,_,a),(_,_,b)]=terms.as_slice() else {return None};
-                return Some(format!("On each pass where {} and {}, ",alternative(a)?,alternative(b)?))
+                return Some(pass_condition(proof,&format!("{} and {}",alternative(a)?,alternative(b)?)))
             }
             let part=displayed_path(proof,Some(c))?;
-            format!("On each pass where {}",part.strip_prefix("When ")?)
+            pass_condition(proof,part.strip_prefix("When ")?.strip_suffix(", ")?)
         },
         Some(Cue::LoopExit { .. }) => "After the loop, ".into(),
         Some(Cue::AfterJoin { .. }) => "After the paths rejoin, ".into(),
@@ -490,7 +645,14 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             label: Some(ArmLabel::Pass(pass)),
             ..
         }) => return displayed_path(proof,Some(pass)),
-        Some(Cue::Frontier { label: None, .. }) => "On this path, ".into(),
+        Some(Cue::Frontier {
+            label: Some(ArmLabel::ShortCircuit(tests)), ..
+        }) => format!("When {} or {}, ", alternative(&tests[0])?, alternative(&tests[1])?),
+        Some(Cue::Frontier { label: Some(ArmLabel::Inner{yes:true,..}),.. }) =>
+            "In the inner if branch, ".into(),
+        Some(Cue::Frontier { label: Some(ArmLabel::Inner{yes:false,..}),.. }) =>
+            "In the inner else branch, ".into(),
+        Some(Cue::Frontier { label: None, .. }) => unnamed(),
         Some(Cue::LiteralTest { value, .. }) => {
             format!("When the Boolean constant tests {value}, ")
         }
@@ -498,6 +660,13 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::WrittenArm{label,..})=>format!("In the {label} arm, "),
         Some(Cue::Wildcard { .. }) => "In the _ arm, ".into(),
         Some(Cue::All(terms)) => {
+            if proof.execution.repeated_test {
+                if let [(_, _, first @ Cue::Boolean { .. }), (_, _, last)] = terms.as_slice() {
+                    if first == last {
+                        return displayed_path(proof, Some(first));
+                    }
+                }
+            }
             if proof.execution.terminal_pass {
                 if let [(_, _, Cue::Enum { choice: Choice::Next(_), .. }), (_, _, test)] = terms.as_slice() {
                     return displayed_path(proof, Some(test));
@@ -507,12 +676,15 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             // iteration's test need not hold of the current value.
             if let Some(heading)=proof.execution.pass_heading {
                 return Some(match heading {
+                    verify::PassHeading::AfterExitTest => {
+                        return displayed_path(proof, Some(&terms.last()?.2));
+                    }
                     verify::PassHeading::After => "After the loop, ".into(),
                     verify::PassHeading::Neither => {
                         let [_, (_, _, Cue::Comparison { condition:Some((x, "!=", a)), .. }),
                             (_, _, Cue::Comparison { condition:Some((_, "!=", b)), .. })] = terms.as_slice()
                         else { return None };
-                        format!("On each pass where {} starts at neither {a} nor {b}, ", x.name)
+                        pass_condition(proof,&format!("{} starts at neither {a} nor {b}",x.name))
                     }
                     verify::PassHeading::Iterator { row, item } => {
                         if item {
@@ -521,9 +693,10 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
                             exhaustion(Some(verify::NestedLoop::Line(row)))
                         }
                     }
+                    verify::PassHeading::GuardFailed(line) => guard_failed(line),
                     verify::PassHeading::Where => {
                         let last = displayed_path(proof,Some(&terms.last()?.2))?;
-                        format!("On each pass where {}",last.strip_prefix("When ")?)
+                        pass_condition(proof,last.strip_prefix("When ")?.strip_suffix(", ")?)
                     }
                 })
             }
@@ -556,8 +729,8 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             match visible.as_slice(){
                 []=>return None,
                 [(_,_,only)]=>return displayed_path(proof,Some(only)),
-                _=>conjunction(&visible,proof.execution.consumed_call.as_deref()==Some("+"),proof.execution.exhausted_loop)
-                    .or_else(||conjunction(&visible,true,proof.execution.exhausted_loop)).unwrap_or_else(||"On this path, ".into()),
+                _=>conjunction(proof,&visible,proof.execution.consumed_call.as_deref()==Some("+"),proof.execution.exhausted_loop)
+                    .or_else(||conjunction(proof,&visible,true,proof.execution.exhausted_loop)).unwrap_or_else(unnamed),
             }
         },
         Some(Cue::AssertFailure { mac }) => format!("If this {mac}! fails, "),
@@ -586,7 +759,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::Enum {
             choice: Choice::Next(v),
             ..
-        }) if v=="Some" => "On each pass, ".into(),
+        }) if v=="Some" => item_heading(proof),
         Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None" =>
             if proof.execution.exhaustion_only && proof.execution.exhausted_loop.is_none() {"After the loop, ".into()}
             else {exhaustion(proof.execution.exhausted_loop)},
@@ -642,10 +815,64 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             otherwise: true,
             ..
         }) => format!("For values other than {number}, "),
-        None | Some(Cue::Route { .. }) => "On this path, ".into(),
+        None | Some(Cue::Route { .. }) => unnamed(),
     })
 }
-fn conjunction(terms: &[(String, String, Cue)], compact:bool, exhausted:Option<verify::NestedLoop>) -> Option<String> {
+fn last_direct_condition(proof: &verify::Proven, terms: &[(String, String, Cue)]) -> Option<String> {
+    // Guard paths have their own combined condition and paired release.
+    // Do not let a test nested in one of them override either sentence.
+    if !terms.iter().any(|(_,_,cue)| matches!(cue,Cue::Enum{choice:Choice::Next(v),..} if v=="Some"))
+        || proof.execution.guard_exits.is_some() || proof.execution.guard_departure.is_some()
+        || proof.execution.branch_description.is_some()
+        || matches!(proof.execution.pass_heading, Some(verify::PassHeading::GuardFailed(_))) {
+        return None
+    }
+    // For a reference dying on one outgoing edge, the relevant
+    // decision is the last test. Its other outcome still needs the
+    // reference. Preserve the prerequisites in the checked chain.
+    if let (Fact::DirectLimit { limit: ReferenceLimitKind::Branch, .. },
+        Some(edge), MarkWitness::Edge(a, b), Some((x, y, test))) =
+        (proof.fact(), proof.arm(), &proof.domain().witness, terms.last())
+    {
+        if (*a, *b) == edge && *x == format!("{a:?}") && *y == format!("{b:?}") {
+            if let Some(condition) = alternative(test).filter(|c| c.split_whitespace().count() <= 6) {
+                return Some(format!("When {condition}, "));
+            }
+        }
+    }
+    None
+}
+
+fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:bool, exhausted:Option<verify::NestedLoop>) -> Option<String> {
+    if let Some(condition)=last_direct_condition(proof,terms) {return Some(condition)}
+    // The successful '?' prerequisites remain in the checked path.
+    // Explain the local reason the right operand is evaluated.
+    if proof.execution.lazy_rhs {
+        if let Some((_,_,Cue::Boolean{tested,value:false}))=terms.last(){
+            return Some(format!("When {} is false, ",tested.name))
+        }
+    }
+    // The same central dot can carry both short-circuit exits.
+    // Keep the earlier pattern test and *both* operand outcomes.
+    if let [(_,_,Cue::Enum{choice,..}),
+            (_,_,Cue::Boolean{tested:left,value:a}),
+            (_,_,Cue::Boolean{tested:right,value:b})] = terms {
+        if matches!(proof.fact(),Fact::DirectLimit{limit:ReferenceLimitKind::Branch,..}
+            |Fact::Drop{decision:DropDecision::Direct,exit:Some(_),flag:true,..})
+            && left.id.projection.is_empty() && right.id.projection.is_empty()
+            && left.id.local != right.id.local && left.name != right.name
+            && [&left.name,&right.name].iter().all(|n| n.split_whitespace().count()==1)
+        {
+            let first=match choice {
+                Choice::Variant(v) if v.split_whitespace().count()==1=>Some(format!("matching {v}")),
+                Choice::Continue=>Some("? succeeds".into()),
+                _=>None,
+            };
+            if let Some(first)=first {
+                return Some(format!("When {first} and {} is {a} and {} is {b}, ",left.name,right.name));
+            }
+        }
+    }
     if let [(_,_,Cue::Enum{choice:Choice::Variant(variant),..}),
             (_,_,Cue::Boolean{tested,value:false}),
             (_,_,Cue::CallTest{written,value:false,..})] = terms {
@@ -665,8 +892,8 @@ fn conjunction(terms: &[(String, String, Cue)], compact:bool, exhausted:Option<v
             (_,_,Cue::Enum{choice:Choice::Continue,def:first,..}),
             (_,_,Cue::Enum{choice,def:second,..})] = terms {
         match (item.as_str(),first!=second,choice) {
-            ("Some",true,Choice::Continue)=>return Some("On each pass where two ? operations succeed, ".into()),
-            ("Some",true,Choice::Residual)=>return Some("On each pass where one ? succeeds and another fails, ".into()),
+            ("Some",true,Choice::Continue)=>return Some(pass_condition(proof,"two ? operations succeed")),
+            ("Some",true,Choice::Residual)=>return Some(pass_condition(proof,"one ? succeeds and another fails")),
             _=>()
         }
     }
@@ -806,6 +1033,11 @@ fn conjunction(terms: &[(String, String, Cue)], compact:bool, exhausted:Option<v
             Cue::Enum{choice:Choice::AwaitReady,..}=>".await completes".to_string(),
             Cue::Enum {
                 choice: Choice::Variant(v),
+                subjects: Some(pair),
+                ..
+            } => format!("{} matches {v}", pair.1.name),
+            Cue::Enum {
+                choice: Choice::Variant(v),
                 ..
             } => format!("matching {v}"),
             Cue::Enum {
@@ -849,7 +1081,7 @@ fn conjunction(terms: &[(String, String, Cue)], compact:bool, exhausted:Option<v
     if parts.len()>1 && parts[0]=="an item arrives" {
         parts.remove(0);
         let rest=parts.join(" and ");
-        return (rest.split_whitespace().count()<=8).then(||format!("On each pass where {rest}, "))
+        return (rest.split_whitespace().count()<=8).then(||pass_condition(proof,&rest))
     }
     let condition = parts.join(" and ");
     (condition.split_whitespace().count() <= 9).then(|| format!("When {condition}, "))
@@ -965,6 +1197,9 @@ fn partial_temporary(proof: &verify::Proven, part: &str, dot: bool) -> (String, 
 }
 
 pub(super) fn sentence(proof:&verify::Proven, under_arm:bool) -> (String, String) {
+    // Sharing applies only on the primary dot. A related call,
+    // arrow or terminal needs the whole condition on its own.
+    let under_arm=under_arm || proof.execution.shared_frontier;
     if let Some(phrase)=&proof.execution.phrase{
         return phrase.words(proof,under_arm);
     }
@@ -1028,7 +1263,34 @@ fn when_bound(text:String, name:&str, end:usize, heading:usize)->String{
 
 // Prefixes change an English opener ("This", "Move", ...). A Rust
 // path in the same position must keep the spelling of the callee.
-fn named_opening(fact: &Fact, text: &str) -> bool {
+fn named_opening(proof: &verify::Proven, text: &str) -> bool {
+    use verify::captions::Label;
+    let fact = proof.fact();
+    // Article-like variable names keep the spelling rustc reports.
+    // A generated noun phrase such as "the captured x" is not a name.
+    let starts = |place: &Named| !place.name.contains(' ')
+        && text.strip_prefix(&place.name).is_some_and(|s| s.starts_with(' '));
+    let binding = match fact {
+        Fact::Access { place, holder, .. } => starts(place)
+            || holder.as_ref().is_some_and(starts)
+            || proof.execution.carriers.iter().any(|(n,_)| starts(n)),
+        Fact::Move { source, .. } | Fact::Copy { source, .. } => starts(source),
+        Fact::Store { dest, .. } | Fact::Constant { dest, .. }
+        | Fact::Parameter { dest, .. } | Fact::Result { dest, .. } => starts(dest),
+        Fact::StorageEnd { place, .. } | Fact::Drop { place, .. } => starts(place),
+        Fact::Caption { label: Label::Column{place,..} | Label::Declaration{place,..}
+            | Label::Holding{place,..} | Label::Preparing{place,..}
+            | Label::Waiting{root:place,..} | Label::PendingColumn{root:place,..} } => starts(place),
+        _ => false,
+    };
+    if binding { return true; }
+    if let Some(verify::ArgumentRead {
+        method, source: verify::ArgumentSource::Receiver | verify::ArgumentSource::Field, ..
+    }) = &proof.execution.argument_read
+    {
+        // A method can start with a capital even after a condition.
+        return text.strip_prefix(method).is_some_and(|s| s.starts_with(" reserves "));
+    }
     // A name like “String::from’s result” can also be the source
     // of a borrow, independently of where its call was drawn.
     if text.split_once("::").is_some_and(|(head, _)| {
@@ -1048,7 +1310,44 @@ fn named_opening(fact: &Fact, text: &str) -> bool {
     })
 }
 
+// These are the names of the body executing the operation, not
+// the function or method that produced the value.
+fn body_words(proof: &verify::Proven) -> (&'static str, &'static str, &'static str) {
+    if proof.execution.closure_body {
+        ("closure", "The closure", "the closure")
+    } else {
+        ("function", "This function", "this function")
+    }
+}
+
+// When a shared closing dot covers one ? before and one ? after
+// initialization, the two line numbers are part of the claim.
+fn question_stages(proof: &verify::Proven) -> Option<(usize, usize)> {
+    let verify::scope_exit::BoundReturns::Later(later) = proof.execution.bound_returns.as_deref()?
+        else {return None};
+    let ([(a, true, _)], [(b, true, _)]) =
+        (proof.execution.early_exits.as_slice(), later.as_slice()) else {return None};
+    (a != b).then_some((*a, *b))
+}
+
 pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
+    if let (Some(exit), Fact::StorageEnd { place, .. }) = (&proof.execution.bound_exit, proof.fact()) {
+        let lead = match exit.kind {
+            ExitCause::Question if exit.other.is_some() => {
+                let a = exit.trigger.as_deref().expect("proved first question");
+                let b = exit.other.as_ref().and_then(|other| other.trigger.as_deref()).expect("proved second question");
+                format!("When {a} or {b} takes the early exit")
+            }
+            ExitCause::Return if exit.other.is_some() => "On either return".into(),
+            ExitCause::Question => format!("When {} takes the early exit", exit.trigger.as_deref().unwrap_or("?")),
+            ExitCause::Break => "On this break".into(),
+            ExitCause::Continue => "On this continue".into(),
+            ExitCause::Return => "On this return".into(),
+            ExitCause::DivergingCall => unreachable!("a diverging call does not return"),
+        };
+        let s = format!("{lead}, {} goes out of scope.", place.name);
+        return (s.clone(), s);
+    }
     if let (Some(completion),Fact::Store{dest,..})=(&proof.execution.completion,proof.fact()){
         let Fact::Drop{place,decision:DropDecision::Inside{frame,..},..}=completion.fact() else{unreachable!()};
         return (format!("{} now holds {frame}. If it runs to completion, it drops the value passed as {}.",dest.name,place.name),
@@ -1066,7 +1365,7 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
             (Fact::Relay{..},true)=>format!("Rust skips this call to {name}."),
             (Fact::Relay{..},false)=>format!("Rust checks the result of {name}."),
             (Fact::Result{..},true)=>"this early return is skipped.".to_owned(),
-            (Fact::Result{..},false)=>"this function returns None.".to_owned(),
+            (Fact::Result{..},false)=>format!("{} returns None.",body_words(proof).2),
             (Fact::Drop{place,..},true)=>format!("the skipped exit doesn’t drop {}.",place.name),
             (Fact::Drop{place,..},false)=>format!("{} goes out of scope and Rust drops it.",place.name),
             _=>unreachable!(),
@@ -1101,7 +1400,9 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
             }
             Access::SharedLoan=>{
                 let verb=if *copy{""}else{"move, "};
-                explain=format!("{why} You can read {x}, but can’t {verb}assign to or mutably borrow it.");
+                explain=if proof.execution.brief_read_only{
+                    format!("{why} You can read {x}, but can’t {verb}assign to or mutably borrow it.")
+                }else{shared_calls(proof,&why,x,*copy)};
                 let limits=if proof.execution.brief_read_only{"Read-only access."}else{shared_limits(*copy)};
                 brief=format!("{short} {limits}");
             }
@@ -1347,7 +1648,7 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
                         .map_or(&[][..], |step| step.payload.as_slice());
                     (explain,brief)=box_payload_order(place,parts,true);
                 }
-                DropDecision::Replacement{..} if proof.execution.reassignment.is_some()=>{
+                DropDecision::Replacement{..} if proof.execution.reassignment.is_some() && proof.execution.prior_variant.is_none()=>{
                     explain=format!("Rust drops the old value in {name}.");
                 }
                 _=>{}
@@ -1386,11 +1687,14 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
     if let Some(bound) = proof.execution.tracking_cut.as_ref().filter(|_| !initial) {
         tracking_cut::compose(bound, &mut explain, &mut brief);
     }
-    let Some(path) = prefix(proof).filter(|_|!under_arm) else {
+    // The call may run on just one path. Its lifetime relation is
+    // fixed by the signature, independently of the caller's branch.
+    // Keep the compact wording selected for a long heading.
+    let Some(path) = prefix(proof).filter(|_| !under_arm && !matches!(proof.fact(), Fact::Signature { .. })) else {
         // Only generated descriptions contain an article and space.
         // Preserve the spelling of user identifiers.
         let capitalize = |mut s: String| {
-            if named_opening(proof.fact(), &s) { return s }
+            if named_opening(proof, &s) { return s }
             if s.starts_with("when the let ends ") || s.starts_with("the ") || s.starts_with("this ") || s.starts_with("parameter ") || s.starts_with("argument ") || s.starts_with("immutable ") || s.starts_with("mutable ") {
                 s[..1].make_ascii_uppercase();
             }
@@ -1408,7 +1712,7 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
             "The loop gets ","The result of ","This assignment changes ","Only the Box allocation ",
             "Whether Rust drops ","Dropping ","This test copies ","This test reads "]
             .iter().any(|s|text.starts_with(s));
-        if (word || article) && !text.starts_with("Rust ") && !named_opening(proof.fact(), &text) {
+        if (word || article) && !text.starts_with("Rust ") && !named_opening(proof, &text) {
             if let Some(first) = text.get_mut(..1) {
                 first.make_ascii_lowercase();
             }
@@ -1501,6 +1805,34 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
             || !matches!(proof.fact(), Fact::Signature { .. } | Fact::Consumed { .. }
             | Fact::Result{via:ResultPath::Deref{..},..})),
     )
+}
+
+// The activation is later than the reservation. An intervening read
+// can supply an argument, but another mutable borrow would conflict.
+// Allow for the same heading and mutability hint used by standalone().
+fn reserved_read(proof: &verify::Proven, loan: &Loan, method: &str, read: &str, receiver: bool)
+    -> (String, String)
+{
+    let name = &loan.source.name;
+    let start = format!("{method} reserves a mutable borrow of {name}.");
+    let (permission, brief) = if receiver {
+        (format!("{read} can read {name}"), format!("{start} {read} can still read {name}."))
+    } else {
+        (format!("you can read {read}"), format!("{start} You can still read {read}."))
+    };
+    let full = format!("{start} Until the call starts, {permission}, but another mutable borrow is blocked.");
+    let heading = prefix(proof).map_or(0, |p| p.split_whitespace().count());
+    let hint = loan.needs_mut.as_ref().map_or(0, |n| 3 + n.split_whitespace().count());
+    let fits = |s: &str| heading + hint + s.split_whitespace().count() <= 25;
+    if fits(&full) {
+        return (full, brief);
+    }
+    let mut short = permission;
+    if !receiver {
+        short[..1].make_ascii_uppercase();
+    }
+    let concise = format!("{start} {short}. Another mutable borrow is blocked.");
+    if fits(&concise) { (concise, brief) } else { (brief.clone(), brief) }
 }
 
 fn slice_condition(size: &SliceLength, value: bool) -> String {
@@ -1649,7 +1981,35 @@ fn shared_limits(copy: bool) -> &'static str {
     }
 }
 
+// A shared borrow still permits calls that only need a shared receiver.
+// Keep the holder and the restrictions in both lengths. Never imply
+// that calling such a method leaves the contents unchanged.
+fn shared_calls(proof: &verify::Proven, start: &str, name: &str, copy: bool) -> String {
+    let long = if copy {
+        format!("This borrow allows reads, copies and calls through &{name}. You can’t assign to {name} or borrow it mutably.")
+    } else {
+        format!("This borrow allows reads and calls through &{name}. You can’t move {name}, assign to it or borrow it mutably.")
+    };
+    let heading = prefix(proof).map_or(0, |s| s.split_whitespace().count());
+    let taken = heading + start.split_whitespace().count();
+    if taken + long.split_whitespace().count() <= 25 {
+        return format!("{start} {long}");
+    }
+    let (rights, limits) = if copy {
+        ("Reads, copies and calls", "No assignment or mutable borrow.")
+    } else {
+        ("Reads and calls", "No move, assignment or mutable borrow.")
+    };
+    let short = format!("{rights} through &{name} are allowed. {limits}");
+    if !copy && taken + short.split_whitespace().count() <= 25 {
+        format!("{start} {short}")
+    } else {
+        format!("{start} {rights} through &{name} allowed. {limits}")
+    }
+}
+
 fn pair(proof: &verify::Proven) -> (String, String) {
+    let (body_noun, body_start, body_mid) = body_words(proof);
     use Fact::*;
     let noun = |k| match k {
         LoanKind::Shared => IMMUTABLE,
@@ -1692,10 +2052,26 @@ fn pair(proof: &verify::Proven) -> (String, String) {
     }
     if let Some(joined)=&proof.execution.joined {return joined.words()}
     match proof.fact(){
+        Caption{label:verify::captions::Label::Arm{name,..}} | StorageEnd{place:Named{name,..},..}
+            if proof.execution.guard_departure.is_some() =>
+            (format!("{name} goes out of scope then."),format!("{name} leaves scope then.")),
+        Caption{label:verify::captions::Label::Holding{place,ty,..}}
+            if proof.execution.holder_conflict.is_some()=>
+                holder::warning(proof,&place.name,false,Some(ty)),
         Caption{label}=>label.words(),
         ReferenceType{place}=>{
             let p=&place.name;
-            (format!("{p} is an immutable reference."),format!("{p} is an immutable reference."))
+            match &proof.execution.pending_reference {
+                Some(binding) if binding.str_slice => {
+                    let text = format!("Once bound, {p} holds &str.");
+                    (text.clone(), text)
+                }
+                Some(_) => (
+                    format!("The value for {p} is an immutable reference. {p} isn’t in scope until the let ends."),
+                    format!("Immutable reference for {p}. {p} isn’t in scope yet."),
+                ),
+                None => (format!("{p} is an immutable reference."),format!("{p} is an immutable reference.")),
+            }
         }
         Shadow{dest,prior,retained,different}=>{
             let new=&dest.name;
@@ -1759,6 +2135,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (format!("{name} moves to the callable returned by {maker}. You can’t use {name}{until}."),
              format!("{name} moved to the callable returned by {maker}. Unusable{short}."))
         }
+        Consumed{source,recipient:None,replaced:false,macro_name:None,..}
+            if proof.execution.joined_payload && proof.execution.shared_frontier=>{
+                let text=format!("You can’t use {}.",source.name);
+                (text.clone(),text)
+            }
         Consumed{source,recipient,resource,mutable,replaced,macro_name,..}=>{
             let name=&source.name;
             let value=if *resource{"resource"}else{"value"};
@@ -1875,6 +2256,19 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             _=>handoff(delivery,proof),
         },
         Handoff{delivery}=>handoff(delivery,proof),
+        BreakInputs{alternatives:b,..}=>{
+            let name=&b.dest.name;
+            let subject=if !b.some{format!("The value for {name}")}
+                else if b.string{format!("The String in {name}")}
+                else{format!("The Some payload of {name}")};
+            let names=b.input.iter()
+                .map(|v|v.name.as_str()).collect::<Vec<_>>().join(" or ");
+            let words=format!("{subject} comes from moving {names}.");
+            (words.clone(),words)
+        }
+        Copy{source,to:Destination::Unspecified,..} if proof.execution.copy_again.is_some()=>(
+            format!("This copies the value in {} again.",source.name),
+            format!("Copy from {} again.",source.name)),
         Move{source,to:Destination::Unspecified,..} if proof.execution.prior_transfer.is_some()=>{
             let (line,to)=proof.execution.prior_transfer.as_ref().unwrap();
             (format!("{} already moved to {to} on L{line}.",source.name),
@@ -2062,9 +2456,14 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     }
                     let recipient=if proof.execution.addition{"+".into()}
                         else if callee==receiver{format!("the next {receiver} call")}else{receiver.clone()};
-                    let from=match (callee.as_str(),ty) {
-                        (_,Some(ty))=>format!("the {ty} reached through {}",source.name),
-                        _=>format!("{callee}’s result for {}",source.name)
+                    // Only identify the sole input here. With another
+                    // operand (e.g. a fallback reference) rustc proves
+                    // a reborrow of the result, not its origin in self.
+                    let from=match ty {
+                        Some(ty)=>format!("the {ty} reached through {}",source.name),
+                        None if proof.execution.relay_inputs == Some(1) =>
+                            format!("{callee}’s result for {}",source.name),
+                        None => format!("{callee}’s result"),
                     };
                     call_borrow(proof,&recipient,*argument,*kind,&from,true)
                 }
@@ -2080,6 +2479,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                             format!("{action} {sum} to {target}."))
                     }
                     let explain=if *how==Pass::Move && proof.execution.input.as_ref().is_some_and(|i|i.receiver) {
+                        if proof.execution.name_returned_value && callee != receiver {
+                            let words=format!("{receiver} takes ownership of the value {callee} returned.");
+                            return (words.clone(),words);
+                        }
                         format!("{receiver} takes ownership of {callee}’s result for {}.",source.name)
                     }else{format!("The {callee} result for {} {verb} to {target}.",source.name)};
                     (explain,format!("{action} {callee}’s result for {} to {target}.",source.name))
@@ -2108,10 +2511,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             format!("A constant goes into {}.",dest.name),
             format!("{} receives a constant.",dest.name)),
         Result{via:ResultPath::FormattedReturn,..}=>(
-            "This function returns the String that format! builds.".into(),
+            format!("{body_start} returns the String that format! builds."),
             "The formatted String is returned.".into()),
         Result{via:ResultPath::VectorReturn,..}=>(
-            "This function returns the Vec that vec! builds.".into(),
+            format!("{body_start} returns the Vec that vec! builds."),
             "The new Vec is returned.".into()),
         Result{callee,via:ResultPath::IntegerCast{ty,..},..}=>(
             format!("The return value is the result of {callee} cast to {ty}."),
@@ -2233,6 +2636,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             }
             let (taken,action)=match mode {
                 Extraction::Borrow=>(format!("{} to",with_article(what(dest.ty))),"Borrow of"),
+                Extraction::Move if dest.ty != Category::Value =>
+                    (format!("the {} moved from",what(dest.ty)),"Move from"),
                 Extraction::Move=>("ownership of".to_owned(),"Move from"),
                 Extraction::Copy=>("a copy of".to_owned(),"Copy from"),
             };
@@ -2243,15 +2648,21 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Result{dest,callee,via:ResultPath::Payload{field,arity,copy,inner,..}}=>{
             let mut payload=if *arity==1 {"the payload".to_owned()}else{format!("field {field}")};
             for f in inner {payload=component_label(f,&payload)}
-            let (verb,action)=if *copy {("a copy of ","Copy")}else{("ownership of ","Move")};
-            (format!("{} receives {verb}{payload} from {callee}’s result.",dest.name),
+            let (receipt,action)=if *copy {
+                (format!("a copy of {payload} from"),"Copy")
+            }else if dest.ty!=Category::Value {
+                (format!("the {} moved from {payload} of",what(dest.ty)),"Move")
+            }else{
+                (format!("ownership of {payload} from"),"Move")
+            };
+            (format!("{} receives {receipt} {callee}’s result.",dest.name),
                 format!("{action} from {payload} in {callee}’s result to {}.",dest.name))
         }
         Result{dest,via:ResultPath::Selection(_),..} if proof.execution.indexed_owner.is_some()=>{
             let p=proof.execution.indexed_owner.as_ref().unwrap();
             let kind=with_article(what(dest.ty));
             if dest.id.local==rustc_middle::mir::RETURN_PLACE{
-                indexed_receipt(proof, (format!("This function returns {kind} into {p}."),format!("Return {kind} into {p}.")))
+                indexed_receipt(proof, (format!("{body_start} returns {kind} into {p}."),format!("Return {kind} into {p}.")))
             }else{
                 (format!("{} now holds {kind} into {p}.",dest.name),format!("{} gets {kind} into {p}.",dest.name))
             }
@@ -2265,7 +2676,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     let kind = with_article(what(dest.ty));
                     return indexed_return(proof, &kind, item)
                 }
-                (format!("This function returns {} by reborrowing the result of {action} {p}.",with_article(what(dest.ty))),
+                (format!("{body_start} returns {} by reborrowing the result of {action} {p}.",with_article(what(dest.ty))),
                  format!("The return value reborrows the result of {action} {p}."))
             }else if s.reborrow {
                 (format!("{d} gets {} by reborrowing the result of {action} {p}.",with_article(what(dest.ty))),
@@ -2278,7 +2689,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Result{dest,via:ResultPath::Whole,..} if proof.execution.called.is_some()=>{
             let maker=&proof.execution.called.as_ref().unwrap().maker;
             let (a,b)=if dest.id.local==rustc_middle::mir::RETURN_PLACE{
-                ("This function returns the call’s result.".to_string(),"The call’s result is returned.".to_string())
+                (format!("{body_start} returns the call’s result."),"The call’s result is returned.".to_string())
             }else{
                 (format!("{} receives the call’s result.",dest.name),format!("{} gets the call’s result.",dest.name))
             };
@@ -2299,7 +2710,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (s.clone(),s)
         }
         Result{callee,dest,via:ResultPath::Whole} if dest.id.local==rustc_middle::mir::RETURN_PLACE && dest.components.is_empty()=>(
-            format!("The call to {callee} supplies this function’s return value."),
+            format!("The call to {callee} supplies {body_mid}’s return value."),
             format!("{callee}’s result is returned.")),
         Result{callee,dest,via:ResultPath::Whole} if !dest.components.is_empty() && dest.name.contains(' ')=>(
             format!("The result of {callee} goes into {}.",dest.name),
@@ -2321,7 +2732,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             format!("{} receives the {} returned by {callee}.",dest.name,what(dest.ty)),
             format!("{} gets {callee}’s result.",dest.name)),
         Borrow{usage:Some(BorrowUse::Returned{holder,kind,..}),..}=>(
-            format!("This function returns {} reborrow through {}.",with_article(noun(*kind)),holder.name),
+            format!("{body_start} returns {} reborrow through {}.",with_article(noun(*kind)),holder.name),
             format!("The caller receives {} reborrow through {}.",with_article(noun(*kind)),holder.name)),
         GuardView{binding,copy,..}=>{
             let x=&binding.name;
@@ -2420,8 +2831,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Borrow{loan,usage:Some(BorrowUse::Return{second:Some(_),kind,..}),..}=>{
             let (first,next)=(noun(loan.kind),noun(*kind));
             let p=&loan.source.name;
-            (format!("This function takes {a_first} reference to {p} and returns {a_next} reborrow.",a_first=with_article(first),a_next=with_article(next)),
-             format!("{p} is borrowed ({first}). The function returns {a_next} reborrow.",a_next=with_article(next)))
+            (format!("{body_start} takes {a_first} reference to {p} and returns {a_next} reborrow.",a_first=with_article(first),a_next=with_article(next)),
+             format!("{p} is borrowed ({first}). The {body_noun} returns {a_next} reborrow.",a_next=with_article(next)))
         }
         Borrow{loan,usage:Some(BorrowUse::Argument{kind,..}),to:Some(Destination::Call{callee,argument,..}),..}=>{
             // A fresh borrow of a local or field and the subsequent reborrow
@@ -2453,8 +2864,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 return (format!("{name} gets {a_k} reference by reborrowing {first}{p}.",a_k=with_article(k)),
                     format!("{name} gets {a_k} reborrow of {first}{p}.",a_k=with_article(k)))
             }
-            (format!("This function returns {a_k} reference by reborrowing {first}{p}.",a_k=with_article(k)),
-             format!("The function returns {a_k} reborrow of {first}{p}.",a_k=with_article(k)))
+            (format!("{body_start} returns {a_k} reference by reborrowing {first}{p}.",a_k=with_article(k)),
+             format!("The {body_noun} returns {a_k} reborrow of {first}{p}.",a_k=with_article(k)))
         }
         Borrow{loan,usage:Some(BorrowUse::MacroTuple{mac,..}),..}=>{
             let p=&loan.source.name;
@@ -2542,7 +2953,6 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Reserve{loan,..} if proof.execution.argument_read.is_some()=>{
             let verify::ArgumentRead { method:call, expression:read, source, .. }=
                 proof.execution.argument_read.as_ref().unwrap();
-            let name=&loan.source.name;
             if let verify::ArgumentSource::Reassigned{slot,owners,..}=source {
                 if let Some((old,new,_))=owners {
                     let (a,b)=(&old.name,&new.name);
@@ -2552,12 +2962,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (format!("Rust reborrows through {slot} mutably for {call} before {slot} changes. {read} borrows immutably through the new {slot}."),
                      format!("Mutable reborrow for {call} before {slot} changes. {read} borrows immutably through the new {slot}."))
                 }
-            }else if matches!(source,verify::ArgumentSource::Receiver){
-                (format!("{read} can read {name} because {call} borrows {name} mutably only when called."),
-                 format!("{read} reads {name} before {call} borrows it mutably."))
             }else{
-                (format!("Rust can read {read} first because {call} borrows {name} mutably only when called."),
-                 format!("Read {read} before {call} borrows {name} mutably."))
+                reserved_read(proof, loan, call, read, matches!(source, verify::ArgumentSource::Receiver))
             }
         }
         Reserve{loan,aggregate:Some(_),..}=>(
@@ -2605,8 +3011,19 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let c=proof.contrast.as_ref().unwrap();
             let (a,b)=(outcome(&c.ended),outcome(&c.continues));
             let (k,p)=(noun(loan.kind),&loan.source.name);
-            (format!("The {k} borrow of {p} ends {a} and continues {b}."),
-                format!("The {k} borrow of {p} ends {a} and continues {b}."))
+            let text=if let Some(guard)=&c.guard {
+                let condition=if let Some([(l,x),(r,y)])=&guard.operands {
+                    format!("When {} is {x} and {} is {y}, ",l.name,r.name)
+                } else {
+                    guard_failed(guard.line)
+                };
+                format!("{condition}the {k} borrow of {p} ends here.")
+            }else if let Some(line)=c.chain_test_line {
+                format!("At the test on L{line}, the {k} borrow of {p} ends for None. For Some it lasts past that test.")
+            }else{
+                format!("The {k} borrow of {p} ends {a} and continues {b}.")
+            };
+            (text.clone(),text)
         }
         CallerBoundary{holder,..} if proof.contrast.is_some()=>{
             let c=proof.contrast.as_ref().unwrap();
@@ -2687,8 +3104,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         End{loan,link:Some(EndLink::Departure{..}),..}=>{
             let k=noun(loan.kind);
             let p=&loan.source.name;
-            (format!("The {k} borrow of {p} ends after this step."),
-             format!("The {k} borrow of {p} ends after this step."))
+            let when=proof.execution.drop_sequence.as_ref().map_or_else(
+                || "after this step".to_owned(), |s|format!("when {} is dropped",s.holder.name));
+            let line=format!("The {k} borrow of {p} ends {when}.");
+            (line.clone(),line)
         }
         End{loan,link:Some(EndLink::StorageKilled{base,conditional,..}),..}=>{
             let h=&base.name;
@@ -2698,13 +3117,16 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (format!("As {h} goes out of scope, Rust stops tracking the {qual}{k} reborrow of {p}. Its lifetime continues."),
              format!("Tracking of the {qual}{k} reborrow of {p} ends. Its lifetime continues."))
         }
-        End{loan,link:Some(EndLink::Tracked{replacement,conditional,..}),..}=>{
+        End{loan,link:Some(EndLink::Tracked{replacement,conditional,through_line,..}),..}=>{
             let k=noun(loan.kind);
             if let Some(base)=replacement{
                 let h=&base.name;
                 if *conditional{
                     (format!("Reassigning {h} ends tracking of a possible {k} reborrow through it. Its lifetime continues."),
                      format!("Tracking ends for a possible {k} reborrow through {h}. Its lifetime continues."))
+                }else if let Some(line) = through_line {
+                    (format!("Reassigning {h} ends tracking of the reborrow through {h} from L{line}. Its lifetime continues."),
+                     format!("Tracking ends for the {k} reborrow through {h}. Its lifetime continues."))
                 }else{
                     (format!("Reassigning {h} ends tracking of this {k} reborrow. Its lifetime continues."),
                      format!("Tracking ends for the {k} reborrow through {h}. Its lifetime continues."))
@@ -2908,7 +3330,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let name=&holder.name;
             match boundary{
                 Boundary::Alias{alias,..}=>(
-                    format!("This is the last direct use of {}, and the function no longer needs {name} directly.",alias.name),
+                    format!("This is the last direct use of {}, and the {body_noun} no longer needs {name} directly.",alias.name),
                     format!("Last direct use of {}, no further use of {name} itself.",alias.name)),
                 Boundary::Staged{callee,..}=>{
                     let call=if proof.execution.addition{"+"}else{callee};
@@ -2931,33 +3353,33 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     format!("If this call unwinds, cleanup needs no further direct use of {h}."),
                     format!("On unwind, no further direct use of {h}.")),
                 Boundary::CleanupRead{..}=>(
-                    format!("After this drop, this function needs no further direct read of {h}."),
+                    format!("After this drop, {body_mid} needs no further direct read of {h}."),
                     format!("No further direct read of {h} after this drop.")),
                 Boundary::Slot{unwind:true,..}=>(
                     format!("If this call unwinds, cleanup needs no direct read of parameter {h}."),
                     format!("On unwind, no direct read of {h} remains.")),
                 Boundary::Slot{..}=>(
-                    format!("This function needs no further direct read of the current reference in {h}."),
+                    format!("{body_start} needs no further direct read of the current reference in {h}."),
                     format!("No more direct reads of the current reference in {h}.")),
                 Boundary::Reassigned{..}=>(
                     format!("The local need for the incoming reference ends here. Parameter {h} already holds its replacement."),
                     format!("Use of the incoming reference ends. {h} has been reassigned.")),
                 Boundary::Demand{branch:true,..}=>(
-                    format!("This function needs no further direct use of the incoming reference or the current value of {h}."),
+                    format!("{body_start} needs no further direct use of the incoming reference or the current value of {h}."),
                     format!("No further direct use of the incoming reference or the current {h}.")),
                 Boundary::Demand{..}=>(
-                    format!("This function needs no more direct uses of the reference originally passed as {h}."),
+                    format!("{body_start} needs no more direct uses of the reference originally passed as {h}."),
                     format!("No more direct uses of the incoming reference in {h}.")),
                 Boundary::Carried{via,region,..}=>{
                     let q=&via.name;
                     if via.id==holder.id {
-                        (format!("The function needs no further direct use of the reference originally passed as {h}."),
+                        (format!("The {body_noun} needs no further direct use of the reference originally passed as {h}."),
                          format!("Last direct use of the incoming reference in {h}."))
                     }else if region.is_some(){
                         (format!("This reborrow through {q} ends here, with no further direct use of the incoming reference in {h}."),
                          format!("This reborrow through {q} ends. No more direct uses of the incoming {h}."))
                     }else{
-                        (format!("After this use through {q}, the function needs no further direct use of the incoming reference in {h}."),
+                        (format!("After this use through {q}, the {body_noun} needs no further direct use of the incoming reference in {h}."),
                          format!("This use of {q} is the last direct use of the incoming {h}."))
                     }
                 }
@@ -2967,29 +3389,35 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 Boundary::Direct=>(
                     format!("This is the last direct use of the caller’s reference in {h}."),
                     format!("Last direct use of parameter {h}.")),
+                Boundary::Leg if proof.execution.local_test.is_some()=>(
+                    format!("{h} isn’t used again."),
+                    format!("{h} isn’t used again.")),
                 Boundary::Leg=>(
                     format!("No further direct use of the reference parameter {h} is needed."),
                     format!("No further direct use of {h}.")),
                 Boundary::Both=>(
-                    format!("By the end of either branch, this function has finished using parameter {h} directly."),
+                    format!("By the end of either branch, {body_mid} has finished using parameter {h} directly."),
                     format!("Direct uses of {h} stop on both branches.")),
                 Boundary::UnusedReturn{..}=>(
-                    format!("The function returns without using the incoming reference in {h}."),
-                    format!("The function returns without using the reference in {h}.")),
+                    format!("The {body_noun} returns without using the incoming reference in {h}."),
+                    format!("The {body_noun} returns without using the reference in {h}.")),
                 Boundary::Unused=>(
-                    format!("This function returns without using the caller’s reference in {h}."),
-                    format!("Leave {h} unused.")),
+                    format!("{body_start} returns without using the caller’s reference in {h}."),
+                    format!("{h} isn’t used.")),
                 Boundary::Alias{alias,..}=>(
-                    format!("This function needs no further direct use of {h} or {}.",alias.name),
+                    format!("{body_start} needs no further direct use of {h} or {}.",alias.name),
                     format!("No more direct uses of {h} or {}.",alias.name)),
                 Boundary::Staged{callee,..}=>(
-                    format!("By the time {callee} returns, this function has finished using {h} directly."),
+                    format!("By the time {callee} returns, {body_mid} has finished using {h} directly."),
                     format!("No more direct uses of {h} after {callee}.")),
                 Boundary::BorrowSlot{..}=>(
-                    format!("This function stops using parameter {h} directly by the end of this borrow."),
+                    format!("{body_start} stops using parameter {h} directly by the end of this borrow."),
                     format!("No more direct uses of {h} after this borrow.")),
+                Boundary::Reborrow{..} if proof.execution.local_test.is_some()=>(
+                    format!("By the end of this reborrow, the {body_noun} has finished using {h} directly."),
+                    format!("No further direct use of {h} once this reborrow ends.")),
                 Boundary::Reborrow{..}=>(
-                    format!("By the end of this reborrow, the function has finished using parameter {h} directly."),
+                    format!("By the end of this reborrow, the {body_noun} has finished using parameter {h} directly."),
                     format!("No further direct use of {h} once this reborrow ends.")),
             }
         }
@@ -2997,7 +3425,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             format!("This is the last direct use of {}, even though _ leaves the value in place.",holder.name),
             format!("The _ pattern still needs {} here for the last time.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::UnreadResult,..}=>(
-            format!("If the call returns, the function never uses the reference it puts in {}.",holder.name),
+            format!("If the call returns, the {body_noun} never uses the reference it puts in {}.",holder.name),
             format!("The returned reference in {} goes unused.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::Unread,..}=>(
             format!("There are no further direct uses of this reference in {}.",holder.name),
@@ -3008,10 +3436,19 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         DirectLimit{holder,limit:ReferenceLimitKind::Pattern,..}=>(
             format!("Past this pattern, there are no further direct uses of the current reference in {}.",holder.name),
             format!("No further direct use of the current {} past this pattern.",holder.name)),
+        DirectLimit{holder,limit:ReferenceLimitKind::Branch,..}
+            if proof.execution.local_test.is_some() || matches!(proof.cue(),Some(Cue::All(terms))
+                if last_direct_condition(proof,terms).is_some())=>(
+            format!("This value of {} isn’t used directly again.",holder.name),
+            format!("No more direct uses of this value of {}.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::Branch,..}=>(
             format!("There are no more direct uses of the current reference in {}.",holder.name),
             format!("No more direct uses of the current reference in {}.",holder.name)),
 
+        DirectLimit{holder,limit:ReferenceLimitKind::Current,exposed:false}
+            if proof.execution.local_test.is_some()=>(
+            format!("This is the last direct use of {}.",holder.name),
+            format!("Last direct use of {}.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::Current,exposed:true}=>(
             format!("This is the last direct use of {}. Indirect uses count separately.",holder.name),
             format!("Last direct use of {}. Indirect uses count separately.",holder.name)),
@@ -3033,6 +3470,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             if proof.execution.before_reassignment.is_some()=>(
             format!("This is the last direct use of the current reference in {} before reassignment.",holder.name),
             format!("Last direct use of the current reference in {} before reassignment.",holder.name)),
+        DirectLimit{holder,limit:ReferenceLimitKind::Current,..}
+            if matches!(proof.cue(),Some(Cue::Frontier{label:Some(ArmLabel::ShortCircuit(_)),..}))=>(
+            format!("{}’s current reference is last used directly here.",holder.name),
+            format!("Last direct use of {}’s current reference.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::Current,..}=>(
             format!("This is the last direct use of the current reference in {}.",holder.name),
             format!("Last direct use of the current reference in {}.",holder.name)),
@@ -3230,7 +3671,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             }else if dest.components.is_empty(){
                 (format!("The caller receives {what} on return."),format!("Give the caller {what}."))
             }else{
-                (format!("The caller receives {what} in {}.",dest.name),format!("The function returns {what} in {}.",dest.name))
+                (format!("The caller receives {what} in {}.",dest.name),format!("The {body_noun} returns {what} in {}.",dest.name))
             }
         }
         StaticAccess{name,action,..}=>match action {
@@ -3295,7 +3736,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Store{dest,origin:Some(StoreOrigin::OwnedString|StoreOrigin::Member{string:true,..}),..}=>(
             format!("{} now owns a String.",dest.name),
             format!("{} owns a String.",dest.name)),
-        Store{dest,origin:Some(StoreOrigin::Member{copy:true,..}),..} if dest.ty==Category::Value=>(
+        Store{dest,origin:Some(StoreOrigin::Member{copied_from:Some(_),..}),..} if dest.ty==Category::Value=>(
             format!("{} now holds a copy.",dest.name),
             format!("{} gets a copy.",dest.name)),
         Store{dest,origin:Some(StoreOrigin::Formatted{..}),..}=>(
@@ -3409,13 +3850,21 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             match how{
                 Lowering::Member{owner}=>(format!("Rust drops {p} as part of {}.",owner.name),format!("{p} dropped with {}.",owner.name)),
                 Lowering::Whole=>(format!("Rust drops {p} here."),format!("{p} dropped.")),
+                Lowering::Flag if proof.execution.retained_slice.is_some()=>{
+                    let text=format!("Rust drops {p} only if it still holds a value.");
+                    (text.clone(),text)
+                }
                 Lowering::Flag=>(format!("Rust checks a drop flag before dropping {p}."),format!("{p} dropped only if its flag is set.")),
                 Lowering::Discriminant if proof.execution.brief_empty_variant=>(
                     format!("There’s nothing left in {p} to drop."),format!("Nothing to drop in {p} here.")),
                 Lowering::Discriminant=>(format!("Rust must check the variant before dropping {p}."),format!("Dropping {p} requires a variant check.")),
                 Lowering::Parts=>(format!("Rust drops the remaining initialized parts of {p} separately."),format!("Initialized parts of {p} dropped.")),
                 Lowering::ConditionalParts=>(format!("Rust checks which parts of {p} still need dropping."),format!("Only initialized parts of {p} are dropped.")),
-                Lowering::Allocation=>(format!("Rust runs the Box destructor for {p} here."),format!("Box destructor for {p} runs.")),
+                Lowering::Allocation=>{
+                    let parts=proof.execution.drop_step.as_ref()
+                        .map_or(&[][..], |step| step.payload.as_slice());
+                    box_payload_order(place,parts,false)
+                },
                 Lowering::ConditionalAllocation=>(format!("Rust checks a drop flag before running the Box destructor for {p}."),format!("The Box in {p} is dropped if its flag is set.")),
             }
         }
@@ -3436,6 +3885,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Drop{place,decision:DropDecision::Variant{..},flag:false,..}=>(
             format!("Rust checks the variant of {} to decide what to drop.",place.name),
             format!("Rust checks the variant of {}.",place.name)),
+        Drop{place,decision:DropDecision::Variant{..},flag:true,..} if proof.execution.selected_payload.is_some()=>(
+            format!("Rust drops {}.",place.name),
+            format!("{} dropped.",place.name)),
         Drop{place,decision:DropDecision::Variant{..},flag:true,..}=>(
             format!("Rust drops {} only if its drop flag is set.",place.name),
             format!("{} dropped only if its flag is set.",place.name)),
@@ -3458,9 +3910,23 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 .map_or(&[][..], |step| step.payload.as_slice());
             box_payload_order(place,parts,false)
         },
-        Drop{place,decision:DropDecision::Replacement{..},..}=>(
-            format!("Rust drops the old value in {} before replacing it.",place.name),
-            format!("Old value in {} dropped.",place.name)),
+        Drop{place,decision:DropDecision::Replacement{..},..}=>{
+            let name=&place.name;
+            match &proof.execution.prior_variant {
+                Some(verify::PriorVariant::Empty { name: variant, installed: true, .. }) => (
+                    format!("{name} held {variant}, so there is nothing to drop."),
+                    format!("Nothing to drop in {variant}.")),
+                Some(verify::PriorVariant::Empty { name: variant, .. }) => (
+                    format!("{name} gets a new value. It held {variant}, so there is nothing to drop."),
+                    format!("{name} gets a new value. Nothing to drop in {variant}.")),
+                Some(verify::PriorVariant::Uncertain) => (
+                    format!("Rust drops the old resource in {name}, if any, before replacing the value."),
+                    format!("Old resource in {name} dropped, if any.")),
+                None => (
+                    format!("Rust drops the old value in {name} before replacing it."),
+                    format!("Old value in {name} dropped.")),
+            }
+        }
         Drop{decision:DropDecision::Unwind{staged:Some(source),..},..}=>(
             format!("Rust drops the value moved from {} during cleanup.",source.name),
             format!("Value moved from {} dropped during cleanup.",source.name)),
@@ -3500,6 +3966,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             };
             (format!("Rust drops {which}."),format!("{which} is dropped."))
         }
+        Drop{temporary:true,decision:DropDecision::Direct,flag:false,..} if proof.execution.empty_temporary.is_some()=>{
+            let tag = proof.execution.empty_temporary.as_ref().unwrap();
+            (format!("this temporary holds {tag}, so there is nothing to drop."),
+             format!("Nothing to drop in {tag}."))
+        }
         Drop{temporary:true,decision:DropDecision::Direct,flag:false,..} if proof.execution.shared_iterator_drop=>(
             "Rust drops this iterator once, on early exit or when next() returns None.".into(),
             "One iterator drop on early exit or when next() returns None.".into()),
@@ -3511,15 +3982,31 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (format!("{} goes out of scope. {a}",place.name),format!("{} goes out of scope. {b}",place.name))
         }
         Drop{place,scope_resource:Some(resource),..}=>{
-            let what=if *resource{"resource"}else{"value"};
-            (format!("{} goes out of scope. Its {what} is dropped.",place.name),
-             format!("{} goes out of scope. {} dropped.",place.name,if *resource{"Resource"}else{"Value"}))
+            let (long,short) = if *resource {
+                resource_drop(proof)
+            } else {
+                ("Its value is dropped.".to_owned(), "Value dropped.".to_owned())
+            };
+            (format!("{} goes out of scope. {long}",place.name),
+             format!("{} goes out of scope. {short}",place.name))
         }
         Drop{place,..}=>(
             format!("The value in {} is dropped here.",place.name),
             format!("{} dropped.",place.name)),
+        StorageEnd{place,..} if proof.execution.guard_exits.is_some()=>{
+            let where_ = if proof.execution.guard_exits.as_deref().and_then(|p|p.passed) == Some(true) {
+                "here"
+            } else {
+                "then"
+            };
+            (format!("{} goes out of scope {where_}.", place.name),
+             format!("{} leaves scope {where_}.", place.name))
+        }
+        StorageEnd{place,..} if proof.execution.skipped_binding => (
+            format!("If {0} is bound, {0} goes out of scope.",place.name),
+            format!("If {0} is bound, {0} leaves scope.",place.name)),
         StorageEnd{place,parameter:true,..}=>(
-            format!("Parameter {} goes out of scope when the function returns.",place.name),
+            format!("Parameter {} goes out of scope when the {body_noun} returns.",place.name),
             format!("{} goes out of scope on return.",place.name)),
         StorageEnd{place,..} if proof.execution.bound_returns.is_some()=>{
             let name=&place.name;
@@ -3541,6 +4028,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (text.clone(),text)
                 }
                 verify::scope_exit::BoundReturns::Later(exits)=>{
+                    if let Some((a,b)) = question_stages(proof) {
+                        let words=format!("When L{a}’s ? takes the early exit, {name} isn’t in scope yet. When L{b}’s ? takes the early exit, {name} goes out of scope.");
+                        return (words.clone(),words);
+                    }
                     let at=if exits.iter().all(|s|s.1){"When ? returns early on"}else{"On return at"};
                     let rows=exits.iter().map(|s|s.0).collect::<BTreeSet<_>>().into_iter()
                         .map(|l|format!("L{l}")).collect::<Vec<_>>();
@@ -3567,9 +4058,15 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         StorageEnd{place,initialized:None,..}=>(
             format!("The scope for {} ends here.",place.name),
             format!("End of scope for {}.",place.name)),
-        StorageEnd{place,..}=>(
-            format!("{} goes out of scope.",place.name),
-            format!("{} leaves scope.",place.name)),
+        StorageEnd{place,..}=>{
+            let name = &place.name;
+            match proof.execution.chain_step.as_ref() {
+                Some(verify::ChainStep::LeftOnFalse(line,_))=>(
+                    format!("{name} goes out of scope after the move on L{line}."),
+                    format!("{name} leaves scope after the move on L{line}.")),
+                _=>(format!("{name} goes out of scope."), format!("{name} leaves scope.")),
+            }
+        }
         Access{place,..} if proof.execution.reborrow_entry.is_some() && !proof.execution.brief_read_only=>{
             let r=&place.name;
             (format!("*{r} is {IMMUTABLY} borrowed as this branch starts. You can’t assign to *{r} or borrow it mutably then."),
@@ -3579,6 +4076,28 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let r=&place.name;
             (format!("*{r} is immutably borrowed as this branch starts. You can’t change *{r} through {r} while that borrow lasts."),
              format!("*{r} is immutably borrowed on entry to this branch. You can’t change it then."))
+        }
+        Access{place,access:super::Access::ReferenceSlot,..} if proof.execution.field_borrows.is_some()=>{
+            let detail=proof.execution.field_borrows.as_ref().unwrap();
+            let r=&place.name;
+            let a=&detail.loans[0].source.name;
+            let (long,short)=match detail.loans.get(1) {
+                None => (
+                    format!("While {a} is mutably borrowed, you can’t use {a} through {r} or borrow the whole target."),
+                    format!("Mutable borrow of {a}. No use of {a} through {r} or borrow of the whole target.")
+                ),
+                Some(second) if second.kind==LoanKind::Mutable=>{
+                    let b=&second.source.name;
+                    (format!("While {a} and {b} are mutably borrowed, you can’t use either through {r} or borrow the whole target."),
+                     format!("Mutable borrows of {a} and {b}. No use of either through {r} or borrow of the whole target."))
+                }
+                Some(second)=>{
+                    let b=&second.source.name;
+                    (format!("Through {r}, you can’t use mutably borrowed {a}, assign to immutably borrowed {b} or borrow the whole target."),
+                     format!("Through {r}, no use of mutably borrowed {a}, assignment to immutably borrowed {b} or borrow of the whole target."))
+                }
+            };
+            (format!("{r} holds a mutable reference here. {long}"),format!("{r} holds a mutable reference. {short}"))
         }
         Access{place,access:super::Access::ReferenceSlot,..}
             if proof.execution.shared_target.is_some() && !proof.execution.brief_read_only=>{
@@ -3661,9 +4180,17 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 [rest @ ..,last]=>Some(format!("{}, and {last}",rest.join(", ")))
             };
             match access {
-                super::Access::BeforeBinding{binding,..}=>(
-                    format!("The new {binding} isn’t in scope until its let ends."),
-                    format!("{binding} isn’t in scope yet.")),
+                super::Access::BeforeBinding{binding,last,..}=>(
+                    if proof.execution.shadows_binding {
+                        format!("The new {binding} isn’t in scope until its let ends.")
+                    } else {
+                        format!("{binding} isn’t in scope until its let ends.")
+                    },
+                    if proof.execution.crosses_binding {
+                        format!("{binding} comes into scope after the let on L{last}.")
+                    } else {
+                        format!("{binding} isn’t in scope yet.")
+                    }),
                 super::Access::Crossing{target,through,specific:false,..}=>{
                     let name=&target.name;
                     let action=if *through{format!("use {name} through {p}")}else{format!("use {name} directly")};
@@ -3722,15 +4249,31 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (format!("L{line}’s {method} has returned, ending its mutable borrow of {name}. {then}"),
                      format!("{method} returned. L{line}’s mutable borrow of {name} ended."))
                 }
-                super::Access::Contact{target,line,via,mutable,reserved,pattern,..}=>{
-                    let kind=if *reserved{"planned mutable borrow"}else if *mutable{"mutable borrow"}else{"immutable borrow"};
-                    if let Some(reference)=via {
-                        let action=if *mutable && !*reserved{"access"}else{"change"};
-                        let through=&reference.name;
-                        let original=if through.starts_with("the "){"the original reference in"}else{"the original"};
-                        (format!("During L{line}’s {kind} through {through}, you can’t {action} the same value through the original reference."),
-                         format!("During L{line}’s {kind}, you can’t {action} the same value through {original} {through}."))
+                super::Access::Contact{via:Some(_),window:None,..}=>(
+                    format!("This line tracks {p}."),format!("This line tracks {p}.")),
+                super::Access::Contact{target,line,via:Some(_),window:Some(window),mutable,reserved,..}=>{
+                    let raw=&target.name;
+                    let name=match raw.strip_prefix("the ").and_then(|s|s.split_once(" part of ")){
+                        Some((tag,slot)) if !tag.contains(' ')=>format!("the value inside {slot}’s {tag}"),
+                        _=>raw.clone(),
+                    };
+                    let subject=name.strip_prefix("the ").map_or_else(||name.clone(),|rest|format!("The {rest}"));
+                    if window.until_call {
+                        (format!("L{line} reserves a mutable borrow of {name}. Until the call starts, you can read {name}, but you can’t change it or borrow it mutably."),
+                         format!("L{line} reserves a mutable borrow of {name}. Read only until the call starts."))
+                    }else if *reserved{
+                        (format!("L{line} reserves a mutable borrow of {name}. Here you can read {name}, but you can’t change it or borrow it mutably."),
+                         format!("L{line} reserves a mutable borrow of {name}. Read only here."))
+                    }else if *mutable{
+                        (format!("{subject} is mutably borrowed. You can’t use it directly here."),
+                         format!("No direct access to {name}."))
                     }else{
+                        (format!("{subject} is immutably borrowed. You can’t change it or borrow it mutably here."),
+                         format!("No change or mutable borrow of {name}."))
+                    }
+                }
+                super::Access::Contact{target,line,via:None,mutable,reserved,pattern,..}=>{
+                    let kind=if *reserved{"planned mutable borrow"}else if *mutable{"mutable borrow"}else{"immutable borrow"};
                         let name=&target.name;
                         let action=if *mutable && !*reserved{"use it directly"}else if *copy{"assign to it or borrow it mutably"}
                             else{"move it, assign to it or borrow it mutably"};
@@ -3741,7 +4284,6 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                             (format!("While L{line}’s {kind} of {name} lasts, you can’t {action}."),
                              format!("During L{line}’s {kind} of {name}, you can’t {action}."))
                         }
-                    }
                 }
                 super::Access::CheckedLoan{target,line,mutable,pattern,reserved,..}=>{
                     let x=&target.name;
@@ -3778,6 +4320,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                          format!("{x} starts this branch borrowed. You can’t {effect} during L{line}’s {kind} borrow."))
                     }
                 }
+                super::Access::Pending{method,line,callback:Some(_),..}=>(
+                    format!("{method} on L{line} borrows {p} mutably while the closure runs. You can’t use {p} inside the closure."),
+                    format!("{method} borrows {p} mutably. You can’t use {p} inside the closure.")),
                 super::Access::Pending{method,line,..}=>{
                     let actions=if *copy{"change it or borrow it mutably"}else{"move it, change it or borrow it mutably"};
                     (format!("{method} on L{line} needs to borrow {p} mutably. You can’t {actions} here."),
@@ -3793,12 +4338,20 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::CheckedWithPart{whole,line,child,taken}=>{
                     let q=&whole.name;
                     let x=&child.name;
-                    (format!("Rust checks the move of {q} on L{line} even though it never runs. {x} can move on L{taken}. You can’t read {p} after the join."),
-                     format!("L{line}’s move of {q} never runs but still counts. {x} may move on L{taken}. No read of {p} after the join."))
+                    (format!("Rust counts L{line}’s move of {q} though it never runs. {x} can move on L{taken}. After the branches meet, you can’t read {p}."),
+                     format!("L{line}’s move of {q} never runs but counts. {x} may move on L{taken}. No read of {p} after the branches meet."))
                 }
-                super::Access::CheckedMove{line}=>(
-                    format!("Rust checks the move of {p} on L{line} even though it never runs. You can’t read {p} after the join."),
-                    format!("The move on L{line} never runs, but still blocks reading {p} after the join.")),
+                super::Access::CheckedField{field,readable,line,..}=>{
+                    let x=&field.name;
+                    let y=&readable.name;
+                    (format!("Rust counts L{line}’s move of {x} even though that line never runs. After the branches meet, you can read {y} but not all of {p}."),
+                     format!("The move of {x} on L{line} never runs but counts. {y} stays readable, not all of {p}."))
+                }
+                super::Access::CheckedMove{line,only_dead}=>{
+                    let subject=if *only_dead{"that line"}else{"the move"};
+                    (format!("Rust counts the move of {p} on L{line} even though {subject} never runs. After the branches meet, you can’t read {p}."),
+                     format!("The move of {p} on L{line} never runs but counts. After the branches meet, you can’t read {p}."))
+                }
                 super::Access::LoopBack{..}=>(
                     format!("Every path that repeats the loop leaves {p} initialized for the next iteration."),
                     format!("{p} is initialized going into the next iteration.")),
@@ -3806,6 +4359,13 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     let kind=if *mutable{"mutable"}else{IMMUTABLE};
                     (format!("The {kind} borrow of {} reaches this test, before the paths split.",target.name),
                      format!("{}’s {kind} borrow reaches the test.",target.name))
+                }
+                super::Access::Constraint{target,mutable:false,through:false,..}
+                    if proof.execution.simultaneous_loan.is_some()=>{
+                    let shared=&target.name;
+                    let exclusive=&proof.execution.simultaneous_loan.as_ref().unwrap()[1].source.name;
+                    (format!("{shared} is borrowed immutably and {exclusive} mutably. While both borrows last, you can’t use {p} as a whole."),
+                     format!("{shared} borrowed immutably, {exclusive} mutably. {p} can’t be used as a whole."))
                 }
                 super::Access::Constraint{target,mutable:false,through:false,..}
                     if target.id!=place.id && place.id.contains(&target.id)=>{
@@ -3834,6 +4394,13 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                          format!("{brief}, you can’t {block} {p}."))
                     }
                 }
+                super::Access::Constraint{specific:false,mutable:true,through:false,..}
+                    if proof.execution.pattern_loan.is_some() => {
+                    let pair = proof.execution.pattern_loan.as_ref().unwrap();
+                    let h = &pair.alternatives[0].receiver.as_ref().unwrap().name;
+                    (format!("{h} mutably borrows the String in {p}.0 or {p}.1. You can’t use {p} as a whole during this borrow."),
+                     format!("{h} borrows from {p}.0 or {p}.1 mutably. No whole-{p} use."))
+                }
                 super::Access::Constraint{specific:false,target,mutable,through,..}=>{
                     let how=if *mutable{"mutable"}else{"immutable"};
                     let change=if proof.execution.brief_read_only{"change"}else{"assign to"};
@@ -3846,6 +4413,12 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     else{format!("move {p}, {change} it or borrow it mutably")};
                     (format!("While the {how} borrow of {} lasts, you can’t {effect}.",target.name),
                      format!("During {}’s {how} borrow, you can’t {effect}.",target.name))
+                }
+                super::Access::Constraint{target,mutable:true,through:true,specific:true,..}
+                    if proof.execution.lent_through_slot=>{
+                    let field=&target.name;
+                    (format!("{p} holds a mutable reference here. While {field} is borrowed mutably, you can’t use {p} as a whole."),
+                     format!("{field} borrowed mutably. You can’t use {p} as a whole during this borrow."))
                 }
                 super::Access::Constraint{target,mutable,line,through:true,..}=>{
                     let who=borrower.as_ref().map_or(String::new(),|n|format!(" in {}",n.name));
@@ -3869,7 +4442,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                         format!("use {p} {use_as}")
                     }else if *copy{format!("{change} {p} or borrow it mutably")}
                     else{format!("move {p}, {change} it or borrow it mutably")};
-                    let long=format!("While the {how} borrow of {}{via} from L{line} lasts, you can’t {effect}.",target.name);
+                    let long=if proof.execution.qualified_lender {
+                        format!("While L{line}’s {how} borrow of {}{via} lasts, you can’t {effect}.",target.name)
+                    } else {
+                        format!("While the {how} borrow of {}{via} from L{line} lasts, you can’t {effect}.",target.name)
+                    };
                     let detail=if long.split_whitespace().count()>25{
                         let part=if target.id==place.id{p.clone()}else if place.id.contains(&target.id){
                             format!("part of {p}")
@@ -3888,34 +4465,23 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (format!("While the mutable reborrow{via} lasts, you can’t access the borrowed value through {p}."),
                      format!("{p} reborrowed{via}. No access through {p}."))
                 }
-                super::Access::NotYet=>(format!("{p} has no value yet."),format!("{p} has no value yet.")),
-                super::Access::Initialized | super::Access::StoredValue
-                    if proof.execution.holder_conflict.is_some() => {
-                    let conflict = proof.execution.holder_conflict.as_ref().unwrap();
-                    let owner = &conflict.source.name;
-                    let how = if conflict.mutable { "mutably" } else { IMMUTABLY };
-                    let held = match owned_type {
-                        Some(t) if !*copy => format!("{p} owns its {t}."),
-                        Some(t) => format!("{p} holds {}.", held_value(t)),
-                        None => format!("{p} still holds a value."),
-                    };
-                    let (event, kind) = match &conflict.action {
-                        verify::HolderAction::Call(method) => (method.as_str(), "call"),
-                        verify::HolderAction::Move => ("the move", "move"),
-                        verify::HolderAction::Assign => ("the assignment", "assignment"),
-                    };
-                    let which = if conflict.reassigned {"this value of "} else {""};
-                    let denial = format!("You can’t use {which}{p} after {event} on L{}.", conflict.row);
-                    let reason = format!("That would keep {owner} {how} borrowed");
-                    (format!("{held} {denial} {reason} across the {kind}."),
-                     format!("{held} {denial} {reason}."))
+                super::Access::StaticReadDenied=>{
+                    let s=format!("Rust won’t let you read {p} here.");
+                    (s.clone(),s)
                 }
+                super::Access::ConditionalTemporary=>("Only some paths create this temporary.".into(),"Only some paths create this temporary.".into()),
+                super::Access::TemporaryPartial{..}=>(
+                    "Part of this temporary was moved out, so you can’t use it as a whole.".into(),
+                    "Temporary partly moved; can’t use it as a whole.".into()),
+                super::Access::NotYet=>(format!("{p} has no value yet."),format!("{p} has no value yet.")),
+                super::Access::Initialized | super::Access::StoredValue | super::Access::FieldOfReference { .. }
+                    if proof.execution.holder_conflict.is_some() => holder::warning(proof,p,*copy,owned_type.as_ref()),
                 super::Access::FieldOfReference{root,entry_read_write:true,..}=>(
                     format!("You can read and change {p} through {} here.",root.name),
                     format!("Read or change {p} through {}.",root.name)),
                 super::Access::FieldOfReference{root,after_direct_use:Some(_),..}=>{
                     let name=&root.name;
-                    (format!("The function has finished using {name} directly. The {p} column continues until {name} goes out of scope."),
+                    (format!("The {body_noun} has finished using {name} directly. The {p} column continues until {name} goes out of scope."),
                      format!("{p} stays on the diagram past the last direct use of {name}."))
                 }
                 super::Access::FieldOfReference{root,after_direct_use:None,..}=>{
@@ -3934,6 +4500,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 // need not extend into the gap after that statement.
                 super::Access::SharedDuring if *copy && place.ty==Category::Value=>
                     (format!("{p} holds a value of a Copy type."),format!("{p} holds a Copy value.")),
+                super::Access::Read if proof.execution.across_for_header=>{
+                    let text=format!("On each pass, {p} holds an immutable reference.");
+                    (text.clone(),text)
+                }
                 super::Access::SharedDuring|super::Access::Read=>match owned_type {
                     Some(ty) if *copy=>(format!("{p} owns its {ty} here. This value’s type implements Copy."),
                         format!("{p} owns its {ty}. Its type is Copy.")),
@@ -3943,6 +4513,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     None=>(format!("{p} holds {} here.",with_article(what(place.ty))),
                         format!("{p} holds {}.",with_article(what(place.ty)))) ,
                 },
+                super::Access::Moved { possible:true } | super::Access::Refilled { part:None, partial:false }
+                    if proof.execution.loop_join.is_some() => (
+                        format!("After the loop, Rust treats {p} as possibly moved. You can’t read it then."),
+                        format!("After the loop, Rust treats {p} as possibly moved. No read then.")),
                 super::Access::Refilled{part,partial}=>{
                     if let Some(q)=proof.execution.real_partial.as_ref(){
                         let moved=&q.name;
@@ -3967,9 +4541,15 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     let kind=if place.ty==Category::MutRef{"a mutable"}else{"an immutable"};
                     (format!("{p} holds {kind} reference here."),format!("{p} holds {kind} reference."))
                 }
+                super::Access::Moved{possible:true} if proof.execution.block_join.is_some()=>(
+                    format!("At the block’s exit, {p} may have been moved out, so you can’t read it."),
+                    format!("At the block’s exit, {p} may have moved. No read there.")),
                 super::Access::Moved{possible:true}=>(
                     format!("{p} may have been moved out on an earlier path, so you can’t read it here."),
                     format!("{p} may have moved. No read here.")),
+                super::Access::MovedOrUnassigned { .. } => (
+                    format!("{p} was either moved out or never given a value. You can’t use it here."),
+                    format!("{p} was moved or never given a value.")),
                 super::Access::Moved{possible:false}=>(
                     format!("{p} was moved out, so you can’t read it here."),
                     format!("{p} moved, no read here.")),
@@ -4013,7 +4593,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     let possible=matches!(access,super::Access::PartMoved{..});
                     let tail=readable.as_ref().map_or(String::new(),|r|format!(" You can still read {r}."));
                     let short=readable.as_ref().map_or(String::new(),|r|format!(" {r} still usable."));
-                    if proof.execution.exhaustive_pair {
+                    if let Some((row, _, _)) = proof.execution.closing_move {
+                        (format!("By the end of L{row}, {} {other} may have been moved out. You can’t use {p} as a whole.{tail}",moved_fields(names,possible,false)),
+                         format!("By the end of L{row}, {} Possible move of {other}. No whole use of {p}.{short}",moved_fields(names,possible,true)))
+                    }else if proof.execution.exhaustive_pair {
                         (format!("{} Either {other} was moved out. You can’t use {p} as a whole.{tail}",moved_fields(names,possible,false)),
                          format!("{} Either {other} moved out. No whole use of {p}.{short}",moved_fields(names,possible,true)))
                     }else{
@@ -4099,6 +4682,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     if exclusive {
                         (format!("{state} You can’t use {p} directly here."),format!("{short} No direct use."))
                     }else{
+                        if !proof.execution.brief_read_only {
+                            return (shared_calls(proof,&state,p,*copy),short);
+                        }
                         let right=if *copy{format!("You can read or copy {p}. No reassignment or mutable borrow.")}
                             else{format!("You can read {p}, but can’t move, reassign or mutably borrow it.")};
                         (format!("{state} {right}"),short)
@@ -4135,33 +4721,42 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                         (format!("{p} is mutably borrowed through {through}. You can’t use {p} directly here."),
                          format!("{p} is mutably borrowed through {through}. No direct use."))
                     }else{
-                        let right=if *copy{format!("You can read or copy {p}, but can’t assign to it or borrow it mutably.")}
-                            else{format!("You can read {p}, but can’t move it, assign to it or borrow it mutably.")};
                         let start=format!("{p} is borrowed {IMMUTABLY} through {through}.");
-                        (format!("{start} {right}"),
-                         if proof.execution.brief_read_only{format!("{p} is read-only while borrowed through {through}.")}
-                         else{format!("{start} {}",shared_limits(*copy))})
+                        if proof.execution.brief_read_only {
+                            let right=if *copy{format!("You can read or copy {p}, but can’t assign to it or borrow it mutably.")}
+                                else{format!("You can read {p}, but can’t move it, assign to it or borrow it mutably.")};
+                            (format!("{start} {right}"),format!("{p} is read-only while borrowed through {through}."))
+                        } else {
+                            (shared_calls(proof,&start,p,*copy),format!("{start} {}",shared_limits(*copy)))
+                        }
                     }
+                }
+                super::Access::SharedLoan if !proof.execution.brief_read_only=>{
+                    let start=if let Some(who)=borrower {
+                        format!("{p} is borrowed {IMMUTABLY} through {}.",who.name)
+                    }else if *copy{
+                        format!("{p} is {IMMUTABLY} borrowed.")
+                    }else{
+                        format!("{p} is borrowed {IMMUTABLY}.")
+                    };
+                    (shared_calls(proof,&start,p,*copy),format!("{start} {}",shared_limits(*copy)))
                 }
                 super::Access::SharedLoan if borrower.is_some() && *copy=>{
                     let who=&borrower.as_ref().unwrap().name;
                     (format!("{p} is borrowed immutably through {who}. You can read or copy {p}, but can’t assign to it or borrow it mutably."),
-                     if proof.execution.brief_read_only{format!("{p} is read-only through the immutable borrow in {who}.")}
-                     else{format!("{p} is borrowed {IMMUTABLY} through {who}. {}",shared_limits(*copy))})
+                     format!("{p} is read-only through the immutable borrow in {who}."))
                 }
                 super::Access::SharedLoan if borrower.is_some() && !*copy=>{
                     let who=&borrower.as_ref().unwrap().name;
                     (format!("{p} is borrowed immutably through {who}. You can read {p}, but can’t move it, assign to it or borrow it mutably."),
-                     if proof.execution.brief_read_only{format!("{p} is borrowed through {who}. Read-only here.")}
-                     else{format!("{p} is borrowed {IMMUTABLY} through {who}. {}",shared_limits(*copy))})
+                     format!("{p} is borrowed through {who}. Read-only here."))
                 }
                 super::Access::SharedLoan if *copy=>(
                     format!("{p} is {IMMUTABLY} borrowed. You can read or copy {p}, but you can’t assign to it or borrow it mutably."),
-                    format!("{p} is {IMMUTABLY} borrowed. {}",if proof.execution.brief_read_only{"Read-only here."}else{shared_limits(*copy)})),
+                    format!("{p} is {IMMUTABLY} borrowed. Read-only here.")),
                 super::Access::SharedLoan=>(
                     format!("{p} is borrowed {IMMUTABLY}. You can read {p}, but you can’t move it, assign to it or borrow it mutably."),
-                    if proof.execution.brief_read_only{format!("{p} is read-only during the {IMMUTABLE} borrow.")}
-                    else{format!("{p} is borrowed {IMMUTABLY}. {}",shared_limits(*copy))}),
+                    format!("{p} is read-only during the {IMMUTABLE} borrow.")),
                 super::Access::ExclusiveLoan if proof.execution.capture_loan.is_some()=>{
                     let target=proof.execution.exclusive.as_ref().unwrap();
                     if matches!(proof.execution.capture_loan,Some((_,LoanKind::Unique))){
@@ -4183,6 +4778,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::ExclusiveLoan=>(
                     format!("{p} is mutably borrowed. You can’t use it directly here."),
                     format!("No direct access to {p}.")),
+                super::Access::Unavailable if proof.execution.bypass_assignment.is_some()=>(
+                    format!("On this path, {p} holds a String. At the join, Rust treats {p} as possibly unassigned. You can’t read it then."),
+                    format!("{p} holds a String on this path. At the join, no read of {p}.")),
                 super::Access::Unavailable=>(
                     format!("{p} may have no value here. You can’t read it until it has a value."),
                     format!("{p} may have no value. No read here.")),
@@ -4265,8 +4863,9 @@ fn indexed_receipt(proof: &verify::Proven, words: (String, String)) -> (String, 
 }
 
 fn indexed_return(proof: &verify::Proven, kind: &str, item: &str) -> (String, String) {
+    let body_start = body_words(proof).1;
     let lead = prefix(proof).map_or(0, |s| s.split_whitespace().count());
-    let start = format!("This function returns {kind} to {item}");
+    let start = format!("{body_start} returns {kind} to {item}");
     let mut full = format!("{start} by reborrowing the result of indexing.");
     if lead + full.split_whitespace().count() > 25 {
         full = format!("{start} (a reborrow).");
@@ -4275,6 +4874,7 @@ fn indexed_return(proof: &verify::Proven, kind: &str, item: &str) -> (String, St
 }
 
 fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
+    let body_noun = body_words(proof).0;
     if proof.execution.iterator_part {
         if let (ItemOrigin::Projection { part, .. }, Recipient::Binding { dest, .. }) =
             (&d.origin, &d.destination)
@@ -4291,7 +4891,7 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
         let how = with_article(if *kind == LoanKind::Shared { IMMUTABLE } else { "mutable" });
         if matches!(parcel, Parcel::Static { .. }) {
             return (
-                format!("Rust takes {how} reference to {item}. The function returns a reborrow of that reference."),
+                format!("Rust takes {how} reference to {item}. The {body_noun} returns a reborrow of that reference."),
                 format!("Take {how} reference to {item}, then return a reborrow."),
             );
         }
@@ -4507,6 +5107,10 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
                     format!("Reborrow the value moved from {name} for {target}."))
             }
             if matches!(d.parcel,Some(Parcel::Pending{..})){
+                if proof.execution.joined_payload {
+                    let text=format!("{name} moves into {target}.");
+                    return (text.clone(),text)
+                }
                 return (format!("Rust moves {name}. If the assignment completes, its value goes to {target}."),
                     format!("Move {name} for a possible assignment to {target}."))
             }
@@ -4572,7 +5176,7 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
             };
             return (
                 format!("This returns the {operation}{part}, computed using {source}."),
-                format!("The function returns the {operation}{part} using {source}."),
+                format!("The {body_noun} returns the {operation}{part} using {source}."),
             );
         }
         Some(Parcel::YieldCopy) => {
@@ -4618,13 +5222,13 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
         {
             return (
                 format!("This returns an {IMMUTABLE} reference to the static {item}."),
-                format!("The function returns an {IMMUTABLE} reference to {item}."),
+                format!("The {body_noun} returns an {IMMUTABLE} reference to {item}."),
             )
         }
         Some(Parcel::Static { slice: true, .. }) => {
             return (
                 format!("This returns a slice made from {source}."),
-                format!("The function returns a slice made from {source}."),
+                format!("The {body_noun} returns a slice made from {source}."),
             )
         }
         Some(Parcel::Static { .. }) if !matches!(&d.destination,Recipient::Binding{root,..} if root.local==rustc_middle::mir::RETURN_PLACE) => {
@@ -4649,7 +5253,7 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
         Some(Parcel::Static { .. }) if d.components.is_empty() => {
             return (
                 format!("This returns {source}."),
-                format!("The function returns {source}."),
+                format!("The {body_noun} returns {source}."),
             )
         }
         Some(Parcel::Success { arrival, .. }) => {
@@ -4789,10 +5393,15 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
         );
     }
     if d.source_side || d.receipt {
-        return (
-            format!("This provides {source} for {target}."),
-            format!("{source} supplies {target}."),
-        );
+        let explain = format!("This provides {source} for {target}.");
+        let mut brief = format!("{source} supplies {target}.");
+        // Only these templates introduce an indefinite article.
+        if matches!(d.origin, ItemOrigin::Binding { mode: Pass::Copy, .. }
+            | ItemOrigin::Borrow { .. } | ItemOrigin::Constant)
+        {
+            brief[..1].make_ascii_uppercase();
+        }
+        return (explain, brief);
     }
     if let (
         ItemOrigin::Binding {
@@ -4835,9 +5444,34 @@ pub(super) enum Phrase{
     GuardLoan{binding:String},
     GuardExits,
     EitherScope,
+    FirstMatch {
+        written:String,
+        #[serde(serialize_with="location")]
+        call:Location,
+        #[serde(serialize_with="location")]
+        test:Location,
+        #[serde(serialize_with="location")]
+        bind:Location,
+    },
+    FirstMatchEnd,
+    AfterInvocation(Box<verify::scope_exit::Invocation>),
+    InInvocation(Box<verify::scope_exit::Invocation>),
+    MacroExit { part: verify::scope_exit::MacroPart, proof: Box<verify::scope_exit::Expansion> },
+    Condition(Box<verify::scope_exit::Reading>),
+    RepeatedInput(Box<verify::scope_exit::InputWords>),
+    ScopeAfterQuestion {
+        #[serde(serialize_with="location")]
+        failure: Location,
+        #[serde(serialize_with="location")]
+        write: Location,
+    },
     EitherOutcome,
+    OptionMember,
+    SomeConstant,
     VectorReborrow,
     VectorElement,
+    VectorPosition,
+    VectorHolds,
     MethodResult,
     PatternReference,
     PatternUse { mac: String },
@@ -4862,6 +5496,12 @@ pub(super) enum Phrase{
     NoWhole,
     CommonScope,
     CommonEmpty,
+    ArgumentPayload {
+        #[serde(serialize_with="location")]
+        end: Location,
+        #[serde(serialize_with="locations")]
+        earlier: Vec<Location>,
+    },
     EmptyArgument,
     EmptyParameter,
     OptionOwner,
@@ -4887,30 +5527,237 @@ pub(super) enum Phrase{
     Slice,
     Coercion,
 }
+fn repeated_input(part: &verify::scope_exit::InputWords, body_noun: &str) -> (String, String) {
+    let count = part.steps.len();
+    let op = &part.steps[0].operation.written;
+    let name = op.strip_suffix('?').unwrap();
+    let stride = if part.together { 2 } else { 1 };
+    if part.index < count * stride {
+        let (lead, short, ordinal) = match part.index / stride {
+            0 => ("When Rust matches Some,", "On Some,", "first"),
+            1 => ("If it succeeds with true,", "If it gives true,", "second"),
+            2 => {
+                return if part.together && part.index % 2 == 0 {
+                    (
+                        format!("If the second {op} succeeds with true,"),
+                        format!("If the second {op} gives true,"),
+                    )
+                } else {
+                    let (a, b) = if part.together {
+                        (String::new(), String::new())
+                    } else {
+                        (
+                            format!("If the second {op} succeeds with true, "),
+                            format!("If the second {op} gives true, "),
+                        )
+                    };
+                    (
+                        format!("{a}the third {op} receives a copy of {name}."),
+                        format!("{b}pass a copy of {name} to the third {op}."),
+                    )
+                }
+            }
+            _ => unreachable!(),
+        };
+        if part.together && part.index % 2 == 0 {
+            return (lead.into(), short.into());
+        }
+        let explain = format!("the {ordinal} {op} receives a copy of {name}.");
+        let brief = format!("pass a copy of {name} to the {ordinal} {op}.");
+        return if part.together {
+            (explain, brief)
+        } else {
+            (format!("{lead} {explain}"), format!("{short} {brief}"))
+        };
+    }
+    match (count, part.index - count * stride) {
+        (2, 0) => (format!("If either {op} fails,"), "If either fails,".into()),
+        (2, 1) => (format!("the {body_noun} returns None."), "return None.".into()),
+        (3, 0) => (format!("If any {op} fails,"), "If any fails,".into()),
+        (3, 1) => (format!("the {body_noun}"), "return".into()),
+        (3, 2) => ("returns None.".into(), "None.".into()),
+        _ => unreachable!(),
+    }
+}
+
 impl Phrase{
     fn words(&self,p:&verify::Proven,under_arm:bool)->(String,String){
+        let body_noun = body_words(p).0;
         let lead=if under_arm{None}else{prefix(p)};
         let head=lead.as_deref().unwrap_or("");
         let cap=if lead.is_some(){"mutable"}else{"Mutable"};
         let required=|loan:&Loan|loan.needs_mut.as_ref().map(|n|format!(" (requires mut on {n})")).unwrap_or_default();
         match (self,p.fact()){
-            (Self::Scope(detail),fact)=>book_scope::words(detail,fact),
+            (Self::Scope(detail),fact)=>book_scope::words(detail,fact,body_noun),
             (Self::GuardLoan{binding},Fact::End{loan,..})=>{
                 let s=format!("The guard’s {IMMUTABLE} borrow of {} for {binding}",loan.source.name);
                 (s.clone(),s)
             }
             (Self::GuardExits,Fact::End{..})=>("ends here on both paths.".into(),"ends on both paths.".into()),
+            (Self::MacroExit{part:verify::scope_exit::MacroPart::PriorStore,..},Fact::Store{..})
+            |(Self::MacroExit{part:verify::scope_exit::MacroPart::LaterExit,..},Fact::Drop{..})
+            |(Self::MacroExit{..},Fact::Result{..})=>standalone(p,under_arm),
+            (Self::MacroExit{part,proof},Fact::Copy{..}|Fact::Handoff{..})=>{
+                use verify::scope_exit::MacroPart::*;
+                let written=&proof.written;
+                let name=proof.operand();
+                match part{
+                    FirstCopy=>("When Rust matches Some,".into(),"On Some,".into()),
+                    NextCopy=>("If it succeeds with true,".into(),"If it gives true,".into()),
+                    FirstInput|NextInput=>{
+                        let position=if matches!(part,FirstInput){"first"}else{"second"};
+                        (format!("the {position} ? inside {written} receives a copy of {name}."),
+                         format!("pass a copy of {name} to the {position} ? inside {written}."))
+                    }
+                    GuardedInput=>(
+                        format!("If {written} reaches the ? operator, that operator receives a copy of {name}."),
+                        format!("If {written} reaches the ? operator, pass a copy of {name} to it.")),
+                    _=>unreachable!(),
+                }
+            }
+            (Self::MacroExit{part:verify::scope_exit::MacroPart::Parameter,..},Fact::StorageEnd{place,..})=>(
+                format!("Parameter {} goes out of scope",place.name),format!("{} goes out of scope",place.name)),
+            (Self::MacroExit{part:verify::scope_exit::MacroPart::When,..},Fact::NoPayload{..})=>(
+                format!("when the {body_noun} returns."),"on return.".into()),
+            (Self::MacroExit{part:verify::scope_exit::MacroPart::Empty,..},Fact::NoPayload{..})=>(
+                "Any String it held was moved out, so nothing is dropped.".into(),"No String left to drop.".into()),
+            (Self::MacroExit{part,proof},Fact::Drop{place,..})=>{
+                use verify::scope_exit::MacroPart::*;
+                let name=&place.name;
+                let text=match part {
+                    Both=>{
+                        let row=proof.prior.map(|_|format!(" on L{}",proof.line)).unwrap_or_default();
+                        format!("When {}{row} finishes without returning early, {name} goes out of scope on both paths.",proof.written)
+                    }
+                    Complete=>format!("If {name} is bound and the condition finishes without returning early, {name} goes out of scope."),
+                    Early=>format!("When {} returns early, {name} goes out of scope.",proof.written),
+                    Resource|EarlyDrop=>return resource_drop(p),
+                    _=>unreachable!(),
+                };
+                (text.clone(),text)
+            }
+            (Self::AfterInvocation(info),Fact::Drop{place,..})=>{
+                let text=format!("When {} finishes without returning early, {} goes out of scope",info.written,place.name);
+                (text.clone(),text)
+            }
+            (Self::InInvocation(_),Fact::Drop{..}|Fact::Result{..})=>standalone(p,under_arm),
+            (Self::InInvocation(_),Fact::NoPayload{place,..})=>{
+                let name=&place.name;
+                (format!("{head}any String in {name} was moved out. There's nothing left in {name} to drop."),
+                    format!("{head}{name} has no String left to drop."))
+            }
+            (Self::InInvocation(info),Fact::Handoff{delivery})=>{
+                let ItemOrigin::Binding{place,..}=&delivery.origin else{unreachable!()};
+                let (article,verb)=if head.is_empty(){("The","Pass")}else{("the","pass")};
+                (format!("{head}{article} ? operator inside {} receives a copy of {}.",info.written,place.name),
+                    format!("{head}{verb} a copy of {} to ? inside {}.",place.name,info.written))
+            }
+            (Self::RepeatedInput(part),Fact::Copy{..}|Fact::Handoff{..}|Fact::Result{..})=>repeated_input(part,body_noun),
+            (Self::Condition(reading),Fact::Drop{place,..}|Fact::StorageEnd{place,..})=>{
+                use verify::scope_exit::Outcome::*;
+                let name=&place.name;
+                match reading.outcome {
+                    Success=>{
+                        let s=format!("When {} succeeds, {name} goes out of scope",reading.operand());
+                        (s.clone(),s)
+                    }
+                    Finished=>{
+                        let s=format!("If {name} is bound and the condition finishes without returning early, {name} goes out of scope.");
+                        (s.clone(),s)
+                    }
+                    CopyCondition=>{
+                        let s=format!("If {name} is bound and the condition finishes without returning early,");
+                        (s.clone(),s)
+                    }
+                    CopyEnd=>{
+                        let s=format!("{name} goes out of scope.");
+                        (s.clone(),s)
+                    }
+                    Resource=>resource_drop(p),
+                    Second=>{
+                        let s=format!("When the second {} succeeds, {name} goes out of scope",reading.operand());
+                        (s.clone(),s)
+                    }
+                    LaterLine=>{
+                        let s=format!("When {} on L{} succeeds, {name} goes out of scope",reading.operand(),reading.condition.qualified_line.unwrap());
+                        (s.clone(),s)
+                    }
+                    AfterBody=>{
+                        let s=format!("If {name} is bound and the {body_noun} reaches the end without returning early, {name} goes out of scope.");
+                        (s.clone(),s)
+                    }
+                    Spent=>{
+                        let s=format!("{head}{name} goes out of scope.");
+                        (s.clone(),s)
+                    }
+                    Negative|Failed|ThirdFailure|LineFailure|FirstFailure|SecondFailure|Rejected=>{
+                        let (long, short) = resource_drop(p);
+                        (format!("{head}{name} goes out of scope. {long}"),
+                         format!("{head}{name} goes out of scope. {short}"))
+                    }
+                    Positive=>match p.fact(){
+                        Fact::Drop{decision:DropDecision::ConditionalFields{..},..}=>{
+                            let test=reading.guard().unwrap();
+                            (format!("{head}Rust checks which fields {name} still holds. If {test} is true, {name}.1 was moved out, so Rust drops only {name}.0."),
+                             format!("{head}Rust checks which fields {name} still holds. If {test} is true, {name}.1 moved out and {name}.0 is dropped."))
+                        }
+                        Fact::Drop{decision:DropDecision::Partial{parts},..}=>{
+                            let (gone,left)=(&parts.skipped.name,&parts.retained.name);
+                            (format!("{head}{gone} was moved out, so Rust drops only {left}."),
+                             format!("{head}{gone} moved out; {left} dropped."))
+                        }
+                        Fact::Drop{flag:true,..}=>(
+                            format!("{head}Rust checks a drop flag and drops {name} only if it still holds a value."),
+                            format!("{head}{name} dropped if initialized.")),
+                        _=>unreachable!(),
+                    },
+                    // The two halves share the complete proof of the
+                    // guarded destruction and its storage end.
+                    End if reading.guard().is_some()=>(
+                        format!("{head}{name}.0 was moved out, so Rust drops only {name}.1. Then {name} goes out of scope."),
+                        format!("{head}{name}.0 moved out and {name}.1 is dropped. Then {name} leaves scope.")),
+                    End=>(format!("{head}{name} goes out of scope."),format!("{head}{name} leaves scope.")),
+                }
+            }
+            (Self::FirstMatch{written,..},Fact::StorageEnd{..})=>{
+                let head=format!("When {written} returns Some,");
+                (head.clone(),head)
+            }
+            (Self::FirstMatchEnd,Fact::StorageEnd{place,..})=>(
+                format!("{} goes out of scope.",place.name),format!("{} leaves scope.",place.name)),
+            (Self::ScopeAfterQuestion{..},Fact::Drop{place,..}|Fact::StorageEnd{place,..})=>{
+                let s=format!("When ? succeeds, {} goes out of scope",place.name);
+                (s.clone(),s)
+            }
             (Self::EitherScope,Fact::Drop{place,..}|Fact::StorageEnd{place,..})=>{
                 let s=format!("{} goes out of scope",place.name);
                 (s.clone(),s)
             }
-            (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..}) if p.execution.scope_contents.is_some()=>{
+            (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..})=>{
                 let (a,b)=drop_contents(p);
                 (format!("on both paths. {a}"),format!("on both paths. {b}"))
             }
-            (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..})=>(
-                "on both paths. Its resource is dropped.".into(),"on both paths. Resource dropped.".into()),
             (Self::EitherOutcome,Fact::StorageEnd{..})=>("on both paths.".into(),"on both paths.".into()),
+            (Self::VectorPosition, Fact::Handoff { delivery }) => {
+                let Some(Parcel::Vector { index, .. }) = delivery.parcel else { unreachable!() };
+                let part = |name| {
+                    let mut text = argument_component(p, "vec!", name, &delivery.components);
+                    if lead.is_none() {
+                        text[..1].make_ascii_uppercase();
+                    }
+                    format!("{head}{text}")
+                };
+                (part(format!("element {index} of the new vector")), part(format!("vector element {index}")))
+            }
+            (Self::OptionMember, Fact::Store { dest, .. }) => {
+                let s = format!("{} now holds a value of type Option.", dest.name);
+                (s.clone(), s)
+            }
+            (Self::SomeConstant, Fact::Handoff { .. }) =>
+                ("Its Some payload is the constant written here.".into(),
+                 "Its Some payload is a constant.".into()),
+            (Self::VectorHolds, Fact::Handoff { .. }) =>
+                ("holds this reference.".into(), "holds this reference.".into()),
             (Self::VectorReborrow, Fact::Handoff { delivery }) => {
                 let ItemOrigin::Borrow { kind, source, .. } = &delivery.origin else { unreachable!() };
                 let (how, permission) = match kind {
@@ -5000,7 +5847,12 @@ impl Phrase{
 
             }
             (Self::PackedValue,Fact::Relay{mode:RelayMode::Packed{parts,..},callee,receiver,..})=>{
-                let Component::Variant{variant_name,..}=&parts[0] else{unreachable!()};
+                let Component::Variant{variant_name,index,..}=&parts[0] else{unreachable!()};
+                if p.execution.boxed_fields.is_some() {
+                    let pos = ordinal(index+1);
+                    let text = format!("The {callee} result moves into the {pos} field of {variant_name}(…),");
+                    return (text.clone(), text);
+                }
                 let x=match (p.execution.packed_type,callee.as_str(),receiver.as_str()){
                     (Some("Box"),"Box::new","Box::new")=>"The inner Box".to_owned(),
                     (Some("String"),"String::from",_)=>"The new String".to_owned(),
@@ -5049,15 +5901,29 @@ impl Phrase{
                 "Nothing is left to drop.".into(),"Nothing dropped.".into()),
             (Self::EmptyParameter,Fact::NoPayload{..})=>(
                 "Nothing is left to drop.".into(),"Nothing dropped.".into()),
+            (Self::ArgumentPayload { earlier, .. }, Fact::NoPayload { place, .. }) => {
+                if earlier.is_empty() {
+                    ("Any String it held was moved out, so nothing is dropped.".into(),
+                        "No String left to drop.".into())
+                } else {
+                    (format!("If the {body_noun} reaches the end without returning early, any String in {} has moved out, so nothing is left to drop.", place.name),
+                        "Without an early return, no String is left to drop.".into())
+                }
+            }
             (Self::EmptyArgument,Fact::NoPayload{place,..})=>{
                 let part=if lead.is_some(){"any"}else{"Any"};
                 let name=&place.name;
                 (format!("{head}{part} String in {name} was moved out. There’s nothing left in {name} to drop."),
                     format!("{head}{name} has no String left to drop."))
             }
-            (Self::OptionOwner,Fact::Store{dest,..})=>(
-                format!("{} now owns",dest.name),format!("{} owns",dest.name)),
-            (Self::OptionValue,Fact::Store{..})=>("Some(String).".into(),"Some(String).".into()),
+            (Self::OptionOwner,Fact::Store{dest,..})=>if p.execution.pending_let.is_some(){
+                (format!("{} owns",dest.name),format!("{} gets",dest.name))
+            }else{
+                (format!("{} now owns",dest.name),format!("{} owns",dest.name))
+            },
+            (Self::OptionValue,Fact::Store{..})=>if let Some(end)=p.execution.pending_let{
+                (format!("Some(String) once the let ends on L{end}."),format!("Some(String) on L{end}."))
+            }else{("Some(String).".into(),"Some(String).".into())},
             (Self::Coerced{callee},Fact::Borrow{loan,..})=>{
                 let x=&loan.source.name;
                 (format!("{callee} borrows {x} immutably"),format!("Immutable borrow of {x}"))
@@ -5077,7 +5943,7 @@ impl Phrase{
                 (format!("for {name} in {receiver}."),format!("in {receiver}."))
             }
             (Self::LastDirect,Fact::CallerBoundary{holder,..})=>(
-                format!("The function won’t use {} directly",holder.name),
+                format!("The {body_noun} won’t use {} directly",holder.name),
                 format!("Last direct use of {}",holder.name)),
             (Self::BothPaths,Fact::DirectLimit{..})=>(
                 "after either branch.".into(),"on both paths.".into()),
@@ -5251,6 +6117,101 @@ fn vector_loan(a: &verify::Proven, b: &verify::Proven) -> bool {
             && p.departure.is_none() && p.capture().is_none() && p.both.is_none())
 }
 
+// “This reference” needs the actual loan just introduced on this
+// mark. Two references to the same lender can have different issues.
+fn introduced_reference(start: &verify::Proven, handoff: &verify::Proven) -> bool {
+    let Fact::Borrow { loan, to: None, usage: None, formatting: None } = start.fact() else {
+        return false;
+    };
+    let Fact::Handoff { delivery } = handoff.fact() else { return false };
+    let ItemOrigin::Borrow { issue, kind, source, .. } = &delivery.origin else { return false };
+    loan.index.is_some() && loan.issue == format!("{issue:?}")
+        && loan.kind == *kind && &loan.source == source
+        && start.domain().witness == handoff.domain().witness
+        && start.domain().body == handoff.domain().body
+        && start.cue() == handoff.cue() && start.arm() == handoff.arm()
+        && prefix(start) == prefix(handoff) && start.execution.phrase.is_none()
+        && start.contrast.is_none() && start.departure.is_none()
+        && start.both.is_none() && start.capture().is_none()
+        && source.id.projection.is_empty() && loan.reborrow_through.is_none()
+        && loan.via.is_none() && loan.receiver.is_none()
+        && (delivery.components.is_empty()
+            || matches!(delivery.components.as_slice(), [Component::Field { field, .. }]
+                if field.parse::<usize>().is_err()))
+}
+
+pub(super) fn shared_lazy_heading(lines:&mut [verify::Proven]) {
+    let mut marks=BTreeMap::<usize,Vec<usize>>::new();
+    for p in lines.iter() {
+        if matches!(p.cue(),Some(Cue::Frontier{label:Some(ArmLabel::ShortCircuit(_)
+            |ArmLabel::Inner{..}|ArmLabel::Wildcard),..})) {
+            marks.entry(p.node()).or_default();
+        }
+    }
+    if marks.is_empty(){return}
+    for (i,p) in lines.iter().enumerate(){
+        if let Some(ids)=marks.get_mut(&p.node()){ids.push(i)}
+    }
+    // A receiver's last direct use can precede the call on the same
+    // dot. A store and its destination can also share a dot. State
+    // the common heading once, only with the identical two entrances
+    // proved for every constituent, including the call's return.
+    for ids in marks.values() {
+        let [head, rest @ ..] = ids.as_slice() else {continue};
+        let first=&lines[*head];
+        if matches!(first.fact(), Fact::DirectLimit{..} | Fact::Store{..} | Fact::Consumed{..} | Fact::Handoff{..} | Fact::Borrow{..})
+            && first.arm().is_none() && !first.execution.continuation
+            && prefix(first).is_some()
+            && rest.iter().all(|&j| lines[j].cue()==first.cue()
+                 && lines[j].domain().body==first.domain().body
+                 && (matches!(lines[j].fact(),Fact::CopyBehavior{..}) || prefix(&lines[j])==prefix(first))
+                 && lines[j].arm()==first.arm()) {
+            let paired=if let Fact::Handoff{delivery:d}=first.fact(){
+                first.execution.joined_payload && rest.iter().all(|&j| {
+                    lines[j].domain().witness==first.domain().witness
+                        && matches!(lines[j].fact(),Fact::Consumed{source,..}
+                            |Fact::CopyBehavior{subject:source,copy:false,..}
+                            if matches!(&d.origin,ItemOrigin::Binding{place,..} if place.id==source.id))
+                })
+            }else{false};
+            for &j in rest {
+                if matches!(lines[j].fact(),Fact::CopyBehavior{..}){continue}
+                lines[j].execution.shared_frontier=true;
+                if paired && matches!(lines[j].fact(), Fact::Consumed{..}){
+                    lines[j].execution.joined_payload=true;
+                }
+            }
+        }
+    }
+}
+
+// "Its" refers to the field immediately before it. Both proofs have
+// to end at the very same aggregate write, with no other receiver.
+fn some_member(store: &verify::Proven, payload: &verify::Proven) -> bool {
+    let Fact::Store {
+        dest, stored: None,
+        origin: Some(StoreOrigin::Member {
+            copied_from: None, string: false, constant: false, ..
+        }), ..
+    } = store.fact() else { return false };
+    let Fact::Handoff { delivery: part } = payload.fact() else { return false };
+    let Recipient::Binding { root, dest: slot } = &part.destination else { return false };
+    let [field, Component::Variant { variant_name, index: 0, arity: 1, .. }] =
+        part.components.as_slice() else { return false };
+    let [write] = store.route() else { return false };
+    store.execution.result_type.as_deref() == Some("Option")
+        && variant_name == "Some" && dest.components.as_slice() == std::slice::from_ref(field)
+        && slot.components == part.components && root.local == dest.id.local
+        && root.projection.is_empty() && dest.id.contains(&slot.id)
+        && matches!(part.origin, ItemOrigin::Constant)
+        && !part.source_side && !part.receipt && part.operand == Some(0)
+        && payload.route() == [part.read, *write]
+        && store.domain().body == payload.domain().body
+        && store.domain().witness == payload.domain().witness
+        && [store, payload].iter().all(|p| p.execution.phrase.is_none()
+            && p.arm().is_none() && p.cue().is_none() && prefix(p).is_none())
+}
+
 pub(super) fn combine(lines:&mut [verify::Proven]){
     let mut marks=BTreeMap::<usize,Vec<usize>>::new();
     for (i,p) in lines.iter().enumerate(){marks.entry(p.node()).or_default().push(i)}
@@ -5272,11 +6233,23 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
     for ids in marks.values(){pattern_loans(lines,ids)}
     for ids in marks.values() { tracking_cut::before_drops(lines, ids) }
     for ids in marks.values() {
+        if let &[i, j] = ids.as_slice() {
+            if some_member(&lines[i], &lines[j]) {
+                lines[i].execution.phrase = Some(Phrase::OptionMember);
+                lines[j].execution.phrase = Some(Phrase::SomeConstant);
+            }
+        }
         for pair in ids.windows(2) {
             let (i,j) = (pair[0],pair[1]);
             if vector_loan(&lines[i], &lines[j]) {
-                lines[i].execution.phrase = Some(Phrase::VectorReborrow);
-                lines[j].execution.phrase = Some(Phrase::VectorElement);
+                let (first, last) = match ids.as_slice() {
+                    &[start, a, b] if (a, b) == (i, j)
+                        && introduced_reference(&lines[start], &lines[i]) =>
+                        (Phrase::VectorPosition, Phrase::VectorHolds),
+                    _ => (Phrase::VectorReborrow, Phrase::VectorElement),
+                };
+                lines[i].execution.phrase = Some(first);
+                lines[j].execution.phrase = Some(last);
             }
         }
     }
@@ -5451,7 +6424,8 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
                     if a.route().len()!=3 || b.route()!=&a.route()[1..] || passed!=slot || receiver!=&target.callee ||
                         *argument!=target.argument || variant_name!=variant || arity!=fields || tag!=v ||
                         *argument!=1 || !matches!(b.domain().witness,MarkWitness::Point(Cut::At(at)) if format!("{at:?}")==target.at){continue}
-                    let nested=callee=="Box::new" && receiver==callee && a.execution.packed_type==Some("Box");
+                    let nested=callee=="Box::new" && receiver==callee && a.execution.packed_type==Some("Box")
+                        && a.execution.boxed_fields.is_none();
                     lines[i].execution.phrase=Some(Phrase::PackedValue);
                     lines[j].execution.phrase=Some(Phrase::PackedArgument{nested});
                 }
@@ -5468,7 +6442,8 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
             let [Component::Variant{variant,option_string:true,arity:1,index:0,..}]=dest.components.as_slice() else{continue};
             let Supply::Produced{at,normal,callee}=&value.source else{continue};
             let body=a.domain().body.def_index();
-            if name!="Some" || variant!=index || root.id!=*aggregate || !root.id.contains(&dest.id) ||
+            if a.execution.pending_let!=b.execution.pending_let ||
+                name!="Some" || variant!=index || root.id!=*aggregate || !root.id.contains(&dest.id) ||
                 a.domain().witness!=b.domain().witness || value.mode!=Pass::Move ||
                 b.domain().body.def_index()!=body || [a,b].iter().any(|p|p.arm().is_some() || prefix(p).is_some()) ||
                 !lines.iter().any(|q|q.domain().body.def_index()==body && q.arm().is_none() &&
@@ -5649,9 +6624,11 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
     }
 }
 
-// Dropping the enum itself does not imply that it owns a payload.
-// Use the same evidence at a lexical end and a definite early return.
-fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,String){
+// A fieldless or drop-free active variant explains a lexical end on
+// its own. Keep the type noun for unknown variants and custom Drop.
+// A separate early-return clause also identifies the place and exit.
+fn drop_detail(p:&verify::Proven,scope:bool,full:String,short:String)->(String,String){
+    let lead=if scope {5}else{0};
     use verify::scope_exit::Contents;
     let suffix=match p.execution.scope_contents.as_deref(){
         Some(Contents::Unit(v))=>format!("{v} has no fields to drop."),
@@ -5663,16 +6640,33 @@ fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,S
     if context+lead+full.split_whitespace().count()+suffix.split_whitespace().count()>25 {
         return (full,short)
     }
+    if scope && matches!(p.execution.scope_contents.as_deref(),
+        Some(Contents::Unit(_)|Contents::Plain(_))) {
+        return (suffix.clone(),suffix)
+    }
     (format!("{full} {suffix}"),format!("{short} {suffix}"))
 }
 
+fn resource_drop(p:&verify::Proven)->(String,String){
+    if let Some(handle) = p.execution.drop_handle {
+        let kind = handle.name();
+        (format!("Its {kind} is dropped."), format!("{kind} dropped."))
+    } else {
+        ("Its resource is dropped.".into(), "Resource dropped.".into())
+    }
+}
+
 fn drop_contents(p:&verify::Proven)->(String,String){
-    drop_detail(p,5,"Its value is dropped.".into(),"Value dropped.".into())
+    let (long, short) = resource_drop(p);
+    drop_detail(p,true,long,short)
 }
 
 fn drop_on_return(p:&verify::Proven,name:&str)->(String,String){
-    let noun=if p.execution.scope_contents.is_some(){"value"}else{"resource"};
-    drop_detail(p,0,format!("{name}’s {noun} is dropped when the function returns."),
+    let body_noun = body_words(p).0;
+    let noun=if p.execution.return_resource {
+        p.execution.drop_handle.map_or("resource", |h| h.name())
+    } else { "value" };
+    drop_detail(p,false,format!("{name}’s {noun} is dropped when the {body_noun} returns."),
         format!("{name} dropped on return."))
 }
 

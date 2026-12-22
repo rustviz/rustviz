@@ -1077,6 +1077,15 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             work.extend(&previous);
             region.insert(loc, previous);
         }
+        // The ends of a drawn pass: the back edges from the end of the body,
+        // or (none runs) the running `break`s. A `continue`'s back edge
+        // leaves the drop tree MIR building makes for the jumps, whose
+        // `goto` has no span.
+        let mut pass_ends: Vec<_> = executable_backedges.iter().copied()
+            .filter(|loc| !body.source_info(*loc).span.is_dummy()).collect();
+        if pass_ends.is_empty() {
+            pass_ends.extend(edges.iter().filter(|e| e.runs && e.kind == LoopEdgeKind::Break).map(|e| e.from));
+        }
         let mut round_region = BTreeSet::new();
         let mut work = executable_backedges;
         while let Some(loc) = work.pop() {
@@ -1140,7 +1149,24 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
                 }
                 work.extend(&region[&loc]);
             }
+            // A pass keeps the value where some path back from one of its
+            // ends reaches the head without a move. (`all = all + &name`
+            // fills it again on the move's own row: nothing is missing.)
+            let refilled = |from: Location| writes.iter().any(|&to| cx.rows.row.get(&to) == cx.rows.row.get(&from)
+                && from.dominates(to, body.basic_blocks.dominators()));
+            let gone: BTreeSet<_> = moves.iter().copied().filter(|&loc| !refilled(loc)).collect();
+            let mut work = pass_ends.clone();
+            let mut seen = BTreeSet::new();
+            let mut given_up = !gone.is_empty();
+            while let Some(loc) = work.pop() {
+                if !given_up { break; }
+                if gone.contains(&loc) || !seen.insert(loc) { continue; }
+                let Some(previous) = region.get(&loc) else { continue };
+                given_up = !previous.is_empty();
+                work.extend(previous);
+            }
             let mut change = LoopChange {
+                given_up,
                 moved: !moves.is_empty(), moved_away, wrote: !writes.is_empty(), wrote_away, writes_on_all_exits,
                 ..Default::default()
             };

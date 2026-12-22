@@ -224,7 +224,7 @@ fn d2_joins() {
         (
             "arm_value_after_early_exit_1501",
             "first",
-            545,
+            546,
             loc(7, 0),
             4,
             vec![loc(5, 4)],
@@ -274,6 +274,12 @@ fn d2_joins() {
     ] {
         real_marks(path, name, |f, a, m| {
             let l = Local::from_usize(dst);
+            if name == "first" {
+                // The terminal on the early return precedes the control
+                // join for this same place in the site arena.
+                dot(f, m, 545, loc(4, 1));
+                assert_eq!(m.sites.sites[545].place, m.sites.sites[546].place);
+            }
             for seed in &seeds {
                 assert_eq!(a[seed].write, Some(l))
             }

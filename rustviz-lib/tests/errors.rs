@@ -17,16 +17,16 @@ use rustviz_lib::{error_kind, ErrorKind, Rustviz, DOES_NOT_COMPILE_INTRO, UNSUPP
 // moved binding (#253), moving in a guard (#247), and repointing an outer
 // reference in a guard outside a loop (#603).
 
-/// Active refusal (#137): a user macro that uses a variable. RustViz
-/// declines it on purpose, so the message is a refusal ("RustViz can't
-/// visualize this program yet: <reason>."), not a crash's "internal error
-/// at …" / "Please report it" (walkthrough item 7).
+/// Refused in V1 (#137): a user macro that uses a variable. V2 draws it.
 const USER_MACRO_USES_VARIABLE: &str = r#"macro_rules! take { ($e:expr) => { drop($e) }; }
 fn main() {
     let z = String::from("f");
     take!(z);
 }
 "#;
+
+/// Refused with V1 and with V2 text.
+const OR_PATTERN_MUT_REF: &str = include_str!("../../rustviz-plugin/tests/refused/or_pattern_mut_ref.rs");
 
 /// The Rust Book's "two mutable borrows" example (ch04-02).
 const BOOK_TWO_MUT_BORROWS: &str = r#"fn main() {
@@ -94,14 +94,15 @@ fn run_plugin_raw(src: &str) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-#[test]
-fn refusal_prints_one_clean_unsupported_line() {
-    let (ok, stderr) = run_plugin_raw(USER_MACRO_USES_VARIABLE);
-    assert!(!ok, "the user macro now renders; update the active refusal fixture");
+/// RustViz declines these programs on purpose, so the message is a refusal
+/// ("RustViz can't visualize this program yet: <reason>."), not a crash's
+/// "internal error at …" / "Please report it" (walkthrough item 7).
+fn refuses(src: &str, reason: &str) {
+    let (ok, stderr) = run_plugin_raw(src);
+    assert!(!ok, "the program now renders; update the active refusal fixture");
     let lines: Vec<&str> = stderr.lines().filter(|l| l.contains(UNSUPPORTED_PREFIX)).collect();
     assert_eq!(lines.len(), 1, "expected one unsupported line in:\n{stderr}");
     let line = lines[0];
-    let reason = "user-defined macros that use a variable (`z`, line 4) aren't supported yet (the use inside `take!` isn't visualized)";
     assert!(
         line.ends_with(&format!("RustViz can't visualize this program yet: {reason}.")),
         "unexpected line {line:?}"
@@ -112,9 +113,20 @@ fn refusal_prints_one_clean_unsupported_line() {
         assert!(!stderr.contains(bad), "{bad:?} leaked into stderr:\n{stderr}");
     }
 
-    let err = render(USER_MACRO_USES_VARIABLE).expect_err("the user macro now renders");
+    let err = render(src).expect_err("the program now renders");
     assert_eq!(error_kind(err.as_ref()), ErrorKind::Unsupported, "{err}");
     assert_eq!(err.to_string(), format!("RustViz can't visualize this program yet: {reason}."));
+}
+
+/// (One test, since the V1 opt-out is a process-wide variable. The programs
+/// of the other tests don't compile, so the switch doesn't reach them.)
+#[test]
+fn refusal_prints_one_clean_unsupported_line() {
+    env::remove_var("RV3_TOOLTIP_V2");
+    refuses(OR_PATTERN_MUT_REF, "or-patterns that bind the mutable reference `r` from different places in the value being matched aren't supported yet");
+    env::set_var("RV3_TOOLTIP_V2", "0");
+    refuses(USER_MACRO_USES_VARIABLE, "user-defined macros that use a variable (`z`, line 4) aren't supported yet (the use inside `take!` isn't visualized)");
+    env::remove_var("RV3_TOOLTIP_V2");
 }
 
 #[test]

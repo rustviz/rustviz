@@ -15,6 +15,37 @@ pub(in super::super) use compose::{arrange, component_parent};
 pub(in super::super) enum Handle {
     Rc,
     Arc,
+    Weak,
+}
+
+impl Handle {
+    pub(in super::super) fn name(self) -> &'static str {
+        match self {
+            Handle::Rc => "Rc",
+            Handle::Arc => "Arc",
+            Handle::Weak => "Weak",
+        }
+    }
+}
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // A whole, named handle is the object dropped. A handle inside a
+    // struct does not justify this claim about the enclosing struct.
+    pub(super) fn dropped_handle(&self, p: &Proven) -> Option<Handle> {
+        let Fact::Drop { place, temporary: false, .. } = &p.fact else { return None };
+        if !place.id.projection.is_empty()
+            || p.domain.body.def_index() != self.mir.source.def_id().index.as_u32()
+        {
+            return None;
+        }
+        use crate::svg_generator::data::RcKind;
+        let ty = self.mir.local_decls[place.id.local].ty;
+        Some(match crate::ty_notes::rc_kind(self.tcx, ty)? {
+            RcKind::Rc => Handle::Rc,
+            RcKind::Arc => Handle::Arc,
+            RcKind::RcWeak | RcKind::ArcWeak => Handle::Weak,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -118,14 +149,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             ) if place.id.projection.is_empty() => {
                 let id = place.id.local;
                 let ty = self.mir.local_decls[id].ty;
-                let def = ty.ty_adt_def()?.did();
-                let handle = if self.tcx.is_diagnostic_item(rustc_span::sym::Rc, def) {
-                    Handle::Rc
-                } else if self.tcx.is_diagnostic_item(rustc_span::sym::Arc, def) {
-                    Handle::Arc
-                } else {
-                    return None;
-                };
+                let handle = p.execution.drop_handle?;
                 let TerminatorKind::Drop {
                     place: actual,
                     replace: false,

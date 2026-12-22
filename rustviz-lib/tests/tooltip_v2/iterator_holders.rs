@@ -2310,3 +2310,148 @@ fn last_reborrow_supersedes_continue_through_a_parameter() {
             && s.to_lowercase().contains("no more direct uses")
     });
 }
+
+// Moving a reference-bearing aggregate and then storing a different
+// reference in the same slot does not split its inferred lifetime.
+// Reusing the slot keeps the first borrow live across p.push, even
+// though the value now stored in other points into q.
+fn check_reassigned_holder(name: &str, src: &str, stroke: &str, first: usize) {
+    let action = "p.push('!');";
+    assert_eq!(src.matches(action).count(), 1);
+    probe(&src.replace(action, &format!("let _ = &other; {action}")), None);
+    probe(
+        &src.replace(action, &format!("{action} let _ = &other;")),
+        Some("E0502"),
+    );
+    let svg = draw(name, src);
+    both(&svg, "other@", stroke, |s| {
+        s.contains(&format!("You can’t use this value of other after push on L{first}."))
+            && s.contains("keep p immutably borrowed")
+            && !s.contains("keep q ")
+            && !s.contains(&format!("after push on L{}.", first + 1))
+    });
+}
+
+#[test]
+fn reassigned_holder_through_a_coercion() {
+    check_reassigned_holder(
+        "reassigned_once",
+        include_str!("../../../rustviz-plugin/tests/borrow_end_nll.rs"),
+        "@L21-23:line:",
+        22,
+    );
+}
+
+#[test]
+fn reassigned_holder_stops_at_the_first_of_two_conflicts() {
+    check_reassigned_holder(
+        "reassigned_twice",
+        include_str!("../../../rustviz-plugin/tests/borrow_struct_moved_holder.rs"),
+        "@L84-87:line:",
+        85,
+    );
+}
+
+// If a former lender is printed as well, its old loan must not
+// displace either possible source of the present reference.
+fn printed_pair(svg: &str, src: &str, name: &str, row: usize, stroke: &str, lenders: &str) {
+    let mut lines = src.lines().collect::<Vec<_>>();
+    let print = lines[row - 1];
+    assert!(print.trim_start().starts_with("println!("));
+    let read = format!("let _ = &({name});");
+    lines.insert(row - 1, &read);
+    probe(&lines.join("\n"), None);
+    lines.swap(row - 1, row);
+    probe(&lines.join("\n"), Some("E0502"));
+    let reason = format!("You can’t use {name} after println! on L{row}. That {lenders} mutably borrowed");
+    both(svg, &format!("{name}@"), stroke, |s| {
+        (s.ends_with(&format!("{reason} across the call.")) || s.ends_with(&format!("{reason}.")))
+            && !s.contains("keep z ")
+    });
+}
+
+#[test]
+fn printed_pair_after_aggregate_assignment() {
+    let src = include_str!("../../../rustviz-plugin/tests/assign_branch_reborrow_holder_1482.rs");
+    let svg = draw("printed_pair", src);
+    for (item, row, stroke) in [
+        ("v", 24, "@L23-30:line:"),
+        ("w", 64, "@L63-65:line:"),
+        ("t", 105, "@L104-106:line:"),
+        ("t.1", 105, "@L104-106:line:"),
+        ("v2", 148, "@L147-149:line:"),
+    ] {
+        printed_pair(&svg, src, item, row, stroke, "would keep a or b");
+    }
+}
+
+#[test]
+fn printed_pair_after_a_struct_assignment() {
+    let src = include_str!("../../../rustviz-plugin/tests/assign_branch_struct_fields_1483.rs");
+    let svg = draw("printed_struct", src);
+    printed_pair(&svg, src, "m", 119, "@L118-120:line:", "would keep a or b");
+}
+
+#[test]
+fn printed_pair_after_take() {
+    let src = include_str!("../../../rustviz-plugin/tests/cond_holder_local_ref_1475.rs");
+    let svg = draw("printed_taken", src);
+    printed_pair(&svg, src, "y5", 88, "@L87-89:line:", "could keep s1 or s2");
+}
+
+#[test]
+fn the_holder_warning_fits_on_both_surfaces() {
+    let source = include_str!("../../../rustviz-plugin/tests/known_bugs/1689_kept_field_loans.rs");
+    let svg = draw("holder_warning", source);
+    for (holder, stroke, row, lender, start) in [
+        ("r", "70-72", 71, "shared", "r holds a Result."),
+        ("opt", "70-72", 71, "shared", "opt holds an Option."),
+        ("copied_r", "70-72", 71, "shared", "copied_r holds a Result."),
+        ("copied_opt", "70-72", 71, "shared", "copied_opt holds an Option."),
+        ("replacement", "90-92", 91, "assigned", ""),
+        ("separate", "150-155", 154, "both", "separate holds an Option."),
+        ("same", "153-155", 154, "both", "same holds an Option."),
+        ("nested", "165-167", 165, "nested_item", ""),
+        ("nested", "169-170", 169, "new_item", ""),
+    ] {
+        let mut lines = source.lines().collect::<Vec<_>>();
+        let read = format!("let _ = &({holder});");
+        lines.insert(row - 1, &read);
+        probe(&lines.join("\n"), None);
+        lines.swap(row - 1, row);
+        probe(
+            &lines.join("\n"),
+            Some(if row == 91 { "E0499" } else { "E0502" }),
+        );
+        let what = if start.is_empty() {
+            format!("You can’t use this value of {holder}")
+        } else {
+            format!("{start} You can’t use {holder}")
+        };
+        let (operation, across) = if holder == "nested" {
+            ("the read".to_string(), "the read")
+        } else {
+            (
+                format!("the mutable borrow of {lender}"),
+                if row == 91 { "that mutable borrow" } else { "that borrow" },
+            )
+        };
+        let how = if start.is_empty() { "mutably" } else { "immutably" };
+        let base = format!(
+            "{what} after {operation} on L{row}. That would keep {lender} {how} borrowed"
+        );
+        let key = format!("{holder}@L{stroke}:line:full_privilege");
+        let doc = Document::parse(&svg).unwrap();
+        let mark = doc
+            .descendants()
+            .find(|n| n.attribute("data-rv-id") == Some(key.as_str()))
+            .unwrap();
+        for (attr, expected) in [
+            (replay::TEXT, format!("{base} across {across}.")),
+            (replay::BRIEF, format!("{base}.")),
+        ] {
+            assert!(expected.split_whitespace().count() <= 25);
+            assert_eq!(mark.attribute(attr), Some(expected.as_str()), "{key}");
+        }
+    }
+}

@@ -486,7 +486,11 @@ impl Compiler<'_, '_> {
     // A dot for the boundary at a test might not have an exclusive
     // lane. State the contrast itself only if BOTH outcomes are
     // known. The exact marked edge is still the sole end occurrence.
-    pub(super) fn contrast(&mut self, r: &Request) -> Option<Proven> {
+    pub(super) fn contrast(
+        &mut self,
+        r: &Request,
+        nodes: &[roxmltree::Node<'_, '_>],
+    ) -> Option<Proven> {
         let MarkWitness::Edge(split, dead) = r.domain.witness else {
             return None;
         };
@@ -644,6 +648,15 @@ impl Compiler<'_, '_> {
             }
             _ => return None,
         };
+        let chain_test_line = match (&fact, &ended, &continues) {
+            (Fact::End { .. }, Cue::Enum { choice: Choice::Variant(a), .. },
+             Cue::Enum { choice: Choice::Variant(b), .. }) if a == "None" && b == "Some" =>
+                self.chain_test_line(split).filter(|&test| {
+                    nodes.get(r.node).and_then(|n| n.attribute("data-rv-line")?.parse::<usize>().ok())
+                        .is_some_and(|shown| shown != test)
+                }),
+            _ => None,
+        };
         Some(Proven {
             execution:Default::default(),
             node: r.node,
@@ -662,10 +675,12 @@ impl Compiler<'_, '_> {
             approach: None,
             last_read: None,
             contrast: Some(Contrast {
+                guard: None,
                 recipient,
                 other,
                 ended,
                 continues,
+                chain_test_line,
                 use_at,
             }),
         })

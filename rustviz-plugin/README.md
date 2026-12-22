@@ -116,7 +116,7 @@ its own issue) is reported on the same kind of line, without the crash
 framing:
 
 ```text
-error: rustviz: unsupported: RustViz can't visualize this program yet: user-defined macros that use a variable (`s`, line 8) aren't supported yet (the use inside `take!` isn't visualized).
+error: rustviz: unsupported: RustViz can't visualize this program yet: a closure or `async` block made by a user-defined macro that uses a variable (`s`, line 8) isn't supported yet (the use inside `take!` isn't visualized).
 ```
 
 ## Limitations

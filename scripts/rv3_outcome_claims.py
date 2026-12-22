@@ -188,6 +188,232 @@ def separate_ends(raw, hir, body, stores, move, live, ends, subject, brief):
                f"{other}, {subject} goes out of scope. {effect}"]) for when, other in choices)
 
 
+def chain_stop(body, first, goal, forbidden):
+    """Every real path must reach goal in this lifetime.
+
+    Check statements as well as terminators. No crossing a new binding,
+    a different end, a cycle or a return to reach the required point.
+    """
+    blocks = body["blocks"]
+    done, active = set(), set()
+    work = [(tuple(first), False)]
+    while work:
+        at, leaving = work.pop()
+        if leaving:
+            active.remove(at)
+            done.add(at)
+            continue
+        if at in done or at == goal:
+            continue
+        if at in active or at in forbidden:
+            return False
+        i, n = at
+        b = blocks[i]
+        if b["cleanup"] or not b["real"] or n > b["end"][1]:
+            return False
+        if n < b["end"][1]:
+            targets = [(i, n + 1)]
+        else:
+            targets = [tuple(p) for p in b["targets"] if not blocks[p[0]]["cleanup"]]
+        if not targets:
+            return False
+        active.add(at)
+        work.append((at, True))
+        work.extend((p, False) for p in targets)
+    return True
+
+
+def chain_switch(body, span):
+    """Resolve a specific source operand to a tested bool and both legs."""
+    switches = [b for b in body["blocks"] if b["real"] and not b["cleanup"]
+                and b.get("switch") and site(body, b["end"])["callsite"] == list(span)]
+    if len(switches) != 1:
+        return
+    b = switches[0]
+    place = b.get("tested")
+    if (not place or place["projection"] or body["vars"][place["local"]]["ty"] != "bool"
+            or b.get("invalid") or len(b["switch"]) != 1 or b["switch"][0][0] not in ("0", "1")):
+        return
+    source = site(body, b["end"])
+    if source["macros"] or source["span"] != source["callsite"]:
+        return
+    yes, no = (dict(b["switch"]).get(x, b["otherwise"]) for x in ("1", "0"))
+    if yes == no or sorted(b["targets"]) != sorted([[yes, 0], [no, 0]]):
+        return
+    writes = [e for e in body["events"] if e.get("place") == place
+              and e["k"] in ("Assignment", "CallResult") and not body["blocks"][e["at"][0]]["cleanup"]]
+    if len(writes) != 1:
+        return
+    assign = writes[0]
+    i, n = b["end"]
+    if (assign["at"] != [i, n-1] or assign["k"] != "Assignment"
+            or site(body, assign["at"])["callsite"] != list(span)):
+        return
+    return tuple(b["end"]), (yes, 0), (no, 0), assign
+
+
+def chain_operand(raw, hir, body, span, condition, comparison):
+    """Match HIR and the actual source of the Boolean or comparison."""
+    if not condition:
+        return
+    test, yes, no, assign = condition
+    owner = body["body"]
+    a, z = span
+    if comparison:
+        operations = [op for op in hir["operation"] if int(op[4]) == owner
+                      and (op[0], op[1]) == span and op[-1] == "binary"]
+        if len(operations) != 1 or assign["op"] != "Operator":
+            return
+        op = operations[0]
+        split = raw[int(op[7]):int(op[10])].strip()
+        if split != {"Gt": b">", "Ge": b">=", "Eq": b"==", "Ne": b"!=",
+                     "Lt": b"<", "Le": b"<="}.get(assign["operator"]):
+            return
+    else:
+        copies = [e for e in body["events"] if e["at"] == assign["at"] and e["k"] == "Copy"]
+        if len(copies) != 1 or assign["op"] != "Use" or copies[0]["place"]["projection"]:
+            return
+        value = body["vars"][copies[0]["place"]["local"]]
+        definitions = {(lo, hi) for x, y, _, _, b, lo, hi, *_ in hir["use"]
+                       if (x, y) == span and int(b) == owner}
+        if value["ty"] != "bool" or len(definitions) != 1 or not any(
+                tuple(name["source"]["callsite"]) in definitions and name["name"] == raw[a:z].decode()
+                for name in value["names"]):
+            return
+    return raw[a:z].decode()
+
+
+def named_chain(raw, hir, body, local, proof, subject, lines):
+    """The full pair of readings on one brace, or no proof.
+
+    The two late tests can reject a binding. Both rejections must
+    lead to the live drop. The consuming move can leave either one
+    empty endpoint or two distinguished by a later comparison.
+    """
+    # The XML and browser readers preserve different sets of numeric
+    # HIR fields. Normalize only these records, never source text.
+    hir = {k: [tuple(int(x) if str(x).isdecimal() else x for x in r) for r in hir[k]]
+           for k in ("leg", "operation", "use", "test", "jump", "cycle")}
+    stores, reads, live, empty = proof
+    if len(stores) != 1 or len(reads) != 1 or len(live) != 1 or len(empty) not in (1, 2):
+        return
+    bind, move, failed = tuple(stores[0]), tuple(reads[0]), live[0][0]
+    bare = {at for at, _ in empty}
+    place = {"local": local, "projection": []}
+    var = body["vars"][local]
+    if not var["needs_drop"] or var["arg"] or var["copy_type"]:
+        return
+    ops = [e for e in body["events"] if e.get("place") == place
+           and not body["blocks"][e["at"][0]]["cleanup"]]
+    drops = [e for e in ops if e["k"] == "DropSite"]
+    stops = {tuple(e["at"]) for e in ops if e["k"] == "ScopeEnd"}
+    if (len(drops) != len(bare) + 1 or len(stops) != len(drops)
+            or {tuple(e["at"]) for e in drops} != bare | {failed}
+            or any(e["replace"] or not e["normal"] for e in drops)
+            or {tuple(e["normal"]) for e in drops} != stops):
+        return
+    for e in drops:
+        alive = tuple(e["at"]) == failed
+        if (e["drop_live"] != alive or (place in e["initialized"]) != alive
+                or (place in e["absent"]) == alive):
+            return
+        successors = [p for p in body["blocks"][e["at"][0]]["targets"]
+                      if not body["blocks"][p[0]]["cleanup"]]
+        if successors != [e["normal"]]:
+            return
+    actual = [e for e in body["runtime"] if not e["cleanup"] and e.get("place") == place]
+    if len(actual) != 1 or tuple(actual[0]["at"]) != failed or actual[0]["guard"] is not None:
+        return
+
+    owner = body["body"]
+    decl = site(body, bind)["callsite"]
+    brace = site(body, failed)["callsite"]
+    legs = [leg for leg in hir["leg"] if leg[-1] == "if" and int(leg[4]) == owner
+            and leg[1] == brace[1] and leg[11] <= decl[0] < decl[1] <= leg[12]]
+    if len(legs) != 1 or raw[slice(*decl)].decode() != subject:
+        return
+    leg = legs[0]
+
+    def terms(span):
+        ops = [op for op in hir["operation"] if int(op[4]) == owner and op[-1] == "binary"
+               and tuple(op[:2]) == span and raw[int(op[7]):int(op[10])].strip() == b"&&"]
+        if len(ops) == 1:
+            return tuple(ops[0][6:8]), tuple(ops[0][10:12])
+        return None, None
+    left, comparison = terms(tuple(leg[11:13]))
+    intro, boolean = terms(left)
+    if not intro or not any(tuple(t[:2]) == intro and int(t[4]) == owner and
+                            t[6] <= decl[0] < decl[1] <= t[7] for t in hir["test"]):
+        return
+    first, second = chain_switch(body, boolean), chain_switch(body, comparison)
+    name = chain_operand(raw, hir, body, boolean, first, False)
+    test = chain_operand(raw, hir, body, comparison, second, True)
+    if not name or not test:
+        return
+    blocked = stops | bare | {bind, move, failed}
+
+    def forces(start, goal):
+        return chain_stop(body, start, goal, blocked)
+    if not (forces((bind[0], bind[1]+1), first[0]) and forces(first[2], failed)
+            and forces(first[1], second[0]) and forces(second[2], failed) and forces(second[1], move)):
+        return
+
+    start = move[0], move[1] + 1
+    long = f"If the condition fails after binding {subject}, {subject} goes out of scope. Its resource is dropped. "
+    short = f"If the condition fails after binding {subject}, {subject} goes out of scope. Resource dropped. "
+    if len(bare) == 1:
+        if not forces(start, next(iter(bare))):
+            return
+        success = f"When {name} is true and {test}, {subject} "
+        return long + success + "goes out of scope.", short + success + "leaves scope."
+    # The other reading names a real break in the current loop.
+    # The move must reach the comparison. On false every route must
+    # miss the break and end at the *other* empty drop before reentry.
+    cycles = [cy for cy in hir["cycle"] if int(cy[4]) == owner
+              and tuple(cy[:2]) == tuple(leg[7:9])]
+    if len(cycles) != 1:
+        return
+    cycle = cycles[0][5]
+    jumps = [j for j in hir["jump"] if int(j[4]) == owner and j[-1] == "break"
+             and j[6] == cycle and leg[0] < j[0] < j[1] < leg[1]]
+    if len(jumps) != 1:
+        return
+    jump = jumps[0]
+    branches = [l for l in hir["leg"] if int(l[4]) == owner and l[-1] == "if"
+                and leg[0] < l[11] < l[12] < l[0] < jump[0] < jump[1] < l[1] < leg[1]]
+    if len(branches) != 1:
+        return
+    check = tuple(branches[0][11:13])
+    gate = chain_switch(body, check)
+    written = chain_operand(raw, hir, body, check, gate, True)
+    if not written or not forces(start, gate[0]):
+        return
+    sites = [tuple(e["at"]) for e in body["events"] if e["k"] == "Assignment" and e.get("unit")
+             and not body["blocks"][e["at"][0]]["cleanup"]
+             and site(body, e["at"])["callsite"] == list(jump[:2])]
+    if len(sites) != 1 or not forces(gate[1], sites[0]):
+        return
+    ends = [p for p in bare if forces(sites[0], p)]
+    if len(ends) != 1 or not chain_stop(body, gate[2], next(iter(bare - set(ends))), blocked | set(sites)):
+        return
+
+    def panel(row):
+        if not lines:
+            return row
+        found = [i for i, physical in lines.items() if physical == row]
+        if len(found) == 1:
+            return found[0]
+    where = panel(site(body, move)["line"])
+    stop = panel(jump[2])
+    if not where or not stop:
+        return
+
+    def rest(verb):
+        return (f"When ({written}) is false, {subject} {verb} after the move on L{where}. "
+                f"On the break at L{stop}, in the if {written} branch, {subject} {verb}.")
+    return long + rest("goes out of scope"), short + rest("leaves scope")
+
+
 def inspect_chain_exits(name, svg, hir, bodies, real_line, raw, out, stats):
     cases = list(chains(hir, bodies))
     if not cases:
@@ -205,6 +431,9 @@ def inspect_chain_exits(name, svg, hir, bodies, real_line, raw, out, stats):
             if row == move and "move" in event:
                 moves.append((line, n.get("data-hash")))
         stats["condition exit pairs"] += 1
+        pair = None
+        if len(ends) == 1 and len(moves) == 1:
+            pair = named_chain(raw, hir, bodies[bid], local, proof, subject, real_line)
         for attr in ("text", "brief"):
             readings = [unescape(n.get("data-tooltip-" + attr, "")) for n in ends]
             same = (len(moves) == 1 and moves[0][1]
@@ -212,6 +441,8 @@ def inspect_chain_exits(name, svg, hir, bodies, real_line, raw, out, stats):
             brief = attr == "brief"
             if same and readings == [closing_words(subject, moves[0][0], brief)]:
                 stats["paired scope on one dot"] += 1
+            elif same and pair and readings == [pair[brief]]:
+                stats["proved named exit"] += 1
             elif same and separate_ends(raw, hir, bodies[bid], proof[0], proof[1][0],
                                         proof[2], readings, subject, brief):
                 stats["paired scope on two dots"] += 1
@@ -340,6 +571,9 @@ def inspect_live(d):
         panel_moves = [i for i, row in d.physical.items() if row == moved]
         d.stats["live chain exits"] += 1
         whole = [m for m in marks if m.column == subject]
+        pair = None
+        if len(whole) == 1 and len(panel_moves) == 1:
+            pair = named_chain(d.source, d.hir, d.bodies[bid], local, proof, subject, d.physical)
         for style in range(2):
             shown = [m.words[style] for m in whole if m.hit]
             # A projected column can resolve to the very same declaration.
@@ -362,6 +596,9 @@ def inspect_live(d):
                     d.stats["paired field exit"] += 1
             if len(panel_moves) == 1 and shown == [closing_words(subject, panel_moves[0], style)]:
                 d.stats["live single exit"] += 1
+                continue
+            if pair and shown == [pair[style]]:
+                d.stats["live named exit"] += 1
                 continue
             if separate_ends(d.source, d.hir, d.bodies[bid], proof[0], proof[1][0],
                              proof[2], shown, subject, style):

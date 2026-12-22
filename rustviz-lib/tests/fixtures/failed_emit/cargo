@@ -1,0 +1,8 @@
+#!/bin/sh
+# Put this directory first on PATH to stand in for `cargo`. A program with the
+# comment `// emit fails` gets render.json, what the plugin prints when it can't
+# write V2 text; every other run goes to the next `cargo` on PATH.
+if grep -q '// emit fails' src/lib.rs 2>/dev/null; then
+  exec cat "$(dirname "$0")/render.json"
+fi
+PATH=${PATH#*:} exec cargo "$@"
