@@ -61,7 +61,7 @@ impl Label{
             Self::Static{name,mutable,..}=>format!("{name}, {} static", if *mutable{"mutable"}else{"immutable"}),
             Self::Temporary{ty,..}=>if let Some(t)=ty{format!("A temporary value of type {t}.")}else{"A temporary value with no variable name.".into()},
             Self::Holding{place,ty,arm,..}=>{
-                let start=arm.as_ref().map_or(String::new(),|s|format!("In {s}, "));
+                let start=arm.as_ref().map_or(String::new(),|s|if s=="the loop exit" {"After the loop, ".into()}else{format!("In {s}, ")});
                 let here=if arm.is_none(){" here"}else{""};
                 let action=match place.ty{
                     Category::SharedRef=>"holds an immutable reference".into(),
@@ -92,6 +92,7 @@ impl Label{
             Self::Function{name,..}=>name.clone(),
             Self::Arm{inactive:Some(Inactive::Skips(other)),..}=>format!("This path skips {other}."),
             Self::Arm{inactive:Some(Inactive::Outside),arm,..}=>format!("This line skips code outside {arm}."),
+            Self::Arm{arm,name,..} if arm=="the loop exit"=>format!("This line tracks {name} after the loop."),
             Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
             Self::Column{place,mutable,arg,bracket,source,shadow,permission,declaration,lender,..}=>{
                 let mut name=place.name.clone();
@@ -1048,7 +1049,9 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
                         "index reads this exact operand",
                 (Fact::Parameter{part:None,dest,..},_) if kind=="dot" && member("init_ref_param") && on(&dest.id)=>"parameter entry",
                 (Fact::Drop{place,..}|Fact::StorageEnd{place,..}|Fact::CheckedUse{place,..},MarkWitness::Point(cut))
-                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>{
+                    if kind=="dot" && same(&place.id) && (member("owner_go_out_of_scope") && location(cut.at()) ||
+                        // (On an early way out, the drop its owner has there.)
+                        member("exit_path_scope_end") && !on(&place.id) && effect(&format!("Drop@{:?}/{:?}",cut.at(),place.id.local)))=>{
                     if !on(&place.id){
                         // Never replay the parent's list of dropped and
                         // moved siblings under an unrelated field. Bind

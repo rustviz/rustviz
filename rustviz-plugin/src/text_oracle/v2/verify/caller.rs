@@ -483,6 +483,77 @@ impl Compiler<'_, '_> {
 }
 
 impl Compiler<'_, '_> {
+    // Whether some path through the region reaches the point with the
+    // loan still in force. `live_since` asks for all of them.
+    fn may_be_live(&self, issue: Location, k: usize, vid: u32, at: Location) -> bool {
+        let Some(region) = self.raw.regions.get(&vid) else {
+            return false;
+        };
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![at];
+        while let Some(p) = stack.pop() {
+            if !region.contains(&loc(p)) || !seen.insert(p) {
+                continue;
+            }
+            for &prev in self.prev.get(&p).into_iter().flatten() {
+                if prev == issue {
+                    return true;
+                }
+                if !self.raw.killed.contains(&(k as u32, loc(prev))) {
+                    stack.push(prev);
+                }
+            }
+        }
+        false
+    }
+
+    // One borrow of a place ends, and another can go on. Its end is
+    // then no news about the place itself.
+    fn beside(&mut self, loan: &Loan, at: Location) -> Option<Beside> {
+        let k = loan.index?;
+        let bwf = self.bwf;
+        let loans = bwf.borrow_set.location_map();
+        let mut found = false;
+        let mut kept = vec![];
+        for (i, (&issue, bd)) in loans.iter().enumerate() {
+            let id = PlaceId::new(self.tcx, bd.borrowed_place());
+            let vid = bd.region().as_u32();
+            if i == k
+                || !self.reachable.contains(&issue)
+                || !(id.contains(&loan.source.id) || loan.source.id.contains(&id))
+                || !self.may_be_live(issue, i, vid, at)
+            {
+                continue;
+            }
+            found = true;
+            let Some(other) = self.kind(i) else { continue };
+            if self.live_since(issue, Some(i), vid, at) {
+                let slot = other
+                    .receiver
+                    .filter(|h| h.id.projection.is_empty())
+                    .filter(|h| self.sole_value(h, issue) && !self.dead_on_entry(at, h.id.local));
+                kept.push((other.source, slot));
+            }
+        }
+        if !found {
+            return None;
+        }
+        let through = loan.receiver.as_ref().is_some_and(|h| {
+            loans.get_index(k).is_some_and(|(&issue, _)| self.sole_value(h, issue))
+        });
+        // Prefer the borrow of this very place, with a name.
+        kept.sort_by_key(|(p, h)| (p.id != loan.source.id, h.is_none()));
+        Some(Beside { through, remains: kept.into_iter().next() })
+    }
+
+    fn sole_value(&self, h: &Named, issue: Location) -> bool {
+        h.id.projection.is_empty()
+            && !self.exposed.contains(&h.id.local)
+            && self.definitions.get(&h.id.local).map(Vec::as_slice) == Some(&[issue])
+    }
+}
+
+impl Compiler<'_, '_> {
     // A dot for the boundary at a test might not have an exclusive
     // lane. State the contrast itself only if BOTH outcomes are
     // known. The exact marked edge is still the sole end occurrence.
@@ -648,6 +719,17 @@ impl Compiler<'_, '_> {
             }
             _ => return None,
         };
+        let beside = match &fact {
+            Fact::End { loan, .. } => self.beside(loan, dead),
+            _ => None,
+        };
+        if beside.is_some() && matches!(&fact, Fact::End { loan, .. } if loan.receiver.is_none()) {
+            // Two borrows, and no name for the one that ends.
+            if let Fact::End { loan: Loan { index: Some(k), .. }, .. } = &fact {
+                self.unnamed_ends.insert((*k, split, dead));
+            }
+            return None;
+        }
         let chain_test_line = match (&fact, &ended, &continues) {
             (Fact::End { .. }, Cue::Enum { choice: Choice::Variant(a), .. },
              Cue::Enum { choice: Choice::Variant(b), .. }) if a == "None" && b == "Some" =>
@@ -676,6 +758,7 @@ impl Compiler<'_, '_> {
             last_read: None,
             contrast: Some(Contrast {
                 guard: None,
+                beside,
                 recipient,
                 other,
                 ended,

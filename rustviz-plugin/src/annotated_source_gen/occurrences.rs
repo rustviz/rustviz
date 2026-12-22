@@ -3,7 +3,7 @@
 //! meet by HirId. Two static RAPs meet by the item's DefId. Neither the
 //! spelling nor the presentation subscript is a lookup key.
 use super::*;
-use crate::utils::{span_line_bytes, tspan_markup, MARK_CLOSE, MARK_OPEN};
+use crate::utils::span_line_bytes;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_lexer::{tokenize, FrontmatterAllowed, LiteralKind, TokenKind};
@@ -144,27 +144,6 @@ fn identifiers(
     valid
 }
 
-// Each pre-merge annotation string contains the complete source line
-// with one wrapped range. An unfamiliar shape is a reason to leave
-// that line alone, never an excuse to overlap a call or a field.
-fn occupied(source: &str, s: &str) -> Option<(usize, usize, Option<u64>)> {
-    let a = s.find(MARK_OPEN)?;
-    let (_, rest) = s[a..].split_once(MARK_CLOSE)?;
-    let (token, tail) = rest.split_once(MARK_OPEN)?;
-    let suffix = tail.strip_prefix("/tspan")?.strip_prefix(MARK_CLOSE)?;
-    let z = a + token.len();
-    if source.get(..a)? != s.get(..a)? || source.get(a..z)? != token || source.get(z..)? != suffix {
-        return None;
-    }
-    let header = s[a..].split_once(MARK_CLOSE)?.0;
-    let hash = header
-        .strip_prefix(MARK_OPEN)?
-        .strip_prefix("tspan data-hash=\"")
-        .and_then(|h| h.strip_suffix('"'))
-        .and_then(|h| h.parse().ok());
-    Some((a, z, hash))
-}
-
 impl Occurrences {
     pub(super) fn collect<'tcx>(
         &mut self,
@@ -196,7 +175,7 @@ impl Occurrences {
     pub(crate) fn apply(
         &self,
         lines: &BTreeMap<usize, String>,
-        marked: &mut BTreeMap<usize, Vec<String>>,
+        marked: &mut CodeLines,
         drawing: &DrawingColumns,
     ) {
         let valid = identifiers(lines, &self.uses);
@@ -216,41 +195,17 @@ impl Occurrences {
                 proposals.entry(row).or_default().push((a, z, hash));
             }
         }
-        for (&row, entries) in marked {
-            let Some(text) = lines.get(&row) else {
-                continue;
-            };
-            if entries.first() != Some(text) {
-                continue;
+        for (&row, line) in &mut marked.0 {
+            for w in line.words.iter_mut().filter(|w| !w.function) {
+                // Keep the complete original path (including any
+                // module prefix) at exactly the original offsets.
+                let declared = self.statics.get(&w.hash).and_then(|id| self.definitions.get(id));
+                if let Some(&hash) = declared.filter(|h| drawing.timelines.contains_key(h)) { w.hash = hash; }
             }
-            let mut used = vec![];
-            for v in entries.iter_mut().skip(1) {
-                let Some((a, z, old)) = occupied(text, v) else {
-                    used.push((0, text.len()));
-                    continue;
-                };
-                used.push((a, z));
-                if let Some(hash) = old
-                    .and_then(|h| self.statics.get(&h))
-                    .and_then(|id| self.definitions.get(id))
-                {
-                    // Keep the complete original path (including any
-                    // module prefix) at exactly the original offsets.
-                    if old != Some(*hash) && drawing.timelines.contains_key(hash) {
-                        let mut replacement = text.clone();
-                        replacement.replace_range(a..z, &tspan_markup(&text[a..z], *hash, false));
-                        *v = replacement;
-                    }
+            for &(from, to, hash) in proposals.get(&row).into_iter().flatten() {
+                if !line.words.iter().any(|w| w.from < to && from < w.to) {
+                    line.words.push(Word { from, to, hash, function: false });
                 }
-            }
-            for &(a, z, hash) in proposals.get(&row).into_iter().flatten() {
-                if used.iter().any(|&(l, h)| l < z && a < h) {
-                    continue;
-                }
-                let mut replacement = text.clone();
-                replacement.replace_range(a..z, &tspan_markup(&text[a..z], hash, false));
-                entries.push(replacement);
-                used.push((a, z));
             }
         }
     }

@@ -2,7 +2,7 @@
 //! The staging column belongs to a different outcome. Give the exit its
 //! own short dashed branch and keep the pending column uninterrupted.
 use super::*;
-use crate::facts::draw_model::exec::ExecOrder;
+use crate::facts::exec::ExecOrder;
 use roxmltree::Node;
 
 pub(super) fn exit(

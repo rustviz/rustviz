@@ -258,7 +258,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .iter_enumerated()
             .filter_map(|(i, f)| {
                 self.tcx
-                    .erase_and_anonymize_regions(f.ty(self.tcx, args))
+                    .erase_and_anonymize_regions(crate::facts::type_parts::field_ty(self.tcx, self.mir, f, args))
                     .needs_drop(self.tcx, self.mir.typing_env(self.tcx))
                     .then_some(i.index())
             })
@@ -368,7 +368,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         let other = rustc_abi::FieldIdx::from_usize(1 - field.index());
-        let sibling_ty = def.non_enum_variant().fields[other].ty(self.tcx, args);
+        let sibling_ty = crate::facts::type_parts::field_ty(self.tcx, self.mir, &def.non_enum_variant().fields[other], args);
         if !matches!(
             sibling_ty.kind(),
             ty::Int(_) | ty::Uint(_) | ty::Bool | ty::Char | ty::Float(_)

@@ -8,6 +8,10 @@ struct Failure<'a> {
     key: Key,
     /// What the chosen arm does with the value once the guard has passed.
     taken: Vec<&'a EffectId>,
+    /// Whether the dot states something from before the test, and whether
+    /// what it states is the guard's at all.
+    before: bool,
+    read: bool,
     /// The blocks that only a failed guard runs.
     blocks: &'a BTreeSet<BasicBlock>,
 }
@@ -32,6 +36,7 @@ fn failure<'a>(b: &'a SingleBody, d: &'a SingleDot) -> Option<Failure<'a>> {
     };
     let mut taken = Vec::new();
     let mut read = false;
+    let mut before = false;
     for e in &d.identity.effects {
         let at = &e.occurrence;
         let after = at.successor.map_or(at.at.block, |s| s.block);
@@ -41,8 +46,10 @@ fn failure<'a>(b: &'a SingleBody, d: &'a SingleDot) -> Option<Failure<'a>> {
             if !matches!(e.role, Fx::Borrow | Fx::BorrowEnd | Fx::Copy) {
                 return None;
             }
+            before = true;
             read |= own(&at.at) && e.role != Fx::Copy;
         } else if e.role == Fx::BorrowEnd && own(&at.at) {
+            before = true;
             read = true;
         } else if failed(after) {
             return None;
@@ -63,11 +70,20 @@ fn failure<'a>(b: &'a SingleBody, d: &'a SingleDot) -> Option<Failure<'a>> {
                 .iter()
                 .any(|s| own(s) && cfg.dominates(*s, at))
     });
-    (read || parent).then_some(Failure { key, taken, blocks })
+    Some(Failure {
+        key,
+        taken,
+        before,
+        read: read || parent,
+        blocks,
+    })
 }
 
 /// Whether the failed guard leads to arm `m` before it meets another guard.
 fn leads(b: &SingleBody, f: &Failure, m: usize, lane: &[&SingleDot]) -> bool {
+    if lane.iter().any(|t| ends_here(b, f, t)) {
+        return true;
+    }
     let branch = f.key.0;
     let mut todo: Vec<_> = b
         .arm_entries
@@ -110,7 +126,7 @@ fn leads(b: &SingleBody, f: &Failure, m: usize, lane: &[&SingleDot]) -> bool {
     let guarded: BTreeSet<_> = b
         .guard_arm
         .iter()
-        .filter(|(_, k)| k.0 == branch && k.1 != f.key.1)
+        .filter(|(_, k)| k.0 == branch && k.1 != f.key.1 && k.1 != m)
         .map(|(at, _)| at.block)
         .collect();
     let mut seen = BTreeSet::new();
@@ -147,12 +163,14 @@ struct Target {
     bypassed: bool,
     /// The dot that ends the guard's borrow on this way.
     release: Option<usize>,
+    /// Whether the arm has any dot at this height.
+    dot: bool,
 }
 
 fn column(a: &PendingArm, x: f64, y: f64) -> Option<usize> {
     a.segments.iter().position(|s| {
         let q = &s.seg;
-        !s.is_jump && q.p1.0 == x && q.p2.0 == x && q.p2.1 > y
+        !s.is_jump && q.p1.0 == x && q.p2.0 == x && q.p2.1 >= y
     })
 }
 
@@ -230,7 +248,18 @@ fn connect(
     let PendingStroke::Arm(left) = &strokes[l] else {
         return None;
     };
-    let fork = left.segments.first()?.seg.p1;
+    // (An earlier guard can have moved the start of this arm's lane.)
+    let fork = strokes
+        .iter()
+        .filter_map(|s| match s {
+            PendingStroke::Arm(a)
+                if !a.decorative && a.hash == d.hash && BranchId(a.branch as u32) == branch =>
+            {
+                Some(a.segments.first()?.seg.p1)
+            }
+            _ => None,
+        })
+        .min_by(|p, q| p.1.total_cmp(&q.1))?;
     let (x, y) = point(d);
     // Another rule has drawn it already, or another row of the same guard:
     // it fails once, after all it reads.
@@ -266,23 +295,27 @@ fn connect(
         .events
         .iter()
         .any(|e| ["static_lend", "mutable_lend"].contains(e));
-    let takes = !f.taken.is_empty();
-    // (Two arrows that leave this dot side by side take the height beside it.)
-    let out = arrows
-        .events
+    let takes = f
+        .taken
         .iter()
-        .filter(|(row, e)| {
-            let (from, to) = e.endpoints();
-            let own = |r: &ResourceTy| r.extract_rap().is_some_and(|r| *r.hash() == d.hash);
-            *row == d.row
-                && own(from)
-                && to.extract_rap().is_some_and(|r| !r.is_fn())
-                && arrows.ends.get(&(e.id(), d.hash)) == Some(&d.x)
+        .any(|e| matches!(e.role, Fx::Move | Fx::Copy));
+    // (The guard may only read what was borrowed before the match, `best`
+    // in `match &shortest { Some(best) if best.len() > 3 => ..`. That
+    // borrow still ends when it fails.)
+    if !f.read
+        && !dots.iter().any(|t| {
+            !t.dead
+                && t.body == d.body
+                && t.hash == d.hash
+                && t.row == d.row
+                && guard_split::arm(t).is_some_and(|k| k.0 == branch && k.1 > first)
+                && ends_here(b, &f, t)
         })
-        .count();
-    if !takes && out > 1 {
+    {
         return None;
     }
+    // (Arrows that stay on this dot take the height beside it.)
+    let out = leaving(d, arrows);
     // (`route` says where the guard's own dot is.)
     // (The end of the guard's borrow can have a row of its own, `n > 1` on
     // the line above the arm's `=>`. The line belongs there.)
@@ -315,18 +348,30 @@ fn connect(
         return None;
     }
     let row_y = earlier.unwrap_or(d.y);
-    let above = earlier.is_some() || takes && !issued && !on_axis(dots, strokes, d);
+    // (Some moves have an arrow that can't leave from a lower disk.)
+    let mut ids = BTreeSet::new();
+    for e in &f.taken {
+        if matches!(e.role, Fx::Move | Fx::Copy) {
+            ids.extend(transfer(b, d, arrows, e));
+        }
+    }
+    let stuck = takes && ids.is_empty() && out > 0;
+    let covers = |at: f64| {
+        left.segments[..=pos].iter().any(|s| {
+            let q = &s.seg;
+            q.p1.0 == x && q.p2.0 == x && q.p1.1 <= at && at <= q.p2.1
+        })
+    };
+    let above = earlier.is_some()
+        || !takes && (!f.before || out > 0 && covers(y - 12.))
+        || stuck
+        || takes && !issued && !on_axis(dots, strokes, d);
     let from = match earlier {
         Some(y) => (x, y as f64),
         None if above => (x, y - 12.),
         None => (x, y),
     };
-    if above
-        && !left.segments[..=pos].iter().any(|s| {
-            let q = &s.seg;
-            q.p1.0 == x && q.p2.0 == x && q.p1.1 <= from.1 && from.1 <= q.p2.1
-        })
-    {
+    if above && !covers(from.1) {
         return None;
     }
 
@@ -385,6 +430,7 @@ fn connect(
             x: ax,
             bypassed,
             release,
+            dot: here.is_some(),
         });
     }
     targets.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -434,17 +480,8 @@ fn connect(
     let (rap, row, hash) = (left.rap.clone(), d.row, d.hash);
     let mut port = None;
     if takes && !above {
-        let mut ids = BTreeSet::new();
-        for e in &f.taken {
-            if matches!(e.role, Fx::Move | Fx::Copy) {
-                ids.extend(transfer(b, d, arrows, e));
-            }
-        }
         let tail = (d.x, d.y + 12);
         // (A value whose parts are moved can have no arrow of its own.)
-        if ids.is_empty() && out > 0 {
-            return None;
-        }
         if !ids.is_empty() {
             if dots
                 .iter()
@@ -553,6 +590,22 @@ fn connect(
         start = (t.x, from.1);
     }
     Some(())
+}
+
+/// How many arrows to other columns leave from this very dot.
+pub(super) fn leaving(d: &SingleDot, arrows: &ModelArrows) -> usize {
+    arrows
+        .events
+        .iter()
+        .filter(|(row, e)| {
+            let (from, to) = e.endpoints();
+            let own = |r: &ResourceTy| r.extract_rap().is_some_and(|r| *r.hash() == d.hash);
+            *row == d.row
+                && own(from)
+                && to.extract_rap().is_some_and(|r| !r.is_fn())
+                && arrows.ends.get(&(e.id(), d.hash)) == Some(&d.x)
+        })
+        .count()
 }
 
 pub(super) fn route(

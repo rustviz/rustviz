@@ -57,17 +57,21 @@ fn on_arm(
     });
     assert!(covered, "{name} {event} at ({x},{y}) misses arm {arm}");
     let mut release = false;
-    for n in doc
-        .descendants()
-        .filter(|n| n.has_tag_name("circle") && *n != dot && n.attribute("data-hash") == Some(hash))
-    {
+    // (A dot split in two carries its attributes on the group.)
+    let mark = |n: Node<'_, '_>, attr: &str| {
+        n.attribute(attr)
+            .or_else(|| n.parent_element()?.attribute(attr))
+            .map(str::to_owned)
+    };
+    for n in doc.descendants().filter(|n| {
+        n.has_tag_name("circle") && *n != dot && mark(*n, "data-hash").as_deref() == Some(hash)
+    }) {
         let (dx, dy) = (point(n, "cx") - x, point(n, "cy") - y);
         assert!(dx.hypot(dy) >= 10., "{event} hides a distinct event");
         if dx == 0.
             && (10.0..=15.).contains(&dy)
-            && n.attribute("data-rv-line") == Some(&line)
-            && n.attribute("data-rv-event")
-                .is_some_and(|s| s.contains("static_reacquire"))
+            && mark(n, "data-rv-line").as_ref() == Some(&line)
+            && mark(n, "data-rv-event").is_some_and(|s| s.contains("static_reacquire"))
         {
             release = true
         }
@@ -321,9 +325,24 @@ fn clear_transfer(
         .children()
         .find(|n| n.attribute("class") == Some("arrow-shaft"))
         .unwrap();
-    let path = shaft
-        .attribute("d")
-        .expect("straight shaft still passes through dot");
+    let Some(path) = shaft.attribute("d") else {
+        // A shaft without an arc must keep clear of the dot by itself.
+        let ends: Vec<f64> = shaft
+            .attribute("points")
+            .unwrap()
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let points: Vec<_> = ends.chunks(2).map(|p| (p[0], p[1])).collect();
+        for piece in points.windows(2) {
+            let ((a, b), (c, d)) = (piece[0], piece[1]);
+            let length = (c - a).powi(2) + (d - b).powi(2);
+            let t = (((x - a) * (c - a) + (y - b) * (d - b)) / length).clamp(0., 1.);
+            let off = (x - a - t * (c - a)).hypot(y - b - t * (d - b));
+            assert!(off >= 10., "straight shaft passes the dot at {off}");
+        }
+        return;
+    };
     let tokens: Vec<_> = path.split_ascii_whitespace().collect();
     // D56's radius 10 arc, with its diameter centred on this dot's x.
     let hop = tokens

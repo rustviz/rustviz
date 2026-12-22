@@ -869,8 +869,7 @@ fn process_row_fact_samples<'b, 'a, 'tcx>(
         _ => None,
     };
     let kind = if caller_end { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
-    let fact_effect = EffectId { body: body_id.clone(), occurrence: ev.occurrence,
-        slot: effect_slot(tcx, body, facts, ev, &body_id), role: kind };
+    let fact_effect = EffectId::of(tcx, body, facts, ev, &body_id);
     if census {
         eprintln!("RV3_EFFECT\t{body_name}\t{}\t{}\t{:?}", row.line, sites::effect_token(&fact_effect), ev.drop_route);
     }
@@ -3161,7 +3160,7 @@ fn collect_params_and_continuations<'a, 'tcx>(
             .filter(|&(from, to)| doms.dominates(to, from)).collect();
         // (Not a branch with a `break` out of a labelled block written in
         // that loop: both of its ways go on in the same pass.)
-        let stays = |branch: rustc_hir::HirId| tcx.hir_parent_iter(branch)
+        let stays = |branch: rustc_hir::HirId| crate::text_oracle::v2::enabled() && tcx.hir_parent_iter(branch)
             .find(|(_, n)| matches!(n, rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Loop(..))))
             .is_some_and(|(pass, _)| arm_indices.iter().filter(|(b, _)| *b == branch).any(|&(branch, index)|
                 arm_block_target(tcx, SourceArm { branch, index }).is_some_and(|block| tcx.hir_span(pass).source_callsite().contains(block))));
@@ -3349,7 +3348,7 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
             // (An arm that breaks out of a labelled block meets the others at
             // the block's end, also where several arms go on in it, or the
             // `break` leaves a loop on the way.)
-            .chain(samples.iter().filter_map(|s| match s.boundary { LegBoundary::ArmEntry(a) if arm_block_target(tcx, a).is_some() => Some(a), _ => None }))
+            .chain(samples.iter().filter_map(|s| match s.boundary { LegBoundary::ArmEntry(a) if crate::text_oracle::v2::enabled() && arm_block_target(tcx, a).is_some() => Some(a), _ => None }))
             .collect();
         // (And a branch every arm of which leaves through a `break` out
         // of one labelled block, `'b: { if c { …; break 'b; } else {
@@ -3369,7 +3368,7 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
             let leg = match incoming.iter().find(|o| !o.leg.iter().any(|a| leaving.contains(a) || block_breaks.contains(a))) {
                 // (A `break` that leaves a loop on the way isn't on the arm
                 // the loop itself ends by: they meet on the leg before it.)
-                Some(other) => other.leg.iter().copied().take_while(|a| !loop_branches.contains(&a.branch) || sample.leg.contains(a)
+                Some(other) => other.leg.iter().copied().take_while(|a| !crate::text_oracle::v2::enabled() || !loop_branches.contains(&a.branch) || sample.leg.contains(a)
                     || !sample.leg.iter().any(|b| b.branch == a.branch)).collect(),
                 // (Every edge into the target is one of the block's
                 // `break`s: the leg the branch left goes on there.)
@@ -3998,7 +3997,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
             let Some(targets) = written.iter().map(|e| e.target.map(|t| tcx.hir_span(t).source_callsite())).collect::<Option<Vec<_>>>() else { continue };
             // (Out of loops: a labelled block's are above, but for one that
             // leaves a loop too.)
-            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t) || arm_block_target(tcx, arm).is_some_and(|b| b.source_callsite() == *t)) { continue; }
+            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t) || crate::text_oracle::v2::enabled() && arm_block_target(tcx, arm).is_some_and(|b| b.source_callsite() == *t)) { continue; }
             if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() {
                 if round { routes.round_ends.insert(leg_label(&[arm]), end); } else { routes.break_ends.entry(leg_label(&[arm])).or_insert(end); }
             }
@@ -4482,8 +4481,9 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .filter(|s| s.branch == Some(*branch) && !guards.iter().any(|g| g.contains(body.source_info(s.edge.switch).span)))
             .map(|s| s.edge.switch.block).collect();
         let runs_to: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, true))).collect();
+        let v2 = crate::text_oracle::v2::enabled();
         let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock|
-            runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
+            !v2 && !branch_tests.contains(block) || runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
         // (An arm whose body runs no MIR of its own, `Err(_) =>
         // continue`, has no entry sample, and the switch edge into it
         // commits to no arm. When it is the branch's only arm with no
@@ -4525,6 +4525,34 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             }
             bare = Some((arm, real));
         }
+        // (The second test of `if a || b`, on a row of its own: where `a`
+        // holds, the path is in the body. What runs from there on is on the
+        // other arm's side, as `b` of `a && b` is on the first's.)
+        let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|&(_, row)| row);
+        let not_taken = |block: rustc_middle::mir::BasicBlock| {
+            if !matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::If(..))) { return None; }
+            let tests = || facts.switches.iter().filter(|s| s.branch == Some(*branch));
+            let goes_on = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| {
+                let (mut seen, mut queue) = (BTreeSet::from([*switch_block]), vec![from]);
+                while let Some(b) = queue.pop() {
+                    if b == to { return true; }
+                    if seen.insert(b) { queue.extend(crate::facts::rows::real_successor_blocks(body, b)); }
+                }
+                false
+            };
+            let chosen = |s: &&crate::facts::SwitchExit| Some((geom.rpo[s.edge.switch.block.index()], s.arm?));
+            // (Past the last test the arms have been chosen. The first one is
+            // ahead again only in the next pass of a loop.)
+            let ahead: BTreeSet<_> = tests().filter(|s| s.edge.switch.block != *switch_block && goes_on(block, s.edge.switch.block)).filter_map(|s| chosen(&s)).collect();
+            if ahead.is_empty() { return None; }
+            // The arm the last test before it can choose, `b` of
+            // `a || b && c` for `c`; or else the next test, `b` of
+            // `(a || b) && c` for itself.
+            let before = tests().filter(|s| s.edge.switch.block != block && tests().any(|o| o.edge.switch == s.edge.switch && o.arm.is_none()
+                && goes_on(o.edge.successor, block))).filter_map(|s| chosen(&s)).max();
+            let (_, last) = before.or_else(|| ahead.first().copied())?;
+            (last < 2).then_some(SourceArm { branch: *branch, index: 1 - last })
+        };
         for (index, sample) in samples.iter().enumerate() {
             if sample.leg.iter().any(|a| a.branch == *branch) { continue; }
             let Some(at) = point_locations(sample.output).first().copied() else { continue };
@@ -4547,7 +4575,9 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
                 Some(arm) if crate::facts::control::guarded_arm_attempt(tcx, body.location_to_hir_id(at), body.source_info(at).span)
                     .is_some_and(|attempt| attempt.branch == *branch && attempt.index > arm.index) => {}
                 Some(arm) => { exit_paths.insert(index, arm); }
-                None => {}
+                None => if crate::text_oracle::v2::enabled() && fork.is_some_and(|row| sample.row > row) {
+                    if let Some(arm) = not_taken(at.block) { exit_paths.insert(index, arm); }
+                }
             }
         }
     }
@@ -4568,6 +4598,14 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
     // loop a `break` leaves runs on its own rows.)
     for (index, sample) in samples.iter().enumerate() {
         let leg = canonical_sample_leg(sample, index, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
+        // (The arm a condition's later test is drawn on.)
+        if let (LegBoundary::Row(_), Some(at)) = (sample.boundary, point_locations(sample.input).first()) {
+            for arm in &leg {
+                if facts.switches.iter().any(|s| s.branch == Some(arm.branch) && s.edge.switch.block == at.block) {
+                    routes.test_sides.insert(body.terminator_loc(at.block), arm.index);
+                }
+            }
+        }
         let Some(arm) = leg.last() else { continue };
         let Some(&(_, row)) = arm_jumps.iter().find(|(a, _)| a == arm) else { continue };
         let Some(&(_, target)) = jump_targets.iter().find(|(a, _)| a == arm) else { continue };
@@ -4696,7 +4734,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
 struct ExitPlan {
     exec_order: exec::ExecOrder,
     exit_points: Vec<exits::ExitPoint>,
-    drawn_rows: exec::DrawnRows,
+    drawn_rows: drawn_rows::DrawnRows,
 }
 
 /// Stage 11: builds `ExecOrder`, computes exit points and sample routes, annotates
@@ -4849,22 +4887,22 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
         }
         _ => sample.row,
     };
-    let row_inputs: Vec<exec::RowInput> = routed.iter().filter_map(|r| {
+    let row_inputs: Vec<drawn_rows::RowInput> = routed.iter().filter_map(|r| {
         let sample = &samples[r.sample];
         let at = point_locations(sample.output).first().copied()?;
-        Some(exec::RowInput { key: exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) }, point: sample.output,
+        Some(drawn_rows::RowInput { key: drawn_rows::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) }, point: sample.output,
             preferred: preferred_row(sample), route: leg_label(&r.route), pinned: None,
             capture: facts.capture.contains(&at), exempt: facts.floor_exempt.contains(&at) })
     }).collect();
     // (An exit's tail is pinned to the row its departure is drawn on.)
-    let departure_row = |e: &exits::ExitPoint, rows: &BTreeMap<exec::ObservationKey, usize>| e.departure_samples.iter()
-        .filter_map(|&s| rows.get(&exec::ObservationKey { sample: s, exit: None })).max().copied();
-    let drawn_rows = exec::DrawnRows::place(&exec_order, row_inputs, |input, rows| {
+    let departure_row = |e: &exits::ExitPoint, rows: &BTreeMap<drawn_rows::ObservationKey, usize>| e.departure_samples.iter()
+        .filter_map(|&s| rows.get(&drawn_rows::ObservationKey { sample: s, exit: None })).max().copied();
+    let drawn_rows = drawn_rows::DrawnRows::place(&exec_order, row_inputs, |input, rows| {
         let e = &exit_points[input.key.exit? as usize];
         Some(departure_row(e, rows).unwrap_or(e.row))
     });
     for e in &mut exit_points {
-        if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(exec::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
+        if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(drawn_rows::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
     }
     if debug().route_dump {
         let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
@@ -4895,7 +4933,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
         }
         for r in &routed {
             let s = &samples[r.sample];
-            let key = exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
+            let key = drawn_rows::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
             let old = canonical_sample_leg(s, r.sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
             eprintln!("RV3_OBS {} {:?} {:?} topo {:?} raw [{}] route [{}] exit {} pref {} drawn {} old [{}]{}", r.sample, s.output, s.boundary, exec_order.key(s.output),
                 leg_label(&s.leg), leg_label(&r.route), r.exit.map_or("-".to_owned(), |e| e.0.to_string()), preferred_row(s),
@@ -6442,13 +6480,13 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
         column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
         drop_notes: facts.bindings.locals.keys()
-            .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
+            .map(|&l| (l, crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), body.local_decls[l].ty)))
             .filter(|(_, note)| !note.is_empty())
             .collect(),
         drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
         first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
         last_line: rows.max().unwrap_or(function.line),
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(), test_sides: routes.test_sides.clone(),
         return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
         while_tests: routes.while_tests.clone(),

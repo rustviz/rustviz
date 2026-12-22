@@ -117,7 +117,7 @@ pub(super) fn trunk(strokes: &[PendingStroke], dots: &[(u64, i64, i64, usize)]) 
 }
 
 pub(super) fn arm(arm: &PendingArm, dots: &[(u64, i64, i64, usize)]) -> Vec<HollowEnds> {
-    let connector = |s: &PendingArmSeg| s.seg.paint_only && s.seg.provenance.is_empty();
+    let connector = |s: &PendingArmSeg| s.seg.paint_only && s.seg.provenance.is_none();
     if arm.decorative
         || !crate::text_oracle::v2::enabled()
         || !arm.segments.iter().any(|s| s.is_jump || connector(s))

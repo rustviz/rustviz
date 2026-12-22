@@ -1,0 +1,291 @@
+//! A fact always carries its paths. A question walks the real graph (no
+//! imaginary edges, no panics) with its value in hand, so a point is
+//! reached once per value and never with all values merged. The grammar
+//! gets `Told` and has to say what happens when the paths differ.
+use super::paths::Point;
+use super::points::{Map, To};
+use super::*;
+use crate::facts::{graph, Fact};
+use rustc_middle::mir::{BasicBlock, Local, START_BLOCK};
+use std::collections::BTreeSet;
+
+/// A place to ask at: just before an instruction, or on the edge that
+/// leaves it to this block.
+pub(crate) type Spot = (Location, Option<BasicBlock>);
+
+/// Which of the paths: "When the condition on L4 is true, ".
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Case(pub String);
+impl Case {
+    /// For the middle of a sentence.
+    pub fn clause(&self) -> String {
+        let s = self.0.trim_end_matches(", ");
+        format!("{}{}", s[..1].to_lowercase(), &s[1..])
+    }
+}
+
+/// One question's answer at one place.
+#[derive(Clone, Debug)]
+pub(crate) enum Told<V> {
+    /// The same on every path.
+    One(V),
+    /// One test, named in the source, decides.
+    Split(Vec<(Case, V)>),
+    /// The paths differ, and no short name tells them apart.
+    Mixed(BTreeSet<V>),
+}
+impl<V: Ord + Clone> Told<V> {
+    /// Every value some path has.
+    pub fn any(&self) -> Vec<&V> {
+        match self {
+            Told::One(v) => vec![v],
+            Told::Split(c) => c.iter().map(|c| &c.1).collect(),
+            Told::Mixed(m) => m.iter().collect(),
+        }
+    }
+}
+
+/// What a walk carries (`State`) and what of it is asked (`Value`).
+pub(crate) trait Question {
+    type State: Ord + Clone;
+    type Value: Ord + Clone;
+    fn start(&self) -> Self::State;
+    fn pass(&self, at: Point, s: &mut Self::State);
+    fn answer(&self, s: &Self::State) -> Self::Value;
+}
+
+/// What a place holds.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Content {
+    Empty,
+    Has,
+    /// Moved out on this row.
+    Moved(usize),
+    /// These parts of it moved out.
+    Parts(BTreeSet<(PlaceId, String)>),
+}
+struct Contents { given: bool, does: BTreeMap<Point, Vec<Does>> }
+enum Does { Fill, Refill(PlaceId), Leave(usize), Part(PlaceId, String), End }
+impl Question for Contents {
+    type State = Content;
+    type Value = Content;
+    fn start(&self) -> Content { if self.given { Content::Has } else { Content::Empty } }
+    fn pass(&self, at: Point, s: &mut Content) {
+        for d in self.does.get(&at).into_iter().flatten() {
+            match d {
+                Does::Fill => *s = Content::Has,
+                Does::End => *s = Content::Empty,
+                Does::Leave(row) => *s = Content::Moved(*row),
+                Does::Part(q, w) => match s {
+                    Content::Parts(p) => { p.insert((q.clone(), w.clone())); }
+                    Content::Has => *s = Content::Parts(BTreeSet::from([(q.clone(), w.clone())])),
+                    _ => {}
+                },
+                Does::Refill(q) => if let Content::Parts(p) = s {
+                    p.retain(|(o, _)| !q.contains(o));
+                    if p.is_empty() { *s = Content::Has; }
+                },
+            }
+        }
+    }
+    fn answer(&self, s: &Content) -> Content { s.clone() }
+}
+
+/// A loan with its place in the graph.
+#[derive(Clone)]
+pub(super) struct Span { pub made: Point, pub ends: Vec<Point> }
+/// Which of these loans are there.
+struct Loans<'q> { of: &'q [Span] }
+impl Question for Loans<'_> {
+    type State = u64;
+    type Value = bool;
+    fn start(&self) -> u64 { 0 }
+    fn pass(&self, at: Point, s: &mut u64) { loans(self.of, at, s); }
+    fn answer(&self, s: &u64) -> bool { *s != 0 }
+}
+fn loans(of: &[Span], at: Point, s: &mut u64) {
+    for (i, l) in of.iter().enumerate() { if l.ends.contains(&at) { *s &= !(1 << i); } }
+    for (i, l) in of.iter().enumerate() { if l.made == at { *s |= 1 << i; } }
+}
+
+/// Where the references in a place point.
+struct Targets<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, of: &'q PlaceId, slice: BTreeSet<Local> }
+impl Question for Targets<'_, '_, '_> {
+    type State = Map;
+    type Value = BTreeSet<BTreeSet<To>>;
+    fn start(&self) -> Map { Map::new() }
+    fn pass(&self, at: Point, s: &mut Map) { self.account.trace(at, s, &self.slice); }
+    fn answer(&self, s: &Map) -> Self::Value { self.account.contents(s, self.of) }
+}
+
+/// Of these lenders the ones with a loan, and where a value points.
+struct Borrows<'q, 'a, 'tcx> { targets: Targets<'q, 'a, 'tcx>, of: &'q [Vec<Span>] }
+impl Question for Borrows<'_, '_, '_> {
+    type State = (Vec<u64>, Map);
+    type Value = (BTreeSet<usize>, BTreeSet<BTreeSet<To>>);
+    fn start(&self) -> Self::State { (vec![0; self.of.len()], Map::new()) }
+    fn pass(&self, at: Point, s: &mut Self::State) { for (i, l) in self.of.iter().enumerate() { loans(l, at, &mut s.0[i]); } self.targets.pass(at, &mut s.1); }
+    fn answer(&self, s: &Self::State) -> Self::Value { ((0..self.of.len()).filter(|i| s.0[*i] != 0).collect(), self.targets.answer(&s.1)) }
+}
+
+/// The loans there are, each with the variables that point to its place.
+struct Held<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, of: &'q [Span], lenders: &'q [PlaceId], holders: &'q [PlaceId], slice: BTreeSet<Local> }
+impl Question for Held<'_, '_, '_> {
+    type State = (u64, Map);
+    type Value = BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>;
+    fn start(&self) -> Self::State { (0, Map::new()) }
+    fn pass(&self, at: Point, s: &mut Self::State) { loans(self.of, at, &mut s.0); self.account.trace(at, &mut s.1, &self.slice); }
+    fn answer(&self, s: &Self::State) -> Self::Value {
+        let sets: Vec<_> = self.holders.iter().map(|h| self.account.contents(&s.1, h)).collect();
+        (0..self.of.len()).filter(|i| s.0 & (1 << i) != 0).map(|i| {
+            let p = &self.lenders[i];
+            let means = self.account.resolve(&s.1, p);
+            let hits = |t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(p) || p.contains(q) || means.iter().any(|m| matches!(m, To::At(m) if q.contains(m) || m.contains(q))));
+            let to = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(hits))).collect();
+            // (A value nobody can look into: its lifetime alone names the place.)
+            let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.contains(&To::Unknown) || s.contains(&To::Tied))).collect();
+            (p.clone(), to, tied)
+        }).collect()
+    }
+}
+
+impl<'a, 'tcx> Account<'a, 'tcx> {
+    /// All values that reach the spot, each with a mark `X` of its path.
+    fn arrive<Q: Question, X: Ord + Clone>(&self, q: &Q, mark: X, put: &dyn Fn(BasicBlock, BasicBlock, &mut X), spot: Spot) -> Option<BTreeSet<(Q::Value, X)>> {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut work = vec![(START_BLOCK, q.start(), mark)];
+        while let Some((b, mut s, x)) = work.pop() {
+            if seen.contains(&(b, s.clone(), x.clone())) { continue; }
+            if seen.len() > 3000 { self.gave_up.set(self.gave_up.get() + 1); return None; }
+            seen.insert((b, s.clone(), x.clone()));
+            let end = self.body.terminator_loc(b);
+            for i in 0..=end.statement_index {
+                let l = Location { block: b, statement_index: i };
+                if spot == (l, None) { out.insert((q.answer(&s), x.clone())); }
+                q.pass((l, None), &mut s);
+            }
+            for n in graph::executable(self.body, b) {
+                let (mut s, mut x) = (s.clone(), x.clone());
+                q.pass((end, Some(n)), &mut s);
+                put(b, n, &mut x);
+                if spot == (end, Some(n)) { out.insert((q.answer(&s), x.clone())); }
+                work.push((n, s, x));
+            }
+        }
+        Some(out)
+    }
+
+    /// The answer at the spot, for a text on this row. Nothing if no path
+    /// comes here, or if there are too many different ones to tell.
+    pub(super) fn ask<Q: Question>(&self, q: &Q, spot: Spot, row: usize) -> Option<Told<Q::Value>> {
+        let all: BTreeSet<Q::Value> = self.arrive(q, (), &|_, _, _| {}, spot)?.into_iter().map(|v| v.0).collect();
+        if all.len() == 1 { return all.into_iter().next().map(Told::One); }
+        if all.is_empty() { return None; }
+        if all.len() <= 3 { if let Some(s) = self.told_apart(q, spot, row) { return Some(Told::Split(s)); } }
+        Some(Told::Mixed(all))
+    }
+
+    /// The jumps back to a loop's head.
+    fn backs(&self) -> Vec<(BasicBlock, BasicBlock)> {
+        let dom = self.body.basic_blocks.dominators();
+        self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup && !self.facts.dead_blocks.contains(b))
+            .flat_map(|b| graph::executable(self.body, b).into_iter().map(move |h| (b, h))).filter(|(b, h)| dom.dominates(*h, *b)).collect()
+    }
+
+    /// One test whose last outcome decides which value comes here.
+    fn told_apart<Q: Question>(&self, q: &Q, spot: Spot, row: usize) -> Option<Vec<(Case, Q::Value)>> {
+        let backs = self.backs();
+        let dom = self.body.basic_blocks.dominators();
+        let within = |s: BasicBlock, (b, h): (BasicBlock, BasicBlock)| dom.dominates(h, s) && self.can_reach(s.start_location(), self.body.terminator_loc(b));
+        let mut best: Option<(usize, Vec<(Case, Q::Value)>)> = None;
+        // How often a loop went round.
+        let heads: BTreeSet<BasicBlock> = backs.iter().map(|b| b.1).collect();
+        for h in heads {
+            let Some(got) = self.arrive(q, false, &|b, n, x: &mut bool| if n == h { *x = backs.contains(&(b, h)) }, spot) else { continue };
+            let of = |x: bool| got.iter().filter(|g| g.1 == x).map(|g| g.0.clone()).collect::<Vec<_>>();
+            let (first, later) = (of(false), of(true));
+            let ([first], [later]) = (&first[..], &later[..]) else { continue };
+            let inside = backs.iter().filter(|b| b.1 == h).any(|b| within(spot.0.block, *b));
+            let words = if inside { ("On the first pass, ".to_owned(), "On a later pass, ".to_owned()) } else {
+                // (A `break` leaves in the middle of a pass.)
+                let body: Vec<BasicBlock> = self.body.basic_blocks.indices().filter(|s| !self.body[*s].is_cleanup && backs.iter().any(|b| b.1 == h && within(*s, *b))).collect();
+                let exits = body.iter().flat_map(|s| graph::executable(self.body, *s)).filter(|n| !body.contains(n)).collect::<BTreeSet<_>>();
+                if exits.len() != 1 { continue; }
+                use crate::row_space::RowOf;
+                let Some(l) = self.line(self.tcx.row_of(self.body[h].terminator().source_info.span.source_callsite()).0) else { continue };
+                (format!("When the loop on L{l} doesn’t run, "), format!("When the loop on L{l} runs, "))
+            };
+            return Some(vec![(Case(words.0), first.clone()), (Case(words.1), later.clone())]);
+        }
+        let mut tests: Vec<_> = vec![];
+        for s in &self.facts.switches { if let Some(b) = s.branch { if !tests.contains(&b) { tests.push(b); } } }
+        for t in tests {
+            if self.guarded(t) { continue; }
+            let of: Vec<BasicBlock> = self.facts.switches.iter().filter(|s| s.branch == Some(t)).map(|s| s.edge.switch.block).collect();
+            let put = |b: BasicBlock, n: BasicBlock, x: &mut Option<usize>| {
+                // A new pass has not tested yet.
+                if backs.contains(&(b, n)) && of.iter().any(|s| within(*s, (b, n))) { *x = None; }
+                if let Some(a) = self.facts.entered(self.body.terminator_loc(b), Some(n.start_location())).filter(|a| a.branch == t) { *x = Some(a.index); }
+            };
+            let Some(got) = self.arrive(q, None, &put, spot) else { continue };
+            let mut by: BTreeMap<Q::Value, BTreeSet<usize>> = BTreeMap::new();
+            let mut arms = BTreeMap::new();
+            let mut fits = true;
+            for (v, x) in got {
+                let Some(x) = x else { fits = false; break };
+                if arms.insert(x, v.clone()).is_some_and(|o| o != v) { fits = false; break; }
+                by.entry(v).or_default().insert(x);
+            }
+            if !fits || by.len() < 2 { continue; }
+            let named: Option<Vec<_>> = by.into_iter().map(|(v, arms)| Some((Case(self.arms_name(t, &arms, row, spot.0)?), v))).collect();
+            let Some(named) = named else { continue };
+            if best.as_ref().is_none_or(|b| arms.len() <= b.0) { best = Some((arms.len(), named)); }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// What a place holds, on every path here.
+    pub(super) fn content(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<Content>> {
+        let mut does: BTreeMap<Point, Vec<Does>> = BTreeMap::new();
+        for e in &self.events {
+            let Some(q) = &e.ev.place else { continue };
+            let d = match &e.ev.fact {
+                Fact::Init { .. } if q.contains(p) => Does::Fill,
+                Fact::Init { .. } if p.contains(q) => Does::Refill(q.clone()),
+                Fact::Move { .. } if q.contains(p) => Does::Leave(e.row),
+                Fact::Move { path, .. } if p.contains(q) => Does::Part(q.clone(), path.clone()),
+                _ => continue,
+            };
+            does.entry(self.point(e.ev)).or_default().push(d);
+        }
+        for (b, d) in self.body.basic_blocks.iter_enumerated() {
+            for (i, s) in d.statements.iter().enumerate() {
+                if matches!(s.kind, rustc_middle::mir::StatementKind::StorageDead(l) if l == p.local) { does.entry((Location { block: b, statement_index: i }, None)).or_default().push(Does::End); }
+            }
+        }
+        // (`x = f(x)`: the value leaves before it comes.)
+        for v in does.values_mut() { v.sort_by_key(|d| matches!(d, Does::Fill | Does::Refill(_))); }
+        let given = (1..=self.body.arg_count).contains(&p.local.as_usize()) || self.facts.kind == crate::facts::BodyKind::Closure && p.local.as_usize() == 1;
+        self.ask(&Contents { given, does }, spot, row)
+    }
+    /// Is one of these loans there?
+    pub(super) fn lent(&self, of: &[Span], spot: Spot, row: usize) -> Option<Told<bool>> {
+        if of.len() > 60 { return None; }
+        self.ask(&Loans { of }, spot, row)
+    }
+    /// Where the references in a place point, each with its own set.
+    pub(super) fn points(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<BTreeSet<BTreeSet<To>>>> {
+        self.ask(&Targets { account: self, of: p, slice: self.slice_of([p.local]) }, spot, row)
+    }
+    /// The same, with those of these lenders that have a loan on the path.
+    pub(super) fn points_lent(&self, p: &PlaceId, of: &[Vec<Span>], spot: Spot, row: usize) -> Option<Told<(BTreeSet<usize>, BTreeSet<BTreeSet<To>>)>> {
+        if of.iter().any(|l| l.len() > 60) { return None; }
+        self.ask(&Borrows { targets: Targets { account: self, of: p, slice: self.slice_of([p.local]) }, of }, spot, row)
+    }
+    /// The loans there are, and which of `holders` point to their places.
+    pub(super) fn held(&self, of: &[Span], lenders: &[PlaceId], holders: &[PlaceId], spot: Spot, row: usize) -> Option<Told<BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>>> {
+        if of.len() > 60 { return None; }
+        self.ask(&Held { account: self, of, lenders, holders, slice: self.slice_of(holders.iter().chain(lenders).map(|h| h.local)) }, spot, row)
+    }
+}

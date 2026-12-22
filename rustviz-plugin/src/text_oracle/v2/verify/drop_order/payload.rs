@@ -71,7 +71,7 @@ fn member<'tcx>(
         ([Deref, Field(i)], ty::Adt(adt, args)) if adt.is_struct() => {
             let f = adt.non_enum_variant().fields.iter().nth(*i)?;
             let field = rustc_span::Ident::new(f.name, c.mir.span);
-            (f.ty(c.tcx, args), format!(".{field}"))
+            (crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args), format!(".{field}"))
         }
         ([Deref, Field(i)], ty::Tuple(fields)) => (*fields.get(*i)?, format!(".{i}")),
         (

@@ -1315,6 +1315,15 @@ impl StateTable {
                 && p.projection[column.projection.len()..].iter().all(|s| *s == super::schema::EndProjection::Deref))))
     }
 
+    /// Whether nothing is left of a place because each of its fields was
+    /// moved out: its field columns show their own ends.
+    pub(crate) fn emptied_by_fields<'a>(&self, function: FunctionStart, place: &PlaceId, cell_for: &impl Fn(&PlaceId) -> Option<&'a Cell>) -> bool {
+        let fields = self.fields_of(function, place);
+        !fields.is_empty() && self.fields_complete(function, place) && fields.iter().all(|field|
+            cell_for(field).is_some_and(|cell| cell.init == Init::Moved && self.has_move(function, field, cell))
+                || self.emptied_by_fields(function, field, cell_for))
+    }
+
     #[cfg(test)]
     /// Whether the table contains this MIR body.
     pub fn has_fn(&self, function: FunctionStart) -> bool {

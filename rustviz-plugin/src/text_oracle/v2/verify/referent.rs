@@ -267,6 +267,22 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via,replaced:None},route,None))
     }
 
+    // `x = if c { a } else { b };` evaluates the right side first. MIR
+    // gives the store the span of the whole statement, or only of `x`.
+    // The value arrives where the statement ends, as in the row model.
+    pub(super) fn written_row(&self,at:Location)->usize{
+        use rustc_utils::BodyExt;
+        let span=self.mir.source_info(at).span.source_callsite();
+        let start=self.tcx.row_of(span).0;
+        if self.assignment(at).is_none(){return start}
+        let id=self.mir.location_to_hir_id(at);
+        match self.tcx.hir_node(id) {
+            rustc_hir::Node::Expr(e) if matches!(e.kind,rustc_hir::ExprKind::Assign(..)|rustc_hir::ExprKind::AssignOp(..))
+                && !e.span.from_expansion() => start.max(self.tcx.end_row_of(e.span).0),
+            _=>start,
+        }
+    }
+
     pub(super) fn referent_writes(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){
         for &at in &self.reachable{
             let Some((fact,route,edge))=self.referent_write(at).or_else(||self.indirect_write(at)) else{continue};
@@ -280,7 +296,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let issue=route[0];
             let span=self.mir.source_info(at).span.source_callsite();
             if span.is_dummy(){continue}
-            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
+            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.written_row(at),
                 "dot","write_through_ref",target.name.clone()) else{continue};
             let mut domain=w.base.clone();
             domain.mark=MarkRef::Operand(at);

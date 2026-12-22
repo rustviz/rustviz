@@ -92,7 +92,10 @@ impl Compiler<'_, '_> {
         let close = self.tcx.end_row_of(rhs).0;
         let finish = extra.rows.get(&close)?.0;
         let body = p.domain.body.def_index();
-        if finish <= open || extra.source_line(p.node, body)? != open {
+        // `written_row` can already have found the closing row, but not
+        // necessarily the dot with this very Init.
+        let line = extra.source_line(p.node, body)?;
+        if finish <= open || line != open && line != finish {
             return None;
         }
         let column = PlaceId::new(self.tcx, Place::from(root.local));

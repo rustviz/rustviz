@@ -347,3 +347,119 @@ fn main() {
         },
     );
 }
+
+#[test]
+fn guard_rest_if_let_in_the_guard() {
+    inspect_turn(
+        "guard_rest_if_let_in_the_guard",
+        r#"fn lookup(id: u32) -> Option<String> {
+    Some(id.to_string())
+}
+fn main() {
+    let request = Some(1);
+    let reply = match request {
+        Some(id) if let Some(name) = lookup(id) => name,
+        Some(id) => format!("no user {id}"),
+        None => String::from("no request"),
+    };
+    println!("{reply}");
+}
+"#,
+        |d| {
+            let guard = "request@L7:dot:static_reacquire+duplicate";
+            let to = decision_point(d, "request@L7:dot:static_reacquire");
+            assert!(reaches(d, guard, decision_point(d, guard), to));
+        },
+    );
+}
+
+#[test]
+fn guard_rest_after_an_earlier_guard() {
+    inspect_turn(
+        "guard_rest_after_an_earlier_guard",
+        r#"fn main() {
+    let password = Some(String::from("hunter2"));
+    let attempts = 2;
+    match password {
+        Some(word) if word.len() < 8 => println!("{word} is too short"),
+        Some(word) if attempts > 3 => println!("locked with {word}"),
+        Some(word) => {
+            let saved = word;
+            println!("saved {saved}");
+        }
+        None => println!("no password"),
+    }
+    println!("{attempts} attempts");
+}
+"#,
+        |d| {
+            // The first guard's failure leads to the second one's lane.
+            let guard = "password@L6:dot:move+static_reacquire";
+            let (x, y) = decision_point(d, guard);
+            let to = decision_point(d, "password@L6:dot:static_reacquire");
+            assert!(reaches(d, guard, (x, y - 12.), (to.0, y - 12.)));
+        },
+    );
+}
+
+#[test]
+fn guard_rest_borrow_from_before_the_match() {
+    inspect_turn(
+        "guard_rest_borrow_from_before_the_match",
+        r#"fn main() {
+    let words = ["pear", "fig", "apple"];
+    let mut shortest: Option<String> = None;
+    for word in words {
+        match &shortest {
+            Some(best) if best.len() <= word.len() => println!("keep {best}"),
+            Some(_) => shortest = Some(word.to_string()),
+            None => shortest = Some(word.to_string()),
+        }
+    }
+    println!("{shortest:?}");
+}
+"#,
+        |d| {
+            let arm = "shortest@L6:dot:conditional_release";
+            let (x, y) = decision_point(d, arm);
+            let to = decision_point(d, "shortest@L6:dot:static_reacquire");
+            assert!(reaches(d, arm, (x, y - 12.), to));
+        },
+    );
+}
+
+#[test]
+fn guard_rest_beside_a_borrow_arrow() {
+    inspect_turn(
+        "guard_rest_beside_a_borrow_arrow",
+        r#"struct Node {
+    key: i32,
+}
+fn place(root: &mut Option<Node>, key: i32) -> i32 {
+    match root {
+        None => {
+            *root = Some(Node { key });
+            0
+        }
+        Some(node) if key == node.key => 1,
+        Some(node) if key < node.key => key + 2,
+        Some(_) => key + 3,
+    }
+}
+fn main() {
+    println!("{}", place(&mut None, 4));
+}
+"#,
+        |d| {
+            let first = "root@L10:dot:mutable_lend+mutable_reacquire+hold_end";
+            let second = "root@L11:dot:mutable_lend+mutable_reacquire+hold_end";
+            for (from, to) in [(first, second), (second, "root@L11:dot:hold_end")] {
+                let (x, y) = decision_point(d, from);
+                assert!(
+                    reaches(d, from, (x, y - 12.), decision_point(d, to)),
+                    "no line from {from} to {to}"
+                );
+            }
+        },
+    );
+}

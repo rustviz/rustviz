@@ -433,7 +433,7 @@ fn rewrite_crate_paths(line: &str) -> String {
 ///
 /// Construct via [`Rustviz::new`]. The two SVG strings are designed
 /// to be rendered side by side; see [`HELPERS_JS`] for the tooltip
-/// + cross-panel-highlighting glue you'll want to drop on the page
+/// and cross-panel-highlighting glue you'll want to drop on the page
 /// alongside them.
 #[derive(Debug)]
 pub struct Rustviz {

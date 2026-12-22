@@ -78,6 +78,17 @@ pub(crate) fn executable(body: &Body<'_>, bb: BasicBlock) -> Vec<BasicBlock> {
         .filter(|&z| !is_unreachable(body, z))
         .collect()
 }
+/// Whether `to` is among `executable(body, from)`, without listing them: a
+/// `match` on a character can have a thousand.
+pub(crate) fn executes(body: &Body<'_>, from: BasicBlock, to: BasicBlock) -> bool {
+    let t = body[from].terminator();
+    let edge = match t.kind {
+        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == to,
+        _ => borrow_edges(t).any(|z| z == to),
+    };
+    edge && !body[to].is_cleanup && !is_unreachable(body, to)
+}
+
 /// A block from which every path ends in MIR's `unreachable` (the
 /// fall-through of a slice pattern's length test, a match's impossible
 /// `otherwise`), with nothing on the way but bookkeeping: no path runs it.

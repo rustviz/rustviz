@@ -4,7 +4,7 @@ use crate::facts::call_wording::ReferenceArgument;
 use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, LineState, ResourceAccessPoint, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE};
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
-use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
+use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
 use super::RenderCtx;
 use super::layout::{
     self, BracketInput, Piece,
@@ -333,13 +333,12 @@ fn pending_dot_rv(dot: &PendingDot, segs: &[super::statement::Seg], ctx: &Render
     let kind = if dot.event { rv_attrs::DOT } else { rv_attrs::CALL };
     // (Task A: a call icon is the given arrows' calls that pass the column
     // here: their identities.)
-    let identity = if dot.event { String::new() } else {
+    let identity = if dot.event { Identity::default() } else {
         let ids: Vec<usize> = dot.operation_ids.iter().copied().chain(dot.lines.iter().filter_map(|(lend, _)| *lend)).collect();
-        let parts: Vec<String> = ids.into_iter().map(|id| ctx.arrows.arrow_identity(id)).collect();
-        rv_attrs::merge_identity(parts.iter().map(String::as_str))
+        Identity::merge(ids.into_iter().map(|id| ctx.arrows.arrow_identity(id)))
     };
     let rv = Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).drop(dot.drop).identity(&identity);
-    if dot.event { rv.attrs() } else { rv.stmts(segs, ctx.contract.enabled()).attrs() }
+    ctx.drawing.slot(if dot.event { rv } else { rv.stmts(segs, ctx.contract.enabled()) })
 }
 
 /// `raised`: an arrow's head lands on the dot (`DotLayer::incoming`).
@@ -556,7 +555,13 @@ struct VerticalLineData {
     /// similar to dash an inactive (Gray-state) branch column so
     /// readers can tell which lines a given branch is "passive" on.
     dasharray: String,
+    /// The lane's own attributes, then the line's (`append_line`).
     rv: String,
+    /// What the line is.
+    #[serde(skip)]
+    of: Rv,
+    #[serde(skip)]
+    round_cap: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -673,10 +678,10 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
             }
         }
     }
-    render_labels_string(&mut output, &labelled, &header_segs, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, ctx.contract.enabled());
+    render_labels_string(&mut output, &labelled, &header_segs, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, &ctx.drawing, ctx.contract.enabled());
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     // (clos1: inline closures' frames, beneath every mark.)
-    let mut output_string = single::closure_inline::frames_svg(visualization_data, &ctx.bodies, width);
+    let mut output_string = single::closure_inline::frames_svg(visualization_data, &ctx.bodies, width, &ctx.drawing);
     for (hash, (timelinepanel, member_timelinepanel)) in output {
         let struct_name = if hash == -1 { String::from("non-struct") } else {
             visualization_data.get_name_from_hash(&(hash as u64)).unwrap_or_default()
@@ -1075,6 +1080,7 @@ fn render_labels_string(
     raised_headers: &HashSet<u64>,
     registry: &Handlebars,
     column_ids: &BTreeMap<u64, String>,
+    drawing: &rv_attrs::Drawing,
     contract_enabled: bool,
 ) {
     // Default label-y matches the legacy "all labels at the top of
@@ -1099,8 +1105,8 @@ fn render_labels_string(
             hash: hash.to_string(),
             name: column_data.name.clone(),
             title: super::statement::serialize_plain(&column_data.title),
-            rv: Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)
-                .stmts(header_segs.get(hash).map_or(&[][..], Vec::as_slice), contract_enabled).attrs(),
+            rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)
+                .stmts(header_segs.get(hash).map_or(&[][..], Vec::as_slice), contract_enabled)),
         };
 
         if column_data.is_ref {
@@ -1238,7 +1244,7 @@ pub(crate) struct ArrowPass {
     /// The lane x's each column draws (its own and its arms').
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     /// Task A: a given arrow's identity attributes, by event id.
-    identity: BTreeMap<usize, String>,
+    identity: BTreeMap<usize, Identity>,
     /// G3: a given release arrow's path qualifier, by event id.
     paths: BTreeMap<usize, String>,
     /// nrfix5: where each given arrow runs (`InstanceKey`), by event id.
@@ -1256,16 +1262,13 @@ impl ArrowPass {
     }
 
     /// Task A: the identity attributes of a given arrow.
-    fn arrow_identity(&self, id: usize) -> String {
+    fn arrow_identity(&self, id: usize) -> Identity {
         self.identity.get(&id).cloned().unwrap_or_default()
     }
 
-    /// A given arrow's effect, as its `data-rv-effect` says it.
+    /// A given arrow's effects, as `data-rv-effect` says them.
     fn given_effect(&self, id: usize) -> String {
-        self.identity.get(&id).and_then(|attrs| {
-            let (_, rest) = attrs.split_once("data-rv-effect=\"")?;
-            rest.split_once('"').map(|(effect, _)| effect.to_owned())
-        }).unwrap_or_default()
+        self.identity.get(&id).map(Identity::effect_tokens).unwrap_or_default()
     }
 
     /// S5: what a call's logo's notes state (`LogoNote::tokens`), each note
@@ -1354,12 +1357,13 @@ impl ArrowPass {
     }
 
     fn budget_spent(&self) -> bool {
-        self.budget.borrow().as_ref().is_some_and(|b|
+        self.budget.borrow().as_ref().is_some_and(|b| b.pairs >= FIGURE_PAIRS ||
             b.row.is_some_and(|r| b.probes.get(&(b.stage, r)).copied().unwrap_or(0) >= b.per_row))
     }
 
-    fn budget_charge_probe(&self) {
+    fn budget_charge_probe(&self, arrows: usize) {
         if let Some(b) = self.budget.borrow_mut().as_mut() {
+            b.pairs += arrows * arrows;
             if let Some(r) = b.row { *b.probes.entry((b.stage, r)).or_default() += 1; }
         }
     }
@@ -1376,8 +1380,8 @@ impl ArrowPass {
     fn budget_report(&self, stage: &str) {
         if let Some(b) = self.budget.borrow().as_ref() {
             let spent: Vec<_> = b.probes.iter().filter(|(_, n)| **n >= b.per_row).map(|(r, _)| *r).collect();
-            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows; spent {:?}", b.probes.values().sum::<usize>(),
-                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), spent);
+            eprintln!("RV3_ARROW_TIMING after {stage}: {} probes on {} rows, {} arrow pairs; spent {:?}", b.probes.values().sum::<usize>(),
+                b.probes.keys().map(|(_, r)| r).collect::<BTreeSet<_>>().len(), b.pairs, spent);
         }
     }
 }
@@ -1475,11 +1479,18 @@ impl Bundles {
 /// arrows, and how many improvements of them it may keep.
 const ROW_PROBES: usize = 300;
 const ROW_STEPS: usize = 24;
+/// How many pairs of arrows all probe drawings of a figure may compare. Each
+/// probe draws the whole figure and looks at each arrow beside each other,
+/// so a file with a hundred functions would spend a minute on tracks that
+/// differ in one of them. Then every row keeps the best drawing so far.
+const FIGURE_PAIRS: usize = 100_000_000;
 
 /// D59 (lanerev §3.1): the arrow search's budget, row by row.
 #[derive(Default)]
 struct ArrowBudget {
     per_row: usize,
+    /// Pairs of arrows compared by probes so far (`FIGURE_PAIRS`).
+    pairs: usize,
     stage: Option<RouteRepair>,
     row: Option<usize>,
     probes: BTreeMap<(Option<RouteRepair>, usize), usize>,
@@ -1509,7 +1520,7 @@ pub(super) fn render_given_arrows(
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
     arm_tracks: BTreeMap<usize, i64>,
-    identities: BTreeMap<usize, String>,
+    identities: BTreeMap<usize, Identity>,
     paths: BTreeMap<usize, String>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     marks: PaintedMarks,
@@ -3706,9 +3717,9 @@ fn render_generic_arrow(
         coordinates_hbs: String::new(),
         head_points: String::new(),
         title: title,
-        rv: Rv::new(rv_attrs::ARROW).event(event_name)
+        rv: ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(event_name)
             .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
-            .identity(&ctx.arrows.arrow_identity(id)).attrs(),
+            .identity(&ctx.arrows.arrow_identity(id))),
         key: (id, *line_number),
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
@@ -3760,9 +3771,9 @@ fn render_generic_arrow(
                 y: y2 + 5,
                 hash: from_function.hash.to_owned() as u64,
                 title: logo,
-                rv: Rv::new(rv_attrs::FN).event(event_name)
-                    .var(&from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
-                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
+                rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
+                    .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
+                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: from_function.name.clone(),
@@ -3906,9 +3917,9 @@ fn render_generic_arrow(
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
                 title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(styled_fn_name, id)),
-                rv: Rv::new(rv_attrs::FN).event(event_name)
-                    .var_party(from_variable, &ctx.column_ids).to(&to_function.name).row(*line_number)
-                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
+                rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
+                    .var_party(from_variable, &ctx.column_ids).to(Stands::Function, &to_function.name).row(*line_number)
+                    .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), event: event_name, var: rv_attrs::party_name(from_variable).to_string(),
@@ -4009,8 +4020,8 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         // for the head) but emitted inline because we already
         // have ArrowData populated and assembling the template
         // is overkill for one site.
-        let rv = Rv::new(rv_attrs::ARROW).event("init_ref_param")
-            .var("caller").to_for(*param.hash(), param.name(), &ctx.column_ids).row(*line_number).identity(&ctx.arrows.arrow_identity(*id)).attrs();
+        let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("init_ref_param")
+            .on(Stands::Caller, "caller").to_for(*param.hash(), param.name(), &ctx.column_ids).row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: "init_ref_param", var: "caller".into(), to: param.name().to_string(),
             columns: (None, Some(*param.hash())),
@@ -4097,8 +4108,8 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
         if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
         title = qualified_return_title(ctx, id, title);
         let ev = rv_attrs::given_arrow_event_name(arrow);
-        let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number)
-            .identity(&ctx.arrows.arrow_identity(id)).attrs();
+        let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
+            .identity(&ctx.arrows.arrow_identity(id)));
         let rendered = format!(
             "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
@@ -4112,8 +4123,8 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             y: y as i64 + 5,
             hash: f.hash as u64,
             title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(hover_messages::function_logo_title(f), id)),
-            rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
-                .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled()).attrs(),
+            rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
+                .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
         };
         dots.lanes.capture(Drawn {
             key, tip: title.clone(), effect: String::new(), event: ev, var: f.name.clone(), to: "caller".into(),
@@ -4210,9 +4221,9 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         let title = qualified_return_title(ctx, *id, title);
         let title = ctx.arrows.with_logo_notes(title, *id);
         let ev = rv_attrs::given_arrow_event_name(arrow);
-        let rv = Rv::new(rv_attrs::ARROW).event(ev)
-            .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to("caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id))
-            .stmts(&ctx.arrows.logo_stmts(*id), ctx.contract.enabled()).attrs();
+        let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev)
+            .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to(Stands::Caller, "caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id))
+            .stmts(&ctx.arrows.logo_stmts(*id), ctx.contract.enabled()));
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: ev, var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
@@ -4884,8 +4895,8 @@ fn render_own_mark(mark: &super::statement::OwnMark, output: &mut BTreeMap<i64, 
                 y: y as i64 + 5,
                 hash: *hash,
                 title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(title.clone(), mark.id)),
-                rv: Rv::new(rv_attrs::FN).event("call").var(name).to("").row(mark.row).identity(&mark.identity)
-                    .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled()).attrs(),
+                rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event("call").on(Stands::Function, name).to(Stands::Unnamed, "").row(mark.row).identity(&mark.identity)
+                    .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled())),
             };
             dots.lanes.capture(Drawn {
                 key, tip: logo.title.clone(), event: "call", var: name.clone(), to: String::new(),
@@ -4902,8 +4913,8 @@ fn render_own_mark(mark: &super::statement::OwnMark, output: &mut BTreeMap<i64, 
             let bend_x = if squeezed { GUTTER_SQUEEZED_BEND_X } else { FN_RESULT_BEND_X + slot as f64 * FN_RESULT_SLOT_DX };
             let head_end_y = row_y - 5.0;
             let tip: f64 = 12.75;
-            let rv = Rv::new(rv_attrs::ARROW).event("return").var("return").to("caller").row(mark.row).identity(&mark.identity)
-                .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled()).attrs();
+            let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("return").on(Stands::Returned, "return").to(Stands::Caller, "caller").row(mark.row).identity(&mark.identity)
+                .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled()));
             let rendered = format!(
                 "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                     \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
@@ -4937,11 +4948,11 @@ fn probe_arrows(
 ) -> Vec<Drawn> {
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
-    ctx.arrows.budget_charge_probe();
     dots.lanes.probing = true;
     dots.lanes.drawn.clear();
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry, ctx);
     dots.lanes.probing = false;
+    ctx.arrows.budget_charge_probe(dots.lanes.drawn.len());
     std::mem::take(&mut dots.lanes.drawn)
 }
 
@@ -5978,8 +5989,12 @@ fn append_line(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     registry: &Handlebars,
     ends: layout::HollowEnds,
+    drawing: &rv_attrs::Drawing,
 ) -> bool {
     data.title = super::statement::serialize_plain(&data.title);
+    data.rv.push_str(&drawing.slot(data.of.clone()));
+    // Close the bends of a solid jump on the main column.
+    if data.round_cap { data.rv.push_str(" stroke-linecap=\"round\""); }
     let line = match rap {
         ResourceAccessPoint::Function(_) => return false, // Don't do anything
         ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => create_owner_line_string(rap, state, data, registry, ends),
@@ -6105,9 +6120,10 @@ fn append_reference_bracket(
     state: &State,
     token: Option<String>,
     lender_title: Option<&str>,
-    identity: &str,
-    column_ids: &BTreeMap<u64, String>,
+    mut identity: Identity,
+    ctx: &RenderCtx,
 ) {
+    let column_ids = &ctx.column_ids;
     let mutable = rap.is_mutref();
     let styled = styled_name_html(rap.name());
     let title = if mutable || matches!(state, State::FullPrivilege { .. }) {
@@ -6120,15 +6136,13 @@ fn append_reference_bracket(
         Some(checked) => unreachable_title(checked, &title),
         None => title,
     };
-    let mut attrs = identity.to_owned();
     if let Some(token) = token {
-        super::text_claims::attach(&mut attrs, &[super::statement::Seg {
+        identity.claims(&[super::statement::Seg {
             text: title.clone(), tokens: vec![token], qualifier: String::new(),
         }]);
     }
-    let identity = &attrs;
     let (svg, ends) = layout::reference_bracket(registry, BracketInput {
-        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity, column_ids,
+        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity: &identity, column_ids, drawing: &ctx.drawing,
     });
     brackets.extend(ends);
     output.get_mut(&-1).unwrap().0.ref_line.push_str(&svg);

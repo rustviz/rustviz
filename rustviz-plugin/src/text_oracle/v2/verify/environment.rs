@@ -201,7 +201,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             if adt.is_union() || v.fields.len()!=fields.len() || self.mir[build.block].is_cleanup ||
                 self.mir.source_info(build).span.from_expansion() ||
                 !(t.needs_drop(self.tcx,self.mir.typing_env(self.tcx)) ||
-                  v.fields.iter().any(|f|matches!(*t.kind(),ty::Adt(_,args) if f.ty(self.tcx,args).is_ref()))) {continue}
+                  v.fields.iter().any(|f|matches!(*t.kind(),ty::Adt(_,args) if crate::facts::type_parts::field_ty(self.tcx,self.mir,f,args).is_ref()))) {continue}
             let Some(passed)=self.passed_value(build,*slot) else{continue};
             let Some(at)=self.consumer(build,*slot) else{continue};
             let span=self.mir.source_info(at).span;
@@ -418,7 +418,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let Some(node) = extra.reserve(
                 w.base.body.def_index(),
                 at,
-                self.tcx.row_of(span).0,
+                self.written_row(at),
                 "dot",
                 "capture_write",
                 name.clone(),

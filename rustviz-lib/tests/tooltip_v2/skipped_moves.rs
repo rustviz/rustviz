@@ -289,9 +289,10 @@ fn a_read_in_the_condition_forks_at_its_dot() {
 }
 
 // "hi" ends the borrow of s where it matches. Otherwise "ab" is tested,
-// and the borrow ends after that test. Both patterns enter the same arm.
+// and the borrow ends after that test. Both patterns enter the same arm, on
+// one row: the arm leaves the line once.
 #[test]
-fn each_pattern_of_an_arm_has_its_own_way_in() {
+fn two_patterns_of_an_arm_share_one_way_in() {
     draw(
         "two_patterns",
         r#"fn run(s: String) {
@@ -304,9 +305,9 @@ fn each_pattern_of_an_arm_has_its_own_way_in() {
         |d| {
             let (hash, dot) = mark(d, "s", "3", "static_reacquire");
             let (_, first) = mark(d, "s", "3", "conditional_release");
-            assert!(way(d, &hash, (dot.0, dot.1 - 16.), first));
-            assert!(!way(d, &hash, dot, first));
-            assert!(way(d, &hash, dot, (first.0, first.1 + 16.)));
+            assert!(way(d, &hash, dot, first));
+            assert!(!way(d, &hash, (dot.0, dot.1 - 16.), first));
+            assert!(!way(d, &hash, dot, (first.0, first.1 + 16.)));
         },
     );
 }

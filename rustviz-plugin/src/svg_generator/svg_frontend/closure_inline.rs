@@ -575,7 +575,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
         // own drawn on its row, `*m.lock().unwrap() += 1` with `m` captured:
         // its drop is said on that row's capture mark, D46.3's statement
         // moved to where the code is written. Every drop is stated.)
-        let body_id = crate::facts::draw_model::BodyId::new(b.def_id, tcx.def_path_str(b.def_id));
+        let body_id = crate::facts::effects::BodyId::new(b.def_id, tcx.def_path_str(b.def_id));
         for row in &b.rows {
             if local_rows(b).contains(&row.line) { continue; }
             let Some(home) = out.iter().position(|m| !m.local && m.closure == Some(b.def_id) && m.row == row.line && m.event != "closure_param") else { continue };
@@ -584,8 +584,8 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                 if remainder.value == crate::facts::schema::TempValue::Empty { continue; }
                 let text = format!("When the closure body runs, the temporary created by {} is dropped here",
                     crate::facts::draw_model::temporary_source_words(what));
-                let effect = crate::facts::draw_model::EffectId { body: body_id.clone(), occurrence: ev.occurrence,
-                    slot: crate::facts::draw_model::EffectSlot::Place(place.clone()), role: crate::facts::draw_model::EffectKind::TempDrop };
+                let effect = crate::facts::effects::EffectId { body: body_id.clone(), occurrence: ev.occurrence,
+                    slot: crate::facts::effects::EffectSlot::Place(place.clone()), role: crate::facts::effects::EffectKind::TempDrop };
                 let source = out[home].source.clone();
                 out.push(CaptureMark { source, row: row.line, event: "closure_body_temp_drop", text, closure: Some(b.def_id), occurrences: Vec::new(),
                     tokens: vec![crate::facts::draw_model::sites::effect_stmt(&effect)], local: false });
@@ -610,7 +610,7 @@ pub(crate) const FRAME: &str = "closure_frame";
 /// The frames of the inline closures in `bodies`, as SVG drawn beneath
 /// every mark: a light dashed box across the panel over the closure's
 /// rows, with its hover text. Theme colours only (`--rv-line-number`).
-pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32) -> String {
+pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32, drawing: &super::super::rv_attrs::Drawing) -> String {
     use crate::row_space::{ModelRow, SvgRow};
     use crate::svg_generator::data::LINE_SPACE;
     use super::super::layout::get_y_axis_pos;
@@ -646,12 +646,12 @@ pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bod
         let half = LINE_SPACE / 2;
         let y = get_y_axis_pos(top) - half + 2;
         let h = get_y_axis_pos(bottom) + half - 2 - y;
-        let rv = super::super::rv_attrs::Rv::new(FRAME).var(&frame.label).rows(top, bottom);
+        let rv = super::super::rv_attrs::Rv::new(FRAME).on(super::super::rv_attrs::Stands::Frame, &frame.label).rows(top, bottom);
         out.push_str(&format!(
             "        <rect class=\"closure-frame tooltip-trigger\" x=\"4\" y=\"{y}\" width=\"{}\" height=\"{h}\" rx=\"8\" ry=\"8\" \
              style=\"fill:var(--rv-line-number);fill-opacity:0.07;stroke:var(--rv-line-number);stroke-opacity:0.7;stroke-width:1;stroke-dasharray:5 3;\" \
              data-tooltip-text=\"{}\"{}/>\n",
-            (width - 8).max(0), frame.text, rv.attrs()));
+            (width - 8).max(0), frame.text, drawing.slot(rv)));
     }
     if out.is_empty() { return out; }
     format!("    <g id=\"closure_frames\">\n{out}    </g>\n")

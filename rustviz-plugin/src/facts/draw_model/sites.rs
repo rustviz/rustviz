@@ -431,6 +431,30 @@ pub(crate) fn sites_token(body: u32, sites: &[SiteId]) -> String {
     sites.iter().map(|s| format!("{body}:{}", s.0)).collect::<Vec<_>>().join(" ")
 }
 
+impl crate::facts::draw_model::BodyModel {
+    /// The point of the graph a site stands at, and its row. A derived site
+    /// stands where the one it was derived from does; an effect's site
+    /// stands behind the effect, on the edge it took if it took one.
+    pub(crate) fn cut(&self, id: SiteId) -> Option<crate::facts::marks::Cut> {
+        let row = self.sites.sites.get(id.0 as usize)?.preferred_row;
+        let mut id = id;
+        for _ in 0..9 {
+            let at = match &self.sites.sites.get(id.0 as usize)?.origin {
+                SiteOrigin::Mir { point, .. } | SiteOrigin::Terminal { point, .. } | SiteOrigin::Point { point, .. } => *point,
+                SiteOrigin::Control { point, .. } => (*point)?,
+                SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
+                    let o = &self.effect_ids.get(effect.0 as usize)?.0.occurrence;
+                    match o.successor { Some(to) => SegmentPoint::Edge { from: o.at, to }, None => SegmentPoint::After(o.at) }
+                }
+                SiteOrigin::Derived { of: Some(of), .. } => { id = *of; continue; }
+                _ => return None,
+            };
+            return Some(crate::facts::marks::Cut { at, row });
+        }
+        None
+    }
+}
+
 /// No whitespace, quotes or markup in an attribute token.
 fn token(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).map(|c| match c { '"' | '<' | '&' => '_', c => c }).collect()

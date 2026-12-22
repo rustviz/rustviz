@@ -41,7 +41,7 @@ fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
 
 // "The main function"
 pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
-  let Some((mut testing_helper, rv)) = render_crate(tcx, args) else { return };
+  let Some((mut testing_helper, rv)) = crate::leaving_out_failures(tcx, || render_crate(tcx, args)) else { return };
   if let Err(e) = testing_helper.emit_vis(&rv, args.write_to_cwd) {
     eprintln!("{}", e);
   }
@@ -81,7 +81,7 @@ pub(crate) fn render_crate(
               log_file,
           )
       ]
-    ).expect("Failed to initialize logger");
+    ).ok(); // (Already there when a render starts over.)
   }
 
   // Data structures to be passed to visitor
@@ -131,15 +131,13 @@ pub(crate) fn render_crate(
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
+  // The marks of the trial's lines (`RV3_GRAPH_LINES`).
+  let mut graph_marks = crate::facts::marks::Marks::default();
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
-  let mut a_line_map: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+  let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = crate::body_columns::DrawingColumns::default();
-  for k in a_map.keys() {
-    let s = a_map[k].clone();
-    a_line_map.insert(*k, vec![s]);
-  }
   let mut rap_hash_num: usize = 1;
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
@@ -284,6 +282,7 @@ pub(crate) fn render_crate(
       Step::Body(def_id) if drawn.contains(&def_id) => def_id,
       Step::Body(_) => continue,
     };
+    crate::working_on(Some(def_id));
     let closure = tcx.is_closure_like(def_id.to_def_id());
     if closure && tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).is_some_and(|p| untraced.contains(&p)) {
       continue;
@@ -365,7 +364,7 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       if crate::facts::graph_lines::enabled() {
-        crate::facts::graph_lines::write(tcx, bwf, facts, &single_body.model.exit_points, &drawing_columns);
+        graph_marks.add(crate::facts::graph_lines::write(tcx, bwf, facts, &single_body.model.exit_points, &drawing_columns));
       }
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
@@ -375,6 +374,7 @@ pub(crate) fn render_crate(
     }
   }
 
+  crate::working_on(None);
   // (The trial's files are written: `only` leaves out today's page.)
   if std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "only") { std::process::exit(0); }
 
@@ -387,10 +387,34 @@ pub(crate) fn render_crate(
   let mut reader_notes: Vec<String> = Vec::new();
   if !crate::text_oracle::v2::enabled() {
     crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
-  } else if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
-    let note = "RustViz doesn't draw what happens inside async code.";
-    rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note).emit();
-    reader_notes.push(note.to_owned());
+  } else {
+    // (Not for a fn the author hid or asked RustViz to skip.)
+    let line = |d: rustc_hir::def_id::DefId| crate::expr_visitor_utils::span_to_line(&tcx.def_span(d), &tcx);
+    let shown = |d: rustc_hir::def_id::LocalDefId| !hidden_source_lines.contains(&line(d.to_def_id()))
+      && !skip_lines.contains(&line(tcx.typeck_root_def_id(d.to_def_id())));
+    if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
+      reader_notes.push("RustViz doesn't draw what happens inside async code.".to_owned());
+    }
+    let missing: Vec<_> = crate::facts::written_bodies(tcx, &in_target).into_iter()
+      .filter(|d| !tcx.is_closure_like(d.to_def_id()) && shown(*d)).collect();
+    let names = |which: &dyn Fn(rustc_hir::def_id::LocalDefId) -> bool| missing.iter().filter(|d| which(**d))
+      .map(|d| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect::<Vec<_>>();
+    match &names(&|d| crate::portable::left_out(tcx, d))[..] {
+      [] => {}
+      [one] => reader_notes.push(format!("RustViz couldn't draw this function: {one}. Please report it at {}.", crate::ISSUES_URL)),
+      all => reader_notes.push(format!("RustViz couldn't draw these functions: {}. Please report it at {}.", all.join(", "), crate::ISSUES_URL)),
+    }
+    match &names(&|d| !crate::portable::left_out(tcx, d) && crate::portable::too_large(tcx, d))[..] {
+      [] => {}
+      [one] => reader_notes.push(format!("This function is too large for RustViz to draw: {one}.")),
+      all => reader_notes.push(format!("These functions are too large for RustViz to draw: {}.", all.join(", "))),
+    }
+    if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
+      reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
+    }
+    for note in &reader_notes {
+      rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note.clone()).emit();
+    }
   }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
@@ -453,23 +477,11 @@ pub(crate) fn render_crate(
   let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
-  let mut v2_columns=std::collections::BTreeMap::new();
-  if v2 {
-    drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
-    for (&hash,places) in &drawing_columns.column_places {
-      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
-        v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));
-      }
-    }
-    for (&hash,q) in &drawing_columns.synthetic_places {
-      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
-        v2_columns.entry(hash).or_insert_with(||(start.body.index.as_u32(),Vec::new())).1.push(q.clone());
-      }
-    }
-  }
+  if v2 { drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns); }
+  ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
-    match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
+    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {
@@ -488,8 +500,14 @@ pub(crate) fn render_crate(
         if v2 {
           let export = ctx.contract.enabled();
           let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&v2_columns);
+            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
           if export { facts["tooltip_v2"] = audit; }
+          if crate::account::enabled() {
+            let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
+            crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
+            // (The same texts on the trial's lines.)
+            if crate::facts::graph_lines::enabled() { crate::account::write(tcx, None, &graph_marks, &bodies, &crate_facts, ctx.rows.as_ref(), ".lines"); }
+          }
           if let Some(warning) = warning {
             // The driver runs with `--allow warnings`, which drops a plain `warn`.
             rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::ForceWarning, warning.clone()).emit();

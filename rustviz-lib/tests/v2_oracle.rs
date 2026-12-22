@@ -125,7 +125,7 @@ fn v2_holders_match_rustc() {
             check: v.check, line: v.row, var: v.column, text: format!("{} ({})", v.claim, v.why),
         }).collect::<Vec<_>>();
         let mut stats = Stats { programs: 1, claims: found.claims, tested: found.tested, holders: found.tested, violations: found.violations, ..Stats::default() };
-        for (why, n) in found.skips { *stats.skips.entry(why.into()).or_default() += n; }
+        for (why, n) in found.skips { *stats.skips.entry(why).or_default() += n; }
         (violations, stats)
     });
 }

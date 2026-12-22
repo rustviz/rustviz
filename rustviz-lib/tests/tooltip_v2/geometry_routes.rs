@@ -3628,9 +3628,10 @@ fn bump_leaves(head: &mut Option<Box<Node>>) {
 }
 "###,
         |d| {
-            for x in [318.25, 321.75] {
-                guard_rail_piece(d, "6", x, 285., 305., "hollow");
-            }
+            // While `l` is in use rustc refuses even a read of `n` as a whole
+            // (E0502): dots down the middle.
+            assert!(d.descendants().any(|n| n.attribute("data-hash") == Some("6") && n.attribute("class") == Some("lent")
+                && ["x1", "y1", "x2", "y2"].map(|key| coord(n, key)) == [320., 285., 320., 305.]));
             guard_rail_piece(d, "6", 320., 305., 325., "solid");
         },
     );
@@ -4653,14 +4654,13 @@ fn fork_path_guarded_temporary() {
                         .attribute("style")
                         .is_some_and(|s| s.contains("pointer-events: none"))
             };
-            let a = d
-                .descendants()
-                .find(|&n| adjacent(n) && (coord(n, "x2") - x).abs() < 2. && coord(n, "y2") == y)
-                .unwrap();
+            // It is received and moved on one row: both ways part at that
+            // dot, and nothing of the temporary is above it.
             assert!(d.descendants().any(|n| adjacent(n)
-                && coord(n, "x1") == coord(a, "x1")
-                && coord(n, "y1") == coord(a, "y1")
+                && (coord(n, "x1") - x).hypot(coord(n, "y1") - y) < 3.
                 && coord(n, "x2") > x + 10.));
+            assert!(!d.descendants().any(|n| adjacent(n)
+                && (coord(n, "x2") - x).abs() < 3. && coord(n, "y2") == y));
         },
     );
 }
@@ -5912,7 +5912,7 @@ mod late_else;
 #[path = "geometry_routes/box_tail.rs"]
 mod box_tail;
 #[path = "geometry_routes/break_track.rs"]
-mod break_track;
+pub(super) mod break_track;
 #[path = "geometry_routes/nested_exits.rs"]
 mod nested_exits;
 #[path = "geometry_routes/later_tests.rs"]
@@ -5937,3 +5937,5 @@ mod own_lane;
 mod closure_place;
 #[path = "geometry_routes/leaving_sides.rs"]
 mod leaving_sides;
+#[path = "geometry_routes/lent_lane.rs"]
+mod lent_lane;

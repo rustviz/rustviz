@@ -7,7 +7,7 @@ mod parents;
 mod exits;
 pub(super) use exits::exit_pair;
 pub(super) use parents::{dashed_side, owner_rail};
-pub(super) use rails::{exclusive_rail, way_out};
+pub(super) use rails::{exclusive_rail, grey_rail, way_out};
 use crate::facts::table::Init;
 use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
 use roxmltree::Node;
@@ -312,7 +312,7 @@ fn lent_part(hash: u64, ribbon: &Ribbon, (from, to): (i64, i64)) -> Option<(Stri
     let mut count = 0;
     for (class, y, v) in [("solid", top, from), ("lent", from, to), ("solid", to, bottom)] {
         if y < v {
-            let cap = if class == "solid" { cap } else { "" };
+            let cap = if class == "solid" { format!("stroke-dasharray: none;{cap}") } else { String::new() };
             write!(out, r#"<line data-hash="{hash}" class="{class}" x1="{}" y1="{y}" x2="{}" y2="{v}" style="{cap}pointer-events:none"/>"#, at(y), at(v)).ok()?;
             count += 1;
         }

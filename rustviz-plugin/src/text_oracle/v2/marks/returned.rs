@@ -238,6 +238,7 @@ pub(super) fn owners(
     // Sort all edits together and reject overlaps before reindexing.
     let fields = std::mem::take(&mut alternatives.fields);
     let mutable = std::mem::take(&mut alternatives.mutable);
+    let grey = std::mem::take(&mut alternatives.grey);
     let parents = std::mem::take(&mut alternatives.parents);
     let side_hits = std::mem::take(&mut alternatives.side_hits);
     let mut resources = std::mem::take(&mut alternatives.unwind_owners);
@@ -326,6 +327,7 @@ pub(super) fn owners(
     }
     if edits.is_empty()
         && mutable.is_empty()
+        && grey.is_empty()
         && parents.is_empty()
         && fields.is_empty()
         && removed.is_empty()
@@ -441,10 +443,18 @@ pub(super) fn owners(
             }
         }
     }
+    for (index, lent) in grey {
+        if !removed.contains(&index) && done.insert(index) {
+            if let Some(change) = loans::grey_rail(index, nodes, &by_id, lent) {
+                children.extend(change.children);
+                edits.extend(change.edits);
+            }
+        }
+    }
     if xml.contains("data-rv-exit-stub=") {
         for (index, restored) in solid {
             if let Some((change, gone)) = loans::way_out(index, nodes, restored) {
-                if removed.insert(gone) {
+                if gone.iter().all(|&g| removed.insert(g)) {
                     edits.extend(change);
                 }
             }

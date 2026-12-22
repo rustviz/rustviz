@@ -14,6 +14,10 @@ mod temporary_receipts;
 mod shadow_identity;
 #[path = "tooltip_v2/pattern_declarations.rs"]
 mod pattern_declarations;
+#[path = "tooltip_v2/same_row_tests.rs"]
+mod same_row_tests;
+#[path = "tooltip_v2/extern_never.rs"]
+mod extern_never;
 #[path = "tooltip_v2/constructed_members.rs"]
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]
@@ -104,6 +108,10 @@ mod iterator_cardinality;
 mod reference_payload;
 #[path = "tooltip_v2/contrast.rs"]
 mod contrast;
+#[path = "tooltip_v2/two_borrows.rs"]
+mod two_borrows;
+#[path = "tooltip_v2/write_order.rs"]
+mod write_order;
 #[path = "tooltip_v2/historical_claims.rs"]
 mod historical_claims;
 #[path = "tooltip_v2/conditional_exits.rs"]
@@ -1222,7 +1230,8 @@ fn join_does_not_describe_the_replacement_as_unusable() {
         same.iter()
             .map(|r| r["fact"]["kind"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Join", "Drop", "Store"]
+        // Then what u gets on each of the two paths.
+        ["Join", "Drop", "Store", "Handoff", "Handoff"]
     );
     assert!(same[0]["explain"]
         .as_str()
@@ -4889,7 +4898,9 @@ fn replacement_at_the_common_merge_follows_both_arms() {
         .iter()
         .filter(|r| r["mark"].as_str().unwrap().starts_with("v@L29:dot:"))
         .collect::<Vec<_>>();
-    assert_eq!(pair.len(), 2);
+    // The value of each arm arrives with that write, too.
+    assert!(pair[2..].iter().all(|r| r["fact"]["kind"] == "Handoff" && r["delivery"] == "bb26[0]"));
+    assert_eq!(pair.len(), 6);
     for (r, kind, cut) in [(pair[0], "Drop", "bb25[1]"), (pair[1], "Store", "bb26[0]")] {
         assert_eq!(r["fact"]["kind"], kind);
         assert_eq!(r["witness"], format!("Point(At({cut}))"));
@@ -7133,15 +7144,19 @@ fn rc_has_no_deref_mut_and_the_drop_trait_is_not_an_ordinary_call() {
             && r["fact"]["dest"]["name"] == "b"
             && r["explain"]=="b now owns an Rc."
     ));
-    let (_, rows) = render(dir.path(), "c15_09_drop_early");
-    assert!(rows
-        .iter()
-        .any(|r| r["fact"]["to"]["Call"]["explicit_drop"] == true
+    let (svg, rows) = render(dir.path(), "c15_09_drop_early");
+    // The argument moves into std::mem::drop at bb2[5]. A warning
+    // against an explicit destructor call would misdescribe this line.
+    assert!(rows.iter().any(|r| {
+        r["fact"]["to"]["Call"]["explicit_drop"] == true
             && r["fact"]["kind"] == "Move"
-            && r["explain"]
-                .as_str()
-                .unwrap()
-                .contains("Rust forbids calling Drop::drop directly.")));
+            && r["fact"]["source"]["name"] == "c"
+            && r["mark"] == "c>drop@L13:arrow:move"
+            && r["route"] == json!(["bb2[4]", "bb2[5]"])
+            && r["explain"] == "Move from c to drop."
+            && r["brief"] == "Move from c to drop."
+    }));
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
 }
 
 #[test]
@@ -13014,7 +13029,9 @@ fn capture_transfer_argument_and_invocation_end_have_different_witnesses() {
     let index = |id: &str| rows.iter().position(|r| r["body"] == 5 &&
         r["mark"].as_str().unwrap().starts_with(id)).unwrap();
     let (i, j) = (index("v@L20:dot:"), index("v@L22:dot:"));
-    let call = "Inside the closure, move from the captured v to drop. Rust forbids calling Drop::drop directly.";
+    let call = "Inside the closure, move from the captured v to drop.";
+    assert_eq!(rows[i]["fact"]["to"]["Call"]["explicit_drop"], true);
+    assert!(!svg.contains("Rust forbids calling Drop::drop directly."));
     assert_eq!(rows[i]["route"], json!(["bb1[4]", "bb1[5]"]));
     assert_eq!(rows[i]["fact"]["to"]["Call"]["argument"], 1);
     assert_eq!(rows[j]["capture_moved"], "bb1[4]");
@@ -13822,7 +13839,8 @@ fn check_field_at_continue(
     test: &str,
 ) {
     let (jump, lexical) = lines;
-    let mark = format!("{binding}.0@L{jump}:dot:exit_path_drop");
+    // (The number itself only goes out of scope: its guard is dropped.)
+    let mark = format!("{binding}.0@L{jump}:dot:exit_path_scope_end");
     let records = data["records"].as_array().unwrap();
     let echo = records
         .iter()
@@ -13916,14 +13934,11 @@ fn main() {
         true,
     );
     check_field_at_continue(&data, "_g_outer", (13, 16), "bb21[7]", "bb22[0]", "j == 0");
-    // There is no corresponding inner field mark on the continue.
-    // The lexical one must name the jump and test for that pass.
-    let echo = data["records"].as_array().unwrap().iter().find(|r| {
-        r["mark"] == "_g_inner.0@L15:dot:owner_go_out_of_scope"
-            && r["explain"].as_str().unwrap().starts_with("On the continue at L13, ")
-    }).unwrap();
-    assert_eq!(echo["explain"], "On the continue at L13, when j == 0, _g_inner.0 goes out of scope with _g_inner.");
-    assert_eq!(echo["brief"], "On the continue at L13, when j == 0, _g_inner.0 leaves scope with _g_inner.");
+    // The inner guard's number has a mark on the continue as well.
+    let echo = data["records"].as_array().unwrap().iter()
+        .find(|r| r["mark"] == "_g_inner.0@L13:dot:exit_path_scope_end").unwrap();
+    assert_eq!(echo["explain"], "On each pass where j == 0, _g_inner.0 goes out of scope with _g_inner.");
+    assert_eq!(echo["brief"], "On each pass where j == 0, _g_inner.0 leaves scope with _g_inner.");
 }
 
 // The proof keeps operand positions. Only the displayed number
@@ -14934,7 +14949,9 @@ fn result_condition_later_test_in_chain() {
     // _5 is bound on the first Some. Either the None leg of
     // bb4 or the false leg of bb6 takes it to bb10.
     let cases = [
-        ("Point(At(bb8[5]))", "When matching Some and matching Some and n > 0, "),
+        // bb2 takes discriminant(_1), bb4 discriminant((*_6))
+        // after _6 = &mut _2. Both Some edges lead to bb6.
+        ("Point(At(bb8[5]))", "When o and y match Some and n > 0, "),
         ("Point(At(bb10[1]))", "When the first Some matches but a later test fails, "),
     ];
     for (point, heading) in cases {
@@ -15454,16 +15471,22 @@ fn guard_attempt_second_pattern_after_literal_test() {
     let doc=Document::parse(&svg).unwrap();
     let mut dots=doc.descendants().filter(|n|n.attribute("data-rv-id")
         .is_some_and(|s|s.starts_with("b2@L19:dot:")));
-    let dot=dots.next().unwrap();
+    // Each of the guard's two edges ends the loan on its own arm.
+    let mut on=|leg:&str| {
+        let dot=dots.next().unwrap();
+        let key=dot.attribute("data-rv-mark").unwrap();
+        assert!(key.split(';').any(|part|part==leg),"{key}");
+        dot
+    };
+    let (first,second)=(on("g=127.1"),on("g=127.2"));
     assert!(dots.next().is_none());
-    let key=dot.attribute("data-rv-mark").unwrap();
-    assert!(key.split(';').any(|part|part=="g=127.1"),"{key}");
     for attr in [replay::TEXT,replay::BRIEF] {
-        let text=dot.attribute(attr).unwrap();
-        assert!(text.contains("for x") && text.contains("on both paths."),"{text}");
+        let text=first.attribute(attr).unwrap();
+        assert!(text.contains("for x") && !text.contains("both paths"),"{text}");
+        assert!(second.attribute(attr).unwrap().contains("borrow of *b2 ends"));
     }
     let rows=side["records"].as_array().unwrap();
-    for cut in ["Point(At(bb22[1]))","Edge(bb28[4], bb28[5])","Edge(bb22[8], bb29[0])"] {
+    for (dot,cut) in [(first,"Point(At(bb22[1]))"),(first,"Edge(bb28[4], bb28[5])"),(second,"Edge(bb22[8], bb29[0])")] {
         assert!(rows.iter().any(|q|q["witness"]==cut && q["fact"]["loan"]["issue"]=="bb22[1]" &&
             q["mark"]==dot.attribute("data-rv-id").unwrap()),"{cut}");
     }
@@ -17376,6 +17399,10 @@ mod field_loans;
 mod held_loans;
 #[path = "tooltip_v2/arm_lanes.rs"]
 mod arm_lanes;
+#[path = "tooltip_v2/loop_lanes.rs"]
+mod loop_lanes;
+#[path = "tooltip_v2/grey_lanes.rs"]
+mod grey_lanes;
 #[path = "tooltip_v2/exit_spurs.rs"]
 mod exit_spurs;
 #[path = "tooltip_v2/leaving_arms.rs"]

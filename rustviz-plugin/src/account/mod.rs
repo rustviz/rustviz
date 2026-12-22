@@ -1,0 +1,116 @@
+//! Trial (j5923): one ordered account per path, every text a slice of it.
+//! `RV3_ACCOUNT=1` writes the trial's text of each mark beside today's into
+//! the file `RV3_ACCOUNT_OUT`. The figure itself isn't changed.
+//!
+//! `paths`: which test an event depends on, and how that test is named.
+//! `place`: an exact place, and the one function that names it.
+//! `points`: what a reference points to, from the MIR.
+//! `ways`: a question about the graph, answered with the paths it holds on.
+//! `say`: the grammar. One sentence form per kind of event or state.
+//! `page`: joins marks to events and writes the page.
+use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
+use rustc_middle::mir::{Body, Location};
+use rustc_middle::ty::TyCtxt;
+use std::collections::BTreeMap;
+
+mod page;
+mod paths;
+mod place;
+mod points;
+mod say;
+mod ways;
+pub(crate) use page::write;
+
+pub(crate) fn enabled() -> bool {
+    std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")
+}
+
+/// One thing that happens, with its place in the graph.
+pub(crate) struct Event<'a> {
+    pub ev: &'a Ev,
+    pub row: usize,
+    pub order: (usize, usize, u8),
+}
+
+/// One function's account.
+pub(crate) struct Account<'a, 'tcx> {
+    pub tcx: TyCtxt<'tcx>,
+    pub body: &'a Body<'tcx>,
+    pub facts: &'a BodyFacts,
+    /// Source row -> the line number the page prints.
+    pub printed: BTreeMap<usize, usize>,
+    points: BTreeMap<usize, Vec<Location>>,
+    pub events: Vec<Event<'a>>,
+    /// Statements left out because their path has no short name.
+    pub unnamed: std::cell::Cell<usize>,
+    /// Questions with too many different paths: the mark stays silent.
+    pub gave_up: std::cell::Cell<usize>,
+}
+
+impl<'a, 'tcx> Account<'a, 'tcx> {
+    pub fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
+        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default() };
+        for row in &facts.rows {
+            for ev in &row.facts {
+                // What unwinding does isn't told; what never runs has its own sentence.
+                if ev.drop_route == crate::facts::DropRoute::Unwind || facts.dead_blocks.contains(&ev.occurrence.at.block) { continue; }
+                let mut order = ev.order;
+                // A two-phase borrow counts from the call on, after the arguments.
+                if let crate::facts::Fact::Borrow { loan, .. } = ev.fact {
+                    if let Some(at) = facts.activation_sites.get(&loan).filter(|at| at.block == ev.occurrence.at.block) {
+                        order.1 = order.1.max(at.statement_index);
+                    }
+                }
+                a.events.push(Event { ev, row: row.line, order });
+            }
+        }
+        a.events.sort_by_key(|e| (e.row, e.order));
+        a.points = a.row_points();
+        a
+    }
+
+    /// The state at a point of the graph, if the fact layer sampled it.
+    pub fn state_at(&self, at: crate::facts::SegmentPoint) -> Option<&'a State> {
+        self.facts.row_plan_points.get(&at).or_else(|| self.facts.segment_points.get(&at))
+    }
+
+    /// The state just after an event, on its own way on.
+    pub fn after(&self, e: &Event<'_>) -> Option<&'a State> {
+        use crate::facts::SegmentPoint::*;
+        let at = e.ev.occurrence.at;
+        if let Some(to) = e.ev.occurrence.successor {
+            if let Some(s) = self.state_at(Edge { from: at, to }).or_else(|| self.state_at(Before(to))) { return Some(s); }
+        }
+        self.state_at(After(at)).or_else(|| {
+            let row = self.facts.rows.iter().find(|r| r.line == e.row)?;
+            row.arms.is_empty().then_some(&row.after)
+        })
+    }
+
+    pub fn line(&self, row: usize) -> Option<usize> { self.printed.get(&row).copied() }
+
+    /// The type of a place, through fields, variants, elements and references.
+    pub fn ty(&self, p: &PlaceId) -> Option<rustc_middle::ty::Ty<'tcx>> {
+        use crate::facts::EndProjection as P;
+        use rustc_middle::ty::TyKind;
+        let mut ty = self.tcx.erase_and_anonymize_regions(self.body.local_decls.get(p.local)?.ty);
+        let mut variant = None;
+        for step in &p.projection {
+            ty = match (step, ty.kind()) {
+                (P::Downcast(v), _) => { variant = Some(*v); continue; }
+                (P::Deref, _) => ty.builtin_deref(true)?,
+                (P::Field(f), TyKind::Tuple(fields)) => *fields.get(*f)?,
+                (P::Field(f), TyKind::Closure(_, args)) => *args.as_closure().upvar_tys().get(*f)?,
+                (P::Field(f), TyKind::Adt(d, args)) => {
+                    let v = rustc_abi::VariantIdx::from_usize(variant.unwrap_or(0));
+                    d.variants().get(v)?.fields.iter().nth(*f)?.ty(self.tcx, args)
+                }
+                (P::Index(_) | P::ConstantIndex { .. }, _) => ty.builtin_index()?,
+                (P::Subslice { .. }, _) => ty,
+                _ => return None,
+            };
+            variant = None;
+        }
+        Some(self.tcx.erase_and_anonymize_regions(ty))
+    }
+}

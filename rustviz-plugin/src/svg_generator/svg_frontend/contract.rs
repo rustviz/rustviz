@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::*;
-use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, EndEndpoint, EndReason, Lender, ModelBoundary, Permission};
+use crate::facts::permission::Permission;
+use crate::facts::effects::EffectKind as Fx;
+use crate::facts::draw_model::{Arrow, ArrowRecord, EndEndpoint, EndReason, Lender, ModelBoundary};
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
 use crate::svg_generator::hover_messages as hm;
@@ -246,7 +248,7 @@ pub(crate) struct Census {
     /// M0 item 7: the transfer's semantic identity and its disposition by
     /// that identity ("emitted", "folded:<why>", "unresolved:<why>").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub effect: Option<crate::facts::draw_model::EffectId>,
+    pub effect: Option<crate::facts::effects::EffectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disposition: Option<String>,
     /// Exact carrying SVG element (kind, column hash, event detail). A
@@ -595,7 +597,7 @@ pub(crate) fn take(&mut self) -> Option<serde_json::Value> {
         for ix in &self.index {
             let modeled = out.identity.iter().any(|i| i.body == ix.body_name);
             for (row, ev) in &ix.drops {
-                use crate::facts::draw_model::{EffectId, EffectSlot, EffectKind};
+                use crate::facts::effects::{EffectId, EffectSlot, EffectKind};
                 use crate::facts::schema::{DropHow, TempValue};
                 let (label, how, slot) = match &ev.fact {
                     Fact::Drop { path, how, .. } => (crate::expr_visitor_utils::display_text(path), *how, ev.place.clone()),
@@ -607,7 +609,7 @@ pub(crate) fn take(&mut self) -> Option<serde_json::Value> {
                 };
                 let no_op = how == DropHow::NothingToDrop;
                 let route = if ev.drop_route == crate::facts::schema::DropRoute::Unwind { "unwind" } else { "normal" };
-                let effect = EffectId { body: crate::facts::draw_model::BodyId::new(ix.def_id, ix.body_name.clone()), occurrence: ev.occurrence,
+                let effect = EffectId { body: crate::facts::effects::BodyId::new(ix.def_id, ix.body_name.clone()), occurrence: ev.occurrence,
                     slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role: if matches!(ev.fact, Fact::TempDrop { .. }) { EffectKind::TempDrop } else { EffectKind::Drop } };
                 if out.census.iter().any(|c| c.rule == "CENSUS.DROP" && c.effect.as_ref() == Some(&effect)) { continue; }
                 // (D41, D46.3: a closure body's unwind-only drop is an
@@ -2390,7 +2392,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // (An operand staged for a call is the call's own transfer.)
         let consumer: Vec<&ArrowRecord> = own.iter().flat_map(|r| &r.operand_of)
             .flat_map(|(call, operand)| body.model.arrow_records.iter().filter(move |c| c.effect.as_ref().is_some_and(|e|
-                e.occurrence == *call && e.slot == crate::facts::draw_model::EffectSlot::Operand(*operand))))
+                e.occurrence == *call && e.slot == crate::facts::effects::EffectSlot::Operand(*operand))))
             .collect();
         let recs: Vec<&ArrowRecord> = own.iter().copied().chain(consumer.iter().copied()).collect();
         // G4: a transport of this effect (the flow service's, by its fact
@@ -2453,7 +2455,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // tr2: where the reference a borrow makes is kept, when that isn't
         // its written destination (`stored_keepers`): the holder role.
         let loan = recs.iter().filter_map(|r| r.loan).chain(match &id.slot {
-            crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }).next();
+            crate::facts::effects::EffectSlot::Loan(l) => Some(l.loan), _ => None }).next();
         let keepers = if loan_kind.is_some() {
             let calls = recs.iter().filter(|r| r.loan == loan).filter_map(|r| match &r.arrow {
                 Arrow::Borrow { holder, .. } => holder.call_at(),
@@ -2517,7 +2519,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             // (D23: a loan a `match` or `if let` makes for its scrutinee is
             // held by that construct where no binding holds it yet.)
             if let Some(construct) = recs.iter().filter_map(|r| r.loan).chain(match &id.slot {
-                crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }).find_map(|l| body.scrutinee_loans.get(&l)) {
+                crate::facts::effects::EffectSlot::Loan(l) => Some(l.loan), _ => None }).find_map(|l| body.scrutinee_loans.get(&l)) {
                 destinations.push((*construct).to_owned());
             }
             // (D19: an operator's borrow, named by the expression written.)
@@ -2564,7 +2566,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // not drawn, stays owed.)
         let limitation = (status == "dest_unnamed").then(|| {
             let source = own.iter().find_map(|r| r.source_place.as_ref()).or(match &id.slot {
-                crate::facts::draw_model::EffectSlot::Place(p) => Some(p), _ => None });
+                crate::facts::effects::EffectSlot::Place(p) => Some(p), _ => None });
             if source.is_some_and(|p| body.try_payloads.contains_key(&p.local)) { Some("try_value") }
             else if body.model.union_reads.contains(&id.occurrence.at) { Some("union_field") }
             else { None }
@@ -2639,7 +2641,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
     // expansion takes (`format_args!` into `println!`), and a desugared
     // call's (`index`, `deref`, `next`, `branch`): the transfer census has
     // the written place's own effect.
-    for (arrow_id, r) in body.model.arrow_records.iter().enumerate().filter(|(_, r)| r.effect.as_ref().is_none_or(|e| matches!(e.slot, crate::facts::draw_model::EffectSlot::Result)) && r.from_call.is_some() && r.call_result.is_some()) {
+    for (arrow_id, r) in body.model.arrow_records.iter().enumerate().filter(|(_, r)| r.effect.as_ref().is_none_or(|e| matches!(e.slot, crate::facts::effects::EffectSlot::Result)) && r.from_call.is_some() && r.call_result.is_some()) {
         let row = super::arrow_row(&r.arrow);
         let (callee, to) = match &r.arrow {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (body.model.endpoint_wording(from).to_owned(), body.model.endpoint_wording(to).to_owned()),
@@ -2751,8 +2753,8 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
 /// temporaries' own census items (results, drops) cover them.
 #[allow(clippy::too_many_arguments)]
 fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, panel: &dyn Fn(usize) -> Option<usize>, row: usize, from: &str, to: &str,
-    id: &crate::facts::draw_model::EffectId, runs: bool, census_req: &dyn Fn(&'static str, &[&str]) -> Req) {
-    let loan = match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None };
+    id: &crate::facts::effects::EffectId, runs: bool, census_req: &dyn Fn(&'static str, &[&str]) -> Req) {
+    let loan = match &id.slot { crate::facts::effects::EffectSlot::Loan(l) => Some(l.loan), _ => None };
     let ends: Vec<usize> = body.model.ends.iter().enumerate().filter(|(_, e)| e.occurrence == id.occurrence && Some(e.loan) == loan).map(|(i, _)| i).collect();
     // (Where the drawing puts it: the row of the boundary the model
     // attaches it to, else its occurrence's, else the fact's.)
@@ -2762,7 +2764,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     let (lender, holder) = (endpoint(from).filter(|l| !l.starts_with('<')), endpoint(to).filter(|h| !h.starts_with('<')));
     // (D14: a caller's loan doesn't end in the callee; there, the holder
     // stops using it, or never uses it, and the caller's borrow goes on.)
-    let caller = matches!(&id.slot, crate::facts::draw_model::EffectSlot::Loan(l) if l.origin == "caller");
+    let caller = matches!(&id.slot, crate::facts::effects::EffectSlot::Loan(l) if l.origin == "caller");
     // (STATIC.F1, D34: a constant's reference is no loan; nothing ends.)
     // (tr2: also a reborrow through a reference to constant data only,
     // `longest(.., string2)` with `string2 = "xyz"`: no variable is lent.)
@@ -2917,7 +2919,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
 /// arrives from the caller: its binding's mark on its row says so, or the
 /// mark D46's homes put the statement on.
 fn param_arrival(&mut self, body: &SingleBody, panel: &dyn Fn(usize) -> Option<usize>, row: usize, to: &str,
-    id: &crate::facts::draw_model::EffectId, census_req: &dyn Fn(&'static str, &[&str]) -> Req) {
+    id: &crate::facts::effects::EffectId, census_req: &dyn Fn(&'static str, &[&str]) -> Req) {
     let var = crate::expr_visitor_utils::display_text(to);
     // (tr2: a sentence tagged with it names the binding and the caller.)
     let _ = census_req("from_caller", &[]);
@@ -2959,7 +2961,7 @@ pub(crate) fn transport_stmt(body: &SingleBody, index: usize) -> String {
     crate::facts::draw_model::sites::transport_stmt(body.function.body.index.as_u32(), index)
 }
 
-fn try_stmt(body: &SingleBody, id: &crate::facts::draw_model::EffectId) -> String {
+fn try_stmt(body: &SingleBody, id: &crate::facts::effects::EffectId) -> String {
     crate::facts::draw_model::sites::try_stmt(body.function.body.index.as_u32(), id)
 }
 

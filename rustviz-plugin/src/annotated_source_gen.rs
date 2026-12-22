@@ -22,6 +22,8 @@ use crate::expr_visitor_utils::{
 use crate::row_space::RowOf;
 mod occurrences;
 pub(crate) use occurrences::Occurrences;
+pub(crate) mod words;
+use words::{CodeLines, Word};
 
 /// The std macros whose arguments the renderer traces as uses (the
 /// formatting macros and the assertion macros). Their expansions are
@@ -125,7 +127,7 @@ impl<'tcx> Visitor<'tcx> for UserArgs<'tcx> {
 struct BodyAnnotator<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     source_map: &'a BTreeMap<usize, String>,
-    annotated_lines: &'a mut BTreeMap<usize, Vec<String>>,
+    annotated_lines: &'a mut CodeLines,
     id_map: &'a HashMap<String, usize>,
     cols: &'a BodyColumnIndex,
     drawing: &'a mut DrawingColumns,
@@ -140,7 +142,7 @@ pub fn annotate_body<'tcx>(
     tcx: TyCtxt<'tcx>,
     hir_body: &'tcx hir::Body<'tcx>,
     source_map: &BTreeMap<usize, String>,
-    annotated_lines: &mut BTreeMap<usize, Vec<String>>,
+    annotated_lines: &mut CodeLines,
     id_map: &HashMap<String, usize>,
     cols: &BodyColumnIndex,
     drawing: &mut DrawingColumns,
@@ -162,8 +164,8 @@ pub fn annotate_body<'tcx>(
     };
     let owner = hir_body.value.hir_id.owner.def_id;
     if let Some(ident) = crate::facts::declared_static(tcx, owner) {
-        if let Some((hash, name)) = cols.by_static.get(&owner.to_def_id()) {
-            annotator.annotate_src(name.clone(), ident.span, false, *hash);
+        if let Some((hash, _)) = cols.by_static.get(&owner.to_def_id()) {
+            annotator.annotate_src(ident.span, false, *hash);
         }
     }
     for param in hir_body.params {
@@ -251,12 +253,12 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
         candidates.next().is_none().then_some(only)
     }
 
-    fn annotate_src(&mut self, name: String, s: Span, is_func: bool, hash: u64) {
-        self.annotate_token(name, s, is_func, hash, None);
+    fn annotate_src(&mut self, s: Span, is_func: bool, hash: u64) {
+        self.annotate_token(s, is_func, hash, None);
     }
 
     fn annotate_token(
-        &mut self, name: String, s: Span, is_func: bool, hash: u64, field: Option<(HirId, bool)>,
+        &mut self, s: Span, is_func: bool, hash: u64, field: Option<(HirId, bool)>,
     ) {
         // A `// rustviz: skip` variable has no column, so a colour for it
         // would match nothing on the timeline (#1313): leave it plain.
@@ -270,46 +272,26 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
             return;
         }
         let line: usize = span_to_line(&s, &self.tcx);
-        let mut line_contents = match self.source_map.get(&line) {
-            Some(c) => c.clone(),
-            None => return,
-        };
+        let Some(text) = self.source_map.get(&line) else { return };
         if self.tcx.row_of(s).0 != line {
             return;
         }
-        let Some((left, right)) =
-            crate::utils::span_line_bytes(self.tcx.sess.source_map(), s, &line_contents)
-        else {
-            return;
-        };
-        let shown = match line_contents.get(left..right) {
-            Some(text) if !is_func || crate::text_oracle::v2::enabled() => text.to_owned(),
-            _ => name,
-        };
-        let replace_with: String = crate::utils::tspan_markup(&shown, hash, is_func);
-        line_contents.replace_range(left..right, &replace_with);
-        let Some(v) = self.annotated_lines.get_mut(&line) else {
-            return;
-        };
+        let Some((from, to)) = crate::utils::span_line_bytes(self.tcx.sess.source_map(), s, text) else { return };
+        let word = Word { from, to, hash, function: is_func };
         // A closure's name-only fallback must not nest another colour
         // inside its enclosing body's typed annotation. Either visit
         // may happen first. Keep the exact HIR field in its own slot.
-        if let Some((id, resolved)) = field {
-            if let Some((row, slot, typed)) = self.drawing.field_tokens.get_mut(&id) {
-                if *row == line && !*typed && resolved {
-                    v[*slot] = line_contents;
-                    *typed = true;
-                }
-                return;
-            }
-            if !v.contains(&line_contents) {
-                self.drawing.field_tokens.insert(id, (line, v.len(), resolved));
-                v.push(line_contents);
-            }
+        let Some((id, resolved)) = field else {
+            self.annotated_lines.add(line, word);
             return;
-        }
-        if !v.contains(&line_contents) {
-            v.push(line_contents);
+        };
+        if let Some((row, slot, typed)) = self.drawing.field_tokens.get_mut(&id) {
+            if *row == line && !*typed && resolved {
+                self.annotated_lines.set(line, *slot, word);
+                *typed = true;
+            }
+        } else if let Some(slot) = self.annotated_lines.add(line, word) {
+            self.drawing.field_tokens.insert(id, (line, slot, resolved));
         }
     }
 
@@ -321,7 +303,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
             if crate::text_oracle::v2::enabled() {
                 if let Some((label,token))=macro_token(self.tcx,expr.span) {
                     if let Some(&hash)=self.drawing.functions.get(&fn_key(&label)) {
-                        self.annotate_src(label,token,true,hash);
+                        self.annotate_src(token,true,hash);
                     }
                 }
             }
@@ -439,7 +421,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     _ => self.drawing.functions.get(&fn_key(&name)).copied(),
                 };
                 if let Some(hash) = hash {
-                    self.annotate_src(name, p.span, is_func, hash);
+                    self.annotate_src(p.span, is_func, hash);
                 }
             }
             ExprKind::Call(fn_expr, fn_args) => match fn_expr.kind {
@@ -483,7 +465,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     _ => {
                         if let Some(fn_name) = hirid_to_var_name(fn_expr.hir_id, &self.tcx) {
                             if let Some(&hash) = self.drawing.functions.get(&fn_key(&fn_name)) {
-                                self.annotate_src(fn_name, fn_expr.span, true, hash);
+                                self.annotate_src(fn_expr.span, true, hash);
                             }
                         }
                         for a in fn_args.iter() {
@@ -517,7 +499,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                                         token = s.ident.span;
                                     }
                                 }
-                                self.annotate_src(fn_name, token, true, hash);
+                                self.annotate_src(token, true, hash);
                             }
                         }
                         None => self.annotate_expr(fn_expr),
@@ -537,7 +519,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     };
                     if let Some(&hash) = self.drawing.functions.get(op_name) {
                         let op_span = expr.span.with_hi(expr.span.lo() + BytePos(1));
-                        self.annotate_src(op_name.to_owned(), op_span, true, hash);
+                        self.annotate_src(op_span, true, hash);
                     }
                 }
             }
@@ -551,14 +533,14 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     .or_else(|| overloaded_comparison(expr, &self.tcx).map(|(op, _)| op));
                 if let Some(op_name) = op_name {
                     if let Some(&hash) = self.drawing.functions.get(op_name) {
-                        self.annotate_src(op_name.to_owned(), op.span, true, hash);
+                        self.annotate_src(op.span, true, hash);
                     }
                 }
             }
             ExprKind::MethodCall(name_and_generic_args, rcvr, args, _) => {
                 let fn_name = name_and_generic_args.ident.as_str().to_owned();
                 if let Some(&hash) = self.drawing.functions.get(&fn_key(&fn_name)) {
-                    self.annotate_src(fn_name, name_and_generic_args.ident.span, true, hash);
+                    self.annotate_src(name_and_generic_args.ident.span, true, hash);
                 }
                 for arg in args.iter() {
                     self.annotate_expr(arg);
@@ -583,7 +565,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         let field = (crate::body_columns::event_fields()
                             && matches!(rcvr.kind, ExprKind::Field(..)))
                             .then_some((rcvr.hir_id, true));
-                        self.annotate_token(rcvr_name, rcvr.span, false, hash, field);
+                        self.annotate_token(rcvr.span, false, hash, field);
                     } else {
                         self.annotate_expr(rcvr);
                     }
@@ -601,7 +583,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 let op_name = op.node.as_str();
                 if self.tcx.typeck(expr.hir_id.owner).is_method_call(expr) {
                     if let Some(&hash) = self.drawing.functions.get(op_name) {
-                        self.annotate_src(op_name.to_owned(), op.span, true, hash);
+                        self.annotate_src(op.span, true, hash);
                     }
                 }
             }
@@ -629,7 +611,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     if let Some(hash) = column
                         .or_else(|| self.id_map.get(field.ident.as_str()).map(|h| *h as u64))
                     {
-                        self.annotate_src(field.ident.to_string(), field.ident.span, false, hash);
+                        self.annotate_src(field.ident.span, false, hash);
                     }
                     self.annotate_expr(field.expr);
                 }
@@ -645,7 +627,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 {
                     let field = crate::body_columns::event_fields()
                         .then_some((expr.hir_id, column.is_some()));
-                    self.annotate_token(ident.to_string(), ident.span, false, hash, field);
+                    self.annotate_token(ident.span, false, hash, field);
                 }
                 self.annotate_expr(exp);
             }
@@ -724,9 +706,8 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_local(&mut self, loc: &'tcx LetStmt<'tcx>) {
         match loc.pat.kind {
             PatKind::Binding(_, hir_id, ident, _) => {
-                let lhs_var: String = self.bindings.binding_name(&self.tcx, hir_id);
                 if let Some((hash, _)) = self.cols.binding(hir_id) {
-                    self.annotate_src(lhs_var, ident.span, false, hash);
+                    self.annotate_src(ident.span, false, hash);
                 }
                 if let Some(exp) = loc.init {
                     self.annotate_expr(exp);
@@ -763,9 +744,8 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_pat(&mut self, pat: &Pat<'_>) {
         match pat.kind {
             PatKind::Binding(_, hir_id, ident, sub) => {
-                let name = self.bindings.binding_name(&self.tcx, hir_id);
                 if let Some((hash, _)) = self.cols.binding(hir_id) {
-                    self.annotate_src(name, ident.span, false, hash);
+                    self.annotate_src(ident.span, false, hash);
                 }
                 if let Some(p) = sub {
                     self.annotate_pat(p);

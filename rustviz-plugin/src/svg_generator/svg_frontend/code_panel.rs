@@ -70,12 +70,8 @@ pub fn render_code_panel(
     // The line number shown on each visual row (index 0 unused), `None`
     // on the rows added here or before (`rv_attrs::finalize`).
     let mut row_lines: Vec<Option<usize>> = vec![None];
-    // Threaded through per-line `highlight()` calls so a `/* … */`
-    // that doesn't close on its opening line keeps subsequent lines
-    // styled as a comment until we see the matching `*/`.
-    let mut in_block_comment = false;
-    for line in annotated_lines {
-        let line_string = syntax::highlight(&expand_tabs(line), &mut in_block_comment);
+    let annotated_lines: Vec<String> = annotated_lines.map(expand_tabs).collect();
+    for line_string in syntax::highlight(&annotated_lines) {
         let is_synthetic_blank = synthetic_blank_rows.contains(&iter_idx);
         let mut data = BTreeMap::new();
         data.insert("X_VAL".to_string(), x.to_string());

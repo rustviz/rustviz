@@ -25,7 +25,7 @@ pub(super) struct LoansData<'a, 'tcx> {
     pub(super) terminal_ends: BTreeSet<(Location, usize)>,
     pub(super) ended_edges: BTreeSet<(Location, Location, usize)>,
     pub(super) outlives_body: BTreeSet<BorrowIndex>,
-    pub(super) exec_order: crate::facts::draw_model::exec::ExecOrder,
+    pub(super) exec_order: crate::facts::exec::ExecOrder,
 }
 
 impl<'a, 'tcx> LoansData<'a, 'tcx> {
@@ -459,7 +459,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         terminal_ends: BTreeSet::new(),
         ended_edges: BTreeSet::new(),
         outlives_body: BTreeSet::new(),
-        exec_order: crate::facts::draw_model::exec::ExecOrder::build_from_body(body),
+        exec_order: crate::facts::exec::ExecOrder::build_from_body(body),
     }
 }
 
@@ -1050,7 +1050,7 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
             push(evs, (row, ev));
         }
     }
-    let exec_order = crate::facts::draw_model::exec::ExecOrder::build_from_body(body);
+    let exec_order = crate::facts::exec::ExecOrder::build_from_body(body);
     // (The rows each callee, by its item name, is called on.)
     let call_rows = |name: &str| -> BTreeSet<usize> {
         body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)).filter_map(|(bb, data)| match &data.terminator().kind {

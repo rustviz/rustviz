@@ -12,10 +12,12 @@ use super::timeline_panel::{
 
 #[derive(Default)]
 pub(crate) struct RenderCtx {
-    /// Function tokens actually linked in the source panel. Failure to
-    /// read the source leaves all fallback glyphs in place.
-    pub(crate) source_functions: Option<std::collections::HashSet<u64>>,
-    pub(crate) v2_rows:BTreeMap<usize,(usize,i64)>,
+    /// The code panel's lines and the words in them.
+    pub(crate) code: crate::annotated_source_gen::words::CodeLines,
+    /// The functions with a word in the code panel.
+    pub(crate) source_functions: std::collections::HashSet<u64>,
+    /// The figure's rows, once the code panel is laid out.
+    pub(crate) rows: Option<crate::row_space::SvgRows>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
     pub(crate) bindings: BindingNameCache,
     /// Single-source body models for the crate (replaces `single::BODIES`).
@@ -27,6 +29,12 @@ pub(crate) struct RenderCtx {
     pub(crate) header_bindings: BTreeMap<u64, String>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
+    /// The elements described so far (`rv_attrs::Drawing::slot`).
+    pub(crate) drawing: super::rv_attrs::Drawing,
+    /// The page's columns: each one's body (`DefIndex`) and places.
+    pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::facts::PlaceId>)>,
+    /// The finished page's marks (`rv_attrs::finalize`).
+    pub(crate) marks: crate::facts::marks::Marks,
     /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).
     pub(crate) contract: ContractState,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).

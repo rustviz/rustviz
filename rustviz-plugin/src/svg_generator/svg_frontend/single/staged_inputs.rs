@@ -36,9 +36,10 @@ fn alternatives(rs: &RenderState<'_>, a: &SingleDot, b: &SingleDot) -> bool {
     let earlier = bindings(a);
     let later = bindings(b);
     let order = &model.exec_order;
+    // (In one pass of a loop around them: the next one starts anew.)
     let disjoint = a.at.iter().all(|&x| {
         b.at.iter()
-            .all(|&y| !order.can_reach(x, y) && !order.can_reach(y, x))
+            .all(|&y| !order.acyclic_reaches(x, y) && !order.acyclic_reaches(y, x))
     });
     earlier.len() == 1
         && earlier == later
@@ -46,7 +47,7 @@ fn alternatives(rs: &RenderState<'_>, a: &SingleDot, b: &SingleDot) -> bool {
         && earlier
             .first()
             .and_then(|s| s.at)
-            .is_some_and(|join| a.at.iter().chain(&b.at).all(|&p| order.can_reach(p, join)))
+            .is_some_and(|join| a.at.iter().chain(&b.at).all(|&p| order.acyclic_reaches(p, join)))
 }
 
 pub(super) fn place(rs: &mut RenderState<'_>, arrows: &mut ModelArrows) {

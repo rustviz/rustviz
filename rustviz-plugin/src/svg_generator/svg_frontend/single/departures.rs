@@ -2,7 +2,8 @@
 //! opposite side of an existing fork when its path would otherwise
 //! cover another exit or a continuing arm.
 use super::*;
-use crate::facts::draw_model::{ExitKind, PlaceModel};
+use crate::facts::exits::ExitKind;
+use crate::facts::draw_model::PlaceModel;
 
 pub(super) fn separate(
     place: &PlaceModel,
@@ -201,7 +202,7 @@ pub(super) fn entered_body(
             inactive_arm: None,
             own_row: true,
             rows: (row(fork)?.0, row(start)?.0),
-            provenance: String::new(),
+            provenance: None,
         },
         is_jump: false,
         sites: (None, None),

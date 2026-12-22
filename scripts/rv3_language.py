@@ -514,7 +514,6 @@ rules("return",
     r"The function returns a @perm reborrow of (?:&(?:mut )?)?@obj",
 )
 rules("drop",
-    r"Rust forbids calling Drop::drop directly",
     r"Rust drops @obj (?:only )?if its drop flag is set",
     r"Rust drops @obj here if @item is @tag",
 )

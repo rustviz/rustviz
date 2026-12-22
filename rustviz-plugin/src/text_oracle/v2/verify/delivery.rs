@@ -1371,7 +1371,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     let t = match ty.kind() {
                         ty::Tuple(ts) => ts.iter().nth(i)?,
                         ty::Adt(d, args) if d.is_struct() => {
-                            d.non_enum_variant().fields.get(f)?.ty(self.tcx, args)
+                            crate::facts::type_parts::field_ty(self.tcx, self.mir, d.non_enum_variant().fields.get(f)?, args)
                         }
                         _ => return None,
                     };
@@ -3186,7 +3186,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     _ => false,
                 }
             });
-            let row = if g.row == 0 {
+            let row = if role == "dot" && !g.source_side && !g.receipt {
+                g.row.max(self.written_row(at))
+            } else if g.row == 0 {
                 self.tcx.row_of(self.mir.source_info(at).span).0
             } else {
                 g.row

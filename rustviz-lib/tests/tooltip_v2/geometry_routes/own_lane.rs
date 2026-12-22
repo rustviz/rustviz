@@ -129,10 +129,10 @@ fn own_lane_beside_the_arm_that_ends_the_reference() {
 }
 "#,
         |d| {
-            // The way into the `else` parts above the mark where the first
-            // arm ends it.
+            // The way into the `else` leaves from the mark on the `if`. That
+            // the first arm ends it there is in the mark's words.
             let (ends, used) = (id_on(d, "m", 3), id_on(d, "m", 10));
-            assert!(leads(d, &id_on(d, "m", 2), &used, &[&ends]));
+            assert!(leads(d, &ends, &used, &[]));
             // Its own line has nothing where the first arm ended it.
             let (x, _) = dots(d, "m", 3)[0];
             let (_, y) = dots(d, "o", 5)[0];
@@ -266,7 +266,7 @@ fn own_lane_of_an_else_if_reaches_the_outer_join() {
 }
 
 #[test]
-fn own_lane_leaves_above_the_other_paths_end() {
+fn own_lane_leaves_from_the_other_paths_end() {
     inspect_turn(
         "ends_into_the_else",
         r#"fn panics(o: Option<i32>, s: &mut String) {
@@ -279,10 +279,10 @@ fn own_lane_leaves_above_the_other_paths_end() {
 }
 "#,
         |d| {
-            // `m` ends at L3 only on the way into the `else`.
+            // `m` ends at L3 only on the way into the `else`: the mark's
+            // words say so. The other way leaves from that mark.
             let (ends, used) = (id_on(d, "m", 3), id_on(d, "m", 7));
-            assert!(leads(d, &id_on(d, "m", 2), &used, &[&ends]));
-            assert!(!leads(d, &ends, &used, &[]));
+            assert!(leads(d, &ends, &used, &[]));
         },
     );
 }

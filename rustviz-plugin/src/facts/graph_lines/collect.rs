@@ -3,7 +3,9 @@ use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
 use super::states::{accesses, is_part, type_of, until, writable, Act, Made, Point, States};
 use crate::body_columns::DrawingColumns;
-use crate::facts::draw_model::exits::{ExitPoint, ExitTarget};
+use super::marks::Meaning;
+use crate::facts::effects::{BodyId, EffectId};
+use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
 use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
@@ -16,8 +18,8 @@ use rustc_middle::ty::TyCtxt;
 use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) {
-    let graph = graph(tcx, bwf, facts, jumps, drawing);
+pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> crate::facts::marks::Marks {
+    let (graph, meaning) = graph(tcx, bwf, facts, jumps, drawing);
     let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
     let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     let name = format!("{name}.b{}", graph.body);
@@ -29,6 +31,7 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, 
     out("lines", super::lines::to_text(&drawn));
     let dashes = match std::env::var("RV3_GRAPH_LINES_DASH").as_deref() { Ok("one") => super::svg::Dashes::One, Ok("other") => super::svg::Dashes::Other, _ => super::svg::Dashes::Two };
     out("svg", super::svg::render(&graph, &drawn, dashes).text);
+    super::marks::marks(&graph, &drawn, &meaning)
 }
 
 /// A part of a value that is put together at a point.
@@ -79,7 +82,7 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
     out
 }
 
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
     let runs = View::RuntimeNormal.visible(body);
@@ -238,6 +241,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &accesses, &points, made, barred);
+    let id = BodyId::new(facts.def_id, facts.func.clone());
+    let mut columns = Vec::new();
     for hash in hashes {
         let rap = &drawing.timelines[&hash].resource_access_point;
         if matches!(rap, ResourceAccessPoint::Function(_)) { continue; }
@@ -253,6 +258,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // place in any body, only its row.)
             g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
                 enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
+            columns.push((Vec::new(), Vec::new()));
             continue;
         };
         let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
@@ -301,9 +307,26 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
             if !asserts { mark(at[&body.terminator_loc(bb)], "never"); }
         }
+        // Which event each mark is, by the compiler's identity: what the facts
+        // have at its point, on its place or a part of one of them.
+        let mut events: Vec<Option<EffectId>> = vec![None; marks.len()];
+        for ev in facts.rows.iter().flat_map(|r| &r.facts) {
+            if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
+            let of = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
+            let (Some(place), Some(&node)) = (of, at.get(&ev.occurrence.at)) else { continue };
+            if !column.iter().any(|c| is_part(c, place) || is_part(place, c)) { continue; }
+            let what: &[&str] = match &ev.fact {
+                Fact::Init { .. } | Fact::Repoint { .. } => &["init", "change"], Fact::Move { .. } => &["move", "part", "use"], Fact::Copy { .. } => &["copy", "use"],
+                Fact::Borrow { .. } => &["borrow", "use"], Fact::Drop { .. } | Fact::TempDrop { .. } => &["drop"], Fact::ScopeEnd { .. } => &["scope"], _ => continue,
+            };
+            let own = EffectId::of(tcx, body, facts, ev, &id);
+            if events.iter().flatten().any(|e| *e == own) { continue; }
+            if let Some(i) = (0..marks.len()).find(|&i| marks[i].node == node && events[i].is_none() && what.contains(&marks[i].what.as_str())) { events[i] = Some(own); }
+        }
         g.columns.push(Column { name, hash, reference: reference.to_owned(),
             places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
+        columns.push((column, events));
     }
-    g
+    (g, Meaning { points: points.iter().map(|p| p.at).collect(), columns })
 }

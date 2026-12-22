@@ -3,6 +3,7 @@
 use super::*;
 mod book_scope;
 mod constructed_members;
+mod matched_input;
 mod pointer_input;
 
 mod converted_argument;
@@ -342,7 +343,7 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     // so replay can still require the exact same transfer.
     if matches!(proof.fact(),Fact::CopyBehavior{..}|Fact::ReferenceType{..}){return None}
     if matches!(proof.execution.phrase,Some(Phrase::CommonScope|Phrase::CommonEmpty|Phrase::GuardLoan{..}|Phrase::GuardExits|
-        Phrase::EitherScope|Phrase::ScopeAfterQuestion{..}|Phrase::EitherOutcome|Phrase::FirstMatch{..}|Phrase::FirstMatchEnd|
+        Phrase::EitherScope|Phrase::ScopeAfterQuestion{..}|Phrase::EitherOutcome|Phrase::SharedPattern{..}|Phrase::FirstMatch{..}|Phrase::FirstMatchEnd|
         Phrase::TrueMove|Phrase::FalseMove|Phrase::Unavailable|Phrase::EitherMove)){return None}
     let path=match proof.execution.binding_case{
         Some(true)=>Some("After initialization, ".to_owned()),
@@ -727,6 +728,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
                     });
                 }
             }
+            if matched_input::has_unnamed(&visible) {return None}
             match visible.as_slice(){
                 []=>return None,
                 [(_,_,only)]=>return displayed_path(proof,Some(only)),
@@ -736,6 +738,11 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         },
         Some(Cue::AssertFailure { mac }) => format!("If this {mac}! fails, "),
         Some(Cue::AssertSuccess { .. }) => return None,
+        Some(Cue::Enum {
+            choice: Choice::Variant(v),
+            tested: Some(input),
+            ..
+        }) => format!("When {}, ", matched_input::single(input,v)?),
         Some(Cue::Enum {
             choice: Choice::Variant(v),
             ..
@@ -851,6 +858,23 @@ fn question_succeeds(proof: &verify::Proven) -> String {
 
 fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:bool, exhausted:Option<verify::NestedLoop>) -> Option<String> {
     if let Some(condition)=last_direct_condition(proof,terms) {return Some(condition)}
+    if matched_input::repeated_place(terms) {
+        return matched_input::repeated(proof,terms)
+    }
+    // Preserve all three decisions of an else-if let chain. The two
+    // failed/successful outcomes cannot be grouped as a shared variant.
+    if let [(_,_,Cue::Boolean { tested, value:false }),
+            (_,_,Cue::Enum { tested:Some(x), choice:Choice::Variant(a), .. }),
+            (_,_,Cue::Enum { tested:Some(y), choice:Choice::Variant(b), .. })] = terms {
+        if let (Some(x), Some(y)) = (x.place(),y.place()) {
+            if x.name != y.name && a != b
+                && [&tested.name,&x.name,&y.name,a,b]
+                    .iter().all(|s|s.split_whitespace().count()==1) {
+                return Some(format!("When {} is false, {} matches {a} and {} matches {b}, ",
+                    tested.name,x.name,y.name));
+            }
+        }
+    }
     // The successful '?' prerequisites remain in the checked path.
     // Explain the local reason the right operand is evaluated.
     if proof.execution.lazy_rhs {
@@ -938,10 +962,12 @@ fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:
             (
                 Cue::Enum {
                     choice: Choice::Variant(x),
+                    tested: None,
                     ..
                 },
                 Cue::Enum {
                     choice: Choice::Variant(y),
+                    tested: None,
                     ..
                 },
             ) => {
@@ -1014,7 +1040,8 @@ fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:
     }
     let mut parts = Vec::new();
     let mut anonymous = false;
-    for (_, _, term) in terms {
+    let mut tail = terms.iter().peekable();
+    while let Some((_, _, term)) = tail.next() {
         let part = match term {
             Cue::LiteralTest { value, .. } => format!("the Boolean constant tests {value}"),
             Cue::CallTest { written, value:true, .. } if compact => written.clone(),
@@ -1037,6 +1064,36 @@ fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:
                 format!("the comparison is {value}")
             }
             Cue::Enum{choice:Choice::AwaitReady,..}=>".await completes".to_string(),
+            Cue::Enum {
+                choice: Choice::Variant(v),
+                tested: Some(input),
+                ..
+            } => {
+                // Keep each proven subject. Group adjacent successes only
+                // when the tests select the same variant and the places
+                // have distinct names.
+                let Some(place)=input.place() else {
+                    parts.push(matched_input::single(input,v)?);
+                    continue;
+                };
+                let mut names = vec![place.name.as_str()];
+                while let Some((_, _, Cue::Enum {
+                    choice: Choice::Variant(next), tested: Some(other), ..
+                })) = tail.peek() {
+                    let Some(other)=other.place() else {break;};
+                    if v != next || names.contains(&other.name.as_str()) {
+                        break;
+                    }
+                    names.push(other.name.as_str());
+                    tail.next();
+                }
+                match names.as_slice() {
+                    [only] => format!("{only} matches {v}"),
+                    [first, second] => format!("{first} and {second} match {v}"),
+                    [first @ .., last] => format!("{} and {last} match {v}", first.join(", ")),
+                    [] => return None,
+                }
+            }
             Cue::Enum {
                 choice: Choice::Variant(v),
                 subjects: Some(pair),
@@ -1855,6 +1912,31 @@ fn slice_condition(size: &SliceLength, value: bool) -> String {
     }
 }
 
+// Two borrows of one place: name the reference whose borrow ends, and
+// what the place is still borrowed through on that side.
+fn beside_words(c:&verify::Contrast,two:&verify::Beside,loan:&Loan,kind:&str,ended:&str)->(String,String){
+    let p=&loan.source.name;
+    let which=two.which(loan);
+    let head=match (&c.ended,c.chain_test_line) {
+        (_,Some(line))=>format!("When the test on L{line} finds None"),
+        (Cue::Enum{choice:Choice::Variant(v),..},_)=>format!("When Rust matches {v}"),
+        (Cue::Boolean{..}|Cue::Comparison{..},_)=>
+            format!("In the branch where {}",ended.strip_prefix("when ").unwrap_or(ended)),
+        (Cue::Enum{choice:Choice::Continue,..},_)=>"When ? succeeds".into(),
+        (Cue::Enum{choice:Choice::Residual,..},_)=>"When ? takes the early exit".into(),
+        _=>format!("W{}",&ended[1..]),
+    };
+    let first=format!("{head}, the {kind} borrow of {p} {which} ends.");
+    let rest=match &two.remains {
+        Some((q,Some(r)))=>format!(" {} stays borrowed through {}.",q.name,r.name),
+        Some((q,None))=>format!(" {} stays borrowed.",q.name),
+        None=>String::new(),
+    };
+    let both=format!("{first}{rest}");
+    let text=if both.split_whitespace().count()<=25 {both} else {first};
+    (text.clone(),text)
+}
+
 // Both outcomes are part of one proposition, without an arm
 // qualifier that would restrict the mark to one of the outcomes.
 fn outcome(cue: &Cue) -> String {
@@ -2319,10 +2401,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 Destination::Return if proof.execution.poll.is_some()=>"the future’s output".into(),
                 Destination::Return=>"the return value".into(),
             };
-            let restriction=if matches!(to,Destination::Call{explicit_drop:true,..}){
-                " Rust forbids calling Drop::drop directly."
-            }else{""};
-            (format!("{verb} from {subject} to {target}.{restriction}"),format!("{verb} from {from} to {target}.{restriction}"))
+            (format!("{verb} from {subject} to {target}."),format!("{verb} from {from} to {target}."))
         }
         Parameter{dest,part:Some(field),..}=>{
             let number=field.arg;
@@ -3017,13 +3096,18 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let c=proof.contrast.as_ref().unwrap();
             let (a,b)=(outcome(&c.ended),outcome(&c.continues));
             let (k,p)=(noun(loan.kind),&loan.source.name);
+            if let Some(two)=c.beside.as_ref().filter(|_|c.guard.is_none()) {
+                return beside_words(c,two,loan,k,&a);
+            }
             let text=if let Some(guard)=&c.guard {
                 let condition=if let Some([(l,x),(r,y)])=&guard.operands {
                     format!("When {} is {x} and {} is {y}, ",l.name,r.name)
                 } else {
                     guard_failed(guard.line)
                 };
-                format!("{condition}the {k} borrow of {p} ends here.")
+                // The caption after this sentence starts with "It".
+                let which=c.beside.as_ref().map_or(String::new(),|two|format!(" {}",two.which(loan)));
+                format!("{condition}the {k} borrow of {p}{which} ends here.")
             }else if let Some(line)=c.chain_test_line {
                 format!("At the test on L{line}, the {k} borrow of {p} ends for None. For Some it lasts past that test.")
             }else{
@@ -5467,6 +5551,16 @@ pub(super) enum Phrase{
     GuardLoan{binding:String},
     GuardExits,
     EitherScope,
+    SharedPattern {
+        subject: String,
+        variant: String,
+        #[serde(serialize_with="location")]
+        test: Location,
+        #[serde(serialize_with="location")]
+        bind: Location,
+        #[serde(serialize_with="location")]
+        split: Location,
+    },
     FirstMatch {
         written:String,
         #[serde(serialize_with="location")]
@@ -5749,6 +5843,10 @@ impl Phrase{
                         format!("{head}{name}.0 moved out and {name}.1 is dropped. Then {name} leaves scope.")),
                     End=>(format!("{head}{name} goes out of scope."),format!("{head}{name} leaves scope.")),
                 }
+            }
+            (Self::SharedPattern{subject,variant,..},Fact::StorageEnd{..})=>{
+                let head=format!("When {subject} matches {variant},");
+                (head.clone(),head)
             }
             (Self::FirstMatch{written,..},Fact::StorageEnd{..})=>{
                 let head=format!("When {written} returns Some,");

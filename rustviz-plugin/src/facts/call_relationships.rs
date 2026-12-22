@@ -434,7 +434,7 @@ pub(super) fn project<'tcx>(
             Projection::Field(i) => {
                 let field = match ty.ty.kind() {
                     TyKind::Adt(def, args) => def.variant(ty.variant_index.unwrap_or(rustc_abi::FIRST_VARIANT))
-                        .fields.get(rustc_abi::FieldIdx::from_usize(i))?.ty(tcx, args),
+                        .fields.get(rustc_abi::FieldIdx::from_usize(i)).map(|f| crate::facts::type_parts::field_ty(tcx, body, f, args))?,
                     TyKind::Tuple(fields) => fields.get(i).copied()?,
                     _ => return None,
                 };
@@ -461,13 +461,19 @@ fn return_payloads<'tcx>(
     for (index, variant) in def.variants().iter_enumerated().rev() {
         let base = Place::from(RETURN_PLACE).project_deeper(&[ProjectionElem::Downcast(Some(variant.name), index)], tcx);
         for (field, ty) in variant.fields.iter_enumerated().rev() {
-            work.push((base.project_deeper(&[ProjectionElem::Field(field, ty.ty(tcx, args))], tcx), variant.name.to_string()));
+            work.push((base.project_deeper(&[ProjectionElem::Field(field, crate::facts::type_parts::field_ty(tcx, body, ty, args))], tcx), variant.name.to_string()));
         }
     }
     let mut results = Vec::new();
+    let mut holds = super::direct_holders::HoldsReference::default();
+    let mut references = 0;
     while let Some((place, variant)) = work.pop() {
-        match place.ty(&body.local_decls, tcx).ty.kind() {
+        let ty = place.ty(&body.local_decls, tcx).ty;
+        if !holds.any(tcx, body, ty) { continue; }
+        match ty.kind() {
             TyKind::Ref(..) => {
+                references += 1;
+                if references > super::direct_holders::MAX_SLOTS { return Vec::new(); }
                 if let Some(sources) = return_sources(tcx, body, blocks, None, place) {
                     results.push(ReturnPayload { projection: projection(&place.projection).unwrap(), variant, sources, lender: None });
                 }
@@ -479,7 +485,7 @@ fn return_payloads<'tcx>(
             }
             TyKind::Adt(def, args) if def.is_struct() => {
                 for (i, field) in def.non_enum_variant().fields.iter_enumerated().rev() {
-                    work.push((place.project_deeper(&[ProjectionElem::Field(i, field.ty(tcx, args))], tcx), variant.clone()));
+                    work.push((place.project_deeper(&[ProjectionElem::Field(i, crate::facts::type_parts::field_ty(tcx, body, field, args))], tcx), variant.clone()));
                 }
             }
             _ => {}

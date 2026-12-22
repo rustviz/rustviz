@@ -2,7 +2,7 @@
 //! one column. A scrutinee drop and a payload move need not both run.
 use super::break_routes::ink;
 use super::*;
-use crate::facts::draw_model::{EffectId, EffectSlot};
+use crate::facts::effects::{EffectId, EffectSlot};
 use crate::facts::draw_model::{branch_key, LaneSpan};
 
 pub(super) fn payload(
@@ -182,7 +182,8 @@ pub(super) fn split(
         return;
     };
     let x = last.1.x1;
-    let y = if start == cut { top - 16 } else { top };
+    // (Received and moved on one row, the two ways part at that one dot.)
+    let y = top;
     let bottom = last.1.y2;
     let r = x + 20.;
     if bottom - y < 40 || r + 6. > rs.width as f64 {
@@ -206,12 +207,7 @@ pub(super) fn split(
     entry.sites.1 = last.5 .0;
     let mut exit = make(low, base);
     exit.sites.0 = last.5 .1;
-    let mut segments = vec![entry, exit];
-    if start == cut {
-        let target = (x, top as f64);
-        rs.strokes.push((fork, target));
-        segments.push(make(fork, target));
-    }
+    let segments = vec![entry, exit];
     let (owner_key, is_member) = arm_panel_key(cc.data);
     rs.pending_strokes.push(PendingStroke::Arm(PendingArm {
         owner_key,
@@ -517,7 +513,7 @@ pub(super) fn separate(
         if d.dead || d.exit_spur || !leaves && !quiet && !released_exit(d, bodies) && (!d.events.contains(&"exit_path_drop")
             || !d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
             || d.identity.effects.is_empty()
-            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())))) {
+            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::effects::EffectSlot::Place(p) if !p.projection.is_empty())))) {
             continue;
         }
         let Some(mut path) = path_at(d, pending, false) else {
@@ -656,7 +652,7 @@ fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
     let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
         return false;
     };
-    use crate::facts::draw_model::ExitKind;
+    use crate::facts::exits::ExitKind;
     let mut exits: Vec<_> = body.model.exit_points.iter().filter(|e| e.row == *row).collect();
     if exits.is_empty() {
         // The row plan can place a departure below the line that writes it,
@@ -1178,7 +1174,7 @@ pub(super) fn terminals(
                     .map(String::as_str)
                     != Some("None")
                 || !body.model.exit_points.iter().any(|e| {
-                    e.kind == crate::facts::draw_model::ExitKind::Continue
+                    e.kind == crate::facts::exits::ExitKind::Continue
                         && e.route
                             .last()
                             .is_some_and(|r| branch_key(r.branch) == key && r.index == arm.arm)

@@ -269,6 +269,12 @@ fn says(m: &Mark, text: &str) -> bool {
     [&m.tip, &m.brief].into_iter().any(|t| straight(t).contains(text))
 }
 
+/// Whether a timeline panel shows `line`: for the facts' own controls.
+pub fn panel_shows(line: Line, svg: &str) -> bool {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    shows(line, &marks::marks(svg), &geometry::parse(&doc))
+}
+
 /// Whether the figure shows `line`.
 fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
     // A column's strokes between a row and the next. A grey stroke only
@@ -282,6 +288,8 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
     let readable = |m: &Mark, row: usize| {
         (state(m, "full_privilege") || state(m, "partial_privilege")) && !m.dashed_at(row)
     };
+    // A dot's place. (A few dots are drawn without a circle.)
+    let spot = |d: &Mark| d.spot.unwrap_or((d.xs.0, d.ys.0));
     let on = |kind: &str, var: &str, line: usize| -> Vec<&Mark> {
         marks.iter().filter(|m| m.kind == kind && m.label == var && m.line == line).collect()
     };
@@ -323,9 +331,9 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         NoStop(var, line) => on("stop_bar", var, line).is_empty(),
         Clear(var, line) => {
             let dots = on("dot", var, line);
-            !dots.is_empty() && !dots.iter().any(|d| marks.iter().any(|s| matches!(s.kind.as_str(), "line" | "branch_line")
-                && s.label != var && s.xs.1 - s.xs.0 < 5.0 && s.xs.0 - 1.0 <= d.xs.0 && d.xs.0 <= s.xs.1 + 1.0
-                && s.ys.0 <= d.ys.0 && d.ys.0 <= s.ys.1))
+            !dots.is_empty() && !dots.iter().map(|d| spot(d)).any(|(x, y)| marks.iter().any(|s| matches!(s.kind.as_str(), "line" | "branch_line")
+                && s.label != var && s.xs.1 - s.xs.0 < 5.0 && s.xs.0 - 1.0 <= x && x <= s.xs.1 + 1.0
+                && s.ys.0 <= y && y <= s.ys.1))
         }
         HeaderClear(var) => {
             let mut headers = marks.iter().filter(|m| m.kind == "header" && m.label == var).filter_map(|m| m.header).peekable();
@@ -338,16 +346,17 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         }
         SameLane(var, a, b) => {
             let (a, b) = (on("dot", var, a), on("dot", var, b));
-            !b.is_empty() && b.iter().all(|b| a.iter().any(|a| (a.xs.0 - b.xs.0).abs() < 1.0))
+            !b.is_empty() && b.iter().all(|b| a.iter().any(|a| (spot(a).0 - spot(b).0).abs() < 1.0))
         }
         NoLooseDot(var, line) => on("dot", var, line).iter().all(|d| {
+            let (x, y) = spot(d);
             marks.iter().any(|s| matches!(s.kind.as_str(), "line" | "branch_line") && s.var == d.var
-                && s.xs.0 - 1.0 <= d.xs.0 && d.xs.0 <= s.xs.1 + 1.0 && s.ys.0 - 1.0 <= d.ys.0 && d.ys.0 <= s.ys.1 + 1.0)
+                && s.xs.0 - 1.0 <= x && x <= s.xs.1 + 1.0 && s.ys.0 - 1.0 <= y && y <= s.ys.1 + 1.0)
         }),
         Arrow(from, to, line) => on("arrow", from, line).iter().any(|m| m.to_label.as_deref() == Some(to)),
         OtherLane(var, a, b) => {
             let (a, b) = (on("dot", var, a), on("dot", var, b));
-            !a.is_empty() && !b.is_empty() && !b.iter().any(|b| a.iter().any(|a| (a.xs.0 - b.xs.0).abs() < 1.0))
+            !a.is_empty() && !b.is_empty() && !b.iter().any(|b| a.iter().any(|a| (spot(a).0 - spot(b).0).abs() < 1.0))
         }
         Told(var, line) => on("dot", var, line).iter().any(|m| !m.tip.is_empty()),
         ReadOnly(var, a, b) => (a..b).all(|row| {
@@ -355,10 +364,10 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             !s.is_empty() && s.iter().all(|m| m.hollow && readable(m, row))
         }),
         NoLoneDot(var, line) => {
-            let near = |(a, b): (f64, f64), (x, y): (f64, f64)| a - 6.0 <= y && x <= b + 6.0;
+            let near = |(a, b): (f64, f64), at: f64| a - 6.0 <= at && at <= b + 6.0;
             on("dot", var, line).iter().all(|d| !d.tip.is_empty()
                 || marks.iter().any(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.var == d.var
-                    && near(m.xs, d.xs) && near(m.ys, d.ys))
+                    && near(m.xs, spot(d).0) && near(m.ys, spot(d).1))
                 || marks.iter().any(|m| m.kind == "arrow" && m.line == d.line
                     && (m.var == d.var || m.to.as_ref() == Some(&d.var))))
         }

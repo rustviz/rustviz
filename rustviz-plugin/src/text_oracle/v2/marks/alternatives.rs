@@ -13,6 +13,9 @@ pub(in super::super) struct Paint {
     pub(super) empty_forks:BTreeSet<usize>,
     pub(in super::super) fields: BTreeMap<usize, verify::FieldWrite>,
     pub(in super::super) mutable: BTreeMap<usize, Option<i64>>,
+    /// Lanes beside rows their path does not run: lent mutably there
+    /// (`true`), or free to change.
+    pub(in super::super) grey: BTreeMap<usize, bool>,
     pub(in super::super) parents: BTreeSet<usize>,
     pub(super) side_hits: BTreeSet<usize>,
     initializers: BTreeMap<(u32, Local), Initializer>,

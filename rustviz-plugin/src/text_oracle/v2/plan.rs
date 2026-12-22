@@ -1,9 +1,8 @@
 //! The sole adapter for drawing identities. Never parse a label or
 //! reverse engineer an arrow from its apparent ends.
 use super::*;
-use crate::facts::draw_model::{
-    sites::SiteOrigin, Arrow, BodyModel, EffectId, EffectKind, EffectSlot, Endpoint,
-};
+use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
+use crate::facts::draw_model::{sites::SiteOrigin, Arrow, BodyModel, Endpoint};
 use claims::{ArrowId, LaneId, SiteId};
 mod exit_dot;
 
@@ -136,7 +135,7 @@ impl<'a> Plan<'a> {
     }
     // Only a lookup key. Verification checks the actual MIR assignment
     // and BorrowIndex or reborrow region at this exact issue.
-    fn loan(&self, e: &crate::facts::draw_model::EffectId) -> Option<LoanSite> {
+    fn loan(&self, e: &crate::facts::effects::EffectId) -> Option<LoanSite> {
         let EffectSlot::Loan(id) = &e.slot else {
             return None;
         };
@@ -1212,14 +1211,14 @@ impl<'a> Plan<'a> {
                             l.source == crate::facts::schema::LoanSource::Caller
                                 && l.lender_local == Some(p.local)
                         }) {
-                            let end = crate::facts::draw_model::EffectId {
+                            let end = crate::facts::effects::EffectId {
                                 body: model.body_id.clone(),
                                 occurrence: crate::facts::schema::Occurrence {
                                     at,
                                     successor: None,
                                     exit: None,
                                 },
-                                slot: EffectSlot::Loan(crate::facts::draw_model::LoanId {
+                                slot: EffectSlot::Loan(crate::facts::effects::LoanId {
                                     body: model.body_id.clone(),
                                     loan: l.loan,
                                     origin: "caller",
@@ -1945,7 +1944,7 @@ pub(super) fn detached(
     }
     let start = rustc_middle::mir::START_BLOCK.start_location();
     let base = Domain {
-        body: crate::facts::draw_model::BodyId::new(f.def_id, f.func.clone()),
+        body: crate::facts::effects::BodyId::new(f.def_id, f.func.clone()),
         mark: MarkRef::Operand(start),
         view: View::Borrowck,
         window: Window::At,

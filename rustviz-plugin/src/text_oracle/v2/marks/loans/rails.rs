@@ -151,6 +151,66 @@ pub(in super::super) fn exclusive_rail(
     })
 }
 
+/// A dashed lane whose place can be changed has an owner's dashes, down its
+/// middle. One that is lent mutably has the dots of a loan. What was drawn
+/// before stays as the target.
+pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &BTreeMap<&str, usize>, lent: bool) -> Option<Change> {
+    let n = *nodes.get(index)?;
+    let token = n.attribute("data-rv-mark")?;
+    let MarkHandle::Stroke { hash, .. } = MarkHandle::parse(token)? else {
+        return None;
+    };
+    let ribbon = Ribbon::from_polygon(n)?;
+    let id = n.attribute("data-rv-id")?;
+    let part = |name: &str| by_id.get(format!("{id}/{name}").as_str()).map(|&i| nodes[i]);
+    // An owner's lane is one line, and has its dashes already.
+    let (pieces, width) = match part("line") {
+        Some(line) => (vec![line], 5.),
+        None => {
+            let mut pieces = vec![part("side1")?, part("side2")?];
+            pieces.extend(["bevel1", "bevel2"].into_iter().filter_map(part));
+            (pieces, 1.5)
+        }
+    };
+    if !lent && pieces.len() == 1 {
+        return None;
+    }
+    let mut edits = Vec::new();
+    for piece in pieces {
+        let class = piece.attribute_node("class")?;
+        let style = piece.attribute_node("style")?;
+        if !piece.has_tag_name("line") || piece.attribute("data-rv-state") != n.attribute("data-rv-state")
+            || style.value() != "stroke-dasharray: 4 4;"
+        {
+            return None;
+        }
+        let (listens, hits) = match class.value() {
+            "hollow tooltip-trigger" | "solid tooltip-trigger" => ("tooltip-trigger", "stroke"),
+            "hollow" | "solid" => ("", "none"),
+            _ => return None,
+        };
+        edits.push((class.range(), format!(r#"class="{listens}""#)));
+        edits.push((style.range(), format!(r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:{width}px;pointer-events:{hits}""#)));
+    }
+    let ((x, y), (u, v)) = ribbon.center;
+    // A bend of thick dashes has a round joint. Dots have none.
+    let joint = |n: &&Node<'_, '_>| {
+        let at = |key| n.attribute(key).and_then(number);
+        n.has_tag_name("line") && !n.has_attribute("data-rv-id") && n.attribute("class") == Some("solid")
+            && n.attribute("data-hash").and_then(|h| h.parse().ok()) == Some(hash)
+            && [at("x1"), at("x2")] == [Some(x); 2] && [at("y1"), at("y2")] == [Some(y); 2]
+    };
+    if let Some(joint) = nodes.iter().filter(|_| lent).find(joint) {
+        edits.push((joint.attribute_node("style")?.range(), r#"style="stroke: none; pointer-events: none;""#.to_owned()));
+    }
+    let (look, dash) = if lent { ("lent", "") } else { ("solid", "stroke-dasharray: 4 4;") };
+    let end = n.range().end;
+    edits.push((end..end, format!(
+        r#"<line data-hash="{hash}" class="{look}" x1="{x}" y1="{y}" x2="{u}" y2="{v}" style="{dash}pointer-events:none"/>"#
+    )));
+    Some(Change { edits, children: vec![(index, 1)] })
+}
+
 /// A way out of this rail, painted beside it with two bare lines. Up to the
 /// exit's move the value is as writable there as on the rail: `break rc;`
 /// could follow `rc.push('x')`. Give the edits, and the line that goes.
@@ -158,7 +218,7 @@ pub(in super::super) fn way_out(
     index: usize,
     nodes: &[Node<'_, '_>],
     restored: Option<i64>,
-) -> Option<(Vec<Edit>, usize)> {
+) -> Option<(Vec<Edit>, Vec<usize>)> {
     let n = *nodes.get(index)?;
     let hash = n.attribute("data-hash").or_else(|| {
         n.children().find(|t| t.is_element())?.attribute("data-hash")
@@ -182,8 +242,10 @@ pub(in super::super) fn way_out(
             && !t.has_attribute("data-rv-id")
             && t.attribute("style").is_some_and(|s| s.contains("stroke-dasharray: none;"))
     };
-    (0..nodes.len().saturating_sub(1)).find_map(|i| {
-        let (a, b) = (nodes[i], nodes[i + 1]);
+    let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
+    // The two lines as one, from `from` to `to`.
+    let filled = |i: usize| {
+        let (a, b) = (*nodes.get(i)?, *nodes.get(i + 1)?);
         if !bare(a) || !bare(b) || a.parent() != b.parent() {
             return None;
         }
@@ -194,16 +256,25 @@ pub(in super::super) fn way_out(
         {
             return None;
         }
-        let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
         let (from, to) = (middle(p, r), middle(q, s));
-        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
-            return None;
-        }
         let mut edits = vec![(a.attribute_node("class")?.range(), r#"class="solid""#.to_owned())];
         for (key, value) in [("x1", from.0), ("y1", from.1), ("x2", to.0), ("y2", to.1)] {
             edits.push((a.attribute_node(key)?.range(), format!(r#"{key}="{value}""#)));
         }
         edits.push((b.range(), String::new()));
-        Some((edits, i + 1))
+        Some((edits, from, to))
+    };
+    (0..nodes.len()).find_map(|i| {
+        let (mut edits, from, to) = filled(i)?;
+        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
+            return None;
+        }
+        let mut gone = vec![i + 1];
+        // (A way over to the other lane of a fork is drawn in two halves.)
+        if let Some((more, ..)) = filled(i + 2).filter(|(_, next, _)| near(next.0, to.0) && near(next.1, to.1)) {
+            edits.extend(more);
+            gone.push(i + 3);
+        }
+        Some((edits, gone))
     })
 }

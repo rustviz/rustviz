@@ -420,9 +420,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
         node: roxmltree::Node<'_, '_>,
         at: Location,
     ) -> Option<()> {
-        use crate::facts::draw_model::{
-            sites::effect_token, BodyId, EffectId, EffectKind, EffectSlot,
-        };
+        use crate::facts::effects::{BodyId, EffectId, EffectKind, EffectSlot};
+        use crate::facts::draw_model::sites::effect_token;
         use crate::facts::Occurrence;
         use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
         let MarkHandle::Arrow { body, to, .. } =

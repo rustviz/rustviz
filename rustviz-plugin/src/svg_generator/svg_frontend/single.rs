@@ -47,11 +47,14 @@ use super::*;
 use crate::svg_generator::data::BreakAlt;
 use crate::svg_generator::data::ApproxNote;
 use crate::facts::syntax_notes::{BodyAnnotation, BodyNote, SyntaxEffectKind as AnnKind, SyntaxIngredient as Ingredient};
-use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, Endpoint, BodyModel, EffectId, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
+use crate::facts::permission::Permission;
+use crate::facts::effects::{EffectId, EffectKind as Fx};
+use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, Endpoint, BodyModel, CellRef, Interval, Lender, ModelBoundary, PlaceBranch, Selection};
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use crate::facts::{SegmentPoint, PlaceId};
 use crate::facts::call_relationships::CallId;
 use super::titles::{self, ColumnIndex, SideFacts};
+use super::super::rv_attrs::{Identity, Provenance, Stands};
 use super::super::statement::{Clause, ClauseTag, NoElseKind, PathQualifier, Statement, StmtKind, render_clauses, render_qualifiers_head, strip_html_spans};
 use crate::facts::place_wording::PlacePhrase;
 use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
@@ -295,8 +298,8 @@ pub(crate) struct SingleBody {
     /// lane goes over to that arm there.
     pub later_tests: Vec<(BranchId, usize, Location)>,
     /// The last test of a condition that goes on below the row of its fork,
-    /// by the arm it fails into, with its row. (Of `&&`: an earlier test can
-    /// fail into the same arm.)
+    /// by the arm it goes over to, with its row: the `else` of `a && b`, the
+    /// body of `a || b`.
     pub last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
@@ -566,7 +569,7 @@ pub(crate) fn array_copies<'tcx>(
         if installed.next().is_some() || !loan.holder_stores.iter().any(|st| stored(st) && st.complete) { continue; }
         let Some(lender_local) = loan.lender_local else { continue };
         let read_only = if column(loan) {
-            tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty).is_freeze(tcx, typing_env)
+            crate::facts::type_parts::is_freeze(tcx, typing_env, tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty))
         } else if bare_deref(loan) && loan.through.is_some() { false } else { continue };
         let active = &bindings[&location];
         let restrictions: BTreeSet<String> = facts.loans.iter().filter(|l| l.runs && l.source == LoanSource::Borrow
@@ -917,7 +920,7 @@ impl SingleBody {
     /// path from the panic's, and stays.
     pub(super) fn vacuous_exit(&self, exit: Exit) -> bool {
         self.sole_return && exit == Exit::Return
-            && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::draw_model::ExitKind::Diverge)
+            && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::exits::ExitKind::Diverge)
     }
 
     /// vfix14a2 (NC5): the D10 condition of a `break` (`exit`, written on
@@ -956,7 +959,7 @@ impl SingleBody {
     /// row's exits of its kind it is isn't known (`exit_words` holds the
     /// row's exits when it has several of a kind): "one of the `break`s".
     pub(super) fn row_exit_text(&self, exit: Exit, row: usize) -> String {
-        use crate::facts::draw_model::ExitKind;
+        use crate::facts::exits::ExitKind;
         let kind = match exit {
             Exit::BreakLoop | Exit::BreakBlock => ExitKind::Break,
             Exit::Continue => ExitKind::Continue,
@@ -988,8 +991,8 @@ fn ends_differ(ends: &[&crate::facts::ScopeEnd]) -> bool {
 /// its row: its kind, where it goes, and its arm's test where that arm is
 /// an `if` on a plain boolean place (the place as written, and its value).
 pub(crate) struct ExitWords {
-    kind: crate::facts::draw_model::ExitKind,
-    target: crate::facts::draw_model::exits::ExitTarget,
+    kind: crate::facts::exits::ExitKind,
+    target: crate::facts::exits::ExitTarget,
     test: Option<(String, bool)>,
 }
 
@@ -1092,7 +1095,7 @@ impl SingleBody {
     /// has another exit of its kind (`exit_words`), said on `row` (the row
     /// the caller names it on) and its written column.
     fn exit_words_at(&self, at: Option<(usize, usize)>, row: usize) -> Option<(String, Option<(LoopExitKind, usize)>)> {
-        use crate::facts::draw_model::{exits::ExitTarget, ExitKind};
+        use crate::facts::exits::{ExitTarget, ExitKind};
         let at = at?;
         let w = self.exit_words.get(&at)?;
         let col = at.1;
@@ -1119,8 +1122,8 @@ impl SingleBody {
 /// selects its innermost arm where that arm is an `if` on a plain boolean
 /// place ("If c is true and the function returns through the `return` at
 /// L107:C23"). Other exits keep `Exit::condition`'s row-only words.
-pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::draw_model::exits::ExitPoint]) -> BTreeMap<(usize, usize), ExitWords> {
-    use crate::facts::draw_model::ExitKind;
+pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::exits::ExitPoint]) -> BTreeMap<(usize, usize), ExitWords> {
+    use crate::facts::exits::ExitKind;
     use rustc_hir::{ExprKind, UnOp};
     // (The tested place of an `if`'s arm, as written, and whether that arm
     // runs when it is true.)
@@ -1169,10 +1172,10 @@ pub(crate) struct BreakValue {
 /// that switch is itself inside the `break`.
 pub(crate) fn break_values<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts,
-    points: &[crate::facts::draw_model::exits::ExitPoint],
+    points: &[crate::facts::exits::ExitPoint],
 ) -> BTreeMap<rustc_middle::mir::Location, BreakValue> {
     let mut out: BTreeMap<rustc_middle::mir::Location, BreakValue> = BTreeMap::new();
-    for p in points.iter().filter(|p| p.kind == crate::facts::draw_model::ExitKind::Break) {
+    for p in points.iter().filter(|p| p.kind == crate::facts::exits::ExitKind::Break) {
         for &at in &p.own {
             if out.get(&at).is_some_and(|v| v.size <= p.own.len()) { continue; }
             let test = crate::facts::draw_model::bool_test(tcx, body, facts, at.block, true)
@@ -1384,7 +1387,7 @@ pub(crate) fn exit_scope_locals(
 
 /// The permission a cell shows (`draw_model`'s rule, which is private).
 fn permission_of(cell: crate::facts::table::RowCell<'_>) -> Permission {
-    crate::facts::draw_model::Drawn::of(cell).permission()
+    crate::facts::permission::Drawn::of(cell).permission()
 }
 
 /// The adapter for annotation lookup: every boundary's HIR ancestry.
@@ -1649,7 +1652,7 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
 /// can't be reached from the start without running that `return`'s own
 /// code (its `_0 = …` store): `fn f(b: Box<String>) -> String { return *b; }`.
 fn sole_return(body: &rustc_middle::mir::Body<'_>, model: &BodyModel) -> bool {
-    use crate::facts::draw_model::ExitKind;
+    use crate::facts::exits::ExitKind;
     use rustc_middle::mir::{TerminatorKind, START_BLOCK};
     let mut exits = model.exit_points.iter().filter(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try));
     let (Some(only), None) = (exits.next(), exits.next()) else { return false };
@@ -2051,6 +2054,7 @@ fn guard_arm_info<'tcx>(
                 && !matches!(body.basic_blocks[succ].terminator().kind, TerminatorKind::Unreachable)
         }).collect()
     };
+    let v2 = crate::text_oracle::v2::enabled();
     let mut bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
     for ((branch_key, arm_idx), (branch_hir, gblocks)) in &guard_blocks {
         let mut past: BTreeSet<BasicBlock> = BTreeSet::new();
@@ -2063,7 +2067,7 @@ fn guard_arm_info<'tcx>(
             .map(|s| s.edge.switch.block)
             .filter(|bb| !gblocks.contains(bb) && !any_guard_switch.contains(bb))
             // (A test that only a failed guard leads to is no way past it.)
-            .filter(|bb| past.contains(bb))
+            .filter(|bb| !v2 || past.contains(bb))
             .collect();
         if switch_blocks.is_empty() { continue; }
         // Blocks reachable from this match's pattern switches without entering `gblocks`.
@@ -2093,7 +2097,7 @@ fn guard_arm_info<'tcx>(
         if let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), span, .. }) = tcx.hir_node(*branch_hir) {
             let entry = |a: usize| facts.switches.iter().any(|s| s.branch == Some(*branch_hir) && s.arm == Some(a));
             let last = arms.len() - 1;
-            if last != *arm_idx && !entry(last) {
+            if v2 && last != *arm_idx && !entry(last) {
                 let entries: BTreeSet<BasicBlock> = facts.switches.iter()
                     .filter(|s| s.branch == Some(*branch_hir) && s.arm.is_some())
                     .map(|s| s.edge.successor).collect();
@@ -2140,7 +2144,7 @@ fn guard_arm_info<'tcx>(
         // scope bookkeeping, `StorageDead`s, the guard's false edge carries
         // with the body's span too.)
         // (`=> format!(..)`: the arm's body is the macro's call as written.)
-        let body_span = arm.body.span.source_callsite();
+        let body_span = if v2 { arm.body.span.source_callsite() } else { arm.body.span };
         let in_body = |span: rustc_span::Span| { let span = span.source_callsite(); !span.is_dummy() && body_span.contains(span) };
         let own: BTreeSet<BasicBlock> = body.basic_blocks.iter_enumerated()
             .filter(|(_, data)| !data.is_cleanup)
@@ -2533,7 +2537,7 @@ fn best_stroke_across_with(strokes: &[PendingStroke], hash: u64, row: usize, pat
                 if arm.hash != hash || !paths.allows(arm.branch, arm.arm) { continue; }
                 for (si, ps) in arm.segments.iter().enumerate() {
                     // A connector has no statement home of its own.
-                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
+                    if ps.seg.paint_only && ps.seg.provenance.is_none() { continue; }
                     if ps.is_jump || state_is_gray(&ps.seg.state) { continue; }
                     if (ps.seg.p2.0 - ps.seg.p1.0).abs() < 1e-6 && (ps.seg.p2.1 - ps.seg.p1.1).abs() < 1e-6 { continue; }
                     let (a, b) = ps.seg.rows;
@@ -2560,7 +2564,7 @@ struct StrokePaths(Vec<Leg>);
 
 impl StrokePaths {
     /// The legs of `effects` in `body`'s model, when each has one.
-    fn of(body: &SingleBody, effects: &[crate::facts::draw_model::EffectId]) -> Self {
+    fn of(body: &SingleBody, effects: &[crate::facts::effects::EffectId]) -> Self {
         let legs: Option<Vec<Leg>> = effects.iter().map(|id| body.model.places.values()
             .flat_map(|p| p.occurrences.values().flatten().chain(p.boundaries.iter().flat_map(|b| &b.occurrences)))
             .find(|o| o.id == *id).map(|o| o.raw_leg.clone())).collect();
@@ -2668,15 +2672,15 @@ fn add_stroke_note(
             PendingStroke::Line(l) if l.owner_key == owner_key && l.is_member == is_member && l.hash == hash
                 && l.kind == kind && l.display_rows == rows && l.sites == sites && rv_attrs::state_name(&l.state) == state_key => {
                 append(&mut l.line.title);
-                rv_attrs::add_stmt_segs(&mut l.line.rv, &segs, contract_enabled);
+                l.line.of.identity_mut().stmts(&segs, contract_enabled);
             }
             PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE && !a.decorative => {
                 for ps in &mut a.segments {
                     // A connector has no statement home of its own.
-                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
+                    if ps.seg.paint_only && ps.seg.provenance.is_none() { continue; }
                     if ps.seg.rows == rows && ps.sites == sites && rv_attrs::state_name(&ps.seg.state) == state_key {
                         append(&mut ps.seg.title);
-                        rv_attrs::add_stmt_segs(&mut ps.seg.provenance, &segs, contract_enabled);
+                        ps.seg.provenance.get_or_insert_default().identity.stmts(&segs, contract_enabled);
                     }
                 }
             }
@@ -2692,6 +2696,7 @@ fn flush_pending_strokes(
     registry: &Handlebars,
     svg_rows: &SvgRows,
     column_ids: &BTreeMap<u64, String>,
+    drawing: &rv_attrs::Drawing,
     dots: &[(u64, i64, i64, usize)],
     plain_ends: &BTreeMap<usize, String>,
 ) {
@@ -2700,7 +2705,7 @@ fn flush_pending_strokes(
     for (index, stroke) in strokes.into_iter().enumerate() {
         match stroke {
             PendingStroke::Line(mut l) => {
-                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default());
+                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default(), drawing);
             }
             PendingStroke::Arm(arm) => {
                 let mut ends = joins::arm(&arm, dots);
@@ -2742,7 +2747,7 @@ fn flush_pending_strokes(
                 let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
                 let paint = layout::ArmPaint {
                     rap: &arm.rap, hash: arm.hash, branch: arm.branch, arm: arm.arm, own_y: arm.own_y,
-                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids,
+                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids, drawing,
                 };
                 let cap = plain_ends.get(&index).map_or("", String::as_str);
                 let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, cap, &ends);
@@ -2850,7 +2855,7 @@ pub(crate) struct ClosureDrop {
     pub row: usize,
     /// The statement, with the drop's path condition (`closure_drop_text`).
     pub text: String,
-    pub effect: crate::facts::draw_model::EffectId,
+    pub effect: crate::facts::effects::EffectId,
 }
 
 /// vfix1 (NC2): a closure body's drop, said with the condition it runs on,
@@ -2966,7 +2971,7 @@ pub(crate) fn closure_param_marks(tcx: rustc_middle::ty::TyCtxt<'_>, closure: ru
 /// facts' def parent), and each normal-route drop that drops something in
 /// them. Unwind-only drops stay with `RV_UNWIND_NOTES` (D41).
 pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, bodies: &[crate::facts::BodyFacts]) -> Vec<ClosureDrop> {
-    use crate::facts::draw_model::{EffectId, EffectKind, EffectSlot};
+    use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
     let mut out = Vec::new();
     // (A closure the student wrote: not an `async` block's coroutine.)
     // (clos1: of one drawn inline, whose drops its own columns draw, only a
@@ -3018,7 +3023,8 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
                     (text, EffectKind::Drop)
                 }
                 crate::facts::Fact::TempDrop { what, remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
-                    (closure_drop_text(&format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), None, DropHow::Drops, *early_exit, line,
+                    (closure_drop_text(&format!("the temporary created by {}",
+                        crate::svg_generator::hover_messages::escape_tooltip_name(&crate::facts::draw_model::temporary_source_words(what))), None, DropHow::Drops, *early_exit, line,
                         every_run(ev.occurrence.at), &exits, &moves, false), EffectKind::TempDrop),
                 _ => continue,
             };
@@ -3026,7 +3032,7 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
                 crate::facts::Fact::TempDrop { place, .. } => Some(place.clone()),
                 _ => ev.place.clone(),
             };
-            let effect = EffectId { body: crate::facts::draw_model::BodyId::new(b.def_id, tcx.def_path_str(b.def_id)), occurrence: ev.occurrence,
+            let effect = EffectId { body: crate::facts::effects::BodyId::new(b.def_id, tcx.def_path_str(b.def_id)), occurrence: ev.occurrence,
                 slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role };
             if out.iter().any(|d: &ClosureDrop| d.effect == effect) { continue; }
             out.push(ClosureDrop { row, text, effect });
@@ -3095,12 +3101,10 @@ pub(crate) fn single_body<'tcx>(
     }).collect::<Vec<_>>();
     let mut last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)> = BTreeMap::new();
     for s in &facts.switches {
-        let (Some(branch), Some(arm @ 1..)) = (s.branch, s.arm) else { continue };
+        let (Some(branch), Some(arm)) = (s.branch, s.arm) else { continue };
         let (key, at) = (crate::facts::draw_model::branch_key(branch), s.edge.switch);
-        let goes_on = facts.switches.iter().any(|o| o.branch == s.branch && o.arm == s.arm && o.edge.switch != at
-            && model.exec_order.acyclic_reaches(o.edge.switch, at));
         let row = tcx.end_row_of(body.source_info(at).span.source_callsite()).0;
-        if !goes_on || row <= tcx.row_of(tcx.hir_span(branch)).0 || !later_tests.contains(&(key, arm, at)) || guard_arm.contains_key(&at) { continue; }
+        if row <= tcx.row_of(tcx.hir_span(branch)).0 || !later_tests.contains(&(key, arm, at)) || guard_arm.contains_key(&at) { continue; }
         let last = last_test_rows.entry((key, arm)).or_insert((row, at));
         *last = (*last).max((row, at));
     }
@@ -3161,7 +3165,7 @@ pub(crate) fn single_body<'tcx>(
                                 rustc_middle::ty::TyKind::Adt(adt, args) => {
                                     let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
                                     let Some(f) = adt.variant(v).fields.get(field_idx) else { return false };
-                                    f.ty(tcx, args)
+                                    crate::facts::type_parts::field_ty(tcx, body, f, args)
                                 }
                                 rustc_middle::ty::TyKind::Tuple(elems) => {
                                     let Some(t) = elems.get(*idx) else { return false };
@@ -3220,7 +3224,7 @@ pub(crate) fn single_body<'tcx>(
                             ty = match ty.kind() {
                                 rustc_middle::ty::TyKind::Adt(adt, args) => {
                                     let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
-                                    adt.variant(v).fields.get(field_idx)?.ty(tcx, args)
+                                    crate::facts::type_parts::field_ty(tcx, body, adt.variant(v).fields.get(field_idx)?, args)
                                 }
                                 rustc_middle::ty::TyKind::Tuple(elems) => *elems.get(*idx)?,
                                 rustc_middle::ty::TyKind::Closure(_, args) => *args.as_closure().upvar_tys().get(*idx)?,
@@ -3269,7 +3273,7 @@ pub(crate) fn single_body<'tcx>(
                             if !adt.is_box() && !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) {
                                 for v in adt.variants() {
                                     for f in &v.fields {
-                                        stack.push((f.ty(tcx, args), depth + 1));
+                                        stack.push((crate::facts::type_parts::field_ty(tcx, body, f, args), depth + 1));
                                     }
                                 }
                             }
@@ -4458,7 +4462,7 @@ impl MarkIdentity {
         // terminator can drop several elaborated fields.)
         for d in &b.drops {
             for (id, _) in model.effect_ids.iter().filter(|(id, _)| id.occurrence == d.occurrence && id.role == Fx::Drop
-                && d.place.as_ref().is_none_or(|place| matches!(&id.slot, crate::facts::draw_model::EffectSlot::Place(p) if p == place))) {
+                && d.place.as_ref().is_none_or(|place| matches!(&id.slot, crate::facts::effects::EffectSlot::Place(p) if p == place))) {
                 self.effect(id.clone());
             }
         }
@@ -4488,7 +4492,7 @@ impl MarkIdentity {
         self.loans.insert(end.loan);
         let role = if end.hold_end { Fx::HoldEnd } else { Fx::BorrowEnd };
         for (id, _) in model.effect_ids.iter().filter(|(id, _)| id.occurrence == end.occurrence && id.role == role
-            && !matches!(&id.slot, crate::facts::draw_model::EffectSlot::Loan(l) if l.loan != end.loan)) {
+            && !matches!(&id.slot, crate::facts::effects::EffectSlot::Loan(l) if l.loan != end.loan)) {
             self.effect(id.clone());
         }
     }
@@ -4497,42 +4501,23 @@ impl MarkIdentity {
         self.effects.iter().map(effect_token).collect()
     }
 
-    fn attrs(&self, body: u32) -> String {
-        rv_attrs::identity_attrs(&[
-            ("site", sites_token(body, &self.sites)),
-            ("effect", self.effect_tokens().join(" ")),
-            ("loan", self.loans.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ")),
-            ("origin", self.origins.join(" ")),
-            ("mark", self.marks.join(" ")),
-        ])
+    /// The same, as its element carries it.
+    fn identity(&self, body: u32) -> Identity {
+        let mut i = Identity::default();
+        i.sites = self.sites.iter().map(|s| (body, *s)).collect();
+        i.effects.clone_from(&self.effects);
+        i.loans = self.loans.iter().copied().collect();
+        i.origins = self.origins.iter().map(|o| rv_attrs::Origin::Named(o)).collect();
+        for m in &self.marks { i.also("mark", m); }
+        i
     }
 }
 
-/// S5d: a stroke's contract handle (`contract::MarkHandle::Stroke`) as a
-/// ready `data-rv-mark` attribute for contract recording and V2 binding.
+/// S5d: a stroke's contract handle, for contract recording and V2 binding.
 #[allow(clippy::too_many_arguments)]
-fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
-    let mut attrs = String::new();
-    if recording || crate::text_oracle::v2::enabled() {
-        attrs.push_str(&rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
-            state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())]));
-    }
-    attrs
-}
-
-/// Task A: a stroke's identity: the sites its run is drawn from, and the
-/// planner rules that placed it. A stroke no site bounds (an arm's
-/// untouched stretch between rows with no observation of the place) says
-/// so: its origin is its rules.
-fn span_identity(body: u32, sites: &crate::facts::draw_model::SpanSites) -> String {
-    let unbound = sites.from.is_none() && sites.to.is_none() && sites.through.is_empty();
-    rv_attrs::identity_attrs(&[
-        ("from-site", sites_token(body, &sites.from.into_iter().collect::<Vec<_>>())),
-        ("to-site", sites_token(body, &sites.to.into_iter().collect::<Vec<_>>())),
-        ("site", sites_token(body, &sites.through)),
-        ("origin", if unbound { format!("unbound_stroke:{}", sites.rules.join("+")) } else { String::new() }),
-        ("rule", sites.rules.join(" ")),
-    ])
+fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> Option<contract::MarkHandle> {
+    (recording || crate::text_oracle::v2::enabled()).then(|| contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
+        state: state.cloned(), inactive: inactive.map(str::to_owned) })
 }
 
 /// `RV3_SITE_CENSUS=1`: one line per effect occurrence a drawn column's
@@ -4608,7 +4593,7 @@ fn scope_end_binds(body: &SingleBody, place: &crate::facts::draw_model::PlaceMod
 /// `continue` ends only the locals declared inside what it leaves
 /// (`exit_scope_locals`); past it, the place's scope goes on.
 fn leaves_scope(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, end: &crate::facts::ScopeEnd) -> bool {
-    use crate::facts::draw_model::point_locations;
+    use crate::facts::point_locations;
     if !end.inputs.iter().any(|i| matches!(i, crate::facts::ScopeInput::Exit(_))) { return false; }
     // (An exit whose terminal leaves the function leaves every scope; the
     // callsite of a macro's `?` is its `break`'s too, so its locals don't
@@ -4651,7 +4636,7 @@ fn scope_occurrences(model: &BodyModel, b: &ModelBoundary) -> BTreeSet<crate::fa
 /// itself, or the input of a drop that runs on that exit alone (then the
 /// exit is that drop occurrence's).
 fn end_exits(model: &BodyModel, end: &crate::facts::ScopeEnd) -> BTreeSet<rustc_middle::mir::Location> {
-    use crate::facts::draw_model::point_locations;
+    use crate::facts::point_locations;
     end.inputs.iter().filter_map(|input| match input {
         crate::facts::ScopeInput::Exit(point) => Some(point_locations(*point)[0]),
         _ => None,
@@ -4671,7 +4656,7 @@ fn exit_terminal_binds(body: &SingleBody, b: &ModelBoundary, end: &crate::facts:
 
 /// Whether `b`'s own MIR point is one of an exit's locations.
 fn exit_point_binds(b: &ModelBoundary, exits: &BTreeSet<rustc_middle::mir::Location>) -> bool {
-    b.structure == "fn_exit" && b.point.is_some_and(|p| crate::facts::draw_model::point_locations(p).iter().any(|l| exits.contains(l)))
+    b.structure == "fn_exit" && b.point.is_some_and(|p| crate::facts::point_locations(p).iter().any(|l| exits.contains(l)))
 }
 
 /// Task C (S4 structured): drop a bare scope end beside the same exit's full one.
@@ -5619,7 +5604,7 @@ struct ModelArrows {
     arm_tracks: BTreeMap<usize, i64>,
     /// Task A: each arrow's identity attributes (its effects, loans, and
     /// the sites of its two columns at those effects), by arrow id.
-    identities: BTreeMap<usize, String>,
+    identities: BTreeMap<usize, Identity>,
     /// G3: a release arrow's path qualifier (`end_path_words`), when every
     /// end it draws is on that one path, by arrow id.
     paths: BTreeMap<usize, String>,
@@ -5690,8 +5675,8 @@ struct MarginClause {
     text: String,
     kind: MarginKind,
     transfer: Option<usize>,
-    drops: Vec<crate::facts::draw_model::EffectId>,
-    ends: Vec<crate::facts::draw_model::EffectId>,
+    drops: Vec<crate::facts::effects::EffectId>,
+    ends: Vec<crate::facts::effects::EffectId>,
     results: Vec<Arrow>,
     tries: Vec<crate::facts::draw_model::transfers::Transfer>,
     /// Calls receiving a successful `?` payload, even outside contract mode.
@@ -5771,7 +5756,7 @@ impl MarginClause {
 /// tags, `Unplaced::tokens`.)
 struct Stated {
     kind: &'static str,
-    drops: Vec<crate::facts::draw_model::EffectId>,
+    drops: Vec<crate::facts::effects::EffectId>,
     results: Vec<Arrow>,
     wild: Option<(usize, &'static str)>,
 }
@@ -5961,7 +5946,7 @@ fn painted_end(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i6
 /// first receives a value below it: its one painted receipt (an `Init`, a
 /// move, copy or borrow into it) on the nearest row after `row_y`.
 fn first_receipt_below(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, row_y: i64) -> Option<(i64, i64)> {
-    use crate::facts::draw_model::EffectKind;
+    use crate::facts::effects::EffectKind;
     let painted = painted?;
     if painted.values().flatten().any(|p| p.2 <= row_y) { return None; }
     let receipt = |s: &SiteId| model.sites.get(*s).effects.iter().any(|e| matches!(model.effect_ids[e.0 as usize].0.role,
@@ -6054,7 +6039,7 @@ fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i
 #[allow(clippy::too_many_arguments)]
 fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_model::ArrowRecord],
     from: Option<(&str, &crate::facts::draw_model::PlaceModel)>, to: Option<(&str, &crate::facts::draw_model::PlaceModel)>,
-    lends: bool, table: &StateTable, function: FunctionStart, receipt: Option<SiteId>) -> (String, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
+    lends: bool, table: &StateTable, function: FunctionStart, receipt: Option<SiteId>) -> (Identity, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
     let mut id = MarkIdentity::default();
     let mut occurrences = Vec::new();
     // Attribute tokens historically follow the records' diagnostic-location
@@ -6093,8 +6078,8 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     let loan = recs.iter().find_map(|r| r.loan).filter(|_| lends);
     // (A call's operand staged by an earlier statement, `_5 = move s1`
     // before `add(move _5, ..)`: the source acts at that statement.)
-    let staged: Vec<&crate::facts::draw_model::EffectId> = recs.iter().filter_map(|r| r.effect.as_ref()).filter_map(|e| match e.slot {
-        crate::facts::draw_model::EffectSlot::Operand(i) => Some((e.occurrence, i)),
+    let staged: Vec<&crate::facts::effects::EffectId> = recs.iter().filter_map(|r| r.effect.as_ref()).filter_map(|e| match e.slot {
+        crate::facts::effects::EffectSlot::Operand(i) => Some((e.occurrence, i)),
         _ => None,
     }).flat_map(|operand| model.arrow_records.iter().filter(move |r| r.operand_of.contains(&operand)).filter_map(|r| r.effect.as_ref())).collect();
     // (Each end's sites by how closely they are the arrow's: in order, the
@@ -6114,7 +6099,7 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
             else if occurrences.contains(&eid.occurrence) { same.push(site.id); }
             else if locations.contains(&eid.occurrence.at) { at.push(site.id); }
             else if source && eid.role == Fx::Borrow
-                && matches!(&eid.slot, crate::facts::draw_model::EffectSlot::Loan(l) if Some(l.loan) == loan) { lent.push(site.id); }
+                && matches!(&eid.slot, crate::facts::effects::EffectSlot::Loan(l) if Some(l.loan) == loan) { lent.push(site.id); }
         }
         let held = match loan {
             Some(loan) if !source => {
@@ -6130,20 +6115,18 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     let from_sites = sites_at(from, &source_at, true);
     let to_sites = receipt.map_or_else(|| sites_at(to, &destination_at, false), |id| vec![vec![id]]);
     let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
-    let mut attrs = id.attrs(body);
+    let mut identity = id.identity(body);
     if crate::text_oracle::v2::enabled() {
         // Keep every producer occurrence through folding. A title, event
         // label or source line cannot identify an operand.
         let records = recs.iter().filter_map(|r| model.arrow_records.iter()
             .position(|other| std::ptr::eq(*r, other)))
             .map(|i| format!("{body}:{i}")).collect::<Vec<_>>().join(" ");
-        attrs.push_str(&rv_attrs::identity_attrs(&[("v2", records)]));
+        identity.also("v2", records);
     }
-    attrs.push_str(&rv_attrs::identity_attrs(&[
-        ("from-site", sites_token(body, &first(&from_sites))),
-        ("to-site", sites_token(body, &first(&to_sites))),
-    ]));
-    (attrs, from_sites, to_sites)
+    identity.from = first(&from_sites).into_iter().map(|s| (body, s)).collect();
+    identity.to = first(&to_sites).into_iter().map(|s| (body, s)).collect();
+    (identity, from_sites, to_sites)
 }
 
 /// S2: the destructuring pattern whose bindings a staged value is for
@@ -7355,7 +7338,7 @@ fn protocol_in<'a>(body: &SingleBody, records: impl IntoIterator<Item = &'a crat
 /// it has one. Empty: say less.
 pub(super) fn boundary_own_locals(locals: &BTreeSet<rustc_middle::mir::Local>, b: &ModelBoundary) -> BTreeSet<rustc_middle::mir::Local> {
     let own: BTreeSet<_> = b.occurrences.iter()
-        .filter_map(|o| match &o.id.slot { crate::facts::draw_model::EffectSlot::Place(p) if locals.contains(&p.local) => Some(p.local), _ => None })
+        .filter_map(|o| match &o.id.slot { crate::facts::effects::EffectSlot::Place(p) if locals.contains(&p.local) => Some(p.local), _ => None })
         .chain(b.drops.iter().filter_map(|d| d.place.as_ref()).map(|p| p.local).filter(|l| locals.contains(l)))
         .collect();
     if !own.is_empty() { return own; }
@@ -7385,7 +7368,7 @@ pub(super) fn bound_place_on_path(body: &SingleBody, slot: &PlaceId, leg: &Leg) 
     // (txfix2: the column can draw other same-name bindings, #696's
     // reused `a`: only the inits of this binding's local count.)
     let other_local = |b: &ModelBoundary| !b.occurrences.is_empty() && b.occurrences.iter()
-        .all(|o| matches!(&o.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if p.local != slot.local));
+        .all(|o| matches!(&o.id.slot, crate::facts::effects::EffectSlot::Place(p) if p.local != slot.local));
     let inits: Vec<_> = body.model.place_model(slot).into_iter().flat_map(|p| &p.boundaries)
         .filter(|b| b.effects.contains(&Fx::Init) && !other_local(b)).collect();
     inits.is_empty() || inits.iter().any(|b| !leg_arms(&b.leg).iter().any(|(branch, arm)| arms.iter().any(|(br, a)| br == branch && a != arm)))
@@ -8293,7 +8276,7 @@ fn inherited_lenders(body: &SingleBody, table: &StateTable, place: &crate::facts
             if targets.is_empty() { return None; }
             let from_pos = place.cell_after.get(&(lane.to_owned(), *from)).and_then(|&c| body.model.cell_ref_pos(c));
             let end_pos = place.cell_after.get(&(leg.to_owned(), rows.end)).and_then(|&c| body.model.cell_ref_pos(c))
-                .or_else(|| place.cell_before.get(&(leg.to_owned(), rows.end)).copied().map(crate::facts::draw_model::exec::ExecPos::from));
+                .or_else(|| place.cell_before.get(&(leg.to_owned(), rows.end)).copied().map(crate::facts::exec::ExecPos::from));
             if place.boundaries.iter().any(|b| b.structure != "fn_entry" && on_path(&b.leg)
                 && match (from_pos, body.model.boundary_pos(b)) {
                     (Some(fp), Some(bp)) => b.row != *from && body.model.exec_order.strictly_acyclic_reaches(fp, bp)
@@ -8376,7 +8359,7 @@ fn part_transfer_boundaries(body: &SingleBody, place: &crate::facts::draw_model:
             let kinds: BTreeSet<Fx> = kinds.into_iter().filter(|k| occurrences.iter().any(|o| o.id.role == *k)).collect();
             // (Already the column's own effect, an occurrence of its own
             // boundary or of one of its sites: stated by its own dot.)
-            let own: BTreeSet<&crate::facts::draw_model::EffectId> = place.boundaries.iter().filter(|o| o.row == b.row)
+            let own: BTreeSet<&crate::facts::effects::EffectId> = place.boundaries.iter().filter(|o| o.row == b.row)
                 .flat_map(|o| o.occurrences.iter().map(|x| &x.id).chain(o.sites.iter()
                     .flat_map(|s| body.model.sites.get(*s).effects.iter().map(|e| &body.model.effect_ids[e.0 as usize].0))))
                 .collect();
@@ -8689,7 +8672,7 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
     for i in 1..lane.len() { lanes.push(Leg(lane.0[..i].to_vec())); }
     if !lane.is_empty() { lanes.push(lane.to_owned()); }
     let on_path = |leg: &Leg| lanes.iter().any(|l| l == leg) || lane.is_empty() || leg.starts_with(lane);
-    let binds = |b: &crate::facts::draw_model::ModelBoundary| b.effects.contains(&crate::facts::draw_model::EffectKind::Init)
+    let binds = |b: &crate::facts::draw_model::ModelBoundary| b.effects.contains(&crate::facts::effects::EffectKind::Init)
         || b.binds.is_some() || b.structure == "fn_entry";
     let holds_value = |p: &crate::facts::draw_model::PlaceModel| {
         let column = RowPlanColumn {
@@ -8985,14 +8968,14 @@ pub(super) fn slant_permission(
     // never does.)
     let fork = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref()).and_then(|a| place.plan.branches.get(&a.branch)).and_then(|b| b.fork);
     if let Some(cell) = arm_entry_cell(body, table, place, lane).filter(|_| fork == Some(rows.start) && state.has_value()) {
-        let own = crate::facts::draw_model::Drawn::of(Ok(cell)).permission();
+        let own = crate::facts::permission::Drawn::of(Ok(cell)).permission();
         return Permission { shared: own.shared, mutable: own.mutable, reserved: own.reserved, ..state.clone() };
     }
     if !(state.shared || state.mutable) { return state.clone(); }
     let StrokeCells { cells, dead, .. } = stroke_cells(body, table, place, lane, rows, state, false);
     if dead.is_empty() || cells.is_empty() { return state.clone(); }
     let live: Vec<Permission> = cells.iter().map(|(_, c)| {
-        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        let mut drawn = crate::facts::permission::Drawn::of(Ok(c));
         drawn.lent.retain(|(loan, _)| !dead.contains(loan));
         drawn.permission()
     }).collect();
@@ -9018,7 +9001,7 @@ pub(super) fn arm_stroke_permission(
     let live = live?;
     if !(state.shared || state.mutable) || cells.is_empty() { return Some(state.clone()); }
     let kept: Vec<Permission> = cells.iter().map(|(_, c)| {
-        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        let mut drawn = crate::facts::permission::Drawn::of(Ok(c));
         drawn.lent.retain(|(loan, _)| live.contains(loan));
         drawn.permission()
     }).collect();
@@ -9106,7 +9089,7 @@ fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
 /// txfix29 C019: `place` has a value on no lane on `row` and gets one on a
 /// later row: a binding whose `let` hasn't finished (or not started).
 pub(super) fn unbound_yet(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
-    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::draw_model::Permission>| iv.state.init.has_value();
+    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::permission::Permission>| iv.state.init.has_value();
     !place.legs.values().flatten().filter(valued).any(|iv| iv.from <= row && row <= iv.to)
         && place.legs.values().flatten().filter(valued).any(|iv| iv.from > row)
 }
@@ -10187,7 +10170,7 @@ fn stroke_title(
                 t.how == "move"
                     && t.runs
                     && t.row < through
-                    && matches!(&t.id.slot,crate::facts::draw_model::EffectSlot::Place(p)
+                    && matches!(&t.id.slot,crate::facts::effects::EffectSlot::Place(p)
                     if vd.state_table.loans(body.function).any(|(_,i)| i.lender_local==Some(p.local)
                         && i.holders.iter().any(|h|place.locals.contains(&h.local))))
             }) {
@@ -10370,7 +10353,7 @@ fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bo
     // whichever matches.)
     let transfers = &body.model.transfers;
     let reach = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| body.model.exec_order.acyclic_reaches(
-        crate::facts::draw_model::exec::ExecPos::from(a), crate::facts::draw_model::exec::ExecPos::from(b));
+        crate::facts::exec::ExecPos::from(a), crate::facts::exec::ExecPos::from(b));
     transfers.iter().any(|t| t.pattern_alternative && t.at == at && transfers.iter()
         .any(|u| u.pattern_alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination
             && !reach(u.at, t.at) && !reach(t.at, u.at)))
@@ -11363,7 +11346,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
             if let Some(def) = through(&a.0) {
                 let n = name(def);
                 let (text, kind) = if dropped == Some(def) {
-                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    let note = crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), a.0.ty(body, tcx).ty);
                     (format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign)
                 } else { (format!("{} is assigned a new {}", styled(&n), noun(a.0.ty(body, tcx).ty)), StaticKind::PlainAssign) };
                 push(row, def, text, kind);
@@ -11392,7 +11375,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     let StatementKind::Assign(a) = &st.kind else { continue };
                     if through(&a.0) != Some(def) { continue; }
                     let n = name(def);
-                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    let note = crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), a.0.ty(body, tcx).ty);
                     push(line(st.source_info.span), def, format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign);
                 }
             }
@@ -11664,10 +11647,10 @@ fn contract_mode() -> bool {
 fn scope_end_identity(model: &BodyModel, local: rustc_middle::mir::Local, end: &crate::facts::ScopeEnd) -> MarkIdentity {
     let mut id = MarkIdentity::default();
     // (The local's drop / scope-end effects at the end's own locations.)
-    let candidates: Vec<&crate::facts::draw_model::EffectId> = model.effect_ids.iter().map(|(e, _)| e)
+    let candidates: Vec<&crate::facts::effects::EffectId> = model.effect_ids.iter().map(|(e, _)| e)
         .filter(|e| end.effect_locations.contains(&e.occurrence.at)
             && matches!(e.role, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)
-            && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if p.local == local)).collect();
+            && matches!(&e.slot, crate::facts::effects::EffectSlot::Place(p) if p.local == local)).collect();
     // Per location: the end's own occurrence (`scope::same_occurrence`:
     // two exits through one shared cleanup drop are two effects at one
     // location); else, when the location holds one occurrence only, that
@@ -11741,7 +11724,7 @@ struct Ctx<'a> {
     /// Task A: the fact effects the last `dot` call's clauses state that
     /// its boundary has no occurrence of (a part's move stated on its
     /// parent column), taken by the caller for that boundary's mark.
-    stated_effects: std::cell::RefCell<Vec<crate::facts::draw_model::EffectId>>,
+    stated_effects: std::cell::RefCell<Vec<crate::facts::effects::EffectId>>,
     /// Task A: the fact layer's scope-end records (`ScopeEnds::for_place`)
     /// the last `dot` call read for a scope-end clause, with their local:
     /// identity only (`stated_ends` is the drop notes' bookkeeping).
@@ -12007,9 +11990,9 @@ impl<'a> Ctx<'a> {
             // (Two `break`s written on the row: the one whose code makes
             // this record, by its column (cn2 F7); say nothing if unknown.)
             let breaks: Vec<_> = self.body.model.exit_points.iter()
-                .filter(|e| e.kind == crate::facts::draw_model::ExitKind::Break && e.written.0 == at).collect();
+                .filter(|e| e.kind == crate::facts::exits::ExitKind::Break && e.written.0 == at).collect();
             let path = if breaks.len() > 1 {
-                let own = |e: &&crate::facts::draw_model::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
+                let own = |e: &&crate::facts::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
                     .any(|l| l == x));
                 match breaks.iter().copied().find(own) {
                     Some(e) => format!("on the path through the `break` at L{}:C{}", crate::row_space::shown_line(at), e.written.1),
@@ -12025,7 +12008,7 @@ impl<'a> Ctx<'a> {
                 // Short circuiting inside a break may store a constant
                 // without executing the call on the other operand.
                 for exit in &self.body.model.exit_points {
-                    if exit.kind==crate::facts::draw_model::ExitKind::Break && exit.own.contains(&call) {
+                    if exit.kind==crate::facts::exits::ExitKind::Break && exit.own.contains(&call) {
                         stores.extend(self.body.flow.defs(l).filter(|at|exit.own.contains(at)));
                     }
                 }
@@ -12292,7 +12275,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn cell_before_at(&self, leg: &Leg, row: usize, target_pos: Option<crate::facts::draw_model::exec::ExecPos>) -> Option<ObservedCell<'a>> {
+    fn cell_before_at(&self, leg: &Leg, row: usize, target_pos: Option<crate::facts::exec::ExecPos>) -> Option<ObservedCell<'a>> {
         let col = self.column_key();
         if let Some(&pt) = self.place.cell_before.get(&(leg.to_owned(), row)) {
             if let Some(obs) = self.table.row_plan_cell(self.body.function, col, pt) {
@@ -12477,7 +12460,7 @@ impl<'a> Ctx<'a> {
         let occurrences: Vec<_> = b.occurrences.iter().filter(|o| o.id.role == Fx::Move).map(|o| o.id.occurrence).collect();
         let moves = || self.body.model.transfer_inventory.iter().filter(|i| i.how == "move" && i.id.role == Fx::Move
             && occurrences.contains(&i.id.occurrence)
-            && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)));
+            && matches!(&i.id.slot, crate::facts::effects::EffectSlot::Place(p) if self.place.locals.contains(&p.local)));
         moves().find(|i| i.from == *name)
             .or_else(|| moves().filter(|i| name.starts_with(&format!("{}.", i.from))).max_by_key(|i| i.from.len()))
     }
@@ -12502,8 +12485,8 @@ impl<'a> Ctx<'a> {
         }
         let item = self.body.model.transfer_inventory.iter().find(|i| i.id.role == role && occurrences.contains(&i.id.occurrence)
             && match &i.id.slot {
-                crate::facts::draw_model::EffectSlot::Place(p) => self.place.locals.contains(&p.local),
-                crate::facts::draw_model::EffectSlot::Loan(_) => true,
+                crate::facts::effects::EffectSlot::Place(p) => self.place.locals.contains(&p.local),
+                crate::facts::effects::EffectSlot::Loan(_) => true,
                 _ => false,
             })?;
         // (A macro the student wrote takes it, `dbg!(x)`: that macro.)
@@ -12627,7 +12610,7 @@ impl<'a> Ctx<'a> {
         // fact layer can name the whole local for a part, `..user1`.)
         if let Some(location) = b.at {
             for (effect, _) in self.body.model.effect_ids.iter().filter(|(e, _)| e.occurrence.at == location && e.role == Fx::Move
-                && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local))) {
+                && matches!(&e.slot, crate::facts::effects::EffectSlot::Place(p) if self.place.locals.contains(&p.local))) {
                 self.stated_effects.borrow_mut().push(effect.clone());
             }
         }
@@ -13345,7 +13328,7 @@ impl<'a> Ctx<'a> {
                 if change.moved && !change.replaces_moved && !change.test_moved
                     && branch.and_then(|b| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(b)))
                         .is_some_and(|at| self.body.model.exit_points.iter().any(|exit|
-                            exit.kind == crate::facts::draw_model::ExitKind::Return && exit.own.contains(at))) {
+                            exit.kind == crate::facts::exits::ExitKind::Return && exit.own.contains(at))) {
                     return format!("Within this return expression, a branch may move {n}, so it can't be used after this join");
                 }
                 if change.test_moved || change.replaces_moved {
@@ -13379,7 +13362,7 @@ impl<'a> Ctx<'a> {
                     // arm and only a field on another. At that join the
                     // whole value isn't available on both paths.
                     if change.moved && self.body.model.transfer_inventory.iter().any(|i| i.how == "move"
-                        && i.row == row && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p)
+                        && i.row == row && matches!(&i.id.slot, crate::facts::effects::EffectSlot::Place(p)
                             if self.column_key().places.iter().any(|root| root != p && root.contains(p)))) {
                         cell.unnamed_maybe = true;
                     }
@@ -13488,7 +13471,7 @@ impl<'a> Ctx<'a> {
                         _ => o.row > b.row,
                     }
                     && o.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint)))
-                .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
                 .map(|o| o.row).unwrap_or(usize::MAX);
             // (A row's contents can hold one incoming path's only, the
             // entry row's: their union up to the next new value.)
@@ -13571,7 +13554,7 @@ impl<'a> Ctx<'a> {
             .or_else(|| self.place.plan.lanes.values().filter(|l| l.spans.iter().any(|sp| sp.jump && sp.to == b.row))
                 .flat_map(|l| &l.spans).filter(|sp| !sp.jump && sp.from <= b.row && b.row < sp.to).min_by_key(|sp| b.row - sp.from).map(|sp| sp.state.clone()));
         // (The cell at the target, where it agrees with the merged state.)
-        let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::draw_model::Drawn::of(Ok(c)).permission().init == m.init));
+        let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::permission::Drawn::of(Ok(c)).permission().init == m.init));
         // (fubatch4 item 5: a `while let` scrutinee's temporary is dropped
         // on the test's false edge and at each pass's end before those edges
         // meet the `break`s, which dropped it before they jumped. The merged
@@ -13970,10 +13953,12 @@ pub(crate) fn collapsed_branches(vd: &VisualizationData, bodies: &[SingleBody]) 
 /// row below. Stacked arrow lane rows are computed separately from the exact
 /// arrows `model_arrow_events` draws (`timeline_panel::plan_arrow_stack_rows`).
 pub(crate) fn line_arm_gap_rows(vd: &VisualizationData, source_line: usize, bodies: &[SingleBody]) -> usize {
-    let body_cols = BodyColumns::from_registration(vd);
-        if bodies.iter().any(|b| b.fn_line == source_line) {
+        // (Only a branch that begins and ends on this line can need rows.)
+        let on_line = |b: &SingleBody| b.branches.values().any(|&(fork, join)| fork == Some(source_line) && join == Some(source_line));
+        if bodies.iter().any(|b| b.fn_line == source_line) || !bodies.iter().any(on_line) {
             return 0;
         }
+        let body_cols = BodyColumns::from_registration(vd);
 
         let mut var_arrows: Vec<(u64, u64)> = Vec::new();
         let mut collapsed_count = 0usize;
@@ -14793,7 +14778,7 @@ fn fn_name(body: &SingleBody) -> &str {
 /// `None` otherwise: an end on a loop's exit edge, or where no column of
 /// the program takes part, is not said this way.
 fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts::draw_model::InventoryTransfer) -> Option<(String, String)> {
-    let crate::facts::draw_model::EffectSlot::Loan(loan) = &item.id.slot else { return None };
+    let crate::facts::effects::EffectSlot::Loan(loan) = &item.id.slot else { return None };
     // (txfix8 item 1: not a copy of a reference passed by value,
     // `r.into_iter()`'s implicit `&*r`: no call took a borrow.)
     let info = table.loan(body.function, loan.loan).filter(|info| !info.by_value_argument)?;
@@ -14882,9 +14867,9 @@ pub(super) fn call_borrow_end_text(body: &SingleBody, info: &crate::facts::schem
 mod tests {
     use super::*;
 
-    fn test_body(index: u32, name: &str) -> crate::facts::draw_model::BodyId {
+    fn test_body(index: u32, name: &str) -> crate::facts::effects::BodyId {
         use rustc_hir::def_id::{DefId, DefIndex, LOCAL_CRATE};
-        crate::facts::draw_model::BodyId::new(DefId { krate: LOCAL_CRATE, index: DefIndex::from_u32(index) }, name.to_owned())
+        crate::facts::effects::BodyId::new(DefId { krate: LOCAL_CRATE, index: DefIndex::from_u32(index) }, name.to_owned())
     }
 
     #[test]
@@ -14901,7 +14886,7 @@ mod tests {
         let effect = |index: u32, name: &str| EffectId {
             body: test_body(index, name),
             occurrence: crate::facts::Occurrence { at: Location::START, exit: None, successor: None },
-            slot: crate::facts::draw_model::EffectSlot::Place(PlaceId {
+            slot: crate::facts::effects::EffectSlot::Place(PlaceId {
                 local: rustc_middle::mir::Local::from_usize(1), projection: Vec::new(),
             }),
             role: Fx::Move,
@@ -14923,7 +14908,7 @@ mod tests {
         let effect = |role, successor| EffectId {
             body: test_body(1, "main"),
             occurrence: crate::facts::Occurrence { at, exit: None, successor },
-            slot: crate::facts::draw_model::EffectSlot::Structural("test"), role,
+            slot: crate::facts::effects::EffectSlot::Structural("test"), role,
         };
         let input = effect(Fx::Borrow, None);
         let end = effect(Fx::BorrowEnd, Some(Location::START));

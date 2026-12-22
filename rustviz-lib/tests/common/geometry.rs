@@ -96,6 +96,16 @@ struct Arrow {
 }
 
 impl Arrow {
+    /// For a shaft that goes below both of its ends: the lower end's y and the
+    /// shaft's lowest y.
+    fn dip(&self) -> Option<(f64, f64)> {
+        let start = self.pieces.first()?.0;
+        let end = self.head.or_else(|| self.pieces.last().map(|p| p.1))?;
+        let end_hi = start.1.max(end.1);
+        let max_y = self.pieces.iter().flat_map(|&(p, q)| [p.1, q.1]).fold(f64::NEG_INFINITY, f64::max);
+        (max_y > end_hi + TOL).then_some((end_hi, max_y))
+    }
+
     /// Shaft geometry and head vertices. A horizontal half-hop reaches its
     /// vertical extreme at the midpoint. The parser flattens other SVG arcs.
     fn path_points(&self) -> impl Iterator<Item = Pt> + '_ {
@@ -700,6 +710,12 @@ impl Geo {
         false
     }
 
+    /// How many arrows go below both of their ends: those `arrow-past-later-row`
+    /// has something to say about.
+    pub fn dipping_arrows(&self) -> usize {
+        self.arrows.iter().filter(|a| a.dip().is_some()).count()
+    }
+
     /// Check that the shaft starts at the source dot and the head reaches
     /// the target dot. Both are set back a few pixels from the dot centres.
     pub fn arrow_connects(
@@ -1158,17 +1174,7 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     }
     for a in &g.arrows {
         let Ok(line_num) = a.line.parse::<usize>() else { continue };
-        let Some(&(start, _)) = a.pieces.first() else { continue };
-        let Some(end) = a.head.or_else(|| a.pieces.last().map(|p| p.1)) else { continue };
-        let end_hi = start.1.max(end.1);
-        let max_y = a
-            .pieces
-            .iter()
-            .flat_map(|&(p, q)| [p.1, q.1])
-            .fold(f64::NEG_INFINITY, f64::max);
-        if max_y <= end_hi + TOL {
-            continue;
-        }
+        let Some((end_hi, max_y)) = a.dip() else { continue };
         if let Some((&later_line, &later_y)) = row_ys
             .range((line_num + 1)..)
             .find(|(_, &y)| y > end_hi + 10.0 && max_y >= y - SHAFT_HALF)

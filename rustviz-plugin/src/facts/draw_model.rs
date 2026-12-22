@@ -13,12 +13,13 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use super::{exec, exits, loops::{body_loops, LoopSpan}, exits::{hir_exits, ExitKind, HirExit}, permission::{Drawn, Permission}, effects::{effect_slot, fact_transfer, BodyId, EffectId, EffectKind, EffectSlot}, schema::point_locations};
 use crate::facts::availability::EmptyCause;
 use crate::row_space::RowOf;
 use super::place_wording::{self, Root, Style};
 use super::legs::{Boundary as LegBoundary, Sample};
-use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
-use super::{BodyFacts, ColumnKind, DropHow, DropRoute, EndPlace, EndProjection, Ev, Fact, FactBorrowKind, LentKind, LoanInfo, LoanSource, Occurrence, SegmentPoint, SourceArm, PlaceId};
+use super::table::{DrawKey, FunctionStart, Init, RowPlanColumn, StateTable};
+use super::{BodyFacts, ColumnKind, DropHow, DropRoute, EndPlace, EndProjection, Ev, Fact, FactBorrowKind, LoanInfo, LoanSource, Occurrence, SegmentPoint, SourceArm, PlaceId};
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -73,10 +74,8 @@ pub(crate) mod transfer_census;
 
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
-#[path = "draw_model/exec.rs"]
-pub(crate) mod exec;
-#[path = "draw_model/exits.rs"]
-pub(crate) mod exits;
+#[path = "draw_model/drawn_rows.rs"]
+mod drawn_rows;
 #[path = "draw_model/cells.rs"]
 pub(crate) mod cells;
 mod lanes;
@@ -346,34 +345,6 @@ pub(crate) fn forks<B: PartialEq, S: PartialEq>(
         || observed.windows(2).any(|pair| pair[0] != pair[1]))
 }
 
-/// What a student reads off a stroke: whether the place has a value (and
-/// how surely), whether part of it is gone, which kinds of loan restrict
-/// it, and whether the reference it holds is still in use. Loan ids are not
-/// part of it: a new loan of the same kind keeps the same permissions.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Permission {
-    pub init: Init,
-    pub partial: bool,
-    pub shared: bool,
-    pub mutable: bool,
-    pub reference_live: Option<bool>,
-    /// K7 (lfH): a two-phase borrow's reservation restricts the place:
-    /// until the call starts it can be read but not written, moved or
-    /// mutably borrowed again (E0499/E0506), as under a shared loan. The
-    /// stroke's style reads it (`single::state_of`), as the title does.
-    /// It is no part of the permission's identity (`PartialEq`): where a
-    /// reservation starts and activates is the loan's own boundaries, and
-    /// a reservation inside one statement (`v.push(x)`) adds none.
-    pub reserved: bool,
-}
-
-impl PartialEq for Permission {
-    fn eq(&self, other: &Self) -> bool {
-        (self.init, self.partial, self.shared, self.mutable, self.reference_live)
-            == (other.init, other.partial, other.shared, other.mutable, other.reference_live)
-    }
-}
-impl Eq for Permission {}
 
 /// How the boundary selection rule classifies one sample on one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -854,42 +825,6 @@ fn capture_call(body: &Body<'_>, facts: &BodyFacts, at: Location) -> Option<Loca
         .map(|(block, _)| body.terminator_loc(block));
     let call = calls.next()?;
     calls.next().is_none().then_some(call)
-}
-
-/// The fact producer records the particular MIR operand, including at a
-/// multi-operand instruction. Select the original MIR place by that identity:
-/// reconstructing its field types can erase the inference regions needed by
-/// the value-flow graph. Labels never select a capture or call argument.
-fn fact_transfer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev) -> Option<(Place<'tcx>, &'static str)> {
-    use rustc_middle::mir::{BorrowKind, MutBorrowKind, Operand};
-    let wanted = ev.place.as_ref()?;
-    let selected = |place: Place<'tcx>| PlaceId::new(tcx, place) == *wanted;
-    let operand = |op: &Operand<'tcx>| match op {
-        Operand::Move(p) if selected(*p) => Some((*p, "move")),
-        Operand::Copy(p) if selected(*p) => Some((*p, "copy")),
-        _ => None,
-    };
-    let at = ev.occurrence.at;
-    let data = &body[at.block];
-    if let Some(stmt) = data.statements.get(at.statement_index) {
-        let StatementKind::Assign(a) = &stmt.kind else { return None };
-        return match &a.1 {
-            Rvalue::Aggregate(kind, operands) if matches!(**kind, rustc_middle::mir::AggregateKind::Closure(..)) =>
-                operands.iter().find_map(operand).map(|(place, _)| (place, "capture")),
-            Rvalue::Use(op) => operand(op),
-            Rvalue::Ref(_, kind, place) if selected(*place) => Some((*place, match kind {
-                BorrowKind::Shared => "shared",
-                BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => "unique",
-                BorrowKind::Mut { .. } => "mut",
-                BorrowKind::Fake(_) => return None,
-            })),
-            _ => None,
-        };
-    }
-    match &data.terminator().kind {
-        TerminatorKind::Call { args, .. } => args.iter().find_map(|arg| operand(&arg.node)),
-        _ => None,
-    }
 }
 
 /// The place a MIR location transfers, and how: an assignment's operand or
@@ -1746,52 +1681,6 @@ pub(crate) fn for_loop_of(tcx: TyCtxt<'_>, head: rustc_hir::HirId) -> Option<rus
     })
 }
 
-/// A loop of the body, as written (`loop`, `while`, `for`): the rows of
-/// its head and its closing brace, whether control can get past it (a
-/// `while` or `for`, or a `loop` a `break` leaves), and whether a `return`
-/// (written, or a `?`'s) leaves the function from inside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct LoopSpan {
-    pub head: usize,
-    pub end: usize,
-    /// A `loop` (no condition: only a `break` gets past it).
-    pub bare: bool,
-    /// lfQ: a `loop` whose block has no code at all (`loop {}`): MIR has
-    /// no statement in it, so no place is observed on its rows, and
-    /// nothing in it can leave it, return or unwind.
-    pub empty: bool,
-    pub ends: bool,
-    pub returns: bool,
-    /// The body can reach its end and go round again: a back edge from a
-    /// block that runs (`for s in v { return s.len(); }` never does).
-    pub goes_round: bool,
-    #[serde(skip)]
-    pub span: rustc_span::Span,
-    /// The body a pass runs: a `loop`'s block, a `while`'s block after its
-    /// condition, a `for`'s body after the item is bound (D33: an exit in
-    /// the condition or the iterator's `next` ends no pass).
-    #[serde(skip)]
-    pub body_span: rustc_span::Span,
-    /// The loop's head: the first location of the block its back edges
-    /// return to, where the state on entry and the state the body goes
-    /// round with meet.
-    #[serde(skip)]
-    pub head_at: Option<rustc_middle::mir::Location>,
-    /// txfix6 item 3: a written exit in the body leaves this loop for
-    /// somewhere other than its own end: a `break` or `continue` of an
-    /// enclosing loop or labelled block (`break 'search`), or a `return`
-    /// (written, or a `?`'s). Its path never arrives where the loop's own
-    /// exits meet.
-    pub exits_elsewhere: bool,
-    /// How a pass leaves a `while` or `for` by its own test, for the words
-    /// of the join where those exits meet (`None` for a `loop`).
-    pub test_exit: Option<&'static str>,
-    /// A `break` of this loop written in its body (not a `while`'s or
-    /// `for`'s desugared one): its path arrives where the loop's own exits
-    /// meet.
-    pub own_break: bool,
-}
-
 /// lfQ: a loan a match guard issues: its lender, kind, and where it goes
 /// (`None`: the lender's own call as its receiver, `f(n)`; else the callee).
 #[derive(Clone, Debug)]
@@ -1910,73 +1799,6 @@ fn assigned_expr(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, cond: 
     tcx.sess.source_map().span_to_snippet(rhs).ok().filter(|s| !s.contains('\n'))
 }
 
-pub(crate) fn body_loops(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<LoopSpan> {
-    use rustc_hir::{ExprKind, LoopSource};
-    // (`inner`: the loops and labelled blocks written inside the body, whose
-    // own `break`s and `continue`s stay in it. A `break` or `continue` of
-    // any other target leaves this loop elsewhere, txfix6 item 3.)
-    struct Exits { target: rustc_hir::HirId, breaks: bool, returns: bool, elsewhere: bool, written: bool, inner: Vec<rustc_hir::HirId> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Exits {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            match e.kind {
-                ExprKind::Closure(..) => return,
-                ExprKind::Ret(_) => { self.returns = true; self.elsewhere = true; }
-                ExprKind::Break(dest, _) if dest.target_id.ok() == Some(self.target) => { self.breaks = true; self.written |= !e.span.from_expansion(); }
-                ExprKind::Break(dest, _) | ExprKind::Continue(dest)
-                    if dest.target_id.ok().is_none_or(|t| t != self.target && !self.inner.contains(&t)) => self.elsewhere = true,
-                ExprKind::Loop(..) => self.inner.push(e.hir_id),
-                ExprKind::Block(block, Some(_)) => { self.inner.push(e.hir_id); self.inner.push(block.hir_id); }
-                _ => {}
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    struct V<'tcx> { tcx: TyCtxt<'tcx>, out: Vec<LoopSpan> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            if let ExprKind::Closure(..) = e.kind { return; }
-            if let ExprKind::Loop(block, _, source, _) = e.kind {
-                let span = e.span.source_callsite();
-                if !span.from_expansion() {
-                    let mut exits = Exits { target: e.hir_id, breaks: false, returns: false, elsewhere: false, written: false, inner: Vec::new() };
-                    rustc_hir::intravisit::Visitor::visit_block(&mut exits, block);
-                    let line = |pos| self.tcx.row_at(pos).0;
-                    // (The desugared `if cond { body } else { break }` of a
-                    // `while`, the `match next(..) { None => break, Some(x)
-                    // => body }` of a `for`: the arm that isn't the break.)
-                    let exprs = block.stmts.iter().filter_map(|st| match st.kind {
-                        rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e), _ => None }).chain(block.expr);
-                    let body_span = exprs.into_iter().find_map(|e| match e.kind {
-                        ExprKind::If(_, then, _) if source == LoopSource::While => Some(then.span),
-                        ExprKind::Match(_, arms, _) if source == LoopSource::ForLoop =>
-                            arms.iter().find(|arm| !matches!(arm.body.kind, ExprKind::Break(..))).map(|arm| arm.body.span),
-                        _ => None,
-                    }).unwrap_or(block.span).source_callsite();
-                    let empty = source == LoopSource::Loop && block.stmts.is_empty() && block.expr.is_none();
-                    // (A `while let`'s desugared test is a `let`: its pattern
-                    // fails to match, rather than a condition being false.)
-                    let pattern_test = block.stmts.iter().filter_map(|st| match st.kind {
-                        rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e), _ => None }).chain(block.expr)
-                        .any(|e| matches!(e.kind, ExprKind::If(cond, ..) if matches!(cond.kind, ExprKind::Let(_))));
-                    let test_exit = match source {
-                        LoopSource::While if pattern_test => Some("when its pattern doesn't match"),
-                        LoopSource::While => Some("when its condition is false"),
-                        LoopSource::ForLoop => Some("when its iterator runs out of items"),
-                        LoopSource::Loop => None,
-                    };
-                    self.out.push(LoopSpan { head: line(span.lo()), end: line(span.hi()), bare: source == LoopSource::Loop, empty,
-                        ends: source != LoopSource::Loop || exits.breaks, returns: exits.returns, goes_round: true, span, body_span, head_at: None,
-                        exits_elsewhere: exits.elsewhere, test_exit, own_break: exits.written });
-                }
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    let mut v = V { tcx, out: Vec::new() };
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
-}
-
 /// A join is never drawn above the rows its arms run: `(x, n) = match k {
 /// 0 => (s, 1), … };` stores the arms' result on the `match`'s first row,
 /// after the arms ran. It then sits on the branch expression's last row.
@@ -1984,66 +1806,6 @@ fn join_below_arms(branch: rustc_hir::HirId, join: usize, arm_ends: &[(SourceArm
     let Some(last) = arm_ends.iter().filter(|(a, _)| a.branch == branch).map(|(_, e)| *e).max() else { return join };
     if join >= last { return join; }
     end_rows.iter().find(|(b, _)| *b == branch).map_or(last, |(_, end)| (*end).max(last))
-}
-
-/// How control leaves a scope (a written exit, `hir_exits`; geo6: a call
-/// that never returns, `exits::ExitPoint`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum ExitKind { Break, Continue, Return, Try, Diverge }
-
-/// A written exit: its HIR id and row, the loop or block a `break` or
-/// `continue` leaves, and the innermost decided arm it is written in.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct HirExit {
-    pub hir: rustc_hir::HirId,
-    pub site: rustc_span::Span,
-    pub kind: ExitKind,
-    pub row: usize,
-    /// Where it is written (line, 1-based column of its start), as the
-    /// fact layer's exit sites are located (`single::exit_positions`).
-    pub at: (usize, usize),
-    pub target: Option<rustc_hir::HirId>,
-    pub arm: Option<SourceArm>,
-}
-
-pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, decided: &[rustc_hir::HirId]) -> Vec<HirExit> {
-    struct V<'a, 'tcx> { tcx: TyCtxt<'tcx>, decided: &'a [rustc_hir::HirId], out: Vec<HirExit> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            use rustc_hir::ExprKind;
-            let exit = match e.kind {
-                ExprKind::Break(dest, _) => Some((ExitKind::Break, dest.target_id.ok())),
-                ExprKind::Continue(dest) => Some((ExitKind::Continue, dest.target_id.ok())),
-                // (not the `return` a `?` desugars to: that exit is the `?`'s)
-                ExprKind::Ret(_) if e.span.desugaring_kind().is_none() => Some((ExitKind::Return, None)),
-                ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)) => Some((ExitKind::Try, None)),
-                _ => None,
-            };
-            // (Only exits the student wrote: not the `break` a `while` or
-            // `for` loop's head desugars to.)
-            if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
-                let (line, col) = self.tcx.start_of(e.span.source_callsite());
-                // (A `return` or `break` with a value leaves once its value
-                // is evaluated: `return loop { break b; };` runs the loop's
-                // rows first, so its path departs on the value's last row,
-                // never above where the keyword is written.)
-                let operand = match e.kind {
-                    ExprKind::Ret(Some(v)) | ExprKind::Break(_, Some(v)) if !v.span.from_expansion() && !e.span.from_expansion() => Some(v.span),
-                    _ => None,
-                };
-                let row = operand.map_or(line.0, |v| line.0.max(self.tcx.end_row_of(v).0));
-                let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (line.0, col), target, arm });
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    fn kind_written(e: &rustc_hir::Expr<'_>) -> bool {
-        matches!(e.kind, rustc_hir::ExprKind::Match(..)) || !e.span.from_expansion()
-    }
-    let mut v = V { tcx, decided, out: Vec::new() };
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
 }
 
 pub(crate) struct CallArrival {
@@ -2194,6 +1956,9 @@ pub(crate) struct Routes {
     /// (`[only] =>`'s length test after `[first, .., last]` fails), by
     /// its sample's location: the branch's key.
     pub arm_tests: BTreeMap<rustc_middle::mir::Location, BranchId>,
+    /// The arm each later test of a condition is drawn on: `b` of `a && b`
+    /// on the first, of `a || b` on the other.
+    pub test_sides: BTreeMap<rustc_middle::mir::Location, usize>,
     /// The `for` loops' heads with their last line and the arm that runs
     /// the body (`for_loop_heads`), by key.
     pub loop_body: BTreeMap<BranchId, (usize, usize)>,
@@ -2281,13 +2046,6 @@ fn decided_sample(sample: &Sample, decided: &[rustc_hir::HirId]) -> Sample {
         _ => {}
     }
     sample
-}
-
-pub(crate) fn point_locations(point: SegmentPoint) -> Vec<rustc_middle::mir::Location> {
-    match point {
-        SegmentPoint::Before(l) | SegmentPoint::After(l) => vec![l],
-        SegmentPoint::Edge { from, to } => vec![from, to],
-    }
 }
 
 /// Places in one place tree: equal, or one a field, index or deref path of
@@ -3259,159 +3017,6 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
 // The model.
 // ---------------------------------------------------------------------------
 
-/// A place's drawn state, as the row planner compares it (`DrawKey`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Drawn {
-    pub init: Init,
-    pub partial: bool,
-    pub lent: Vec<(usize, &'static str)>,
-    pub reference_live: Option<bool>,
-    /// The loans its value keeps borrowed (`Cell::holds`).
-    pub holds: Vec<usize>,
-}
-
-impl Drawn {
-    pub(crate) fn of(cell: RowCell<'_>) -> Self {
-        let (init, partial, lent, reference_live, holds) = match cell {
-            Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live(), cell.holds.clone()),
-            Err(cell) => (cell.init, !cell.absent.is_empty() || !cell.maybe_absent.is_empty(), &cell.lent,
-                cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()), cell.holds.iter().copied().collect()),
-        };
-        // (A loan of a strict part of a reference's referent restricts that
-        // part, not the reference: its stroke keeps its style, #1073. The
-        // loan stays in the key, so the stroke still splits where it starts
-        // or ends; `permission` doesn't count it.)
-        let kind = |l: &crate::facts::schema::Lent| if !l.referent_part { l.kind.as_str() } else {
-            match l.kind {
-                LentKind::Shared => "part:shared",
-                LentKind::Mut => "part:mut",
-                LentKind::Unique => "part:unique",
-                LentKind::Reserved => "part:reserved",
-            }
-        };
-        Self { init, partial, lent: lent.iter().map(|l| (l.loan, kind(l))).collect(), reference_live, holds }
-    }
-
-    fn has_value(&self) -> bool {
-        self.init.has_value()
-    }
-
-    pub(crate) fn permission(&self) -> Permission {
-        Permission {
-            init: self.init, partial: self.partial,
-            // (A closure's unique capture, `kind == "unique"`, excludes every
-            // other use as a mutable loan does: rustc's E0501.)
-            shared: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Shared),
-            reserved: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Reserved),
-            mutable: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind).exclusive()),
-            reference_live: self.reference_live,
-        }
-    }
-}
-
-impl Permission {
-    pub(crate) fn has_value(&self) -> bool {
-        self.init.has_value()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop, ValueTransfer }
-
-impl EffectKind {
-    fn of(fact: &Fact) -> Self {
-        match fact {
-            Fact::Init { .. } => Self::Init,
-            Fact::Move { .. } => Self::Move,
-            Fact::Copy { .. } => Self::Copy,
-            Fact::Borrow { .. } => Self::Borrow,
-            Fact::BorrowEnd { .. } => Self::BorrowEnd,
-            Fact::HoldEnd { .. } => Self::HoldEnd,
-            Fact::Repoint { .. } => Self::Repoint,
-            Fact::Drop { .. } => Self::Drop,
-            Fact::ScopeEnd { .. } => Self::ScopeEnd,
-            Fact::TempDrop { .. } => Self::TempDrop,
-        }
-    }
-}
-
-/// Compiler identity of a body. Its path is retained only for the existing
-/// diagnostic schema; equality and ordering use the compiler's DefId.
-#[derive(Clone, Debug)]
-pub struct BodyId {
-    def: rustc_hir::def_id::DefId,
-    label: String,
-}
-
-impl BodyId {
-    pub(crate) fn new(def: rustc_hir::def_id::DefId, label: String) -> Self { Self { def, label } }
-
-    fn key(&self) -> (u32, u32) { (self.def.krate.as_u32(), self.def.index.as_u32()) }
-
-    /// S5: the body's def index, the prefix of its statement tags
-    /// (`sites::effect_stmt`).
-    pub(crate) fn def_index(&self) -> u32 { self.def.index.as_u32() }
-}
-
-impl PartialEq for BodyId {
-    fn eq(&self, other: &Self) -> bool { self.def == other.def }
-}
-impl Eq for BodyId {}
-impl PartialOrd for BodyId {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
-}
-impl Ord for BodyId {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.key().cmp(&other.key()) }
-}
-impl Serialize for BodyId {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { self.label.serialize(s) }
-}
-impl std::fmt::Display for BodyId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.label.fmt(f) }
-}
-
-/// M0 item 1: a semantic effect's identity. A source row, callee name,
-/// displayed name or loan number without its body is not one: two calls
-/// of one function on a row, or an init and a move of one place, differ
-/// here by occurrence and slot.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct EffectId {
-    /// The compiler body; its path is diagnostic text only.
-    pub body: BodyId,
-    /// The MIR instruction, with the exit and successor that distinguish
-    /// this execution of it.
-    pub occurrence: Occurrence,
-    pub slot: EffectSlot,
-    pub role: EffectKind,
-}
-
-/// What within an occurrence an effect acts on.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum EffectSlot {
-    /// A typed place of this body (its local and full projection).
-    Place(PlaceId),
-    /// A call's or an aggregate's operand, by index.
-    Operand(usize),
-    /// A call's result, on its return edge.
-    Result,
-    /// A loan, by its body-scoped borrowck identity.
-    Loan(LoanId),
-    /// No MIR occurrence names it (a parameter's value on entry, a scope
-    /// end at the function's exit): the model's structural boundary.
-    Structural(&'static str),
-}
-
-/// A loan's identity: rustc's borrow index in its body, or a typed
-/// synthetic origin for a restriction borrowck has no loan for here.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct LoanId {
-    pub body: BodyId,
-    pub loan: usize,
-    /// "borrowck" (a loan issued in this body), "caller" (a parameter's
-    /// incoming loan), or the synthetic kind.
-    pub origin: &'static str,
-}
-
 /// The edge an effect is reached by: one that runs, one only the borrow
 /// checker considers (a `FalseEdge`), or unwinding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -3618,7 +3223,7 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, in
         }
     }
     let Some(def) = body.source.def_id().as_local() else { return false };
-    if !tcx.is_mir_available(def) || tcx.hir_maybe_body_owned_by(def).is_none() { return false; }
+    if !crate::portable::has_body(tcx, def) { return false; }
     let mut lets = LetElses(Vec::new());
     lets.visit_body(tcx.hir_body_owned_by(def));
     // An extended temporary's failure and success drops can both
@@ -5452,7 +5057,7 @@ fn staged_takes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m
             (rustc_middle::ty::TyKind::Adt(def, args), EndProjection::Field(i)) => {
                 let v = if def.is_enum() { def.variant(variant?) } else { def.non_enum_variant() };
                 let f = v.fields.get(rustc_abi::FieldIdx::from_usize(*i))?;
-                Some((f.ty(tcx, args), None, Some(f.name.to_string())))
+                Some((crate::facts::type_parts::field_ty(tcx, body, f, args), None, Some(f.name.to_string())))
             }
             (rustc_middle::ty::TyKind::Adt(def, _), EndProjection::Downcast(v)) if def.is_enum() => Some((ty, Some(rustc_abi::VariantIdx::from_usize(*v)), None)),
             _ => None,
@@ -5773,6 +5378,10 @@ pub(crate) struct BodyModel {
     /// vfix14a2 (NC6): `Routes::arm_tests`.
     #[serde(skip)]
     pub arm_tests: BTreeMap<rustc_middle::mir::Location, BranchId>,
+    /// The arm each later test of a condition is drawn on: `b` of `a && b`
+    /// on the first, of `a || b` on the other.
+    #[serde(skip)]
+    pub test_sides: BTreeMap<rustc_middle::mir::Location, usize>,
     /// Parameter columns and their whole MIR argument's Copy classification.
     /// Fields arrive with that argument, never as separate caller transfers.
     #[serde(serialize_with = "serialize_params")]
@@ -6101,7 +5710,7 @@ fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
     // is within v too, but no element of it.)
     let element = target.within && pointee.zip(element_type(tcx, target.place.ty(body, tcx).ty))
         .is_some_and(|(pointee, element)| tcx.erase_and_anonymize_regions(pointee) == tcx.erase_and_anonymize_regions(element)
-            && !super::call_stores::nests_itself(tcx, element));
+            && !super::call_stores::nests_itself(tcx, body, element));
     Some(ReferenceTarget { place: EndPlace::with_phrase(tcx, target.place, reference_place_phrase(tcx, body, facts, target.place)?),
         reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
             .and_then(|p| Some(EndPlace::with_phrase(tcx, p, reference_place_phrase(tcx, body, facts, p)?))),
@@ -7249,28 +6858,6 @@ pub(super) fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_
     !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "std" | "core" | "alloc")
 }
 
-/// The typed place or loan a fact acts on (M0 item 1's slot).
-fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, ev: &Ev, body_id: &BodyId) -> EffectSlot {
-    if matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. }) {
-        let at = ev.occurrence.at;
-        if at.statement_index == body[at.block].statements.len() {
-            if let (TerminatorKind::Call { args, .. }, Some((place, _))) = (&body[at.block].terminator().kind, fact_transfer(tcx, body, ev)) {
-                let slots: Vec<_> = args.iter().enumerate().filter(|(_, arg)| arg.node.place() == Some(place)).map(|(i, _)| i).collect();
-                if let [slot] = slots.as_slice() { return EffectSlot::Operand(*slot); }
-            }
-        }
-    }
-    let loan = |loan: usize| {
-        let origin = if facts.loans.iter().any(|info| info.loan == loan && info.source == LoanSource::Caller) { "caller" } else { "borrowck" };
-        EffectSlot::Loan(LoanId { body: body_id.clone(), loan, origin })
-    };
-    match &ev.fact {
-        Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => loan(*l),
-        Fact::TempDrop { place, .. } => EffectSlot::Place(place.clone()),
-        _ => ev.place.as_ref().map_or(EffectSlot::Structural("fact"), |place| EffectSlot::Place(place.clone())),
-    }
-}
-
 /// The MIR type of a compiler place by its typed projection: fields of
 /// tuples and structs, and derefs. `None` past any other step.
 pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> Option<rustc_middle::ty::Ty<'tcx>> {
@@ -7280,7 +6867,7 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &P
             (super::schema::EndProjection::Deref, _) => ty.builtin_deref(true)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Tuple(fields)) => *fields.get(*f)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Adt(def, args)) if def.is_struct() =>
-                def.non_enum_variant().fields.iter().nth(*f)?.ty(tcx, args),
+                crate::facts::type_parts::field_ty(tcx, body, def.non_enum_variant().fields.iter().nth(*f)?, args),
             _ => return None,
         };
     }
@@ -8100,13 +7687,13 @@ mod tests {
         let own = perm(Init::Own, false, None);
         let moved = Permission { init: Init::Moved, ..own.clone() };
         let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(moved)), (5, Some(own.clone())), (6, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         let spans: Vec<(usize, usize, bool)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect();
         assert_eq!(spans, vec![(1, 2, false), (2, 5, true), (5, 6, false)]);
         // Without the dead site the move is the leg's own: its line stops
         // at its last observation in its value.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(Permission { init: Init::Moved, ..own.clone() })), (5, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         assert_eq!(lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect::<Vec<_>>(), vec![(1, 2, false)]);
     }
 
@@ -8119,7 +7706,7 @@ mod tests {
         // arriving at L5 with nothing between: the state changed on an edge
         // the leg doesn't observe, so L3-L5 isn't stroked.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(lent.clone())), (6, Some(lent.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         let rows: Vec<(usize, usize, bool)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.shared)).collect();
         assert_eq!(rows, vec![(2, 3, false), (5, 6, true)]);
         // Task B: maybe arriving at L5 from own with nothing between is a
@@ -8127,7 +7714,7 @@ mod tests {
         // leg's run goes on from L3 in the merged state, its first site the
         // merge (`merge`), not stopped in empty space.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(maybe.clone())), (6, Some(maybe.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         let rows: Vec<(usize, usize, Init)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
         assert_eq!(rows, vec![(2, 3, Init::Own), (3, 6, Init::Maybe)]);
         assert!(lanes[&Leg::default()].spans[1].sites.rules.contains(&"merge"));
@@ -8148,7 +7735,7 @@ mod tests {
         // (Task B2: the trunk's row-6 observation, the third site, is the
         // branch's join.)
         let joins = BTreeMap::from([(BranchId(7), BTreeSet::from([SiteId(3)]))]);
-        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         assert_eq!(branches[&BranchId(7)].lane.as_ref(), Some(&Leg::default()));
         assert_eq!(lanes.keys().cloned().collect::<Vec<_>>(), vec![Leg::default(), Leg(vec![(BranchId(7), 0)]), Leg(vec![(BranchId(7), 1)])]);
         // The trunk isn't stroked inside the branch; the arm is, from the
@@ -8166,7 +7753,7 @@ mod tests {
             (Leg::default(), vec![(1, Some(own.clone())), (3, Some(own.clone())), (6, Some(own.clone())), (8, Some(own.clone()))]),
             (Leg(vec![(BranchId(7), 0)]), vec![(3, Some(own.clone())), (4, Some(own.clone()))]),
         ]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None, &BTreeSet::new());
         assert_eq!(lanes[&Leg(vec![(BranchId(7), 0)])].spans.iter().map(|s| (s.from, s.to)).collect::<Vec<_>>(), vec![(3, 4)]);
     }
 

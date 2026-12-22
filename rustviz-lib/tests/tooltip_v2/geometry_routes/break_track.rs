@@ -40,7 +40,7 @@ pub(super) fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a s
         .collect()
 }
 
-pub(super) fn dots(d: &Document<'_>, var: &str, row: usize) -> Vec<Pos> {
+pub(in super::super) fn dots(d: &Document<'_>, var: &str, row: usize) -> Vec<Pos> {
     let row = row.to_string();
     d.descendants()
         .filter(|n| {
@@ -62,16 +62,14 @@ fn bar(d: &Document<'_>, var: &str, row: usize) -> bool {
 /// The one line that leaves the `break`'s dot on `from`: down to a dot of
 /// the column on `to`, in `state` all the way, clear of the column's other
 /// lines.
-pub(super) fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state: &str) {
+pub(in super::super) fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state: &str) {
     assert!(!bar(d, var, from), "{var} seems finished on L{from}");
     let start = decision_point(d, &format!("{var}@L{from}:dot:break_jump"));
     let ends = dots(d, var, to);
     let all = pieces(d, var);
     let near = |a: Pos, b: Pos| (a.0 - b.0).hypot(a.1 - b.1) < 1.;
     let mut path = vec![start];
-    // (It joins just below a mark that is only of the loop's own end.)
-    let lands = |a: Pos, end: Pos| (a.0 - end.0).abs() < 1. && (-1. ..14.).contains(&(a.1 - end.1));
-    while !ends.iter().any(|&end| lands(*path.last().unwrap(), end)) {
+    while !ends.iter().any(|&end| near(*path.last().unwrap(), end)) {
         let here = *path.last().unwrap();
         let next: Vec<_> = all
             .iter()
@@ -440,9 +438,10 @@ fn break_track_not_where_the_path_stops() {
     );
 }
 
-// The payload goes on as the block's value. What it left of opt doesn't.
+// The payload goes on as the block's value. What it left of opt goes out of
+// scope after the block, and this is the only way that leads there.
 #[test]
-fn break_track_not_for_the_rest_of_a_moved_value() {
+fn break_track_for_the_rest_of_a_moved_value() {
     inspect_turn(
         "payload_exit",
         r#"fn unwrap_label(opt: Option<String>) -> String {
@@ -454,7 +453,7 @@ fn break_track_not_for_the_rest_of_a_moved_value() {
     }
 }
 "#,
-        |d| assert!(bar(d, "opt", 4)),
+        |d| assert!(!bar(d, "opt", 4)),
     );
 }
 
@@ -552,7 +551,7 @@ fn break_track_not_for_a_value_of_the_block_itself() {
 }
 
 #[test]
-fn break_track_joins_below_the_end_of_the_loops_own_borrow() {
+fn break_track_ends_on_the_mark_of_the_loops_own_borrow() {
     inspect_turn(
         "own_borrow",
         r#"fn run(a: bool, mut v: Vec<String>) {
@@ -568,9 +567,10 @@ fn break_track_joins_below_the_end_of_the_loops_own_borrow() {
 "#,
         |d| {
             // `v` is free again at L4 on this path. The mark on L8 is of
-            // the other one, where the loop runs out.
+            // the other one, and says so.
             let (free, end) = (dots(d, "v", 4)[0], dots(d, "v", 8)[0]);
-            let next = dots(d, "v", 9)[0];
+            assert!(d.descendants().any(|n| n.attribute("data-rv-id").is_some_and(|k| k.starts_with("v@L8:dot"))
+                && n.attribute("data-tooltip-text").is_some_and(|t| t.starts_with("When the loop runs out of items,"))));
             let onto: Vec<f64> = pieces(d, "v")
                 .iter()
                 .filter(|(a, b, _)| {
@@ -579,8 +579,7 @@ fn break_track_joins_below_the_end_of_the_loops_own_borrow() {
                 .map(|(_, b, _)| b.1)
                 .filter(|&y| y > end.1 - 15.)
                 .collect();
-            assert_eq!(onto.len(), 1, "{onto:?}");
-            assert!(end.1 + 6. < onto[0] && onto[0] < next.1 - 6., "{onto:?}");
+            assert_eq!(onto, [end.1]);
         },
     );
 }

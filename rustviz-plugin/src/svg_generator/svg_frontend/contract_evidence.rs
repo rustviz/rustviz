@@ -446,7 +446,7 @@ pub(super) fn arrow(state: &ContractState, body: &SingleBody, _arrow: &Arrow, re
 
 /// The place `path` of type `ty` and its struct/tuple fields (the
 /// program's own types, three levels): whether each is an enum.
-fn enum_places<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, path: String, depth: usize, out: &mut BTreeMap<String, bool>) {
+fn enum_places<'tcx>(tcx: TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, path: String, depth: usize, out: &mut BTreeMap<String, bool>) {
     let mut ty = ty;
     loop {
         ty = ty.peel_refs();
@@ -457,12 +457,12 @@ fn enum_places<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, path: St
         TyKind::Adt(def, args) if def.is_struct() && def.did().is_local() && depth < 3 => {
             out.insert(path.clone(), false);
             for field in def.non_enum_variant().fields.iter() {
-                enum_places(tcx, field.ty(tcx, args), format!("{path}.{}", field.name), depth + 1, out);
+                enum_places(tcx, body, crate::facts::type_parts::field_ty(tcx, body, field, args), format!("{path}.{}", field.name), depth + 1, out);
             }
         }
         TyKind::Tuple(fields) if depth < 3 => {
             out.insert(path.clone(), false);
-            for (i, field) in fields.iter().enumerate() { enum_places(tcx, field, format!("{path}.{i}"), depth + 1, out); }
+            for (i, field) in fields.iter().enumerate() { enum_places(tcx, body, field, format!("{path}.{i}"), depth + 1, out); }
         }
         _ => { out.insert(path, false); }
     }
@@ -522,7 +522,7 @@ impl Evidence {
         let mut enums: BTreeMap<String, bool> = BTreeMap::new();
         for v in &facts.vars {
             let mut paths = BTreeMap::new();
-            enum_places(tcx, body.local_decls[Local::from_usize(v.local)].ty, crate::expr_visitor_utils::display_text(&v.name), 0, &mut paths);
+            enum_places(tcx, body, body.local_decls[Local::from_usize(v.local)].ty, crate::expr_visitor_utils::display_text(&v.name), 0, &mut paths);
             for (path, is_enum) in paths { *enums.entry(path).or_insert(true) &= is_enum; }
         }
         out.enum_paths = enums.into_iter().filter(|(_, e)| *e).map(|(p, _)| p).collect();

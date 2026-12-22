@@ -635,7 +635,7 @@ impl Monitor for Trace<'_> {
 /// the returned reference does not point into the argument despite the lifetime
 /// constraint in the signature.
 fn local_callee_flows_arg_to_return(tcx: TyCtxt<'_>, local_def: rustc_hir::def_id::LocalDefId) -> bool {
-    if !tcx.is_mir_available(local_def.to_def_id())
+    if !crate::portable::has_body(tcx, local_def)
         || !matches!(
             tcx.def_kind(local_def),
             rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn

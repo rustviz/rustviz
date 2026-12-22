@@ -268,9 +268,9 @@ fn a_guards_mark_needs_both_its_circles() {
 #[test]
 fn an_arrow_may_start_at_its_marks_second_circle_but_not_run_through_it() {
     let shaft = |n: &roxmltree::Node| n.has_tag_name("polyline") && n.ancestors().any(|p| id("opt>t@L4:arrow:move")(&p));
-    breaks("match_guard_reads_binding", "shaft-through-mark", |s| edit(s, shaft, renamed("points", "70 167 ", "40 167 ")));
+    breaks("match_guard_reads_binding", "shaft-through-mark", |s| edit(s, shaft, renamed("points", "75.25 167 ", "40 167 ")));
     // A bend back over the circle.
-    breaks("match_guard_reads_binding", "shaft-through-mark", |s| edit(s, shaft, renamed("points", "70 167 ", "70 167 100 167 40 167 100 167 ")));
+    breaks("match_guard_reads_binding", "shaft-through-mark", |s| edit(s, shaft, renamed("points", "75.25 167 ", "75.25 167 100 167 40 167 100 167 ")));
 }
 
 #[test]
@@ -376,7 +376,9 @@ fn a_tail_is_hidden_only_under_a_dot_drawn_after_it() {
     let (_, timeline) = page("match_guard_reads_binding");
     let arrow = id("opt>t@L4:arrow:move");
     let doc = roxmltree::Document::parse(&timeline).unwrap();
-    let text = timeline[doc.descendants().find(|n| arrow(n)).unwrap().range()].to_owned();
+    // (The shaft starts at the disk's edge. Start it at the centre again.)
+    let whole = &timeline[doc.descendants().find(|n| arrow(n)).unwrap().range()];
+    let text = renamed("points", "75.25 167 ", "70 167 ")(whole);
     breaks("match_guard_reads_binding", "arrow-tail-in-dot", |s| {
         let without = edit(s, &arrow, |_| String::new());
         let end = without.rfind("</svg>").unwrap();

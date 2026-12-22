@@ -484,9 +484,11 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         // place from the borrow on), find those writes; then rebuild with
         // the place clobbered at each write instead.
         let conservative = Self::build(tcx, body, None, blocks);
+        let sites = conservative.write_sites();
+        let mut overlap = std::collections::HashMap::new();
         let writes: BTreeMap<Location, Vec<Place<'tcx>>> = conservative.defs.iter()
             .filter(|def| def.kind == DefKind::Clobber)
-            .flat_map(|def| conservative.clobber_writes(def).into_iter().map(move |at| (at, def.place)))
+            .flat_map(|def| conservative.clobber_writes(def, &sites, &mut overlap).into_iter().map(move |at| (at, def.place)))
             .fold(BTreeMap::new(), |mut map, (at, place)| { map.entry(at).or_insert_with(Vec::new).push(place); map });
         Self::build(tcx, body, Some(&writes), blocks)
     }
@@ -530,7 +532,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                         let clobbered = match &a.1 {
                             Rvalue::Ref(_, BorrowKind::Mut { .. }, p) | Rvalue::RawPtr(_, p) => Some(*p),
                             Rvalue::Ref(_, BorrowKind::Shared, p)
-                                if !tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty).is_freeze(tcx, env) => Some(*p),
+                                if !crate::facts::type_parts::is_freeze(tcx, env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)) => Some(*p),
                             _ => None,
                         };
                         let direct = |p: &Place<'tcx>| reference_deref(tcx, body, *p).is_none();
@@ -988,14 +990,19 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// Reference-valued components of a product or enum, selected by typed
     /// MIR projections. Opaque library storage (including PhantomData) is not
     /// a collection of reference values merely because its type has a region.
+    /// None for a value with more than `MAX_SLOTS` of them (`reference_slots`).
     pub(crate) fn reference_components(&self, place: Place<'tcx>, at: Location,
         calls: &super::call_relationships::CallRelationships) -> Vec<(Place<'tcx>, ReferenceTargets<'tcx>)> {
         use rustc_middle::ty::TyKind;
         let mut work = vec![place];
-        let mut out = Vec::new();
+        let mut references = Vec::new();
+        let mut holds = super::direct_holders::HoldsReference::default();
         while let Some(p) = work.pop() {
-            match *p.ty(self.body, self.tcx).ty.kind() {
-                TyKind::Ref(..) => out.push((p, self.reference_targets(p, at, calls))),
+            let ty = p.ty(self.body, self.tcx).ty;
+            if !holds.any(self.tcx, self.body, ty) { continue; }
+            match *ty.kind() {
+                TyKind::Ref(..) if references.len() == super::direct_holders::MAX_SLOTS => return Vec::new(),
+                TyKind::Ref(..) => references.push(p),
                 TyKind::Tuple(fields) => for (i, ty) in fields.iter().enumerate() {
                     work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
                 },
@@ -1009,7 +1016,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     for (v, variant) in def.variants().iter_enumerated() {
                         let base = if def.is_enum() { p.project_deeper(&[ProjectionElem::Downcast(Some(variant.name), v)], self.tcx) } else { p };
                         for (i, field) in variant.fields.iter_enumerated() {
-                            work.push(base.project_deeper(&[ProjectionElem::Field(i, field.ty(self.tcx, args))], self.tcx));
+                            work.push(base.project_deeper(&[ProjectionElem::Field(i, crate::facts::type_parts::field_ty(self.tcx, self.body, field, args))], self.tcx));
                         }
                     }
                 }
@@ -1022,7 +1029,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 _ => {}
             }
         }
-        out
+        references.into_iter().map(|p| (p, self.reference_targets(p, at, calls))).collect()
     }
 
     fn reference_targets_inner(&self, place: Place<'tcx>, at: Location,
@@ -1497,39 +1504,48 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// (`rb.push('0')` writes `**rb`, a String, not `*rb`, the reference
     /// `rb` borrows). A raw address can be written anywhere after it is
     /// taken; an unknown source may carry the borrow.
-    fn clobber_writes(&self, def: &Def<'tcx>) -> Vec<Location> {
-        let body = self.body;
-        let erase = |ty| self.tcx.erase_and_anonymize_regions(ty);
-        let target = erase(def.place.ty(body, self.tcx).ty);
-        if let Some(StatementKind::Assign(a)) = body.basic_blocks[def.at.block].statements.get(def.at.statement_index).map(|s| &s.kind) {
+    fn clobber_writes(&self, def: &Def<'tcx>, sites: &[WriteSite<'tcx>],
+        overlap: &mut std::collections::HashMap<(rustc_middle::ty::Ty<'tcx>, rustc_middle::ty::Ty<'tcx>, bool), bool>) -> Vec<Location> {
+        let target = self.tcx.erase_and_anonymize_regions(def.place.ty(self.body, self.tcx).ty);
+        if let Some(StatementKind::Assign(a)) = self.body.basic_blocks[def.at.block].statements.get(def.at.statement_index).map(|s| &s.kind) {
             if matches!(a.1, Rvalue::RawPtr(..)) { return vec![def.at]; }
         }
-        let base_of = |place: Place<'tcx>| {
+        let mut out = Vec::new();
+        for site in sites {
+            if out.last() == Some(&site.at) { continue; }
+            if site.reference.is_none_or(|(place, written, through)| {
+                *overlap.entry((written, target, through)).or_insert_with(|| overlaps(self.tcx, written, target, through))
+                    && self.may_carry(place, site.at, def.at, &mut Seen::default())
+            }) { out.push(site.at); }
+        }
+        out
+    }
+
+    /// Everything in the blocks that run that may write through a reference,
+    /// in their order. (The same for every borrow: a function has hundreds of
+    /// each.)
+    fn write_sites(&self) -> Vec<WriteSite<'tcx>> {
+        let body = self.body;
+        let erased = |place: Place<'tcx>| self.tcx.erase_and_anonymize_regions(place.ty(body, self.tcx).ty);
+        let into = |place: Place<'tcx>| {
             let k = reference_deref(self.tcx, body, place)?;
-            Some(Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) })
+            let base = Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) };
+            Some((base, erased(place), false))
         };
         let mut out = Vec::new();
         for &block in &self.runs {
             let data = &body.basic_blocks[block];
             for (statement_index, st) in data.statements.iter().enumerate() {
                 let StatementKind::Assign(a) = &st.kind else { continue };
-                let at = Location { block, statement_index };
-                let Some(base) = base_of(a.0) else { continue };
-                if overlaps(self.tcx, erase(a.0.ty(body, self.tcx).ty), target, false)
-                    && self.may_carry(base, at, def.at, &mut Seen::default()) { out.push(at); }
+                out.extend(into(a.0).map(|r| WriteSite { at: Location { block, statement_index }, reference: Some(r) }));
             }
             let at = body.terminator_loc(block);
             match &data.terminator().kind {
                 TerminatorKind::Call { args, destination, .. } => {
-                    let into = base_of(*destination).is_some_and(|base|
-                        overlaps(self.tcx, erase(destination.ty(body, self.tcx).ty), target, false)
-                            && self.may_carry(base, at, def.at, &mut Seen::default()));
-                    let through = args.iter().filter_map(|arg| arg.node.place()).any(|place|
-                        overlaps(self.tcx, erase(place.ty(body, self.tcx).ty), target, true)
-                            && self.may_carry(place, at, def.at, &mut Seen::default()));
-                    if into || through { out.push(at); }
+                    let through = args.iter().filter_map(|arg| arg.node.place()).map(|place| (place, erased(place), true));
+                    out.extend(into(*destination).into_iter().chain(through).map(|r| WriteSite { at, reference: Some(r) }));
                 }
-                TerminatorKind::InlineAsm { .. } => out.push(at),
+                TerminatorKind::InlineAsm { .. } => out.push(WriteSite { at, reference: None }),
                 _ => {}
             }
         }
@@ -1577,44 +1593,50 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     }
 }
 
+/// A location that may write through a reference: the place the reference
+/// is in, the (erased) type written or passed on, and whether the write is
+/// anywhere behind it (an argument). `None`: `asm!`, which may write anything.
+struct WriteSite<'tcx> { at: Location, reference: Option<(Place<'tcx>, rustc_middle::ty::Ty<'tcx>, bool)> }
+
 /// Whether a write of a value of type `written` (or, `through_pointer`,
 /// anything reachable by writes through a pointer of that type) can change
 /// a place of type `place`: one contains the other. A type parameter or an
 /// opaque type may be anything.
 fn overlaps<'tcx>(tcx: TyCtxt<'tcx>, written: rustc_middle::ty::Ty<'tcx>, place: rustc_middle::ty::Ty<'tcx>, through_pointer: bool) -> bool {
     use rustc_middle::ty::TyKind;
-    fn contains<'tcx>(tcx: TyCtxt<'tcx>, outer: rustc_middle::ty::Ty<'tcx>, inner: rustc_middle::ty::Ty<'tcx>,
-        mutable_refs: bool, seen: &mut Vec<rustc_middle::ty::Ty<'tcx>>) -> bool {
-        if outer == inner { return true; }
-        if seen.contains(&outer) { return false; }
-        seen.push(outer);
-        let found = match *outer.kind() {
-            TyKind::Param(_) | TyKind::Alias(..) | TyKind::Infer(_) | TyKind::Dynamic(..) | TyKind::Foreign(_) => true,
-            TyKind::Adt(def, args) => def.all_fields().any(|f| contains(tcx, f.ty(tcx, args), inner, mutable_refs, seen))
-                || (def.is_box() && contains(tcx, args.type_at(0), inner, mutable_refs, seen)),
-            TyKind::Tuple(fields) => fields.iter().any(|f| contains(tcx, f, inner, mutable_refs, seen)),
-            TyKind::Array(elem, _) | TyKind::Slice(elem) => contains(tcx, elem, inner, mutable_refs, seen),
-            TyKind::Closure(_, args) => contains(tcx, args.as_closure().tupled_upvars_ty(), inner, mutable_refs, seen),
-            TyKind::Ref(_, pointee, m) if mutable_refs && m.is_mut() => contains(tcx, pointee, inner, mutable_refs, seen),
-            TyKind::RawPtr(..) if mutable_refs => true,
-            _ => false,
-        };
-        seen.pop();
-        found
-    }
+    // (Neither type has a parameter or a name left to resolve, see below.)
+    let env = rustc_middle::ty::TypingEnv::fully_monomorphized();
+    let contains = |outer, inner, mutable_refs: bool| super::type_parts::find(outer, |part, parts| {
+        if part == inner { return Some(true); }
+        match *part.kind() {
+            TyKind::Param(_) | TyKind::Alias(..) | TyKind::Infer(_) | TyKind::Dynamic(..) | TyKind::Foreign(_) => return Some(true),
+            TyKind::RawPtr(..) if mutable_refs => return Some(true),
+            TyKind::Adt(def, args) => {
+                parts.extend(def.all_fields().map(|f| super::type_parts::field_ty(tcx, env, f, args)));
+                // (A library type reaches what it holds through raw pointers
+                // of its own, a `Vec` its elements: count its type arguments.)
+                if !def.did().is_local() { parts.extend(args.types()); }
+            }
+            TyKind::Tuple(fields) => parts.extend(fields.iter()),
+            TyKind::Array(elem, _) | TyKind::Slice(elem) => parts.push(elem),
+            TyKind::Closure(_, args) => parts.push(args.as_closure().tupled_upvars_ty()),
+            TyKind::Ref(_, pointee, m) if mutable_refs && m.is_mut() => parts.push(pointee),
+            _ => {}
+        }
+        None
+    });
     let generic = |ty: rustc_middle::ty::Ty<'tcx>| ty.has_param() || ty.has_aliases();
     if generic(written) || generic(place) { return true; }
     let written = match (*written.kind(), through_pointer) {
         (TyKind::Ref(_, pointee, m), true) if m.is_mut() => pointee,
         (TyKind::RawPtr(..), true) => return true,
-        (TyKind::Ref(_, pointee, _), true) if !tcx.erase_and_anonymize_regions(pointee)
-            .is_freeze(tcx, rustc_middle::ty::TypingEnv::fully_monomorphized()) => pointee,
+        (TyKind::Ref(_, pointee, _), true) if !crate::facts::type_parts::is_freeze(tcx, env, tcx.erase_and_anonymize_regions(pointee)) => pointee,
         // (Nothing is written through a shared reference to frozen data.)
         (TyKind::Ref(..), true) => return false,
-        (_, true) => return contains(tcx, written, place, true, &mut Vec::new()),
+        (_, true) => return contains(written, place, true),
         (_, false) => written,
     };
-    contains(tcx, written, place, through_pointer, &mut Vec::new()) || contains(tcx, place, written, false, &mut Vec::new())
+    contains(written, place, through_pointer) || contains(place, written, false)
 }
 
 /// Walk single successors from `block` (skipping cleanup), visiting each

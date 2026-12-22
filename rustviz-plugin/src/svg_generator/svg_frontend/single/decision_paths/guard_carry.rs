@@ -176,11 +176,13 @@ pub(super) fn route(
     strokes: &mut Vec<PendingStroke>,
     lines: &mut Vec<(Point, Point)>,
     bodies: &[SingleBody],
+    arrows: &ModelArrows,
 ) {
     // (From the right: a line that is led on no longer starts at the fork.)
     let mut order: Vec<_> = dots
         .iter()
-        .filter(|d| !d.dead && !d.exit_spur && !d.drop)
+        // (Beside an arrow the line needs another height: guard_rest.)
+        .filter(|d| !d.dead && !d.exit_spur && !d.drop && guard_rest::leaving(d, arrows) == 0)
         .collect();
     order.sort_by_key(|d| std::cmp::Reverse(d.x));
     for d in order {

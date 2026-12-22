@@ -15,7 +15,7 @@ mod components;
 mod classify;
 mod exit_dot;
 use exit_dot::{BoundExit, ExitCause, ExitDot};
-mod marks;
+pub(crate) mod marks;
 mod plan;
 mod replay;
 mod svg;
@@ -570,6 +570,45 @@ struct SliceLength {
     minimum: bool,
 }
 
+// Two distinct pattern tests share a row. The read is an exact MIR
+// discriminant. A fresh reference can add one preceding definition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct TestedInput {
+    #[serde(flatten)]
+    subject: PatternSubject,
+    /// True only where the resolved outer pattern constructor is
+    /// different from the variant on the selected edge.
+    mismatch: bool,
+    #[serde(serialize_with = "location")]
+    split: Location,
+    #[serde(serialize_with = "location")]
+    other: Location,
+    #[serde(serialize_with = "locations")]
+    reads: Vec<Location>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum PatternSubject {
+    Place { place: Named },
+    Result {
+        written: String,
+        expression: u32,
+        #[serde(serialize_with = "location")]
+        call: Location,
+    },
+    Unnamed { discriminant: PlaceId },
+}
+
+impl TestedInput {
+    fn place(&self) -> Option<&Named> {
+        match &self.subject {
+            PatternSubject::Place { place } => Some(place),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Cue {
     GuardCommit {
@@ -689,6 +728,8 @@ enum Cue {
         selected: rustc_hir::def_id::DefId,
         #[serde(skip_serializing_if = "Option::is_none")]
         subjects: Option<Box<(Named, Named)>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tested: Option<Box<TestedInput>>,
         choice: Choice,
     },
     Boolean {

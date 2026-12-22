@@ -331,6 +331,8 @@ impl<'tcx> State<'_, 'tcx> {
                 && origin.projection.first() == Some(&ProjectionElem::Deref)
                 && matches!(data.kind(), BorrowKind::Mut { .. })
                 && c.phase_at(k, at).is_some_and(|p| !p.reserved())
+                // (Up to the call that activates it, it is only reserved.)
+                && !matches!(data.activation_location(), TwoPhaseActivation::ActivatedAt(call) if call == at)
         }).collect()
     }
 
@@ -356,6 +358,9 @@ impl<'tcx> State<'_, 'tcx> {
             || p.capture.is_some()
             || p.cue.is_some()
             || p.arm.is_some()
+            // (A jump goes beside code its path does not run, and is proved
+            // where other paths have joined it.)
+            || n.attribute("data-rv-jump").is_some()
             || n.attribute("data-rv-state") != Some("full_privilege")
             || !matches!(n.attribute("data-rv-kind")?, "line" | "branch_line")
             || !matches!(c.mir.local_decls[l].ty.kind(), ty::Ref(_, _, m) if m.is_mut())
@@ -375,10 +380,7 @@ impl<'tcx> State<'_, 'tcx> {
         });
         for row in lo..hi {
             let mut gap = Self::gap(c, cuts, &visit, row);
-            if n.attribute("data-rv-jump").is_some() {
-                // It goes beside code its path does not run.
-                gap.clone_from(&visit);
-            } else if let Some((arm, _)) = arm {
+            if let Some((arm, _)) = arm {
                 gap = Self::of_arm(c, rows, arm, row, false, &gap).unwrap_or_default();
             }
             if gap.is_empty() {
@@ -431,8 +433,8 @@ impl<'tcx> State<'_, 'tcx> {
         })
     }
 
-    /// "`r` holds a mutable reference here." is proved at one point. For a
-    /// line outside of every arm, ask in each gap it crosses instead. Gives
+    /// "`r` holds a mutable reference here." is proved at one point. Ask in
+    /// each gap the line crosses instead, in an arm at that arm's. Gives
     /// what the proof was, for a line that turns out not to be lent.
     fn held_in_every_gap(
         &self,
@@ -447,8 +449,6 @@ impl<'tcx> State<'_, 'tcx> {
         };
         if place.ty != Category::MutRef
             || !place.id.projection.is_empty()
-            || n.attribute("data-rv-leg").is_some_and(|leg| !leg.is_empty())
-            // (A jump goes beside code its path does not run.)
             || n.attribute("data-rv-jump").is_some()
         {
             return None;
@@ -456,11 +456,23 @@ impl<'tcx> State<'_, 'tcx> {
         let lo = n.attribute("data-rv-line")?.parse::<usize>().ok()?;
         let hi = n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
         let mut points = BTreeSet::new();
+        let leg = match n.attribute("data-rv-mark").and_then(MarkHandle::parse) {
+            Some(MarkHandle::Stroke { leg, .. }) => leg.0,
+            _ => return None,
+        };
+        let arm = match leg.last() {
+            Some(&(branch, i)) => Some(super::rails::selection(c, branch.0, i)?.0),
+            None => None,
+        };
         for row in lo..hi {
             let visit = c.reachable.iter().copied().filter(|&at| {
                 !c.mir[at.block].is_cleanup && !c.returned_before_retirement(at, row + 1, rows)
             }).collect();
-            points.extend(Self::gap(c, cuts, &visit, row));
+            let gap = Self::gap(c, cuts, &visit, row);
+            points.extend(match arm {
+                Some(arm) => Self::of_arm(c, rows, arm, row, false, &gap).unwrap_or_default(),
+                None => gap,
+            });
         }
         if points.is_empty() {
             return None;

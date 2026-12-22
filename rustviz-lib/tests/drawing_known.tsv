@@ -219,10 +219,6 @@ invariants	match_guard_assigns_ref_603	line-ends-nowhere	s@L10-11:branch_line:pa
 invariants	match_guard_assigns_ref_603	line-ends-nowhere	t@L9-10:branch_line:partial_privilege	join-without-dot
 invariants	match_guard_assigns_ref_603	line-starts-nowhere	r@L6-7:branch_line:partial_privilege#3	fork-without-dot
 invariants	match_guard_assigns_ref_603	line-starts-nowhere	s@L6-9:branch_line:full_privilege_gray	fork-without-dot
-invariants	match_guard_lends_mut_248	shaft-through-mark	opt>push@L5:arrow:copy	arrow-through-added-dot
-invariants	match_if_let_guard	shaft-through-mark	opt>checked_mul@L6:arrow:copy	arrow-through-added-dot
-invariants	match_tuple_literal_moves	arrow-near-dot	t.1.0>n@L11:arrow:copy	arrow-through-added-dot
-invariants	match_tuple_literal_moves	shaft-through-mark	t.0>first@L11:arrow:move	arrow-through-added-dot
 invariants	mut_ref_passed_as_shared_1329	shaft-through-mark	r@b21_p5>c@b21_p1@L72:arrow:mutable_die	arrow-through-added-dot
 invariants	nested_arm_reads_lender_1520	fork-without-dot	m@b5_p2 legs fork at (410.0, 1085.0), where m@b5_p2 has no dot	fork-without-dot
 invariants	nested_arm_reads_lender_1520	line-ends-nowhere	m@b5_p2@L38-39:line:full_privilege	floating-line
@@ -246,8 +242,6 @@ invariants	p4_owner_segments_review	line-ends-nowhere	v@L11-14:branch_line:full_
 invariants	p4_reference_segments	shaft-through-mark	kept@b29_p2>r@b29_p8.items@L103:arrow:mutable_die	arrow-through-added-dot
 invariants	p4_scope_and_private_field	heads-or-logos-overlap	↩@L9:fn:output#occ-8-318	output-logo-on-arrow
 invariants	p4_scope_and_private_field	shaft-through-mark	whole>q@L18:arrow:mutable_die	arrow-through-added-dot
-invariants	partial_move_one_arm_tuple	arrow-near-dot	t.1.0>n@L9:arrow:copy	arrow-through-added-dot
-invariants	partial_move_one_arm_tuple	shaft-through-mark	t.0>first@L9:arrow:move	arrow-through-added-dot
 invariants	proof_reborrow_issues	shaft-through-mark	d8>s@L11:arrow:static_die	arrow-through-added-dot
 invariants	range_loop_continue_2020	line-ends-nowhere	bare stroke of s at (285.0, 245.0): no dot or other segment there	continue-lane
 invariants	reborrow_explicit_deref_into_call_1332	shaft-through-mark	r@b14_p6>u@b14_p0@L66:arrow:mutable_die	arrow-through-added-dot
@@ -290,7 +284,6 @@ invariants	rv3_projection_identity	heads-or-logos-overlap	↩@L7:fn:output#occ-1
 invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L11:fn:output#occ-17-239	output-logo-on-arrow
 invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L3:fn:output#occ-5-237	output-logo-on-arrow
 invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L7:fn:output#occ-10-238	output-logo-on-arrow
-invariants	rv3_review_value_arguments	shaft-through-mark	o>pred@L10:arrow:copy	arrow-through-added-dot
 invariants	rv3_review_value_results	heads-or-logos-overlap	↩@L23:fn:output#occ-12-213	output-logo-on-arrow
 invariants	rv3_table_titles_1848	line-after-column-ends	p@b14_p0@L44:dot:move	owns-after-part-moved
 invariants	rv3_temporary_review	heads-or-logos-overlap	↩@L82:fn:output#occ-38-695	output-logo-on-arrow

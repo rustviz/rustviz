@@ -141,7 +141,7 @@ fn partial(
         // The root can keep a nominal full brush until V2 attaches
         // the projected ownership facts. Require a move of each
         // possible payload on a sibling column on the success arms.
-        let parts: Vec<_>=d.identity.effects.iter().filter(|e|e.role==Fx::Drop && matches!(&e.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())).collect();
+        let parts: Vec<_>=d.identity.effects.iter().filter(|e|e.role==Fx::Drop && matches!(&e.slot,crate::facts::effects::EffectSlot::Place(p) if !p.projection.is_empty())).collect();
         if parts.len() < 2
             || !parts.iter().all(|e| {
                 dots.iter().any(|q| {
@@ -377,6 +377,37 @@ pub(super) fn connect(
     guard_attempt::route(dots, pending, lines, bodies, arrows);
     condition_attempt::route(dots, pending, lines, bodies, display);
     guard_attempt::separate(dots, pending, lines, bodies);
+}
+
+// `a || b` and `x | y` lead into their arm from two tests of one row. The
+// arm leaves the line once, from the dot on that row.
+pub(super) fn once(dots: &[SingleDot], pending: &mut Vec<PendingStroke>, lines: &mut Vec<(Point, Point)>) {
+    if !crate::text_oracle::v2::enabled() {
+        return;
+    }
+    for d in dots.iter().filter(|d| !d.dead) {
+        let (from, above) = (point(d), (d.x as f64, d.y as f64 - 16.));
+        let entry = pending.iter().position(|entry| matches!(entry, PendingStroke::Arm(a)
+            if a.hash == d.hash && !a.decorative && a.segments.iter().any(|s| s.seg.p1 == above && s.seg.p2.0 != above.0
+                && dots.iter().any(|t| !t.dead && t.hash == d.hash && point(t) == s.seg.p2))));
+        let Some(entry) = entry else { continue };
+        let PendingStroke::Arm(a) = &pending[entry] else { continue };
+        let Some(at) = a.segments.iter().position(|s| s.seg.p1 == above && s.seg.p2.0 != above.0) else { continue };
+        let to = a.segments[at].seg.p2;
+        let second = (to.0, to.1 + 16.);
+        let twin = pending.iter().position(|entry| matches!(entry, PendingStroke::Arm(a)
+            if a.hash == d.hash && a.decorative && a.segments.len() == 1
+                && a.segments[0].seg.p1 == from && a.segments[0].seg.p2 == second));
+        let Some(twin) = twin.filter(|_| to.1 > from.1) else { continue };
+        if let PendingStroke::Arm(a) = &mut pending[entry] {
+            a.segments[at].seg.p1 = from;
+        }
+        pending.remove(twin);
+        lines.retain(|&(p, q)| (p, q) != (from, second));
+        if let Some(line) = lines.iter_mut().find(|l| **l == (above, to)) {
+            line.0 = from;
+        }
+    }
 }
 
 // Two different pattern paths may both arrive at the same guarded

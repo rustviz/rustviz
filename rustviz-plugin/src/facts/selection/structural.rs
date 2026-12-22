@@ -167,7 +167,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             return None;
         }
         let fields = &d.non_enum_variant().fields;
-        if fields.len() != 2 || !fields.iter().all(|f| string(self.tcx, f.ty(self.tcx, args))) {
+        if fields.len() != 2 || !fields.iter().all(|f| string(self.tcx, crate::facts::type_parts::field_ty(self.tcx, b, f, args))) {
             return None;
         }
         let StatementKind::Assign(a) = &b[next].statements.first()?.kind else { return None };

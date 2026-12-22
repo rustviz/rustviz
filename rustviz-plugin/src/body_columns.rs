@@ -78,6 +78,19 @@ impl DrawingColumns {
             .collect()
     }
 
+    /// The page's columns: each one's body (its `DefIndex`) and places.
+    pub(crate) fn places(&self) -> BTreeMap<u64, (u32, Vec<PlaceId>)> {
+        let mut out: BTreeMap<u64, (u32, Vec<PlaceId>)> = BTreeMap::new();
+        let body = |hash: &u64| self.fn_source_lines.get(hash).map(|start| start.body.index.as_u32());
+        for (&hash, places) in &self.column_places {
+            if let Some(body) = body(&hash) { out.insert(hash, (body, places.clone())); }
+        }
+        for (&hash, place) in &self.synthetic_places {
+            if let Some(body) = body(&hash) { out.entry(hash).or_insert_with(|| (body, Vec::new())).1.push(place.clone()); }
+        }
+        out
+    }
+
     pub(crate) fn get_or_alloc_fn_hash(&mut self, key: String, rap_hash_num: &mut usize) -> u64 {
         *self.functions.entry(key).or_insert_with(|| {
             let h = *rap_hash_num as u64;
@@ -225,14 +238,15 @@ fn ty_union_info<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> (bool, bool) {
     }
 }
 
-fn member_fields<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Vec<(String, Ty<'tcx>)> {
+fn member_fields<'tcx>(tcx: TyCtxt<'tcx>, env: rustc_middle::ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> Vec<(String, Ty<'tcx>)> {
+    if !crate::facts::type_parts::drawn_in_parts(tcx, env, ty) { return Vec::new(); }
     match ty.kind() {
         TyKind::Adt(adt_def, args)
             if matches!(adt_def.adt_kind(), AdtKind::Struct) && !ty_is_special_owner(&ty) =>
         {
             adt_def
                 .all_fields()
-                .map(|f| (f.name.as_str().to_owned(), f.ty(tcx, args)))
+                .map(|f| (f.name.as_str().to_owned(), crate::facts::type_parts::field_ty(tcx, env, f, args)))
                 .collect()
         }
         TyKind::Tuple(elems) => elems
@@ -244,8 +258,8 @@ fn member_fields<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Vec<(String, Ty<'tcx>
     }
 }
 
-fn has_member_columns<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    !member_fields(tcx, ty).is_empty()
+fn has_member_columns<'tcx>(tcx: TyCtxt<'tcx>, env: rustc_middle::ty::TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
+    !member_fields(tcx, env, ty).is_empty()
 }
 
 /// True if a field is moved out through a `Box<T>` in `mir_body` (`take(b.name)`).
@@ -259,7 +273,7 @@ fn box_with_field_moved_out<'tcx>(
         return None;
     }
     let inner = ty.boxed_ty()?;
-    if !has_member_columns(tcx, inner) {
+    if !has_member_columns(tcx, mir_body.typing_env(tcx), inner) {
         return None;
     }
     struct BoxFieldMoves {
@@ -625,8 +639,8 @@ pub fn register_body<'tcx>(
                                         pointee,
                                     ),
                                     rc: rc_kind(tcx, pointee),
-                                    rc_inside: rc_inside_kind(tcx, pointee),
-                                    holds: holds_phrase(tcx, pointee),
+                                    rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), pointee),
+                                    holds: holds_phrase(tcx, typing_env(tcx, owner_id), pointee),
                                     ..Default::default()
                                 };
                                 let rap = ResourceAccessPoint::Owner(owner);
@@ -853,8 +867,8 @@ pub fn register_body<'tcx>(
             is_static: true,
             static_def: Some(def),
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         });
         drawing.timelines.insert(hash, Timeline { resource_access_point: rap });
@@ -913,7 +927,7 @@ fn register_local_column<'tcx>(
         box_with_field_moved_out(tcx, mir_body, local, ty)
     };
     let is_tuple_struct =
-        !is_for_binding && matches!(ty.kind(), TyKind::Tuple(_)) && has_member_columns(tcx, ty);
+        !is_for_binding && matches!(ty.kind(), TyKind::Tuple(_)) && has_member_columns(tcx, mir_body.typing_env(tcx), ty);
     let is_user_struct = !is_for_binding
         && matches!(ty.kind(), TyKind::Adt(def, _) if matches!(def.adt_kind(), AdtKind::Struct) && !ty_is_special_owner(&ty));
 
@@ -1010,9 +1024,9 @@ fn register_local_column<'tcx>(
             union_drop,
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             is_box,
             holds_borrow: false,
         })
@@ -1063,8 +1077,8 @@ fn register_local_column<'tcx>(
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             holds_borrow,
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         })
     };
@@ -1081,7 +1095,7 @@ fn register_local_column<'tcx>(
     idx.by_local.insert(local, (hash, name.to_owned()));
 
     if event_fields() && ty.is_ref() {
-        borrowed_fields(tcx,facts,fn_start,PlaceId::local(local),name,ty,hash,rap_hash_num,drawing);
+        borrowed_fields(tcx,mir_body.typing_env(tcx),facts,fn_start,PlaceId::local(local),name,ty,hash,rap_hash_num,drawing);
     }
     // Register struct/tuple/partial-box members recursively.
     let skip_tuple_refs = is_tuple_struct && !is_let_pat;
@@ -1158,7 +1172,7 @@ fn own_access(facts:&BodyFacts, field:&PlaceId)->bool{
 // Its access restrictions can be drawn directly. Never give it
 // ownership or inherit the outer variable's scope end.
 fn borrowed_fields<'tcx>(
-    tcx:TyCtxt<'tcx>,facts:&BodyFacts,fn_start:FunctionStart,
+    tcx:TyCtxt<'tcx>,env:rustc_middle::ty::TypingEnv<'tcx>,facts:&BodyFacts,fn_start:FunctionStart,
     mut q:PlaceId, name:&str, mut ty:Ty<'tcx>, parent:u64,
     rap_hash_num:&mut usize,drawing:&mut DrawingColumns,
 ){
@@ -1167,7 +1181,7 @@ fn borrowed_fields<'tcx>(
         q.projection.push(EndProjection::Deref);
         ty=inner;
     }
-    for (i,(ident,ft)) in member_fields(tcx,ty).into_iter().enumerate(){
+    for (i,(ident,ft)) in member_fields(tcx,env,ty).into_iter().enumerate(){
         let mut field=q.clone();
         field.projection.push(EndProjection::Field(i));
         if !own_access(facts,&field){continue}
@@ -1180,7 +1194,7 @@ fn borrowed_fields<'tcx>(
         drawing.timelines.insert(hash,Timeline{resource_access_point:rap});
         drawing.fn_source_lines.insert(hash,fn_start);
         drawing.column_places.insert(hash,vec![field.clone()]);
-        borrowed_fields(tcx,facts,fn_start,field,&label,ft,parent,rap_hash_num,drawing);
+        borrowed_fields(tcx,env,facts,fn_start,field,&label,ft,parent,rap_hash_num,drawing);
     }
 }
 
@@ -1200,7 +1214,7 @@ fn register_member_columns<'tcx>(
     drawing: &mut DrawingColumns,
     idx: &mut BodyColumnIndex,
 ) {
-    for (field_ident, field_ty) in member_fields(tcx, parent_ty) {
+    for (field_ident, field_ty) in member_fields(tcx, typing_env(tcx, owner_id), parent_ty) {
         if skip_ref_fields && field_ty.is_ref() {
             continue;
         }
@@ -1238,7 +1252,7 @@ fn register_member_columns<'tcx>(
                     _ => {}
                 }
             }
-            if !field_ty.is_ref() && has_member_columns(tcx, field_ty) {
+            if !field_ty.is_ref() && has_member_columns(tcx, typing_env(tcx, owner_id), field_ty) {
                 register_member_columns(
                     tcx, facts, owner_id, fn_start, root_local, &field_name, field_ty,
                     top_owner_hash, is_mut, false, rap_hash_num, drawing, idx,
@@ -1278,7 +1292,7 @@ fn register_member_columns<'tcx>(
             let field_copy = ty_is_copy(tcx, field_ty, owner_id);
             let field_plain = ty_is_plain(tcx, field_ty, owner_id);
             let field_im = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty);
-            let has_sub = has_member_columns(tcx, field_ty);
+            let has_sub = has_member_columns(tcx, typing_env(tcx, owner_id), field_ty);
             let receives_method_receiver = facts.call_relationships.calls.iter().any(|call| {
                 call.holders
                     .as_ref()
@@ -1321,9 +1335,9 @@ fn register_member_columns<'tcx>(
                 union_drop,
                 is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
                 rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, field_ty),
-                rc_inside: rc_inside_kind(tcx, field_ty),
-                holds: holds_phrase(tcx, field_ty),
+                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
                 is_box: false,
                 holds_borrow,
             })
@@ -1336,7 +1350,7 @@ fn register_member_columns<'tcx>(
         idx.by_name.insert(field_name.clone(), hash);
         idx.hash_to_name.insert(hash, field_name.clone());
 
-        if !field_ty.is_ref() && has_member_columns(tcx, field_ty) {
+        if !field_ty.is_ref() && has_member_columns(tcx, typing_env(tcx, owner_id), field_ty) {
             register_member_columns(
                 tcx,
                 facts,
@@ -1369,7 +1383,7 @@ fn register_temp_member_columns<'tcx>(
     drawing: &mut DrawingColumns,
     idx: &mut BodyColumnIndex,
 ) {
-    for (field_idx, (field_ident, field_ty)) in member_fields(tcx, parent_ty).into_iter().enumerate()
+    for (field_idx, (field_ident, field_ty)) in member_fields(tcx, typing_env(tcx, owner_id), parent_ty).into_iter().enumerate()
     {
         let field_name = format!("{parent_name}.{field_ident}");
         let mut field_place = parent_place.clone();
@@ -1423,9 +1437,9 @@ fn register_temp_member_columns<'tcx>(
                 union_drop,
                 is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
                 rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, field_ty),
-                rc_inside: rc_inside_kind(tcx, field_ty),
-                holds: holds_phrase(tcx, field_ty),
+                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
                 is_box: false,
                 holds_borrow: false,
             })
@@ -1438,7 +1452,7 @@ fn register_temp_member_columns<'tcx>(
         drawing.column_places.insert(hash, vec![field_place.clone()]);
         idx.by_name.insert(field_name.clone(), hash);
         idx.hash_to_name.insert(hash, field_name.clone());
-        if !field_ty.is_ref() && has_member_columns(tcx, field_ty) {
+        if !field_ty.is_ref() && has_member_columns(tcx, typing_env(tcx, owner_id), field_ty) {
             register_temp_member_columns(
                 tcx,
                 owner_id,
@@ -1490,7 +1504,7 @@ fn register_temp_column<'tcx>(
                 rustc_middle::mir::Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, borrowed) if borrowed.local == place.local
                     && !borrowed.projection.iter().any(|e| matches!(e, ProjectionElem::Deref)))))
         || ti.is_some_and(|t| t.iterator_binding.is_some());
-    let is_struct_temp = extended && has_member_columns(tcx, ty);
+    let is_struct_temp = extended && has_member_columns(tcx, mir_body.typing_env(tcx), ty);
     let rap = if is_struct_temp {
         idx.struct_or_member.insert(hash);
         ResourceAccessPoint::Struct(Struct {
@@ -1509,9 +1523,9 @@ fn register_temp_column<'tcx>(
             union_drop,
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             is_box: false,
             holds_borrow: false,
         })
@@ -1531,8 +1545,8 @@ fn register_temp_column<'tcx>(
             is_manually_drop: ty_is_manually_drop(tcx, ty),
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         })
     };
@@ -1639,7 +1653,7 @@ pub(crate) fn finish_body<'tcx>(
     fn_start_line: usize,
     rap_hash_num: &mut usize,
     source_map: &BTreeMap<usize, String>,
-    annotated_lines: &mut BTreeMap<usize, Vec<String>>,
+    annotated_lines: &mut crate::annotated_source_gen::words::CodeLines,
     owner_to_hash: &mut HashMap<String, usize>,
     drawing: &mut DrawingColumns,
     bindings: &BindingNameCache,
@@ -2338,7 +2352,7 @@ fn pat_rejects_drop<'tcx>(
             let holds_drop = |v: &rustc_middle::ty::VariantDef| {
                 v.fields
                     .iter()
-                    .any(|f| tcx.erase_and_anonymize_regions(f.ty(tcx, args)).needs_drop(tcx, env))
+                    .any(|f| tcx.erase_and_anonymize_regions(crate::facts::type_parts::field_ty(tcx, env, f, args)).needs_drop(tcx, env))
             };
             (def.is_enum() && def.variants().iter().any(|o| o.def_id != v.def_id && holds_drop(o)))
                 || (subs_refutable && holds_drop(v))

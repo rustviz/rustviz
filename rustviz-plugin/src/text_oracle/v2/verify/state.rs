@@ -286,7 +286,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             let f = rustc_abi::FieldIdx::from_usize(*i);
             let ty = match place.ty(c.mir, c.tcx).ty.kind() {
                 ty::Adt(d, args) if d.is_struct() => {
-                    d.non_enum_variant().fields.get(f)?.ty(c.tcx, args)
+                    crate::facts::type_parts::field_ty(c.tcx, c.mir, d.non_enum_variant().fields.get(f)?, args)
                 }
                 ty::Tuple(fields) => *fields.get(*i)?,
                 _ => return None,
@@ -588,7 +588,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         let v = rustc_abi::VariantIdx::from_usize(v);
         let i = rustc_abi::FieldIdx::from_usize(i);
         let desc = adt.variants().get(v)?;
-        let ty = desc.fields.get(i)?.ty(c.tcx, args);
+        let ty = crate::facts::type_parts::field_ty(c.tcx, c.mir, desc.fields.get(i)?, args);
         if !ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
             return None;
         }
@@ -2991,11 +2991,19 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 // arm: some gap it crosses there has to have the loan, or,
                 // where it only passes other arms, some point of its own.
                 if a<z && n.attribute("data-rv-state")==Some("full_privilege") {
-                    let arm=n.attribute("data-rv-mark").and_then(MarkHandle::parse).and_then(|m| {
-                        let MarkHandle::Stroke{leg,..}=m else{return None};
-                        let (branch,i)=leg.0.last()?;
-                        rails::selection(c,branch.0,*i)
-                    });
+                    let handle=n.attribute("data-rv-mark").and_then(MarkHandle::parse);
+                    let leg=match &handle {Some(MarkHandle::Stroke{leg,..})=>leg.0.as_slice(),_=>&[]};
+                    let arm=leg.last().and_then(|(branch,i)|rails::selection(c,branch.0,*i));
+                    // (With one, an owner is lent down to the mark that ends the
+                    // loan. A reference is free on the whole arm, D2.)
+                    let ends=format!("/loan{k}");
+                    let marked=!c.mir.local_decls[subject.local].ty.is_ref() && nodes.iter().any(|d|d.attribute("data-rv-kind")==Some("dot")
+                        && d.attribute("data-hash")==n.attribute("data-hash")
+                        && d.attribute("data-rv-line").and_then(|l|l.parse::<usize>().ok()).is_some_and(|l|a<=l&&l<=z)
+                        && d.attribute("data-rv-effect").is_some_and(|e|e.split_whitespace()
+                            .any(|t|t.starts_with("BorrowEnd@") && t.ends_with(&ends)))
+                        && matches!(d.attribute("data-rv-mark").and_then(MarkHandle::parse),
+                            Some(MarkHandle::Dot{leg:at,..}) if !at.0.is_empty() && at.0==leg));
                     // (A guard runs on the way in, with the loan in force.)
                     let tested=arm.is_some_and(|(_,guard)|guard);
                     let arm=arm.map(|(span,_)|span);
@@ -3004,7 +3012,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             && !c.returned_before_retirement(**at,z,rows);
                     let mut here=sites.iter().filter(inside).collect::<Vec<_>>();
                     if here.is_empty() && arm.is_some() {here=c.reachable.iter().filter(inside).collect()}
-                    if !tested && !here.is_empty() && !here.into_iter().any(&mut conflicts) {continue}
+                    // (A loan that starts in another arm only helps to find the join.)
+                    let before=here.iter().any(|at|issue.dominates(**at,c.mir.basic_blocks.dominators()));
+                    if before && !tested && !marked && !here.is_empty() && !here.into_iter().any(&mut conflicts) {continue}
                 }
                 if reference_slots.contains(&r.node) && (!entire || guarded) {continue}
                 // In a nested diamond one entry may lose the loan

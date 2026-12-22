@@ -33,10 +33,16 @@ pub(crate) mod selection;
 mod borrow_spelling;
 mod control;
 pub(crate) mod draw_model;
+pub(crate) mod effects;
+pub(crate) mod exec;
+pub(crate) mod exits;
+pub(crate) mod loops;
+pub(crate) mod permission;
 pub(crate) mod flow;
 pub(crate) mod graph_lines;
+pub(crate) mod marks;
 pub use control::SourceArm;
-pub(crate) use control::{guarded_arm_attempt, iterator_exhaustion, location_arms};
+pub(crate) use control::{enclosing_arms, guarded_arm_attempt, iterator_exhaustion, location_arms};
 pub(crate) mod call_relationships;
 mod call_stores;
 pub(crate) mod call_wording;
@@ -59,6 +65,7 @@ pub mod table;
 pub(crate) mod value_flow;
 pub(crate) mod teaching;
 pub(crate) mod syntax_notes;
+pub(crate) mod type_parts;
 
 use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;
@@ -92,8 +99,17 @@ pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId
 /// layer covers, in source order (a closure after the body it is in).
 /// The drawing (`plugin.rs`) draws the same bodies, minus closures.
 pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
+    let mut owners = written_bodies(tcx, in_target);
+    owners.retain(|d| !crate::portable::left_out(tcx, *d) && !crate::portable::too_large(tcx, *d));
+    owners
+}
+
+/// `body_owners` and the functions too large to draw (`portable::too_large`)
+/// or left out because RustViz panicked on them (`portable::left_out`).
+pub(crate) fn written_bodies(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
+        .filter(|d| crate::portable::has_body(tcx, *d))
         .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) ||
             declared_static(tcx, *d).is_some() ||
             crate::text_oracle::v2::enabled() && matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
@@ -109,6 +125,28 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
         (tcx.is_closure_like(d.to_def_id()), sp.lo())
     });
     owners
+}
+
+/// Whether a function the reader wrote declares a variable through a macro
+/// of its own crate (`macro_rules! make { () => { let x = 0; } }`). Such a
+/// variable gets no column (`places::Names`), nor does one a library macro
+/// makes for itself (`dbg!`), which is nobody's business here.
+pub(crate) fn has_macro_made_variable(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
+    use rustc_hir::intravisit::{self, Visitor};
+    struct Made(bool);
+    impl<'tcx> Visitor<'tcx> for Made {
+        fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
+            // (The name of a variable rustc adds, `val` of a `?`, was never
+            // written anywhere: its span is a dummy.)
+            self.0 |= matches!(p.kind, rustc_hir::PatKind::Binding(_, _, name, _) if !name.span.is_dummy())
+                && p.span.from_expansion() && p.span.desugaring_kind().is_none()
+                && p.span.ctxt().outer_expn_data().macro_def_id.is_some_and(|m| m.is_local());
+            intravisit::walk_pat(self, p);
+        }
+    }
+    let mut made = Made(false);
+    made.visit_body(tcx.hir_body_owned_by(def_id));
+    made.0
 }
 
 /// Whether `def_id` is async code, or a closure in it: the body of an
@@ -158,6 +196,7 @@ pub fn collect_crate(
     let mut errors = Vec::new();
     for def_id in body_owners(tcx, in_target) {
         let func = tcx.def_path_str(def_id.to_def_id());
+        crate::working_on(Some(def_id));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::maybe_fail("facts", &func);
             let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def_id);
@@ -170,6 +209,7 @@ pub fn collect_crate(
             Err(e) => errors.push(crate::BodyFailure::caught(&func, &*e)),
         }
     }
+    crate::working_on(None);
     CrateFacts { version: VERSION, bodies, errors }
 }
 

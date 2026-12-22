@@ -227,15 +227,19 @@ impl ValueFlow {
 /// A call's destination type can prove cleanup only if every value of
 /// that type owns a resource. `needs_drop` alone also admits an empty
 /// variant and unknown generic payloads.
-fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>, known: &mut std::collections::HashMap<Ty<'tcx>, bool>) -> bool {
     use rustc_middle::ty::TyKind;
-    let owns_resource = |ty| type_owns_resource(tcx, ty);
-    match *ty.kind() {
+    // (`false` while it is looked at: a type that contains itself without a
+    // pointer between has no value.)
+    if let Some(&known) = known.get(&ty) { return known; }
+    known.insert(ty, false);
+    let mut owns_resource = |ty| type_owns_resource(tcx, env, ty, known);
+    let owns = match *ty.kind() {
         TyKind::Adt(def, args) => {
             def.has_dtor(tcx)
                 || (!def.is_manually_drop() && !def.is_union() && !def.variants().is_empty()
                     && def.variants().iter().all(|variant| {
-                        variant.fields.iter().any(|field| owns_resource(field.ty(tcx, args)))
+                        variant.fields.iter().any(|field| owns_resource(super::type_parts::field_ty(tcx, env, field, args)))
                     }))
         }
         TyKind::Tuple(fields) => fields.iter().any(owns_resource),
@@ -243,11 +247,13 @@ fn type_owns_resource<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
             && owns_resource(elem),
         TyKind::Closure(_, args) => owns_resource(args.as_closure().tupled_upvars_ty()),
         _ => false,
-    }
+    };
+    known.insert(ty, owns);
+    owns
 }
 
 pub(crate) fn always_needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>) -> bool {
-    ty.needs_drop(tcx, env) && type_owns_resource(tcx, ty)
+    ty.needs_drop(tcx, env) && type_owns_resource(tcx, env, ty, &mut Default::default())
 }
 
 fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
@@ -319,7 +325,7 @@ fn try_output_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, destination: Pla
     let field = rustc_abi::FieldIdx::from_usize(0);
     Some(destination.project_deeper(&[
         ProjectionElem::Downcast(Some(variant.name), index),
-        ProjectionElem::Field(field, variant.fields[field].ty(tcx, args)),
+        ProjectionElem::Field(field, crate::facts::type_parts::field_ty(tcx, body, &variant.fields[field], args)),
     ], tcx))
 }
 

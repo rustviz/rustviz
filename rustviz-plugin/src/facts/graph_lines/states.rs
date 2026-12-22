@@ -4,6 +4,7 @@
 //! drawing or its tables.
 use super::barred::Barred;
 use crate::facts::graph::View;
+use crate::facts::type_parts::field_ty;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
@@ -41,7 +42,7 @@ fn walk<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId, at: &mut dy
         at(i, ty);
         match step {
             EndProjection::Deref => ty = ty.builtin_deref(true)?,
-            EndProjection::Field(f) => ty = field(tcx, ty, variant, *f)?,
+            EndProjection::Field(f) => ty = field(tcx, body, ty, variant, *f)?,
             EndProjection::Downcast(v) => { variant = VariantIdx::from_usize(*v); continue; }
             _ => ty = ty.builtin_index()?,
         }
@@ -50,9 +51,9 @@ fn walk<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId, at: &mut dy
     Some(ty)
 }
 
-fn field<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, variant: VariantIdx, i: usize) -> Option<Ty<'tcx>> {
+fn field<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, variant: VariantIdx, i: usize) -> Option<Ty<'tcx>> {
     match ty.kind() {
-        TyKind::Adt(adt, args) => Some(adt.variants().get(variant)?.fields.get(FieldIdx::from_usize(i))?.ty(tcx, args)),
+        TyKind::Adt(adt, args) => Some(field_ty(tcx, body, adt.variants().get(variant)?.fields.get(FieldIdx::from_usize(i))?, args)),
         TyKind::Tuple(parts) => parts.get(i).copied(),
         TyKind::Closure(_, args) => args.as_closure().upvar_tys().get(i).copied(),
         _ => None,
@@ -234,11 +235,11 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 for f in 0..adt.variant(VariantIdx::from_usize(*v)).fields.len() {
                     let mut p = inside.clone();
                     p.projection.push(EndProjection::Field(f));
-                    self.parts(&p, field(self.tcx, ty, VariantIdx::from_usize(*v), f), bits, out);
+                    self.parts(&p, field(self.tcx, self.body, ty, VariantIdx::from_usize(*v), f), bits, out);
                 }
             },
             _ if ty.is_box() => self.parts(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
-            TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts(&with(EndProjection::Field(f)), field(self.tcx, ty, FIRST_VARIANT, f), bits, out); },
+            TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
             TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts(&with(EndProjection::Field(f)), Some(t), bits, out); },
             TyKind::Closure(_, args) => for (f, t) in args.as_closure().upvar_tys().iter().enumerate() { self.parts(&with(EndProjection::Field(f)), Some(t), bits, out); },
             _ => {

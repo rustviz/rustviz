@@ -119,6 +119,8 @@ fn target(
     let h = dot.hash?;
     let header: i64 = dot.x.parse().ok()?;
     let mut relevant = Vec::new();
+    // The lanes that run in the column's own axis on this row.
+    let mut central = Vec::new();
     let preparation = matches!(
         p.fact(),
         Fact::Handoff { .. } | Fact::Result { .. } | Fact::StorageEnd { .. }
@@ -131,9 +133,10 @@ fn target(
             if let Some((leg, x, a, b)) = waiting(*n) {
                 if a <= dot.y && dot.y <= b {
                     if (x - header).abs() < 5 {
-                        return None;
+                        central.push(leg);
+                    } else {
+                        relevant.push((leg, x, a, b));
                     }
-                    relevant.push((leg, x, a, b));
                 }
             }
         }
@@ -146,8 +149,10 @@ fn target(
         if dot.y < a || dot.y > b {
             continue;
         }
-        if (x - header).abs() < 5 {
-            return None;
+        // A grey lane is a path that does not run these rows. It has no
+        // marks here, on the column's axis as little as beside it.
+        if n.attribute("data-rv-state").is_some_and(|s| s.ends_with("_gray")) {
+            continue;
         }
         let Some(MarkHandle::Stroke {
             body,
@@ -157,14 +162,16 @@ fn target(
             ..
         }) = n.attribute("data-rv-mark").and_then(MarkHandle::parse)
         else {
+            if (x - header).abs() < 5 {
+                return None;
+            }
             continue;
         };
-        if body != dot.body || Some(hash) != h.parse::<u64>().ok() {
+        if (x - header).abs() < 5 {
+            central.push(leg);
             continue;
         }
-        if n.attribute("data-rv-state")
-            .is_some_and(|s| s.ends_with("_gray"))
-        {
+        if body != dot.body || Some(hash) != h.parse::<u64>().ok() {
             continue;
         }
         relevant.push((leg, x, a, b));
@@ -190,6 +197,20 @@ fn target(
                 .remove(&at.block)
                 .unwrap_or_default(),
         );
+    }
+    // A lane in the axis keeps the mark there, unless it is another arm of
+    // a branch this event is in.
+    let elsewhere = |leg: &Leg| {
+        leg.0.last().is_some_and(|&(key, which)| {
+            let mut own = scope.iter().filter(|arm| {
+                arm.branch.owner.def_id.local_def_index.as_u32() == dot.body && arm.branch.local_id.as_u32() == key.0
+            });
+            let first = own.next();
+            first.is_some_and(|arm| arm.index != which) && own.all(|arm| arm.index != which)
+        })
+    };
+    if !central.iter().all(elsewhere) {
+        return None;
     }
     let free = |x: i64, y: i64| {
         occupied

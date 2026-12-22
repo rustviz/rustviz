@@ -220,6 +220,7 @@ impl<'a> PlaceCtx<'a> {
     /// condition starts on, if a borrow of the place ends on every way into
     /// that arm: by then it has ended on all of them.
     fn last_failure(&self, arm: SourceArm) -> Option<usize> {
+        if !crate::text_oracle::v2::enabled() { return None; }
         let i = self.input;
         let entries: Vec<_> = i.samples.iter().enumerate().filter_map(|(index, s)| match (s.boundary, s.output) {
             (LegBoundary::ArmEntry(a), SegmentPoint::Edge { from, .. }) if a == arm => Some((index, from)),
@@ -1419,7 +1420,7 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
             // (Below a fork the parent leg has no line, `None if line ==
             // "quit"` after another arm: an arm's own dot on this row
             // states the end.)
-            if boundaries.iter().any(|x: &ModelBoundary| x.row == *r1 && x.selection.is_dot()
+            if crate::text_oracle::v2::enabled() && boundaries.iter().any(|x: &ModelBoundary| x.row == *r1 && x.selection.is_dot()
                 && x.leg.0.len() > label.0.len() && x.leg.0.starts_with(&label.0)
                 && boundaries.iter().any(|f| f.structure == "fork" && f.row < *r1 && f.branch == Some(x.leg.0[label.0.len()].0))) { continue; }
             // (vfix14b NC8: the two observations straddle arms drawn on
@@ -1920,7 +1921,7 @@ fn plan_and_adjust_lanes(
             || b.drops.is_empty() && b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead)))
             && o.at.zip(b.at).is_some_and(|(from, to)| if from.block == to.block { from.statement_index <= to.statement_index } else { dominates(from.block, to.block) }))
         .and_then(|b| b.sites.first().copied());
-    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past, &dropped_at);
+    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past, &dropped_at, &routes.while_tests);
     // The final join or break target *inside* a match arm can be
     // the very same MIR location as the join of the entire match.
     // The parent lane uses the joined snapshot. An incoming lane
@@ -1972,7 +1973,7 @@ fn plan_and_adjust_lanes(
         let emptied = |pb: &PlaceBranch, r: usize, state: &Permission| !crate::text_oracle::v2::enabled() || !lane_points.iter()
             .filter(|(leg, _)| leg.starts_with(&pb.parent)).flat_map(|(_, ps)| ps)
             .filter(|o| o.row >= r && o.state.as_ref() == Some(state)).filter_map(|o| table.row_plan_cell(function, i.column, SegmentPoint::Before(o.at?)))
-            .any(|seen| seen.cell.is_ok_and(|cell| !crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(table, function, &cell.place, &|p| seen.related(p))));
+            .any(|seen| seen.cell.is_ok_and(|cell| !table.emptied_by_fields(function, &cell.place, &|p| seen.related(p))));
         let goes_on = |lanes: &BTreeMap<Leg, PlaceLane>, pb: &PlaceBranch, r: usize| pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
             .any(|sp| !sp.jump && sp.from <= r && r < sp.to && live_value(&sp.state)
                 // (Nor a stub from a line in a partly moved state

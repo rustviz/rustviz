@@ -351,10 +351,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 p.projection.first(),
                 Some(ProjectionElem::Downcast(..) | ProjectionElem::Field(..))
             ))
-            && self
-                .tcx
-                .erase_and_anonymize_regions(self.mir.local_decls[l].ty)
-                .is_freeze(self.tcx, self.mir.typing_env(self.tcx))
+            && crate::facts::type_parts::is_freeze(self.tcx, self.mir.typing_env(self.tcx), self.tcx.erase_and_anonymize_regions(self.mir.local_decls[l].ty))
         {
             if let Some(def) = self.reaching_definition(p, use_at, false, true) {
                 return Some(def);

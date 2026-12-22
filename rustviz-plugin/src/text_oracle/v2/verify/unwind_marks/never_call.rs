@@ -49,6 +49,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        // An extern declaration also has DefKind::Fn. Its return
+        // type cannot tell us that the call unwinds.
+        if !crate::portable::has_body(self.tcx, def) {
+            return None;
+        }
         let body = &crate::portable::get_body_with_borrowck_facts(self.tcx, def).body;
         if !body.return_ty().is_never() {
             return None;

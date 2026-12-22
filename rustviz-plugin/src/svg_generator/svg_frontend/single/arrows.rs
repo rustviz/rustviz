@@ -90,7 +90,7 @@ struct ArrowEmitState<'a> {
     parent_arrow_paths: BTreeMap<(rustc_hir::def_id::DefIndex, PlaceId, usize), String>,
     end_ys: BTreeMap<(usize, u64), i64>,
     arm_tracks: BTreeMap<usize, i64>,
-    identities: BTreeMap<usize, String>,
+    identities: BTreeMap<usize, Identity>,
     call_titles: BTreeMap<usize, String>,
     call_claims: BTreeMap<usize, String>,
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
@@ -409,15 +409,15 @@ fn prepare_body_arrow_inputs<'b>(
         identity.boundary(&body.model, b);
         identity.origin("fn_entry");
         if contract.enabled() { identity.marks.push(contract::MarkHandle::Param { body: body.function.body.index.as_u32(), name: param.name().to_string() }.token()); }
-        let mut attrs = identity.attrs(body.function.body.index.as_u32());
+        let mut identity = identity.identity(body.function.body.index.as_u32());
         if let [p] = body.model.sites.places[place.place_ix.0 as usize].typed.as_slice() {
             if p.projection.is_empty() && !param.is_ref() {
                 use crate::svg_generator::svg_frontend::statement::Seg;
                 let token = text_claims::Binding::Argument.token(body, p.local, param.name());
-                text_claims::attach(&mut attrs, &[Seg { tokens: vec![token], ..Default::default() }]);
+                identity.claims(&[Seg { tokens: vec![token], ..Default::default() }]);
             }
         }
-        identities.insert(id, attrs);
+        identities.insert(id, identity);
         out.push((r, crate::svg_generator::data::GivenArrow::InitParam { param, id }));
     }
     if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
@@ -648,7 +648,7 @@ struct ResolvedArrow<'b> {
     dst_place: Option<String>,
     source_places: Vec<PlaceId>,
     is_partial: bool,
-    identity: String,
+    identity: Identity,
     from_sites: Vec<Vec<crate::facts::draw_model::sites::SiteId>>,
     to_sites: Vec<Vec<crate::facts::draw_model::sites::SiteId>>,
 }
@@ -1395,18 +1395,18 @@ fn resolve_arrow_dots_and_types<'b>(
             (from, Endpoint::Temporary(p)) if p.projection.is_empty() && from.call_at().is_some()
                 && body.model.temporaries.get(&p.local.index()).is_some_and(|t| t.returned_by_call == from.call_at()) => {
                 let key = format!("{}:{}", body.function.body.index.as_u32(), p.local.as_u32());
-                identity + &rv_attrs::identity_attrs(&[("v2-temp", key)])
+                identity.with("v2-temp", key)
             }
             _ => identity,
         }
     } else { identity };
     // (D10: alternatives on exclusive paths folded into one arrow,
     // `ArrowInstance::folded`, cite the decision.)
-    let identity = if alternatives { rv_attrs::merge_identity([identity.as_str(), " data-rv-fold=\"D10\""]) } else { identity };
+    let identity = if alternatives { identity.with("fold", "D10") } else { identity };
     // (clos1: an inline closure's arrow names its body: its effect
     // tokens are its body's, as on the enclosing body's rows.)
     let identity = if body.closure_frame.is_some() {
-        identity + &rv_attrs::identity_attrs(&[("body", body.function.body.index.as_u32().to_string())])
+        identity.with("body", body.function.body.index.as_u32())
     } else { identity };
     Some(ResolvedArrow {
         recs, try_call, result_call, rec, via, named_phrase, named, to_place_phrase, to_place,
@@ -1651,7 +1651,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                 // `one_transfer`'s `source_stores`.)
                 && r.call.is_some() && (r.loan.is_some_and(|l| loans.contains(&l))
                     || recs.iter().any(|issue| crate::facts::draw_model::one_transfer(issue, r))))
-            .min_by_key(|r| (body.model.record_pos(r).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| body.model.exec_order.key(p)), arrow_row(&r.arrow)))
+            .min_by_key(|r| (body.model.record_pos(r).map_or(crate::facts::exec::ExecKey::MAX, |p| body.model.exec_order.key(p)), arrow_row(&r.arrow)))
             .map(|r| arrow_row(&r.arrow))
             // (bkfix 15: a method receiver's borrow whose call-row
             // record isn't drawn names that call's row itself.)
@@ -1661,7 +1661,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                     (Some(a), Some(b)) => call_row != *made_row && body.model.exec_order.strictly_can_reach(a, b),
                     _ => call_row > *made_row,
                 };
-                after.then(|| (r.receiver_call_at.map_or(crate::facts::draw_model::exec::ExecKey::MAX, |at| body.model.exec_order.key(at)), call_row))
+                after.then(|| (r.receiver_call_at.map_or(crate::facts::exec::ExecKey::MAX, |at| body.model.exec_order.key(at)), call_row))
             }).min().map(|(_, row)| row))).flatten();
         let kind = LoanKind::from_fact(kind);
         let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: kind.exclusive() });
@@ -2007,7 +2007,7 @@ fn build_transfer_or_borrow_event<'b>(
             };
             let operand_key = |r: &&crate::facts::draw_model::ArrowRecord| {
                 r.effect.as_ref().and_then(|e| match e.slot {
-                    crate::facts::draw_model::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
+                    crate::facts::effects::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
                     _ => None,
                 })
             };
@@ -2045,7 +2045,7 @@ fn build_transfer_or_borrow_event<'b>(
                         if *rr == row || !l.place().is_some_and(|p| places.contains(p)) { return false; }
                         let rel_pos = body.model.record_pos(rec)
                             .or_else(|| rec.ends.iter().filter_map(|&e| body.model.ends.get(e))
-                                .map(|e| crate::facts::draw_model::exec::ExecPos::from(e.occurrence.at)).next());
+                                .map(|e| crate::facts::exec::ExecPos::from(e.occurrence.at)).next());
                         match (call_pos.is_empty(), rel_pos) {
                             (false, Some(rp)) => call_pos.iter().any(|&cp| body.model.exec_order.strictly_can_reach(cp, rp)),
                             _ => *rr > row,
@@ -2137,7 +2137,7 @@ fn build_transfer_or_borrow_event<'b>(
             };
             let operand_key = |r: &&crate::facts::draw_model::ArrowRecord| {
                 r.effect.as_ref().and_then(|e| match e.slot {
-                    crate::facts::draw_model::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
+                    crate::facts::effects::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
                     _ => None,
                 })
             };
@@ -3420,7 +3420,7 @@ fn finalize_arrow_event_and_notes<'b>(
             },
             rec: rec.and_then(|r| body.model.arrow_records.iter().position(|o| std::ptr::eq(o, r))),
             from: contract_from.clone().unwrap_or_else(|| f.name().to_string()), to: t.name().to_string(), copied };
-        if let Some(identity) = identities.get_mut(&id) { identity.push_str(&rv_attrs::identity_attrs(&[("mark", handle.token())])); }
+        if let Some(identity) = identities.get_mut(&id) { identity.also("mark", handle.token()); }
         if contract.enabled() {
             bctx.drawn.insert(arrow.clone());
             if matches!(arrow, Arrow::Release { .. }) || crate::text_oracle::v2::enabled() && matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
@@ -3689,14 +3689,7 @@ fn finalize_arrow_event_and_notes<'b>(
         if let (Some(src), Some(_), Some(k)) = (lender.place(), holder.place(), r.loan) {
             if let Some(at) = vd.state_table.loan(body.function, k).and_then(|i| i.issue) {
                 let token = text_claims::Point::Issue(k).token(body, src.local, &from_name, at);
-                text_claims::attach(
-                    identity,
-                    &[crate::svg_generator::svg_frontend::statement::Seg {
-                        tokens: vec![token],
-                        qualifier: String::new(),
-                        text: String::new(),
-                    }],
-                );
+                identity.claims(&[crate::svg_generator::svg_frontend::statement::Seg { tokens: vec![token], ..Default::default() }]);
             }
         }
     }
@@ -3713,7 +3706,7 @@ fn finalize_arrow_event_and_notes<'b>(
                 leg: rec.and_then(|r| r.at).and_then(|at| body.required_arms.get(&at.block)).cloned().unwrap_or_default(),
                 slot: styled_name_html(&from_name), qualifier: qualifier.clone(),
             };
-            text_claims::attach(identity, &[Seg { tokens: vec![reg.record(&body.model, q)],
+            identity.claims(&[Seg { tokens: vec![reg.record(&body.model, q)],
                 qualifier: qualifier.unwrap_or_default(), text: titles.get(&id).cloned().unwrap_or_default() }]);
         }
     }
@@ -3852,7 +3845,7 @@ fn finalize_arrow_event_and_notes<'b>(
                             qualifier:qualifier.unwrap_or_default(), text:future.to_owned()});
                     }
                     segments.extend(call_segment);
-                    text_claims::attach(identity,&segments);
+                    identity.claims(&segments);
                 }
             }
         }
@@ -3964,7 +3957,7 @@ fn finalize_arrow_event_and_notes<'b>(
         if let (Arrow::Move { .. } | Arrow::Copy { .. }, Some(identity)) = (arrow, identities.get_mut(&id)) {
             let mut add = |p, l, ats: Vec<Location>, slot: String, text: String| {
                 let token = reg.flow(m,p,l,ats,slot,&leg);
-                text_claims::attach(identity,&[Seg { tokens:vec![token],
+                identity.claims(&[Seg { tokens:vec![token],
                     qualifier:paths.get(&id).cloned().unwrap_or_default(),text }]);
             };
             if let (true, Some(call), Some(dst)) = (from_fn, from_ep.call_at(), to_ep.place()) {
@@ -4016,7 +4009,8 @@ fn finalize_arrow_event_and_notes<'b>(
             .filter(|_| !title.starts_with("If ") && !title.starts_with("On "))
             .map(|words| cond_part_qual(&words));
         bctx.folded.push((ats, consumers, title, qual, arrow.clone(), rv_attrs::given_arrow_event_name(&ev)));
-        for map in [&mut *identities, &mut *paths] { map.remove(&id); }
+        identities.remove(&id);
+        paths.remove(&id);
         call_titles.remove(&id);
         loans.remove(&id);
         named_ends.remove(&id);

@@ -59,6 +59,8 @@ pub(crate) struct Piece {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<String>, pub lane: usize, pub spur: bool,
+    /// Which of its column's marks it stands for.
+    pub marks: BTreeSet<usize>,
     /// Only code that never runs stands here.
     pub unrun: bool }
 #[derive(Clone, Debug, Default)]
@@ -374,11 +376,13 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     // (An empty slot's end is no event: a scope's end after a move. What
     // comes and goes within a row still is one.)
     let held: BTreeSet<usize> = u.edges.iter().zip(&states).filter(|(_, s)| *s != NOTHING).flat_map(|(e, _)| [e.0, e.1]).collect();
-    for m in c.marks.iter().filter(|m| known.contains(&m.node)) {
+    let mut of: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (i, m) in c.marks.iter().enumerate().filter(|(_, m)| known.contains(&m.node)) {
         for (n, &(orig, _)) in u.nodes.iter().enumerate() {
             let gone = !held.contains(&n) && (matches!(m.what.as_str(), "scope" | "never") || m.what == "drop" && !held.is_empty());
             if orig != m.node || gone || u.kinds[n].1 == Kind::Silent && g.nodes[orig].kind != Kind::Silent { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
+            of.entry(group[n]).or_default().insert(i);
         }
     }
     let start = group[0];
@@ -424,7 +428,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         let spur = spurs.contains(&n) && !kept.iter().any(|p| p.from == n && !value(&p.state)) && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !run.contains(&n);
-        dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, unrun });
+        dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, marks: of.remove(&n).unwrap_or_default(), unrun });
     }
     let mut valued = 0;
     let mut unlined = Vec::new();

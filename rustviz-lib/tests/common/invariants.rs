@@ -524,7 +524,7 @@ fn meets(seg: &Seg, x: f64, y: f64) -> (bool, bool) {
     (reach, cont)
 }
 
-/// Whether a level stroke, with or without an id, comes in to the side of
+/// Whether a (nearly) level stroke, with or without an id, comes in to the side of
 /// `d` (V2: from a guard's test to where its loan ends if it fails). It
 /// must touch the dot, and come from a dot of the column on the same row.
 fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
@@ -532,7 +532,9 @@ fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
     // one: half the way is the guarded arm's, half the next arm's.
     let mut level: Vec<(f64, f64)> = fig.segs.iter().filter(|s| s.hash == d.hash).flat_map(|s| s.lines.iter().copied())
         .chain(fig.bare.iter().filter(|b| b.hash == d.hash).map(|b| (b.a.0, b.a.1, b.b.0, b.b.1)))
-        .filter(|&(x1, y1, x2, y2)| (y1 - y2).abs() < 0.01 && (y1 - d.y).abs() <= 2.0 && (x1 - x2).abs() > 2.0)
+        // (It may sink a few pixels, to make room for an arrow.)
+        .filter(|&(x1, y1, x2, y2)| [y1, y2].iter().all(|y| (d.y - 6.0..=d.y + 2.0).contains(y))
+            && (y1 - y2).abs() <= 6.0 && (x1 - x2).abs() > 2.0)
         .map(|(x1, _, x2, _)| (x1.min(x2), x1.max(x2))).collect();
     level.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut spans: Vec<(f64, f64)> = Vec::new();
@@ -544,7 +546,7 @@ fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
     }
     let covers = |&(l, r): &(f64, f64), x: f64| l - 4.6 <= x && x <= r + 4.6;
     spans.iter().any(|s| covers(s, d.x) && fig.dots.iter().any(|p| p.hash == d.hash
-        && p.circles.iter().any(|c| (c.1 - d.y).abs() <= 2.0 && (c.0 - d.x).abs() > 10.0 && covers(s, c.0))))
+        && p.circles.iter().any(|c| (d.y - 6.0..=d.y + 2.0).contains(&c.1) && (c.0 - d.x).abs() > 10.0 && covers(s, c.0))))
 }
 
 // ─── The invariants ─────────────────────────────────────────────────

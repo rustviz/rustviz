@@ -536,7 +536,7 @@ impl<'a> Ctx<'a> {
                     let next = whole.then(|| points.iter().filter(|o| o.state.is_some() && match (b_pos, self.body.model.observation_pos(o)) {
                             (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.acyclic_reaches(bp, op),
                             _ => o.row > b.row,
-                        }).min_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row)))
+                        }).min_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row)))
                         .flatten().and_then(|o| self.table.row_plan_cell(self.body.function, self.column_key(), SegmentPoint::Before(o.at?)))
                         .and_then(|o| o.cell.ok());
                     match next {
@@ -709,7 +709,7 @@ impl<'a> Ctx<'a> {
                     Some((_, true) | (Init::Partly, _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
                         {
                             let moved=self.place.locals.iter().find_map(|l|self.body.selection.removed.get(l)).filter(|(loc,_)|{
-                                let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::draw_model::ExitKind::Break);
+                                let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::exits::ExitKind::Break);
                                 let points=breaks.flat_map(|e| e.departure.iter().map(|(from,_)|*from)).collect::<Vec<_>>();
                                 !points.is_empty() && points.iter().all(|&at|self.body.model.exec_order.dominates(*loc,at))
                             });
@@ -847,8 +847,8 @@ impl<'a> Ctx<'a> {
                 (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
                 _ => o.row < b.row,
             }).collect();
-            before_obs.sort_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row));
-            let mut from: Option<(usize, Option<crate::facts::draw_model::exec::ExecPos>)> = None;
+            before_obs.sort_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row));
+            let mut from: Option<(usize, Option<crate::facts::exec::ExecPos>)> = None;
             for o in before_obs {
                 if !maybe(&o) { from = None; } else if from.is_none() { from = Some((o.row, self.body.model.observation_pos(o))); }
             }
@@ -921,7 +921,7 @@ impl<'a> Ctx<'a> {
         // `n` for `let n = loop { … break if d { a } else { b } }`.)
         let receives_only = b.occurrences.iter().any(|o| o.id.role == Fx::Move)
             && b.occurrences.iter().filter(|o| o.id.role == Fx::Move).all(|o| matches!(&o.id.slot,
-                crate::facts::draw_model::EffectSlot::Place(p) if !self.place.locals.contains(&p.local)));
+                crate::facts::effects::EffectSlot::Place(p) if !self.place.locals.contains(&p.local)));
         let proj_moves = self.projected_moves_at(b, after_cell);
         let has_whole_move_out = self.arrows_at(b.row).any(|a| !(receives_only && arrow_on_other_arm(a)) && mine(&a))
             || before.is_some_and(has_value) && after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Moved { .. })));
@@ -936,7 +936,7 @@ impl<'a> Ctx<'a> {
         // attachment boundaries can instead carry the child's arrow at the
         // same compiler occurrence. Both identify the projected source.
         let projected_move = b.occurrences.iter().any(|occurrence| {
-            let crate::facts::draw_model::EffectSlot::Place(source) = &occurrence.id.slot else { return false };
+            let crate::facts::effects::EffectSlot::Place(source) = &occurrence.id.slot else { return false };
             occurrence.id.role == Fx::Move && !self.column_key().places.contains(source) && self.column_key().places.iter().any(|p| p.contains(source))
         }) || self.body.model.arrow_records.iter().any(|record| record.effect.as_ref()
             .is_some_and(|effect| b.at == Some(effect.occurrence.at))
@@ -1674,7 +1674,7 @@ impl<'a> Ctx<'a> {
                             (Some(bp), Some(op)) => self.body.model.exec_order.can_reach(bp, op),
                             _ => o.row >= b.row,
                         })
-                    .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                    .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
                     .map(|o| o.row)
                     .filter(|&at| at != b.row);
                 if let (Some(t), Some(_)) = (staged_from, assigned_at) {
@@ -1696,7 +1696,7 @@ impl<'a> Ctx<'a> {
                     push_meta(lines, metas, line, meta);
                 } else if let Some(t) = self.body.model.transfer_inventory.iter().find(|t| t.runs && t.how == "move"
                     && t.to == *name && t.from.starts_with('(')
-                    && matches!(&t.id.slot, crate::facts::draw_model::EffectSlot::Place(p)
+                    && matches!(&t.id.slot, crate::facts::effects::EffectSlot::Place(p)
                         if self.body.model.place_wording(&PlaceId::local(p.local)).is_none())
                     && self.body.let_else_stores.iter().any(|s| self.place.locals.contains(&s.local)
                         && s.at == t.id.occurrence.at && s.row == b.row))
@@ -2321,7 +2321,7 @@ impl<'a> Ctx<'a> {
                 let deref_copy = before.is_some_and(has_value) && proj_copy_label.is_some();
                 // (The places this boundary's copies read, by MIR.)
                 let copied: Vec<&crate::facts::schema::PlaceId> = b.occurrences.iter().filter(|o| o.id.role == Fx::Copy)
-                    .filter_map(|o| match &o.id.slot { crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local) => Some(p), _ => None }).collect();
+                    .filter_map(|o| match &o.id.slot { crate::facts::effects::EffectSlot::Place(p) if self.place.locals.contains(&p.local) => Some(p), _ => None }).collect();
                 let source = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Copy { from, .. } | Arrow::Return { from, .. } if self.body.model.endpoint_is(from, self.place)));
                 let incoming_copy = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Copy { to, .. } if self.body.model.endpoint_is(to, self.place)))
                     || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { .. })))
@@ -3849,7 +3849,8 @@ impl<'a> Ctx<'a> {
     /// A method can reborrow just a field of the Deref result. Follow the
     /// producer occurrence to the call operand, as recorded by MIR value flow.
     fn deref_receiver(&self, at: Location) -> Option<String> {
-        use crate::facts::draw_model::{EffectSlot, ResultProjection::{Deref, Field}};
+        use crate::facts::effects::EffectSlot;
+        use crate::facts::draw_model::ResultProjection::{Deref, Field};
         let mut uses = self.body.model.arrow_records.iter()
             .filter(|r| r.consumer.is_some() && r.call_result.as_ref().is_some_and(|o| o.at == at));
         let r = uses.next()?;
@@ -6050,7 +6051,7 @@ impl<'a> Ctx<'a> {
                 // later, `*a = 2` after `r = &mut y`, keeps its access
                 // through the original loan, #1625.)
                 let end_pos = self.body.model.boundary_pos(b)
-                    .unwrap_or_else(|| crate::facts::draw_model::exec::ExecPos::from(end.occurrence.at));
+                    .unwrap_or_else(|| crate::facts::exec::ExecPos::from(end.occurrence.at));
                 let used_later = self.place.boundaries.iter().any(|o| {
                     let later = match self.body.model.boundary_pos(o) {
                         Some(op) => o.row != b.row && self.body.model.exec_order.strictly_can_reach(end_pos, op),
@@ -6741,7 +6742,7 @@ impl<'a> Ctx<'a> {
                 // before the store runs: `t = (t.1, t.0)`.)
                 let read_out: Vec<String> = b.at.map(|at| self.body.model.transfer_inventory.iter().filter(|i| i.how == "move" && i.runs
                     && i.from.starts_with(&format!("{name}.")) && i.row == b.row && self.body.model.exec_order.strictly_acyclic_reaches(i.id.occurrence.at, at)
-                    && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))
+                    && matches!(&i.id.slot, crate::facts::effects::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))
                     .map(|i| styled_name_html(&i.from)).fold(Vec::new(), |mut v, p| { if !v.contains(&p) { v.push(p); } v })).unwrap_or_default();
                 // (lfJ, K15: a store that drops nothing is no drop mark,
                 // as `rv_attrs` names it for the same event, mf7.)
@@ -7127,7 +7128,7 @@ impl<'a> Ctx<'a> {
                 let at = scope_end.as_ref().filter(|e| e.row == b.row).and(b.at);
                 self.body.drops.moved_site(local, name, at, self.source_to_panel).unwrap_or_else(|| {
                     if needs_drop && self.body.model.transfer_inventory.iter().any(|i| i.how == "move"
-                        && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p)
+                        && matches!(&i.id.slot, crate::facts::effects::EffectSlot::Place(p)
                             if self.column_key().places.iter().any(|root| root != p && root.contains(p)))) {
                         ": any parts needing drop were moved out earlier".to_owned()
                     } else {
@@ -8451,14 +8452,14 @@ impl<'a> Ctx<'a> {
         // this place at its MIR location.)
         let later_part_move = self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.rank > b.rank
             && o.at.is_some_and(|at| self.body.model.effect_ids.iter().any(|(e, _)| e.occurrence.at == at && e.role == Fx::Move
-                && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))));
+                && matches!(&e.slot, crate::facts::effects::EffectSlot::Place(p) if self.place.locals.contains(&p.local)))));
         if matches!(self.rap, ResourceAccessPoint::Struct(s) if !s.is_box) && events.contains(&"move") && !later_part_move {
             let lane_of_cell = |leg: &Leg, row: usize| crate::facts::draw_model::lane_of(&self.place.plan.branches, leg, row, true);
             let all_moved = self.place.plan.lanes.values().flat_map(|l| &l.spans)
                 .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == Init::Partly)
                 .find_map(|sp| stroke_cell(self.body, self.table, self.place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                     .filter(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
-                        && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(self.table, self.body.function, &cell.place, &|p| obs.related(p)))));
+                        && obs.cell.ok().is_some_and(|cell| self.table.emptied_by_fields(self.body.function, &cell.place, &|p| obs.related(p)))));
             if let Some(cell) = all_moved.and_then(|obs| obs.cell.ok()) {
                 let moved = cell.parts.as_ref().map(|p| p.moved.clone()).unwrap_or_default();
                 if !moved.is_empty() { lines.push(hm::state_fields_all_moved(name, &moved)); }

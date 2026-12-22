@@ -117,6 +117,18 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
             .collect()
     }
 
+    /// Whether `to` is among `executed_successors(from)`, asked for one edge
+    /// without listing the others: a `match` can have a thousand.
+    pub(super) fn executes_edge(&self, from: Location, to: Location) -> bool {
+        self.executes.contains(&to.block) && self.runtime_locations(from).any(|at| {
+            if at.statement_index < self.rt_body.basic_blocks[at.block].statements.len() {
+                at.successor_within_block() == to
+            } else {
+                to.statement_index == 0 && crate::facts::graph::executes(self.rt_body, at.block, to.block)
+            }
+        })
+    }
+
     /// Enclosing exclusive switch edges that dominate every executable copy of `at`.
     pub(super) fn issuance_path(&self, exclusive_edges: &[(SwitchEdge, BTreeSet<BasicBlock>)], at: Location) -> Vec<SwitchEdge> {
         let dom = self.rt_body.basic_blocks.dominators();
@@ -547,6 +559,9 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
                 pty = inner;
             }
         }
+        if real && !crate::facts::type_parts::drawn_in_parts(tcx, body, pty) {
+            continue;
+        }
         let nameable = match pty.kind() {
             TyKind::Adt(def, _) => def.is_struct() && (def.did().is_local() || !kids.is_empty()),
             TyKind::Tuple(_) => true,
@@ -560,7 +575,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
                 .non_enum_variant()
                 .fields
                 .iter()
-                .map(|fd| (fd.ty(tcx, args), tcx.visibility(fd.did).is_accessible_from(here, tcx)))
+                .map(|fd| (crate::facts::type_parts::field_ty(tcx, body, fd, args), tcx.visibility(fd.did).is_accessible_from(here, tcx)))
                 .collect(),
             TyKind::Tuple(tys) => tys.iter().map(|t| (t, true)).collect(),
             _ => continue,

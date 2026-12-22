@@ -45,7 +45,7 @@ pub(crate) struct OwnMark {
     pub(crate) kind: OwnMarkKind,
     /// The identity attributes of what its statements state (`data-rv-
     /// effect`, …), as a dot they were appended to would carry them.
-    pub(crate) identity: String,
+    pub(crate) identity: super::rv_attrs::Identity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -552,7 +552,7 @@ pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec
 /// S5: a `data-rv-stmt` value: its segments, space-separated, each
 /// `tokens;qualifier;text` with `,` between tokens and every field
 /// percent-encoded (`seg_field`), so a space-joined merge of two elements'
-/// attributes (`rv_attrs::merge_identity`) keeps whole segments. Empty when
+/// attributes (`rv_attrs::Identity::merge`) keeps whole segments. Empty when
 /// no segment states anything.
 pub(crate) fn stmt_attr(segs: &[Seg]) -> String {
     segs.iter().filter(|s| s.tokens.iter().any(|t| !t.starts_with('@'))).map(seg_attr).collect::<Vec<_>>().join(" ")
@@ -624,14 +624,15 @@ fn format_note(line: &str, terminate: bool) -> String {
     format!("{indent}{bullet}{out}")
 }
 
-/// Escape bare `<` and bare `&` (not already starting a valid XML entity) for
-/// `data-tooltip-text="..."` XML attribute values.
+/// Escape bare `<`, bare `"` and bare `&` (not already starting a valid XML
+/// entity) for `data-tooltip-text="..."` XML attribute values.
 pub(crate) fn escape_xml_attr(text: &str) -> String {
-    if !text.contains(['<', '&']) { return text.to_owned(); }
+    if !text.contains(['<', '&', '"']) { return text.to_owned(); }
     let mut out = String::with_capacity(text.len());
     for (i, ch) in text.char_indices() {
         match ch {
             '<' => out.push_str("&lt;"),
+            '"' => out.push_str("&quot;"),
             '&' if !starts_entity(&text[i..]) => out.push_str("&amp;"),
             _ => out.push(ch),
         }

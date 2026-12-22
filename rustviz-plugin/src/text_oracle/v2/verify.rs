@@ -22,6 +22,7 @@ fn only<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 mod aggregate;
 pub(super) mod break_inputs;
 mod arms;
+mod pattern_subject;
 mod source_path;
 pub(super) mod scope_exit;
 mod attachment;
@@ -112,6 +113,23 @@ pub(super) struct BothArms {
     pub second_method: ReceiverUse,
 }
 
+/// A borrow that ends beside others of the same place.
+#[derive(Serialize)]
+pub(super) struct Beside {
+    /// The first borrow is the only value its reference ever gets.
+    pub through: bool,
+    /// What stays borrowed on the ended side, and through which
+    /// reference that can still be used there, if that is proven.
+    pub remains: Option<(Named, Option<Named>)>,
+}
+
+impl Beside {
+    pub fn which(&self, loan: &Loan) -> String {
+        let h = &loan.receiver.as_ref().expect("checked holder").name;
+        if self.through { format!("through {h}") } else { format!("created for {h}") }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Contrast {
     #[serde(serialize_with = "location")]
@@ -122,6 +140,9 @@ pub(super) struct Contrast {
     pub chain_test_line: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guard: Option<Box<short_guard::Release>>,
+    /// The other borrows of the same place. Some iff there may be one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     pub use_at: Option<String>,
     pub recipient: Option<(Named, String)>,
 }
@@ -727,6 +748,7 @@ struct Compiler<'a, 'tcx> {
     bwf: &'tcx BodyWithBorrowckFacts<'tcx>,
     raw: &'a holders::Body,
     input_scope: std::cell::OnceCell<Option<demand::InputDemand>>,
+    pattern_peers: std::cell::OnceCell<BTreeMap<Location, pattern_subject::Peer>>,
     capture_inputs: BTreeSet<Local>,
     exposed: BTreeSet<Local>,
     next: BTreeMap<Location, Vec<Location>>,
@@ -740,6 +762,9 @@ struct Compiler<'a, 'tcx> {
     inline: Option<Named>,
     formats: Vec<(rustc_span::Span, rustc_hir::def_id::DefId)>,
     issues: BTreeMap<Location, usize>,
+    /// Ends of one borrow beside another of the same place, with no name
+    /// for the reference that held it. No other pass may tell them.
+    unnamed_ends: BTreeSet<(usize, Location, Location)>,
     definitions: BTreeMap<Local, Vec<Location>>,
     live: ResultsCursor<'tcx, 'tcx, MaybeLiveLocals>,
 }
@@ -1146,6 +1171,7 @@ pub(super) fn prove<'tcx>(
         phases: Default::default(),
         uses:binding::Uses::read(tcx,mir),
         input_scope: Default::default(),
+        pattern_peers: Default::default(),
         capture_inputs,
         shadowed,
         inline: None,
@@ -1168,6 +1194,7 @@ pub(super) fn prove<'tcx>(
         binding_names,
         question_slots,
         issues,
+        unnamed_ends: BTreeSet::new(),
         definitions,
         live: MaybeLiveLocals
             .iterate_to_fixpoint(tcx, mir, None)
@@ -1981,6 +2008,9 @@ pub(super) fn prove<'tcx>(
         let components:Vec<_>=out.extract_if(..,|p|p.execution.literal.is_some()).collect();
         let demands = required(&out);
         c.handoffs(wanted, &demands, accept, extra, nodes, &mut out);
+        out.retain(|p| !matches!((p.fact(), &p.domain.witness),
+            (Fact::End { loan: Loan { index: Some(k), .. }, .. }, &MarkWitness::Edge(at, to))
+                if c.unnamed_ends.contains(&(*k, at, to))));
         out.extend(components);
         c.item_stores(&mut out,part_inputs);
         c.field_recipients(&mut out);
@@ -2305,6 +2335,7 @@ pub(super) fn prove<'tcx>(
         state.fields_of_held_references(&c, &mut out, nodes, extra.rows);
         if wanted.detached.is_none() {
             state.mutable_rails(&c, nodes, extra, &out);
+            state.grey_lanes(&c, nodes, extra);
         }
         scope_exit::returning::endings(&c, &mut out);
     }

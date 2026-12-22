@@ -13,16 +13,77 @@
 //! paths, and their rows come from the row plan (`exec::DrawnRows`).
 
 use crate::row_space::RowOf;
-use super::super::legs::Sample;
-use super::super::schema::SegmentPoint;
-use super::super::SourceArm;
+use super::legs::Sample;
+use super::schema::{point_locations, SegmentPoint};
+use super::SourceArm;
 use super::exec::{location_successors, ExecOrder};
-use super::{point_locations, ExitKind, HirExit, LoopSpan};
+use super::loops::LoopSpan;
+use serde::Serialize;
 use rustc_hir::HirId;
 use rustc_middle::mir::{Body, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How control leaves a scope (a written exit, `hir_exits`; geo6: a call
+/// that never returns, `exits::ExitPoint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum ExitKind { Break, Continue, Return, Try, Diverge }
+
+/// A written exit: its HIR id and row, the loop or block a `break` or
+/// `continue` leaves, and the innermost decided arm it is written in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HirExit {
+    pub hir: rustc_hir::HirId,
+    pub site: rustc_span::Span,
+    pub kind: ExitKind,
+    pub row: usize,
+    /// Where it is written (line, 1-based column of its start), as the
+    /// fact layer's exit sites are located (`single::exit_positions`).
+    pub at: (usize, usize),
+    pub target: Option<rustc_hir::HirId>,
+    pub arm: Option<SourceArm>,
+}
+
+pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, decided: &[rustc_hir::HirId]) -> Vec<HirExit> {
+    struct V<'a, 'tcx> { tcx: TyCtxt<'tcx>, decided: &'a [rustc_hir::HirId], out: Vec<HirExit> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            use rustc_hir::ExprKind;
+            let exit = match e.kind {
+                ExprKind::Break(dest, _) => Some((ExitKind::Break, dest.target_id.ok())),
+                ExprKind::Continue(dest) => Some((ExitKind::Continue, dest.target_id.ok())),
+                // (not the `return` a `?` desugars to: that exit is the `?`'s)
+                ExprKind::Ret(_) if e.span.desugaring_kind().is_none() => Some((ExitKind::Return, None)),
+                ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)) => Some((ExitKind::Try, None)),
+                _ => None,
+            };
+            // (Only exits the student wrote: not the `break` a `while` or
+            // `for` loop's head desugars to.)
+            if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
+                let (line, col) = self.tcx.start_of(e.span.source_callsite());
+                // (A `return` or `break` with a value leaves once its value
+                // is evaluated: `return loop { break b; };` runs the loop's
+                // rows first, so its path departs on the value's last row,
+                // never above where the keyword is written.)
+                let operand = match e.kind {
+                    ExprKind::Ret(Some(v)) | ExprKind::Break(_, Some(v)) if !v.span.from_expansion() && !e.span.from_expansion() => Some(v.span),
+                    _ => None,
+                };
+                let row = operand.map_or(line.0, |v| line.0.max(self.tcx.end_row_of(v).0));
+                let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
+                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (line.0, col), target, arm });
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    fn kind_written(e: &rustc_hir::Expr<'_>) -> bool {
+        matches!(e.kind, rustc_hir::ExprKind::Match(..)) || !e.span.from_expansion()
+    }
+    let mut v = V { tcx, decided, out: Vec::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    v.out
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ExitId(pub u16);
@@ -123,7 +184,7 @@ fn scope_end(body: &Body<'_>, at: Location) -> bool {
 pub(crate) struct ExitInputs<'a, 'tcx, C> {
     pub tcx: TyCtxt<'tcx>,
     pub body: &'a Body<'tcx>,
-    pub legs: &'a super::super::legs::LegMap<C>,
+    pub legs: &'a super::legs::LegMap<C>,
     pub decided: &'a [HirId],
     pub exits: &'a [HirExit],
     pub loops: &'a [LoopSpan],
@@ -228,7 +289,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             if siblings > 1 {
                 let Some(arm) = e.arm else { unmapped.push((*e, "several continues, no arm")); continue };
                 let switch_of = |p: Location| x.switches.iter().any(|(sw, branch, _)| *sw == p && *branch == arm.branch);
-                departure.retain(|(p, _)| super::super::control::enclosing_arms(tcx, hir_of[p], false).contains(&arm) || switch_of(*p));
+                departure.retain(|(p, _)| super::control::enclosing_arms(tcx, hir_of[p], false).contains(&arm) || switch_of(*p));
             }
             departure_samples = x.samples.iter().enumerate()
                 .filter(|(_, s)| matches!(s.output, SegmentPoint::Edge { from, to } if departure.contains(&(from, to)))
@@ -244,7 +305,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             _ => None,
         };
         heads.push((head, target_span));
-        let mut route: Vec<SourceArm> = super::super::control::enclosing_arms(tcx, e.hir, false).into_iter()
+        let mut route: Vec<SourceArm> = super::control::enclosing_arms(tcx, e.hir, false).into_iter()
             .filter(|a| x.decided.contains(&a.branch)).collect();
         for &i in &departure_samples { route.extend(x.samples[i].leg.iter().copied()); }
         sort_leg(tcx, &mut route);

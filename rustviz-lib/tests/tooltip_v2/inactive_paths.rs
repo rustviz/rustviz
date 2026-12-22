@@ -92,7 +92,9 @@ fn collect_long(items: Vec<Option<String>>) -> Vec<String> {
                 // continue runs here. The read above is still valid on it.
                 (Some("5"), Some("8")) => (0, "full_privilege_gray", "This line skips code outside the None arm."),
                 (Some("8"), Some("9")) => (1, "full_privilege", "This line tracks item in the None arm."),
-                (Some("9"), Some("12")) => (2, "full_privilege_gray", "This line skips code outside the None arm."),
+                // item is still there at the jump, and goes round to the brace
+                // where its scope ends. (rustc takes the same read before it.)
+                (Some("9"), Some("12")) => (2, "full_privilege", "This line tracks item in the None arm."),
                 rows => panic!("unexpected segment {rows:?}"),
             };
             assert_eq!(n.attribute("data-rv-state"), Some(state));
@@ -101,7 +103,8 @@ fn collect_long(items: Vec<Option<String>>) -> Vec<String> {
             }
             counts[i] += 1;
         }
-        // Both outer pieces include a shoulder. The middle has only two rails and their group.
-        assert_eq!(counts, [6, 3, 6]);
+        // The first piece includes a shoulder. The middle has only two rails and
+        // their group. The way round has three such pieces.
+        assert_eq!(counts, [6, 3, 9]);
     });
 }

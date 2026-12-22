@@ -703,7 +703,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                 match ty.kind() {
                     TyKind::Tuple(tys) => tys.get(index.index()).copied(),
                     TyKind::Adt(def, args) if def.is_struct() =>
-                        def.non_enum_variant().fields.get(*index).map(|fd| fd.ty(tcx, args)),
+                        def.non_enum_variant().fields.get(*index).map(|fd| crate::facts::type_parts::field_ty(tcx, body, fd, args)),
                     _ => None,
                 }
             }) else { continue };
@@ -1400,7 +1400,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
             }
         }
         ev.caller_slot = caller_slot;
-        if let Some(to) = ev.occurrence.successor.filter(|s| executed_successors(ev.location).contains(s)) {
+        if let Some(to) = ev.occurrence.successor.filter(|s| env.executes_edge(ev.location, *s)) {
             ev.fieldless_operand = source_slots.fieldless_operand(ev.location, to).and_then(|place|
                 Some(EndPlace::new(tcx, place, cx.name(place)?)));
             if ev.drop_route == DropRoute::Normal && !for_loops.is_empty() {
@@ -1437,7 +1437,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
         }
         ev.exact_end_places = exact;
         if let Some((table, to)) = table.zip(ev.occurrence.successor).filter(|(_, to)|
-            ev.drop_route == DropRoute::Normal && executed_successors(at).contains(to))
+            ev.drop_route == DropRoute::Normal && env.executes_edge(at, *to))
         {
             inscope.seek_before_primary_effect(to);
             ev.stopped_references.extend(columns.iter().filter_map(|(_, place, _)| {

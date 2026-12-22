@@ -1929,13 +1929,12 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_peek_for_comma",
-        note: "true, but it names no test: `iter.next()` gives None or Some",
+        note: "one borrow of `fruits`, so \"The immutable borrow\" is clear. With a second one, the text names the reference (`tooltip_v2/two_borrows.rs`)",
         must_contain: &[
             ("iter@L10-14:line", "You can't use iter after truncate on L12"),
             ("fruit@L6:dot", "this is the last direct use of the reference in fruit"),
+            ("fruits@L10:dot", "The immutable borrow of fruits ends for None and continues for Some"),
         ],
-        // Right: "When iter.next() returns None, the immutable borrow of fruits ends here."
-        known_wrong: &[("fruits@L10:dot", "The immutable borrow of fruits ends for None and continues for Some")],
         lines: &[Usable("fruits", 10, 14), Unusable("iter", 12, 14)],
         ..PROGRAM
     },
@@ -3434,8 +3433,10 @@ const LEARNER: &[Program] = &[
             ("order@L15-17:line", "order.item or order.note may have been moved out"),
             ("order.item@L17:dot", "drops order.item only if it still holds a value"),
         ],
-        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17)],
-        known_wrong_lines: &[Leads("order", 9, 11), Leads("order", 11, 15)],
+        lines: &[Dashed("order.item", 15, 17), Dashed("order.note", 15, 17), Leads("order", 11, 15)],
+        // The line is there, with a small arc over the second arm. But those
+        // strokes have no id, so this check can't follow them.
+        known_wrong_lines: &[Leads("order", 9, 11)],
         ..PROGRAM
     },
     Program {
@@ -3445,8 +3446,8 @@ const LEARNER: &[Program] = &[
             ("password@L7:dot", "password's resource has moved to opened"),
             ("password@L17:dot", "drops password only if it still holds a value"),
         ],
-        lines: &[Usable("password", 10, 13), Dashed("password", 16, 17)],
-        known_wrong_lines: &[Leads("password", 7, 10), Dashed("password", 15, 16)],
+        lines: &[Usable("password", 10, 13), Dashed("password", 16, 17), Leads("password", 7, 10)],
+        known_wrong_lines: &[Dashed("password", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -3544,11 +3545,10 @@ const LEARNER: &[Program] = &[
         ],
         // Right: "self holds a mutable reference here.", and a solid line.
         known_wrong: &[("self@L15-16:line", "While the mutable reborrow from L7 lasts, you can't use self.water through self")],
-        lines: &[Unusable("self.water", 8, 9), Usable("self.water", 17, 18)],
+        lines: &[Unusable("self.water", 8, 9), Usable("self.water", 17, 18), Leads("self", 8, 13)],
         known_wrong_lines: &[
             Solid("self", 15, 16),
             Unusable("self", 8, 9),
-            Leads("self", 8, 13),
         ],
         ..PROGRAM
     },
@@ -3662,8 +3662,7 @@ const LEARNER: &[Program] = &[
             ("command@L24:dot", "moving the Add part of command out means you can't use command as a whole"),
             ("line@L9:dot", "the immutable reborrow through line ends when to_string returns"),
         ],
-        lines: &[Usable("notes", 22, 30), Notch("notes", 30)],
-        known_wrong_lines: &[Leads("line", 10, 11), NoLooseDot("line", 11)],
+        lines: &[Usable("notes", 22, 30), Notch("notes", 30), Leads("line", 10, 11), NoLooseDot("line", 11)],
         ..PROGRAM
     },
     Program {
@@ -4891,16 +4890,14 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "option_field_grown_by_take",
-        note: "`self.text` gets its value on L14, after the arms, not where the match starts",
         must_contain: &[
             ("old@L11:dot", "old's resource has moved"),
             ("self.text@L14:dot", "This assignment writes a new value to self.text"),
+            // After the arms, not where the match starts.
+            ("self.text@L14:dot", "In the Some arm, the String in self.text receives the value moved from old"),
+            ("self.text@L14:dot", "In the None arm, the String in self.text receives the result of to_string"),
         ],
-        // Right: both sentences in their arm (L11, L13), and about the value being built.
-        known_wrong: &[
-            ("self.text@L7:dot", "In the Some arm, the String in self.text receives the value moved from old"),
-            ("self.text@L7:dot", "In the None arm, the String in self.text receives the result of to_string"),
-        ],
+        must_not_contain: &[("self.text@L7:dot", "receives")],
         lines: &[NoNotch("old", 12)],
         ..PROGRAM
     },
@@ -6414,14 +6411,16 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "slices_windows_deepest_fall",
-        note: "`deepest` is written after both arms (L13), not on the `match` row; the borrow that ends is one an earlier pass left in `deepest`; no line for the failed guard",
+        note: "the borrow that ends is one an earlier pass left in `deepest`; no line for the failed guard",
         must_contain: &[
             ("prices@L16:dot", "the immutable borrow of prices ends when the call in println! returns"),
             ("old@L11:dot", "this is the last direct use of the reference in old"),
+            // Written after both arms, not on the row of the `match`.
+            ("deepest@L13:dot", "deepest now holds an Option"),
         ],
-        // Right: that sentence on L13, and which pass's `pair` is meant.
+        must_not_contain: &[("deepest@L10:dot", "deepest now holds")],
+        // Right: which pass's `pair` is meant.
         known_wrong: &[
-            ("deepest@L10:dot", "deepest now holds an Option"),
             ("pair@L11:dot", "the immutable borrow of *pair ends here if present"),
         ],
         lines: &[Usable("falls", 3, 19)],
@@ -6768,7 +6767,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "structs_field_borrow_until_break",
         note: "the borrow of `hero.health` ends only on the way that leaves early, so that way needs a lane of its own",
-        must_contain: &[("hero.health@L11:dot", "the mutable borrow of hero.health created for health ends here")],
+        must_contain: &[("hero.health@L11:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here")],
         // Right: split at the `if`, as the line of `hero.health` does.
         lines: &[OtherLane("hero.health", 12, 15), Unusable("hero", 8, 11), Usable("hero.bag", 7, 17)],
         known_wrong_lines: &[OtherLane("hero", 12, 15)],
@@ -6777,7 +6776,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "structs_field_borrow_until_return",
         note: "the borrow of `hero.health` ends only on the way that leaves early, so that way needs a lane of its own",
-        must_contain: &[("hero.health@L10:dot", "the mutable borrow of hero.health created for health ends here")],
+        must_contain: &[("hero.health@L10:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here")],
         // Right: split at the `if`, as the line of `hero.health` does.
         lines: &[OtherLane("hero.health", 10, 14), Unusable("hero", 8, 10), Notch("hero", 12)],
         known_wrong_lines: &[OtherLane("hero", 10, 14)],
@@ -6836,7 +6835,7 @@ const LEARNER: &[Program] = &[
         id: "structs_two_fields_loop_break",
         note: "\"it\" can mean `hero` or `hero.health`; the line of `hero` doesn't split at the `if` on L12 (stated in `structs_field_borrow_until_break`)",
         must_contain: &[
-            ("hero.health@L13:dot", "the mutable borrow of hero.health created for health ends here"),
+            ("hero.health@L13:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here"),
             ("hero.bag@L12:dot", "the mutable borrow of hero.bag created for bag ends here"),
         ],
         // Right: "…, you can't use hero as a whole."

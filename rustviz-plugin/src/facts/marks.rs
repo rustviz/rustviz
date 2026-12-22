@@ -1,0 +1,178 @@
+//! The marks of a drawn page, as a typed list. Whoever draws a page fills
+//! it; whoever writes about the page reads it. The SVG is printed from the
+//! same values and is never read back.
+//!
+//! A mark says what it stands for in the compiler's terms: events by their
+//! identity (`EffectId`), points of the control-flow graph
+//! (`SegmentPoint`), places (`PlaceId`). Names and row numbers are there to
+//! be shown, never to find something by.
+//!
+//! Nothing here knows how a page is drawn. The present renderer fills the
+//! list in `svg_frontend::rv_attrs::finalize`.
+use super::effects::EffectId;
+use super::{PlaceId, SegmentPoint};
+use crate::row_space::ModelRow;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkKind {
+    Dot,
+    /// A piece of a column's line: one state, from one mark to the next.
+    Line { beside: bool },
+    /// The bar where a path ends that never comes back to the others.
+    StopBar,
+    /// A reference's bracket, along the stretch on which it is in use.
+    Bracket,
+    Arrow,
+    /// The ƒ on a column: a call that uses the value there.
+    Call,
+    /// The ƒ at an arrow's end: the call the arrow leads to or comes from.
+    Function,
+    Header,
+    /// A static, written beside the last column.
+    Static,
+    /// The frame around a closure's body.
+    Frame,
+    /// A row of the code panel.
+    CodeLine,
+    /// A name in the code panel, from one byte of its line to another. It
+    /// lights up what it stands on, if that has a mark.
+    CodeWord { from: usize, to: usize },
+}
+
+/// A variable's column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Column {
+    /// Its number on this page (its color, and `data-hash`).
+    pub hash: u64,
+    /// The function it belongs to (its `DefIndex`), and the places it
+    /// shows. No place: the page has a column the facts know nothing of.
+    pub body: Option<u32>,
+    pub places: Vec<PlaceId>,
+    /// The name its header shows. Two columns can have the same.
+    pub label: String,
+}
+
+/// Where a mark stands, or where an arrow starts or ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    Column(Column),
+    /// A function that is called, by its name.
+    Function(String),
+    /// The function's caller.
+    Caller,
+    /// The value a `return` hands over, where it has no column.
+    Returned,
+    /// A value without a column.
+    Unnamed,
+    Static(String),
+    /// What the frame of a closure's body is called.
+    Frame(String),
+}
+
+impl End {
+    pub(crate) fn column(&self) -> Option<&Column> {
+        match self { End::Column(c) => Some(c), _ => None }
+    }
+}
+
+/// A point of the graph a mark is drawn at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cut {
+    pub at: SegmentPoint,
+    /// The source row it is drawn on.
+    pub row: usize,
+}
+
+/// One arm of a branch: the branch by its HIR id within the body's owner
+/// (`SourceArm::branch.local_id`), the arm by its index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Arm {
+    pub branch: u32,
+    pub index: usize,
+}
+
+/// The part of the graph a mark stands for. A dot has only `on`; a line
+/// comes `from` a point, passes others (`on`), and goes `to` one; an arrow
+/// has its two ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Path {
+    /// The arms it is in where a branch divides its column, outer first.
+    pub arms: Vec<Arm>,
+    pub from: Vec<Cut>,
+    pub on: Vec<Cut>,
+    pub to: Vec<Cut>,
+}
+
+/// What a line shows of its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shows {
+    /// It can be read and changed as its declaration allows.
+    All,
+    /// It is lent out to be read.
+    ReadOnly,
+    /// It is lent out to be changed.
+    Lent,
+    /// There is no value one could use.
+    NoValue,
+    /// A `ManuallyDrop` whose contents were taken out by hand; and what
+    /// the wrapper itself is lent out for.
+    TakenOut { lent: bool, read: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineState {
+    pub shows: Shows,
+    /// The rows beside it run another path's code: this path waits.
+    pub waits: bool,
+}
+
+/// What a dot shows that no statement of the MIR does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Without {
+    /// A parameter has its value when the function starts.
+    ParameterArrives,
+    /// A field's value is ready before its struct is.
+    FieldReady,
+    /// The variable's scope ends.
+    ScopeEnds,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Mark {
+    pub kind: MarkKind,
+    /// The function it is about (its `DefIndex`), if the drawing knows it.
+    pub body: Option<u32>,
+    /// The column it stands on; for an arrow, where it starts.
+    pub on: Option<End>,
+    /// Where an arrow leads.
+    pub to: Option<End>,
+    /// The first and the last source row it is drawn on.
+    pub rows: Option<(ModelRow, ModelRow)>,
+    pub events: Vec<EffectId>,
+    pub path: Path,
+    pub state: Option<LineState>,
+    pub without: Vec<Without>,
+}
+
+impl Mark {
+    pub(crate) fn column(&self) -> Option<&Column> { self.on.as_ref().and_then(End::column) }
+}
+
+/// The marks of one page, and the elements that draw them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Marks {
+    pub list: Vec<Mark>,
+    /// Each element's id on the page, in the page's order, and its mark's
+    /// index in `list`. (A line can be two strokes and the area one points
+    /// at.)
+    pub elements: Vec<(String, usize)>,
+}
+
+impl Marks {
+    /// Another body's marks.
+    pub(crate) fn add(&mut self, more: Marks) {
+        let n = self.list.len();
+        self.list.extend(more.list);
+        self.elements.extend(more.elements.into_iter().map(|(id, m)| (id, m + n)));
+    }
+}
