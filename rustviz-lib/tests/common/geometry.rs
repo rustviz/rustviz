@@ -53,6 +53,8 @@ struct Seg {
     /// geo7a2: an exit fork's stub (`data-rv-exit-stub`): the leg an exit's
     /// path leaves its line by, on the exit's row, to the exit's mark.
     exit_stub: bool,
+    /// (V2) The slant from a branch to a mark on the branch's row.
+    incoming: bool,
     state: String,
     a: (f64, f64),
     b: (f64, f64),
@@ -251,6 +253,7 @@ pub struct Geo {
     labels: std::collections::BTreeMap<String, String>,
     segs: Vec<Seg>,
     dots: Vec<Dot>,
+    bare: Vec<Bare>,
     arrows: Vec<Arrow>,
     logos: Vec<Logo>,
     /// Stop bars, by column: (hash, centre).
@@ -309,6 +312,83 @@ pub(super) fn branch_group_lines<'a, 'input>(
     (valid && n.attribute("data-hash").is_none_or(|own| own == hash)).then_some((hash, lines))
 }
 
+/// A stroke painted with no id and no tooltip of its own (V2): an exit's
+/// or a guard's way off its line, or the paint of a stroke that kept only
+/// its hit area. It is as visible as any other.
+#[derive(Debug, Clone)]
+pub(super) struct Bare {
+    pub hash: String,
+    pub a: Pt,
+    pub b: Pt,
+    pub dashed: bool,
+    /// Its painted lines (two for a hollow stroke).
+    pub lines: Vec<(Pt, Pt)>,
+    stub: bool,
+}
+
+/// The bare strokes, top to bottom each: `<line>`s with a column's hash
+/// outside every element with an id. Two hollow lines in a row, a stroke's
+/// width apart, are one stroke; the round caps (no length) are none.
+pub(super) fn bare_strokes(doc: &roxmltree::Document) -> Vec<Bare> {
+    let painted = |n: &roxmltree::Node| n.has_tag_name("line") && !n.has_attribute("data-rv-id") && n.has_attribute("data-hash")
+        && !n.attribute("style").is_some_and(|s| s.contains("stroke:transparent"))
+        && !n.ancestors().any(|p| p.has_attribute("data-rv-id"));
+    let mut out = Vec::new();
+    let mut side: Option<(roxmltree::NodeId, (Pt, Pt))> = None;
+    for n in doc.descendants().filter(painted) {
+        let (p, q) = ends(n);
+        if len(p, q) < TOL {
+            continue;
+        }
+        let mut lines = vec![(p, q)];
+        let centre = if n.attribute("class") == Some("hollow") {
+            let before = n.prev_sibling_element().map(|b| b.id());
+            match side.take() {
+                Some((id, (r, s))) if before == Some(id) && len(p, r) < 6.0 && len(q, s) < 6.0
+                    && n.prev_sibling_element().and_then(|b| b.attribute("data-hash")) == n.attribute("data-hash") => {
+                    lines.push((r, s));
+                    (mid(p, r), mid(q, s))
+                }
+                _ => {
+                    side = Some((n.id(), (p, q)));
+                    continue;
+                }
+            }
+        } else {
+            side = None;
+            (p, q)
+        };
+        let (a, b) = if centre.0.1 <= centre.1.1 { centre } else { (centre.1, centre.0) };
+        out.push(Bare {
+            hash: n.attribute("data-hash").unwrap_or("").to_owned(), a, b, lines,
+            dashed: n.attribute("style").is_some_and(|s| s.contains("4 4")),
+            stub: n.attribute("data-rv-exit-stub").is_some(),
+        });
+    }
+    out
+}
+
+/// The stroke a part of an arm's segment paints. A part is its own
+/// `<line>`, or (V2) a `<g>` that carries the tooltip, with a transparent
+/// hit path and the paint as `<line>`s without a tooltip: one for a lent or
+/// a dashed side's stroke, a hollow stroke's two sides for `line`. A `<g>`
+/// that paints nothing, or anything else, is no stroke.
+fn part_stroke(n: roxmltree::Node, part: &str) -> Option<((f64, f64), (f64, f64))> {
+    if n.has_tag_name("line") {
+        return Some(ends(n));
+    }
+    let hidden = |l: &roxmltree::Node| l.attribute("style").is_some_and(|s| s.contains("stroke:transparent"));
+    let paint: Vec<_> = n.children().filter(|l| l.has_tag_name("line") && !hidden(l)).collect();
+    match paint.as_slice() {
+        [l] => Some(ends(*l)),
+        [l, m] if part == "line" && [l, m].iter().all(|s| s.attribute("class") == Some("hollow")) => {
+            let (l, m) = (ends(*l), ends(*m));
+            Some((mid(l.0, m.0), mid(l.1, m.1)))
+        }
+        _ => None,
+    }
+}
+
 /// The points of `points="x y x y"` (or `x,y x,y`).
 fn points(s: &str) -> Vec<(f64, f64)> {
     let n: Vec<f64> = s.split(|c: char| c == ',' || c.is_whitespace())
@@ -361,7 +441,7 @@ fn path_parts(d: &str) -> (Vec<(Pt, Pt)>, Vec<Hop>) {
 
 pub fn parse(doc: &roxmltree::Document) -> Geo {
     let root = doc.root_element();
-    let mut g = Geo { size: (num(root, "width"), num(root, "height")), ..Default::default() };
+    let mut g = Geo { size: (num(root, "width"), num(root, "height")), bare: bare_strokes(doc), ..Default::default() };
     for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
         let attr = |key| n.attribute(key).unwrap_or("").to_owned();
         if let Some(stop) = n.attribute("data-rv-stop") {
@@ -404,15 +484,18 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
         }
         match n.attribute("data-rv-kind").unwrap_or("") {
             "dot" => {
-                let Some(c) = n.descendants().find(|c| c.has_tag_name("circle")) else { continue };
-                let radius = num(c, "r");
-                g.dots.push(Dot {
-                    id, var: a("data-rv-var"), hash, x: num(c, "cx"), y: num(c, "cy"), line: a("data-rv-line"), radius,
-                    painted_radius: radius + c.attribute("stroke-width")
-                        .and_then(|width| width.trim_end_matches("px").parse::<f64>().ok()).unwrap_or(1.0) / 2.0,
-                    events: a("data-rv-event").split(' ').filter(|e| !e.is_empty()).map(str::to_owned).collect(),
-                    tip: a("data-tooltip-text"),
-                });
+                // (V2: one mark can be two circles, a guard's test and, below
+                // it, the move once the guard holds.)
+                for c in n.descendants().filter(|c| c.has_tag_name("circle")) {
+                    let radius = num(c, "r");
+                    g.dots.push(Dot {
+                        id: id.clone(), var: a("data-rv-var"), hash: hash.clone(), x: num(c, "cx"), y: num(c, "cy"), line: a("data-rv-line"), radius,
+                        painted_radius: radius + c.attribute("stroke-width")
+                            .and_then(|width| width.trim_end_matches("px").parse::<f64>().ok()).unwrap_or(1.0) / 2.0,
+                        events: a("data-rv-event").split(' ').filter(|e| !e.is_empty()).map(str::to_owned).collect(),
+                        tip: a("data-tooltip-text"),
+                    });
+                }
             }
             "line" => {
                 let ls: Vec<_> = n.descendants().filter(|c| c.has_tag_name("line")).map(ends).collect();
@@ -423,7 +506,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, sites: sites(n), rule: a("data-rv-rule"),
-                    leg: a("data-rv-leg"), imaginary: false, claims_reference, exit_stub: false,
+                    leg: a("data-rv-leg"), imaginary: false, claims_reference, exit_stub: false, incoming: false,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -443,8 +526,15 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     };
                     ("line", points, stroke_hash.to_owned())
                 } else {
-                    let Some(part @ ("line" | "side1" | "side2")) = n.attribute("data-rv-part") else { continue };
-                    (part, ends(n), hash)
+                    // (V2: a jump's stroke, from a `break` to where its
+                    // path goes on, is one `<line>` with no parts.)
+                    let part = match n.attribute("data-rv-part") {
+                        Some(part @ ("line" | "side1" | "side2")) => part,
+                        None if n.has_tag_name("line") && n.attribute("data-rv-jump").is_some() => "line",
+                        _ => continue,
+                    };
+                    let Some(points) = part_stroke(n, part) else { continue };
+                    (part, points, hash)
                 };
                 let order = arms.len();
                 let e = arms.entry(base.clone()).or_insert_with(|| (order, Seg {
@@ -453,11 +543,15 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
                     claims_reference,
                     // (A lent stub is one line in its group: read its lines.)
+                    incoming: n.attribute("data-rv-incoming").is_some(),
                     exit_stub: n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some()),
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
-                e.2.insert(part.to_owned(), points);
+                // (V2: a lent stroke that was hollow keeps its two parts as
+                // hit areas; the first one paints the one centre line.)
+                let lent = n.has_tag_name("g") && n.children().any(|l| l.has_tag_name("line") && l.attribute("class") == Some("lent"));
+                e.2.insert(if lent { "line" } else { part }.to_owned(), points);
             }
             "bracket" if claims_reference => {
                 if let Some((start, end)) = n.attribute("data-rv-reference-span").and_then(|span| span.split_once(':')) {
@@ -867,7 +961,17 @@ fn arrow_findings(g: &Geo) -> Vec<(&'static str, String)> {
     };
     let n = g.arrows.len();
     let id = |m: usize| if m < n { &g.arrows[m].id } else { &g.logos[m - n].id };
-    arrow_cost::findings(&scene).into_iter().map(|f| {
+    // (V2: a guard's mark has a second circle for the move, and the arrow
+    // starts at its centre. Whether the circle covers that tail is
+    // `arrow-tail-in-dot`'s question; here only the rest of the shaft
+    // must keep clear.)
+    let starts_at = |m: usize, d: &Dot| g.arrows.get(m).is_some_and(|a| a.var == d.var
+        && a.pieces.first().is_some_and(|&(p, _)| near(p, (d.x, d.y)))
+        && a.pieces[1..].iter().all(|&piece| arrow_cost::off_piece((d.x, d.y), piece) > d.painted_radius + 1.0 + arrow_cost::SHAFT_HALF));
+    arrow_cost::findings(&scene).into_iter().filter(|f| match f.on {
+        On::Dot(d) if f.invariant == I::ShaftThroughMark => !starts_at(f.mark, &g.dots[d]),
+        _ => true,
+    }).map(|f| {
         let a = id(f.mark);
         let text = match (f.invariant, f.on) {
             (I::ArrowsOverlap, On::Mark(b)) => format!("{a} and {} share {:.0} px", id(b), f.px),
@@ -889,6 +993,18 @@ fn arrow_findings(g: &Geo) -> Vec<(&'static str, String)> {
     }).collect()
 }
 
+/// Whether `s` is the slant to an exit's own mark (V2 marks it
+/// `data-rv-incoming`, not as an exit's stub): it ends on a dot of the
+/// column that nothing leaves. The slant to an arm's first dot, which the
+/// arm goes on from, belongs on the fork's dot.
+fn exit_slant(g: &Geo, s: &Seg) -> bool {
+    let (_, foot) = if s.a.1 <= s.b.1 { (s.a, s.b) } else { (s.b, s.a) };
+    let leaves = |a: Pt, b: Pt| near(if a.1 <= b.1 { a } else { b }, foot) && len(a, b) >= TOL;
+    s.incoming && g.dots.iter().any(|d| d.hash == s.hash && near(foot, (d.x, d.y)))
+        && !g.segs.iter().any(|o| o.hash == s.hash && leaves(o.a, o.b))
+        && !g.bare.iter().any(|o| o.hash == s.hash && leaves(o.a, o.b))
+}
+
 /// Every geometric violation in one timeline: (invariant, what and where).
 pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -905,18 +1021,46 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
         let (top, bottom) = if s.a.1 <= s.b.1 { (s.a, s.b) } else { (s.b, s.a) };
         for (end, inv) in [(top, "line-starts-nowhere"), (bottom, "line-ends-nowhere")] {
-            let anchored = g.dots.iter().any(|d| d.hash == s.hash && near(end, (d.x, d.y)))
+            let anchored = g.dots.iter().any(|d| d.hash == s.hash && (near(end, (d.x, d.y))
+                    // (V2: a guard's level way back stops at the dot's side,
+                    // inside its circle.)
+                    || (s.a.1 - s.b.1).abs() < TOL && (end.1 - d.y).abs() < TOL && len(end, (d.x, d.y)) < d.radius))
                 || col().any(|o| !std::ptr::eq(o, s) && (near(end, o.a) || near(end, o.b)))
                 || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+                // (V2: a bare stroke goes on from here. Not the segment's
+                // own paint, which ends where the segment does.)
+                || g.bare.iter().any(|b| b.hash == s.hash && !within(b.a, b.b, s.a, s.b) && !within(s.a, s.b, b.a, b.b)
+                    && (near(end, b.a) || near(end, b.b)))
                 // (geo7a2: an exit's stub leaves the line it goes on from a
                 // point on that line, a slant above the exit's row.)
-                || (s.exit_stub && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
+                || ((s.exit_stub || inv == "line-starts-nowhere" && exit_slant(g, s)) && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
                 // A struct's column stops on the row its field is moved out
                 // (and starts again where the field gets a value back): the
                 // event is on the field's dot.
                 || (s.main && g.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var)));
             if !anchored {
                 out.push((inv, format!("{} at {}: no dot or other segment of {} there", s.id, fmt(end), s.var)));
+            }
+        }
+    }
+
+    // A bare stroke starts and ends at something too.
+    for (i, s) in g.bare.iter().enumerate() {
+        if g.segs.iter().any(|o| o.hash == s.hash && (within(s.a, s.b, o.a, o.b) || within(o.a, o.b, s.a, s.b))) {
+            continue; // the paint of a segment, checked above
+        }
+        for (end, inv) in [(s.a, "line-starts-nowhere"), (s.b, "line-ends-nowhere")] {
+            // (A dashed one starts at its dot's rim.)
+            let anchored = g.dots.iter().any(|d| d.hash == s.hash && len(end, (d.x, d.y)) < d.painted_radius)
+                || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+                || g.segs.iter().any(|o| o.hash == s.hash && (near(end, o.a) || near(end, o.b)
+                    || s.stub && dist_to_segment(end, o.a, o.b) <= TOL))
+                || g.bare.iter().enumerate().any(|(j, o)| i != j && o.hash == s.hash && (near(end, o.a) || near(end, o.b)
+                    || s.stub && dist_to_segment(end, o.a, o.b) <= TOL));
+            if !anchored {
+                let var = g.segs.iter().find(|o| o.hash == s.hash).map(|o| &o.var)
+                    .or_else(|| g.dots.iter().find(|d| d.hash == s.hash).map(|d| &d.var)).map_or("?", |v| v.as_str());
+                out.push((inv, format!("bare stroke of {var} at {}: no dot or other segment there", fmt(end))));
             }
         }
     }
