@@ -185,7 +185,10 @@ impl rustc_driver::Callbacks for RVCallbacks {
           // the panic escape: cargo then prints a normal "could not
           // compile" summary instead of the panic, a backtrace hint and
           // the full driver command line.
-          tcx.dcx().err(msg);
+          // (An empty message: rustc has reported an error of the program's
+          // already, one `cargo check` doesn't look for but a build does.)
+          if !msg.is_empty() { tcx.dcx().err(msg); }
+          tcx.dcx().abort_if_errors();
           rustc_driver::Compilation::Stop
         }
       }
@@ -256,6 +259,13 @@ impl BodyFailure {
     Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
 
+  /// Whether the failure is rustc's error on the program, so that nothing is
+  /// to be left out. Not where the program brings its own `core`
+  /// (`#![no_core]`) without all the traits the plugin asks rustc about.
+  fn is_the_programs(&self, tcx: rustc_middle::ty::TyCtxt<'_>) -> bool {
+    self.compile_error && tcx.lang_items().freeze_trait().is_some()
+  }
+
   /// Fail the render with this failure (`catch_plugin_panic` words it).
   pub fn fail(self) -> ! {
     std::panic::panic_any(self)
@@ -307,7 +317,7 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
       Ok(done) => return done,
       Err(payload) => payload,
     };
-    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.compile_error);
+    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
     if !portable::leave_out(tcx, def) { std::panic::resume_unwind(payload) }
     forget_last_panic();
@@ -417,7 +427,12 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
       let reason = one_line(&crate::expr_visitor_utils::display_text(reason));
       return format!("{}RustViz can't visualize this program yet: {}.", UNSUPPORTED_PREFIX, reason.trim_end_matches('.'));
     }
-    if let Some(failure) = payload.downcast_ref::<BodyFailure>() {
+    let failure = payload.downcast_ref::<BodyFailure>();
+    if payload.is::<rustc_data_structures::FatalErrorMarker>() || failure.is_some_and(|f| f.compile_error) {
+      forget_last_panic();
+      return String::new();
+    }
+    if let Some(failure) = failure {
       forget_last_panic();
       return format!(
         "{}RustViz can't visualize this program yet: it couldn't draw `{}` (internal error at {}). \
@@ -440,6 +455,10 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
 #[cfg(test)]
 mod body_failure_tests {
   use super::*;
+
+  /// Held by a test that sets `FAIL_BODY`: it is the whole process's, and
+  /// tests run side by side.
+  static FAILING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
   /// `catch_plugin_panic`'s result on `tests/<fixture>.rs`.
   fn render(fixture: &str) -> Result<(), String> {
@@ -467,8 +486,12 @@ mod body_failure_tests {
       }
     }
     let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2021",
+    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2024",
       "-Awarnings", "-Zidentify-regions", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+    // (The checked texts read rustc's region dump, as the driver asks for it.)
+    let dump = tempfile::tempdir().unwrap();
+    let args: Vec<String> = args.into_iter().chain(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
+      format!("-Zdump-mir-dir={}", dump.path().display())]).collect();
     let mut run = Run(Some(f), None);
     rustc_driver::run_compiler(&args, &mut run);
     run.1.expect("after_analysis ran")
@@ -481,6 +504,7 @@ mod body_failure_tests {
   /// caught and the body skipped).
   #[test]
   fn a_failing_body_fails_the_render_and_is_named() {
+    let _alone = FAILING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let fixture = "trait_default_method_drawn";
     assert_eq!(render(fixture), Ok(()));
     for phase in ["facts", "model"] {
@@ -497,6 +521,7 @@ mod body_failure_tests {
   /// whichever stage it failed in, and once around for a second one.
   #[test]
   fn a_failing_body_is_left_out_and_the_page_says_so() {
+    let _alone = FAILING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let tries = std::sync::Mutex::new(Vec::new());
     let run = |fail: &'static str| with_tcx("trait_default_method_drawn", |tcx| {
       let args = RVPluginArgs::parse_from(["rv-plugin"]);

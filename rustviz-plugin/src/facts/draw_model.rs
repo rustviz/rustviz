@@ -3621,7 +3621,7 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, in
         }
     }
     let Some(def) = body.source.def_id().as_local() else { return false };
-    if !tcx.is_mir_available(def) || tcx.hir_maybe_body_owned_by(def).is_none() { return false; }
+    if !crate::portable::has_body(tcx, def) { return false; }
     let mut lets = LetElses(Vec::new());
     lets.visit_body(tcx.hir_body_owned_by(def));
     // An extended temporary's failure and success drops can both
@@ -5455,7 +5455,7 @@ fn staged_takes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m
             (rustc_middle::ty::TyKind::Adt(def, args), EndProjection::Field(i)) => {
                 let v = if def.is_enum() { def.variant(variant?) } else { def.non_enum_variant() };
                 let f = v.fields.get(rustc_abi::FieldIdx::from_usize(*i))?;
-                Some((f.ty(tcx, args), None, Some(f.name.to_string())))
+                Some((crate::facts::type_parts::field_ty(tcx, body, f, args), None, Some(f.name.to_string())))
             }
             (rustc_middle::ty::TyKind::Adt(def, _), EndProjection::Downcast(v)) if def.is_enum() => Some((ty, Some(rustc_abi::VariantIdx::from_usize(*v)), None)),
             _ => None,
@@ -6108,7 +6108,7 @@ fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
     // is within v too, but no element of it.)
     let element = target.within && pointee.zip(element_type(tcx, target.place.ty(body, tcx).ty))
         .is_some_and(|(pointee, element)| tcx.erase_and_anonymize_regions(pointee) == tcx.erase_and_anonymize_regions(element)
-            && !super::call_stores::nests_itself(tcx, element));
+            && !super::call_stores::nests_itself(tcx, body, element));
     Some(ReferenceTarget { place: EndPlace::with_phrase(tcx, target.place, reference_place_phrase(tcx, body, facts, target.place)?),
         reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
             .and_then(|p| Some(EndPlace::with_phrase(tcx, p, reference_place_phrase(tcx, body, facts, p)?))),
@@ -7287,7 +7287,7 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &P
             (super::schema::EndProjection::Deref, _) => ty.builtin_deref(true)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Tuple(fields)) => *fields.get(*f)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Adt(def, args)) if def.is_struct() =>
-                crate::portable::field_ty(tcx, body, def.non_enum_variant().fields.iter().nth(*f)?, args),
+                crate::facts::type_parts::field_ty(tcx, body, def.non_enum_variant().fields.iter().nth(*f)?, args),
             _ => return None,
         };
     }

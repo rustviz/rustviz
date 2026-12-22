@@ -286,7 +286,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             let f = rustc_abi::FieldIdx::from_usize(*i);
             let ty = match place.ty(c.mir, c.tcx).ty.kind() {
                 ty::Adt(d, args) if d.is_struct() => {
-                    d.non_enum_variant().fields.get(f)?.ty(c.tcx, args)
+                    crate::facts::type_parts::field_ty(c.tcx, c.mir, d.non_enum_variant().fields.get(f)?, args)
                 }
                 ty::Tuple(fields) => *fields.get(*i)?,
                 _ => return None,
@@ -588,7 +588,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         let v = rustc_abi::VariantIdx::from_usize(v);
         let i = rustc_abi::FieldIdx::from_usize(i);
         let desc = adt.variants().get(v)?;
-        let ty = desc.fields.get(i)?.ty(c.tcx, args);
+        let ty = crate::facts::type_parts::field_ty(c.tcx, c.mir, desc.fields.get(i)?, args);
         if !ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
             return None;
         }

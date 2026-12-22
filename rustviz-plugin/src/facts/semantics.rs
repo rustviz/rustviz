@@ -221,7 +221,7 @@ pub(crate) fn closure_param_payload<'tcx>(
     let TyKind::Adt(adt, args) = inputs.first()?.kind() else { return None };
     if !adt.is_enum() { return None; }
     let holders: Vec<String> = adt.variants().iter()
-        .flat_map(|v| v.fields.iter().filter(|fd| fd.ty(tcx, args) == p).map(move |_| v.name.to_string()))
+        .flat_map(|v| v.fields.iter().filter(|fd| crate::facts::type_parts::field_ty(tcx, TypingEnv::non_body_analysis(tcx, callee), fd, args) == p).map(move |_| v.name.to_string()))
         .collect();
     match holders.as_slice() { [one] => Some(one.clone()), _ => None }
 }

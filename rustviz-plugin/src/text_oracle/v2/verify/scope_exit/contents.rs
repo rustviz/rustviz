@@ -428,7 +428,7 @@ fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {
             adt.variants().iter().all(|v| {
                 v.fields
                     .iter()
-                    .any(|f| guaranteed(c, f.ty(c.tcx, args), fuel - 1))
+                    .any(|f| guaranteed(c, crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args), fuel - 1))
             })
         }
         ty::Tuple(fields) => fields.iter().any(|f| guaranteed(c, f, fuel - 1)),
@@ -444,7 +444,7 @@ pub(in super::super) fn owned_variant(c: &Compiler<'_, '_>, local: Local, at: Lo
     }
     let (tag, sites) = active(c, adt, local, at)?;
     let variant = adt.variant(tag);
-    variant.fields.iter().any(|f| guaranteed(c, f.ty(c.tcx, args), FIELD_DEPTH))
+    variant.fields.iter().any(|f| guaranteed(c, crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args), FIELD_DEPTH))
         .then(|| format!("{} from {sites:?}", variant.name))
 }
 
@@ -456,7 +456,7 @@ pub(in super::super) fn selected_field(c:&Compiler<'_, '_>,field:&PlaceId,entry:
     let (idx,_)=active(c,adt,field.local,entry)?;
     let def=adt.variant(idx);
     if idx.index()!=*v || *i>=def.fields.len(){return None}
-    guaranteed(c,def.fields.iter().nth(*i)?.ty(c.tcx,args),FIELD_DEPTH).then_some(())
+    guaranteed(c,crate::facts::type_parts::field_ty(c.tcx,c.mir,def.fields.iter().nth(*i)?,args),FIELD_DEPTH).then_some(())
 }
 
 pub(in super::super) fn concrete_part(c:&Compiler<'_, '_>,p:&Proven)->Option<()>{
@@ -673,7 +673,7 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
         let needs = |v: &ty::VariantDef| {
             v.fields
                 .iter()
-                .any(|f| f.ty(c.tcx, args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)))
+                .any(|f| crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)))
         };
         let what = if adt.has_dtor(c.tcx) {
             p.evidence.push_str(&format!(
@@ -690,7 +690,7 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
                 if !v
                     .fields
                     .iter()
-                    .any(|f| guaranteed(c, f.ty(c.tcx, args), FIELD_DEPTH))
+                    .any(|f| guaranteed(c, crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args), FIELD_DEPTH))
                 {
                     p.execution.scope_contents = Some(Box::new(Contents::Unknown));
                 } else if sites.iter().any(|&at| {
@@ -876,7 +876,7 @@ fn prior_variant(
     let ty::Adt(adt, args) = *root.ty(c.mir,c.tcx).ty.kind() else { return None };
     if !adt.is_enum() || adt.has_dtor(c.tcx) { return None; }
     let empty = |v: &ty::VariantDef| v.fields.iter().all(|field|
-        !field.ty(c.tcx, args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)));
+        !crate::facts::type_parts::field_ty(c.tcx, c.mir, field, args).needs_drop(c.tcx, c.mir.typing_env(c.tcx)));
     if !adt.variants().iter().any(empty) {
         return None;
     }

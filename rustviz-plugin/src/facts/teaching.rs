@@ -100,7 +100,7 @@ fn capture_kept<'tcx>(tcx: TyCtxt<'tcx>, child: &Body<'tcx>, alias: Place<'tcx>)
                         Rvalue::Use(Operand::Move(p)) if under(*p) => return false,
                         Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) if lent.contains_key(&p.local) => return false,
                         Rvalue::Ref(_, BorrowKind::Shared, p) if under(*p)
-                            && !erase(p.ty(child, tcx).ty).is_freeze(tcx, env) => return false,
+                            && !crate::facts::type_parts::is_freeze(tcx, env, erase(p.ty(child, tcx).ty)) => return false,
                         Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if under(*p) => return false,
                         Rvalue::Aggregate(_, ops) if ops.iter().any(|op| matches!(op, Operand::Move(p) if under(*p)) || mentions(op) && op.place().is_some_and(|p| lent.contains_key(&p.local))) => return false,
                         Rvalue::RawPtr(_, p) if under(*p) => return false,

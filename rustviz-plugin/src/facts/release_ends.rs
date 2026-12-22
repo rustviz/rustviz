@@ -2234,7 +2234,7 @@ fn nll_last_uses<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, end_holders: &[EndHolder], wh
     if !why.iter().any(claims) { return why; }
     let named = &ctx.facts.bindings.locals;
     let line = |at: Location| ctx.tcx.row_of(ctx.body.source_info(at).span.source_callsite()).0;
-    let nll = crate::facts::nll_uses::NllUses::new(ctx.bwf);
+    let nll = crate::portable::nll_uses(ctx.bwf);
     let firsts: BTreeSet<(Local, usize)> = match nll.as_ref().filter(|n| n.issue(ctx.loan).is_some()) {
         Some(nll) => {
             let holders: BTreeSet<Local> = nll.holders(ctx.loan).into_iter().filter(|l| named.contains_key(l)).collect();
@@ -2348,7 +2348,7 @@ fn nll_killed<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, holders: &[EndHolder], why: Vec<
         _ => None,
     };
     let Some((through, scope)) = kill(ctx.at).or_else(|| kill(to)) else { return why };
-    let Some(nll) = crate::facts::nll_uses::NllUses::new(ctx.bwf) else { return why };
+    let Some(nll) = crate::portable::nll_uses(ctx.bwf) else { return why };
     if nll.issue(ctx.loan).is_none() { return why; }
     let flows = nll.holders(ctx.loan);
     let mut out = why;

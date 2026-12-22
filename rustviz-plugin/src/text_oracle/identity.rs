@@ -318,9 +318,7 @@ impl Identity {
                         }
                         if let Rvalue::Ref(_, BorrowKind::Shared, p) = a.1 {
                             if !p.is_indirect()
-                                && !tcx
-                                    .erase_and_anonymize_regions(p.ty(b, tcx).ty)
-                                    .is_freeze(tcx, b.typing_env(tcx))
+                                && !crate::facts::type_parts::is_freeze(tcx, b.typing_env(tcx), tcx.erase_and_anonymize_regions(p.ty(b, tcx).ty))
                             {
                                 defs.blocked.insert(p.local);
                             }

@@ -708,7 +708,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 _ if ty.is_box() => work.push((self.tcx.mk_place_deref(p), seen)),
                 rustc_middle::ty::Adt(adt, args) if !adt.is_enum() => {
                     for (i, field) in adt.non_enum_variant().fields.iter_enumerated() {
-                        work.push((p.project_deeper(&[ProjectionElem::Field(i, crate::portable::field_ty(self.tcx, self.body, field, args))], self.tcx), seen.clone()));
+                        work.push((p.project_deeper(&[ProjectionElem::Field(i, crate::facts::type_parts::field_ty(self.tcx, self.body, field, args))], self.tcx), seen.clone()));
                     }
                 }
                 _ => {}
@@ -1866,7 +1866,7 @@ fn argument_part_is_shared_ref<'tcx>(
             (ReturnPart::Array(_), rustc_middle::ty::TyKind::Array(elem, _) | rustc_middle::ty::TyKind::Slice(elem)) => *elem,
             (ReturnPart::Field(i, _, _), rustc_middle::ty::TyKind::Adt(adt, substs)) if !adt.is_enum() => {
                 match adt.non_enum_variant().fields.get(rustc_abi::FieldIdx::from_usize(*i)) {
-                    Some(f) => f.ty(tcx, substs),
+                    Some(f) => crate::facts::type_parts::field_ty(tcx, body, f, substs),
                     None => return false,
                 }
             }
@@ -1874,7 +1874,7 @@ fn argument_part_is_shared_ref<'tcx>(
                 match adt.variants().iter().find(|v| v.name.as_str() == vname)
                     .and_then(|v| v.fields.get(rustc_abi::FieldIdx::from_usize(*i)))
                 {
-                    Some(f) => f.ty(tcx, substs),
+                    Some(f) => crate::facts::type_parts::field_ty(tcx, body, f, substs),
                     None => return false,
                 }
             }

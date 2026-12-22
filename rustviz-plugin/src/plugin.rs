@@ -406,7 +406,7 @@ pub(crate) fn render_crate(
       [one] => reader_notes.push(format!("This function is too large for RustViz to draw: {one}.")),
       all => reader_notes.push(format!("These functions are too large for RustViz to draw: {}.", all.join(", "))),
     }
-    if drawn.iter().any(|&d| shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
+    if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
       reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
     }
     for note in &reader_notes {

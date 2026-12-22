@@ -193,7 +193,7 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
     let mut arm_edges: Vec<_> = switches.iter().filter_map(|exit| {
         let arm = crate::facts::SourceArm { branch: exit.branch?, index: exit.arm? };
         let edge = exit.edge;
-        executed_successors(edge.switch).contains(&edge.successor.start_location())
+        env.executes_edge(edge.switch, edge.successor.start_location())
             .then_some((arm, edge.switch, edge.successor))
     }).collect();
     // An irrefutable match candidate can commit directly, before any
@@ -209,7 +209,7 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
         if arm_edges.iter().any(|&(source, _, target)| source == arm && doms.dominates(target, block)) {
             return None;
         }
-        executed_successors(at).contains(&real_target.start_location()).then_some((arm, at, real_target))
+        env.executes_edge(at, real_target.start_location()).then_some((arm, at, real_target))
     }).collect::<Vec<_>>();
     arm_edges.extend(candidate_entries);
     let mut arm_entries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, BTreeSet<_>>>::default();
@@ -749,7 +749,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     for switch in switches {
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
         if !checked.contains(&switch.edge.switch.block) { continue; }
-        let runs = executed_successors(switch.edge.switch).contains(&switch.edge.successor.start_location());
+        let runs = env.executes_edge(switch.edge.switch, switch.edge.successor.start_location());
         *arm_runs.entry(branch).or_default().entry(arm).or_default() |= runs;
     }
     // A drawn match leg also contains the guard's effects. Its body can
@@ -792,7 +792,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         if end.drop_route != DropRoute::Normal { continue; }
         let Some(to) = end.occurrence.successor else { continue };
         let from = end.occurrence.at;
-        if !executed_successors(from).contains(&to) { continue; }
+        if !env.executes_edge(from, to) { continue; }
         let Some(target) = crate::facts::iterator_exhaustion(tcx, body, to) else { continue };
         let mut decision = from;
         let mut seen = BTreeSet::new();
@@ -1800,7 +1800,6 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
     let guard_edges = &arms.guard_edges;
     let legs = &mut arms.legs;
     let executes_at = |block| env.executes_at(block);
-    let executed_successors = |loc: Location| env.executed_successors(loc);
     let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
     let arm_paths = |locations: &[Location]| arm_paths_for(env, flags, cols, guard_edges, locations);
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
@@ -1936,10 +1935,10 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
     row_plan_points.extend(storage_entries.iter().flat_map(|&at|
         [SegmentPoint::Before(at), SegmentPoint::After(at)]));
     row_plan_points.extend(scope_ends.inputs());
-    legs.record_flow(body, |from, to| executed_successors(from).contains(&to));
+    legs.record_flow(body, |from, to| env.executes_edge(from, to));
     #[cfg(test)]
     legs.record_cleanup_releases(body, &out_rows, &scope_ends,
-        |from, to| executed_successors(from).contains(&to));
+        |from, to| env.executes_edge(from, to));
     let exit_sites: BTreeSet<_> = cx.rows.exit_site.values().copied()
         .chain(cx.rows.shared_exits.values().flatten().map(|&(_, at)| at))
         .chain(call_relationships.calls.iter().filter(|call| !call.can_return).map(|call| call.location))
@@ -2032,7 +2031,7 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
         let histories = crate::facts::graph::incoming(body, block).iter().flat_map(|&pred| {
             let from = body.terminator_loc(pred);
             let edge = SegmentPoint::Edge { from, to };
-            executed_successors(from).contains(&to).then(|| incoming_legs(edge, from))
+            env.executes_edge(from, to).then(|| incoming_legs(edge, from))
                 .into_iter().flatten().map(move |leg| Incoming { edge, leg })
         }).collect();
         legs.shared_target(body, block, histories);
@@ -2081,7 +2080,7 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
         let input = SegmentPoint::Before(from);
         let effect = effect_points.contains(&point) && point != input;
         if let SegmentPoint::Edge { to, .. } = point {
-            if !executed_successors(from).contains(&to) { continue; }
+            if !env.executes_edge(from, to) { continue; }
             if let Some(entries) = entry_edges.get(&point) {
                 for &arm in entries {
                     let row = arm_boundaries.get(&arm.branch).and_then(|arms| arms.get(&arm.index))
@@ -2154,7 +2153,7 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
             let Some(&row) = cx.rows.row.get(&to) else { continue };
             let incoming = SegmentPoint::Edge { from, to };
             let leg = path_at(to);
-            let runs = executed_successors(from).contains(&to);
+            let runs = env.executes_edge(from, to);
             let state = state_at(&[from], true, !runs, None, None, Some(incoming));
             for history in incoming_legs(incoming, from) {
                 legs.cleanup.entry(at).or_default().push(Cleanup {

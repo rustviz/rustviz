@@ -272,13 +272,13 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                     let f = d.non_enum_variant().fields.iter().nth(i)?;
                     suffix.push('.');
                     suffix.push_str(f.name.as_str());
-                    t = f.ty(tcx, args);
+                    t = crate::facts::type_parts::field_ty(tcx, self.body, f, args);
                 }
                 ty::Adt(d, args) if d.is_enum() && matches!(change, Change::Swap) => {
                     let prefix = Slot(s.0, s.1[..depth].to_vec());
                     let Origin::Fields(Some(tag), ..) = self.get(&prefix) else { return None };
                     let variant = d.variants().iter().nth(*tag)?;
-                    t = variant.fields.iter().nth(i)?.ty(tcx, args);
+                    t = crate::facts::type_parts::field_ty(tcx, self.body, variant.fields.iter().nth(i)?, args);
                     suffix.push_str(" payload");
                 }
                 _ => return None,
@@ -420,7 +420,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                         // and could write through another reference.
                         let plain = matches!(t.kind(), ty::Adt(adt, args)
                             if adt.is_struct() && adt.non_enum_variant().fields.iter().all(|f|
-                                !f.ty(self.tcx, args).needs_drop(self.tcx, body.typing_env(self.tcx))));
+                                !crate::facts::type_parts::field_ty(self.tcx, body, f, args).needs_drop(self.tcx, body.typing_env(self.tcx))));
                         if !plain || self.simple_store(d.did, at, &[Origin::Pointer(slot)], true).is_none() {
                             self.forget_exposed();
                         }

@@ -369,8 +369,7 @@ impl Operands {
                 if ty.is_mutable_ptr()
                     || ty.is_raw_ptr()
                     || ty.builtin_deref(true).is_some_and(|t| {
-                        !tcx.erase_and_anonymize_regions(t)
-                            .is_freeze(tcx, b.typing_env(tcx))
+                        !crate::facts::type_parts::is_freeze(tcx, b.typing_env(tcx), tcx.erase_and_anonymize_regions(t))
                     })
                 {
                     out.changes.entry(slot).or_default().push((
@@ -519,7 +518,7 @@ impl Operands {
             };
             if !def.is_local()
                 || tcx.trait_of_assoc(def).is_some()
-                || !tcx.is_mir_available(def)
+                || !crate::portable::has_body(tcx, def.expect_local())
                 || args.len() < 2
                 || tcx.hir_maybe_body_owned_by(def.expect_local()).is_none()
             {
@@ -551,8 +550,7 @@ impl Operands {
                 let ty = a.node.ty(b, tcx);
                 ty.is_mutable_ptr()
                     || ty.builtin_deref(true).is_none_or(|t| {
-                        !tcx.erase_and_anonymize_regions(t)
-                            .is_freeze(tcx, b.typing_env(tcx))
+                        !crate::facts::type_parts::is_freeze(tcx, b.typing_env(tcx), tcx.erase_and_anonymize_regions(t))
                     })
             }) {
                 continue;
