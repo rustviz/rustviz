@@ -234,6 +234,10 @@ impl<'a> PlaceCtx<'a> {
             let at = point_locations(sample.input).first().copied();
             let arm = match sample.boundary {
                 LegBoundary::ArmExit(arm) => Some(arm),
+                // (An arm that ends in a call leaves by the call's own
+                // return edge. What the call does to the place is on the
+                // call's row; only the edge is on the arm's last.)
+                LegBoundary::Row(_) if sample.effect && crate::text_oracle::v2::enabled() => None,
                 _ => self.arm_exit_at.iter().find(|(l, _)| Some(*l) == at).map(|(_, a)| *a),
             };
             arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end)
@@ -1629,6 +1633,11 @@ fn build_cells_and_plan_branches(
             // (The arms that leave the loop, by their rows: an arm whose
             // code is above one of theirs can't reach the join but past
             // that arm's code, which its path skips.)
+            // Two arms that go on meet at the branch's join, where their path
+            // is observed once more in the body before the pass goes round.
+            // Without that, each jumps to the loop's head by itself.
+            if crate::text_oracle::v2::enabled() && pb.arms.iter().filter(|a| !a.leaves_branch()).count() > 1
+                && lane_points.get(&pb.parent).is_some_and(|ps| ps.iter().any(|o| last < o.row && o.row <= lp.end)) { continue; }
             let leaving: Vec<(usize, usize)> = pb.arms.iter().filter(|a| a.returns || a.breaks_to.is_some_and(|t| t >= lp.end)).filter_map(|a| a.rows).collect();
             if let Some(pb) = plan_branches.get_mut(&key) {
                 for a in pb.arms.iter_mut().filter(|a| a.observed && a.exits.is_empty() && a.leaves.is_empty() && !a.rejoins && a.latch_row.is_none()

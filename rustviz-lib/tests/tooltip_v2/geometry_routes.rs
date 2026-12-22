@@ -2750,10 +2750,25 @@ fn ports_inner_and_outer_merges_are_connected() {
 }
 "#,
         |d| {
-            port_ink(d, (145., 425.), (145., 675.), true);
-            port_ink(d, (145., 675.), (95., 725.), true);
-            port_ink(d, (295., 605.), (295., 715.), false);
-            port_ink(d, (295., 715.), (95., 725.), false);
+            // The arms of `else if b` and `else` meet at a join of their
+            // own on L15, just above the outer one.
+            let edge = |id: &str, a: (f64, f64), b: (f64, f64), dashed: bool| {
+                assert!(
+                    d.descendants().any(|n| n.has_tag_name("line")
+                        && n.attribute("data-rv-id").is_some_and(|s| s.starts_with(id))
+                        && (coord(n, "x1") - a.0).hypot(coord(n, "y1") - a.1) < 2.75
+                        && (coord(n, "x2") - b.0).hypot(coord(n, "y2") - b.1) < 2.75
+                        && n.attribute("style")
+                            .is_some_and(|s| s.contains("stroke-dasharray: 4 4") == dashed)),
+                    "{id} {a:?} to {b:?}"
+                );
+            };
+            edge("s@L13-15:", (145., 705.), (270., 715.), true);
+            edge("s@L14-15:", (295., 705.), (270., 715.), false);
+            port_ink(d, (270., 715.), (95., 725.), true);
+            edge("o@L13-15:", (440., 705.), (465., 715.), true);
+            edge("o@L14-15:", (490., 705.), (465., 715.), true);
+            port_ink(d, (465., 715.), (390., 725.), true);
             port_ink(d, (220., 355.), (145., 365.), true);
         },
     );

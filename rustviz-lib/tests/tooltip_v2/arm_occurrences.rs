@@ -267,13 +267,14 @@ fn boxed_closure_delivery_tracks_the_else_initializer() {
 
 #[test]
 fn solid_preparation_has_a_place_for_the_result() {
+    // The arm has one dot, on the row of the call that returns the value.
     on_arm(
         include_str!(
             "../../../rustviz-plugin/tests/geometry_1907/rv3_1907_2711_23_arrow_along_leg.rs"
         ),
         "s4",
         12,
-        "result",
+        "staged_init",
         1,
         true,
         false,
