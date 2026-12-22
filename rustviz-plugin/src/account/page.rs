@@ -175,6 +175,10 @@ impl<'a> Account<'a, '_> {
         // (Some samples hold only the columns they were taken for.)
         let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
         let first = rustc_middle::mir::START_BLOCK.start_location();
+        // (No observation of its own: only a parameter's first line is sure.)
+        if best.is_none() && !(line == self.facts.first_line && column.iter().any(|c| (1..=self.body.arg_count).contains(&c.local.as_usize()))) {
+            return (None, None);
+        }
         let cut = best.map(|b| b.3).unwrap_or(SegmentPoint::Before(first));
         // Walk on to the next sampled point, as long as nothing happens to the column.
         let mut at = match cut {
