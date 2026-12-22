@@ -5445,7 +5445,7 @@ const LEARNER: &[Program] = &[
             ("ana@L23:dot", "You can't use ana"),
             ("dune@L21:dot", "You can't use dune"),
         ],
-        lines: &[Unusable("dune", 21, 27), Unusable("ana", 23, 27)],
+        lines: &[Unusable("self", 10, 16), Unusable("dune", 21, 27), Unusable("ana", 23, 27)],
         ..PROGRAM
     },
     Program {

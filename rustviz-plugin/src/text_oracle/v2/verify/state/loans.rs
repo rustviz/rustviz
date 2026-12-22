@@ -230,6 +230,11 @@ impl<'tcx> State<'_, 'tcx> {
                 };
                 self.possible_on_entry(c, *k, *at)?;
             }
+            // A line of the trunk that no event of this loan bounds. The
+            // proof holds every gap it crosses, all checked below.
+            ("line", "observed", MarkWitness::Union(parts))
+                if whole && *specific && !guarded
+                    && parts.iter().all(|w| matches!(w, MarkWitness::Point(Cut::Before(_)))) => {}
             _ => return None,
         }
         let (_, bd) = c.bwf.borrow_set.location_map().get_index(*k)?;
@@ -268,7 +273,8 @@ impl<'tcx> State<'_, 'tcx> {
             // of its target. Use the very same per-gap field proof
             // as the caption, including the current leg at a fork.
             if p.execution.field_borrows.as_ref().is_some_and(|detail| {
-                !detail.cuts.is_empty() && detail.loans.iter().any(|l| l.kind == LoanKind::Mutable)
+                !detail.cuts.is_empty()
+                    && (!detail.lines.is_empty() || detail.loans.iter().any(|l| l.kind == LoanKind::Mutable))
             }) {
                 p.execution.connector_loan = Some(LoanKind::Mutable);
                 continue;

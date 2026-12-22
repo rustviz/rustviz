@@ -72,6 +72,60 @@ fn a_new_value_makes_the_holder_usable_again() {
     );
 }
 
+// A reborrow through `r` that no single field names. A shared one leaves
+// `r` readable.
+fn split(r: &str) -> String {
+    format!(
+        r#"fn mark(pair: &mut [String; 2]) {{
+    let r = pair;
+    let {r} = r;
+    println!("{{first}}");
+    println!("{{second}}");
+    println!("-");
+}}
+
+fn main() {{
+    mark(&mut [String::new(), String::new()]);
+}}
+"#
+    )
+}
+
+#[test]
+fn a_reference_is_lent_while_a_pattern_borrows_through_it() {
+    expect("held_split", &split("[first, second]"), "r", &[(3, "lent"), (4, "lent")]);
+}
+
+#[test]
+fn a_cursor_is_lent_until_it_moves_on() {
+    draw(
+        "held_cursor",
+        r#"struct Node {
+    val: i32,
+    next: Option<Box<Node>>,
+}
+
+fn bump(head: &mut Option<Box<Node>>) {
+    let mut cur = head;
+    while let Some(node) = cur {
+        node.val += 1;
+        cur = &mut node.next;
+    }
+}
+
+fn main() {
+    let mut list = Some(Box::new(Node { val: 1, next: None }));
+    bump(&mut list);
+}
+"#,
+        |d| {
+            // The second lane is the way out, still grey.
+            assert_eq!(styles(d, "cur", 8, 17.), ["lent", "dashed"]);
+            assert_eq!(styles(d, "cur", 9, 17.), ["lent", "dashed"]);
+        },
+    );
+}
+
 // `vr` is declared outside the arm, `word` inside it.
 fn inner(lent: &str) -> String {
     format!(
@@ -155,6 +209,36 @@ fn main() {
         |d| {
             assert_eq!(styles(d, "label.size", 10, 17.)[0], "dashed");
             assert_eq!(styles(d, "label.size", 12, 17.), ["hollow"]);
+        },
+    );
+}
+
+// Below L9 `desk` is still whole, below L10 one of its fields is lent.
+#[test]
+fn a_reference_is_lent_from_the_row_of_the_reborrow_on() {
+    draw(
+        "held_part",
+        r#"struct Shop {
+    items: Vec<String>,
+    sold: u32,
+}
+
+fn main() {
+    let mut shop = Shop { items: vec![String::new()], sold: 0 };
+    let desk = &mut shop;
+    println!("-");
+    let items = &mut desk.items;
+    items.push(String::from("nail"));
+    items.push(String::from("screw"));
+    desk.sold += 2;
+    println!("{}", desk.sold);
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "desk", 9, 17.), ["solid"]);
+            assert_eq!(styles(d, "desk", 10, 17.), ["lent"]);
+            assert_eq!(styles(d, "desk", 11, 17.), ["lent"]);
+            assert_eq!(styles(d, "desk", 12, 17.), ["solid"]);
         },
     );
 }

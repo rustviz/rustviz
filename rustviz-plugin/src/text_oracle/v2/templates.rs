@@ -4080,6 +4080,15 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Access{place,access:super::Access::ReferenceSlot,..} if proof.execution.field_borrows.is_some()=>{
             let detail=proof.execution.field_borrows.as_ref().unwrap();
             let r=&place.name;
+            let from=match detail.lines.as_slice() {
+                [] => None,
+                [line] => Some(format!("the mutable reborrow from L{line}")),
+                _ => Some(format!("a mutable reborrow through {r}")),
+            };
+            if let Some(from)=from {
+                return (format!("{r} holds a mutable reference here. While {from} lasts, you can’t use {r} as a whole."),
+                        format!("While {from} lasts, you can’t use {r} as a whole."));
+            }
             let a=&detail.loans[0].source.name;
             let (long,short)=match detail.loans.get(1) {
                 None => (

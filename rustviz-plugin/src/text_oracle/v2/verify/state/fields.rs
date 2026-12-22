@@ -2,6 +2,7 @@
 //! fields restrict the pointee. The holder's ordinary style does not
 //! imply that the student can read every field through that reference.
 use super::*;
+use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
 use roxmltree::Node;
 
 impl<'tcx> State<'_, 'tcx> {
@@ -309,8 +310,175 @@ impl<'tcx> State<'_, 'tcx> {
         Some(FieldBorrows {
             loans,
             captures,
+            lines: vec![],
+            part: None,
             cuts: points.into_iter().collect(),
         })
+    }
+
+    /// The exclusive loans in force at `at` that went through the
+    /// reference in `l`, whatever they borrowed of its target: a field of
+    /// a field, an element, what a pattern matched.
+    fn lent_through(&mut self, c: &Compiler<'_, 'tcx>, l: Local, at: Location) -> Vec<usize> {
+        self.loans.seek_before_primary_effect(at);
+        let live = self.loans.get().iter().map(|k| k.index()).collect::<Vec<_>>();
+        live.into_iter().filter(|&k| {
+            let Some((_, data)) = c.bwf.borrow_set.location_map().get_index(k) else {
+                return false;
+            };
+            let origin = data.borrowed_place();
+            origin.local == l
+                && origin.projection.first() == Some(&ProjectionElem::Deref)
+                && matches!(data.kind(), BorrowKind::Mut { .. })
+                && c.phase_at(k, at).is_some_and(|p| !p.reserved())
+        }).collect()
+    }
+
+    /// The same restriction in the gaps of a stroke in which rustc refuses
+    /// even a read of the whole target. They have to be next to each other;
+    /// the loans may differ from gap to gap and from arm to arm.
+    fn active_target(
+        &mut self,
+        c: &Compiler<'_, 'tcx>,
+        p: &Proven,
+        n: Node<'_, '_>,
+        cuts: &BTreeMap<usize, BTreeSet<Location>>,
+        rows: &marks::Rows,
+    ) -> Option<FieldBorrows> {
+        use crate::row_space::RowOf;
+        let Fact::Access { place, access: Access::ReferenceSlot, .. } = &p.fact else {
+            return None;
+        };
+        let l = place.id.local;
+        if place.ty != Category::MutRef
+            || !place.id.projection.is_empty()
+            || p.execution.shared_target.is_some()
+            || p.capture.is_some()
+            || p.cue.is_some()
+            || p.arm.is_some()
+            || n.attribute("data-rv-state") != Some("full_privilege")
+            || !matches!(n.attribute("data-rv-kind")?, "line" | "branch_line")
+            || !matches!(c.mir.local_decls[l].ty.kind(), ty::Ref(_, _, m) if m.is_mut())
+        {
+            return None;
+        }
+        let lo = n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let hi = n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+        let (visit, _) = Self::sampling_points(c, &p.domain.witness)?;
+        let mut points = BTreeSet::new();
+        let mut loans = BTreeSet::new();
+        let (mut lent, mut free) = (Vec::new(), Vec::new());
+        let arm = n.attribute("data-rv-mark").and_then(MarkHandle::parse).and_then(|m| {
+            let MarkHandle::Stroke { leg, .. } = m else { return None };
+            let (branch, i) = leg.0.last()?;
+            super::rails::selection(c, branch.0, *i)
+        });
+        for row in lo..hi {
+            let mut gap = Self::gap(c, cuts, &visit, row);
+            if n.attribute("data-rv-jump").is_some() {
+                // It goes beside code its path does not run.
+                gap.clone_from(&visit);
+            } else if let Some((arm, _)) = arm {
+                gap = Self::of_arm(c, rows, arm, row, false, &gap).unwrap_or_default();
+            }
+            if gap.is_empty() {
+                continue;
+            }
+            // Within the expression that borrows, a closure's body, the
+            // reborrow is what one uses there.
+            let within = |k: usize| c.bwf.borrow_set.location_map().get_index(k).is_some_and(|(&issue, _)| {
+                let span = c.mir.source_info(issue).span.source_callsite();
+                rows.get(&c.tcx.row_of(span).0).zip(rows.get(&c.tcx.end_row_of(span).0))
+                    .is_some_and(|(a, z)| a.0 <= row && row < z.0)
+            });
+            let live = gap.iter().map(|&q| self.lent_through(c, l, q).into_iter().filter(|&k| !within(k)).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            if live.iter().any(Vec::is_empty) {
+                free.push(row);
+            } else {
+                lent.push(row);
+                points.extend(gap);
+                loans.extend(live.into_iter().flatten());
+            }
+        }
+        // A row without a point of its own lies inside one statement and
+        // goes with the lent gaps on both its sides.
+        let (from, to) = (*lent.first()?, *lent.last()? + 1);
+        if free.iter().any(|row| (from..to).contains(row)) {
+            return None;
+        }
+        let part = ((from, to) != (lo, hi)).then_some((from, to));
+        if part.is_some() && n.has_tag_name("line") {
+            return None;
+        }
+        let first = *points.first()?;
+        let named = self.field_loans(c, l, first, false)
+            .filter(|named| points.iter().all(|&q| self.field_loans(c, l, q, false).as_ref() == Some(named)));
+        let mut lines = BTreeSet::new();
+        if named.is_none() {
+            for k in loans {
+                let (&issue, _) = c.bwf.borrow_set.location_map().get_index(k)?;
+                let span = c.mir.source_info(issue).span.source_callsite();
+                lines.insert(rows.get(&c.tcx.row_of(span).0)?.0);
+            }
+        }
+        Some(FieldBorrows {
+            loans: named.unwrap_or_default(),
+            captures: vec![],
+            lines: lines.into_iter().collect(),
+            part,
+            cuts: points.into_iter().collect(),
+        })
+    }
+
+    /// "`r` holds a mutable reference here." is proved at one point. For a
+    /// line outside of every arm, ask in each gap it crosses instead. Gives
+    /// what the proof was, for a line that turns out not to be lent.
+    fn held_in_every_gap(
+        &self,
+        c: &Compiler<'_, 'tcx>,
+        p: &mut Proven,
+        n: Node<'_, '_>,
+        cuts: &BTreeMap<usize, BTreeSet<Location>>,
+        rows: &marks::Rows,
+    ) -> Option<(Fact, MarkWitness)> {
+        let Fact::Caption { label: captions::Label::Holding { place, arm: None, .. } } = &p.fact else {
+            return None;
+        };
+        if place.ty != Category::MutRef
+            || !place.id.projection.is_empty()
+            || n.attribute("data-rv-leg").is_some_and(|leg| !leg.is_empty())
+            // (A jump goes beside code its path does not run.)
+            || n.attribute("data-rv-jump").is_some()
+        {
+            return None;
+        }
+        let lo = n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let hi = n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+        let mut points = BTreeSet::new();
+        for row in lo..hi {
+            let visit = c.reachable.iter().copied().filter(|&at| {
+                !c.mir[at.block].is_cleanup && !c.returned_before_retirement(at, row + 1, rows)
+            }).collect();
+            points.extend(Self::gap(c, cuts, &visit, row));
+        }
+        if points.is_empty() {
+            return None;
+        }
+        let fact = Fact::Access {
+            place: place.clone(),
+            access: Access::ReferenceSlot,
+            span: SpanProof { samples: points.len(), filtered: true, cyclic: false },
+            copy: false,
+            owned_type: None,
+            holder: None,
+            readable_fields: vec![],
+            gap: None,
+            iterator: false,
+            cleanup_holder: None,
+        };
+        let witness = MarkWitness::Union(points.into_iter().map(|at| MarkWitness::Point(Cut::Before(at))).collect());
+        Some((std::mem::replace(&mut p.fact, fact), std::mem::replace(&mut p.domain.witness, witness)))
     }
 
     pub(in super::super) fn fields_of_held_references(
@@ -320,7 +488,8 @@ impl<'tcx> State<'_, 'tcx> {
         nodes: &[Node<'_, '_>],
         rows: &marks::Rows,
     ) {
-        let is_holder = |p: &Proven| matches!(&p.fact, Fact::Access{place,access:Access::ReferenceSlot,..} if place.ty==Category::MutRef);
+        let is_holder = |p: &Proven| matches!(&p.fact, Fact::Access{place,access:Access::ReferenceSlot,..}
+            | Fact::Caption{label:captions::Label::Holding{place,arm:None,..}} if place.ty==Category::MutRef);
         if !out.iter().any(is_holder) {
             return;
         }
@@ -329,7 +498,15 @@ impl<'tcx> State<'_, 'tcx> {
             let Some(&n) = nodes.get(p.node) else {
                 continue;
             };
-            if let Some(detail) = self.active_fields(c, p, n, &cuts, rows) {
+            let held = self.held_in_every_gap(c, p, n, &cuts, rows);
+            if let Some(detail) = self.active_fields(c, p, n, &cuts, rows)
+                .or_else(|| self.active_target(c, p, n, &cuts, rows))
+            {
+                if !detail.lines.is_empty() {
+                    p.evidence.push_str(&format!(
+                        "; lent from L{:?} at {:?}", detail.lines, detail.cuts
+                    ));
+                }
                 for loan in &detail.loans {
                     p.evidence.push_str(&format!(
                         "; {:?} of {} at {} through {:?}",
@@ -337,6 +514,9 @@ impl<'tcx> State<'_, 'tcx> {
                     ));
                 }
                 p.execution.field_borrows = Some(Box::new(detail));
+            } else if let Some((fact, witness)) = held {
+                p.fact = fact;
+                p.domain.witness = witness;
             }
         }
     }

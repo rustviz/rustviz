@@ -51,6 +51,7 @@ pub(in super::super) fn exclusive_rail(
     by_id: &BTreeMap<&str, usize>,
     restored: Option<i64>,
     ended: Option<i64>,
+    lent: Option<(i64, i64)>,
 ) -> Option<Change> {
     let n = *nodes.get(index)?;
     let token = n.attribute("data-rv-mark")?;
@@ -61,7 +62,7 @@ pub(in super::super) fn exclusive_rail(
         if restored.is_some() { return None; }
         let [a, b] = joined_sides(n, hash)?;
         let (_, _, ribbon) = ribbon_nodes(n, hash)?;
-        return solid_group(index, hash, a, b, &ribbon, ended);
+        return solid_group(index, hash, a, b, &ribbon, ended, lent);
     }
     let ribbon = Ribbon::from_polygon(n)?;
     let id = n.attribute("data-rv-id")?;
@@ -114,6 +115,12 @@ pub(in super::super) fn exclusive_rail(
     }
     if !ribbon.aligned(sides[0], sides[1]) {
         meets_stop(&ribbon, n, &sides, nodes)?;
+    }
+    if let Some(rows) = lent {
+        let (brush, count) = lent_part(hash, &ribbon, rows)?;
+        let end = n.range().end;
+        edits.push((end..end, brush));
+        return Some(Change { edits, children: vec![(index, count)] });
     }
     let ((x, y), (u, v)) = ribbon.center;
     let mut brush = String::new();

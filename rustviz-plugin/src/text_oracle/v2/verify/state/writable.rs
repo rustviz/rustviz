@@ -482,6 +482,69 @@ impl<'tcx> State<'_, 'tcx> {
         leaves
     }
 
+    // The points of one arm. The path that skips a body without an `else`
+    // is written at its closing brace too: begin at the points before it.
+    fn inside(c: &Compiler<'_, 'tcx>, arm: rustc_span::Span) -> BTreeSet<Location> {
+        let span = |at: Location| c.mir.source_info(at).span.source_callsite();
+        let on = |at: Location| !span(at).is_dummy() && arm.contains(span(at)) && !c.mir[at.block].is_cleanup;
+        let mut work = (c.reachable.iter().copied())
+            .filter(|&at| on(at) && (span(at).lo() == arm.lo() || span(at).lo() + rustc_span::BytePos(1) < arm.hi()))
+            .collect::<Vec<_>>();
+        let mut own = BTreeSet::new();
+        while let Some(p) = work.pop() {
+            if own.insert(p) {
+                work.extend(c.next.get(&p).into_iter().flatten().copied().filter(|&q| on(q) && c.real_edge(p, q)));
+            }
+        }
+        own
+    }
+
+    /// Where a lane of `arm` has to ask about the gap below `row`, which
+    /// other arms can cross as well. `None` inside the arm, if none of its
+    /// points is in the gap.
+    pub(super) fn of_arm(
+        c: &Compiler<'_, 'tcx>,
+        rows: &marks::Rows,
+        arm: rustc_span::Span,
+        row: usize,
+        fork: bool,
+        points: &BTreeSet<Location>,
+    ) -> Option<BTreeSet<Location>> {
+        let own = Self::inside(c, arm);
+        let here = points.intersection(&own).copied().collect::<BTreeSet<_>>();
+        if !here.is_empty() {
+            return Some(here);
+        }
+        let real = |p: Location, q: Location| c.real_edge(p, q) && !c.mir[q.block].is_cleanup;
+        let from = |q: Location| c.prev.get(&q).into_iter().flatten().copied().filter(move |&p| real(p, q));
+        let found = if rows.get(&c.tcx.end_row_of(arm).0).is_some_and(|&(last, _)| last <= row) {
+            // Below its arm a lane is on the way out, to a join or behind a
+            // `break`. The points here are of other arms: ask where the
+            // arm's own exits arrive or, if other paths arrive there too,
+            // where they leave.
+            own.iter().flat_map(|&p| c.next.get(&p).into_iter().flatten().map(move |&q| (p, q)))
+                .filter(|&(p, q)| !own.contains(&q) && real(p, q))
+                .map(|(p, q)| if from(q).all(|p| own.contains(&p)) { q } else { p })
+                .collect::<BTreeSet<_>>()
+        } else if fork || rows.get(&c.tcx.row_of(arm).0).is_some_and(|&(first, _)| first > row) {
+            // The way from the test into the arm: ask where the test sends
+            // it, before the pattern makes its bindings.
+            own.iter().copied().filter(|&q| from(q).any(|p| !own.contains(&p))).map(|mut q| {
+                let mut seen = BTreeSet::from([q]);
+                while let (Some(p), 1) = (from(q).next(), from(q).count()) {
+                    if matches!(c.term(p), Some(TerminatorKind::SwitchInt { .. })) || !seen.insert(p) {
+                        break;
+                    }
+                    q = p;
+                }
+                q
+            }).collect()
+        } else {
+            return None;
+        };
+        (!found.is_empty()).then_some(found)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn writable_field(
         &mut self,

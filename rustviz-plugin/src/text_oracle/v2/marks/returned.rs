@@ -332,6 +332,7 @@ pub(super) fn owners(
         && !proofs.iter().any(|p| {
             p.execution.owner_after_call.is_some()
                 || p.execution.connector_loan.is_some()
+                || p.execution.field_borrows.is_some()
                 || loans::changeable(p)
         })
     {
@@ -401,6 +402,25 @@ pub(super) fn owners(
             if let Some(change) = loans::replacement(p, proofs, nodes, &by_id, &mut ids, registered, rows) {
                 children.extend(change.children);
                 edits.extend(change.edits);
+            } else if p.execution.field_borrows.is_some() {
+                // A joint of two pieces. Paint this one, and leave its handle.
+                done.remove(&p.node());
+            }
+        }
+    }
+    for p in proofs.iter() {
+        let Some(borrows) = &p.execution.field_borrows else {
+            continue;
+        };
+        let height = |row| rows.values().find(|(r, _)| *r == row).map_or(0, |&(_, y)| y - 5);
+        let part = borrows.part.map_or((0, i64::from(i32::MAX)), |(from, to)| (height(from), height(to)));
+        let i = p.node();
+        if part.0 < part.1 && !removed.contains(&i) && done.insert(i) {
+            if let Some(change) = loans::exclusive_rail(i, nodes, &by_id, None, None, Some(part))
+                .or_else(|| loans::lent_lane(i, nodes, &by_id, part))
+            {
+                children.extend(change.children);
+                edits.extend(change.edits);
             }
         }
     }
@@ -414,7 +434,7 @@ pub(super) fn owners(
     }
     for (index, restored) in mutable {
         if !removed.contains(&index) && done.insert(index) {
-            if let Some(change) = loans::exclusive_rail(index, nodes, &by_id, restored, None) {
+            if let Some(change) = loans::exclusive_rail(index, nodes, &by_id, restored, None, None) {
                 solid.push((index, restored));
                 children.extend(change.children);
                 edits.extend(change.edits);

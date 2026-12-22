@@ -538,6 +538,12 @@ pub(super) struct FieldBorrows {
     // its original identity alongside the typed by-reference upvar.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub captures: Vec<(Loan, BorrowUse)>,
+    // Where the target was lent, if no one or two fields can say what.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<usize>,
+    // The rows between which it was, if not over the whole stroke.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<(usize, usize)>,
     #[serde(serialize_with = "locations")]
     pub cuts: Vec<Location>,
 }

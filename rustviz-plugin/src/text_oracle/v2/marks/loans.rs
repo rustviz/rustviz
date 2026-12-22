@@ -272,14 +272,14 @@ pub(super) fn field_rails(
     }
     if !leg.0.is_empty() {
         if !n.has_tag_name("polygon") || n.attribute("data-rv-leg")? != leg.to_string()
-            || !matches!((n.attribute("data-rv-rule")?, row == end),("observed" | "observed exit",false) | ("fork_cell",true)) {
+            || !matches!((n.attribute("data-rv-rule")?, row == end),("observed" | "observed exit" | "exit" | "break_port",false) | ("fork_cell",true)) {
             return None;
         }
         return exclusive_rail(index,nodes,by_id,None,ended);
     }
     // A skip over an irrefutable arm has two turns. The adjoining
     // uprights use the very same mitered ends as the sloping sides.
-    exclusive_rail(index,nodes,by_id,None,ended)
+    exclusive_rail(index,nodes,by_id,None,ended,None)
 }
 
 /// The dashes of a centre line whose place can't be used from `ended` on.
@@ -298,7 +298,63 @@ fn ending(ribbon: &Ribbon, ended: Option<i64>) -> Option<String> {
     invalidation::dashes(length * (cut - y) / (v - y), length)
 }
 
-fn solid_group(index: usize, hash:u64, a: Node<'_, '_>, b: Node<'_, '_>, ribbon: &Ribbon, ended: Option<i64>) -> Option<Change> {
+/// The stretch of a rail over which its target is lent. Around it the rail
+/// stays solid. Gives the lines from top to bottom.
+fn lent_part(hash: u64, ribbon: &Ribbon, (from, to): (i64, i64)) -> Option<(String, usize)> {
+    let ((x, top), (u, bottom)) = ribbon.center;
+    if top >= bottom {
+        return None;
+    }
+    let (from, to) = ((from as f64).clamp(top, bottom), (to as f64).clamp(top, bottom));
+    let at = |y: f64| x + (u - x) * (y - top) / (bottom - top);
+    let cap = if x != u { "stroke-linecap:round;" } else { "" };
+    let mut out = String::new();
+    let mut count = 0;
+    for (class, y, v) in [("solid", top, from), ("lent", from, to), ("solid", to, bottom)] {
+        if y < v {
+            let cap = if class == "solid" { cap } else { "" };
+            write!(out, r#"<line data-hash="{hash}" class="{class}" x1="{}" y1="{y}" x2="{}" y2="{v}" style="{cap}pointer-events:none"/>"#, at(y), at(v)).ok()?;
+            count += 1;
+        }
+    }
+    Some((out, count))
+}
+
+/// A variable that can be given a new reference has a rail of one line in an
+/// arm. Keep that line for the pointer and paint beside the hit polygon.
+pub(super) fn lent_lane(
+    index: usize,
+    nodes: &[Node<'_, '_>],
+    by_id: &BTreeMap<&str, usize>,
+    rows: (i64, i64),
+) -> Option<Change> {
+    let n = *nodes.get(index)?;
+    let part = nodes[*by_id.get(format!("{}/line", n.attribute("data-rv-id")?).as_str())?];
+    let hash = n.attribute("data-hash")?.parse().ok()?;
+    if part.attribute("data-hash") != n.attribute("data-hash") || line(part).is_none() {
+        return None;
+    }
+    let (brush, count) = lent_part(hash, &Ribbon::from_polygon(n)?, rows)?;
+    let end = n.range().end;
+    Some(Change {
+        edits: vec![
+            (end..end, brush),
+            (part.attribute_node("class")?.range(), r#"class="tooltip-trigger""#.to_owned()),
+            (part.attribute_node("style")?.range(),
+                r#"style="stroke:transparent;stroke-width:5px;pointer-events:stroke""#.to_owned()),
+        ],
+        children: vec![(index, count)],
+    })
+}
+
+fn solid_group(index: usize, hash:u64, a: Node<'_, '_>, b: Node<'_, '_>, ribbon: &Ribbon, ended: Option<i64>, lent: Option<(i64, i64)>) -> Option<Change> {
+    if let Some(rows) = lent {
+        let (brush, count) = lent_part(hash, ribbon, rows)?;
+        return Some(Change {
+            edits: vec![(a.range(), hit(a, 1.5)? + &brush), (b.range(), hit(b, 1.5)?)],
+            children: vec![(index, count)],
+        });
+    }
     let ((x, y), (u, v)) = ribbon.center;
     let dash = ending(ribbon, ended)?;
     let cap = if x != u { "stroke-linecap:round;" } else { "" };
@@ -579,6 +635,12 @@ pub(super) fn replacement(
     if poly.attribute("data-hash")?.parse::<u64>().ok()? != stroke.hash {
         return None;
     }
+    // The rail of a variable that can be given a new reference is one line.
+    let stroke = Stroke {
+        reference: stroke.reference && !(p.execution.field_borrows.is_some()
+            && by_id.contains_key(format!("{}/line", poly.attribute("data-rv-id")?).as_str())),
+        ..stroke
+    };
     let mut change = stroke.edit(poly)?;
     let base = poly.attribute("data-rv-id")?;
     let ribbon = Ribbon::from_polygon(poly)?;

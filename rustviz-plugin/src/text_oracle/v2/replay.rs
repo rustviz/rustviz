@@ -3911,13 +3911,42 @@ fn interval_identity(n: Node<'_, '_>, row: &Value, state: &str) -> Option<()> {
     Some(())
 }
 
+// A stroke that is lent over some of its rows keeps its handle, and so does
+// one that bends into another piece. Its paint is solid, lent, solid from top
+// to bottom, in one piece. A piece above or below the lent rows is solid.
+fn lent_part(n:Node<'_, '_>,row:&Value)->Option<()>{
+    let line=|key|n.attribute(key)?.parse::<u64>().ok();
+    let (lo,hi)=(line("data-rv-line")?,line("data-rv-line-end")?);
+    let (from,to)=match row["field_borrows"]["part"].as_array().map(Vec::as_slice) {
+        Some([from,to])=>(from.as_u64()?,to.as_u64()?),
+        None=>(lo,hi),
+        _=>return None,
+    };
+    let hash=n.attribute("data-hash").or_else(||n.children().find_map(|m|m.attribute("data-hash")))?;
+    let own=|m:&Node<'_, '_>|m.has_tag_name("line") && m.attribute("data-hash")==Some(hash) && !m.has_attribute("data-rv-id");
+    let inks:Vec<_>=if n.has_tag_name("g") {n.children().filter(own).collect()}
+        else {n.next_siblings().skip(1).filter(|m|m.is_element()).take_while(own).collect()};
+    let classes:Vec<_>=inks.iter().filter_map(|m|m.attribute("class")).collect();
+    let single=n.attribute("data-rv-kind")==Some("line");
+    let expected:Vec<_>=[(lo<from,"solid"),(true,"lent"),(to<hi,"solid")].into_iter().filter(|x|x.0).map(|x|x.1).collect();
+    let fits=if single {classes==expected} else {
+        matches!(classes.as_slice(),["lent"]|["solid","lent"]|["lent","solid"]|["solid","lent","solid"])
+            || classes==["solid"] && (lo,hi)!=(from,to)
+    };
+    (n.attribute("data-rv-state")?=="full_privilege" && row["mark"]==n.attribute("data-rv-id")?
+        && lo<=from && from<to && to<=hi && fits).then_some(())
+}
+
 fn projected_fields(n:Node<'_, '_>,row:&Value,all:&[Value])->Option<()>{
-    interval_identity(n,row,"revoked_privilege")?;
+    let part=n.attribute("data-rv-state")==Some("full_privilege");
+    if part {lent_part(n,row)?} else {interval_identity(n,row,"revoked_privilege")?}
+    if !part {
     // The center of a bend is painted by the first side, with a
     // separate pointer target. Check the exact stroke and handle.
     let ink = if n.has_tag_name("polygon") {
-        let side = format!("{}/side1", n.attribute("data-rv-id")?);
-        n.document().descendants().find(|m| m.attribute("data-rv-id")==Some(side.as_str())
+        let id = n.attribute("data-rv-id")?;
+        let parts = [format!("{id}/side1"), format!("{id}/line")];
+        n.document().descendants().find(|m| m.attribute("data-rv-id").is_some_and(|m| parts.iter().any(|p| p == m))
             && m.attribute("data-rv-mark")==n.attribute("data-rv-mark")
             && m.attribute("data-rv-state")==Some("revoked_privilege"))?
     } else { n };
@@ -3927,13 +3956,29 @@ fn projected_fields(n:Node<'_, '_>,row:&Value,all:&[Value])->Option<()>{
         || (ink!=n && (line.attribute("data-hash")!=n.attribute("data-hash") ||
             ink.attribute("data-hash")!=n.attribute("data-hash") ||
             ink.children().filter(|m|m.is_element()).count()!=2)) {return None}
+    }
     let record=&row["field_borrows"];
     let f=&row["fact"];
     let root=&f["place"];
     let name=root["name"].as_str()?;
     let fields=record["loans"].as_array()?;
+    if let Some(lines)=record["lines"].as_array() {
+        let from=match lines.as_slice() {
+            [line]=>format!("the mutable reborrow from L{}",line.as_u64()?),
+            [_,..]=>format!("a mutable reborrow through {name}"),
+            []=>return None,
+        };
+        let said=format!("While {from} lasts, you can’t use {name} as a whole.");
+        return (fields.is_empty() && matches!(row["role"].as_str()?,"line"|"branch_line")
+            && f["kind"]=="Access" && f["access"]=="ReferenceSlot" && root["ty"]=="MutRef"
+            && root["id"]["projection"].as_array()?.is_empty()
+            && record["cuts"].as_array()?.iter().any(|q|q.is_string())
+            && (part || n.attribute("data-rv-mark")?.ends_with(";p=own.00110"))
+            && row["explain"]==format!("{name} holds a mutable reference here. {said}")
+            && row["brief"]==said).then_some(());
+    }
     let permission=if fields.iter().any(|l|l["kind"]=="Shared") {"own.01110"} else {"own.00110"};
-    if n.attribute("data-rv-mark")?.rsplit_once(";p=")?.1!=permission {return None}
+    if !part && n.attribute("data-rv-mark")?.rsplit_once(";p=")?.1!=permission {return None}
     let points=record["cuts"].as_array()?;
     if !matches!(row["role"].as_str()?, "line" | "branch_line") || f["kind"]!="Access" || f["access"]!="ReferenceSlot"
         || root["ty"]!="MutRef" || !root["id"]["projection"].as_array()?.is_empty()
