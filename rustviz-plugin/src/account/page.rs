@@ -378,6 +378,50 @@ fn without_state(id: &str) -> String {
     format!("{head}{rest}")
 }
 
+/// A text for each mark of a list, in its order. `None`: the mark is of a
+/// kind the account doesn't tell (a header, a word of the code), or there is
+/// nothing to say.
+pub(crate) fn texts<'tcx>(
+    tcx: TyCtxt<'tcx>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
+) -> Vec<Option<String>> { tell(tcx, marks, bodies, facts, rows).0 }
+
+/// What the account couldn't tell: marks in no function it knows, events
+/// without a name, marks with too many paths.
+struct Untold { unlinked: usize, unnamed: usize, too_many: usize }
+
+fn tell<'tcx>(
+    tcx: TyCtxt<'tcx>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
+) -> (Vec<Option<String>>, Untold) {
+    let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
+    let mut accounts = BTreeMap::new();
+    for &id in bodies {
+        let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
+        let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
+        accounts.insert(id.index.as_u32(), Account::new(tcx, body, f, printed.clone()));
+    }
+    let mut untold = Untold { unlinked: 0, unnamed: 0, too_many: 0 };
+    let texts = marks.list.iter().enumerate().map(|(n, m)| {
+        if !matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Function) { return None; }
+        let (line, last) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
+        let end = if last == line { line + 1 } else { last };
+        // (An arrow from a call to the caller names no event: its row is in one function.)
+        let owner = m.body.or_else(|| accounts.iter().filter(|(_, a)| (a.facts.first_line..=a.facts.last_line).contains(&line))
+            .min_by_key(|(_, a)| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
+        let Some(a) = owner.and_then(|o| accounts.get(&o)) else { untold.unlinked += 1; return None };
+        let gave_up = a.gave_up.get();
+        let text = match (m.kind, m.column()) {
+            (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
+            (MarkKind::Line { .. } | MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
+            (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
+            _ => String::new(),
+        };
+        if a.gave_up.get() > gave_up { untold.too_many += 1; }
+        Some(text).filter(|t| !t.is_empty())
+    }).collect();
+    untold.unnamed = accounts.values().map(|a| a.unnamed.get()).sum();
+    (texts, untold)
+}
+
 /// `svg`: the finished page, for today's texts alone. `suffix`: of the
 /// file's name.
 pub(crate) fn write<'tcx>(
@@ -386,32 +430,7 @@ pub(crate) fn write<'tcx>(
 ) {
     let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
     path.push(suffix);
-    let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
-    let mut accounts = BTreeMap::new();
-    for &id in bodies {
-        let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
-        let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
-        accounts.insert(id.index.as_u32(), Account::new(tcx, body, f, printed.clone()));
-    }
-    let (mut unlinked, mut too_many) = (0, 0);
-    let mut texts = vec![String::new(); marks.list.len()];
-    for (n, m) in marks.list.iter().enumerate() {
-        if !matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Function) { continue; }
-        let (line, last) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
-        let end = if last == line { line + 1 } else { last };
-        // (An arrow from a call to the caller names no event: its row is in one function.)
-        let owner = m.body.or_else(|| accounts.iter().filter(|(_, a)| (a.facts.first_line..=a.facts.last_line).contains(&line))
-            .min_by_key(|(_, a)| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
-        let Some(a) = owner.and_then(|o| accounts.get(&o)) else { unlinked += 1; continue };
-        let gave_up = a.gave_up.get();
-        texts[n] = match (m.kind, m.column()) {
-            (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
-            (MarkKind::Line { .. } | MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
-            (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
-            _ => String::new(),
-        };
-        if a.gave_up.get() > gave_up { too_many += 1; }
-    }
+    let (texts, Untold { unlinked, unnamed, too_many }) = tell(tcx, marks, bodies, facts, rows);
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
@@ -431,9 +450,8 @@ pub(crate) fn write<'tcx>(
     for (id, state, text) in &elements {
         let mark = mine.get(id.as_str()).copied().or_else(|| renamed(id));
         if mark.is_none() { missing.push(id.as_str()); }
-        let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
+        let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.and_then(|m| texts[m].as_deref()).unwrap_or(""));
     }
-    let unnamed: usize = accounts.values().map(|a| a.unnamed.get()).sum();
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
     // (Drawn by today's text stage, not by the drawing.)
     if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }

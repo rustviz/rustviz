@@ -500,7 +500,13 @@ pub(crate) fn render_crate(
         }
         if v2 {
           let export = ctx.contract.enabled();
-          // (Lines from the graph have marks this stage knows nothing of.)
+          // (Lines from the graph have marks this stage knows nothing of.
+          // Their texts come from the account.)
+          if crate::facts::graph_lines::enabled() {
+            let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
+            let texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+            rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
+          }
           let mut none = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_owned();
           let timeline = if crate::facts::graph_lines::enabled() { &mut none } else { &mut rv.timeline_panel };
           let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, timeline,

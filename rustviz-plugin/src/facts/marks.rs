@@ -115,6 +115,11 @@ pub(crate) enum Shows {
     Lent,
     /// There is no value one could use.
     NoValue,
+    /// A part of it was moved out, the rest is there.
+    Partly,
+    /// It has its value, but rustc refuses any use of it: what it borrows
+    /// was moved, dropped or changed.
+    Refused,
     /// A `ManuallyDrop` whose contents were taken out by hand; and what
     /// the wrapper itself is lent out for.
     TakenOut { lent: bool, read: bool },

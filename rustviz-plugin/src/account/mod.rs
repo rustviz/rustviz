@@ -19,7 +19,8 @@ mod place;
 mod points;
 mod say;
 mod ways;
-pub(crate) use page::write;
+
+pub(crate) use page::{texts, write};
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")
