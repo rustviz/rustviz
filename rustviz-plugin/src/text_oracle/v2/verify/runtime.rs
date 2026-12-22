@@ -4,6 +4,7 @@
 //! Replay rustc with unique source scopes, retaining the *graph* of
 //! operations generated from each specific NLL Drop. Built lazily.
 use super::*;
+mod aggregate;
 
 pub(super) struct Replay<'tcx> {
     body: Body<'tcx>,
@@ -633,6 +634,35 @@ impl<'tcx> Replay<'tcx> {
             evidence,
         ))
     }
+    // A moved payload leaves its Box allocation behind. Require
+    // destruction of this owner itself on *every* executable route,
+    // regardless of which field flags are set during cleanup.
+    pub(super) fn unwind_owner(
+        &self,
+        c: &Compiler<'_, 'tcx>,
+        at: Location,
+        call: Location,
+        id: &PlaceId,
+    ) -> Option<BasicBlock> {
+        let TerminatorKind::Drop { place, replace: false, .. } = *c.term(at)? else {
+            return None;
+        };
+        if place.as_local() != Some(id.local) || !id.projection.is_empty()
+            || !scope_exit::concrete_field(c, id)
+        {
+            return None;
+        }
+        let &(_, first) = self.calls.get(&call)?;
+        let blocks = self.groups.get(&at)?;
+        only(blocks.iter().copied().filter(|&bb| {
+            let root = match self.body[bb].terminator().kind {
+                TerminatorKind::Drop { place, replace: false, .. } => Some(place),
+                _ => self.allocation(c, bb),
+            };
+            self.body[bb].is_cleanup && root == Some(place) && self.all_cleanup(first, bb)
+        }))
+    }
+
     fn all_cleanup(&self, start: BasicBlock, entry: BasicBlock) -> bool {
         let mut must = BTreeSet::from([entry]);
         let mut work = vec![entry];
@@ -1338,11 +1368,22 @@ impl<'tcx> Replay<'tcx>{
     }
 
     pub(super) fn retained_slice(&self,c:&Compiler<'_, 'tcx>,p:&Proven)->Option<RetainedPart>{
-        let Fact::Drop{place,temporary:false,decision:DropDecision::Runtime{how:Lowering::Parts|Lowering::ConditionalParts,..}
-            |DropDecision::Partial{..}|DropDecision::Fields{..}|DropDecision::ConditionalFields{..},..}=&p.fact else{return None};
+        let Fact::Drop{place,temporary:false,decision,flag,block,..}=&p.fact else{return None};
+        let component=match decision {
+            DropDecision::Runtime{how:Lowering::Parts|Lowering::ConditionalParts,..}
+            |DropDecision::Partial{..}|DropDecision::Fields{..}|DropDecision::ConditionalFields{..}
+                if place.id.projection.is_empty()=>None,
+            DropDecision::Runtime{how:Lowering::Flag,tests,..} if *flag=>{
+                let (crate::facts::EndProjection::ConstantIndex{offset,min_length,from_end:false},head)=
+                    place.id.projection.split_last()? else{return None};
+                if head.is_empty() {return None}
+                Some((head,*offset,*min_length,tests))
+            }
+            _=>return None,
+        };
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
         let TerminatorKind::Drop{place:root,..}=*c.term(at)? else{return None};
-        if root.as_local()!=Some(place.id.local) || !place.id.projection.is_empty() || c.mir[at.block].is_cleanup{return None}
+        if root.as_local()!=Some(place.id.local) || c.mir[at.block].is_cleanup{return None}
         let group=self.groups.get(&at)?;
         let mut selected=None;
         for &b in group{
@@ -1361,6 +1402,15 @@ impl<'tcx> Replay<'tcx>{
             }
             let ty::Array(_,length)=base.ty(c.mir,c.tcx).ty.kind() else{return None};
             if *to>length.try_to_target_usize(c.tcx)?{return None}
+            // A field column may carry the guarded destructor of one
+            // element. Mention its sibling only on an exact array match
+            // and an independent all-path destructor in this same group.
+            if let Some((parent,index,bound,tests))=component {
+                if PlaceId::new(c.tcx,base).projection!=parent
+                    || bound!=length.try_to_target_usize(c.tcx)? || index>=bound
+                    || (*from..*to).contains(&index) || to-from!=1
+                    || !self.check_strength(at,*block,&Lowering::Flag,tests,true)? {return None}
+            }
             let name=c.named(base)?.name;
             let name=if to-from==1{format!("{name}[{from}]")}else{format!("{name}[{from}..{to}]")};
             selected=Some(RetainedPart{name,place:PlaceId::new(c.tcx,q),block:b.as_u32(),guard:None,action:PartAction::Drop});

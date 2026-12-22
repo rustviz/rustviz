@@ -6,9 +6,18 @@ use rustc_hir::{def::DefKind,ExprKind,PatKind};
 use roxmltree::Node;
 
 pub(super) mod shadow;
+mod preparation;
+
+#[derive(Debug,PartialEq,Eq,Serialize)]
+pub(in super::super) enum Inactive {
+    CrossesArm,
+    Outside,
+    Skips(&'static str),
+}
 
 #[derive(Debug,PartialEq,Eq,Serialize)]
 pub(in super::super) enum Label{
+    GuardContinuation { release:usize, issue:String, arm:usize },
     Related{original:usize,reason:&'static str,explain:String,brief:String,
         #[serde(skip_serializing_if = "Option::is_none")]
         component: Option<(Named, String)>},
@@ -19,7 +28,12 @@ pub(in super::super) enum Label{
     Temporary{hash:u64,slot:PlaceId,ty:Option<String>},
     Holding{place:Named,ty:String,arm:Option<String>,start:usize,stop:usize},
     Preparing{place:Named,root:Named,first:usize,last:usize},
-    Arm{hash:u64,branch:u32,index:usize,subject:PlaceId,name:String,arm:String,gray:bool},
+    PendingColumn{hash:u64,place:Named,root:Named,first:usize,last:usize},
+    PendingTuple{hash:u64,slot:PlaceId,branch:u32,index:usize,first:usize,creation:usize,writes:Vec<(u32,u32)>},
+    Waiting{hash:u64,root:Named,first:usize,last:usize,shadow:bool,crosses:bool},
+    Arm{hash:u64,branch:u32,index:usize,subject:PlaceId,name:String,arm:String,gray:bool,
+        #[serde(skip_serializing_if="Option::is_none")]
+        inactive:Option<Inactive>},
     Column{hash:u64,place:Named,mutable:Option<bool>,arg:bool,bracket:bool,source:Option<Named>,permission:Option<Vec<String>>,shadow:Option<(Named,String,usize)>,
         #[serde(skip_serializing_if = "Option::is_none")]
         declaration:Option<shadow::Site>,
@@ -32,6 +46,10 @@ pub(in super::super) enum Label{
 impl Label{
     pub(in super::super) fn words(&self)->(String,String){
         let text=match self{
+            Self::GuardContinuation{arm,..}=>{
+                let arm=if *arm==0 {"first arm"} else {"arm"};
+                format!("It continues into the {arm} if the guard succeeds.")
+            }
             Self::Related{explain,brief,..}=>return (explain.clone(),brief.clone()),
             Self::Declaration{place,alias:Some(name),..} =>
                 format!("In this guard, {name} refers to {}.",place.name),
@@ -57,8 +75,21 @@ impl Label{
                 if root==place{format!("{} has no value yet. Rust is still evaluating its initializer.",place.name)}
                 else{format!("{} gets its value when Rust finishes constructing {}.",place.name,root.name)}
             }
+            Self::Waiting{root,shadow,last,crosses,..}=>{
+                let prefix=if *shadow || *crosses {"The new "}else{""};
+                let explanation=format!("{prefix}{} isn’t in scope until its let ends.",root.name);
+                if *crosses {
+                    return (explanation,format!("{} comes into scope after the let on L{last}.",root.name));
+                }
+                explanation
+            }
+            Self::PendingColumn{root,..}=>return (
+                format!("The new {} isn’t in scope until its let ends.",root.name),
+                format!("{} isn’t in scope yet.",root.name)),
+            Self::PendingTuple{..}=>"This temporary hasn’t been created yet.".into(),
             Self::Function{name,..}=>name.clone(),
-            Self::Arm{gray:true,arm,..}=>format!("Gray lines skip code outside {arm}."),
+            Self::Arm{inactive:Some(Inactive::Skips(other)),..}=>format!("This path skips {other}."),
+            Self::Arm{inactive:Some(Inactive::Outside),arm,..}=>format!("This line skips code outside {arm}."),
             Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
             Self::Column{place,mutable,arg,bracket,source,shadow,permission,declaration,lender,..}=>{
                 let mut name=place.name.clone();
@@ -217,6 +248,12 @@ impl Compiler<'_, '_>{
                 && self.column_label(n,*hash,slot,false).as_ref()==Some(label),
             Label::Preparing{root,..}=>return at==START_BLOCK.start_location() &&
                 self.preparing(n,root.id.local,extra).as_ref()==Some(label),
+            Label::PendingColumn{..}=>return at==START_BLOCK.start_location() &&
+                self.pending_column(n,extra).as_ref()==Some(label),
+            Label::Waiting{..}=>return at==START_BLOCK.start_location() &&
+                self.waiting_caption(n,extra).or_else(||self.staged_wait(n,extra)).as_ref()==Some(label),
+            Label::PendingTuple{..}=>return at==START_BLOCK.start_location() &&
+                self.staged_wait(n,extra).as_ref()==Some(label),
             Label::Arm{hash,..}=>return at==START_BLOCK.start_location() &&
                 self.arm_caption(n,*hash,extra).as_ref()==Some(label),
             Label::Column{place,hash,bracket,..}=>{
@@ -239,7 +276,10 @@ impl Compiler<'_, '_>{
             !self.mir.args_iter().next().is_some_and(|l|matches!(self.mir.local_decls[l].ty.peel_refs().kind(),
                 ty::Closure(d,_) if *d==def)){return false}
         match label{
-            Label::Declaration{..}|Label::Stop{..}|Label::Static{..}|Label::Iterator{..}|Label::Temporary{..}|Label::Holding{..}|Label::Preparing{..}|Label::Related{..}|Label::Function{..}|Label::Column{..}|Label::Arm{..}=>false,
+            Label::PendingTuple{..}=>false,
+            Label::Declaration{..}|Label::Stop{..}|Label::Static{..}|Label::Iterator{..}|Label::Temporary{..}|Label::Holding{..}|Label::Preparing{..}|Label::PendingColumn{..}|Label::Waiting{..}|Label::Related{..}|Label::Function{..}|Label::Column{..}|Label::Arm{..}=>false,
+            // Only constructed from a checked loan and all its guard outcomes.
+            Label::GuardContinuation{..}=>false,
             Label::Frame{..}=>self.tcx.def_kind(def)==DefKind::Closure,
             Label::ClosureInput{source,slot,category,unused,unit,released,..}=>{
                 let l=source.local;
@@ -287,11 +327,76 @@ impl Compiler<'_, '_>{
         let gray=n.attribute("data-rv-state")?.ends_with("_gray");
         if gray!= (get("i=").is_some() || n.attribute("data-rv-rule")==Some("inactive_arm")){return None}
         let arm=self.leg_name(node,index)?;
+        // The handle identifies the *selected* leg. Its inactive
+        // stretch can cross one or more *other* arms. Name the
+        // skipped block only if the compiler supplies that complement.
+        let inactive=if gray {
+            let a=get("r=")?.parse::<usize>().ok()?;
+            let z=get("e=")?.parse::<usize>().ok()?;
+            if extra.rows.get(&a)?.0!=n.attribute("data-rv-line")?.parse::<usize>().ok()? ||
+                extra.rows.get(&z)?.0!=n.attribute("data-rv-line-end")?.parse::<usize>().ok()? {return None}
+            // A join between two strokes has both handles. Its far
+            // end can already be inside the selected arm, even when
+            // the first stroke only spans the skipped code.
+            let mut extent = self.inactive_extent(node,index,a,z,arm=="the assertion")?;
+            if matches!(n.attribute("data-rv-part"), Some("bevel1" | "bevel2")) {
+                for part in token.split_ascii_whitespace().skip(1) {
+                    let field = |key: &str| part.split(';').find_map(|s|s.strip_prefix(key));
+                    if field("k=") != Some("stroke")
+                        || ["b=", "h=", "g="].iter().any(|k|field(k) != get(k)) {
+                        continue;
+                    }
+                    let x = field("r=")?.parse::<usize>().ok()?;
+                    let y = field("e=")?.parse::<usize>().ok()?;
+                    if (x == z || y == a) && x < y
+                        && self.inactive_extent(node,index,x,y,arm=="the assertion")? == Inactive::CrossesArm
+                    {
+                        extent = Inactive::CrossesArm;
+                    }
+                }
+            }
+            Some(extent)
+        }else{
+            None
+        };
         for id in places{
             let Some(Label::Column{place,..})=self.column_label(n,hash,id,false) else{continue};
-            return Some(Label::Arm{hash,branch,index,subject:id.clone(),name:place.name,arm,gray})
+            return Some(Label::Arm{hash,branch,index,subject:id.clone(),name:place.name,arm,gray,inactive})
         }
         None
+    }
+
+    // The dashed interval can include the selected arm itself, for
+    // instance an entire arm containing only a continue. In that case
+    // identify the lane without claiming the interval lies outside it.
+    fn inactive_extent(&self,node:rustc_hir::Node<'_>,i:usize,a:usize,z:usize,assertion:bool)->Option<Inactive>{
+        use rustc_hir::{Node as H,LoopSource};
+        let (body,other)=match node {
+            H::Expr(e)=>match e.kind {
+                ExprKind::Match(_,arms,_) => (arms.get(i)?.body.span,None),
+                ExprKind::If(_,yes,no) if i==0 => (yes.span,no.map(|_|"the else branch")),
+                ExprKind::If(_,_,no) => (no.map_or(e.span.shrink_to_hi(),|q|q.span),Some("the if body")),
+                ExprKind::Loop(block,_,LoopSource::While,_) if i==0 => {
+                    let ExprKind::If(_,yes,_) = block.expr?.kind else {return None};
+                    (yes.span,None)
+                },
+                ExprKind::Loop(_,_,LoopSource::While,_) => (e.span.shrink_to_hi(),Some("the loop body")),
+                ExprKind::Binary(_,_,rhs) if i==0 => (rhs.span,None),
+                ExprKind::Binary(..) => (e.span.shrink_to_hi(),Some("the right operand")),
+                _=>return None,
+            },
+            H::LetStmt(l) if i==0 => (l.els?.span,None),
+            H::LetStmt(l) => (l.span.shrink_to_hi(),Some("the else branch")),
+            _=>return None,
+        };
+        let body=body.source_callsite();
+        Some(if a<self.tcx.end_row_of(body).0 && z>self.tcx.row_of(body).0 {
+            Inactive::CrossesArm
+        }else if let Some(skipped)=other.filter(|_|!assertion) {
+            Inactive::Skips(skipped)
+        }else{
+            Inactive::Outside
+        })
     }
 
     pub(super) fn leg_name(&self,node:rustc_hir::Node<'_>,index:usize)->Option<String>{
@@ -504,6 +609,10 @@ impl Compiler<'_, '_>{
         }
         for (i,&n) in nodes.iter().enumerate(){
             if !placed.contains(&i){
+                if let Some(label)=self.waiting_caption(n,extra){
+                    out.push(caption(&w.base,i,label,START_BLOCK.start_location()));
+                    continue
+                }
                 if let Some((line,at))=self.stop_label(n,extra){
                     out.push(caption(&w.base,i,Label::Stop{line},at));
                     continue
@@ -514,6 +623,11 @@ impl Compiler<'_, '_>{
                 n.attribute("data-rv-mark").is_some_and(|m|m.split(';').any(|s|s==format!("b={body}")))){
                 let label=self.names.keys().filter_map(|&l|self.preparing(n,l,extra)).collect::<Vec<_>>();
                 if label.len()==1{out.push(caption(&w.base,i,label.into_iter().next().unwrap(),START_BLOCK.start_location()))}
+                else if label.is_empty(){
+                    if let Some(label)=self.pending_column(n,extra).or_else(||self.staged_wait(n,extra)){
+                        out.push(caption(&w.base,i,label,START_BLOCK.start_location()))
+                    }
+                }
                 continue
             }
             let Some(hash)=n.attribute("data-hash").and_then(|s|s.parse::<u64>().ok()) else{continue};
@@ -624,6 +738,17 @@ fn restricted_bevel(
     let Fact::Access{place:q,access:other_access,..}=&other.fact else{return None};
     match (access,other_access) {
         (Access::PartMoved{..}|Access::Partial{..},Access::PartMoved{..}|Access::Partial{..})=>(),
+        // At a join the checker can deny the whole place because one
+        // arrival moved it. Another arrival can have moved just a
+        // field. Require the same selected edge, endpoint, and exact
+        // real-path field proof on both sides of this corner.
+        (Access::Moved{possible:true},Access::Moved{possible:true})
+            if p.fact==other.fact && p.domain.witness==other.domain.witness &&
+                matches!(&p.domain.witness,MarkWitness::DrawnSpan{from:Cut::OnEdge(_,end),to,..}
+                    if to.as_slice()==[Cut::Before(*end)]) &&
+                p.execution.real_partial.as_ref().is_some_and(|field|
+                    field.id!=place.id && place.id.contains(&field.id) &&
+                    other.execution.real_partial.as_ref()==Some(field))=>(),
         // For a Box whose contents moved, or a value retained on
         // the other arm, require identical MIR observations as well
         // as identical endpoints, facts and rendered sentences.
@@ -701,7 +826,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
     let mut taken=Vec::new();
     for (i,p) in proofs.iter().enumerate().skip(first){
         placed.insert(p.node);
-        if matches!(p.fact(),Fact::Caption{..}) || (!book_scope::component_parent(p) &&
+        if matches!(p.fact(),Fact::Caption{..}) || (!book_scope::component_parent(p) && !scope_exit::component_parent(p) &&
             !matches!(p.execution.phrase,None|Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..})) &&
             !matches!(p.fact,Fact::Activate{..}|Fact::End{..})) || p.capture().is_some(){continue}
         if matches!(p.fact,Fact::PartTaken{..}){taken.push(i)}
@@ -852,7 +977,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
             };
             // The parent sentence is one part of a joined explanation.
             // Only a separately proved child caption can stand alone.
-            if (off_row || book_scope::component_parent(p)) && field_end.is_none() {
+            if (off_row || book_scope::component_parent(p) || scope_exit::component_parent(p)) && field_end.is_none() {
                 continue;
             }
             let terminal = field_end.and_then(|(child, _, _)| {

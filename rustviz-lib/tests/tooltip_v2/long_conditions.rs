@@ -124,3 +124,27 @@ pub fn f(s3: String,s4: String) {
         "all fields moved out of p. No value left to read.",
     );
 }
+#[test]
+fn lifetime_parameters_do_not_depend_on_the_callers_branch() {
+    super::review_paths::inspect(
+        "signature_condition",
+        include_str!(
+            "../../../rustviz-plugin/tests/geometry_1907/rv3_1907_1127_34_arrow_along_leg.rs"
+        ),
+        |doc| {
+            let dot = super::review_paths::at(doc, "r3@L12:dot:acquire+loan_end");
+            for style in [replay::TEXT, replay::BRIEF] {
+                let words = dot.attribute(style).unwrap();
+                assert!(words.contains("When r.is_empty() is true, r3"), "{words}");
+                for input in ["a", "b"] {
+                    let start = if style == replay::TEXT {
+                        format!(". In longest’s signature, {input} (from s) shares a lifetime")
+                    } else {
+                        format!(". longest ties {input} (from s) to its result by lifetime.")
+                    };
+                    assert!(words.contains(&start), "{words}");
+                }
+            }
+        },
+    );
+}

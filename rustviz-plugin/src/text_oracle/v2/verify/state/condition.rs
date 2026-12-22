@@ -165,6 +165,183 @@ impl Compiler<'_, '_> {
     }
 }
 
+impl Compiler<'_, '_> {
+    // Prove the whole set of endpoints for one binding. Each MIR
+    // Drop must end at its own StorageDead of this exact local.
+    pub(super) fn chain_tail(&self, local: Local, failure: Location, other: &[Location]) -> Option<()> {
+        let drops = scope_exit::direct_drops(self.mir, local);
+        let storage = scope_exit::storage_ends(self.mir, local);
+        let mut required: BTreeSet<_> = other.iter().copied().collect();
+        let TerminatorKind::Drop { target, .. } = self.term(failure)? else {
+            return None;
+        };
+        required.insert(target.start_location());
+        if required.len() != other.len() + 1
+            || storage != required
+            || drops.len() != required.len()
+            || !drops.contains(&failure)
+        {
+            return None;
+        }
+        for d in drops {
+            let TerminatorKind::Drop { target, .. } = self.term(d)? else {
+                return None;
+            };
+            if !required.remove(&target.start_location()) {
+                return None;
+            }
+        }
+        required.is_empty().then_some(())
+    }
+
+    // A preexisting, specific heading on the successful scope end
+    // must not make the failed condition's drop look unconditional.
+    // Keep the heading if it names the same two tests as the move.
+    fn named_chain_end(
+        &self,
+        local: Local,
+        dropped: (&Proven, Location),
+        consumed: (&Proven, Location),
+        final_use: (&Proven, Location),
+        failures: &[(Location, Location)],
+    ) -> Option<()> {
+        let (drop, failed) = dropped;
+        let (movement, moved) = consumed;
+        let (scope, end) = final_use;
+        if scope.domain.body != drop.domain.body
+            || movement.domain.body != drop.domain.body
+            || movement.arm != scope.arm
+            || movement.cue != scope.cue
+            || templates::prefix(movement) != templates::prefix(scope)
+            || !recheck::must_visit(self.mir, moved.block, end.block)
+        {
+            return None;
+        }
+        let Cue::Evaluated {
+            chain, line: None, ..
+        } = scope.cue()?
+        else {
+            return None;
+        };
+        let Cue::All(terms) = chain.as_ref() else {
+            return None;
+        };
+        let [_, (a, b, Cue::Boolean { value: true, .. }), (
+            x,
+            y,
+            Cue::Comparison {
+                value: true,
+                written: Some(_),
+                ..
+            },
+        )] = terms.as_slice()
+        else {
+            return None;
+        };
+        let &[first, second] = failures else {
+            return None;
+        };
+        for ((from, no), site, leg) in [(first, a, b), (second, x, y)] {
+            let TerminatorKind::SwitchInt { discr, targets } = self.term(from)? else {
+                return None;
+            };
+            let yes = targets.target_for_value(1).start_location();
+            if !discr.ty(self.mir, self.tcx).is_bool()
+                || *site != format!("{from:?}")
+                || *leg != format!("{yes:?}")
+                || no != targets.target_for_value(0).start_location()
+                || !self.real_edge(from, yes)
+                || !self.real_edge(from, no)
+                || no == yes
+            {
+                return None;
+            }
+        }
+        self.chain_tail(local, failed, &[end])
+    }
+
+    // Both normal completion and a break happen *after* the move.
+    // On a shared brace, name the comparison separating them. Never
+    // extend this label across a later pass through the same binding.
+    fn split_chain_end(
+        &self,
+        local: Local,
+        failed: Location,
+        moved: Location,
+        normal: (&Proven, Location),
+        proofs: &[Proven],
+    ) -> Option<(String, Location, Location, Location)> {
+        let (p, end) = normal;
+        if p.arm.is_some() || p.cue.is_some() || p.execution.jump.is_some() {
+            return None;
+        }
+        let Fact::StorageEnd { place, .. } = p.fact() else {
+            return None;
+        };
+        let mut jumps = proofs.iter().filter(|q|{
+            q.domain.body==p.domain.body &&
+            matches!(q.execution.jump,Some((_, "break"))) &&
+            matches!(q.fact(),Fact::StorageEnd{place:other,parameter:false,initialized:Some(true)} if other==place)
+        });
+        let jump = jumps.next()?;
+        if jumps.next().is_some()
+            || jump.capture.is_some()
+            || jump.expansion.is_some()
+            || jump.execution.poll.is_some()
+            || jump.execution.phrase.is_some()
+            || jump.both.is_some()
+            || jump.contrast.is_some()
+            || !jump.execution.early_exits.is_empty()
+        {
+            return None;
+        }
+        let MarkWitness::Point(Cut::At(exit)) = jump.domain.witness else {
+            return None;
+        };
+        if !self
+            .mir
+            .source_info(end)
+            .span
+            .source_equal(self.mir.source_info(exit).span)
+        {
+            return None;
+        }
+        self.chain_tail(local, failed, &[end, exit])?;
+        let (test, yes) = jump.arm()?;
+        let Cue::ExitBranch {
+            branch,
+            written,
+            condition,
+            ..
+        } = jump.cue()?
+        else {
+            return None;
+        };
+        if !matches!(condition.as_ref(),Cue::Comparison { written:Some(expr), value:true, slice:None, .. } if expr==written)
+        {
+            return None;
+        }
+        self.check_exit_branch((test, yes), *branch, written, exit)?;
+        let TerminatorKind::SwitchInt { targets, .. } = self.term(test)? else {
+            return None;
+        };
+        let no = targets.target_for_value(0).start_location();
+        if no == yes
+            || !self.real_edge(test, no)
+            || !self.setup_dominates(moved, test)
+            || !self.setup_dominates(moved, exit)
+            || !self.setup_dominates(test, end)
+            || !recheck::must_visit(self.mir, moved.block, test.block)
+            || !recheck::must_visit(self.mir, no.block, end.block)
+            || !matches!(self.single_cue(test,no)?, Cue::Comparison{
+                written:Some(ref expr),value:false,slice:None,..} if expr==written)
+        {
+            return None;
+        }
+        Some((written.clone(), test, no, exit))
+    }
+}
+
 impl<'tcx> State<'_, 'tcx> {
     pub(in super::super) fn condition_exits(
         &mut self,
@@ -177,6 +354,7 @@ impl<'tcx> State<'_, 'tcx> {
         }
         let mut moves = BTreeMap::<Local, Vec<_>>::new();
         let mut ends = BTreeMap::<_, Vec<_>>::new();
+        let mut named = BTreeMap::<_, Vec<_>>::new();
         let mut drops = Vec::new();
         for (i, p) in out.iter().enumerate() {
             let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
@@ -206,6 +384,15 @@ impl<'tcx> State<'_, 'tcx> {
                 {
                     ends.entry(place.id.local).or_default().push((i, at));
                 }
+                Fact::StorageEnd {
+                    place,
+                    parameter: false,
+                    initialized: Some(true),
+                } if place.id.projection.is_empty()
+                    && matches!(p.cue(), Some(Cue::Evaluated { .. })) =>
+                {
+                    named.entry(place.id.local).or_default().push((i, at));
+                }
                 Fact::Drop {
                     place,
                     decision: DropDecision::Direct,
@@ -223,10 +410,11 @@ impl<'tcx> State<'_, 'tcx> {
             }
         }
         for (i, drop, local) in drops {
-            let (Some(&[(j, moved)]), Some(&[(k, end)])) = (
-                moves.get(&local).map(Vec::as_slice),
-                ends.get(&local).map(Vec::as_slice),
-            ) else {
+            let Some(&[(j, moved)]) = moves.get(&local).map(Vec::as_slice) else {
+                continue;
+            };
+            let generic = ends.get(&local);
+            let Some(&[(k, end)]) = generic.or_else(|| named.get(&local)).map(Vec::as_slice) else {
                 continue;
             };
             let Some((bind, rejected)) = c.chain_exits(local, drop, moved, end) else {
@@ -254,12 +442,34 @@ impl<'tcx> State<'_, 'tcx> {
             {
                 continue;
             }
-            let proof=format!("; binding {bind:?}, later tests failing via {rejected:?} drop at {drop:?}, body move at {moved:?}, storage ends {end:?}");
-            for (id, step) in [
-                (i, ChainStep::Failed),
-                (j, ChainStep::Moved),
-                (k, ChainStep::LeftAfterMove(line)),
-            ] {
+            let mut proof=format!("; binding {bind:?}, later tests failing via {rejected:?} drop at {drop:?}, body move at {moved:?}, storage ends {end:?}");
+            if generic.is_none() {
+                if c.named_chain_end(
+                    local,
+                    (&out[i], drop),
+                    (&out[j], moved),
+                    (&out[k], end),
+                    &rejected,
+                )
+                .is_none()
+                {
+                    continue;
+                }
+                // Keep the existing specific success headings at both the move and the end.
+                out[i].execution.chain_step = Some(ChainStep::WithNamedEnd(end));
+                out[i].evidence.push_str(&proof);
+                continue;
+            }
+            let mut last = ChainStep::LeftAfterMove(line);
+            if let Some((written, test, no, exit)) =
+                c.split_chain_end(local, drop, moved, (&out[k], end), out)
+            {
+                proof.push_str(&format!(
+                    "; after move, {test:?} -> {no:?} reaches {end:?}, true breaks"
+                ));
+                last = ChainStep::LeftOnFalse(line, Box::new((written, exit)));
+            }
+            for (id, step) in [(i, ChainStep::Failed), (j, ChainStep::Moved), (k, last)] {
                 let p = &mut out[id];
                 if templates::prefix(p).is_none_or(|s| s == "On this path, ") {
                     p.execution.chain_step = Some(step);
@@ -267,5 +477,182 @@ impl<'tcx> State<'_, 'tcx> {
                 }
             }
         }
+    }
+}
+
+// A residual return in the condition and the ordinary result do not
+// share a cleanup. An interval between those cleanups cannot prove
+// what happens inside the two written blocks. Inspect the blocks and
+// their ordinary exit separately, including every reachable cut.
+impl<'tcx> State<'_, 'tcx> {
+    pub(in super::super) fn chain_owner(
+        &mut self,
+        c: &mut Compiler<'_, 'tcx>,
+        id: &PlaceId,
+        r: &Request,
+        nodes: &[roxmltree::Node<'_, '_>],
+        extra: &marks::Extra<'_>,
+    ) -> Option<(Fact, String, MarkWitness)> {
+        use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
+        use rustc_hir::{def::Res, QPath};
+        let n = *nodes.get(r.node)?;
+        let MarkHandle::Stroke {
+            hash, body, leg, ..
+        } = MarkHandle::parse(n.attribute("data-rv-mark")?)?
+        else {
+            return None;
+        };
+        let (owner, slots) = extra.columns.get(&hash)?;
+        if body != r.domain.body.def_index()
+            || body != *owner
+            || !leg.0.is_empty()
+            || slots.as_slice() != std::slice::from_ref(id)
+            || n.has_attribute("data-rv-part")
+            || n.attribute("data-rv-kind")? != "line"
+            || n.attribute("data-rv-state")? != "full_privilege_uninit"
+            || n.attribute("data-rv-rule")? != "observed"
+            || !id.projection.is_empty()
+            || c.shadowed.contains(&id.local)
+            || !c.mir.args_iter().any(|l| l == id.local)
+            || c.definitions.contains_key(&id.local)
+        {
+            return None;
+        }
+        let captions::Label::Column { place, .. } = c.column_label(n, hash, id, false)? else {
+            return None;
+        };
+        let MarkWitness::DrawnSpan {
+            from: Cut::Before(early),
+            to,
+            ..
+        } = &r.domain.witness
+        else {
+            return None;
+        };
+        let [Cut::Before(stop)] = to.as_slice() else {
+            return None;
+        };
+        let local = c.declaration(id.local)?.id;
+        let mut chains = c.extents.conjunctions.iter().filter_map(|&h| {
+            let hir::Node::Expr(e) = c.tcx.hir_node(h) else {
+                return None;
+            };
+            let ExprKind::If(cond, yes, Some(no)) = e.kind else {
+                return None;
+            };
+            let mut terms = vec![];
+            parts(cond, &mut terms);
+            let ExprKind::Let(init) = terms.first()?.kind else {
+                return None;
+            };
+            let ExprKind::Path(QPath::Resolved(None, q)) = init.init.kind else {
+                return None;
+            };
+            if !matches!(q.res,Res::Local(i) if i==local)
+                || terms.len() < 2
+                || e.span.from_expansion()
+                || ![cond.span,yes.span].iter().any(|s|s.contains(c.mir.source_info(*early).span.source_callsite()))
+                || !e.span.contains(no.span)
+                || !e.span.contains(yes.span)
+                || yes.span.from_expansion()
+                || no.span.from_expansion()
+            {
+                return None;
+            }
+            Some((e, init.pat.span, yes.span, no.span))
+        });
+        let (expr, pat, yes, no) = chains.next()?;
+        if chains.next().is_some() || pat.from_expansion() || c.next.get(early)?.is_empty() {
+            return None;
+        }
+        let mut moved = self
+            .md
+            .moves
+            .iter()
+            .filter(|m| self.md.move_paths[m.path].place.local == id.local);
+        let item = moved.next()?;
+        let field = self.md.move_paths[item.path].place;
+        let part = c.named(field)?;
+        if moved.next().is_some()
+            || field.projection.is_empty()
+            || !pat.contains(c.mir.source_info(item.source).span)
+            || !c.reachable.contains(&item.source)
+            || !item
+                .source
+                .dominates(*early, c.mir.basic_blocks.dominators())
+        {
+            return None;
+        }
+        let row = |s| Some(c.rows.get(&c.tcx.row_of(s).0)?.0);
+        let end = |s| Some(c.rows.get(&c.tcx.end_row_of(s).0)?.0);
+        let a = n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let z = n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+        let arm = if (a, z) == (row(yes)?, end(yes)?) {
+            Some(yes)
+        } else if (a, z) == (row(no)?, end(no)?) {
+            Some(no)
+        } else if a == end(expr.span)? && z == row(c.mir.source_info(*stop).span.source_callsite())?
+        {
+            None
+        } else {
+            return None;
+        };
+        // Another argument can have its own destructor before the
+        // original scrutinee. Follow only the normal return of a
+        // disjoint drop, requiring the same denial at every cut.
+        let mut drops=BTreeSet::new();
+        let mut at=*stop;
+        loop {
+            if a>=z || !drops.insert(at) || !c.reachable.contains(&at){return None}
+            let TerminatorKind::Drop{place,target,..}=c.term(at)? else{return None};
+            if place.as_local()==Some(id.local){break}
+            let next=target.start_location();
+            if place.local==id.local || !c.real_edge(at,next) || !c.mir[next.block].statements.is_empty(){return None}
+            at=next;
+        }
+        let mut cuts = Vec::new();
+        for &at in &c.reachable {
+            if c.mir[at.block].is_cleanup {
+                continue;
+            }
+            let site = c.mir.source_info(at).span.source_callsite();
+            let selected = if let Some(span) = arm {
+                !site.is_dummy() && span.contains(site)
+            } else {
+                drops.contains(&at)
+                    || at.block == stop.block
+                        && at.statement_index < stop.statement_index
+                        && site.lo() >= expr.span.hi()
+            };
+            if selected {
+                cuts.push(MarkWitness::Point(Cut::Before(at)))
+            }
+        }
+        if cuts.is_empty() {
+            return None;
+        }
+        let witness = MarkWitness::Union(cuts);
+        let (fact, proof) = self.access(c, id, &witness)?;
+        let Fact::Access {
+            place: subject,
+            access,
+            ..
+        } = &fact
+        else {
+            return None;
+        };
+        if *subject != place
+            || !matches!(access,Access::Partial{missing,..}|Access::PartMoved{missing:Some(missing),..} if missing==&part)
+        {
+            return None;
+        }
+        Some((
+            fact,
+            format!(
+                "let-chain {:?} moves {:?} at {:?}, {proof}",
+                expr.hir_id, part.id, item.source
+            ),
+            witness,
+        ))
     }
 }

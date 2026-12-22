@@ -54,7 +54,10 @@ impl<'h> Visitor<'h> for Written<'h> {
 }
 
 impl<'tcx> Compiler<'_, 'tcx> {
-    pub(super) fn written_pointer(&self, at: Location) -> Option<&'tcx Expr<'tcx>> {
+    pub(in crate::text_oracle::v2::verify) fn written_pointer(
+        &self,
+        at: Location,
+    ) -> Option<&'tcx Expr<'tcx>> {
         let span = self.mir.source_info(at).span;
         if span.is_dummy() || span.from_expansion() {
             return None;

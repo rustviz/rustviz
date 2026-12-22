@@ -224,6 +224,8 @@ pub(crate) const BRANCH_HALF_W: f64 = 1.75;
 /// rendering style via `determine_owner_line_styles`.
 #[derive(Clone)]
 pub(crate) struct BranchSeg {
+    /// A continuation between two existing dots has no separate text or hit area.
+    pub paint_only: bool,
     pub p1: (f64, f64),
     pub p2: (f64, f64),
     pub state: State,
@@ -246,6 +248,34 @@ fn perp_unit(p1: (f64, f64), p2: (f64, f64)) -> (f64, f64) {
     let len = (dx * dx + dy * dy).sqrt();
     if len < 1e-9 { return (1.0, 0.0); }
     (-dy / len, dx / len)
+}
+
+/// Only the two visible side lines use the miter. Hover bounds stay
+/// perpendicular to the original segment at both ends.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct HollowEnds {
+    pub start: Option<(f64, f64)>,
+    pub end: Option<(f64, f64)>,
+}
+
+/// Intersection of the two left offsets. The right side uses its
+/// negative. Cap the extension at a bend and never reverse a short side.
+pub(crate) fn hollow_turn(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Option<(f64, f64)> {
+    let p = perp_unit(a, b);
+    let q = perp_unit(b, c);
+    let dot = p.0 * q.0 + p.1 * q.1;
+    if !(0.0..1.0 - 1e-9).contains(&dot) {
+        return None;
+    }
+    let s = BRANCH_HALF_W / (1.0 + dot);
+    let extent = s * (p.0 * q.1 - p.1 * q.0).abs();
+    let shortest = (b.0 - a.0)
+        .hypot(b.1 - a.1)
+        .min((c.0 - b.0).hypot(c.1 - b.1));
+    if shortest <= 2.0 * extent {
+        return None;
+    }
+    Some(((p.0 + q.0) * s, (p.1 + q.1) * s))
 }
 
 pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, rows: Option<&SvgRows>) -> Option<(f64, f64)> {
@@ -285,7 +315,7 @@ pub(crate) fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_
 
 /// Whether a segment is drawn dashed (another arm's code runs here, or
 /// the variable has no value yet on this path).
-fn state_is_dashed(state: &State) -> bool {
+pub(crate) fn state_is_dashed(state: &State) -> bool {
     matches!(
         state,
         State::FullPrivilege { s: LineState::Gray | LineState::Uninit }
@@ -327,7 +357,7 @@ fn split_centerline_runs<'a>(segs: &'a [BranchSeg]) -> Vec<Vec<&'a BranchSeg>> {
 /// between adjacent hollow segments where the perpendicular rotates
 /// (e.g. diagonal leading meeting vertical body), plus a transparent
 /// hover polygon per segment.
-fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> (String, Vec<String>) {
+fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, ends: &[HollowEnds]) -> (String, Vec<String>) {
     let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, decorative, column_ids } = *paint;
     let mut svg = String::new();
 
@@ -366,6 +396,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         let svg = &mut lines[chunk_of[i]];
         let dasharray = if *dashed { "4 4" } else { "none" };
         let title = &seg_titles[i];
+        let start = svg.len();
         match style {
             OwnerLine::Solid => svg.push_str(&format!(
                 "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
@@ -373,12 +404,14 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             )),
             OwnerLine::Hollow => {
                 let perp = perp_unit(seg.p1, seg.p2);
+                let normal = (perp.0 * BRANCH_HALF_W, perp.1 * BRANCH_HALF_W);
+                let tips = ends.get(i).copied().unwrap_or_default();
+                let (x1, y1) = tips.start.unwrap_or(normal);
+                let (x2, y2) = tips.end.unwrap_or(normal);
                 for (sign, part) in [(1.0_f64, "side1"), (-1.0, "side2")] {
-                    let ox = perp.0 * sign * BRANCH_HALF_W;
-                    let oy = perp.1 * sign * BRANCH_HALF_W;
                     svg.push_str(&format!(
                         "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                        hash, seg.p1.0 + ox, seg.p1.1 + oy, seg.p2.0 + ox, seg.p2.1 + oy, title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
+                        hash, seg.p1.0 + sign * x1, seg.p1.1 + sign * y1, seg.p2.0 + sign * x2, seg.p2.1 + sign * y2, title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
                     ));
                 }
             }
@@ -389,6 +422,25 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                 hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
             )),
             OwnerLine::Empty => {} // unreachable: filtered before push
+        }
+        if seg.paint_only {
+            let extension = svg.split_off(start);
+            let mut extension = untargeted(&extension);
+            // The dotted loan stroke normally has no inline style.
+            // Make a continuation just as inert as either solid rail.
+            if matches!(style, OwnerLine::Dotted) {
+                extension = strip_attr(&extension, "data-underline-y")
+                    .replace("<line ", "<line style=\"pointer-events: none;\" ");
+            }
+            // A connector spans no independent access interval.
+            // Do not assign it an occurrence on the event ledger.
+            if seg.provenance.is_empty() {
+                for name in ["data-rv-kind", "data-rv-var", "data-rv-state", "data-rv-line",
+                             "data-rv-line-end", "data-rv-row", "data-rv-part", "data-rv-at", "data-underline"] {
+                    extension = strip_attr(&extension, name);
+                }
+            }
+            svg.push_str(&extension);
         }
     }
 
@@ -431,6 +483,8 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
         let svg = &mut lines[chunk_of[wi]];
         let (prev_style, prev_dashed, prev_seg) = &window[0];
         let (curr_style, _, curr_seg) = &window[1];
+        // A release dot already covers the turn into a continuation.
+        if prev_seg.paint_only || curr_seg.paint_only { continue; }
         if !matches!(prev_style, OwnerLine::Hollow) { continue; }
         if !matches!(curr_style, OwnerLine::Hollow) { continue; }
         let prev_perp = perp_unit(prev_seg.p1, prev_seg.p2);
@@ -474,6 +528,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // (`seg_underline_y`); a diagonal, a segment beside another arm's
     // code, or an arm with no lines of its own, nothing (#369).
     for (si, seg) in run.iter().enumerate() {
+        if seg.paint_only { continue; }
         let svg = &mut polys[chunk_of[si]];
         let (dx, dy) = (seg.p2.0 - seg.p1.0, seg.p2.1 - seg.p1.1);
         if dx.abs() < 1e-6 && dy.abs() < 1e-6 { continue; }
@@ -512,13 +567,20 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
     // they are an exit's stub, `data-rv-exit-stub`, for the checks.)
     if decorative {
         for l in &mut lines {
-            *l = strip_attr(&strip_attr(&l.replace(" tooltip-trigger\"", "\""), "data-tooltip-text"), "data-rv-mark")
-                .replace("style=\"", "style=\"pointer-events: none; ").replace("<line ", "<line data-rv-exit-stub=\"true\" ");
+            *l = untargeted(l).replace("<line ", "<line data-rv-exit-stub=\"true\" ");
         }
         for p in &mut polys { p.clear(); }
     }
     let stretches = lines.iter().zip(&polys).map(|(l, p)| format!("{}{}", l, p)).collect();
     (svg, stretches)
+}
+
+/// Pure paint. Keep coordinates and stroke provenance, without a pointer
+/// target, caption or claim on the event ledger.
+fn untargeted(lines: &str) -> String {
+    let plain = lines.replace(" tooltip-trigger\"", "\"");
+    strip_attr(&strip_attr(&plain, "data-tooltip-text"), "data-rv-mark")
+        .replace("style=\"", "style=\"pointer-events: none; ")
 }
 
 /// Every ` name="…"` attribute removed from `svg` (values are escaped: no
@@ -590,11 +652,12 @@ pub(crate) struct ArmPaint<'a> {
 /// Paint an arm's column. It is split into centerline-contiguous runs,
 /// and each run into stretches (see `render_branch_run`), each its own
 /// `branch-group` carrying `group_attrs`. `stop_bar` goes in the last.
-pub(crate) fn paint_arm(paint: &ArmPaint, segs: &[BranchSeg], group_attrs: &str, stop_bar: &str) -> String {
+pub(crate) fn paint_arm(paint: &ArmPaint, segs: &[BranchSeg], group_attrs: &str, stop_bar: &str, mut ends: &[HollowEnds]) -> String {
     let runs = split_centerline_runs(segs);
     let mut stretches: Vec<String> = Vec::new();
     for (run_index, run) in runs.iter().enumerate() {
-        let (joints, run_stretches) = render_branch_run(paint, run, run_index);
+        let (joints, run_stretches) = render_branch_run(paint, run, run_index, ends);
+        if !ends.is_empty() { ends = &ends[run.len()..]; }
         // Joint discs are decorative; they ride with the first stretch.
         let mut run_stretches = run_stretches.into_iter();
         if let Some(first) = run_stretches.next() { stretches.push(joints + &first); }
