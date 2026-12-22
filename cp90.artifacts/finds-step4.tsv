@@ -12,3 +12,38 @@ A-learner	trial	shadow_in_loop_value	8-9	part	false	let-of-outer	You can't use p
 A-learner	trial	threads_join_results	7,8,12	part,handle	misleading	until-new-value-in-loop	You can't use part after this until it gets a new value	next pass is a new variable
 A-learner	trial	option_ref_to_either	5-6	pick	false	holder-after-last-use	pick holds an Option that borrows a and b	the borrows ended on L5
 A-learner	trial	y56	2	v	misleading	compiler-variable	When ? returns early, val isn't used after this	val isn't in the source
+A-learner	today	methods_index_grid	9,15	self.cells	misleading	returned-borrow	This function returns an immutable reference into self.cells	
+A-learner	today	y53	6-8	m,spare	misleading	no-holder	While the mutable borrow of spare lasts	
+A-learner	today	match_if_let_guard_parse	4-5	command	misleading	no-holder	L4's immutable borrow of command can reach here	
+A-learner	today	match_if_let_guard_parse	6	volume	misleading	change-as-first-value	volume now holds an i32	
+A-learner	today	iter_fold_longest_word	2-4	words	misleading	returned-borrow	The return value receives an immutable reference to the target of fold's result	
+A-learner	today	iter_fold_longest_word	11	words	misleading	drop-forbidden	Rust forbids calling Drop::drop directly	
+A-learner	today	iter_fold_longest_word	13-16	text	misleading	no-holder	While the immutable borrow of text from L13 lasts	
+A-learner	today	iter_fold_longest_word	2	best,word	misleading	closure-caller	receives an immutable reference from the caller	
+A-learner	today	vecs_swap_remove_loop	9	i	misleading	change-as-first-value	i now holds a usize	
+A-learner	today	vecs_pop_through_shared	10-12	job.name	misleading	still-holds	job.name still holds a value (behind pop)	
+A-learner	today	vecs_pop_through_shared	9-10	jobs	misleading	no-holder	While the immutable borrow of jobs from L8 lasts	
+A-learner	today	queues_pop_front_or_return	11	name	misleading	moved-not-said	name goes out of scope	
+A-learner	today	y48	5-6	a,b	misleading	no-holder	While the immutable borrow of a lasts	
+A-learner	today	methods_builder_in_branch	12	text	misleading	moved-not-said	goes out of scope	
+A-learner	today	iter_zip_mut_with_continue	12	totals,bonus	misleading	moved-not-said	goes out of scope	
+A-learner	today	strings_trim_shadow	2-6	input	misleading	no-holder	While L2's immutable borrow of input from L1 lasts	
+A-learner	today	strings_trim_shadow	17	raw	misleading	moved-not-said	goes out of scope	
+A-learner	today	lets_chain_drops_payload	7	w	misleading	moved-not-said	When ... w goes out of scope	
+A-learner	today	y36	11	self.score	misleading	returned-borrow	the Some payload of the return value receives a mutable reference	
+A-learner	today	y36	18-19	g	misleading	no-holder	While the mutable borrow of g from L16 lasts	
+A-learner	today	threads_arc_try_unwrap	13	returned	misleading	drop-forbidden	Rust forbids calling Drop::drop directly	
+A-learner	today	threads_arc_try_unwrap	20	log,worker,returned	misleading	moved-not-said	goes out of scope	
+A-learner	today	question_map_err_in_loop	5	sum	misleading	change-as-first-value	sum now holds an i32	
+A-learner	today	threads_join_results	13	total	misleading	change-as-first-value	total now holds an i32	
+A-learner	today	threads_join_results	9,16,18	part,handle,parts	misleading	moved-not-said	goes out of scope	
+A-learner	today	option_ref_to_either	4-5	a,b	misleading	no-holder	While the immutable borrow of a lasts	
+A-learner	today	option_ref_to_either	8	a	misleading	moved-not-said	goes out of scope	
+A-learner	today	jumps_break_outer	4-12	grid	misleading	no-holder	While the immutable borrow of grid from L4 lasts	
+A-learner	today	option_if_let_else_if_let	7,10	address,number	misleading	moved-not-said	goes out of scope	
+A-learner	today	generics_keep_or	19	name	misleading	moved-not-said	goes out of scope	
+A-learner	today	queues_rotate_until	7	turn	misleading	change-as-first-value	turn now holds	
+A-learner	today	queues_rotate_until	12	player	misleading	copy-as-borrow	the immutable borrow of *player starts here ... player goes out of scope	
+A-learner	today	shadow_in_loop_value	3-15	line	misleading	no-holder	While L3's immutable borrow of line from L2 lasts	
+A-learner	today	y56	2	v	false	condition-lost	By the end of this reborrow, the function has finished using parameter v directly	
+A-learner	today	lets_late_init_else_returns	13	engine	misleading	condition-lost	Execution returns at L10 without initializing engine	
