@@ -40,8 +40,6 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Dashed("moved", 7, 9), Dashed("nested", 13, 15), Dashed("maybe_nested", 53, 55), Notch("moved", 7), Notch("moved", 9)],
         // Right: "When (*right)? fails, *right was moved out: Rust only frees right's Box."
         known_wrong: &[("right@L78:dot", "When one ? succeeds and the next fails, Rust checks a drop flag and drops *right only if it still holds a value.")],
-        // The second dot on L52 stands between the lanes.
-        known_wrong_lines: &[NoLooseDot("maybe_nested", 52)],
         ..PROGRAM
     },
     // &Ok(N) of a const is 'static, so nothing is dropped after the call.
@@ -589,6 +587,586 @@ pub const PROGRAMS: &[Program] = &[
         // Right: "While p.1 is borrowed immutably through h.a, …"
         known_wrong: &[("p@L6-7:line", "While p.1 is borrowed immutably through other")],
         known_wrong_lines: &[NoLooseDot("other", 7)],
+        ..PROGRAM
+    },
+    // `break 'b` leaves the block before s gets its new value, so after the
+    // block s holds one only when c is false.
+    Program {
+        id: "rv3_issues/1771_labeled_break_value_skips_assign",
+        must_contain: &[
+            ("s@L7:dot", "When c is false, s now owns a String"),
+            ("flag@L6:dot", "When c is true, flag now holds a bool."),
+            ("s@L11:dot", "drops s only if it still holds a value."),
+        ],
+        must_not_contain: &[("s@L7:dot", "drops the old value")],
+        lines: &[Unusable("s", 3, 7), Usable("s", 7, 8), Dashed("s", 8, 11), NoNotch("s", 7), NoNotch("s", 11)],
+        ..PROGRAM
+    },
+    // x keeps the copy of h.r's old reference, so a stays borrowed through x,
+    // also after h is overwritten.
+    Program {
+        id: "rv3_issues/1772_copied_out_of_old_holder",
+        must_contain: &[
+            ("h.r>x@L6:arrow", "Copy from the immutable reference in h.r to x."),
+            ("x>a@L8:arrow", "The immutable borrow of a ends when the call in println! returns."),
+            ("h.r>b@L8:arrow", "The immutable borrow of b ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("a@L7:dot", "ends"), ("a@L8:dot", "h.r")],
+        absent_marks: &["h.r>a@L"],
+        lines: &[ReadOnly("a", 5, 8), ReadOnly("b", 7, 8), ReadOnly("x", 6, 8), Usable("a", 8, 9), Usable("b", 8, 9)],
+        ..PROGRAM
+    },
+    // set gets a mutable reference to one element of slots, not to slots. The
+    // reference it stores there keeps t borrowed until the last read.
+    Program {
+        id: "rv3_issues/1776_indexed_setter_empty_slot",
+        note: "after L6 slots still borrows t: drop(t) is E0505 there",
+        must_contain: &[
+            ("slots@L5:dot", "element of slots starts here."),
+            ("slots>t@L7:arrow", "The immutable borrow of t ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("slots@L5:dot", "borrow of slots")],
+        lines: &[ReadOnly("t", 5, 7), Usable("t", 7, 8), Usable("slots", 4, 8)],
+        // Right: "println!'s borrow of t ends when the call returns. t stays borrowed by slots."
+        known_wrong: &[("t@L6:dot", "The immutable borrow of t ends when the call in println! returns.")],
+        ..PROGRAM
+    },
+    // H has a destructor that may read its reference. So b's borrow lasts until
+    // the old h is dropped: by drop(h) in one arm, by the write on L14 in the other.
+    Program {
+        id: "rv3_issues/1778_drop_holder_moved_in_rhs",
+        note: "h.0 is only written on L14, after the arms; and drop(h) doesn't call Drop::drop by name",
+        must_contain: &[
+            ("b@L9:dot", "When c is true, the immutable borrow of b ends when drop returns."),
+            ("h@L14:dot", "drops h only if it still holds a value."),
+            ("b@L10:dot", "When c is true, push borrows b mutably"),
+        ],
+        must_not_contain: &[("b@L13:dot", "ends"), ("b@L7:dot", "ends")],
+        lines: &[ReadOnly("b", 7, 8), Usable("b", 14, 16), ReadOnly("a", 14, 16), NoNotch("h", 14), Notch("h", 16)],
+        known_wrong: &[
+            // Right: nothing on L8. On L14: "h.0 now holds an immutable reference to a."
+            ("h.0@L8:dot", "When c is true, h.0 receives an immutable reference to a."),
+            // Right: only "When c is true, move from h to drop."
+            ("h>drop@L9:arrow", "Rust forbids calling Drop::drop directly."),
+        ],
+        ..PROGRAM
+    },
+    // vec! takes loop_s and call_s: once in the vector, they aren't dropped by name.
+    Program {
+        id: "rv3_issues/1779_vec_macro_loop_and_closure_elements",
+        must_contain: &[
+            ("lv@L3:dot", "lv[0] receives the value moved from loop_s."),
+            ("lv@L3:dot", "lv[2] now owns a String moved from String::from's result."),
+            ("call_s@L8:dot", "call_s's resource has moved."),
+            ("cv@L8:dot", "cv[2] receives the value moved from call_s."),
+        ],
+        must_not_contain: &[("call_s@L12:dot", "dropped"), ("loop_s@L5:dot", "dropped"), ("cv@L11:dot", "receives")],
+        lines: &[Unusable("loop_s", 3, 5), Unusable("call_s", 8, 12), Arrow("loop_s", "lv", 3), Arrow("call_s", "cv", 8), Notch("lv", 5)],
+        ..PROGRAM
+    },
+    // This String is the program's own, in the module other: not std's.
+    Program {
+        id: "rv3_issues/1781_user_string_from",
+        note: "String::from is another function: std's",
+        must_contain: &[("s>t@L9:arrow", "Move from s to t.")],
+        must_not_contain: &[("s@L10:dot", "dropped"), ("t@L10:dot", "dropped")],
+        lines: &[Arrow("other::String::from", "s", 8), Unusable("s", 9, 11), Usable("t", 9, 10), NoNotch("t", 10)],
+        known_wrong: &[
+            // Right: "s receives the value returned by other::String::from."
+            ("other::String::from>s@L8:arrow", "s receives the value returned by String::from."),
+            // Right: "s now owns an other::String."
+            ("s@L8:dot", "s now owns a String."),
+        ],
+        ..PROGRAM
+    },
+    // The path splits where the pattern is tested, on L4, not at the brace.
+    // Only when both tests match is s moved.
+    Program {
+        id: "rv3_issues/1782_iflet_brace_own_line",
+        must_contain: &[
+            ("s@L7:dot", "When both tests match Some, s's resource has moved to _t."),
+            ("v@L12:dot", "When Rust matches None, the immutable borrow of v ends here."),
+            ("v@L10:dot", "the immutable borrow of v ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("s@L4:dot", "move")],
+        lines: &[Leads("s", 2, 4), Leads("s", 4, 6), Usable("s", 2, 6), Dashed("s", 12, 14), NoNotch("s", 14), ReadOnly("x", 4, 9), Usable("v", 12, 14)],
+        ..PROGRAM
+    },
+    // *b was moved out, so b = Box::new(…) only frees the old Box. In the
+    // other arm the Box is freed at the return.
+    Program {
+        id: "rv3_issues/1787_box_emptied_return_if",
+        note: "when c is true the old Box is freed, else b's Box at the return: a drop on every path",
+        must_contain: &[
+            ("Box::new>b@L5:arrow", "When early is true and c is true, the value returned by Box::new moves to b."),
+            ("b@L5:dot", "When early is true and c is true, Rust runs the Box destructor for the old value in b."),
+            ("q>caller@L5:arrow", "When early is true and c is false, move from q to the return value."),
+            ("q@L7:dot", "When early is false, q's resource has moved."),
+        ],
+        must_not_contain: &[("Box::new>b@L2:arrow", "early")],
+        lines: &[Dashed("b", 3, 4), Dashed("b", 6, 8), Usable("q", 6, 7), Usable("_old", 6, 8), Unusable("q", 7, 8)],
+        known_wrong_lines: &[Notch("b", 5)],
+        ..PROGRAM
+    },
+    // The loop may give s a value or not. If it did, that value is dropped by
+    // the next assignment, not at the end of the scope.
+    Program {
+        id: "known_bugs/1789_join_after_arm_loop",
+        note: "every path arrives there, so there is no other path to tell it from",
+        must_contain: &[
+            ("s@L10:dot", "Rust checks a drop flag and drops s only if it still holds a value."),
+            ("t@L22:dot", "Rust checks a drop flag and drops t only if it still holds a value."),
+            ("s@L12:dot", "Its resource is dropped."),
+            ("items>(temporary)@L6:arrow", "When c is true, move from items to the for loop."),
+        ],
+        must_not_contain: &[("s@L8:dot", "dropped"), ("t@L19:dot", "dropped"), ("s@L9:dot", "goes out of scope")],
+        lines: &[Dashed("s", 9, 10), Usable("s", 10, 12), Dashed("t", 21, 22), Usable("t", 22, 23), NoNotch("s", 10), Notch("s", 12), Dashed("items", 9, 12)],
+        // Right: "s now owns a String moved from String::from's result."
+        known_wrong: &[("s@L10:dot", "On this path, s receives the result of String::from.")],
+        ..PROGRAM
+    },
+    // `stop && {…}` may skip the assignment: after it s is empty when c was
+    // true and stop is false. Both drops need a flag.
+    Program {
+        id: "rv3_issues/1791_short_circuit_assign",
+        note: "the move comes first, then the paths join",
+        must_contain: &[
+            ("s@L4:dot", "When stop is true, Rust checks a drop flag and drops s only if it still holds a value."),
+            ("s@L6:dot", "drops s only if it still holds a value."),
+        ],
+        must_not_contain: &[("s@L4:dot", "drops the old value")],
+        lines: &[Dashed("s", 3, 6), NoNotch("s", 4), NoNotch("s", 6), Usable("c", 1, 6)],
+        // Right: "When c is true, s's resource has moved into drop. After the if, you can't use s."
+        known_wrong: &[("s@L3:dot", "Only some incoming paths leave it initialized, so you can't read it. When c is true, s's resource has moved into drop.")],
+        ..PROGRAM
+    },
+    // g refers to a part of make's result. That result lives in a temporary,
+    // which is dropped at the end of each pass, and also when Err ends the loop.
+    Program {
+        id: "rv3_issues/1792_while_let_failed_pattern_temp",
+        must_contain: &[
+            ("g@L5:dot", "The reference in g points to the Ok part of the result of make in a temporary."),
+            ("(temporary)@L7:dot", "On each pass, Rust drops this temporary here."),
+            ("(temporary)@L7:dot", "After the loop ends on Err, Rust drops this temporary here."),
+        ],
+        lines: &[Notch("(temporary)", 7), Arrow("(temporary)", "g", 5), ReadOnly("g", 5, 6), Unusable("g", 6, 8)],
+        ..PROGRAM
+    },
+    // The break moves a or b out as the loop's value, and drops the other one
+    // there. On L6 both are dropped only at the end of a pass without the break.
+    Program {
+        id: "rv3_issues/1794_break_value_if_drops",
+        note: "with c true, L5 has told already what happens to a, and to b",
+        must_contain: &[
+            ("a>n@L6:arrow", "When c is true and d is true, move from a to n."),
+            ("b>n@L6:arrow", "When c is true and d is false, move from b to n."),
+            ("a@L5:dot", "When c is true and d is false, Rust drops a here."),
+            ("b@L5:dot", "When c is true and d is true, Rust drops b here."),
+            ("a@L6:dot", "When c is false, a goes out of scope. Its resource is dropped."),
+        ],
+        must_not_contain: &[("n@L6:dot", "moved"), ("a@L5:dot", "caller")],
+        lines: &[Usable("a", 3, 6), Usable("b", 4, 6), Usable("n", 6, 8)],
+        // Right: only the sentence for c false.
+        known_wrong: &[("a@L6:dot", "When c is true, Rust checks a drop flag and drops a only if it still holds a value.")],
+        ..PROGRAM
+    },
+    // A guard runs although its arm never does: both assignments happen when k
+    // is 0, and each drops the String before.
+    Program {
+        id: "rv3_issues/1795_two_failing_guards_assign",
+        note: "a reader sees a guard that ends in `false`, not a constant that is tested",
+        must_contain: &[
+            ("z@L4:dot", "When 0 matches, Rust drops the old value in z before replacing it."),
+            ("z@L5:dot", "Rust drops the old value in z before replacing it."),
+            ("z@L6:call", "println! borrows z immutably for formatting."),
+        ],
+        must_not_contain: &[("z@L6:dot", "When")],
+        lines: &[Usable("z", 2, 8), Notch("z", 4), Notch("z", 5), Leads("z", 2, 4)],
+        // Right: "When k is 0 and the first guard is false, …"
+        known_wrong: &[("z@L5:dot", "When k == 0 and the Boolean constant tests false")],
+        ..PROGRAM
+    },
+    // When c is true, r is either given y or not used again. Both ways the
+    // borrow of x is over before push, whatever d is.
+    Program {
+        id: "rv3_issues/1796_dead_loan_maybe_reassign",
+        must_contain: &[
+            ("x@L3:dot", "When c is true, the immutable borrow of x created for r ends here."),
+            ("x@L10:dot", "In the else branch, the immutable borrow of x created for r ends when the call in println! returns."),
+            ("y@L7:dot", "When c is true and d is true, the immutable borrow of y ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("x@L4:dot", "for r"), ("x@L3:dot", "line 6")],
+        lines: &[ReadOnly("x", 2, 3), Usable("x", 11, 12), Usable("y", 11, 12), Arrow("r", "x", 10), Arrow("r", "y", 7)],
+        ..PROGRAM
+    },
+    // pick returns only one of the references in its array. The signature ties
+    // both to the result, so a and b stay borrowed while r is used.
+    Program {
+        id: "rv3_issues/1797_aggregate_arg",
+        note: "the source says xs[0], and a reader has to know which element that is",
+        must_contain: &[
+            ("a@L6:dot", "The immutable borrow of a ends when the call in println! returns."),
+            ("b@L6:dot", "The immutable borrow of b ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("xs@L1:dot", "copies xs"), ("r@L5:dot", "a and b"), ("xs@L1:dot", "by the caller")],
+        lines: &[ReadOnly("a", 5, 6), ReadOnly("b", 5, 6), Usable("a", 6, 7), Usable("b", 6, 7), Arrow("r", "a", 6), Arrow("r", "b", 6)],
+        // Right: "This copies *xs[0]."
+        known_wrong: &[("xs@L1:dot", "This copies the value behind the indexed element of xs.")],
+        ..PROGRAM
+    },
+    // reset can put another reference into r. In the else r is a shared
+    // reference that may still be a's, so a stays borrowed there.
+    Program {
+        id: "rv3_issues/1802_letchain_mut_of_ref_local",
+        note: "o has to be Some and reset has to return true: that is the path",
+        must_contain: &[
+            ("r@L5:dot", "When Rust matches Some, reset borrows r mutably (requires mut on r) until the call returns."),
+            ("a@L8:dot", "The immutable borrow of a created for r ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("r@L5:dot", "writes"), ("r@L4:dot", "mutable reference to a")],
+        lines: &[ReadOnly("a", 4, 5), ReadOnly("r", 7, 8), Usable("a", 9, 10), Arrow("r", "a", 8)],
+        // Right: "When Some matches and reset returns true, the immutable borrow of a created for r ends here."
+        known_wrong: &[("a@L5:dot", "On this path, the immutable borrow of a created for r ends here.")],
+        ..PROGRAM
+    },
+    // The arm `1` never runs, since `_` takes everything. Rustc still counts
+    // its move: s can't be used on L9, and is dropped on L10.
+    Program {
+        id: "rv3_issues/1804_arm_shadowed_by_wildcard",
+        note: "no path moves s, and nothing on the page says that the arm never runs",
+        must_contain: &[("s@L10:dot", "Rust drops s here.")],
+        must_not_contain: &[("s@L10:dot", "only if")],
+        lines: &[Dashed("s", 8, 10), Notch("s", 10), Usable("s", 2, 5)],
+        // Right: "The second arm never runs, but it moves s, so rustc doesn't let you read s here."
+        known_wrong: &[("s@L8-10:line", "s may have been moved out on an earlier path, so you can't read it here.")],
+        ..PROGRAM
+    },
+    // The else never runs, since the pattern always matches: its assignment
+    // isn't told as one that happens. s is empty from L6 on.
+    Program {
+        id: "rv3_issues/1804_imaginary_else_assigns",
+        note: "one scope end told in two sentences; and s has no value on any path, so `may` is too little",
+        must_contain: &[("s@L12:dot", "Nothing is left to drop."), ("s@L5:dot", "When c is true, s's resource has moved into drop.")],
+        absent_marks: &["s@L9:dot", "String::new>s@L9"],
+        lines: &[Unusable("s", 2, 4), Dashed("s", 6, 12), NoNotch("s", 12)],
+        known_wrong: &[
+            // Right: only "s goes out of scope. Nothing is left to drop."
+            ("s@L12:dot", "The scope for s ends here. s goes out of scope."),
+            // Right: "s has no value here: it was moved on L5, or never got one."
+            ("s@L6-7:line", "s may have been moved out on an earlier path, so you can't read it here."),
+        ],
+        ..PROGRAM
+    },
+    // Every path that runs assigns s, but rustc also counts an else that never
+    // runs. So s can't be used after the if, and is always dropped.
+    Program {
+        id: "rv3_issues/1804_imaginary_path_only_unassigned",
+        note: "s has a value on every path that runs, as the drop on L7 says",
+        must_contain: &[("s@L4:dot", "s now owns a String"), ("s@L7:dot", "Rust drops s here.")],
+        must_not_contain: &[("s@L7:dot", "only if")],
+        lines: &[Dashed("s", 5, 7), Notch("s", 7), Unusable("s", 2, 4), Usable("s", 4, 5)],
+        // Right: "s has a value here, but rustc doesn't let you read it: it also counts an else that never runs."
+        known_wrong: &[("s@L5-7:line", "s may have no value here.")],
+        ..PROGRAM
+    },
+    // The first pattern always matches, so x is t.0. t.1 keeps its String and
+    // is dropped with t, but rustc doesn't let you read it.
+    Program {
+        id: "rv3_issues/1804_or_pattern_irrefutable_first",
+        note: "t.1 is moved on no path, as the drop on L5 says",
+        must_contain: &[("t.0>x@L3:arrow", "Move from t.0 to x."), ("t.1@L5:dot", "Rust drops t.1 here."), ("t@L5:dot", "Rust drops t.1.")],
+        must_not_contain: &[("t.0>x@L3:arrow", "t.1")],
+        absent_marks: &["t.1>x@L3:arrow"],
+        lines: &[Dashed("t.1", 3, 5), Notch("t.1", 5), Unusable("t.0", 3, 5)],
+        // Right: "The second pattern never runs, but it moves t.1, so rustc doesn't let you read it here."
+        known_wrong: &[("t.1@L3-5:line", "t.1 may have been moved out on an earlier path, so you can't read it here.")],
+        ..PROGRAM
+    },
+    // Both alternatives move both Strings, so neither field has a value after
+    // the match, and nothing is left to drop.
+    Program {
+        id: "rv3_issues/1804_or_pattern_sibling_bindings",
+        must_contain: &[
+            ("t.1>x@L3:arrow", "With the first pattern"),
+            ("t.1>y@L3:arrow", "With the second pattern"),
+            ("t.2>y@L3:arrow", "With the first pattern"),
+            ("t.2>x@L3:arrow", "With the second pattern"),
+            ("t@L5:dot", "Nothing is left to drop."),
+        ],
+        must_not_contain: &[("t@L5:dot", "only if"), ("t@L5:dot", "Rust drops")],
+        lines: &[Usable("t.1", 1, 3), Usable("t.2", 1, 3), Unusable("t.1", 3, 5), Unusable("t.2", 3, 5), NoNotch("t.1", 5), NoNotch("t.2", 5)],
+        ..PROGRAM
+    },
+    // x is empty at the end on both paths: moved out, or never assigned.
+    // Nothing is dropped.
+    Program {
+        id: "rv3_issues/1804_runtime_moved_or_unassigned",
+        must_contain: &[("String::new>x@L4:arrow", "When c is true"), ("x>drop@L6:arrow", "When c is true"), ("x@L10:dot", "Nothing is left to drop.")],
+        must_not_contain: &[("x@L10:dot", "Rust drops"), ("x@L10:dot", "only if")],
+        lines: &[Unusable("x", 2, 4), Usable("x", 4, 6), Unusable("x", 6, 10), Dashed("x", 8, 10), NoNotch("x", 10)],
+        ..PROGRAM
+    },
+    // r still holds its mutable reference while shared borrows r, but r is only
+    // borrowed, and n stays mutably borrowed.
+    Program {
+        id: "rv3_issues/1810_deref_deref_mut_ref",
+        note: "**s += 1 writes to n, and n's dot on that line says nothing",
+        must_contain: &[
+            ("s@L5:dot", "This assignment writes a new value to **s."),
+            ("n@L6-7:line", "keeps the mutable borrow of n active"),
+            ("r@L6-7:line", "you can't move r, change it or borrow it mutably"),
+        ],
+        must_not_contain: &[("r@L6-7:line", "r holds an immutable reference")],
+        lines: &[Unusable("n", 3, 7), Usable("n", 7, 9), Unusable("r", 4, 5), Usable("r", 5, 6), ReadOnly("r", 6, 7), Arrow("shared", "r", 7)],
+        // Right: "This writes a new value to n through s."
+        known_wrong_lines: &[Told("n", 5)],
+        ..PROGRAM
+    },
+    // The first a loses a[0] to s, so only a[1] is dropped. The second a is
+    // dropped as a whole.
+    Program {
+        id: "rv3_issues/1812_same_name_blocks_arrays",
+        note: "a[1] is dropped on L2 on the only path, and the dot has no notch",
+        must_contain: &[("a>s@L2:arrow", "Move from a[0] to s."), ("a@L2:dot", "Rust drops a[1]."), ("a@L3:dot", "Its resource is dropped.")],
+        must_not_contain: &[("a@L2:dot", "Its resource is dropped."), ("a@L3:dot", "Rust drops a[1].")],
+        lines: &[Notch("a", 3)],
+        known_wrong_lines: &[Notch("a", 2)],
+        ..PROGRAM
+    },
+    // drop(*b) takes the String, so only the first Box's allocation is freed.
+    // The second Box is dropped with its String.
+    Program {
+        id: "rv3_issues/1813_same_name_blocks_boxes",
+        must_contain: &[
+            ("b>drop@L2:arrow", "Move from *b to drop."),
+            ("b@L2:dot", "Rust frees the Box allocation for b without dropping its contents."),
+            ("b@L3:dot", "Its resource is dropped."),
+        ],
+        must_not_contain: &[("b@L2:dot", "Its resource is dropped."), ("b@L3:dot", "without dropping its contents")],
+        lines: &[Notch("b", 2), Notch("b", 3)],
+        ..PROGRAM
+    },
+    // u keeps c borrowed until the println!. push gets the reference: rc isn't
+    // copied, and c isn't moved.
+    Program {
+        id: "rv3_issues/1823_explicit_reborrow_of_mut",
+        must_contain: &[
+            ("rc@L5:call", "passes an immutable reborrow to push"),
+            ("u>c@L6:arrow", "The mutable borrow of c ends when the call in println! returns."),
+        ],
+        must_not_contain: &[("rc@L5:dot", "cop"), ("rc@L5:call", "cop"), ("c@L6:dot", "moved")],
+        lines: &[Unusable("c", 4, 6), Usable("c", 6, 7), ReadOnly("rc", 4, 5), Notch("c", 7), Arrow("u", "c", 6)],
+        ..PROGRAM
+    },
+    // Each lender keeps its own kind of borrow: a20 mutable, b20 immutable. The
+    // Options may hold a reference to one of two or three Strings.
+    Program {
+        id: "known_bugs/1823_shared_ref_of_mut_hedge",
+        must_contain: &[
+            ("a20@L43-44:line", "a20 is mutably borrowed"),
+            ("b20@L43-44:line", "b20 is borrowed immutably"),
+            ("o18>a18@L31:arrow", "mutable borrow of a18"),
+            ("o18>b18@L31:arrow", "immutable borrow of b18"),
+            ("o23>a23@L62:arrow", "mutable borrow of a23"),
+            ("o23>b23@L62:arrow", "immutable borrow of b23"),
+            ("q24@L69:dot", "The immutable borrow of q24 ends"),
+        ],
+        must_not_contain: &[("b20@L44:dot", "The mutable borrow"), ("b18@L31:dot", "possible mutable"), ("q24@L69:dot", "The mutable borrow")],
+        lines: &[
+            Unusable("a18", 29, 31), ReadOnly("b18", 30, 31), Usable("a18", 31, 45),
+            Unusable("a20", 41, 44), ReadOnly("b20", 41, 44), Usable("a20", 44, 45),
+            Unusable("a23", 60, 62), ReadOnly("b23", 61, 62), ReadOnly("c23", 61, 62),
+            Unusable("p24", 68, 69), ReadOnly("q24", 66, 69),
+        ],
+        ..PROGRAM
+    },
+    // Every arm lends its own String, in its own way. r17 lets go of a17 when
+    // it takes b17. r8 is an immutable reference, so r8.x can't be changed.
+    Program {
+        id: "known_bugs/1823_shared_ref_of_mut_siblings",
+        note: "a9 is a String, without parts",
+        must_contain: &[
+            ("a9@L97:dot", "When flag is true, the mutable borrow of a9 starts here"),
+            ("e9@L97:dot", "In the else branch, the immutable borrow of e9 starts here."),
+            ("b12@L120:dot", "In the else branch, the immutable borrow of b12 starts here."),
+            ("p10@L108:dot", "ends when flag is false"),
+            ("a17@L151:dot", "The mutable borrow of a17 ends here."),
+            ("r17@L151:dot", "r17 receives an immutable reference to b17."),
+        ],
+        must_not_contain: &[("b12@L122:dot", "possible mutable"), ("e9@L98:dot", "possible mutable")],
+        lines: &[
+            Unusable("a9", 97, 98), ReadOnly("e9", 97, 98), ReadOnly("b12", 121, 122),
+            Usable("a17", 151, 154), ReadOnly("b17", 151, 153), Usable("b17", 153, 154), Unusable("a8", 91, 94), ReadOnly("r8.x", 91, 93),
+        ],
+        // Right: "While the mutable borrow of a9 lasts, you can't use a9."
+        known_wrong: &[("a9@L97-98:line", "you can't use a9 as a whole")],
+        ..PROGRAM
+    },
+    // The iterator adapters keep the Vecs borrowed until the loop ends, each in
+    // its own way.
+    Program {
+        id: "adapter_loops_on_mut_1066",
+        note: "*x += *y changes *a, and a's dot on that line says nothing",
+        must_contain: &[
+            ("self.a@L10:dot", "After the loop, the mutable borrow of self.a ends here."),
+            ("self.b@L10:dot", "After the loop, the immutable borrow of self.b ends here."),
+            ("b@L22:dot", "After the loop, the immutable borrow of *b ends here."),
+            ("b@L29:dot", "After the loop, the mutable borrow of *b ends here."),
+            ("v@L39:dot", "After the loop, the mutable borrow of *v ends here."),
+        ],
+        lines: &[
+            Unusable("self.a", 8, 10), ReadOnly("self.b", 8, 10), Usable("self.a", 10, 12), Usable("self.n", 8, 12),
+            Unusable("a", 20, 22), ReadOnly("b", 20, 22), Usable("b", 22, 23),
+            Unusable("a", 26, 29), Unusable("b", 26, 29), Unusable("v", 32, 34), Unusable("v", 37, 39),
+        ],
+        // Right: "On each pass, this writes a new value to *a through x."
+        known_wrong_lines: &[Told("a", 21)],
+        ..PROGRAM
+    },
+    // z borrows y, the reference, not x. *z = &c makes y point to c.
+    Program {
+        id: "advanced_deref",
+        must_contain: &[
+            ("y>z@L5:arrow", "z receives a mutable reference to y"),
+            ("y@L6:dot", "Writing through z makes y point to c."),
+            ("c@L7:dot", "The immutable borrow of c ends"),
+        ],
+        absent_marks: &["x>z@L5:arrow"],
+        lines: &[ReadOnly("x", 4, 7), Unusable("y", 5, 7), ReadOnly("c", 6, 7), Solid("c", 7, 10), Solid("x", 7, 8), ReadOnly("x", 8, 9)],
+        ..PROGRAM
+    },
+    // y never uses its reference to x, so x is free before y borrows c.
+    Program {
+        id: "advanced_deref2",
+        must_contain: &[("x@L3:dot", "The mutable borrow of x created for y ends here."), ("y@L5:dot", "y receives a mutable reference to c.")],
+        must_not_contain: &[("y@L5:dot", "moved")],
+        lines: &[Usable("x", 3, 9), Usable("c", 4, 5), Unusable("c", 5, 8), Usable("c", 8, 9), Usable("y", 5, 8)],
+        ..PROGRAM
+    },
+    // *b = *d makes a point to y. b is read on L12, and then its borrow of a
+    // ends. x stays borrowed until then as well.
+    Program {
+        id: "advanced_deref3",
+        note: "the dot stands beside no line of d, which ends on L11",
+        must_contain: &[
+            ("a@L11:dot", "This writes a new value to a through b."),
+            ("b@L12:dot", "println! borrows **b immutably for formatting."),
+            ("a@L12:dot", "The mutable borrow of a created for b ends here."),
+            ("c@L11:dot", "The mutable borrow of c created for d ends here."),
+        ],
+        lines: &[ReadOnly("x", 5, 12), ReadOnly("y", 8, 12), Unusable("a", 6, 12), Unusable("c", 9, 11), Arrow("d", "b", 11)],
+        // Right: no dot on L12: d isn't used there.
+        known_wrong_lines: &[NoLooseDot("d", 12)],
+        ..PROGRAM
+    },
+    // The references inside an enum value are lent, not moved: h gets reborrows
+    // of *a and *b.
+    Program {
+        id: "aggregate_alias_1657",
+        note: "b is borrowed until the write on L22 has happened. No arrow shows that h gets its references from a and b",
+        must_contain: &[
+            ("aliased@L5:dot", "receives an immutable reference to x"),
+            ("h@L19:dot", "receives an immutable reference to *a."),
+            ("h@L19:dot", "receives a mutable reference to *b."),
+            ("a@L20:dot", "last direct use of a"),
+        ],
+        must_not_contain: &[("a@L19:dot", "moved"), ("b@L19:dot", "moved")],
+        lines: &[ReadOnly("x", 5, 6), ReadOnly("a", 19, 21), Unusable("b", 19, 21), Usable("b", 21, 22)],
+        // Right: "This writes a new value to y through b. The mutable borrow of y created for b ends here."
+        known_wrong: &[("y@L22:dot", "The mutable borrow of y created for b ends here. This writes a new value to y through b.")],
+        known_wrong_lines: &[Arrow("a", "h", 19), Arrow("b", "h", 19)],
+        ..PROGRAM
+    },
+    // rustc tracks a copied tuple, struct or array as a whole: every lender
+    // stays borrowed until the last use of any part.
+    Program {
+        id: "aggregate_hold_end_1941",
+        note: "items[1] is always &c. EMPTY's name is printed over flag's line",
+        must_contain: &[
+            ("a@L11:dot", "The immutable borrow of a ends"),
+            ("a@L22:dot", "The immutable borrow of a created for pair.0 ends here."),
+            ("a@L38:dot", "The immutable borrow of a ends here."),
+            ("a@L61:dot", "When flag is true"),
+            ("b@L61:dot", "In the else branch"),
+        ],
+        lines: &[
+            ReadOnly("a", 8, 11), ReadOnly("b", 8, 11), Usable("a", 11, 14),
+            ReadOnly("a", 19, 22), ReadOnly("b", 19, 22), Usable("a", 22, 25),
+            ReadOnly("a", 35, 38), ReadOnly("b", 35, 38), ReadOnly("a", 47, 51), ReadOnly("b", 47, 51), ReadOnly("c", 47, 51),
+            ReadOnly("c", 98, 104), ReadOnly("a", 118, 120), ReadOnly("a", 127, 130), ReadOnly("b", 127, 130),
+            ReadOnly("a", 183, 187), Unusable("data", 195, 199), Usable("data", 199, 200),
+        ],
+        // Right: "Copy from the immutable reference in items[1] to second."
+        known_wrong: &[("items>second@L62:arrow", "the indexed element of items")],
+        known_wrong_lines: &[HeaderClear("EMPTY")],
+        ..PROGRAM
+    },
+    // The first loop keeps second borrowed until it ends, and the second loop
+    // keeps first borrowed. Then second is lent once more.
+    Program {
+        id: "aggregate_iterator_controls_agg7",
+        must_contain: &[
+            ("second@L21:dot", "the immutable borrow of second ends here"),
+            ("first@L22:dot", "The immutable borrow of first starts here."),
+            ("second@L25:dot", "the immutable borrow of second starts here"),
+        ],
+        must_not_contain: &[("first@L22:dot", "second"), ("r@L22:dot", "second")],
+        lines: &[ReadOnly("second", 19, 21), Usable("second", 21, 25), ReadOnly("first", 22, 24), Usable("first", 24, 28), ReadOnly("second", 25, 27)],
+        ..PROGRAM
+    },
+    // A reference that goes into a tuple, struct, array or enum keeps its
+    // lender borrowed for as long as that value is used.
+    Program {
+        id: "aggregate_operand_loans_1657",
+        note: "Pair::Values(..) builds a value: there is no call. refs' dots on L109 and L110 stand above its line, which starts on L111",
+        must_contain: &[
+            ("refs@L48:dot", "refs[0].1 receives an immutable reference to *r."),
+            ("x@L68:dot", "This writes a new value to x through q."),
+            ("a@L121-123:line", "keeps the mutable borrow of a active"),
+            ("b@L123:dot", "In the else branch, the immutable borrow of b starts here."),
+        ],
+        lines: &[
+            Unusable("x", 7, 13), Unusable("x", 20, 27), Unusable("x", 64, 77), Usable("x", 77, 78), Unusable("x", 82, 87), Unusable("x", 98, 101),
+            Unusable("a", 107, 112), ReadOnly("b", 109, 112), Unusable("a", 121, 124), ReadOnly("b", 123, 124), ReadOnly("c", 123, 124),
+        ],
+        // Right: "While pair's first field is being made ready, you can read *r, but not change it."
+        known_wrong: &[("r@L84-85:line", "Until the call starts")],
+        known_wrong_lines: &[NoLooseDot("refs", 110)],
+        ..PROGRAM
+    },
+    // A raw pointer borrows nothing and moves nothing: source can still write
+    // to x after ptr is made.
+    Program {
+        id: "aggregate_raw_coercion_1657",
+        note: "x is borrowed until the write has happened",
+        must_contain: &[("ptr@L4:dot", "Rust converts the reference in source to *const i32"), ("source@L5:dot", "writes a new value to *source")],
+        must_not_contain: &[("ptr@L4:dot", "moved")],
+        absent_marks: &["source>ptr@L4:arrow"],
+        lines: &[Unusable("x", 3, 5), Usable("x", 5, 7), Usable("source", 3, 5)],
+        // Right: "This writes a new value to x through source. The mutable borrow of x created for source ends here."
+        known_wrong: &[("x@L5:dot", "The mutable borrow of x created for source ends here. This writes a new value to x through source.")],
+        ..PROGRAM
+    },
+    // A reference put into an Option is lent, and free again after the Option's
+    // last use. Without a written type it is moved instead (original).
+    Program {
+        id: "aggregate_reborrow_1657",
+        note: "later's dot on L61 stands above its line, which starts on L64",
+        must_contain: &[
+            ("r@L5:dot", "The immutable borrow of *r starts here."),
+            ("r@L6:dot", "The immutable borrow of *r ends"),
+            ("m@L25:dot", "The mutable borrow of *m starts here."),
+            ("original@L33:dot", "original's value has moved."),
+            ("p@L49:dot", "When flag is true, the mutable borrow of *p starts here."),
+            ("parent@L61:dot", "The immutable borrow of *parent starts here."),
+        ],
+        must_not_contain: &[("r@L5:dot", "moved"), ("m@L25:dot", "moved"), ("source@L40:dot", "moved")],
+        absent_marks: &["r>unwrap@", "s>unwrap@"],
+        lines: &[
+            ReadOnly("r", 5, 6), Usable("r", 6, 7), Unusable("b", 4, 7), ReadOnly("s", 16, 17), Unusable("m", 25, 26), Usable("m", 26, 27),
+            Unusable("original", 33, 35), Usable("source", 39, 41), Unusable("p", 49, 50), ReadOnly("parent", 61, 65), Usable("parent", 65, 66),
+        ],
+        known_wrong_lines: &[NoLooseDot("later", 61)],
         ..PROGRAM
     },
 ];
