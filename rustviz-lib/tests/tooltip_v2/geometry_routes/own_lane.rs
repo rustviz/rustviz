@@ -2,6 +2,7 @@
 //! that line goes on to where the sides meet.
 use super::{
     break_track::{Pos, dots, pieces},
+    later_tests::leads,
     zero_pass::past_the_body,
     *,
 };
@@ -21,6 +22,18 @@ fn on_a_line(d: &Document<'_>, var: &str, row: usize) -> Pos {
         "{var} L{row}: no line at {at:?}"
     );
     at
+}
+
+/// The id of the column's one dot on `row`.
+fn id_on(d: &Document<'_>, var: &str, row: usize) -> String {
+    let start = format!("{var}@L{row}:dot:");
+    let mut ids = d
+        .descendants()
+        .filter_map(|n| n.attribute("data-rv-id"))
+        .filter(|id| id.starts_with(&start));
+    let id = ids.next().unwrap_or_else(|| panic!("no {start}"));
+    assert_eq!(ids.next(), None);
+    id.to_owned()
 }
 
 #[test]
@@ -116,7 +129,10 @@ fn own_lane_beside_the_arm_that_ends_the_reference() {
 }
 "#,
         |d| {
-            assert_eq!(past_the_body(d, "m", 3, 10).len(), 1);
+            // The way into the `else` parts above the mark where the first
+            // arm ends it.
+            let (ends, used) = (id_on(d, "m", 3), id_on(d, "m", 10));
+            assert!(leads(d, &id_on(d, "m", 2), &used, &[&ends]));
             // Its own line has nothing where the first arm ended it.
             let (x, _) = dots(d, "m", 3)[0];
             let (_, y) = dots(d, "o", 5)[0];
@@ -211,6 +227,28 @@ fn own_lane_of_an_else_if_reaches_the_outer_join() {
                 panic!("{joins:?}")
             };
             port_ink(d, inner, outer, true);
+        },
+    );
+}
+
+#[test]
+fn own_lane_leaves_above_the_other_paths_end() {
+    inspect_turn(
+        "ends_into_the_else",
+        r#"fn panics(o: Option<i32>, s: &mut String) {
+    let m = &mut *s;
+    let Some(x) = o else {
+        println!("{}", s);
+        panic!("none");
+    };
+    m.push_str(&x.to_string());
+}
+"#,
+        |d| {
+            // `m` ends at L3 only on the way into the `else`.
+            let (ends, used) = (id_on(d, "m", 3), id_on(d, "m", 7));
+            assert!(leads(d, &id_on(d, "m", 2), &used, &[&ends]));
+            assert!(!leads(d, &ends, &used, &[]));
         },
     );
 }

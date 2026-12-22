@@ -2785,6 +2785,11 @@ fn emit_lane_span_segments(
                 .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
             let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
             let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
+            // (A mark that only ends the reference on the way into the other
+            // arm isn't on this path: it parts just above.)
+            let ends_there = span.sites.rules == ["other_arm"] && at.get(&(lane.clone(), from)).is_some_and(|e| !e.identity.effects.is_empty()
+                && e.identity.effects.iter().all(|t| matches!(t.role, Fx::BorrowEnd | Fx::HoldEnd) && t.occurrence.successor.is_some()));
+            let y1 = if ends_there { y1 - 12 } else { y1 };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
             if y2 <= y1 + 2 * SLANT {
                 if let Some((_, px)) = port.filter(|_| y2 > y1 && !from_fork) {
