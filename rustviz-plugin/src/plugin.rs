@@ -376,6 +376,9 @@ pub(crate) fn render_crate(
     }
   }
 
+  // (The trial's files are written: `only` leaves out today's page.)
+  if std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "only") { std::process::exit(0); }
+
   // (clos1: the capture marks' statement tags, from their closures' models.)
   crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
 

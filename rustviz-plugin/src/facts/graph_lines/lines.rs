@@ -502,6 +502,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         }
     }
     let start = group[0];
+    if value(&c.enters) { marks.entry(start).or_default().insert("param".to_owned()); }
     // A path that ends on a row others go on from, and drops the value there.
     let ends_here = |n: usize| spurs.contains(&n) && c.needs_drop;
     share(&mut pieces, start, &at);

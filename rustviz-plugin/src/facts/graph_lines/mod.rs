@@ -16,5 +16,5 @@ pub(crate) mod svg;
 pub(crate) use collect::write;
 
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "1")
+    std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "1" || v == "only")
 }

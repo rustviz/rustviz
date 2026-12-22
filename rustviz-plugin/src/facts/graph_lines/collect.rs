@@ -302,9 +302,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
             let own = ev.place.as_ref().is_some_and(|p| column.places.contains(p))
                 || matches!(&ev.fact, Fact::TempDrop { place, .. } if column.places.contains(place));
-            if !own { continue; }
+            // (A move out of a part is seen on the whole as well.)
+            let part = !own && matches!(&ev.fact, Fact::Move { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
+                c.local == p.local && p.projection.starts_with(&c.projection)));
+            if !own && !part { continue; }
             let Some(&node) = at.get(&ev.occurrence.at) else { continue };
             let what = match &ev.fact {
+                _ if part => "part",
                 Fact::Init { .. } => "init", Fact::Move { .. } => "move", Fact::Copy { .. } => "copy", Fact::Borrow { .. } => "borrow",
                 Fact::Repoint { .. } => "repoint", Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue,
             };

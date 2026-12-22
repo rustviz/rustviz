@@ -53,12 +53,12 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
         if d.pieces.is_empty() && d.dots.is_empty() { continue; }
         let color = COLORS[(d.hash.max(1) as usize - 1) % COLORS.len()];
         let label = if d.reference == "own" { d.name.clone() } else { format!("{0}|*{0}", d.name) };
-        let half = label.chars().count() as f64 * 4.2;
+        let half = label.chars().count() as f64 * 4.6;
         let rail = if d.reference == "own" { 0.0 } else { 15.0 };
         let center = x0 + half.max(8.0);
         let x = |lane: usize| center + lane as f64 * LANE;
         let rv = |kind: &str, from: usize, to: usize| format!(" data-rv-line='{from}' data-rv-line-end='{to}' data-rv-mark='k={kind};b={};h={}'", g.body, d.hash);
-        let _ = write!(body, "<text x='{center}' y='35' text-anchor='middle' fill='{color}' font-weight='bold'>{}</text>", escape(&label));
+        let _ = write!(body, "<text x='{center}' y='35' style='text-anchor:middle' fill='{color}' font-weight='bold'>{}</text>", escape(&label));
         let node_lane = |n: usize| d.dots.iter().find(|x| x.node == n).map(|x| x.lane);
         for p in &d.pieces {
             let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
@@ -94,7 +94,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn], dashes: Dashes) -> Sheet {
             let _ = write!(body, "<circle cx='{cx}' cy='{cy}' r='5' fill='{color}' data-rv-kind='dot' data-rv-event='{what}'{}{dim}><title>L{} {what}</title></circle>", rv("dot", dot.row, dot.row), dot.row);
             if d.needs_drop && dot.what.contains("drop") { let _ = write!(body, "<polygon points='{},{} {},{} {cx},{}' fill='#fff'/>", cx - 3.0, cy - 1.0, cx + 3.0, cy - 1.0, cy + 3.0); }
         }
-        x0 = x(d.lanes.max(1) - 1) + rail + half.max(10.0) + 14.0;
+        x0 = center + (half + 10.0).max((d.lanes.max(1) - 1) as f64 * LANE + rail + 18.0);
     }
     let width = x0 + 10.0;
     Sheet { width, height, text: format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' font-family='Source Code Pro, Menlo, monospace' font-size='14'><rect width='{width}' height='{height}' fill='#f1f1f1'/>{body}</svg>") }
@@ -111,9 +111,12 @@ fn brackets(body: &mut String, d: &Drawn, color: &str, y: &dyn Fn(usize) -> f64,
         match whole.last_mut() { Some(l) if a <= l.1 => (l.1, l.2) = (l.1.max(b), l.2.max(lane)), _ => whole.push((a, b, lane)) }
     }
     for (a, b, lane) in whole {
-        let x = x(lane);
+        // (It leaves the line at its first dot and comes back at its last.)
+        let at = |row: usize, last: bool| d.pieces.iter().filter(live).filter(|p| d.rows[if last { &p.to } else { &p.from }] == row)
+            .map(|p| d.dots.iter().find(|x| x.node == if last { p.to } else { p.from }).map_or(p.lane, |x| x.lane)).min().unwrap_or(lane);
+        let (first, end, x) = (x(at(a, false)), x(at(b, true)), x(lane) + 15.0);
         let slant = (y(b) - y(a)) / 5.0;
         let dash = if d.reference == "mut" { "" } else { " stroke-dasharray='3'" };
-        let _ = write!(body, "<path d='M{x} {}l15 {slant}v{}l-15 {slant}' fill='none' stroke='{color}' stroke-width='2'{dash} data-rv-kind='bracket'{}/>", y(a), y(b) - y(a) - 2.0 * slant, rv("bracket", a, b));
+        let _ = write!(body, "<path d='M{first} {}L{x} {}V{}L{end} {}' fill='none' stroke='{color}' stroke-width='2'{dash} data-rv-kind='bracket'{}/>", y(a), y(a) + slant, y(b) - slant, y(b), rv("bracket", a, b));
     }
 }
