@@ -323,12 +323,14 @@ fn on_own_paths(g: &Graph, u: &Unrolled, c: &Column) -> Vec<String> {
         let (node, here) = (u.nodes[n].0, into[n].iter().map(|&i| states[i].clone()).collect::<BTreeSet<_>>());
         // (All paths MIR knows come this way: it is right, but for parts. Each
         // of two parts may be gone while no path took both.)
+        // (A loop's start also has what a later pass brings.)
+        if g.edges.iter().any(|x| x.2 && x.1 == node) && into[n].iter().any(|&i| !g.edges.get(u.edges[i].2).is_some_and(|x| x.2)) { continue; }
         let apart = here.iter().map(String::as_str).collect::<BTreeSet<_>>() != all[node];
         if here.is_empty() || !apart && here.iter().any(|s| !s.starts_with("partly")) { continue; }
         for &i in &out[n] {
-            let unsure = states[i].starts_with("maybe");
+            let unsure = states[i].starts_with("maybe") || states[i] == "barred";
             if here.iter().all(|s| s == NOTHING) { if unsure || all[node].contains(states[i].as_str()) && !all[node].contains(NOTHING) { states[i] = NOTHING.to_owned(); } }
-            else if let (true, false, Some(only)) = (unsure, acts.contains(&node), (here.len() == 1).then(|| here.first()).flatten()) { states[i] = only.clone(); }
+            else if let (true, false, Some(only)) = (unsure && states[i] != "barred", acts.contains(&node), (here.len() == 1).then(|| here.first()).flatten()) { states[i] = only.clone(); }
         }
     }
     states

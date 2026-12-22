@@ -69,7 +69,9 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         };
         let end = nodes.len();
         nodes.push((head, None));
-        kinds.push((g.nodes[head].loop_end, Kind::Meet));
+        // (Where the only ways round are `continue`s, the last code before one.)
+        let end_row = body.iter().filter(|&&n| n != head && g.nodes[n].kind == Kind::Code).map(|&n| g.nodes[n].row).max().unwrap_or(0).max(g.nodes[head].loop_end);
+        kinds.push((end_row, Kind::Meet));
         // The start's own row: its code up to where another row's begins.
         let mut row = None;
         let mut copy: BTreeMap<usize, usize> = BTreeMap::from([(head, end)]);
@@ -87,7 +89,6 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
                 if new { work.push(to); }
             }
         }
-        let end_row = g.nodes[head].loop_end;
         for (a, b, e, leaves) in found {
             if !leaves { edges.push((a, b, e)); continue; }
             // (A way out to code written inside the loop was drawn there, and

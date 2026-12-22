@@ -253,8 +253,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
-        // (An argument arrives, used or not.)
-        let enters = if column.iter().any(argument) { Some(of(usize::MAX, from_start)).filter(|s| s != "-").unwrap_or_else(|| "own".to_owned()) } else { "-".to_owned() };
+        let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { "-".to_owned() };
         let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
         let mut marks: Vec<Mark> = Vec::new();
         let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned() });
