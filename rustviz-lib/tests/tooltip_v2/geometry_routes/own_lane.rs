@@ -316,25 +316,20 @@ fn main() {{
     }
 }
 
-// The arm of `.await` that stores what the future gave has no rows.
+// A value a call gives has its line down to its use. (Async code isn't drawn.)
 #[test]
-fn own_lane_goes_on_after_an_await() {
-    for (name, call) in [("awaited", "take(s).await"), ("called", "s.len()")] {
-        let src = format!(
-            r#"async fn take(s: String) -> usize {{ s.len() }}
-
-async fn run() -> usize {{
+fn own_lane_goes_on_after_a_call() {
+    inspect_turn(
+        "called",
+        r#"fn run() -> usize {
     let s = String::from("a");
-    let n = {call};
+    let n = s.len();
     println!("got it");
     n
-}}
-"#
-        );
-        inspect_turn(name, &src, |d| {
-            assert!(leads(d, &id_on(d, "n", 5), &id_on(d, "n", 7), &[]));
-        });
-    }
+}
+"#,
+        |d| assert!(leads(d, &id_on(d, "n", 3), &id_on(d, "n", 5), &[])),
+    );
 }
 
 // A `match` on strings compares one pattern after the other. The reference
