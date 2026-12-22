@@ -125,7 +125,7 @@ const BEHIND_REF: &str = "E0596-behind-ref";
 
 /// `// rustviz: skip` / `// rustviz: hide` (the colon's spacing is free),
 /// as the plugin reads them (`rustviz-plugin/src/utils.rs`).
-fn has_marker(src: &str) -> bool {
+pub fn has_marker(src: &str) -> bool {
     src.lines().any(|line| {
         let Some(at) = line.find("//") else { return false };
         let Some(rest) = line[at + 2..].trim_start().strip_prefix("rustviz") else { return false };

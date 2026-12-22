@@ -39,6 +39,16 @@
 //! | "The borrow checker keeps A borrowed while X is in use", "A stays borrowed while X is in use" | `holder-in-use` | a loan of A flows into X (for `*A` / "the data behind A" / "what A points to": a loan that A holds or of `*A`, or A's own region flows into X) |
 //! | the same, on a column other than X's | `holder-in-use-here` | X is used at or after the element's row (a segment: after its first row) |
 //!
+//! V2 (`parse_today`) says it in other sentences, and its marks carry no
+//! statement tags; the loan ends of a dot or arrow are in `data-rv-effect`:
+//!
+//! | sentence | check | true when |
+//! |---|---|---|
+//! | "A is borrowed immutably through X.", "A is mutably borrowed through X.", "Rust keeps A borrowed through the last direct use of X." | `holder-in-use`, `holder-in-use-here` | as above, for each X |
+//! | "The immutable borrow of A created for X ends …" | `holder-done` | a loan of A that ends here is held by X, and X doesn't use it again inside its region after that end; without an end on the mark: a loan of A flows into X |
+//! | "X is an immutable reference to A.", "X receives an immutable reference to A.", "The closure in X captures an immutable reference to A." | `holder-held` | a loan of A flows into X |
+//! | "… this is the last direct use of the reference in X." | `holder-last-use` | from some use of X on the row, no path reaches another use of X before X gets a new value |
+//!
 //! "Uses", not liveness: a local that a later branch reads is live on a
 //! path that never reads it. Uses are of whole locals, as rustc counts
 //! them (a use of `copy.1` keeps `copy.0`'s loan live).
@@ -716,6 +726,62 @@ impl Body {
         hits
     }
 
+    /// V2's "the borrow of A created for X ends" at a mark with loan ends:
+    /// one of them is A's, X holds it, and X doesn't use it again. `None`:
+    /// the mark ends no loan of A that rustc tracks.
+    fn ends_for(&self, xs: &BTreeSet<u32>, c: &Claim) -> Option<Verdict> {
+        let lender = c.lenders.first()?;
+        let als = self.locals_named(lender.trim_start_matches('*'));
+        let mine: Vec<&LoanTag> = c.loans.iter()
+            .filter(|l| self.borrows.get(&l.k).and_then(|bw| bw.base).is_some_and(|base| als.contains(&base))).collect();
+        let held: Vec<&LoanTag> = mine.iter().copied().filter(|l| !self.holders(l.k).is_disjoint(&xs.iter().copied().collect())).collect();
+        if held.is_empty() {
+            return None;
+        }
+        let mut why = Vec::new();
+        for l in held {
+            let later = self.forward_uses(&[l.q], xs, self.regions.get(&self.borrows[&l.k].region));
+            if later.is_empty() {
+                return Some(Verdict::Holds);
+            }
+            why.push(format!("bw{}: {} uses it again at L{} (still in its region)", l.k, c.holder, self.lines_of(&later)));
+        }
+        Some(Verdict::Violated("holder-done", why.join(" | ")))
+    }
+
+    /// V2's "this is the last direct use of the reference in X": from some
+    /// use of X on the row, no path reaches another use of X before X gets
+    /// a new value. (Names can be shadowed: some variable called X.)
+    fn last_direct(&self, xs: &BTreeSet<u32>, c: &Claim) -> Verdict {
+        let mut later = BTreeSet::new();
+        for &x in xs {
+            let one = BTreeSet::from([x]);
+            let given = |v: &Loc| self.mir.steps.get(v).is_some_and(|s| s.defs.contains(&x));
+            for &start in self.uses.keys().filter(|v| self.used(**v, &one) && self.on_line(**v, c.row)) {
+                let (mut seen, mut next) = (HashSet::new(), BTreeSet::new());
+                let mut todo = if given(&start) { vec![] } else { self.succ.get(&start).cloned().unwrap_or_default() };
+                while let Some(v) = todo.pop() {
+                    if !seen.insert(v) {
+                        continue;
+                    }
+                    if self.used(v, &one) {
+                        next.insert(v);
+                    } else if !given(&v) {
+                        todo.extend(self.succ.get(&v).into_iter().flatten());
+                    }
+                }
+                if next.is_empty() {
+                    return Verdict::Holds;
+                }
+                later.extend(next);
+            }
+        }
+        if later.is_empty() {
+            return Verdict::Skipped("no use of the holder on the row");
+        }
+        Verdict::Violated("holder-last-use", format!("{} is used again at L{}", c.holder, self.lines_of(&later)))
+    }
+
     /// Is X used at a point on or after the element's rows (a dot's row
     /// `lo == hi`; a segment after row `lo`)? A use on a later line
     /// counts on any path; so does one reached (in a loop) from a
@@ -747,6 +813,12 @@ enum Kind {
     Held,
     Done,
     InUse,
+    /// V2: the loan of the lender that ends at the mark was made for X.
+    EndsFor,
+    /// V2: X is or receives a reference to the lender.
+    RefTo,
+    /// V2: X's last direct use is on the row.
+    LastDirect,
 }
 
 #[derive(Debug, Clone)]
@@ -987,6 +1059,75 @@ fn parse_claims(tip: &str) -> Vec<(Kind, String, String, Vec<String>, u32)> {
     out
 }
 
+/// A place as V2 shows it: its variable, with `*` when the place goes
+/// through a reference. `*r`, `(*a).b`, `v[0]`, `x₂`; `None`: no variable
+/// (`a string literal`, `the String in opt` names opt).
+fn shown_place(s: &str) -> Option<String> {
+    let s = s.trim();
+    let s = s.rsplit_once(" in ").filter(|(before, _)| before.starts_with("the ")).map_or(s, |(_, place)| place);
+    let deref = s.contains('*');
+    let s = s.trim_start_matches(['*', '(']);
+    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).unwrap_or(s.len());
+    let (name, rest) = s.split_at(end);
+    let name = name.trim_end_matches('.');
+    // (A subscript tells shadowed names apart, `x₂`; the MIR has only x.)
+    let rest = rest.trim_start_matches(|c: char| ('₀'..='₉').contains(&c));
+    let known = rest.is_empty() || rest.starts_with([')', '[', '.']) || rest.starts_with(" (") || rest.starts_with(" from L");
+    (known && is_name(name)).then(|| format!("{}{name}", if deref { "*" } else { "" }))
+}
+
+/// `a, b and c`, `a or b`.
+fn shown_places(s: &str) -> Vec<String> {
+    s.replace(" and ", ", ").replace(" or ", ", ").split(", ").filter_map(shown_place).collect()
+}
+
+/// What a sentence of V2 says about who holds a borrow: (kind, sentence,
+/// holder, lenders). See the table at the top.
+fn parse_today(tip: &str) -> Vec<(Kind, String, String, Vec<String>)> {
+    let mut out = Vec::new();
+    for sentence in tip.split(". ") {
+        let sentence = sentence.trim().trim_end_matches('.');
+        // (A path label ends at the last comma before the subject.)
+        let subject = |s: &str| shown_place(s.rsplit(", ").next().unwrap_or(s));
+        let mut add = |kind: Kind, holders: Vec<String>, lenders: Vec<String>| {
+            if !lenders.is_empty() || kind == Kind::LastDirect {
+                out.extend(holders.into_iter().map(|h| (kind, sentence.to_owned(), h, lenders.clone())));
+            }
+        };
+        let borrowed = [" is borrowed immutably through ", " is mutably borrowed through "].iter().find_map(|by| sentence.split_once(by));
+        if let Some((lender, holders)) = borrowed {
+            add(Kind::InUse, shown_places(holders), subject(lender).into_iter().collect());
+        }
+        if let Some((_, rest)) = sentence.split_once("Rust keeps ") {
+            let split = rest.split_once(" borrowed through the last direct use of ").or_else(|| rest.split_once(" borrowed for uses of "));
+            if let Some((lenders, holders)) = split {
+                let lenders = lenders.trim_end_matches(" immutably").trim_end_matches(" mutably");
+                add(Kind::InUse, shown_places(holders), shown_places(lenders));
+            }
+        }
+        for made in [" created for ", " used for "] {
+            let Some((before, after)) = sentence.split_once(made) else { continue };
+            let Some((_, lender)) = before.split_once("mutable borrow of ") else { continue };
+            let Some((holder, _)) = after.split_once(" ends") else { continue };
+            add(Kind::EndsFor, shown_places(holder), shown_place(lender).into_iter().collect());
+        }
+        for to in [" an immutable reference to ", " a mutable reference to "] {
+            let Some((before, lender)) = sentence.split_once(to) else { continue };
+            let holder = if let Some((_, h)) = before.split_once("he closure in ") { h.strip_suffix(" captures") }
+                else { before.strip_suffix(" is").or_else(|| before.strip_suffix(" receives")) };
+            let lender = lender.trim_start_matches("the next element of ").trim_start_matches("the indexed element of ");
+            add(Kind::RefTo, holder.and_then(subject).into_iter().collect(), shown_place(lender).into_iter().collect());
+        }
+        for of in ["his is the last direct use of the reference in ", "his is the last direct use of the current reference in "] {
+            let Some((_, holder)) = sentence.split_once(of) else { continue };
+            add(Kind::LastDirect, shown_place(holder).into_iter().collect(), vec![]);
+        }
+    }
+    // (A holder through a reference, or a part of one, is not a local.)
+    out.retain(|(kind, _, holder, _)| !holder.starts_with('*') && (*kind != Kind::LastDirect || !holder.contains('.')));
+    out
+}
+
 /// `{def}#BorrowEnd@bbA[i]~bbB[j][^…]/loanK[:origin]`
 fn loan_tag(t: &str) -> Option<(LoanTag, bool)> {
     let (_, r) = t.split_once('#')?;
@@ -1010,7 +1151,8 @@ pub fn claims(timeline: &str) -> Vec<Claim> {
         let Some(tip) = node.attribute("data-tooltip-text") else { continue };
         let tip = plain(tip);
         let found = parse_claims(&tip);
-        if found.is_empty() {
+        let today = parse_today(&tip);
+        if found.is_empty() && today.is_empty() {
             continue;
         }
         let stmts: Vec<(String, String)> = node.attribute("data-rv-stmt").unwrap_or("").split(' ').filter(|e| !e.is_empty())
@@ -1040,6 +1182,16 @@ pub fn claims(timeline: &str) -> Vec<Claim> {
                 }
             }
             out.push(Claim { kind, text, row, row_end, column: column.clone(), holder, lenders, line, loans, other_loans });
+        }
+        let ends: Vec<LoanTag> = node.attribute("data-rv-effect").unwrap_or("").split(' ')
+            .filter_map(|e| loan_tag(&format!("0#{e}"))).filter(|(_, tracked)| *tracked).map(|(l, _)| l).collect();
+        for (kind, text, holder, lenders) in today {
+            // (One sentence can name several holders: each is a claim.)
+            let text = if text.contains(" and ") && kind == Kind::InUse { format!("{text} [{holder}]") } else { text };
+            if seen.insert((kind, text.clone(), row, column.clone())) {
+                let loans = if kind == Kind::EndsFor { ends.clone() } else { vec![] };
+                out.push(Claim { kind, text, row, row_end, column: column.clone(), holder, lenders, line: row, loans, other_loans: 0 });
+            }
         }
     }
     out
@@ -1075,11 +1227,17 @@ pub fn check_claim(bodies: &[Body], c: &mut Claim) -> Verdict {
     let nm = b.named();
     let check = match c.kind {
         Kind::LastUse | Kind::OwnLastUse => "holder-last-use",
-        Kind::Held => "holder-held",
-        Kind::Done => "holder-done",
+        Kind::Held | Kind::RefTo => "holder-held",
+        Kind::Done | Kind::EndsFor => "holder-done",
         Kind::InUse => "holder-in-use",
+        Kind::LastDirect => return b.last_direct(&xs, c),
     };
-    if c.kind != Kind::InUse {
+    if c.kind == Kind::EndsFor {
+        if let Some(verdict) = b.ends_for(&xs, c) {
+            return verdict;
+        }
+    }
+    if !matches!(c.kind, Kind::InUse | Kind::RefTo | Kind::EndsFor) {
         if c.loans.is_empty() {
             return Verdict::Skipped("the element tags no loan");
         }
@@ -1144,18 +1302,21 @@ pub fn check_claim(bodies: &[Body], c: &mut Claim) -> Verdict {
             skip = "lender not a local of the body";
             continue;
         }
+        // (V2 writes `bid.0` where `bid` is a reference: a borrow through it.)
+        let through = deref || matches!(c.kind, Kind::InUse | Kind::RefTo | Kind::EndsFor) && als.iter().any(|l| b.mir.refs.contains(l));
         let ks: Vec<u32> = b.borrows.iter()
             .filter(|(k, bw)| {
                 let of_a = bw.base.is_some_and(|base| als.contains(&base));
-                if deref { (of_a && bw.deref) || b.holders(**k).iter().any(|h| als.contains(h)) } else { of_a }
+                // (A loan of A covers `*A` too: `p = &b` with b: Box<i32> and p: &i32 refers to *b.)
+                of_a || through && b.holders(**k).iter().any(|h| als.contains(h))
             })
             .map(|(k, _)| *k).collect();
-        if ks.is_empty() && !deref {
+        if ks.is_empty() && !through {
             skip = "no loan of the lender in the body";
             continue;
         }
         let mut flows = ks.iter().any(|k| b.holders(*k).iter().any(|h| xs.contains(h)));
-        if deref && !flows {
+        if through && !flows {
             // What A points to stays borrowed while X holds a reference
             // that came from A.
             let rs: HashSet<u32> = als.iter().flat_map(|l| b.origins.get(l).into_iter().flatten()).flat_map(|o| b.reach(*o)).collect();
@@ -1166,19 +1327,19 @@ pub fn check_claim(bodies: &[Body], c: &mut Claim) -> Verdict {
             continue;
         }
         if !flows {
-            falses.push(("holder-in-use", format!("no loan of {a} (bw{}) flows into {}", ks.iter().map(u32::to_string).collect::<Vec<_>>().join(","), c.holder)));
+            falses.push((check, format!("no loan of {a} (bw{}) flows into {}", ks.iter().map(u32::to_string).collect::<Vec<_>>().join(","), c.holder)));
             continue;
         }
         // On X's own column, "keeps A borrowed while X is in use" is a rule
         // about X, not a claim that X is in use on this row.
-        if root(&c.column) != root(&c.holder) && !b.used_at_or_after(c.row, c.row_end.max(c.row), &xs) {
+        if c.kind == Kind::InUse && root(&c.column) != root(&c.holder) && !b.used_at_or_after(c.row, c.row_end.max(c.row), &xs) {
             let rows = if c.row_end > c.row { format!("L{}-{}", c.row, c.row_end) } else { format!("L{}", c.row) };
             falses.push(("holder-in-use-here", format!("{} is not used at or after {rows}", c.holder)));
             continue;
         }
         holds = true;
     }
-    if let Some(&(check, _)) = falses.iter().find(|(c, _)| *c == "holder-in-use").or(falses.first()) {
+    if let Some(&(check, _)) = falses.iter().find(|(c, _)| *c == check).or(falses.first()) {
         return Verdict::Violated(check, falses.iter().map(|(_, w)| w.as_str()).collect::<Vec<_>>().join(" | "));
     }
     if holds { Verdict::Holds } else { Verdict::Skipped(skip) }
@@ -1229,9 +1390,9 @@ impl Stats {
 
 fn check_name(k: Kind) -> &'static str {
     match k {
-        Kind::LastUse | Kind::OwnLastUse => "holder-last-use",
-        Kind::Held => "holder-held",
-        Kind::Done => "holder-done",
+        Kind::LastUse | Kind::OwnLastUse | Kind::LastDirect => "holder-last-use",
+        Kind::Held | Kind::RefTo => "holder-held",
+        Kind::Done | Kind::EndsFor => "holder-done",
         Kind::InUse => "holder-in-use",
     }
 }
@@ -1368,6 +1529,33 @@ mod tests {
             assert!(got.iter().any(|(gk, gx, ga, gl)| *gk == k && gx == x && *ga == a && *gl == l), "{k:?} {x} {a:?} {l}: {got:#?}");
         }
         assert_eq!(got.len(), 9, "{got:#?}");
+    }
+
+    #[test]
+    fn claims_of_today_parse() {
+        let tip = "x is borrowed immutably through y and z₂. You can read x, but can’t move it. \
+                   When c is true, *s is mutably borrowed through t. You can’t use *s directly here. \
+                   The immutable borrow of v[0] created for r ends when len returns. \
+                   On each pass, the mutable borrow of (*a).b used for q from L4 ends here. \
+                   r is an immutable reference to x. You can read x through r. \
+                   In the Some arm, p receives a mutable reference to *u (requires mut on w). \
+                   The closure in f captures an immutable reference to k. g now holds an immutable reference to a string literal. \
+                   Rust keeps m and n borrowed through the last direct use of o. \
+                   When d is false, this is the last direct use of the current reference in e. This is the last direct use of the reference in h.0.";
+        let got: Vec<(Kind, String, Vec<String>)> = parse_today(tip).into_iter().map(|(k, _, x, a)| (k, x, a)).collect();
+        let want = [
+            (Kind::InUse, "y", vec!["x"]),
+            (Kind::InUse, "z", vec!["x"]),
+            (Kind::InUse, "t", vec!["*s"]),
+            (Kind::EndsFor, "r", vec!["v"]),
+            (Kind::EndsFor, "q", vec!["*a"]),
+            (Kind::RefTo, "r", vec!["x"]),
+            (Kind::RefTo, "p", vec!["*u"]),
+            (Kind::RefTo, "f", vec!["k"]),
+            (Kind::InUse, "o", vec!["m", "n"]),
+            (Kind::LastDirect, "e", vec![]),
+        ];
+        assert_eq!(got, want.map(|(k, x, a)| (k, x.to_owned(), a.into_iter().map(str::to_owned).collect())), "{got:#?}");
     }
 
     /// chk1's rules: a listed claim that was tested and held is GONE; one

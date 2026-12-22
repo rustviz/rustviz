@@ -109,6 +109,51 @@ fn v2_denials_match_rustc() {
     hold("v2_denials_match_rustc", oracle::denials::check);
 }
 
+/// Who holds a borrow, how long, and which use of a reference is the last:
+/// every sentence that names a holder, against rustc's NLL facts.
+#[test]
+fn v2_holders_match_rustc() {
+    hold("v2_holders_match_rustc", |src, timeline, _| {
+        // (A hidden line shifts the page's rows from the source's lines.)
+        if oracle::has_marker(src) {
+            let mut stats = Stats { programs: 1, ..Stats::default() };
+            stats.skips.insert("program: rustviz: hide/skip", 1);
+            return (vec![], stats);
+        }
+        let ((violations, _), found) = common::holders::check(src, timeline);
+        let violations = violations.into_iter().map(|v| Violation {
+            check: v.check, line: v.row, var: v.column, text: format!("{} ({})", v.claim, v.why),
+        }).collect::<Vec<_>>();
+        let mut stats = Stats { programs: 1, claims: found.claims, tested: found.tested, holders: found.tested, violations: found.violations, ..Stats::default() };
+        for (why, n) in found.skips { *stats.skips.entry(why.into()).or_default() += n; }
+        (violations, stats)
+    });
+}
+
+/// The holder check finds one false sentence of each form it reads.
+#[test]
+fn a_false_holder_is_caught() {
+    if !on() { return }
+    setup();
+    let src = "fn main() {\n    let mut s = String::from(\"a\");\n    let t = String::from(\"b\");\n    let r = &mut s;\n    let q = &t;\n    let u = String::from(\"c\");\n    let p = &u;\n    println!(\"{q}\");\n    r.push('x');\n    r.push('y');\n    println!(\"{p} {s}\");\n}\n";
+    let timeline = Rustviz::new(src).unwrap().timeline_panel_string();
+    let found = |timeline: &str| common::holders::check(src, timeline).0.0.into_iter().map(|v| v.check).collect::<std::collections::BTreeSet<_>>();
+    assert!(found(&timeline).is_empty(), "{:?}", common::holders::check(src, &timeline).0.0);
+    for (check, from, to) in [
+        // q holds no borrow of s.
+        ("holder-in-use", "s is mutably borrowed through r.", "s is mutably borrowed through q."),
+        ("holder-held", "q receives an immutable reference to t.", "q receives an immutable reference to u."),
+        ("holder-held", "p is an immutable reference to u.", "p is an immutable reference to t."),
+        // p holds no borrow of t.
+        ("holder-done", "The immutable borrow of t created for q ends", "The immutable borrow of t created for p ends"),
+        // r is used on L9 and again on L10.
+        ("holder-last-use", "push borrows *r mutably until the call returns.", "This is the last direct use of the reference in r."),
+    ] {
+        assert!(timeline.contains(from), "no {from:?} in the captions; change the edit to what they say now");
+        assert!(found(&timeline.replace(from, to)).contains(check), "missed {to:?}: {:?}", found(&timeline.replace(from, to)));
+    }
+}
+
 /// The checks find a caption made false by hand, of each kind they look for.
 #[test]
 fn a_false_caption_is_caught() {
