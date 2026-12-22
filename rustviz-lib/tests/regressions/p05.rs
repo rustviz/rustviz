@@ -398,9 +398,9 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "breakless_loop_return_1041",
         must_contain: &[("t@L12:dot", "drop"), ("g@L12:dot", "drop"), ("a@L35:dot", "drop"), ("v>(temporary)@L63:arrow", "loop")],
-        must_not_contain: &[("v@L21:dot", "each pass"), ("g@L21:dot", "each pass"), ("s>v@L21:arrow", "each pass"), ("t@L12:dot", "othing is dropped")],
+        must_not_contain: &[("v@L21:dot", "each pass"), ("g@L21:dot", "each pass"), ("s>v@L21:arrow", "each pass"), ("t@L12:dot", "othing is dropped"), ("(temporary)@L82:dot", "out of scope")],
         absent_marks: &["t@L13", "g@L14", "a@L36", "a@L37", "u@L82", "u@L84"],
-        lines: &[Notch("g", 12), Notch("t", 12), Notch("v", 21), Notch("g", 21), Notch("g", 23), Notch("a", 35), Notch("(temporary)", 35), Notch("b", 46), Notch("b", 49), Notch("h", 55), Notch("h", 59), Notch("e", 72), Notch("f", 84), ReadOnly("v", 20, 21)],
+        lines: &[Notch("g", 12), Notch("t", 12), Notch("v", 21), Notch("g", 21), Notch("g", 23), Notch("a", 35), Notch("(temporary)", 35), Notch("b", 46), Notch("b", 49), Notch("h", 55), Notch("h", 59), Notch("e", 72), Notch("(temporary)", 82), Notch("f", 84), ReadOnly("v", 20, 21)],
         ..PROGRAM
     },
     // largest refers into list's elements; only when item is larger does it
@@ -416,7 +416,7 @@ pub const PROGRAMS: &[Program] = &[
     // value, dropped at the end of L18; t is dropped on L19.
     Program {
         id: "book/c10_03_trait_impl",
-        must_contain: &[("self.username@L12:dot", "immutably"), ("self.content@L12:dot", "immutably"), ("t@L18:call", "immutably"), ("(temporary)@L18:dot", "drop")],
+        must_contain: &[("self.username@L12:dot", "immutably"), ("self.content@L12:dot", "immutably"), ("self@L12:dot", "self"), ("t@L18:call", "immutably"), ("(temporary)@L18:dot", "drop")],
         must_not_contain: &[("self.username@L12:dot", "move"), ("(temporary)@L18:dot", "out of scope")],
         lines: &[Notch("(temporary)", 18), Notch("t", 19), Notch("t.username", 19), Usable("t", 17, 19), NoNotch("self", 13)],
         ..PROGRAM
@@ -427,7 +427,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "book/c10_06_longest",
         must_contain: &[("string1@L9:dot", "borrow of string1"), ("longest>result@L8:arrow", "longest")],
         must_not_contain: &[("result@L8-9:line", "into string1."), ("result@L8-9:line", "reference to string1.")],
-        absent_marks: &["result>string2"],
+        absent_marks: &["result>string2", "as_str>longest"],
         lines: &[Arrow("x", "caller", 2), Arrow("y", "caller", 2), Arrow("string1", "result", 8), ReadOnly("string1", 8, 9), Usable("string2", 7, 8), Notch("string1", 10), NoNotch("string2", 10)],
         ..PROGRAM
     },
@@ -533,7 +533,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "book/c15_03_ref_deref",
         must_contain: &[("x@L4:call", "x immutably"), ("x@L5:dot", "borrow of x")],
-        must_not_contain: &[("y@L5:dot", "y is copied"), ("x@L4:dot", "moves")],
+        must_not_contain: &[("y@L5:dot", "y is copied"), ("y@L5:dot", "out of scope"), ("x@L4:dot", "moves")],
         lines: &[Arrow("x", "y", 3), Arrow("y", "x", 5), ReadOnly("x", 3, 5), Usable("x", 2, 6), Usable("y", 3, 5)],
         ..PROGRAM
     },
