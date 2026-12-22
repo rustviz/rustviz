@@ -27,6 +27,12 @@ pub(crate) struct RenderCtx {
     pub(crate) header_bindings: BTreeMap<u64, String>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
+    /// The elements described so far (`rv_attrs::Drawing::slot`).
+    pub(crate) drawing: super::rv_attrs::Drawing,
+    /// The page's columns: each one's body (`DefIndex`) and places.
+    pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::facts::PlaceId>)>,
+    /// The finished page's marks (`rv_attrs::finalize`).
+    pub(crate) marks: crate::facts::marks::Marks,
     /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).
     pub(crate) contract: ContractState,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).

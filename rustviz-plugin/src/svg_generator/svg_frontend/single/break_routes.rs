@@ -16,7 +16,7 @@ pub(super) fn ink(a: Point, b: Point, state: State, rows: (usize, usize)) -> Pen
             inactive_arm: None,
             own_row: false,
             rows,
-            provenance: String::new(),
+            provenance: None,
         },
         is_jump: true,
         sites: (None, None),

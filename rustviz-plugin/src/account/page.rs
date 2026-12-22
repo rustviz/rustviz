@@ -1,45 +1,28 @@
 //! Joins the marks of the drawn page to the account and writes both texts.
-//! A mark says which events it stands for (`data-rv-effect`) and which
-//! observations a line runs between (`data-rv-from-site`).
+//! The drawing hands its marks over as a list (`facts::marks`): each says
+//! which events it stands for, and which points a line runs between.
 use super::*;
-use crate::facts::draw_model::sites::{place_token, SiteOrigin};
-use crate::facts::draw_model::BodyModel;
+use crate::facts::draw_model::{EffectId, EffectKind, EffectSlot};
+use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Without};
 use super::say::{Rel, Said, When};
 use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
 use std::fmt::Write;
 
-fn role(f: &Fact) -> &'static str {
-    match f {
-        Fact::Init { .. } => "Init", Fact::Move { .. } => "Move", Fact::Copy { .. } => "Copy", Fact::Borrow { .. } => "Borrow",
-        Fact::BorrowEnd { .. } => "BorrowEnd", Fact::HoldEnd { .. } => "HoldEnd", Fact::Repoint { .. } => "Repoint",
-        Fact::Drop { .. } => "Drop", Fact::ScopeEnd { .. } => "ScopeEnd", Fact::TempDrop { .. } => "TempDrop",
-    }
-}
-
-/// One token of `data-rv-effect`: `{role}@{at}[~{successor}][^{exit}]/{slot}`.
-struct Token<'t> { role: &'t str, at: String, slot: &'t str }
-fn token(t: &str) -> Option<Token<'_>> {
-    let (role, rest) = t.split_once('@')?;
-    let (at, slot) = rest.split_once('/')?;
-    Some(Token { role, at: at.to_owned(), slot })
-}
-fn place_in_graph(ev: &Ev) -> String {
-    let mut s = format!("{:?}", ev.occurrence.at);
-    if let Some(n) = ev.occurrence.successor { s.push_str(&format!("~{n:?}")); }
-    if let Some(x) = ev.occurrence.exit { s.push_str(&format!("^{x:?}")); }
-    s
-}
-fn matches(e: &Event<'_>, t: &Token<'_>, loose: bool) -> bool {
-    let whole = place_in_graph(e.ev);
-    let bare = |s: &str| s.split(['~', '^']).next().unwrap_or(s).to_owned();
-    if loose { return bare(&whole) == bare(&t.at) && (role(&e.ev.fact) == t.role || t.role == "ValueTransfer"); }
-    if whole != t.at || role(&e.ev.fact) != t.role { return false; }
-    match &e.ev.fact {
-        Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } =>
-            t.slot.strip_prefix("loan").and_then(|s| s.split(':').next()).and_then(|s| s.parse::<usize>().ok()) == Some(*loan),
-        _ => e.ev.place.as_ref().is_some_and(|p| place_token(p) == t.slot) || t.slot.starts_with("op"),
+/// Whether a mark's event is this one. `loose`: at the same place of the
+/// graph, whichever way on, and of the same kind.
+fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
+    let (mine, its) = (&e.ev.occurrence, &id.occurrence);
+    let kind = EffectKind::of(&e.ev.fact);
+    if loose { return mine.at == its.at && (kind == id.role || id.role == EffectKind::ValueTransfer); }
+    if mine != its || kind != id.role { return false; }
+    match (&e.ev.fact, &id.slot) {
+        (Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. }, slot) =>
+            matches!(slot, EffectSlot::Loan(l) if l.loan == *loan),
+        (_, EffectSlot::Operand(_)) => true,
+        (_, EffectSlot::Place(p)) => e.ev.place.as_ref() == Some(p),
+        _ => false,
     }
 }
 
@@ -145,20 +128,6 @@ impl Account<'_, '_> {
         out.retain(|(e, r, _)| !ends(e) || *r == Rel::Is || !whole && (*r == Rel::Whole || !over));
         out.into_iter().map(|(e, _, s)| (e, s)).collect()
     }
-
-    fn cut(&self, model: &BodyModel, id: u32, depth: usize) -> Option<SegmentPoint> {
-        if depth > 8 { return None; }
-        match &model.sites.sites.get(id as usize)?.origin {
-            SiteOrigin::Mir { point, .. } | SiteOrigin::Terminal { point, .. } | SiteOrigin::Point { point, .. } => Some(*point),
-            SiteOrigin::Control { point, .. } => *point,
-            SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
-                let o = &model.effect_ids.get(effect.0 as usize)?.0.occurrence;
-                Some(match o.successor { Some(to) => SegmentPoint::Edge { from: o.at, to }, None => SegmentPoint::After(o.at) })
-            }
-            SiteOrigin::Derived { of: Some(of), .. } => self.cut(model, of.0, depth + 1),
-            _ => None,
-        }
-    }
 }
 
 impl Account<'_, '_> {
@@ -176,13 +145,9 @@ impl Account<'_, '_> {
     }
 }
 
-fn sites(n: roxmltree::Node<'_, '_>, key: &str) -> Vec<u32> {
-    n.attribute(key).unwrap_or("").split_whitespace().filter_map(|s| s.split_once(':')?.1.parse().ok()).collect()
-}
 fn cut_point(c: SegmentPoint) -> super::paths::Point {
     match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to.block)) }
 }
-fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1.clone()).unwrap_or_default() }
 
 impl<'a> Account<'a, '_> {
     /// A line from a row on starts behind all the row still does, as long
@@ -235,15 +200,12 @@ impl<'a> Account<'a, '_> {
     }
     /// The state along a line: read at the last observation of its run that
     /// is not below the line's first row.
-    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
-        let mut ids = sites(n, "data-rv-from-site");
-        ids.extend(sites(n, "data-rv-site"));
+    fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
-        for id in ids {
-            let (Some(s), Some(c)) = (model.sites.sites.get(id as usize), self.cut(model, id, 0)) else { continue };
-            if s.preferred_row > line { continue; }
+        for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
+            if row > line { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
-            let key = (s.preferred_row, at, after, c);
+            let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
             let later = best.as_ref().is_none_or(|b| {
                 if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
@@ -292,149 +254,181 @@ impl<'a> Account<'a, '_> {
     }
 }
 
+/// Today's text and state of each element, by its id: the trial shows them
+/// beside its own text. (Nothing is decided by them.)
+fn today(svg: &str) -> Vec<(String, String, String)> {
+    let Ok(doc) = roxmltree::Document::parse(svg) else { return vec![] };
+    let get = |n: roxmltree::Node<'_, '_>, k: &str| n.attribute(k).unwrap_or("").to_owned();
+    doc.descendants().filter(|n| n.has_attribute("data-rv-id")
+        && matches!(n.attribute("data-rv-kind"), Some("dot" | "line" | "branch_line" | "arrow" | "call" | "fn" | "bracket")))
+        .map(|n| (get(n, "data-rv-id"), get(n, "data-rv-state"), get(n, "data-tooltip-text").replace('\n', " "))).collect()
+}
+
+impl Account<'_, '_> {
+    /// A dot: what happens to its column on its row. An event that several
+    /// dots could tell is told once, by the one that stands for it.
+    fn dot(&self, marks: &[Mark], n: usize, column: &Column, line: usize) -> String {
+        if self.facts.dead_lines.contains(&line) { return "This line never runs.".into(); }
+        let (m, places) = (&marks[n], &column.places[..]);
+        let label = self.told(column);
+        let names = |i: usize, e: &Event<'_>, loose: bool| marks[i].events.iter().any(|t| matches(e, t, loose));
+        let mine: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind == MarkKind::Dot && marks[i].column().is_some_and(|c| c.hash == column.hash)).collect();
+        let mut items = self.slice(places, label, line, &|e| names(n, e, false));
+        let twins: Vec<usize> = mine.iter().copied().filter(|&i| marks[i].rows.map(|r| r.0) == m.rows.map(|r| r.0)).collect();
+        let me = twins.iter().position(|&i| i == n);
+        items.retain(|(e, _)| {
+            if names(n, e, false) { return true; }
+            if mine.iter().any(|&i| names(i, e, false)) { return false; }
+            twins.iter().position(|&i| names(i, e, true)).unwrap_or(0) == me.unwrap_or(0)
+        });
+        let text = self.tell(items, line);
+        let is_argument = |p: &PlaceId| (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
+        if let Some(p) = places.first().filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
+            let first = self.parameter(p, label);
+            return if text.is_empty() { first } else { format!("{first} {text}") };
+        }
+        if !text.is_empty() { return text; }
+        if m.without.contains(&Without::FieldReady) {
+            if let Some(w) = self.facts.columns.iter().find(|c| c.name == label).and_then(|c| self.completed(c, line)) { return w; }
+        }
+        // A parameter without a destructor has no event of its own at the end.
+        if m.without.contains(&Without::ScopeEnds) && matches!(places, [p] if is_argument(p)) {
+            return format!("{} goes out of scope.", self.shown(label));
+        }
+        text
+    }
+
+    /// A piece of a line: what can be done with the value along it.
+    fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> String {
+        let Some(p) = column.places.first() else { return String::new() };
+        let known = self.facts.column(p).filter(|c| c.place == *p);
+        let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
+        if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return "This line never runs.".into(); }
+        match (state, known, m.state.is_some_and(|s| s.waits)) {
+            (Some(st), Some(c), false) => self.state(st, p, &c.name, line, at).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// An arrow or a call: the events it stands for.
+    fn arrow(&self, m: &Mark, line: usize) -> String {
+        let label = match &m.on {
+            Some(End::Column(c)) => c.label.as_str(),
+            Some(End::Function(f)) => f.as_str(),
+            Some(End::Caller) => "caller",
+            Some(End::Returned) => "return",
+            _ => "temp",
+        };
+        let mut found: Vec<&Event<'_>> = vec![];
+        for t in &m.events {
+            let exact: Vec<_> = self.events.iter().filter(|e| matches(e, t, false)).collect();
+            let near: Vec<_> = if exact.is_empty() { self.events.iter().filter(|e| matches(e, t, true)
+                || matches!(&e.ev.dest, Some(crate::facts::FactDest::Call(c)) if t.occurrence.at == *c
+                    && matches!(t.slot, EffectSlot::Operand(_)) && EffectKind::of(&e.ev.fact) == t.role)).collect() } else { exact };
+            for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
+        }
+        found.sort_by_key(|e| e.order);
+        let one = |e: &Event<'_>| {
+            let p = match (&e.ev.place, &e.ev.fact) {
+                (Some(p), _) => p.clone(),
+                (None, Fact::BorrowEnd { loan, .. }) => self.loan(*loan)?.lender_place.clone()?,
+                _ => return None,
+            };
+            let c = self.facts.column(&p).map_or(label, |c| c.name.as_str());
+            self.event(e, &[p], c, Rel::Is)
+        };
+        let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
+        let text = self.tell(items, line);
+        if !text.is_empty() { return text; }
+        let from_call = !self.is_var(label);
+        if m.kind == MarkKind::Arrow && from_call && m.on != Some(End::Returned) {
+            if m.to == Some(End::Caller) {
+                use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
+                let whole = self.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
+                    if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| self.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
+                return if whole { format!("The caller gets what {label} returns.") } else { format!("What {label} returns goes into the value that the caller gets.") };
+            }
+            if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return format!("What {label} returns is a temporary value."); }
+        }
+        let Some(c) = m.to.as_ref().and_then(End::column).and_then(|to| self.facts.columns.iter().find(|c| to.places.contains(&c.place))) else { return text };
+        if m.on == Some(End::Caller) { return self.parameter(&c.place, &c.name); }
+        // A result that arrives through a hidden step.
+        let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
+            && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
+        let text = self.tell(items, line);
+        if !text.is_empty() { return text; }
+        let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Borrow { loan, .. }
+            if self.loan(loan).is_some_and(|l| self.keeper(l).is_some_and(|k| k.place == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
+        let text = self.tell(items, line);
+        if text.is_empty() && from_call { self.prepared(label, c, line).unwrap_or_default() } else { text }
+    }
+
+    /// A column's name in the source.
+    fn told<'c>(&'c self, column: &'c Column) -> &'c str {
+        column.places.first().and_then(|p| self.facts.column(p)).map_or(&column.label, |c| c.name.as_str())
+    }
+}
+
+/// An element's id without its state and number: `s@L4-5:branch_line/side1`.
+fn without_state(id: &str) -> String {
+    let Some((head, tail)) = id.rsplit_once(':') else { return id.to_owned() };
+    let rest = tail.find('/').map_or("", |i| &tail[i..]);
+    format!("{head}{rest}")
+}
+
+/// `svg`: the finished page, for today's texts alone.
 pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: &str, bodies: &[SingleBody], facts: &crate::facts::CrateFacts,
-    rows: &BTreeMap<usize, (usize, i64)>, columns: &BTreeMap<u64, (u32, Vec<PlaceId>)>,
+    tcx: TyCtxt<'tcx>, svg: &str, marks: &Marks, bodies: &[SingleBody], facts: &crate::facts::CrateFacts, rows: &BTreeMap<usize, (usize, i64)>,
 ) {
     let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    let Ok(doc) = roxmltree::Document::parse(svg) else { return };
     let printed: BTreeMap<usize, usize> = rows.iter().map(|(s, (l, _))| (*s, *l)).collect();
-    let source: BTreeMap<usize, usize> = rows.iter().map(|(s, (l, _))| (*l, *s)).collect();
     let mut accounts = BTreeMap::new();
     for b in bodies {
         let id = b.function.body;
         let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
         let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
-        accounts.insert(id.index.as_u32(), (Account::new(tcx, body, f, printed.clone()), &b.model));
+        accounts.insert(id.index.as_u32(), Account::new(tcx, body, f, printed.clone()));
     }
-    let nodes: Vec<_> = doc.descendants().filter(|n| n.has_attribute("data-rv-id")
-        && matches!(n.attribute("data-rv-kind"), Some("dot" | "line" | "branch_line" | "arrow" | "call" | "fn" | "bracket"))).collect();
-    let hash = |n: roxmltree::Node<'_, '_>| n.attribute("data-hash").and_then(|h| h.parse::<u64>().ok());
+    let (mut unlinked, mut too_many) = (0, 0);
+    let mut texts = vec![String::new(); marks.list.len()];
+    for (n, m) in marks.list.iter().enumerate() {
+        if !matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Function) { continue; }
+        let (line, last) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
+        let end = if last == line { line + 1 } else { last };
+        // (An arrow from a call to the caller names no event: its row is in one function.)
+        let owner = m.body.or_else(|| accounts.iter().filter(|(_, a)| (a.facts.first_line..=a.facts.last_line).contains(&line))
+            .min_by_key(|(_, a)| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
+        let Some(a) = owner.and_then(|o| accounts.get(&o)) else { unlinked += 1; continue };
+        let gave_up = a.gave_up.get();
+        texts[n] = match (m.kind, m.column()) {
+            (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
+            (MarkKind::Line { .. } | MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
+            (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
+            _ => String::new(),
+        };
+        if a.gave_up.get() > gave_up { too_many += 1; }
+    }
+    let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
+    // (Today's text stage gives a few lines another state, and with it
+    // another id: those are told by their order.)
+    let elements = today(svg);
+    let mut stateless: BTreeMap<String, (Vec<usize>, Vec<&str>)> = BTreeMap::new();
+    for (id, m) in &marks.elements { stateless.entry(without_state(id)).or_default().0.push(*m); }
+    for (id, ..) in &elements { stateless.entry(without_state(id)).or_default().1.push(id); }
+    let renamed = |id: &str| {
+        let (ours, theirs) = stateless.get(&without_state(id))?;
+        ours.get(theirs.iter().position(|t| *t == id).filter(|_| ours.len() == theirs.len())?).copied()
+    };
     let mut out = String::new();
-    let mut unlinked = 0;
-    let mut too_many = 0;
-    for n in &nodes {
-        let n = *n;
-        let today = n.attribute("data-tooltip-text").unwrap_or("");
-        let kind = n.attribute("data-rv-kind").unwrap_or("");
-        let by_site;
-        let mut col = hash(n).and_then(|h| columns.get(&h));
-        if col.is_none() && !matches!(kind, "arrow" | "call" | "fn") {
-            // (A lane drawn as a group carries no hash, but its sites.)
-            by_site = n.attribute("data-rv-from-site").and_then(|s| s.split_whitespace().next()?.split_once(':')).and_then(|(b, i)| {
-                let (b, i): (u32, usize) = (b.parse().ok()?, i.parse().ok()?);
-                let model = accounts.get(&b)?.1;
-                Some((b, model.sites.places.get(model.sites.sites.get(i)?.place.0 as usize)?.typed.clone()))
-            });
-            col = by_site.as_ref();
-        }
-        let owner = col.map(|c| c.0).or_else(|| ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter()
-            .find_map(|k| n.attribute(*k)?.split_whitespace().next()?.split_once(':')?.0.parse().ok()));
-        // (An arrow from a call to the caller names no site: its row is in one function.)
-        let row = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(0);
-        let owner = owner.or_else(|| accounts.iter().filter(|(_, (a, _))| (a.facts.first_line..=a.facts.last_line).contains(&row))
-            .min_by_key(|(_, (a, _))| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
-        let label = n.attribute("data-rv-label").or(n.attribute("data-rv-var")).unwrap_or("");
-        let line = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(0);
-        let end = n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(line + 1);
-        let mut text = String::new();
-        if let Some((a, model)) = owner.and_then(|o| accounts.get(&o)) {
-            let label = col.and_then(|(_, ps)| ps.first()).and_then(|p| a.facts.column(p)).map_or(label, |c| c.name.as_str());
-            let tokens: Vec<Token<'_>> = n.attribute("data-rv-effect").unwrap_or("").split_whitespace().filter_map(token).collect();
-            let gave_up = a.gave_up.get();
-            match kind {
-                "dot" => if let Some((_, places)) = col {
-                    let names = |m: &roxmltree::Node<'_, '_>, e: &Event<'_>, loose: bool| m.attribute("data-rv-effect").unwrap_or("")
-                        .split_whitespace().filter_map(token).any(|t| matches(e, &t, loose));
-                    let mine: Vec<_> = nodes.iter().filter(|m| m.attribute("data-rv-kind") == Some("dot") && hash(**m) == hash(n)).collect();
-                    let mut items = a.slice(places, label, line, &|e| names(&n, e, false));
-                    // Each event once, on the dot that names it.
-                    let twins: Vec<_> = mine.iter().filter(|m| m.attribute("data-rv-line") == n.attribute("data-rv-line")).collect();
-                    let me = twins.iter().position(|m| ***m == n);
-                    items.retain(|(e, _)| {
-                        if names(&n, e, false) { return true; }
-                        if mine.iter().any(|m| names(m, e, false)) { return false; }
-                        twins.iter().position(|m| names(m, e, true)).unwrap_or(0) == me.unwrap_or(0)
-                    });
-                    if a.facts.dead_lines.contains(&line) { text = "This line never runs.".into(); }
-                    else {
-                        text = a.tell(items, line);
-                        let argument = places.first().filter(|p| (1..=a.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty());
-                        if let Some(p) = argument.filter(|_| n.attribute("data-rv-origin").is_some_and(|o| o.contains("argument"))) {
-                            let first = a.parameter(p, label);
-                            text = if text.is_empty() { first } else { format!("{first} {text}") };
-                        }
-                        if text.is_empty() && n.attribute("data-rv-event").is_some_and(|v| v.contains("field_prepared")) {
-                            if let Some(w) = a.facts.columns.iter().find(|c| c.name == label).and_then(|c| a.completed(c, line)) { text = w; }
-                        }
-                        // A parameter without a destructor has no event of its own at the end.
-                        if text.is_empty() && places.len() == 1 && places[0].projection.is_empty() && n.attribute("data-rv-event").is_some_and(|v| v.contains("go_out_of_scope"))
-                            && (1..=a.body.arg_count).contains(&places[0].local.as_usize()) {
-                            text = format!("{} goes out of scope.", a.shown(label));
-                        }
-                    }
-                },
-                "line" | "branch_line" | "bracket" => if let Some(p) = col.and_then(|c| c.1.first()) {
-                    let column = a.facts.column(p).filter(|c| c.place == *p);
-                    let name = column.map_or(label, |c| c.name.as_str());
-                    let (at, state) = a.along(model, n, line, end, &c_places(col), name);
-                    let gray = n.attribute("data-rv-state").is_some_and(|s| s.contains("_gray"));
-                    if a.facts.dead_lines.contains(&line) && a.facts.dead_lines.contains(&(line + 1)) { text = "This line never runs.".into(); }
-                    else if let (Some(st), Some(c), false) = (state, column, gray) { text = a.state(st, p, &c.name, line, at).unwrap_or_default(); }
-                },
-                _ => {
-                    let mut found: Vec<&Event<'_>> = vec![];
-                    for t in &tokens {
-                        let exact: Vec<_> = a.events.iter().filter(|e| matches(e, t, false)).collect();
-                        let near: Vec<_> = if exact.is_empty() { a.events.iter().filter(|e| matches(e, t, true)
-                            || matches!(&e.ev.dest, Some(crate::facts::FactDest::Call(c)) if t.at.starts_with(&format!("{c:?}")) && t.slot.starts_with("op") && role(&e.ev.fact) == t.role)).collect() } else { exact };
-                        for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
-                    }
-                    found.sort_by_key(|e| e.order);
-                    let one = |e: &Event<'_>| {
-                        let p = match (&e.ev.place, &e.ev.fact) {
-                            (Some(p), _) => p.clone(),
-                            (None, Fact::BorrowEnd { loan, .. }) => a.loan(*loan)?.lender_place.clone()?,
-                            _ => return None,
-                        };
-                        let c = a.facts.column(&p).map_or(label, |c| c.name.as_str());
-                        a.event(e, &[p], c, Rel::Is)
-                    };
-                    let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
-                    text = a.tell(items, line);
-                    let to = n.attribute("data-rv-to-label").or(n.attribute("data-rv-to")).unwrap_or("");
-                    if text.is_empty() && kind == "arrow" && !a.is_var(label) && label != "return" {
-                        if to == "caller" { 
-                            use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
-                            let whole = a.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
-                                if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| a.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
-                            text = if whole { format!("The caller gets what {label} returns.") } else { format!("What {label} returns goes into the value that the caller gets.") }; }
-                        else if to.starts_with("(temporary") { text = format!("What {label} returns is a temporary value."); }
-                    }
-                    let target = a.facts.columns.iter().find(|c| c.name == to);
-                    if let Some(c) = target.filter(|_| text.is_empty()) {
-                        if label == "caller" { text = a.parameter(&c.place, &c.name); }
-                        else {
-                            // A result that arrives through a hidden step.
-                            let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
-                                && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
-                            text = a.tell(items, line);
-                            if text.is_empty() {
-                                let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Borrow { loan, .. }
-                                    if a.loan(loan).is_some_and(|l| a.keeper(l).is_some_and(|k| k.place == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
-                                text = a.tell(items, line);
-                            }
-                            if text.is_empty() && !a.is_var(label) { text = a.prepared(label, c, line).unwrap_or_default(); }
-                        }
-                    }
-                }
-            }
-            if a.gave_up.get() > gave_up { too_many += 1; }
-        } else { unlinked += 1; }
-        let state = n.attribute("data-rv-state").unwrap_or("");
-        let _ = writeln!(out, "## {} [{state}]\ntoday: {}\ntrial: {}", n.attribute("data-rv-id").unwrap_or(""), today.replace('\n', " "), text);
+    let mut missing = vec![];
+    for (id, state, text) in &elements {
+        let mark = mine.get(id.as_str()).copied().or_else(|| renamed(id));
+        if mark.is_none() { missing.push(id.as_str()); }
+        let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
     }
-    let unnamed: usize = accounts.values().map(|a| a.0.unnamed.get()).sum();
-    let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", nodes.len());
+    let unnamed: usize = accounts.values().map(|a| a.unnamed.get()).sum();
+    let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
+    // (Drawn by today's text stage, not by the drawing.)
+    if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }
     if let Err(e) = std::fs::write(&path, out) { eprintln!("rustviz: cannot write the account: {e}"); }
 }

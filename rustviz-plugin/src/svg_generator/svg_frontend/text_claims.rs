@@ -23,10 +23,9 @@ mod gate;
 pub(crate) use borrow::Point;
 
 const KEY: &str = " data-rv-claim=\"";
-pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
-    if segs.is_empty() {
-        return;
-    }
+/// What each segment of a text says, one escaped entry each
+/// (`rv_attrs::Identity::claims`).
+pub(super) fn entries(segs: &[Seg]) -> Vec<String> {
     let mut add = vec![];
     for (i, s) in segs.iter().enumerate() {
         let mut ids = vec![];
@@ -44,15 +43,7 @@ pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
         let data = serde_json::to_string(&(i, ids, &s.qualifier, &s.text)).unwrap();
         add.push(rv_attrs::escape(&seg_field(&data)));
     }
-    let data = add.join(" ");
-    if let Some(pos) = attrs.find(KEY) {
-        let start = pos + KEY.len();
-        if let Some(end) = attrs[start..].find('"') {
-            attrs.insert_str(start + end, &format!(" {data}"))
-        }
-    } else {
-        attrs.push_str(&format!("{KEY}{data}\""))
-    }
+    add
 }
 fn decode(s: &str) -> String {
     let mut out = String::new();

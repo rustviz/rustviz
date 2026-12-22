@@ -77,7 +77,7 @@ pub(super) fn land(
                         inactive_arm: None,
                         own_row: false,
                         rows: (r0, r1),
-                        provenance: format!(" data-rv-leg=\"{lane}\""),
+                        provenance: Some(rv_attrs::Provenance::lane(&lane)),
                     },
                     is_jump: true,
                     sites,

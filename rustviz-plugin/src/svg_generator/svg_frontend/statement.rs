@@ -45,7 +45,7 @@ pub(crate) struct OwnMark {
     pub(crate) kind: OwnMarkKind,
     /// The identity attributes of what its statements state (`data-rv-
     /// effect`, …), as a dot they were appended to would carry them.
-    pub(crate) identity: String,
+    pub(crate) identity: super::rv_attrs::Identity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

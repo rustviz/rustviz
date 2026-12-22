@@ -35,6 +35,7 @@ mod control;
 pub(crate) mod draw_model;
 pub(crate) mod flow;
 pub(crate) mod graph_lines;
+pub(crate) mod marks;
 pub use control::SourceArm;
 pub(crate) use control::{enclosing_arms, guarded_arm_attempt, iterator_exhaustion, location_arms};
 pub(crate) mod call_relationships;

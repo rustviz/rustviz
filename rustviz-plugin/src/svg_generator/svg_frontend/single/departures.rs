@@ -201,7 +201,7 @@ pub(super) fn entered_body(
             inactive_arm: None,
             own_row: true,
             rows: (row(fork)?.0, row(start)?.0),
-            provenance: String::new(),
+            provenance: None,
         },
         is_jump: false,
         sites: (None, None),

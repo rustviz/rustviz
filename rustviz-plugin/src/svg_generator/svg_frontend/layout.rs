@@ -239,7 +239,8 @@ pub(crate) struct BranchSeg {
     /// The first and last row the segment stands for, for its
     /// `data-rv-*` attributes (a diagonal: the split's or join's row).
     pub rows: (usize, usize),
-    pub provenance: String,
+    /// What it stands for; `None`: a connector that stands for nothing.
+    pub provenance: Option<rv_attrs::Provenance>,
 }
 
 fn perp_unit(p1: (f64, f64), p2: (f64, f64)) -> (f64, f64) {
@@ -358,7 +359,7 @@ fn split_centerline_runs<'a>(segs: &'a [BranchSeg]) -> Vec<Vec<&'a BranchSeg>> {
 /// (e.g. diagonal leading meeting vertical body), plus a transparent
 /// hover polygon per segment.
 fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, ends: &[HollowEnds]) -> (String, Vec<String>) {
-    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, decorative, column_ids } = *paint;
+    let ArmPaint { rap, hash, branch, arm, own_y, split_row, rows, stop_at, unreachable, decorative, column_ids, drawing } = *paint;
     let mut svg = String::new();
 
     // Classify each segment up front so the bevel pass can
@@ -389,6 +390,24 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
     let seg_rv = |seg: &BranchSeg, index: usize| Rv::new(rv_attrs::BRANCH_LINE).state(&seg.state).var_for(*rap.hash(), rap.name(), column_ids)
         .rows(seg.rows.0, seg.rows.1)
         .at(format!("{branch} {arm} {run_index} {index}"));
+    // A line without a hover text has no contract handle either.
+    let provenance = |seg: &BranchSeg| seg.provenance.clone().map(|mut p| {
+        if seg.paint_only || decorative { p.identity = p.identity.without("mark"); }
+        p
+    });
+    // One element's attributes. A connector spans no independent access
+    // interval: it is no mark, and isn't assigned an occurrence on the
+    // event ledger.
+    let element = |seg: &BranchSeg, index: usize, part: Option<&'static str>| {
+        let mut rv = seg_rv(seg, index);
+        if let Some(part) = part { rv = rv.part(part); }
+        let underline = underline_attr(seg, own_y, split_row, rows);
+        match provenance(seg) {
+            None if seg.paint_only => rv.label_attr() + &strip_attr(&underline, "data-underline"),
+            None => drawing.slot(rv) + &underline,
+            Some(p) => { let attrs = p.attrs(); drawing.slot(rv.apart(p.identity)) + &underline + &attrs }
+        }
+    };
 
     // Visible lines per segment.
     let seg_titles: Vec<String> = classified.iter().map(|(_, _, seg)| super::statement::serialize_plain(&seg.title)).collect();
@@ -399,8 +418,8 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
         let start = svg.len();
         match style {
             OwnerLine::Solid => svg.push_str(&format!(
-                "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
+                "            <line data-hash=\"{}\" class=\"solid tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} style=\"stroke-dasharray: {};\"/>\n",
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, element(seg, i, Some("line")), dasharray,
             )),
             OwnerLine::Hollow => {
                 let perp = perp_unit(seg.p1, seg.p2);
@@ -410,16 +429,16 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
                 let (x2, y2) = tips.end.unwrap_or(normal);
                 for (sign, part) in [(1.0_f64, "side1"), (-1.0, "side2")] {
                     svg.push_str(&format!(
-                        "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"stroke-dasharray: {};\"/>\n",
-                        hash, seg.p1.0 + sign * x1, seg.p1.1 + sign * y1, seg.p2.0 + sign * x2, seg.p2.1 + sign * y2, title, seg_rv(seg, i).part(part).attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance, dasharray,
+                        "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} style=\"stroke-dasharray: {};\"/>\n",
+                        hash, seg.p1.0 + sign * x1, seg.p1.1 + sign * y1, seg.p2.0 + sign * x2, seg.p2.1 + sign * y2, title, element(seg, i, Some(part)), dasharray,
                     ));
                 }
             }
             // Mutably lent out (#722); the segment's hover polygon below
             // takes the hover.
             OwnerLine::Dotted => svg.push_str(&format!(
-                "            <line data-hash=\"{}\" class=\"lent tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}{}/>\n",
-                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, seg_rv(seg, i).part("line").attrs(), underline_attr(seg, own_y, split_row, rows) + &seg.provenance,
+                "            <line data-hash=\"{}\" class=\"lent tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{}/>\n",
+                hash, seg.p1.0, seg.p1.1, seg.p2.0, seg.p2.1, title, element(seg, i, Some("line")),
             )),
             OwnerLine::Empty => {} // unreachable: filtered before push
         }
@@ -431,14 +450,6 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
             if matches!(style, OwnerLine::Dotted) {
                 extension = strip_attr(&extension, "data-underline-y")
                     .replace("<line ", "<line style=\"pointer-events: none;\" ");
-            }
-            // A connector spans no independent access interval.
-            // Do not assign it an occurrence on the event ledger.
-            if seg.provenance.is_empty() {
-                for name in ["data-rv-kind", "data-rv-var", "data-rv-state", "data-rv-line",
-                             "data-rv-line-end", "data-rv-row", "data-rv-part", "data-rv-at", "data-underline"] {
-                    extension = strip_attr(&extension, name);
-                }
             }
             svg.push_str(&extension);
         }
@@ -503,15 +514,19 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
                 || (prev_off.1 - curr_off.1).abs() > 1e-6
             {
                 // The connector underlines nothing (#843).
-                // merge_identity keeps a jump's flag even at the corner
+                // Identity::merge keeps a jump's flag even at the corner
                 // where it leaves a straight segment. The straight stroke
                 // still has its own main element and row interval.
                 let bevel_title = prev_seg.inactive_arm.as_deref()
                     .map_or_else(|| seg_titles[wi].clone(), |arm| super::statement::serialize_plain(&hover_messages::state_inactive_arm_unlit(arm, hover_messages::ArmKind::Conditional)));
+                let joint = rv_attrs::Identity::merge([
+                    provenance(prev_seg).map(|p| p.identity).unwrap_or_default(),
+                    provenance(curr_seg).map(|p| p.identity.without("claim")).unwrap_or_default(),
+                ]);
                 svg.push_str(&format!(
                     "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} data-underline=\"none\" style=\"stroke-dasharray: {};\"/>\n",
                     hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title,
-                    seg_rv(prev_seg, wi).part(part).identity(&rv_attrs::merge_identity([prev_seg.provenance.as_str(), &super::text_claims::strip_private(&curr_seg.provenance)])).attrs(), dasharray,
+                    drawing.slot(seg_rv(prev_seg, wi).part(part).identity(&joint)), dasharray,
                 ));
             }
         }
@@ -554,11 +569,10 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
             .map(|p| format!("{},{}", p.0, p.1))
             .collect::<Vec<_>>()
             .join(" ");
-        let underline = underline_attr(seg, own_y, split_row, rows);
         let poly_title = super::statement::serialize_plain(&seg.title);
         svg.push_str(&format!(
-            "            <polygon data-hash=\"{}\" class=\"tooltip-trigger\" points=\"{}\" data-tooltip-text=\"{}\"{}{} style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
-            hash, pts_str, poly_title, seg_rv(seg, si).attrs(), underline + &seg.provenance,
+            "            <polygon data-hash=\"{}\" class=\"tooltip-trigger\" points=\"{}\" data-tooltip-text=\"{}\"{} style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
+            hash, pts_str, poly_title, element(seg, si, None),
         ));
     }
 
@@ -575,11 +589,11 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
     (svg, stretches)
 }
 
-/// Pure paint. Keep coordinates and stroke provenance, without a pointer
-/// target, caption or claim on the event ledger.
+/// Pure paint: coordinates and stroke provenance, without a pointer target
+/// or caption.
 fn untargeted(lines: &str) -> String {
     let plain = lines.replace(" tooltip-trigger\"", "\"");
-    strip_attr(&strip_attr(&plain, "data-tooltip-text"), "data-rv-mark")
+    strip_attr(&plain, "data-tooltip-text")
         .replace("style=\"", "style=\"pointer-events: none; ")
 }
 
@@ -647,6 +661,8 @@ pub(crate) struct ArmPaint<'a> {
     pub decorative: bool,
     /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
     pub column_ids: &'a std::collections::BTreeMap<u64, String>,
+    /// The page's elements (`RenderCtx::drawing`).
+    pub drawing: &'a rv_attrs::Drawing,
 }
 
 /// Paint an arm's column. It is split into centerline-contiguous runs,
@@ -678,15 +694,15 @@ pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
 /// reaches the join. Its hover polygon covers the bar's rows
 /// (`STOP_BAR_HOVER_HALF_H`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str, column_ids: &std::collections::BTreeMap<u64, String>) -> String {
+pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &rv_attrs::Identity, column_ids: &std::collections::BTreeMap<u64, String>, drawing: &rv_attrs::Drawing) -> String {
     let title = super::statement::serialize_plain(title);
     let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name, column_ids).row(row).at(format!("stop {x} {y}")).identity(identity);
     format!(
         "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
-        x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, rv.attrs(),
+        x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, drawing.slot(rv.clone()),
         x - STOP_BAR_HALF_W, y - STOP_BAR_HOVER_HALF_H, x + STOP_BAR_HALF_W, y - STOP_BAR_HOVER_HALF_H,
         x + STOP_BAR_HALF_W, y + STOP_BAR_HOVER_HALF_H, x - STOP_BAR_HALF_W, y + STOP_BAR_HOVER_HALF_H,
-        rv.part("hit").attrs(),
+        drawing.slot(rv.part("hit")),
     )
 }
 
@@ -710,7 +726,9 @@ pub(crate) struct BracketInput<'a> {
     pub state: &'a State,
     pub title: String,
     /// Task A: the single renderer's identity attributes (`Rv::identity`).
-    pub identity: &'a str,
+    pub identity: &'a rv_attrs::Identity,
+    /// The page's elements (`RenderCtx::drawing`).
+    pub drawing: &'a rv_attrs::Drawing,
     /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
     pub column_ids: &'a std::collections::BTreeMap<u64, String>,
 }
@@ -733,7 +751,7 @@ struct RefLineData {
 /// The bracket's SVG, and its two slanted ends: a head lengthened off a
 /// column (#1488) mustn't lie along one.
 pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) -> (String, [Piece; 2]) {
-    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity, column_ids } = bracket;
+    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity, drawing, column_ids } = bracket;
     let dy = (y2 - y1) / 5;
     let dx = BRACKET_DX;
     let data = RefLineData {
@@ -747,8 +765,7 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
         dx,
         dy,
         title: super::statement::serialize_plain(&title),
-        rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
-            Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name, column_ids).rows(start, end).identity(identity).attrs()),
+        rv: drawing.slot(Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name, column_ids).rows(start, end).identity(identity)),
     };
     let ends = [
         ((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)),

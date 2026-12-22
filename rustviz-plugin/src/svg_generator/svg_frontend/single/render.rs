@@ -2758,7 +2758,9 @@ fn emit_lane_span_segments(
             continue;
         }
         // (Task A: every stroke of the run names the sites it is drawn from.)
-        let span_ident = span_identity(body_ix, &span.sites);
+        let span_ident = Identity::span(body_ix, &span.sites);
+        let mut jump_ident = span_ident.clone();
+        jump_ident.jump = true;
         // D15: a runtime path's jump over rows that never run is drawn
         // beside them, not on them: out of the lane below the row it
         // leaves from, down past the rows, and back in above the row
@@ -2809,7 +2811,7 @@ fn emit_lane_span_segments(
                         seg: layout::BranchSeg {
                             paint_only: false,
                             p1: (x, y1 as f64), p2: (px, y2 as f64), state, title,
-                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(r#" data-rv-leg="{lane}" data-rv-jump="true"{span_ident}{mark}"#),
+                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: Some(Provenance::of(lane, jump_ident.clone().marked(&mark))),
                         },
                         is_jump: true, sites: (span.sites.from, span.sites.to),
                     });
@@ -2927,18 +2929,15 @@ fn emit_lane_span_segments(
                 };
                 let mark = stroke_mark(recording, body_ix, hash, lane, from, to, Some(state), None);
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&format!("{span_ident}{mark}")).attrs();
+                let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident.clone().marked(&mark));
                 // Close the bends of a solid jump on the main column.
                 // Leave hollow rails and dashed jumps untouched.
-                let rv = if crate::text_oracle::v2::enabled() && lane.is_empty() && (rap.is_mut() || rap.is_mutref())
-                    && matches!(shown_state, State::FullPrivilege { s: LineState::Full })
-                {
-                    format!(r#"{rv} stroke-linecap="round""#)
-                } else { rv };
+                let round_cap = crate::text_oracle::v2::enabled() && lane.is_empty() && (rap.is_mut() || rap.is_mutref())
+                    && matches!(shown_state, State::FullPrivilege { s: LineState::Full });
                 let line = VerticalLineData {
                     line_class: String::new(), hash, x1, x2, y1, y2,
                     title: title.clone(), opacity: 1.0, dasharray: "none".to_owned(),
-                    rv: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{rv}"),
+                    rv: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\""), of: rv, round_cap,
                 };
                 if lane.is_empty() {
                     let (owner_key, is_member) = line_panel_key(rap, data);
@@ -2951,7 +2950,7 @@ fn emit_lane_span_segments(
                         seg: layout::BranchSeg {
                             paint_only: false,
                             p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_state.clone(), title: line.title,
-                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{span_ident}{mark}"),
+                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: Some(Provenance::of(lane, jump_ident.clone().marked(&mark))),
                         },
                         is_jump: true,
                         sites: (span.sites.from, span.sites.to),
@@ -3088,10 +3087,6 @@ fn emit_lane_span_segments(
             // default draws it (the checks read arms by it).
             // (Only where the stroke is one `<line>` carrying the
             // attributes; a hollow or lent stroke's are on its group.)
-            let rv_in = |shown: &State, part: Option<&'static str>| {
-                let rv = Rv::new(kind).state(shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident);
-                match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
-            };
             // The slants into and out of an arm's column end at its
             // column's top and bottom; the column runs straight
             // between them (and through each row's middle).
@@ -3248,7 +3243,7 @@ fn emit_lane_span_segments(
                 let shown_part = if fork_paths::payload(cc, at, lane, span, &part_state)
                     || maybe_part && part_state == *state && part_state.partial
                     || emptied.as_ref() == Some(&part_state) { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
-                let mut claim_attr = String::new();
+                let mut identity = span_ident.clone();
                 if let Some(reg) = &body.claims {
                     use crate::facts::claims::{LaneId, MarkRef};
                     use crate::svg_generator::hover_messages as hm;
@@ -3405,8 +3400,7 @@ fn emit_lane_span_segments(
                                     }));
                                 }
                             }
-                            text_claims::attach(
-                                &mut claim_attr,
+                            identity.claims(
                                 &[crate::svg_generator::svg_frontend::statement::Seg {
                                     tokens,
                                     qualifier: qualifier.unwrap_or_default(),
@@ -3425,7 +3419,7 @@ fn emit_lane_span_segments(
                 let (leg, shown_part) = if skipped.is_some() {
                     (&span.leg, State::FullPrivilege { s: LineState::Gray })
                 } else { (lane, shown_part) };
-                let mark = stroke_mark(recording, body_ix, hash, leg, p, q, Some(&part_state), skipped);
+                let identity = identity.marked(&stroke_mark(recording, body_ix, hash, leg, p, q, Some(&part_state), skipped));
                 // (On a lane of its own the arm's painter names the arm. Here the
                 // stroke is still that arm's, on a line that doesn't fork.)
                 let trunk_skip = skipped.is_some() && lane.is_empty();
@@ -3439,10 +3433,9 @@ fn emit_lane_span_segments(
                 let line = VerticalLineData {
                     line_class: String::new(), hash, x1, x2, y1, y2,
                     title, opacity: 1.0, dasharray: "none".to_owned(),
-                    rv: if trunk_skip {
-                        let rv = Rv::new(kind).state(&shown_part).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident);
-                        format!(" data-hash=\"{hash}\" data-rv-leg=\"{leg}\"{}{mark}{claim_attr}", rv.attrs())
-                    } else { format!(" data-rv-leg=\"{lane}\"{}{mark}{claim_attr}", rv_in(&shown_part, None)) },
+                    rv: if trunk_skip { format!(" data-hash=\"{hash}\" data-rv-leg=\"{leg}\"") } else { format!(" data-rv-leg=\"{lane}\"") },
+                    of: Rv::new(kind).state(&shown_part).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&identity),
+                    round_cap: false,
                 };
                 if lane.is_empty() {
                     trunk_lines.push((shown_part, line, (p, q), (r1, r2), kind, (span.sites.from, span.sites.to)));
@@ -3451,7 +3444,7 @@ fn emit_lane_span_segments(
                         seg: layout::BranchSeg {
                             paint_only: false,
                             p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
-                            inactive_arm: skipped.map(str::to_owned), own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{leg}\"{span_ident}{mark}{claim_attr}"),
+                            inactive_arm: skipped.map(str::to_owned), own_row: false, rows: (r1, r2), provenance: Some(Provenance::of(leg, identity)),
                         },
                         is_jump: false,
                         sites: (span.sites.from, span.sites.to),
@@ -3670,12 +3663,12 @@ fn draw_column_entry_and_exit_slants(
         let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some(arm.branch.clone()), role: "fork", point: None },
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
         let to = residual.or_else(|| at.get(&(lane.clone(), *row)).and_then(|e| e.identity.sites.first().copied()));
-        let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites { from: fork_site, to, through: Vec::new(), rules: vec!["fork_cell"] });
+        let ident = Identity::span(body_ix, &crate::facts::draw_model::SpanSites { from: fork_site, to, through: Vec::new(), rules: vec!["fork_cell"] });
         arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
             seg: layout::BranchSeg {
                 paint_only: false,
                 p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
-                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-incoming=\"true\"{ident}{mark}"),
+                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: Some(Provenance { leg: lane.to_string(), incoming: true, identity: ident.marked(&mark) }),
             },
             is_jump: false,
             sites: (fork_site, to),
@@ -3759,7 +3752,7 @@ fn draw_column_entry_and_exit_slants(
             }
             if identity.sites.is_empty() { identity.origin("arm_exit"); }
             if recording || crate::text_oracle::v2::enabled() { identity.marks.push(contract::MarkHandle::Stop { body: body_ix, hash }.token()); }
-            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.attrs(body_ix), &rctx.column_ids));
+            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title, &identity.identity(body_ix), &rctx.column_ids, &rctx.drawing));
         }
         painted.bars.push((anchors.x_of(lane), y as f64));
         bottom = bottom.max(y);
@@ -3790,9 +3783,9 @@ fn draw_column_entry_and_exit_slants(
             pieces.push((x, bend, x, y));
             for (x1, y1, x2, y2) in pieces.into_iter().filter(|p| p.3 > p.1) {
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).attrs();
+                let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2);
                 let line = VerticalLineData { line_class: String::new(), hash, x1, x2, y1, y2, title: title.clone(),
-                    opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\"{rv}") };
+                    opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\""), of: rv, round_cap: false };
                 let (owner_key, is_member) = line_panel_key(rap, data);
                 pending_strokes.push(PendingStroke::Line(PendingLine {
                     owner_key, is_member, hash, rap: rap.clone(), data: data.clone(), state: shown.clone(),
@@ -3915,7 +3908,7 @@ fn draw_column_fork_and_join_geometry(
                         arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                             seg:layout::BranchSeg {paint_only:true,p1,p2,state:state_of(rap,state),
                                 title:String::new(),inactive_arm:None,own_row:true,rows:(start,end),
-                                provenance:format!(" data-rv-leg=\"{lane}\"")},
+                                provenance:Some(Provenance::lane(&lane))},
                             is_jump:false,sites:(None,None),
                         });
                     }
@@ -4286,7 +4279,7 @@ fn draw_column_fork_and_join_geometry(
                                     seg: layout::BranchSeg {
                                         paint_only:true, p1:(parent_x,y2 as f64), p2:(parent_x,y as f64),
                                         state:state_of(rap,&state), title:String::new(), inactive_arm:None, own_row:true,
-                                        rows:(r2,row), provenance:format!(" data-rv-leg=\"{lane}\""),
+                                        rows:(r2,row), provenance:Some(Provenance::lane(&lane)),
                                     },is_jump:false,sites:(None,None),
                                 });
                             }
@@ -4345,7 +4338,7 @@ fn draw_column_fork_and_join_geometry(
                             seg: layout::BranchSeg {
                                 paint_only: true, p1: (x, sy as f64), p2: (ex, ey as f64),
                                 state, title: String::new(), inactive_arm: None, own_row: !is_jump,
-                                rows, provenance: format!(" data-rv-leg=\"{lane}\""),
+                                rows, provenance: Some(Provenance::lane(&lane)),
                             },
                             is_jump, sites,
                         });
@@ -4354,7 +4347,7 @@ fn draw_column_fork_and_join_geometry(
                         if let Some(last) = segments.last_mut() { last.3 = start; }
                         carry(start, x, low, (before, r2), state_of(rap, &state), false, (None, site));
                     }
-                    let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
+                    let ident = Identity::span(body_ix, &crate::facts::draw_model::SpanSites {
                         from: from_site, to: to_site, through: Vec::new(), rules: vec![rule] });
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
@@ -4362,7 +4355,7 @@ fn draw_column_fork_and_join_geometry(
                             seg: layout::BranchSeg {
                                 paint_only: extension || pass_exit.is_some() && own.is_some_and(|(_, hi)| p >= hi),
                                 p1: (sx, sy as f64), p2: (ex, ey as f64), state: paint.clone(), title: title.clone(),
-                                inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{ident}{mark}"),
+                                inactive_arm: None, own_row: false, rows: (r1, r2), provenance: Some(Provenance::of(&lane, ident.clone().marked(&mark))),
                             },
                             is_jump: false,
                             sites: (from_site, to_site),
@@ -4483,9 +4476,9 @@ fn flush_column_lines_and_runs(
         let x = anchors.x_of(&lane);
         let shown = State::FullPrivilege { s: LineState::Uninit };
         strokes.push(((x, y1 as f64), (x, y2 as f64)));
-        let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).attrs();
+        let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2);
         let line = VerticalLineData { line_class: String::new(), hash, x1: x, x2: x, y1, y2, title,
-            opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\"{rv}") };
+            opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\""), of: rv, round_cap: false };
         let (owner_key, is_member) = line_panel_key(rap, data);
         pending_strokes.push(PendingStroke::Line(PendingLine {
             owner_key, is_member, hash, rap: rap.clone(), data: data.clone(), state: shown,
@@ -4566,7 +4559,7 @@ fn flush_column_lines_and_runs(
             });
             append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state, token,
                 lenders.as_ref().map(|ls| if body.model.sites.places[place.place_ix.0 as usize].typed.iter()
-                    .any(|p| exposed_span(body, p.local, &sites)) { uncertain_lender(rap, ls) } else { titles::reference_lender_title(rap, ls) }).as_deref(), &format!("{}{mark}", span_identity(body_ix, &sites)), &rctx.column_ids);
+                    .any(|p| exposed_span(body, p.local, &sites)) { uncertain_lender(rap, ls) } else { titles::reference_lender_title(rap, ls) }).as_deref(), Identity::span(body_ix, &sites).marked(&mark), rctx);
         }
     };
     for (r1, y1, r2, y2, state, rows, sites) in std::mem::take(&mut trunk_runs) {
@@ -5836,8 +5829,7 @@ fn collect_body_region_and_margin_entries(
     let carried: BTreeSet<&EffectId> = pending_dots.iter().filter(|d| d.body == body.function.body.index).flat_map(|d| &d.identity.effects)
         .chain(folds.iter().flat_map(|f| &f.identity.effects)).collect();
     for item in body.model.transfer_inventory.iter().filter(|i| i.how == "end" && i.runs) {
-        let token = effect_token(&item.id);
-        if carried.contains(&item.id) || arrows.identities.values().any(|attrs| attrs.split(['"', ' ']).any(|t| t == token)) { continue; }
+        if carried.contains(&item.id) || arrows.identities.values().any(|i| i.effects.contains(&item.id)) { continue; }
         let Some((column, text)) = d53_end_statement(body, &vd.state_table, item) else { continue };
         let mut identity = MarkIdentity::default();
         identity.effect(item.id.clone());
@@ -6723,7 +6715,7 @@ fn find_clause_home(
                 };
                 let mut identity = identity.clone();
                 identity.v2_returns.extend(returned_index);
-                rs.own_marks.push((ix, call, row, crate::svg_generator::svg_frontend::statement::OwnMark { id, row: display_row, kind, identity: String::new() }, identity));
+                rs.own_marks.push((ix, call, row, crate::svg_generator::svg_frontend::statement::OwnMark { id, row: display_row, kind, identity: Identity::default() }, identity));
                 (row, id)
             });
             let home = home_on_logo(logo_notes, logo, true);
@@ -7404,35 +7396,35 @@ fn finalize_dots_and_render_arrows(
         if rctx.contract.enabled() || crate::text_oracle::v2::enabled() {
             if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }
         }
-        let mut attrs = dot.identity.attrs(dot.body.as_u32());
+        let mut identity = dot.identity.identity(dot.body.as_u32());
         if crate::text_oracle::v2::enabled() {
             if let Some((x, y)) = dot.exit_junction {
-                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-exit-junction", format!("{x}:{y}"))]));
+                identity.also("v2-exit-junction", format!("{x}:{y}"));
             }
             if dot.exit_spur {
-                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-exit-spur", "1".to_owned())]));
+                identity.also("v2-exit-spur", 1);
             }
             if let Some((x,hollow)) = dot.staged_stem {
                 let brush = if hollow { "hollow" } else { "solid" };
-                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-stem",format!("{x}:{brush}"))]));
+                identity.also("v2-stem", format!("{x}:{brush}"));
             }
             if dot.locals.len() == 1 {
                 let local = dot.locals.first().unwrap().as_u32();
-                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-local", local.to_string())]));
+                identity.also("v2-local", local);
                 if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
-                    attrs.push_str(&rv_attrs::identity_attrs(&[("v2-capture",format!("{}:{}",dot.body.as_u32(),i))]));
+                    identity.also("v2-capture", format!("{}:{}",dot.body.as_u32(),i));
                 }
             }
             // The actual leg of this painted dot, independent of a
             // sample site that can be shared by several drawn paths.
             if let Some(contract::MarkHandle::Dot { leg, .. }) = &dot.contract_mark {
                 if let Some((branch, arm)) = leg.0.last() {
-                    attrs.push_str(&rv_attrs::identity_attrs(&[("v2", format!("{}:{}:{}", dot.body.as_u32(), branch.0, arm))]));
+                    identity.also("v2", format!("{}:{}:{}", dot.body.as_u32(), branch.0, arm));
                 }
             }
         }
-        let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
-            .identity(&attrs).stmts(&stmt_lines, rctx.contract.enabled()).attrs();
+        let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
+            .identity(&identity).stmts(&stmt_lines, rctx.contract.enabled()));
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
@@ -7442,7 +7434,7 @@ fn finalize_dots_and_render_arrows(
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
-    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &painted.dots, &plain_ends);
+    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &rctx.drawing, &painted.dots, &plain_ends);
     if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &arrows.census); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
@@ -7484,26 +7476,24 @@ fn finalize_dots_and_render_arrows(
     // Keep the actual endpoint of the ƒ. The arrow records may
     // describe earlier calls, and a per-column macro icon only
     // stands for its own argument.
-    let call_key = |body: u32, at: Location| {
-        rv_attrs::identity_attrs(&[("v2-call", format!("{body}:{}:{}", at.block.as_u32(), at.statement_index))])
-    };
+    let call_key = |body: u32, at: Location| format!("{body}:{}:{}", at.block.as_u32(), at.statement_index);
     let mut identities = arrows.identities;
     let v2 = crate::text_oracle::v2::enabled();
     if v2 {
         for (body, _, id, sites) in &arrows.logos {
             if let Some(at) = sites.endpoint.filter(|_| sites.column.is_none()) {
-                identities.entry(*id).or_default().push_str(&call_key(body.as_u32(),at));
+                identities.entry(*id).or_default().also("v2-call", call_key(body.as_u32(),at));
             }
         }
     }
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, identities, arrows.paths, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, at, _, m, id)| {
-            let mut identity = id.attrs(b.as_u32());
+            let mut identity = id.identity(b.as_u32());
             if let Some(at) = at.filter(|_| v2) {
-                identity.push_str(&call_key(b.as_u32(), at));
+                identity.also("v2-call", call_key(b.as_u32(), at));
             } else if !id.v2_returns.is_empty() {
                 let keys = id.v2_returns.iter().map(|i| format!("{}:{i}", b.as_u32())).collect::<Vec<_>>();
-                identity.push_str(&rv_attrs::identity_attrs(&[("v2-return", keys.join(" "))]));
+                identity.also("v2-return", keys.join(" "));
             }
             crate::svg_generator::svg_frontend::statement::OwnMark { identity, ..m }
         }).collect());
@@ -7521,13 +7511,14 @@ fn finalize_dots_and_render_arrows(
         }
         let y = get_y_axis_pos(row) + 5;
         let title = crate::svg_generator::svg_frontend::statement::serialize_plain(&lines.join(". "));
-        let mut rv = Rv::new("note").var(name).row(row).attrs();
+        let mut identity = Identity::default();
         // The visible label is not an identity. Preserve the declaring
         // item and each using body through the proof step only.
         if let Some(bodies) = note_bodies.get(&(item,row)) {
             let ids = bodies.iter().map(|b|format!("{b}:{}",item.1)).collect::<Vec<_>>();
-            rv.push_str(&rv_attrs::identity_attrs(&[("v2-static",ids.join(" "))]));
+            identity.also("v2-static", ids.join(" "));
         }
+        let rv = rctx.drawing.slot(Rv::new(rv_attrs::STATIC).on(Stands::Static, name).row(row).identity(&identity));
         let label = rv_attrs::escape(name);
         ensure_owner_entry(output, -1);
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(

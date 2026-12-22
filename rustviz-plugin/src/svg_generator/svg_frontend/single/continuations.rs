@@ -86,7 +86,7 @@ pub(super) fn connect(
                                 inactive_arm: None,
                                 own_row: false,
                                 rows: (r0, r1),
-                                provenance: String::new(),
+                                provenance: None,
                             },
                             is_jump: false,
                             sites: (None, None),

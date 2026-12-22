@@ -610,7 +610,7 @@ pub(crate) const FRAME: &str = "closure_frame";
 /// The frames of the inline closures in `bodies`, as SVG drawn beneath
 /// every mark: a light dashed box across the panel over the closure's
 /// rows, with its hover text. Theme colours only (`--rv-line-number`).
-pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32) -> String {
+pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32, drawing: &super::super::rv_attrs::Drawing) -> String {
     use crate::row_space::{ModelRow, SvgRow};
     use crate::svg_generator::data::LINE_SPACE;
     use super::super::layout::get_y_axis_pos;
@@ -646,12 +646,12 @@ pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bod
         let half = LINE_SPACE / 2;
         let y = get_y_axis_pos(top) - half + 2;
         let h = get_y_axis_pos(bottom) + half - 2 - y;
-        let rv = super::super::rv_attrs::Rv::new(FRAME).var(&frame.label).rows(top, bottom);
+        let rv = super::super::rv_attrs::Rv::new(FRAME).on(super::super::rv_attrs::Stands::Frame, &frame.label).rows(top, bottom);
         out.push_str(&format!(
             "        <rect class=\"closure-frame tooltip-trigger\" x=\"4\" y=\"{y}\" width=\"{}\" height=\"{h}\" rx=\"8\" ry=\"8\" \
              style=\"fill:var(--rv-line-number);fill-opacity:0.07;stroke:var(--rv-line-number);stroke-opacity:0.7;stroke-width:1;stroke-dasharray:5 3;\" \
              data-tooltip-text=\"{}\"{}/>\n",
-            (width - 8).max(0), frame.text, rv.attrs()));
+            (width - 8).max(0), frame.text, drawing.slot(rv)));
     }
     if out.is_empty() { return out; }
     format!("    <g id=\"closure_frames\">\n{out}    </g>\n")

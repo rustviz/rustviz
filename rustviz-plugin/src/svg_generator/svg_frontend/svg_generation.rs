@@ -410,8 +410,14 @@ pub(crate) fn render_svg(
         (String::new(), 0, 0)
     };
 
-    let timeline_panel_string =
-        rv_attrs::finalize(&timeline_panel_string, visualization_data.rows.as_ref());
+    let bodies = std::rc::Rc::clone(&ctx.bodies);
+    let page = rv_attrs::Page {
+        columns: &ctx.columns,
+        model: &|body| bodies.iter().find(|b| b.function.body.index.as_u32() == body).map(|b| &b.model),
+    };
+    let (timeline_panel_string, marks) =
+        rv_attrs::finalize(&timeline_panel_string, &ctx.drawing, visualization_data.rows.as_ref(), &page);
+    ctx.marks = marks;
     let mut tl_rv = String::new();
     let unreachable = visualization_data
         .state_table

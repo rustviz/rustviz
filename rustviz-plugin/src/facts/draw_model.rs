@@ -3322,7 +3322,7 @@ impl Permission {
 pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop, ValueTransfer }
 
 impl EffectKind {
-    fn of(fact: &Fact) -> Self {
+    pub(crate) fn of(fact: &Fact) -> Self {
         match fact {
             Fact::Init { .. } => Self::Init,
             Fact::Move { .. } => Self::Move,

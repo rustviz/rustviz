@@ -52,6 +52,7 @@ use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable
 use crate::facts::{SegmentPoint, PlaceId};
 use crate::facts::call_relationships::CallId;
 use super::titles::{self, ColumnIndex, SideFacts};
+use super::super::rv_attrs::{Identity, Provenance, Stands};
 use super::super::statement::{Clause, ClauseTag, NoElseKind, PathQualifier, Statement, StmtKind, render_clauses, render_qualifiers_head, strip_html_spans};
 use crate::facts::place_wording::PlacePhrase;
 use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
@@ -2534,7 +2535,7 @@ fn best_stroke_across_with(strokes: &[PendingStroke], hash: u64, row: usize, pat
                 if arm.hash != hash || !paths.allows(arm.branch, arm.arm) { continue; }
                 for (si, ps) in arm.segments.iter().enumerate() {
                     // A connector has no statement home of its own.
-                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
+                    if ps.seg.paint_only && ps.seg.provenance.is_none() { continue; }
                     if ps.is_jump || state_is_gray(&ps.seg.state) { continue; }
                     if (ps.seg.p2.0 - ps.seg.p1.0).abs() < 1e-6 && (ps.seg.p2.1 - ps.seg.p1.1).abs() < 1e-6 { continue; }
                     let (a, b) = ps.seg.rows;
@@ -2669,15 +2670,15 @@ fn add_stroke_note(
             PendingStroke::Line(l) if l.owner_key == owner_key && l.is_member == is_member && l.hash == hash
                 && l.kind == kind && l.display_rows == rows && l.sites == sites && rv_attrs::state_name(&l.state) == state_key => {
                 append(&mut l.line.title);
-                rv_attrs::add_stmt_segs(&mut l.line.rv, &segs, contract_enabled);
+                l.line.of.identity_mut().stmts(&segs, contract_enabled);
             }
             PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE && !a.decorative => {
                 for ps in &mut a.segments {
                     // A connector has no statement home of its own.
-                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
+                    if ps.seg.paint_only && ps.seg.provenance.is_none() { continue; }
                     if ps.seg.rows == rows && ps.sites == sites && rv_attrs::state_name(&ps.seg.state) == state_key {
                         append(&mut ps.seg.title);
-                        rv_attrs::add_stmt_segs(&mut ps.seg.provenance, &segs, contract_enabled);
+                        ps.seg.provenance.get_or_insert_default().identity.stmts(&segs, contract_enabled);
                     }
                 }
             }
@@ -2693,6 +2694,7 @@ fn flush_pending_strokes(
     registry: &Handlebars,
     svg_rows: &SvgRows,
     column_ids: &BTreeMap<u64, String>,
+    drawing: &rv_attrs::Drawing,
     dots: &[(u64, i64, i64, usize)],
     plain_ends: &BTreeMap<usize, String>,
 ) {
@@ -2701,7 +2703,7 @@ fn flush_pending_strokes(
     for (index, stroke) in strokes.into_iter().enumerate() {
         match stroke {
             PendingStroke::Line(mut l) => {
-                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default());
+                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default(), drawing);
             }
             PendingStroke::Arm(arm) => {
                 let mut ends = joins::arm(&arm, dots);
@@ -2743,7 +2745,7 @@ fn flush_pending_strokes(
                 let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
                 let paint = layout::ArmPaint {
                     rap: &arm.rap, hash: arm.hash, branch: arm.branch, arm: arm.arm, own_y: arm.own_y,
-                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids,
+                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids, drawing,
                 };
                 let cap = plain_ends.get(&index).map_or("", String::as_str);
                 let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, cap, &ends);
@@ -4497,42 +4499,23 @@ impl MarkIdentity {
         self.effects.iter().map(effect_token).collect()
     }
 
-    fn attrs(&self, body: u32) -> String {
-        rv_attrs::identity_attrs(&[
-            ("site", sites_token(body, &self.sites)),
-            ("effect", self.effect_tokens().join(" ")),
-            ("loan", self.loans.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ")),
-            ("origin", self.origins.join(" ")),
-            ("mark", self.marks.join(" ")),
-        ])
+    /// The same, as its element carries it.
+    fn identity(&self, body: u32) -> Identity {
+        let mut i = Identity::default();
+        i.sites = self.sites.iter().map(|s| (body, *s)).collect();
+        i.effects.clone_from(&self.effects);
+        i.loans = self.loans.iter().copied().collect();
+        i.origins = self.origins.iter().map(|o| rv_attrs::Origin::Named(o)).collect();
+        for m in &self.marks { i.also("mark", m); }
+        i
     }
 }
 
-/// S5d: a stroke's contract handle (`contract::MarkHandle::Stroke`) as a
-/// ready `data-rv-mark` attribute for contract recording and V2 binding.
+/// S5d: a stroke's contract handle, for contract recording and V2 binding.
 #[allow(clippy::too_many_arguments)]
-fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
-    let mut attrs = String::new();
-    if recording || crate::text_oracle::v2::enabled() {
-        attrs.push_str(&rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
-            state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())]));
-    }
-    attrs
-}
-
-/// Task A: a stroke's identity: the sites its run is drawn from, and the
-/// planner rules that placed it. A stroke no site bounds (an arm's
-/// untouched stretch between rows with no observation of the place) says
-/// so: its origin is its rules.
-fn span_identity(body: u32, sites: &crate::facts::draw_model::SpanSites) -> String {
-    let unbound = sites.from.is_none() && sites.to.is_none() && sites.through.is_empty();
-    rv_attrs::identity_attrs(&[
-        ("from-site", sites_token(body, &sites.from.into_iter().collect::<Vec<_>>())),
-        ("to-site", sites_token(body, &sites.to.into_iter().collect::<Vec<_>>())),
-        ("site", sites_token(body, &sites.through)),
-        ("origin", if unbound { format!("unbound_stroke:{}", sites.rules.join("+")) } else { String::new() }),
-        ("rule", sites.rules.join(" ")),
-    ])
+fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> Option<contract::MarkHandle> {
+    (recording || crate::text_oracle::v2::enabled()).then(|| contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
+        state: state.cloned(), inactive: inactive.map(str::to_owned) })
 }
 
 /// `RV3_SITE_CENSUS=1`: one line per effect occurrence a drawn column's
@@ -5619,7 +5602,7 @@ struct ModelArrows {
     arm_tracks: BTreeMap<usize, i64>,
     /// Task A: each arrow's identity attributes (its effects, loans, and
     /// the sites of its two columns at those effects), by arrow id.
-    identities: BTreeMap<usize, String>,
+    identities: BTreeMap<usize, Identity>,
     /// G3: a release arrow's path qualifier (`end_path_words`), when every
     /// end it draws is on that one path, by arrow id.
     paths: BTreeMap<usize, String>,
@@ -6054,7 +6037,7 @@ fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i
 #[allow(clippy::too_many_arguments)]
 fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_model::ArrowRecord],
     from: Option<(&str, &crate::facts::draw_model::PlaceModel)>, to: Option<(&str, &crate::facts::draw_model::PlaceModel)>,
-    lends: bool, table: &StateTable, function: FunctionStart, receipt: Option<SiteId>) -> (String, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
+    lends: bool, table: &StateTable, function: FunctionStart, receipt: Option<SiteId>) -> (Identity, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
     let mut id = MarkIdentity::default();
     let mut occurrences = Vec::new();
     // Attribute tokens historically follow the records' diagnostic-location
@@ -6130,20 +6113,18 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     let from_sites = sites_at(from, &source_at, true);
     let to_sites = receipt.map_or_else(|| sites_at(to, &destination_at, false), |id| vec![vec![id]]);
     let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
-    let mut attrs = id.attrs(body);
+    let mut identity = id.identity(body);
     if crate::text_oracle::v2::enabled() {
         // Keep every producer occurrence through folding. A title, event
         // label or source line cannot identify an operand.
         let records = recs.iter().filter_map(|r| model.arrow_records.iter()
             .position(|other| std::ptr::eq(*r, other)))
             .map(|i| format!("{body}:{i}")).collect::<Vec<_>>().join(" ");
-        attrs.push_str(&rv_attrs::identity_attrs(&[("v2", records)]));
+        identity.also("v2", records);
     }
-    attrs.push_str(&rv_attrs::identity_attrs(&[
-        ("from-site", sites_token(body, &first(&from_sites))),
-        ("to-site", sites_token(body, &first(&to_sites))),
-    ]));
-    (attrs, from_sites, to_sites)
+    identity.from = first(&from_sites).into_iter().map(|s| (body, s)).collect();
+    identity.to = first(&to_sites).into_iter().map(|s| (body, s)).collect();
+    (identity, from_sites, to_sites)
 }
 
 /// S2: the destructuring pattern whose bindings a staged value is for

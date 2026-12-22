@@ -494,6 +494,7 @@ pub(crate) fn render_crate(
       }
     }
   }
+  ctx.columns = v2_columns;
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
@@ -515,10 +516,10 @@ pub(crate) fn render_crate(
         if v2 {
           let export = ctx.contract.enabled();
           let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&v2_columns);
+            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&ctx.columns);
           if export { facts["tooltip_v2"] = audit; }
           if crate::account::enabled() {
-            crate::account::write(tcx, &rv.timeline_panel, &ctx.bodies, &crate_facts, &ctx.v2_rows, &v2_columns);
+            crate::account::write(tcx, &rv.timeline_panel, &ctx.marks, &ctx.bodies, &crate_facts, &ctx.v2_rows);
           }
           if let Some(warning) = warning {
             // The driver runs with `--allow warnings`, which drops a plain `warn`.
