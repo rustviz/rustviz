@@ -7,7 +7,9 @@ use crate::common::figures::{Line::*, Program, PROGRAM};
 pub const PROGRAMS: &[Program] = &[
     // s4fix1, class 1: the chain's `a` exists only where y matched Some(a),
     // so it goes out of scope only there. Its String has moved to z (w): no
-    // drop on any path.
+    // drop on any path. z was moved before the condition, so after a failed one
+    // it holds the new String or nothing: it can't be used until it is
+    // assigned again.
     Program {
         id: "edition2024/chain_assigns_moved_603",
         must_contain: &[
@@ -16,8 +18,14 @@ pub const PROGRAMS: &[Program] = &[
             ("a@L18:dot", "When matching Some and (w.len() > 5) is false, a goes out of scope."),
             ("a@L18:dot", "When matching Some and w.len() > 5, a goes out of scope."),
         ],
-        must_not_contain: &[("a@L7:dot", "resource is dropped"), ("a@L18:dot", "resource is dropped"), ("a@L7:dot", "None")],
-        lines: &[NoNotch("a", 7), NoNotch("a", 18)],
+        must_not_contain: &[
+            ("a@L7:dot", "resource is dropped"), ("a@L18:dot", "resource is dropped"), ("a@L7:dot", "None"),
+            ("z@L7-9:line", "z owns"), ("w@L18-19:line", "w owns"), ("w@L19:dot", "previous"),
+        ],
+        lines: &[
+            NoNotch("a", 7), NoNotch("a", 18), Unusable("z", 4, 5), Dashed("z", 7, 10), NoNotch("z", 10),
+            Unusable("w", 15, 16), Dashed("w", 18, 19), Usable("w", 19, 21), Notch("w", 21),
+        ],
         ..PROGRAM
     },
     // s4fix1, class 1: here `a₂` still owns the String it took from p, on
@@ -47,7 +55,9 @@ pub const PROGRAMS: &[Program] = &[
         ..PROGRAM
     },
     // #1291: the same with the condition over several lines (moved_binding):
-    // x owns a String on both paths where o matched, whatever c is.
+    // x owns a String on both paths where o matched, whatever c is. Each part
+    // of a condition runs only after the one before it; when it fails, the
+    // borrows of c and d are over in the else branch.
     Program {
         id: "edition2024/chain_multiline_split_1291",
         note: "where x is an i32 (L21, L33, L46, L60, L90) its end names no path, though x exists only where o matched",
@@ -56,8 +66,15 @@ pub const PROGRAMS: &[Program] = &[
             ("x@L70:dot", "When matching Some and c is false, x goes out of scope. Its resource is dropped."),
             ("x@L78:dot", "In the Some arm, x goes out of scope. Its resource is dropped."),
         ],
-        must_not_contain: &[("x@L70:dot", "None"), ("x@L21:dot", "resource is dropped")],
-        lines: &[Notch("x", 70), Notch("x", 78), NoNotch("x", 21)],
+        must_not_contain: &[
+            ("x@L70:dot", "None"), ("x@L21:dot", "resource is dropped"), ("d@L42-44:line", "can't use d"),
+            ("c@L23-24:line", "borrowed"), ("v@L90-91:line", "borrowed"),
+        ],
+        lines: &[
+            Notch("x", 70), Notch("x", 78), NoNotch("x", 21), Unusable("c", 16, 17), Usable("c", 23, 25),
+            Usable("c", 33, 35), Unusable("d", 40, 41), Usable("c", 48, 50), Usable("d", 48, 50), Usable("c", 62, 64),
+            Dashed("o", 72, 73), Dashed("o", 80, 81), Usable("v", 90, 91), Usable("c", 102, 104),
+        ],
         ..PROGRAM
     },
     // #1167: a guard's temporary is dropped once the guard has run, whether
