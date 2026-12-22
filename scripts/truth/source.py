@@ -28,17 +28,33 @@ class Source:
         self.blocks.sort()
 
     def _kind(self, t, i):
-        head = re.split(r"[;{}]", t[:i])[-1].strip()
+        # (`if a && { …; b } && c {`: a block inside a condition doesn't end it.)
+        cut, close = i, {b: a for a, b, _ in self.blocks}
+        while True:
+            m = re.search(r"[^;{}]*$", t[:cut])
+            if not m.start() or t[m.start() - 1] != "}" or not re.match(r"\s*(&&|\|\||[<>=!]=|[<>+*/%&|^?.-])", t[m.start():i]): break
+            cut = close.get(m.start() - 1, 0)
+        head = t[m.start():i].strip()
+        if cut != i: head = re.sub(r"\s+", " ", head) if re.match(r"(let .*=\s*)?(if|while|match)\b|else if\b", head) else re.split(r"[;{}]", t[:i])[-1].strip()
         # (`if x == (P { .. })` and a match in an argument are cut at the last bracket.)
         if re.search(r"\bmatch\b(?!.*=>)", head, re.S) and not re.search(r"=>\s*$", head): return "match"
         if re.search(r"\|\s*(->[^{]*)?$", head) and "|" in head: return "closure"
         if re.search(r"\bfn\b", head): return "fn"
         if re.search(r"(^|\s)(struct|enum|impl|trait|union|mod|extern)\b", head): return "item"
-        if re.search(r"(^|[\s=(])(if|else|while|for|loop|unsafe|async|const)\b", head) or head.endswith("=>") or not head or head.endswith(":") or re.search(r"[=(,]\s*$", head): return "block"
+        if re.search(r"(^|[\s=(])(if|else|while|for|loop|unsafe|async|const|try)\b", head) or head.endswith("=>") or not head or head.endswith(":") or re.search(r"[=(,]\s*$", head): return "block"
         if re.search(r"[\w>]\s*$", head): return "literal"
         return "block"
 
     def offset(self, line, col=0): return self.starts[line - 1] + col
+
+    def code_from(self, i):
+        """From here past spaces and comments (a string, blanked in `clean`, is code)."""
+        while i < len(self.text):
+            if self.text[i].isspace(): i += 1
+            elif self.clean[i].isspace() and self.text.startswith(("//", "/*"), i):
+                while i < len(self.text) and self.clean[i].isspace() and not (self.text[i] == "\n"): i += 1
+            else: break
+        return i
 
     def around(self, n):
         """Blocks around the gap behind line n, innermost first."""
@@ -67,9 +83,41 @@ class Source:
         if row.endswith("}") and rest.startswith("}") and False: return False
         return True
 
+    def closes(self, o):
+        """Where the expression that starts at o ends."""
+        depth = 0
+        for i in range(o, len(self.clean)):
+            c = self.clean[i]
+            if c in "([{": depth += 1
+            elif c in ")]}":
+                if not depth: return i
+                depth -= 1
+            elif c in ";," and not depth: return i
+        return len(self.clean)
+
+    def lets(self):
+        """What a `let` or an assignment over several lines gives a value: [((row, column) from, to, row where the let ends)]."""
+        if hasattr(self, "_lets"): return self._lets
+        t, close, out = self.clean, {a: b for a, b, _ in self.blocks}, []
+        at = lambda o: (t.count("\n", 0, o) + 1, o - (t.rfind("\n", 0, o) + 1))
+        for m in re.finditer(r"\blet\b", t):
+            if re.search(r"(\b(if|while)|&&)\s*$", t[:m.start()]): continue
+            i, eq = m.end(), None
+            while i < len(t) and t[i] not in ";})]":
+                if eq is None and t[i] == "=" and t[i + 1] not in "=>" and t[i - 1] not in "=!<>.": eq = i
+                i = close[i] + 1 if i in close else i + 1
+            if i < len(t) and at(i)[0] > at(m.start())[0]: out.append((at(m.start()), at(eq or i), at(i)[0]))
+        for m in re.finditer(r"(?<=[;{}])\s*([*(\w][\w.*()\[\]]*|[(\[][^;{}=]*[)\]])\s*=(?![=>])", t):
+            i = m.end()
+            while i < len(t) and t[i] not in ";})]": i = close[i] + 1 if i in close else i + 1
+            if i < len(t) and at(i)[0] > at(m.start(1))[0]: out.append((at(m.start(1)), at(m.end(1)), at(i)[0]))
+        self._lets = out
+        return out
+
     def forks(self):
         """`match` and `if … else` as [(first row, last row, [(from, to) of each arm])]."""
         if hasattr(self, "_forks"): return self._forks
+        from .fork import tests
         t, out, row = self.clean, [], lambda o: self.clean.count("\n", 0, o) + 1
         ends = {a: (b, k) for a, b, k in self.blocks}
         for a, b, k in self.blocks:
@@ -78,7 +126,7 @@ class Source:
                 while i < b:
                     if t.startswith("=>", i):
                         j = i + 2
-                        while j < b and t[j].isspace(): j += 1
+                        j = min(self.code_from(j), b)
                         if j in ends and t[j] == "{": e = ends[j][0] + 1
                         else:
                             e = j
@@ -89,19 +137,40 @@ class Source:
                     elif i in ends: i = ends[i][0] + 1
                     else: i += 1
                 out.append((row(t.rfind("match", 0, a)), row(b), arms))
-            elif k == "block":
-                head = re.split(r"[;{}]", t[:a])[-1]
-                m = re.search(r"\bif\b", head)
-                if not m or re.search(r"else\s+if\b", t[:a][-len(head) - 1:]) or t[:a - len(head)].endswith("}") and head.strip().startswith("else"): continue
-                arms, e, closed = [(a, b + 1)], b + 1, False
-                while True:
-                    n = re.match(r"\s*else\b[^{;]*", t[e:])
-                    if not n: break
-                    o = e + n.end()
-                    if o not in ends: break
-                    arms.append((o, ends[o][0] + 1)); e = ends[o][0] + 1
-                    if not re.search(r"\bif\b", n[0]): closed = True; break
-                if not closed: arms.append(None)      # the way past it
-                out.append((row(a - len(head) + m.start()), row(e - 1), arms))
+        # (An `if` by its whole head: `if let … && { …; true } {`.)
+        ifs = {x.at: x for x in tests(self) if x.kind == "if"}
+        later = {x.other[0] for x in ifs.values() if x.other}
+        for x in ifs.values():
+            if x.at in later: continue
+            arms, y = [x.body], x
+            while y.other and y.other[0] in ifs: y = ifs[y.other[0]]; arms.append(y.body)
+            arms.append(y.other)      # (None: the way past it)
+            out.append((row(x.at), row((y.other or y.body)[1] - 1), arms))
         self._forks = out
         return out
+
+
+def shown(text):
+    """{line on the page: line of the file}, where `// rustviz: hide` takes an
+    item off the page: the whole item and one empty line above it (of a `struct`,
+    `impl`, `use`, … also its attributes; a marker anywhere else hides nothing)."""
+    src, gone = Source(text), set()
+    lines = src.lines
+    close = {a: b for a, b, _ in src.blocks}
+    marks = {n for n, l in enumerate(lines, 1) if re.search(r"//\s*rustviz\s*:\s*hide(\s|$)", l) and src.rows[n - 1] != l}
+    item = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:(?:const|async|unsafe|extern(?:\s*\"[^\"]*\")?)\s+)*(fn|struct|enum|union|impl|use|trait|type|const|static)\b")
+    for n in range(1, len(lines) + 1):
+        m = item.match(src.rows[n - 1].strip())
+        if not m: continue
+        first = n
+        if m[1] != "fn":
+            while first >= 2 and lines[first - 2].lstrip().startswith("#["): first -= 1
+        if not marks & set(range(first, n + 1)): continue
+        i = src.offset(n)
+        while i < len(src.clean) and not (src.clean[i] == ";" or src.clean[i] == "{" and i in close): i = close[i] + 1 if i in close else i + 1
+        if m[1] in ("use", "const", "static", "type"): i = src.clean.find(";", src.offset(n))
+        end = close.get(i, i) if i >= 0 else src.offset(n)
+        gone |= set(range(first, src.clean.count("\n", 0, end) + 2))
+        if first >= 2 and not lines[first - 2].strip(): gone.add(first - 1)
+    left = [n for n in range(1, len(lines) + 1) if n not in gone]
+    return {k: n for k, n in enumerate(left, 1)}

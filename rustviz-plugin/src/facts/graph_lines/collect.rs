@@ -7,6 +7,7 @@ use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
 use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
+use crate::facts::marks::Arm;
 use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
 use crate::facts::BodyFacts;
@@ -19,8 +20,12 @@ use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A body's columns, ready to be drawn.
-pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> super::marks::Lines {
-    let (graph, meaning) = graph(tcx, bwf, facts, jumps, drawing);
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
+    let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, drawing);
+    meaning.arms = meaning.points.iter().map(|p| match *p {
+        SegmentPoint::Edge { from, to } => { let mut all = arms(from.block); for a in arms(to.block) { if !all.contains(&a) { all.push(a); } } all }
+        SegmentPoint::Before(l) | SegmentPoint::After(l) => arms(l.block),
+    }).collect();
     let drawn = super::lines::draw(&graph);
     if let Some(dir) = std::env::var_os("RV3_GRAPH_LINES_OUT").map(std::path::PathBuf::from) {
         let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
@@ -331,5 +336,5 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     }
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
-    (g, Meaning { points: points.iter().map(|p| p.at).collect(), at: instruction, columns })
+    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns })
 }

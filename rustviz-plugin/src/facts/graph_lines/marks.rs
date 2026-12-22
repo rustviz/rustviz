@@ -5,7 +5,7 @@ use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING};
 use super::strokes::stretches;
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::marks::{Column, Cut, End, LineState, Mark, MarkKind, Marks, Path, Shows, Without};
+use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Marks, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 use rustc_middle::mir::Location;
@@ -15,6 +15,8 @@ use std::collections::BTreeSet;
 pub(super) struct Meaning {
     /// Per edge of the graph.
     pub points: Vec<SegmentPoint>,
+    /// Per edge, the arms of branches it is in, outer first.
+    pub arms: Vec<Vec<Arm>>,
     /// Per node, the instruction it is. (A meeting point and a jump are none.)
     pub at: Vec<Option<Location>>,
     /// Per column: its places, and the event of each of its marks. (A call
@@ -82,13 +84,16 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(&d, p, e)).collect::<Vec<_>>();
         let line = |p: &Piece| {
             let all = cuts(p);
+            // It is in the arms that all of it is in.
+            let mut each = p.edges.iter().filter_map(|&e| meaning.arms.get(e));
+            let arms: Vec<Arm> = each.next().map_or(Vec::new(), |first| each.fold(first.clone(), |mut have, more| { have.retain(|a| more.contains(a)); have }));
             stretches(&d, p).into_iter().map(|(top, end)| {
                 // It starts with what leaves its first row; where nothing
                 // does, with what came down to it.
                 let above = all.iter().map(|c| c.row).filter(|r| *r <= top).max();
                 let (from, on) = all.iter().filter(|c| c.row < end || c.row == top).partition(|c| Some(c.row) == above);
                 let state = LineState { shows: shows(&p.state), waits: waits(&d, top, end) };
-                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { from, on, ..Default::default() }, Some(state), Vec::new())
+                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new())
             }).collect()
         };
         let lines = d.pieces.iter().map(line).collect();

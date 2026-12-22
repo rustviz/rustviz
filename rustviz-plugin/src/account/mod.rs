@@ -3,6 +3,7 @@
 //! the file `RV3_ACCOUNT_OUT`. The figure itself isn't changed.
 //!
 //! `paths`: which test an event depends on, and how that test is named.
+//! `keepers`: who keeps a loan alive, and until when, from the borrow checker.
 //! `place`: an exact place, and the one function that names it.
 //! `points`: what a reference points to, from the MIR.
 //! `ways`: a question about the graph, answered with the paths it holds on.
@@ -14,13 +15,14 @@ use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
 mod page;
+mod keepers;
 mod paths;
 mod place;
 mod points;
 mod say;
 mod ways;
-
-pub(crate) use page::{texts, write};
+pub(crate) use page::write;
+pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")
@@ -46,11 +48,14 @@ pub(crate) struct Account<'a, 'tcx> {
     pub unnamed: std::cell::Cell<usize>,
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
+    alive: Option<keepers::Alive<'a>>,
+    kept: std::cell::RefCell<BTreeMap<(usize, ways::Spot), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
 }
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
-        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default() };
+    pub fn new(tcx: TyCtxt<'tcx>, raw: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
+        let body = &raw.body;
+        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), kept: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.
@@ -58,8 +63,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let mut order = ev.order;
                 // A two-phase borrow counts from the call on, after the arguments.
                 if let crate::facts::Fact::Borrow { loan, .. } = ev.fact {
-                    if let Some(at) = facts.activation_sites.get(&loan).filter(|at| at.block == ev.occurrence.at.block) {
-                        order.1 = order.1.max(at.statement_index);
+                    if let Some(at) = facts.activation_sites.get(&loan) {
+                        let place = |b| body.basic_blocks.reverse_postorder().iter().position(|x| *x == b).unwrap_or(0);
+                        if at.block == ev.occurrence.at.block { order.1 = order.1.max(at.statement_index); }
+                        else { order.0 += place(at.block).saturating_sub(place(ev.occurrence.at.block)); order.1 = at.statement_index; }
                     }
                 }
                 a.events.push(Event { ev, row: row.line, order });
@@ -73,19 +80,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The state at a point of the graph, if the fact layer sampled it.
     pub fn state_at(&self, at: crate::facts::SegmentPoint) -> Option<&'a State> {
         self.facts.row_plan_points.get(&at).or_else(|| self.facts.segment_points.get(&at))
-    }
-
-    /// The state just after an event, on its own way on.
-    pub fn after(&self, e: &Event<'_>) -> Option<&'a State> {
-        use crate::facts::SegmentPoint::*;
-        let at = e.ev.occurrence.at;
-        if let Some(to) = e.ev.occurrence.successor {
-            if let Some(s) = self.state_at(Edge { from: at, to }).or_else(|| self.state_at(Before(to))) { return Some(s); }
-        }
-        self.state_at(After(at)).or_else(|| {
-            let row = self.facts.rows.iter().find(|r| r.line == e.row)?;
-            row.arms.is_empty().then_some(&row.after)
-        })
     }
 
     pub fn line(&self, row: usize) -> Option<usize> { self.printed.get(&row).copied() }

@@ -42,9 +42,9 @@ impl Account<'_, '_> {
             _ => None,
         });
         let (base, from) = if self.hidden(p.local) { (Base::HandedOn, 0) }
-            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((self.facts.column(&front(i)).filter(|c| c.place == front(i))?.name.clone(), i))) { (Base::Variable(self.shown(&n)), i) }
-            else if let Some(n) = self.facts.bindings.locals.get(&p.local) { (Base::Variable(self.shown(n)), 0) }
-            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((written(&front(i))?, i))) { (Base::Variable(self.shown(&n)), i) }
+            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((self.facts.column(&front(i)).filter(|c| c.place == front(i))?.name.clone(), i))) { (Base::Variable(self.told_as(p.local, &n)), i) }
+            else if let Some(n) = self.column_name(p.local) { (Base::Variable(self.told_as(p.local, n)), 0) }
+            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((written(&front(i))?, i))) { (Base::Variable(self.told_as(p.local, &n)), i) }
             else if p.local == RETURN_PLACE { (Base::Returned, 0) }
             else { (Base::Temporary(self.noun(&front(0)).filter(|n| n != "value")), 0) };
         let mut path = vec![];
