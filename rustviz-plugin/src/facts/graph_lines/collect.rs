@@ -34,7 +34,50 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, 
 /// apart, or a temporary.
 struct Shown { places: Vec<PlaceId>, temporary: bool }
 
-struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, reads: BTreeSet<(Local, Location)>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> }
+struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, reads: BTreeSet<(Local, Location)>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>>, made: Vec<Made> }
+
+/// A value made for a part of a struct or tuple that is put together later:
+/// the part, where the value is made, and the points from there on.
+struct Made { place: PlaceId, at: Location, after: BTreeSet<Location> }
+
+fn made<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<Made> {
+    use rustc_middle::mir::{AggregateKind, Operand, Rvalue};
+    let mut stores: BTreeMap<Local, Vec<Location>> = BTreeMap::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, s) in data.statements.iter().enumerate() {
+            if let StatementKind::Assign(a) = &s.kind { if let Some(l) = a.0.as_local() { stores.entry(l).or_default().push(Location { block, statement_index }); } }
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
+            if let Some(l) = destination.as_local() { stores.entry(l).or_default().push(body.terminator_loc(block)); }
+        }
+    }
+    let mut out = Vec::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, s) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(a) = &s.kind else { continue };
+            let Rvalue::Aggregate(kind, parts) = &a.1 else { continue };
+            let whole = match &**kind { AggregateKind::Tuple => true, AggregateKind::Adt(def, .., None) => tcx.adt_def(*def).is_struct(), _ => false };
+            if !whole { continue; }
+            let done = Location { block, statement_index };
+            for (i, part) in parts.iter_enumerated() {
+                let Operand::Move(from) = part else { continue };
+                let Some(value) = from.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count) else { continue };
+                let mut place = PlaceId::new(tcx, a.0);
+                place.projection.push(EndProjection::Field(i.index()));
+                for &at in stores.get(&value).into_iter().flatten() {
+                    let (mut after, mut work) = (BTreeSet::new(), vec![at]);
+                    while let Some(l) = work.pop() {
+                        if l == done || !after.insert(l) { continue; }
+                        if l.statement_index < body[l.block].statements.len() { work.push(l.successor_within_block()); }
+                        else { work.extend(View::RuntimeNormal.successors(body, l.block).into_iter().map(|b| b.start_location())); }
+                    }
+                    out.push(Made { place: place.clone(), at, after });
+                }
+            }
+        }
+    }
+    out
+}
 
 impl States<'_> {
     fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
@@ -51,6 +94,10 @@ impl States<'_> {
         let none = || "-".to_owned();
         let Some(seen) = self.cell(place, temporary, at) else { return none() };
         let p = Drawn::of(seen.cell).permission();
+        // Its value is made already, but the whole it goes into isn't yet.
+        let coming = || self.made.iter().any(|m| place.local == m.place.local && place.projection.starts_with(&m.place.projection)
+            && match at { SegmentPoint::Edge { from, .. } => m.after.contains(&from), SegmentPoint::Before(l) | SegmentPoint::After(l) => m.after.contains(&l) && l != m.at });
+        if !p.has_value() && coming() { return "soon".to_owned(); }
         // A place behind a reference is reached through it: past the
         // reference's last use there is no way to it.
         let behind_dead = place.projection.iter().enumerate().filter(|(_, step)| matches!(step, EndProjection::Deref))
@@ -311,7 +358,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_)) => Some((r.1.as_local()?, Location { block, statement_index })),
                 _ => None,
             })).collect(),
-        loans: loans(tcx, bwf, &points) };
+        loans: loans(tcx, bwf, &points), made: made(tcx, body) };
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     for hash in hashes {
@@ -336,7 +383,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // (A move out of a part is seen on the whole as well.)
             let part = !own && matches!(&ev.fact, Fact::Move { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
                 c.local == p.local && p.projection.starts_with(&c.projection)));
-            if !own && !part { continue; }
+            // (The drop of the whole drops each part.)
+            let within = !own && matches!(&ev.fact, Fact::Drop { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
+                c.local == p.local && c.projection.starts_with(&p.projection)));
+            if !own && !part && !within { continue; }
             let Some(&node) = at.get(&ev.occurrence.at) else { continue };
             let what = match &ev.fact {
                 _ if part => "part",

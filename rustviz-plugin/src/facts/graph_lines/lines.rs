@@ -495,7 +495,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let held: BTreeSet<usize> = u.edges.iter().filter(|e| c.states[e.2] != NOTHING).flat_map(|e| [e.0, e.1]).collect();
     for m in c.marks.iter().filter(|m| known.contains(&m.node)) {
         for (n, &(orig, jump)) in u.nodes.iter().enumerate() {
-            let gone = !held.contains(&n) && (m.what == "scope" || m.what == "drop" && !held.is_empty());
+            let gone = !held.contains(&n) && (matches!(m.what.as_str(), "scope" | "never") || m.what == "drop" && !held.is_empty());
             if orig != m.node || gone || u.kinds[n].1 == Kind::Silent && g.nodes[orig].kind != Kind::Silent { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             if jump.is_some() && matches!(m.what.as_str(), "drop" | "scope") { spurs.insert(group[n]); }
