@@ -406,4 +406,208 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Unusable("c", 15, 19), Unusable("pair", 17, 19), Usable("d.data", 15, 19), Notch("d.data", 19), Notch("pair.0", 10), NoNotch("x", 19), NoNotch("d.n", 19)],
         ..PROGRAM
     },
+    // `let n = m` copies the number. r and r2 hold the same shared borrow of
+    // m: both can be read, and it ends at the println!, their last use. w
+    // changes k; the closure f borrows k until its call. P is Copy, so p stays
+    // usable after `let q = p`.
+    Program {
+        id: "copy_value_wording",
+        must_contain: &[("m>n@L10:arrow", "m"), ("m@L13:dot", "ends"), ("k@L16:dot", "ends"), ("k@L18:dot", "ends"), ("p>q@L20:arrow", "p")],
+        must_not_contain: &[("m@L10:dot", "move"), ("m>n@L10:arrow", "Move"), ("p@L20:dot", "move"), ("p>q@L20:arrow", "Move"), ("r@L12:dot", "moves"), ("m@L12:dot", "ends")],
+        lines: &[ReadOnly("m", 11, 13), Usable("r", 11, 13), Usable("r2", 12, 13), Unusable("k", 15, 16), ReadOnly("k", 17, 18), Usable("k", 18, 22), Usable("p", 19, 22), NoNotch("m", 22), NoNotch("p", 22)],
+        ..PROGRAM
+    },
+    // `..old` copies the bool only: the text is a new String, so old keeps its
+    // own and both are dropped. `*slot = ..` and `xs[0] = ..` drop the old
+    // String and put a new one in its place. `*alias = &mut other` changes
+    // what item points to: `*item += 1` adds to other, not to values.
+    Program {
+        id: "copy_write_contract_1966",
+        must_contain: &[("old.flag>new.flag@L8:arrow", "old.flag"), ("r@L11:dot", "r"), ("slot@L15:dot", "slot"), ("text@L15:dot", "text"), ("values@L18:dot", "ends"), ("alias@L27:dot", "*alias"), ("other@L28:dot", "other")],
+        must_not_contain: &[("old.text@L8:dot", "move"), ("r@L11:dot", "drop"), ("item@L28:dot", "values"), ("alias@L27:dot", "values"), ("values@L28:dot", "new value"), ("values@L28:dot", "ends"), ("old.flag>new.flag@L8:arrow", "Move")],
+        lines: &[Usable("old.text", 7, 20), Usable("old.flag", 7, 20), Notch("old.text", 20), Notch("new.text", 20), Unusable("count", 10, 12), Usable("count", 12, 20), Unusable("text", 14, 15), Usable("text", 15, 20), Unusable("values", 17, 18), Usable("values", 18, 20), Unusable("values", 25, 28), Unusable("other", 27, 28), Usable("values", 29, 32), Usable("other", 29, 32), NoNotch("other", 32)],
+        ..PROGRAM
+    },
+    // Both loops lend v: it can be read during them and is free after each.
+    // `use_x(x)` gets the reference that x holds; x itself isn't borrowed.
+    // `t = &s` borrows s for one pass at a time.
+    Program {
+        id: "shapes/cr_n19_oneline_loop",
+        must_contain: &[("v@L8:dot", "v"), ("s@L7:dot", "ends"), ("v@L9:dot", "ends")],
+        must_not_contain: &[("x@L9:dot", "borrow of x"), ("v@L7:dot", "moves"), ("s@L7:dot", "moves"), ("v@L8:dot", "borrow of v ends"), ("x@L9:dot", "dropped")],
+        lines: &[Usable("v", 5, 7), Usable("v", 7, 8), ReadOnly("v", 8, 9), Usable("v", 9, 10), Usable("s", 6, 10), Usable("x", 8, 9), Notch("v", 10), Notch("s", 10)],
+        ..PROGRAM
+    },
+    // `&mut x as *mut i32` borrows x only on this line: the raw pointer holds
+    // no borrow, and x can be used afterwards. The write through p changes x;
+    // `&*q` reads s through the pointer.
+    Program {
+        id: "shapes/cr_p13_unsafe",
+        must_contain: &[("x@L5:dot", "borrow"), ("p@L5:dot", "p now"), ("p@L6:dot", "p"), ("s@L8:dot", "borrow"), ("q@L8:dot", "q now")],
+        must_not_contain: &[("p@L5:dot", "holds a mutable reference"), ("x@L6:dot", "borrow"), ("q@L9:dot", "borrow of q ")],
+        lines: &[Usable("x", 4, 11), Usable("s", 7, 11), Usable("p", 5, 11), Notch("s", 11), NoNotch("x", 11), NoNotch("p", 11), NoNotch("q", 11)],
+        ..PROGRAM
+    },
+    // The closure captures nothing and moves into catch_unwind. Its own
+    // String is dropped when it returns; the outer one lives until the end of
+    // main.
+    Program {
+        id: "shapes/cr_utf8_u24",
+        note: "L7 has the test: it is `len() > 10` that is false on the way to L8",
+        must_contain: &[("std::panic::catch_unwind>r@L9:arrow", "r"), ("téééééééééééééééééééééééé@L9:dot", "dropped"), ("séééééééééééééééééééééééé@L11:dot", "dropped")],
+        must_not_contain: &[("séééééééééééééééééééééééé@L5:dot", "captur"), ("séééééééééééééééééééééééé@L9:dot", "dropped")],
+        lines: &[Usable("séééééééééééééééééééééééé", 4, 11), Usable("téééééééééééééééééééééééé", 6, 8), Notch("séééééééééééééééééééééééé", 11), Notch("téééééééééééééééééééééééé", 9), Notch("r", 11)],
+        // Right: "When its length isn't over 10, téé… goes out of scope. Its resource is dropped."
+        known_wrong: &[("téééééééééééééééééééééééé@L9:dot", "When the comparison is false, ")],
+        ..PROGRAM
+    },
+    // The guard only borrows the String inside o. s gets it by a move, in one
+    // of the two Some arms; after a guard that fails, o is still whole. After
+    // the match nothing is left in o.
+    Program {
+        id: "crfix2_guard_payload_len",
+        must_contain: &[("s>r@L8:arrow", "s"), ("s>r@L9:arrow", "s"), ("o@L9:dot", "o"), ("r@L13:dot", "dropped")],
+        must_not_contain: &[("o@L8:dot", "o is passed to len"), ("o@L7:dot", "moves"), ("s@L8:dot", "s goes out of scope. Its resource"), ("o@L13:dot", "Its resource is dropped")],
+        lines: &[Usable("o", 6, 7), Unusable("o", 11, 13), Usable("r", 11, 13), NoNotch("o", 13), Notch("r", 13)],
+        ..PROGRAM
+    },
+    // The iterator that iter returned borrows v, up to the end of `sum` on
+    // L10; the call iter itself is over before. first points to v's first
+    // element, so v is borrowed again until the println!.
+    Program {
+        id: "crfix2_iter_chain_holder",
+        must_contain: &[("v@L10:dot", "ends"), ("v@L13:dot", "ends"), ("sum>total@L10:arrow", "total")],
+        must_not_contain: &[("v@L7:dot", "ends"), ("v@L8:dot", "ends"), ("v@L10:dot", "iter returns"), ("v@L12:dot", "moves"), ("v@L7-10:line", "through iter")],
+        lines: &[ReadOnly("v", 7, 10), Usable("v", 10, 11), ReadOnly("v", 12, 13), Usable("total", 10, 13), Usable("first", 12, 13), Notch("v", 14)],
+        ..PROGRAM
+    },
+    // `&s` as a raw pointer borrows s on L7 only. `(&*p).len()` borrows what p
+    // points to; p itself isn't borrowed.
+    Program {
+        id: "crfix2_rawptr_len",
+        must_contain: &[("s@L7:dot", "borrow"), ("p@L7:dot", "p now"), ("p@L8:dot", "*p")],
+        must_not_contain: &[("p@L8:dot", "borrow of p "), ("p@L8:dot", "borrows p"), ("s@L8:dot", "ends"), ("p@L7:dot", "holds an immutable reference")],
+        lines: &[Usable("s", 6, 9), Usable("p", 7, 9), Notch("s", 9), NoNotch("p", 9)],
+        ..PROGRAM
+    },
+    // `[&s; 3]` puts three copies of one reference into arr, and `arr[0] = &t`
+    // replaces the first. rustc doesn't tell the places of an array apart, so
+    // s and t both stay borrowed until arr's last use on L8.
+    Program {
+        id: "crfix2_repeat_array_slot",
+        must_contain: &[("s@L6:dot", "s"), ("t@L7:dot", "t"), ("s@L8:dot", "ends"), ("t@L8:dot", "ends")],
+        must_not_contain: &[("s@L7:dot", "ends"), ("t@L7:dot", "arr[_]"), ("arr@L7:dot", "arr[_]"), ("arr@L7:dot", "drop"), ("t@L7:dot", "moves")],
+        lines: &[ReadOnly("s", 6, 8), ReadOnly("t", 7, 8), Usable("arr", 6, 8), Notch("s", 9), Notch("t", 9), NoNotch("arr", 9)],
+        ..PROGRAM
+    },
+    // The second s, x and t are new variables that shadow the first. `s + "b"`
+    // moves the first s; `(t, x)` moves the first t and copies x. The println!
+    // borrows the second ones.
+    Program {
+        id: "crfix2_shadow_clone",
+        must_contain: &[("s@L6:dot", "+"), ("s₂@L6:dot", "s"), ("s₂@L8:dot", "clone"), ("t@L8:dot", "t")],
+        must_not_contain: &[("s₂@L8:dot", "moves"), ("x₂@L8:dot", "moves"), ("s@L9:dot", "borrow"), ("t@L9:dot", "borrow"), ("s@L10:dot", "Its resource is dropped")],
+        lines: &[Usable("s", 5, 6), Unusable("s", 6, 10), Notch("s₂", 10), NoNotch("s", 10), NoNotch("t", 10), Notch("t₂.0", 10)],
+        ..PROGRAM
+    },
+    // The names are swapped, not the Strings: the new b gets the old a's
+    // String, and the new a the old b's. The println! borrows the new ones.
+    Program {
+        id: "crfix2_shadow_swap",
+        must_contain: &[("b₂@L8:dot", "b"), ("a₂@L9:dot", "a"), ("b₂@L9:dot", "b"), ("a₂@L10:dot", "dropped")],
+        must_not_contain: &[("a@L9:dot", "borrow"), ("b@L9:dot", "borrow"), ("a@L10:dot", "Its resource is dropped"), ("a₂@L8:dot", "moved from a.")],
+        lines: &[Usable("a", 6, 8), Unusable("a", 8, 10), Unusable("b", 8, 10), Notch("a₂", 10), Notch("b₂", 10), NoNotch("a", 10), NoNotch("b", 10)],
+        ..PROGRAM
+    },
+    // z and q are the last element, p the one before it, and _mid the slice
+    // between the first and the last. All are references into the caller's
+    // slice: nothing moves out of it.
+    Program {
+        id: "crfix2_slice_from_end",
+        must_contain: &[("v>z@L6:arrow", "z"), ("v>_mid@L6:arrow", "_mid"), ("v>p@L10:arrow", "p"), ("v>q@L10:arrow", "q"), ("v@L16:dot", "borrow")],
+        must_not_contain: &[("v>z@L6:arrow", "element 1 from the end"), ("v>q@L10:arrow", "element 1 from the end"), ("v>z@L6:arrow", "move"), ("v@L16:dot", "moves"), ("z@L7:dot", "dropped")],
+        lines: &[Usable("v", 15, 17), Notch("v", 17), NoNotch("v", 8), NoNotch("v", 13), NoNotch("z", 8)],
+        ..PROGRAM
+    },
+    // `match s.as_str()` compares with the literal and then needs the borrow
+    // no more: s moves to t inside the arm. So s can't be used after the match,
+    // and is dropped at the end only in the other case.
+    Program {
+        id: "crfix2_strlit_arm",
+        note: "nobody wrote a call of eq: the match compares w with the literal",
+        must_contain: &[("s@L15:dot", "t"), ("t@L15:dot", "dropped"), ("w@L5:dot", "caller")],
+        must_not_contain: &[("s@L14:dot", "moves"), ("s@L19:dot", "Its resource is dropped"), ("w@L7:dot", "moves")],
+        lines: &[Usable("s", 13, 14), Unusable("s", 17, 19), Usable("n", 17, 19), Notch("t", 15), NoNotch("s", 19), NoNotch("w", 10)],
+        // Right: "... The immutable reborrow through w ends when the comparison with \"hi\" finishes."
+        known_wrong: &[("w@L7:dot", "ends when eq returns.")],
+        ..PROGRAM
+    },
+    // The comparison borrows s for itself, and the arm that runs borrows s for
+    // r: one of the two `&s`, until r's last use on L5.
+    Program {
+        id: "crfix2_strlit_arm_ref",
+        note: "nobody wrote a call of eq: the match compares with the literal",
+        must_contain: &[("s>r@L4:arrow", "r"), ("s@L5:dot", "s"), ("r@L5:dot", "ends")],
+        must_not_contain: &[("s@L4:dot", "moves"), ("s@L5:dot", "moved"), ("r@L6:dot", "dropped")],
+        lines: &[Usable("s", 3, 4), ReadOnly("s", 4, 5), Usable("s", 5, 6), Usable("r", 4, 5), Notch("s", 6), NoNotch("r", 6)],
+        // Right: "The immutable borrow of s ends when the comparison with \"a\" finishes."
+        known_wrong: &[("s@L4:dot", "ends when eq returns.")],
+        ..PROGRAM
+    },
+    // `v[0].clone()` reads v before push changes it; what push gets is the
+    // clone, so the element stays in v.
+    Program {
+        id: "crfix2_twophase_index",
+        must_contain: &[("v@L5:dot", "clone"), ("v@L5:call", "push")],
+        must_not_contain: &[("v@L5:dot", "v[0] moves"), ("v@L5:dot", "v moves")],
+        lines: &[Usable("v", 4, 5), Usable("v", 5, 7), Notch("v", 7)],
+        ..PROGRAM
+    },
+    // `v.len()` is read first, then insert changes v. Between L5 and the call
+    // v can be read, but not changed.
+    Program {
+        id: "crfix2_twophase_multirow",
+        must_contain: &[("v@L8:dot", "v"), ("v@L6:call", "len")],
+        must_not_contain: &[("v@L5:dot", "can't use v"), ("v@L6:call", "borrows v mutably"), ("v@L8:dot", "moves")],
+        lines: &[Usable("v", 4, 5), ReadOnly("v", 5, 8), Usable("v", 8, 10), Notch("v", 10)],
+        ..PROGRAM
+    },
+    // `v.push(v.len())`: len reads v before push changes it, and through r the
+    // same with *r. push(1) reads nothing first.
+    Program {
+        id: "crfix2_twophase_push_len",
+        must_contain: &[("v@L12:dot", "len"), ("v@L12:call", "push"), ("r@L14:dot", "len"), ("v@L14:dot", "ends"), ("u@L17:dot", "push")],
+        must_not_contain: &[("v@L12:dot", "until len returns"), ("r@L14:dot", "borrow of r "), ("u@L17:dot", "reserve"), ("v@L12:dot", "v moves")],
+        lines: &[Usable("v", 11, 13), Unusable("v", 13, 14), Usable("v", 14, 19), Usable("u", 16, 19), Notch("v", 19), Notch("u", 19)],
+        ..PROGRAM
+    },
+    // _0 and _1 are variables like any others. _1 borrows _0 until len on L7,
+    // and `_1.len()` reads the String through _1, it doesn't borrow _1.
+    Program {
+        id: "crfix2_underscore_names",
+        must_contain: &[("_0>_1@L6:arrow", "_1"), ("_0@L7:dot", "ends"), ("_1@L7:dot", "_1")],
+        must_not_contain: &[("_0@L6:dot", "moves"), ("_1@L7:dot", "borrow of _1 "), ("_0@L6:dot", "ends")],
+        lines: &[ReadOnly("_0", 6, 7), Usable("_0", 7, 8), Usable("_1", 6, 7), Notch("_0", 8), NoNotch("_1", 8)],
+        ..PROGRAM
+    },
+    // s.value is compared only when y.len() < 10, and moves to v only when
+    // both tests hold. s.from moves nowhere (`let _ =` doesn't take it), so it
+    // is dropped for certain at the end.
+    Program {
+        id: "crfix3_cond_and_legs",
+        must_contain: &[("s.value@L7:dot", "When y.len() < 10"), ("z@L7:dot", "ends"), ("v@L7:dot", "v goes out of scope")],
+        must_not_contain: &[("s.value@L9:dot", "Its resource is dropped"), ("s.from@L8:dot", "move"), ("s.from@L7:dot", "borrow")],
+        lines: &[ReadOnly("z", 5, 7), Usable("z", 7, 9), Usable("s.from", 6, 9), Unusable("s.value", 7, 9), Notch("s.from", 9), NoNotch("s.value", 9), Notch("z", 9)],
+        ..PROGRAM
+    },
+    // The String moves to s in the first arm only when its guard holds;
+    // otherwise the second arm gets it. With None nothing moves, and nothing
+    // is left to drop either.
+    Program {
+        id: "crfix3_guard_arm_label",
+        must_contain: &[("s>r@L6:arrow", "s"), ("s>+@L7:arrow", "s"), ("r@L11:dot", "dropped")],
+        must_not_contain: &[("o@L5:dot", "moves"), ("o@L11:dot", "Its resource is dropped"), ("s>r@L7:arrow", "s")],
+        lines: &[Usable("o", 4, 5), Unusable("o", 9, 11), Usable("r", 9, 11), NoNotch("o", 11), Notch("r", 11)],
+        ..PROGRAM
+    },
 ];
