@@ -6363,7 +6363,12 @@ fn find_clause_home(
                 dot.y = y;
                 dot.owner_key = owner_key;
                 dot.is_member = is_member;
-                dot.events = vec!["exit_path_drop"];
+                // (`node.next = None` through a Box: the assignment drops
+                // the old value, and nothing leaves.)
+                let replaced = crate::text_oracle::v2::enabled() && !clause.drops.is_empty()
+                    && clause.drops.iter().all(|id| id.occurrence.exit.is_none()
+                        && body.model.drop_records.iter().any(|d| d.id == *id && d.at_reassign));
+                dot.events = vec![if replaced { "owner_drop_at_reassign" } else { "exit_path_drop" }];
                 dot.lines = vec![text.clone()];
                 dot.keys = vec![None];
                 dot.metas = vec![clause.meta.clone()];

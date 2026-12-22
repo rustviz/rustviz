@@ -1145,3 +1145,74 @@ fn a_mutable_guard_binding_leaves_the_none_arm_known_empty() {
         )],
     );
 }
+
+/// The dot's circles and notches, as `(x, y)`.
+fn marks(d: &super::Document<'_>, key: &str) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+    let dot = at(d, key);
+    let circles = dot.descendants().filter(|n| n.has_tag_name("circle"))
+        .map(|n| ["cx", "cy"].map(|k| n.attribute(k).unwrap().parse::<f64>().unwrap()).into()).collect();
+    let notches = dot.descendants().filter(|n| n.has_tag_name("polygon")).map(|n| {
+        let points: Vec<Vec<f64>> = n.attribute("points").unwrap().split_whitespace()
+            .map(|p| p.split(',').map(|c| c.parse().unwrap()).collect()).collect();
+        let mean = |i: usize| points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64;
+        (mean(0), mean(1))
+    }).collect();
+    (circles, notches)
+}
+
+// An assignment through a Box drops the old value. Nothing leaves, and the
+// drop is on the owner's line.
+#[test]
+fn a_field_replaced_through_a_box_stays_on_the_line() {
+    inspect("a_field_replaced_through_a_box", r#"struct Node {
+    next: Option<String>,
+}
+fn main() {
+    let mut node = Box::new(Node { next: Some(String::from("a")) });
+    node.next = None;
+    println!("{:?}", node.next);
+}
+"#, |d| {
+        let (key, start) = ("node@L6:dot:owner_drop_at_reassign", "node@L5:dot:acquire");
+        let ((circles, notches), (from, _)) = (marks(d, key), marks(d, start));
+        assert_eq!((circles.len(), notches.len()), (1, 1));
+        assert_eq!(circles[0].0, from[0].0);
+    });
+    inspect("a_field_replaced_through_a_box_in_a_loop", r#"struct Node {
+    next: Option<Box<Node>>,
+}
+fn main() {
+    let mut list = Some(Box::new(Node { next: None }));
+    let mut done = None;
+    while let Some(mut node) = list {
+        list = node.next.take();
+        node.next = done;
+        done = Some(node);
+    }
+    println!("{}", done.is_some());
+}
+"#, |d| {
+        let (key, start) = ("node@L9:dot:owner_drop_at_reassign", "node@L7:dot:acquire");
+        let ((circles, notches), (from, _)) = (marks(d, key), marks(d, start));
+        assert_eq!((circles.len(), notches.len()), (1, 1));
+        assert_eq!(circles[0].0, from[0].0);
+    });
+}
+
+// Control: the same field of a plain struct has a column of its own.
+#[test]
+fn a_field_replaced_in_a_struct() {
+    check(
+        "a_field_replaced_in_a_struct",
+        r#"struct Node {
+    next: Option<String>,
+}
+fn main() {
+    let mut node = Node { next: Some(String::from("a")) };
+    node.next = None;
+    println!("{:?}", node.next);
+}
+"#,
+        &[("node.next@L6:dot:owner_drop_at_reassign+acquire", 1, "")],
+    );
+}

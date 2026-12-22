@@ -4568,7 +4568,16 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .map(|(i, s)| routes.exit_rows.get(&i).copied().unwrap_or(s.row)).max()).flatten();
         // (Only where MIR has a join: when every arm returns, nothing joins.
         let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
-        let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end)
+        // Arms in a loop's body that come together again meet at the end of
+        // their own expression, as they do outside a loop. (Where one arm
+        // alone goes on, the code after the join is still on its leg: its
+        // lane runs to the loop's end.)
+        let one_goes_on = |end: usize, at: rustc_middle::mir::Location| samples.iter().any(|s| s.row > end
+            && s.leg.iter().any(|a| a.branch == *branch)
+            && point_locations(s.output).iter().any(|l| dominators.dominates(at.block, l.block)));
+        let meets = end.filter(|&end| crate::text_oracle::v2::enabled() && loop_branches.contains(branch)
+            && !facts.legs.join(*branch).is_some_and(|at| one_goes_on(end, at)));
+        let join = table.join_row(function.body, *branch).or(resumed_exit).or(meets).or(loop_end).or(end)
             .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
         // (A `for` loop that runs out of items goes on past that loop's own
         // last row: not past its body's `break`, nor past an outer loop a

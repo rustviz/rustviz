@@ -275,8 +275,8 @@ fn match_arms_around_a_break_meet() {
     drop(v);
 }
 "#, |d| {
-        all_meet(d, &["v@L4:dot:mutable_lend+mutable_reacquire", "v@L9:dot:mutable_lend+mutable_reacquire"], "v@L9:dot:branch_join");
-        assert!(!leads(d, "v@L6:dot:mutable_lend+mutable_reacquire", "v@L9:dot:branch_join"));
+        all_meet(d, &["v@L4:dot:mutable_lend+mutable_reacquire", "v@L9:dot:mutable_lend+mutable_reacquire"], "v@L10:dot:branch_join");
+        assert!(!leads(d, "v@L6:dot:mutable_lend+mutable_reacquire", "v@L10:dot:branch_join"));
         assert!(!has_dot(d, "v@L11:dot:loop_end"));
     });
 }
@@ -296,7 +296,7 @@ fn match_arms_above_a_break_meet() {
     drop(v);
 }
 "#, |d| {
-        all_meet(d, &["v@L6:dot:mutable_lend+mutable_reacquire", "v@L7:dot:mutable_lend+mutable_reacquire"], "v@L8:dot:branch_join");
+        all_meet(d, &["v@L6:dot:mutable_lend+mutable_reacquire", "v@L7:dot:mutable_lend+mutable_reacquire"], "v@L9:dot:branch_join");
         assert!(!has_dot(d, "v@L10:dot:loop_end"));
     });
 }
@@ -379,5 +379,94 @@ fn an_activated_borrow_stays_on_its_arm() {
         }) {
             assert_ne!(num(n, "cx"), middle, "{:?}", n.attribute("data-rv-id"));
         }
+    });
+}
+
+/// The dot where the arms meet is lower than every arm's own dot, and
+/// each arm leads to it.
+fn meet_below(d: &Document<'_>, arms: &[&str], join: &str) {
+    for arm in arms {
+        assert!(leads(d, arm, join), "{arm} doesn't reach {join}");
+        let (arm_y, join_y) = (centre(d, arm).1, centre(d, join).1);
+        assert!(arm_y + 20.0 < join_y, "{arm} {arm_y}, {join} {join_y}");
+    }
+}
+
+// The last arm ends on line 7. The `match` ends on line 8, and the arms
+// meet there, in a loop as elsewhere.
+#[test]
+fn arms_in_a_loop_meet_at_the_end_of_their_match() {
+    inspect("arms_in_a_loop_meet_at_the_end_of_their_match", r#"fn main() {
+    let names = vec![String::from("Bo"), String::from("Cy")];
+    let mut best: Option<String> = None;
+    for name in names {
+        best = match best {
+            None => Some(name),
+            keep => keep,
+        };
+    }
+    println!("{best:?}");
+}
+"#, |d| {
+        let join = "best@L8:dot:acquire+branch_join+reassign_no_drop";
+        // (The `None` arm has no dot of its own.)
+        assert!(leads(d, "best@L5:dot:branch", join));
+        let (moved, meet) = (centre(d, "best@L7:dot:move").1, centre(d, join).1);
+        assert!(moved + 20.0 < meet, "{moved} {meet}");
+        meet_below(d, &["name@L5:dot:branch"], "name@L8:dot:branch_join");
+    });
+}
+
+#[test]
+fn arms_around_a_break_meet_at_the_end_of_their_match() {
+    inspect("arms_around_a_break_meet_at_the_end_of_their_match", r#"fn main() {
+    let mut out = Vec::new();
+    for n in 0..8 {
+        let s = n.to_string();
+        match n {
+            3 => out.push(s),
+            6 => break,
+            _ => println!("{}", s),
+        }
+    }
+    println!("{}", out.len());
+}
+"#, |d| {
+        meet_below(d, &["s@L8:dot:static_lend+static_reacquire"], "s@L9:dot:branch_join");
+        assert!(leads(d, "s@L9:dot:branch_join", "s@L10:dot:owner_go_out_of_scope"));
+    });
+}
+
+// Control: one arm alone goes on. Its line runs to the end of the loop.
+#[test]
+fn one_arm_alone_runs_to_the_loop_end() {
+    inspect("one_arm_alone_runs_to_the_loop_end", r#"enum List {
+    Cons(String, Box<List>),
+    Nil,
+}
+
+fn find_long(mut list: List) -> Option<String> {
+    'search: loop {
+        let sentinel = String::from("scan");
+        match list {
+            List::Cons(head, tail) => {
+                if head.len() > 3 {
+                    break 'search Some(head);
+                }
+                let _ = sentinel.len();
+                list = *tail;
+            }
+            List::Nil => break 'search None,
+        }
+    }
+}
+
+fn main() {
+    let l = List::Cons(String::from("hello"), Box::new(List::Nil));
+    let _ = find_long(l);
+}
+"#, |d| {
+        assert!(leads(d, "list@L15:dot:acquire+reassign_no_drop", "list@L20:dot:owner_go_out_of_scope"));
+        assert!(leads(d, "sentinel@L14:dot:static_lend+static_reacquire", "sentinel@L19:dot:branch_join+owner_go_out_of_scope"));
     });
 }
