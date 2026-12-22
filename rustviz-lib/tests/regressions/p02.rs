@@ -971,7 +971,7 @@ pub const PROGRAMS: &[Program] = &[
             ("o23>b23@L62:arrow", "immutable borrow of b23"),
             ("q24@L69:dot", "The immutable borrow of q24 ends"),
         ],
-        must_not_contain: &[("b20@L44:dot", "The mutable borrow"), ("b18@L31:dot", "possible mutable"), ("q24@L69:dot", "The mutable borrow")],
+        must_not_contain: &[("b20@L44:dot", "The mutable borrow"), ("x19@L45:dot", "borrow"), ("b18@L31:dot", "possible mutable"), ("q24@L69:dot", "The mutable borrow")],
         lines: &[
             Unusable("a18", 29, 31), ReadOnly("b18", 30, 31), Usable("a18", 31, 45),
             Unusable("a20", 41, 44), ReadOnly("b20", 41, 44), Usable("a20", 44, 45),
@@ -991,6 +991,7 @@ pub const PROGRAMS: &[Program] = &[
             ("b12@L120:dot", "In the else branch, the immutable borrow of b12 starts here."),
             ("p10@L108:dot", "ends when flag is false"),
             ("a17@L151:dot", "The mutable borrow of a17 ends here."),
+            ("r8.x@L93:call", "passes an immutable reborrow to push"),
             ("r17@L151:dot", "r17 receives an immutable reference to b17."),
         ],
         must_not_contain: &[("b12@L122:dot", "possible mutable"), ("e9@L98:dot", "possible mutable")],
@@ -1127,9 +1128,10 @@ pub const PROGRAMS: &[Program] = &[
             ("a@L121-123:line", "keeps the mutable borrow of a active"),
             ("b@L123:dot", "In the else branch, the immutable borrow of b starts here."),
             ("b@L123:dot", "for the first field of push's argument"),
+            ("carried@L123:dot", "When flag is true, this copies the immutable reference in carried."),
         ],
         lines: &[
-            Unusable("x", 7, 13), Unusable("x", 20, 27), Unusable("x", 64, 77), Usable("x", 77, 78), Unusable("x", 82, 87), Unusable("x", 98, 101),
+            Unusable("x", 7, 13), Usable("h", 12, 13), Unusable("x", 20, 27), Unusable("x", 64, 77), Usable("x", 77, 78), Unusable("x", 82, 87), Unusable("x", 98, 101),
             Unusable("a", 107, 112), ReadOnly("b", 109, 112), Unusable("a", 121, 124), ReadOnly("b", 123, 124), ReadOnly("c", 123, 124),
         ],
         // Right: "While pair's first field is being made ready, you can read *r, but not change it."
