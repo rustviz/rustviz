@@ -198,7 +198,8 @@ fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> (Vec<(rustc_span::Spa
     (lets.1, lets.2)
 }
 
-/// Whether the place can be changed when nothing restricts it.
+/// Whether the place can be changed when nothing restricts it. (A `&` keeps
+/// today's look: what it points to is read only.)
 fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool {
     use rustc_middle::ty::TyKind;
     let decl = &body.local_decls[place.local];
@@ -223,8 +224,7 @@ fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool
         }
         variant = rustc_abi::FIRST_VARIANT;
     }
-    // (A variable that is a `&` keeps today's look: what it points to is read only.)
-    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, TyKind::Ref(..) if place.projection.is_empty() => false, _ => can }
+    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
 }
 
 /// A block's own `()`: nothing of it is written anywhere.
@@ -401,7 +401,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
         g.columns.push(Column { name: rap.name().clone(), hash, reference: reference.to_owned(),
             places: column.places.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
-            needs_drop, writable: writable(tcx, body, first), enters, states: list, marks });
+            needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, states: list, marks });
     }
     g
 }
