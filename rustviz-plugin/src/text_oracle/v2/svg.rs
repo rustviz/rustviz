@@ -604,6 +604,7 @@ pub(super) fn emit<'tcx>(
     if panel=="timeline"{
         verify::overwrite::arrange(&mut log.printed[first..]);
         verify::receiver_order::arrange(&nodes, &mut log.printed[first..]);
+        verify::overwrite::writes_before_ends(&mut log.printed[first..]);
         verify::captions::related(&nodes,columns,&mut log.printed,first);
         verify::receiver_order::after_captions(&nodes, &mut log.printed, first);
         verify::captions::group_pairs(&mut log.printed,first);

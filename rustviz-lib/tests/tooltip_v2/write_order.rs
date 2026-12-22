@@ -46,3 +46,40 @@ pub fn at_once(a: String, b: String) -> usize {
     // On one row nothing changes.
     assert_eq!(told(18..=23, "h.0 receives an immutable reference to b."), [21]);
 }
+
+#[test]
+fn the_write_comes_before_the_end_it_causes() {
+    let src = r#"pub fn last_write(flag: bool) -> (i32, i32) {
+    let mut a = 1;
+    let mut b = 2;
+    let r = &mut a;
+    if flag {
+        *r = 3;
+    }
+    let q = &mut b;
+    *q = 4;
+    (a, b)
+}
+
+pub fn read_and_write(mut x: i32, mut y: i32) -> i32 {
+    let p = &mut x;
+    let s = &y;
+    *p = *s;
+    y += 1;
+    x + y
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "last_write", src, false);
+    let says = |id: &str, row: usize, text: &str| {
+        let all = dots(&svg, id);
+        assert!(all.iter().any(|(l, t)| *l == row && t.contains(text)), "{id}@L{row}: no {text:?} in {all:#?}");
+    };
+    // The condition belongs to both sentences and stands first.
+    says("a", 6, "When flag is true, this writes a new value to a through r. The mutable borrow of a created for r ends here.");
+    says("b", 9, "This writes a new value to b through q. The mutable borrow of b created for q ends here.");
+    says("x", 16, "This writes a new value to x through p. The mutable borrow of x created for p ends here.");
+    // y isn't written there: its borrow ends, and nothing else is told.
+    says("y", 16, "The immutable borrow of y created for s ends");
+    assert!(dots(&svg, "y").iter().all(|(l, t)| *l != 16 || !t.contains("writes")));
+}

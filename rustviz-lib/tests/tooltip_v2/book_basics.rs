@@ -204,7 +204,7 @@ fn a_borrow_lasts_until_the_last_use() {
     ]);
     holds("x08_mut_ref_deref_compound_main", &[
         Says("n@L3:dot", "r receives a mutable reference to n (requires mut on n).", "n"),
-        Says("n@L4:dot", "The mutable borrow of n created for r ends here. This writes a new value to n through r.", "n"),
+        Says("n@L4:dot", "This writes a new value to n through r. The mutable borrow of n created for r ends here.", "n"),
         Says("n@L5:dot", "The immutable borrow of n ends", "n"),
         NotDropped("n@L6:dot"),
     ]);

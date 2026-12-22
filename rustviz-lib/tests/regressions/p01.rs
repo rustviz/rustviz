@@ -406,18 +406,21 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[
             ("r@L9:dot", "Rust drops the old value in *r before replacing it."),
             ("a@L5:dot", "When Rust matches None, the mutable borrow of a created for r ends here."),
+            ("a@L9:dot", "When Rust matches Some, this writes a new value to a through r. The mutable borrow of a created for r ends here."),
+            ("r>a@L9:arrow", "When Rust matches Some, the mutable borrow of a created for r ends here."),
         ],
         must_not_contain: &[("r@L9:dot", "r acquires"), ("a@L9:dot", "moved out")],
         lines: &[Unusable("a", 4, 5), Usable("a", 9, 10), Usable("b", 8, 10)],
-        // Right: "This writes a new value to a through r. Then the mutable borrow of a ends."
-        known_wrong: &[("a@L9:dot", "the mutable borrow of a created for r ends here. This writes a new value to a through r.")],
         ..PROGRAM
     },
     // The arm that returns doesn't reach the write: only left and right may be borrowed there.
     Program {
         id: "known_bugs/1626_repoint_return_let_else",
         note: "`tracking` is the compiler's word: what ends is a borrow of left or of right",
-        must_contain: &[("left@L23:dot", "In the _ arm, the mutable borrow of left created for cursor ends here.")],
+        must_contain: &[
+            ("left@L23:dot", "In the _ arm, the mutable borrow of left created for cursor ends here."),
+            ("a@L11:dot", "this writes a new value to a through r. The mutable borrow of a created for r ends here."),
+        ],
         absent_marks: &["leaving@L28:dot", "cursor>leaving@L28:arrow"],
         lines: &[Unusable("left", 19, 20), Unusable("left", 27, 28), Unusable("right", 27, 28), Solid("leaving", 27, 29), Solid("left", 28, 29)],
         // Right: "If cursor holds a reference to left, that borrow ends here."

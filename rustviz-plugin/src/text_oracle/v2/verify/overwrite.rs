@@ -226,6 +226,39 @@ fn sequence(lines: &mut [Proven], group: &[usize], slots: &[usize]) {
     }
 }
 
+// A borrow used up by a write ends on the edge out of that write. The
+// drawing asks for the end first. Tell the write before it. Later
+// steps then give the shared condition to the new first sentence.
+pub(in super::super) fn writes_before_ends(lines: &mut [Proven]) {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (i, p) in lines.iter().enumerate() {
+        groups.entry((p.domain.body.def_index(), p.node)).or_default().push(i);
+    }
+    for ids in groups.values() {
+        for j in 1..ids.len() {
+            let p = &lines[ids[j]];
+            let (Fact::ReferentWrite { .. } | Fact::IndirectWrite { .. }) = p.fact() else {
+                continue;
+            };
+            let (MarkWitness::Point(Cut::At(at)) | MarkWitness::Edge(at, _)) = p.domain.witness else {
+                continue;
+            };
+            let end = |q: &Proven| {
+                q.capture.is_none() && p.capture.is_none() && q.arm == p.arm
+                    && q.execution.phrase.is_none()
+                    && matches!(q.fact(), Fact::End { .. })
+                    && matches!(q.domain.witness, MarkWitness::Edge(from, _) if from == at)
+            };
+            let Some(first) = ids[..j].iter().position(|&i| end(&lines[i])) else {
+                continue;
+            };
+            for k in (first + 1..=j).rev() {
+                lines.swap(ids[k - 1], ids[k]);
+            }
+        }
+    }
+}
+
 // Keep other marks in their original order. In particular no order
 // is inferred between unrelated exits or different closure bodies.
 pub(in super::super) fn arrange(lines: &mut [Proven]) {

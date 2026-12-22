@@ -6764,7 +6764,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "structs_field_borrow_until_break",
         note: "the borrow of `hero.health` ends only on the way that leaves early, so that way needs a lane of its own",
-        must_contain: &[("hero.health@L11:dot", "the mutable borrow of hero.health created for health ends here")],
+        must_contain: &[("hero.health@L11:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here")],
         // Right: split at the `if`, as the line of `hero.health` does.
         lines: &[OtherLane("hero.health", 12, 15), Unusable("hero", 8, 11), Usable("hero.bag", 7, 17)],
         known_wrong_lines: &[OtherLane("hero", 12, 15)],
@@ -6773,7 +6773,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "structs_field_borrow_until_return",
         note: "the borrow of `hero.health` ends only on the way that leaves early, so that way needs a lane of its own",
-        must_contain: &[("hero.health@L10:dot", "the mutable borrow of hero.health created for health ends here")],
+        must_contain: &[("hero.health@L10:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here")],
         // Right: split at the `if`, as the line of `hero.health` does.
         lines: &[OtherLane("hero.health", 10, 14), Unusable("hero", 8, 10), Notch("hero", 12)],
         known_wrong_lines: &[OtherLane("hero", 10, 14)],
@@ -6832,7 +6832,7 @@ const LEARNER: &[Program] = &[
         id: "structs_two_fields_loop_break",
         note: "\"it\" can mean `hero` or `hero.health`; the line of `hero` doesn't split at the `if` on L12 (stated in `structs_field_borrow_until_break`)",
         must_contain: &[
-            ("hero.health@L13:dot", "the mutable borrow of hero.health created for health ends here"),
+            ("hero.health@L13:dot", "this writes a new value to hero.health through health. The mutable borrow of hero.health created for health ends here"),
             ("hero.bag@L12:dot", "the mutable borrow of hero.bag created for bag ends here"),
         ],
         // Right: "…, you can't use hero as a whole."
