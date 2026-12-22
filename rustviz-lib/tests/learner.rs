@@ -2790,8 +2790,7 @@ const LEARNER: &[Program] = &[
             ("job@L8-9:line", "You can't use job directly here"),
             ("job@L10:dot", "the mutable borrow of job created for view ends"),
         ],
-        lines: &[Unusable("job", 8, 10)],
-        known_wrong_lines: &[Unusable("view.name", 11, 12)],
+        lines: &[Unusable("job", 8, 10), Unusable("view.name", 11, 12)],
         ..PROGRAM
     },
     Program {
@@ -5708,8 +5707,7 @@ const LEARNER: &[Program] = &[
             ("jobs@L12-13:line", "You can't use it directly here"),
             ("jobs@L16:dot", "the mutable borrow of jobs ends here"),
         ],
-        known_wrong_lines: &[Unusable("job.name", 15, 16)],
-        lines: &[Unusable("job.left", 15, 16)],
+        lines: &[Unusable("job.left", 15, 16), Unusable("job.name", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -7344,8 +7342,7 @@ const LEARNER: &[Program] = &[
             ("jobs@L10:dot", "the mutable borrow of jobs ends when the call in println! returns"),
             ("jobs@L11:dot", "pop borrows jobs mutably"),
         ],
-        lines: &[Notch("jobs", 15)],
-        known_wrong_lines: &[Unusable("job.name", 11, 12)],
+        lines: &[Notch("jobs", 15), Unusable("job.name", 11, 12)],
         ..PROGRAM
     },
     Program {

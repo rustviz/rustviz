@@ -246,9 +246,27 @@ impl Mark {
     }
 }
 
+/// The lines one sees of a mark. A `branch_line` is named on an invisible
+/// hover polygon: its paint is in its parts (`<id>/line`, `/side1`, `/side2`)
+/// or, once it was repainted, in lines without an id right after it.
+fn painted<'a, 'i>(n: roxmltree::Node<'a, 'i>, by_id: &std::collections::HashMap<&str, roxmltree::Node<'a, 'i>>) -> Vec<roxmltree::Node<'a, 'i>> {
+    let seen = |d: &roxmltree::Node| d.has_tag_name("line") && !d.attribute("style").is_some_and(|s| s.contains("stroke:transparent"));
+    let mut out: Vec<_> = n.descendants().filter(seen).collect();
+    if n.has_tag_name("polygon") {
+        let id = n.attribute("data-rv-id").unwrap_or("");
+        out.extend(["line", "side1", "side2"].iter().filter_map(|part| by_id.get(format!("{id}/{part}").as_str()))
+            .flat_map(|part| part.descendants()).filter(seen));
+        out.extend(n.next_siblings().skip(1).filter(|d| d.is_element())
+            .take_while(|d| d.has_tag_name("line") && d.attribute("data-rv-id").is_none() && d.attribute("data-hash") == n.attribute("data-hash"))
+            .filter(seen));
+    }
+    out
+}
+
 /// Every mark of a timeline panel, in document order.
 pub fn marks(svg: &str) -> Vec<Mark> {
     let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let by_id = doc.descendants().filter_map(|n| Some((n.attribute("data-rv-id")?, n))).collect();
     let compiler_ids = doc.descendants().any(|n| n.attribute("data-rv-site").is_some() || n.attribute("data-rv-effect").is_some());
     let is_hollow = |n: roxmltree::Node| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "hollow"));
     // A lane's two sides are parts of their own (`<id>/side1`), next to the mark.
@@ -273,6 +291,7 @@ pub fn marks(svg: &str) -> Vec<Mark> {
         }
         let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
         let raw = a("data-tooltip-text");
+        let paint = painted(n, &by_id);
         out.push(Mark {
             id: a("data-rv-id").to_owned(),
             kind: a("data-rv-kind").to_owned(),
@@ -293,10 +312,10 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             tip: plain(&super::contract::expand_lead_in(raw)),
             lines: raw.split("<br>").map(plain).collect(),
             brief: plain(a("data-tooltip-brief")),
-            dash: n.descendants().find_map(|d| d.attribute("style")?.split("stroke-dasharray:").nth(1)).map(|d| {
+            dash: paint.iter().find_map(|d| d.attribute("style")?.split("stroke-dasharray:").nth(1)).map(|d| {
                 d.split(';').next().unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect()
             }).unwrap_or_default(),
-            hollow: n.descendants().any(is_hollow) || hollow_sides.contains(a("data-rv-id")),
+            hollow: paint.iter().any(|d| is_hollow(*d)) || hollow_sides.contains(a("data-rv-id")),
             header: a("x").parse().ok().zip(a("y").parse().ok()).filter(|_| a("data-rv-kind") == "header").map(|(x, y)| {
                 (x, y, n.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).flat_map(|t| t.trim().chars()).count())
             }),
