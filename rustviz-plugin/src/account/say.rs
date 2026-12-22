@@ -4,7 +4,7 @@ use super::*;
 use super::paths::Point;
 use super::ways::{Case, Content, Span, Spot, Told};
 use super::points::To;
-use crate::facts::{table::Init, DropHow, EndProjection, Fact, FactBorrowKind, FactDest, LentKind, LoanInfo, LoanSource};
+use crate::facts::{table::Init, type_parts, DropHow, EndProjection, Fact, FactBorrowKind, FactDest, LentKind, LoanInfo, LoanSource};
 use rustc_middle::ty::TyKind;
 use std::collections::BTreeSet;
 
@@ -156,19 +156,23 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn generic(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)))
     }
+    /// The types of a struct's or an enum's fields.
+    fn fields(&self, d: rustc_middle::ty::AdtDef<'tcx>, args: rustc_middle::ty::GenericArgsRef<'tcx>) -> Vec<rustc_middle::ty::Ty<'tcx>> {
+        d.all_fields().map(|f| self.tcx.erase_and_anonymize_regions(type_parts::field_ty(self.tcx, self.body, f, args))).collect()
+    }
     /// The type is known to have a cell inside. (A type parameter isn't.)
     fn has_cell(&self, p: &PlaceId) -> bool {
-        fn look<'t>(tcx: TyCtxt<'t>, t: rustc_middle::ty::Ty<'t>, deep: usize) -> bool {
+        self.cell(p) && self.ty(p).is_some_and(|t| type_parts::find(t, |t, parts| {
             match t.kind() {
-                _ if deep > 6 => true,
-                TyKind::Adt(d, args) => d.is_unsafe_cell() || !d.is_box() && !d.is_phantom_data() && d.all_fields().any(|f| look(tcx, tcx.erase_and_anonymize_regions(f.ty(tcx, args)), deep + 1)),
-                TyKind::Tuple(f) => f.iter().any(|t| look(tcx, t, deep + 1)),
-                TyKind::Array(t, _) => look(tcx, *t, deep + 1),
-                TyKind::Closure(_, args) => args.as_closure().upvar_tys().iter().any(|t| look(tcx, t, deep + 1)),
-                _ => false,
+                TyKind::Adt(d, _) if d.is_unsafe_cell() => return Some(true),
+                TyKind::Adt(d, args) if !d.is_box() && !d.is_phantom_data() => parts.extend(self.fields(*d, args)),
+                TyKind::Tuple(f) => parts.extend(f.iter()),
+                TyKind::Array(t, _) => parts.push(*t),
+                TyKind::Closure(_, args) => parts.extend(args.as_closure().upvar_tys()),
+                _ => {}
             }
-        }
-        self.cell(p) && self.ty(p).is_some_and(|t| look(self.tcx, t, 0))
+            None
+        }))
     }
     /// The reference a place lies behind, and whether it is mutable.
     fn through(&self, p: &PlaceId) -> Option<(String, bool)> {
@@ -246,7 +250,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// Its content can change behind an immutable reference (`Cell`, `RefCell`).
     fn cell(&self, p: &PlaceId) -> bool {
-        !self.ty(p).is_some_and(|t| self.tcx.erase_and_anonymize_regions(t).is_freeze(self.tcx, self.body.typing_env(self.tcx)))
+        !self.ty(p).is_some_and(|t| type_parts::is_freeze(self.tcx, self.body, t))
     }
     pub(super) fn is_ref(&self, p: &PlaceId) -> bool { self.ty(p).is_some_and(|t| t.is_ref()) }
     fn thing(&self, p: &PlaceId) -> String {
@@ -1316,10 +1320,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// A value of the first place can hold one of the second's type.
     fn holds_type(&self, p: &PlaceId, q: Option<&PlaceId>) -> bool {
         let (Some(a), Some(b)) = (self.ty(p), q.and_then(|q| self.ty(q))) else { return false };
-        fn look<'t>(tcx: TyCtxt<'t>, a: rustc_middle::ty::Ty<'t>, b: rustc_middle::ty::Ty<'t>, deep: usize) -> bool {
-            a == b || deep < 4 && match a.kind() { TyKind::Adt(d, args) => d.all_fields().any(|f| look(tcx, tcx.erase_and_anonymize_regions(f.ty(tcx, args)), b, deep + 1)), TyKind::Tuple(f) => f.iter().any(|t| look(tcx, t, b, deep + 1)), _ => false }
-        }
-        look(self.tcx, a, b, 0)
+        type_parts::find(a, |a, parts| {
+            if a == b { return Some(true); }
+            match a.kind() { TyKind::Adt(d, args) => parts.extend(self.fields(*d, args)), TyKind::Tuple(f) => parts.extend(f.iter()), _ => {} }
+            None
+        })
     }
 
     /// A parameter where the function starts.

@@ -3,7 +3,7 @@
 //! keeps both. "x is a reference to a" needs more: `ways` walks each path
 //! with this map of what the references on it point to.
 use super::*;
-use crate::facts::EndProjection as P;
+use crate::facts::{type_parts::field_ty, EndProjection as P};
 use rustc_middle::mir::{AggregateKind, BasicBlock, BorrowKind, Local, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{GenericArgKind, Ty, TyKind};
 use std::collections::BTreeSet;
@@ -341,21 +341,21 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// The type has room for one reference at most.
     pub(super) fn single(&self, ty: Ty<'tcx>) -> bool {
-        fn room<'t>(tcx: TyCtxt<'t>, ty: Ty<'t>, deep: usize) -> usize {
+        fn room<'t>(tcx: TyCtxt<'t>, within: rustc_middle::ty::TypingEnv<'t>, ty: Ty<'t>, deep: usize) -> usize {
             if deep > 5 { return 9; }
             match ty.kind() {
                 TyKind::Ref(..) => 1,
-                TyKind::Tuple(f) => f.iter().map(|t| room(tcx, t, deep + 1)).sum(),
-                TyKind::Array(t, _) => 9 * room(tcx, *t, deep + 1),
+                TyKind::Tuple(f) => f.iter().map(|t| room(tcx, within, t, deep + 1)).sum(),
+                TyKind::Array(t, _) => 9 * room(tcx, within, *t, deep + 1),
                 TyKind::Adt(d, args) if d.did().is_local() || d.is_struct() && !args.types().any(refers) => {
                     if !refers(ty) { return 0; }
                     if !d.did().is_local() { return 1; }
-                    d.variants().iter().map(|v| v.fields.iter().map(|f| room(tcx, tcx.erase_and_anonymize_regions(f.ty(tcx, args)), deep + 1)).sum::<usize>()).max().unwrap_or(0)
+                    d.variants().iter().map(|v| v.fields.iter().map(|f| room(tcx, within, tcx.erase_and_anonymize_regions(field_ty(tcx, within, f, args)), deep + 1)).sum::<usize>()).max().unwrap_or(0)
                 }
-                TyKind::Adt(d, args) if d.is_enum() || d.is_box() => args.types().map(|t| room(tcx, t, deep + 1)).max().unwrap_or(0),
+                TyKind::Adt(d, args) if d.is_enum() || d.is_box() => args.types().map(|t| room(tcx, within, t, deep + 1)).max().unwrap_or(0),
                 _ => if refers(ty) { 9 } else { 0 },
             }
         }
-        room(self.tcx, ty, 0) <= 1
+        room(self.tcx, self.body.typing_env(self.tcx), ty, 0) <= 1
     }
 }

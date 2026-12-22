@@ -100,7 +100,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 (P::Field(f), TyKind::Closure(_, args)) => *args.as_closure().upvar_tys().get(*f)?,
                 (P::Field(f), TyKind::Adt(d, args)) => {
                     let v = rustc_abi::VariantIdx::from_usize(variant.unwrap_or(0));
-                    d.variants().get(v)?.fields.iter().nth(*f)?.ty(self.tcx, args)
+                    crate::facts::type_parts::field_ty(self.tcx, self.body, d.variants().get(v)?.fields.iter().nth(*f)?, args)
                 }
                 (P::Index(_) | P::ConstantIndex { .. }, _) => ty.builtin_index()?,
                 (P::Subslice { .. }, _) => ty,
