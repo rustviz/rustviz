@@ -25,7 +25,7 @@ def load(name):
     panel, bodies = corpus.rendered(source, CACHE, BUILD)
     rows = inspect_program(name, panel, bodies, digest(source))["rows"]
     return SimpleNamespace(svg=panel["timeline_panel"], rows=rows, source=source.decode().split("\n"),
-                           machines={b["body"]: Machine(b) for b in bodies})
+                           bodies=bodies, machines={b["body"]: Machine(b) for b in bodies})
 
 
 def element(svg, mark, change):
@@ -145,11 +145,19 @@ class Conventions(unittest.TestCase):
         dots[row["to"]].below = True
         self.assertIsNone(explained(row, dots, page.machines, page.source))
 
-    def test_a_failed_guard_has_no_line(self):
-        page = load("learner/match_guards_then_move")
-        rows = [r for r in page.rows if r["reason"] == "skips-event" and r["from"].startswith("password@L2:")]
-        self.assertTrue(rows)
-        self.assertTrue(all(explained(r, marks(page.svg), page.machines, page.source) is None for r in rows))
+    def test_a_failed_guards_way_must_be_drawn(self):
+        name, way = "learner/match_guards_then_move", "password@L4-5:branch_line:full_privilege_gray"
+        page = load(name)
+
+        def wrong(rows, svg):
+            return [r for r in rows if r["family"] in corpus.FINDINGS and (r["to"] or "").startswith("password@L6:")
+                    and explained(r, marks(svg), page.machines, page.source) is None]
+        self.assertEqual(wrong(page.rows, page.svg), [])
+        svg = re.sub(r"<line [^>]*>", lambda t: "" if f'data-rv-id="{way}' in t[0] else t[0], page.svg)
+        self.assertNotEqual(svg, page.svg)
+        panel = {"timeline_panel": svg}
+        rows = inspect_program(name, panel, page.bodies, "")["rows"]
+        self.assertTrue(wrong(rows, svg), "the missing way isn't seen")
 
     def test_after_an_exit_needs_the_exit(self):
         leaves = r"\b(?:return|break)\b|\?"

@@ -295,6 +295,13 @@ fn a_guards_way_back_must_touch_the_dot() {
     let gray = |n: &roxmltree::Node| n.has_tag_name("line") && id("o@L7-8:branch_line:full_privilege_gray#2")(n);
     breaks("crfix2_guard_payload_len", "event-on-dead-column", |s| edit(s, gray, moved(&["x2"], -12.0)));
     breaks("crfix2_guard_payload_len", "event-on-dead-column", |s| edit(s, gray, |_| String::new()));
+    // So does one that hops over the next arm's lane; not one without its hop.
+    let hop = |n: &roxmltree::Node| {
+        let at = |a| n.attribute(a).and_then(|v| v.parse::<f64>().ok()).unwrap_or(f64::MAX);
+        n.has_tag_name("line") && n.attribute("data-hash") == Some("4") && (290.0..305.0).contains(&at("y1").min(at("y2")))
+            && (at("x1") - at("x2")).hypot(at("y1") - at("y2")) < 6.0
+    };
+    breaks("learner/match_guard_struct_partly_moved", "event-on-dead-column", |s| edit(s, hop, |_| String::new()));
 }
 
 #[test]
