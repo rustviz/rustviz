@@ -64,7 +64,8 @@ pub const PROGRAMS: &[Program] = &[
         id: "collection_drop_holds_exit",
         note: "`+=` changes n, it doesn't begin to hold a value there",
         must_contain: &[("o>map_or@L15:arrow", "o"), ("v@L11:dot", "dropped"), ("m@L11:dot", "dropped"), ("names@L33:dot", "dropped")],
-        must_not_contain: &[("o@L16:dot", "Its resource is dropped"), ("n@L27:dot", "dropped"), ("x@L27:dot", "dropped")],
+        must_not_contain: &[("o@L16:dot", "Its resource is dropped"), ("n@L27:dot", "dropped"), ("x@L27:dot", "dropped"), ("xs@L20:dot", "xs moves")],
+        absent_marks: &["xs@L26:dot"],
         lines: &[Notch("v", 11), Notch("o", 11), Notch("m", 11), NoNotch("o", 16), Notch("v", 16), Notch("m", 16), Notch("w", 23), Notch("w", 27), Notch("names", 33), Notch("names", 35), Usable("m", 9, 10)],
         // Right: "... n now has a new value, the sum of its old one and len's result."
         known_wrong: &[("n@L25:dot", "n now holds a usize.")],
@@ -127,7 +128,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "cond_holder_local_ref_1475",
         must_contain: &[("s1@L18:dot", "s1"), ("s2@L30:dot", "s2"), ("s1@L87:dot", "s1")],
-        must_not_contain: &[("s1@L17:dot", "ends"), ("s2@L29:dot", "ends"), ("x@L18:dot", "new reference"), ("s1@L18:dot", "moved"), ("y1@L10:dot", "borrows s2")],
+        must_not_contain: &[("s1@L17:dot", "ends"), ("s2@L29:dot", "ends"), ("x@L18:dot", "new reference"), ("s1@L18:dot", "moved"), ("y1@L10:dot", "borrows s2"), ("r@L27:dot", "s2 moves")],
         lines: &[Unusable("s1", 11, 13), Unusable("s1", 16, 18), Unusable("s2", 16, 18), Usable("s1", 19, 20), Usable("s2", 19, 20), Usable("s1", 31, 32), Usable("s1", 47, 48), ReadOnly("s1", 64, 66), ReadOnly("s2", 64, 66), Solid("s1", 67, 68), Unusable("s1", 84, 86), Usable("s1", 87, 88), Usable("s2", 87, 88)],
         ..PROGRAM
     },
@@ -314,8 +315,9 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "copied_ref_field_end_1568",
         must_contain: &[("h@L20:dot", "drop"), ("c2@L31:dot", "drop"), ("g2@L56:dot", "drop"), ("c.r>c2.r@L30:arrow", "c.r"), ("s1@L33:dot", "s1"), ("p@L39:dot", "p")],
-        must_not_contain: &[("s@L20:dot", "ends"), ("s@L19:dot", "ends"), ("e@L56:dot", "ends"), ("s1@L31:dot", "ends"), ("k@L41:dot", "dropped")],
-        lines: &[ReadOnly("s", 16, 17), Unusable("h", 20, 21), Unusable("c2", 31, 32), Unusable("g2", 56, 57), ReadOnly("s1", 28, 29), ReadOnly("e", 50, 52), Notch("s", 24), Notch("s1", 35), Notch("e", 60), NoNotch("h", 21), NoNotch("c2", 32)],
+        must_not_contain: &[("s@L20:dot", "ends"), ("s@L19:dot", "ends"), ("e@L56:dot", "ends"), ("s1@L31:dot", "ends"), ("k@L41:dot", "dropped"), ("c2.r@L31:dot", "ends"), ("k.r@L39:dot", "a mutable reference")],
+        absent_marks: &["k.r@L42:"],
+        lines: &[ReadOnly("s", 16, 17), Unusable("h", 20, 21), Unusable("c2", 31, 32), Unusable("g2", 56, 57), ReadOnly("s1", 28, 29), ReadOnly("e", 50, 52), Notch("s", 24), Notch("s1", 35), Notch("e", 60), NoNotch("h", 21), NoNotch("c2", 32), Usable("h.r", 19, 20), Unusable("h.r", 20, 21), Unusable("c2.r", 31, 32), Unusable("g2.r", 56, 57)],
         ..PROGRAM
     },
     // y is a u32: returning it copies it to the caller, and no String or other
