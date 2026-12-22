@@ -25,7 +25,6 @@ use rustviz_lib::Rustviz;
 
 fn run(src: &str) -> Rustviz {
     env::set_var("RV_RUNNER", "local");
-    common::use_v1_text();
     common::use_render_cache();
     Rustviz::new(src).unwrap_or_else(|e| panic!("plugin error:\n{}", e))
 }
@@ -159,13 +158,15 @@ fn f(s: &String) {
         "phantom loan-end arrow from the reference parameter to itself"
     );
     assert!(
-        timeline.contains("s is an immutable borrow from the caller"),
+        timeline.contains("s receives an immutable reference from the caller."),
         "fn-param-ref init tooltip missing"
     );
     assert!(
-        timeline.contains("s holds an immutable reference"),
+        timeline.contains("s is an immutable reference."),
         "ref-line tooltip missing"
     );
+    // The caller's loan of x is over when f returns.
+    assert!(timeline.contains("The immutable borrow of x ends when f returns."));
 
     // The loan region for s should span the fn body (lines 7–9), so
     // the staticref path's v should be substantially > 0.
@@ -203,9 +204,12 @@ fn main() {
 ";
     let timeline = timeline_of(src);
 
-    assert!(timeline.contains("r holds an immutable reference"));
-    assert!(timeline.contains("Immutable borrow from x to r"));
-    assert!(timeline.contains("r's shared borrow of x ends. This borrow no longer restricts access to x"));
+    assert!(timeline.contains("r is an immutable reference to x. You can read x through r."));
+    assert!(timeline.contains("r receives an immutable reference to x."));
+    // r is last used by the first println!, so x is free again before the
+    // second one.
+    assert!(timeline.contains("x is borrowed immutably through r. You can read x, but can’t move it, assign to it or borrow it mutably."));
+    assert!(timeline.contains("The immutable borrow of x created for r ends when the call in println! returns."));
 
     let lines = ref_line_paths(&timeline);
     assert!(!lines.is_empty(), "no staticref path emitted for r");
@@ -233,8 +237,12 @@ fn main() {
 ";
     let timeline = timeline_of(src);
 
-    assert!(timeline.contains("Immutable borrow from x to y"));
-    assert!(timeline.contains("Immutable borrow from x to z"));
+    assert!(timeline.contains("y receives an immutable reference to x."));
+    assert!(timeline.contains("z receives an immutable reference to x."));
+    assert!(timeline.contains("x is borrowed immutably through y and z."), "both loans are live from L4 to L5");
+    for holder in ["y", "z"] {
+        assert!(timeline.contains(&format!("The immutable borrow of x created for {holder} ends when the call in println! returns.")));
+    }
 
     let lines = ref_line_paths(&timeline);
     assert!(
@@ -389,40 +397,22 @@ fn main() {
 ";
     let timeline = timeline_of(src);
 
-    // first acquires its borrow from n via the method chain (the
-    // bug being closed: pre-fix this rendered as Copy from
-    // expect()).
-    // (G5) first's referent comes through split/next/expect,
-    // which the model doesn't prove, so the arrow uses the borrow
-    // checker's view: n stays borrowed while first is in use.
+    // split borrows n. The Split iterator, next's Option and expect's &str
+    // all carry that loan into first, so n can't be changed or moved while
+    // first is in use.
+    assert!(timeline.contains("split borrows n immutably."), "no borrow of n for split");
     assert!(
-        timeline.contains("The shared borrow of n stays live while first is in use"),
-        "first didn't get a Borrow event from n; got tooltips:\n{}",
-        timeline
+        timeline.contains("lasts, you can’t move n, change it or borrow it mutably."),
+        "first doesn't keep n borrowed; got tooltips:\n{timeline}"
     );
-    assert!(
-        timeline.contains("first holds an immutable reference"),
-        "first's ref-line tooltip missing"
-    );
+    assert!(timeline.contains("first is an immutable reference."), "first's ref-line tooltip missing");
 
-    // i.p inherits the same borrow (Copy of a ref → ref RAP). Its
-    // borrow starts and ends on the literal's dot, which has no bracket
-    // (#1611): the dot says it.
-    assert!(
-        timeline.contains("i.p's immutable borrow ends"),
-        "i.p's borrow end missing — likely still modelled as a Struct field"
-    );
-
-    // emit_borrow_ends resolves i.p's transitive lender (n) and
-    // emits the matching return-of-borrow. i is never used again and
-    // Excerpt has no Drop impl, so that is at the literal, not at the
-    // end of the scope (#1310).
-    // (The renderer states the end exactly instead of the old hedge: i.p's
-    // borrow ends at the literal and n is no longer borrowed.)
-    assert!(
-        timeline.contains("n's resource is no longer immutably borrowed"),
-        "i.p didn't return its borrow to n"
-    );
+    // i.p is a reborrow through first. Its borrow starts and ends on the
+    // literal's dot, which has no bracket (#1611). i is never used again
+    // and Excerpt has no Drop impl, so the loan of n ends there too, not at
+    // the end of the scope (#1310).
+    assert!(timeline.contains("i.p now holds an immutable reborrow through first."), "i.p isn't modelled as a reference");
+    assert!(timeline.contains("The immutable borrow of n ends here."), "i.p didn't return its borrow to n");
 
     // first's ref-line spans a row (from `split` to the literal); i.p's
     // would span none (only the literal's dot, #1310), so it isn't drawn
@@ -472,10 +462,12 @@ fn print_area(rect: &Rectangle) {
 fn main() {
     let r = Rectangle { width: 30, height: 50 };
     print_area(&r);
+    println!(\"{}\", r.width);
 }
 ";
     let timeline = run(src).timeline_panel_string();
 
+    // (A field has a column where the function uses the field: r.width.)
     // Box template emits `<rect id="HASH" …/>`. We don't pin
     // dimensions; existence is the property under test.
     assert!(
@@ -498,9 +490,11 @@ fn main() {
 ";
     let timeline = timeline_of(src);
 
-    assert!(timeline.contains("Mutable borrow from x to y"));
-    assert!(timeline.contains("y's mutable borrow of x ends. This borrow no longer restricts access to x"));
-    assert!(timeline.contains("y holds a mutable reference"));
+    assert!(timeline.contains("y receives a mutable reference to x (requires mut on x)."));
+    assert!(timeline.contains("x is mutably borrowed through y. You can’t use x directly here."));
+    assert!(timeline.contains("y is a mutable reference to x. You can read and change x through y."));
+    // y is last used by push_str, so println! can read x.
+    assert!(timeline.contains("The mutable borrow of x created for y ends when push_str returns."));
 
     let lines = ref_line_paths(&timeline);
     assert!(!lines.is_empty());
