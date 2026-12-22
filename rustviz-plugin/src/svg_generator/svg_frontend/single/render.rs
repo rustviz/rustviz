@@ -2718,7 +2718,7 @@ fn emit_lane_span_segments(
     let arm_segments = &mut cs.arm_segments;
     let break_tracks = &mut cs.break_tracks;
     let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
-    let of_arm = arm_kind(body, arm.map(|(a, _)| a.branch));
+    let kind_of_arm = arm_kind(body, arm.map(|(a, _)| a.branch));
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| cc.ends_at(at, lane, row);
     let lane_of_cell = |leg: &Leg, row: usize| cc.lane_at(leg, row);
     let PreparedLaneSpans {
@@ -3139,7 +3139,7 @@ fn emit_lane_span_segments(
                 // kind, what it allows and what it can refer to; an
                 // owner's, who keeps it borrowed on the stroke, sk1.)
                 let title = label.as_deref().map_or_else(&seg_title, |label| {
-                    let path = crate::svg_generator::hover_messages::state_arm_split(label, of_arm);
+                    let path = crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm);
                     // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
                     // why, or which part left, as its stroke does.)
                     // (OWN.C5: a closure's, what it captures, as its stroke does.)
@@ -3217,9 +3217,9 @@ fn emit_lane_span_segments(
                     });
                 let title = if let Some(title) = named_move { title } else { match label.as_deref() {
                     // (with the state the dot left, where it changed)
-                    Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label, of_arm), &out_title()),
+                    Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label, kind_of_arm), &out_title()),
                     Some(label) => {
-                        let path = crate::svg_generator::hover_messages::state_arm_join(label, of_arm);
+                        let path = crate::svg_generator::hover_messages::state_arm_join(label, kind_of_arm);
                         // (S2: not the binding's value or reference yet, before its `let` finishes:
                         // the arm's value, as its stroke says it.)
                         let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
@@ -3574,7 +3574,7 @@ fn draw_column_entry_and_exit_slants(
         let parent = lane_plan.parent.clone().unwrap_or_default();
         let (px, x) = (cc.fork_x(anchors, &parent, &arm.branch), anchors.x_of(lane));
         let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
-        let of_arm = arm_kind(body, Some(arm.branch));
+        let kind_of_arm = arm_kind(body, Some(arm.branch));
         let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row));
         // (lv1: an owner's slant into a labelled arm is drawn and titled in
         // the state the loans live on that path leave it in, as the fork
@@ -3634,7 +3634,7 @@ fn draw_column_entry_and_exit_slants(
             .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row));
         let title = if let Some(staged) = staged {
             match label.as_deref() {
-                Some(label) => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_split(label, of_arm), &staged),
+                Some(label) => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm), &staged),
                 None => staged,
             }
         } else { label.as_deref().map_or_else(
@@ -3643,7 +3643,7 @@ fn draw_column_entry_and_exit_slants(
                 |state| fallback_permission_title(rap, state),
             ),
             |label| {
-                let path = crate::svg_generator::hover_messages::state_arm_split(label, of_arm);
+                let path = crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm);
                 // (sk1: a reference's slant says what its stroke says, with
                 // what the fork's reference refers to where the arm has no
                 // contents of its own yet.)

@@ -3318,7 +3318,7 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
                 && facts.switches.iter().any(|s| s.branch == Some(branch) && s.edge.switch.block == at.block);
             let outside = |arm: &SourceArm| samples.iter().filter(|s| s.leg.contains(arm)).filter_map(|s| point_locations(s.input).first().copied())
                 .find(|&at| !enters(arm, at) && !crate::facts::control::enclosing_arms(tcx, body.location_to_hir_id(at), false).contains(arm));
-            let value = |a: &SourceArm| try_value(a) || join.is_none() && outside(a).is_some_and(|at| body.source_info(at).span == tcx.hir_span(branch)
+            let value = |a: &SourceArm| try_value(a) || crate::text_oracle::v2::enabled() && join.is_none() && outside(a).is_some_and(|at| body.source_info(at).span == tcx.hir_span(branch)
                 && body.stmt_at(at).right().is_some_and(|end| matches!(end.kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. })));
             let leaving_here: Vec<SourceArm> = entered.iter().copied()
                 .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a) && !value(a)).collect();
@@ -3526,6 +3526,7 @@ fn committed_binding_arm<'tcx>(
 /// its branch: those only it leads to that go on to the join. None if it
 /// always leaves (`break`, `return`).
 fn steps_to_join(body: &Body<'_>, facts: &BodyFacts, arm: SourceArm) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    if !crate::text_oracle::v2::enabled() { return BTreeSet::new(); }
     let Some(join) = facts.legs.join(arm.branch).map(|at| at.block) else { return BTreeSet::new() };
     let doms = body.basic_blocks.dominators();
     // (`None`: this way in doesn't get there.)
@@ -4622,7 +4623,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
         // (Only where MIR has a join: when every arm returns, nothing joins.
         let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some()
             // (Or an arm goes on without a jump.)
-            || resumes.iter().any(|(arm, _)| arm.branch == *branch) && !is_macro_expansion(tcx.hir_span(*branch)));
+            || crate::text_oracle::v2::enabled() && resumes.iter().any(|(arm, _)| arm.branch == *branch) && !is_macro_expansion(tcx.hir_span(*branch)));
         // Arms in a loop's body that come together again meet at the end of
         // their own expression, as they do outside a loop. (Where one arm
         // alone goes on, the code after the join is still on its leg: its

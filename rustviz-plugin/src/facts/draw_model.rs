@@ -4541,7 +4541,7 @@ pub(crate) fn plan_branches(
     let mut exit_departures = cells::exit_departures(cells, &never, ends_nothing);
     // geo7a3: the arms a path ends the place entering, while a sibling's
     // goes on holding it (`cells::entry_departures`).
-    let edge_departures = cells::entry_departures(cells, &|arm, from, to| boundaries.iter().any(|b| from < b.row && b.row < to
+    let edge_departures = cells::entry_departures(cells, &|arm, from, to| crate::text_oracle::v2::enabled() && boundaries.iter().any(|b| from < b.row && b.row < to
         && !structural(b) && !b.effects.is_empty() && !leg_arm_list(&b.leg).contains(arm)));
     if ends_nothing {
         let moves = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
@@ -4753,7 +4753,7 @@ pub(crate) fn plan_branches(
             let arms = leg_arm_list(l);
             let at = arms.iter().position(|(b, _)| *b == key)?;
             Some(Leg(arms[..at].to_vec()))
-        }).min_by_key(|p| std::cmp::Reverse(if tried { 0 } else { p.len() })).unwrap_or_default();
+        }).min_by_key(|p| std::cmp::Reverse(if tried || !crate::text_oracle::v2::enabled() { 0 } else { p.len() })).unwrap_or_default();
         // (All the branch's arms: the ones no leg runs too.)
         let all_arms: BTreeSet<usize> = (0..routes.arm_counts.get(&key).copied().unwrap_or(0)).chain(arms.iter().copied()).collect();
         let nested_of = |i: usize| -> Vec<BranchId> {
