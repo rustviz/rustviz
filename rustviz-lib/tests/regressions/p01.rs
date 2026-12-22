@@ -149,9 +149,9 @@ pub const PROGRAMS: &[Program] = &[
         ],
         lines: &[ReadOnly("s", 5, 12), Usable("s", 12, 13), Usable("r", 15, 16)],
         known_wrong: &[
-            // Right: "When a is true, the immutable borrow of s created for r2 ends here."
+            // Right: "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
             ("s@L7:dot", "The immutable borrow of s ends when a is true and continues when a is false."),
-            // Right: "When b is true, the immutable borrow of s created for r2 ends here."
+            // Right: "In the branch where b is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
             ("s@L8:dot", "The immutable borrow of s ends when b is true and continues when b is false."),
         ],
         ..PROGRAM
@@ -317,9 +317,9 @@ pub const PROGRAMS: &[Program] = &[
         ],
         lines: &[ReadOnly("s", 3, 9), Usable("s", 9, 10), Dashed("o", 8, 10)],
         known_wrong: &[
-            // Right: "When a is true, the immutable borrow of s created for r2 ends here."
+            // Right: "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
             ("s@L5:dot", "The immutable borrow of s ends when a is true and continues when a is false."),
-            // Right: "When a is false and matching None, the immutable borrow of s created for r2 ends here."
+            // Right: "In the None branch, the immutable borrow of s through r2 ends. s stays borrowed through r."
             ("s@L8:dot", "The immutable borrow of s ends for None and continues for Some."),
         ],
         ..PROGRAM
@@ -435,30 +435,44 @@ pub const PROGRAMS: &[Program] = &[
     // What a closure takes: r by move, s.r by a borrow that lets nobody else use it, k by copy.
     Program {
         id: "known_bugs/1627_closure_captures_review",
+        note: "g changes n through s.r. `unique borrow` is the compiler's name for that access",
         must_contain: &[
-            ("s.r>g@L25:arrow", "The closure takes a unique borrow of s.r."),
             ("f>f@L32:arrow", "Copy from f to the closure call."),
             ("f>f@L33:arrow", "Copy from f to the closure call."),
         ],
         must_not_contain: &[("s@L25-29:line", "borrow of s"), ("r@L21:dot", "move from the value behind"), ("s.r@L26:dot", "borrows the captured s.r mutably")],
         lines: &[Unusable("s.r", 25, 29), Unusable("n", 24, 29), Usable("n", 29, 34), Usable("f", 31, 34)],
+        // Right: "g takes mutable access through s.r, so nothing else can use s.r until g's last use."
+        known_wrong: &[("s.r>g@L25:arrow", "The closure takes a unique borrow of s.r.")],
         ..PROGRAM
     },
     Program {
         id: "known_bugs/1627_closure_unique_capture",
-        note: "an immutable borrow lets others read r. This one doesn't: println!(\"{}\", r) while the closure lives is E0501",
-        must_contain: &[("r>f@L14:arrow", "The closure takes a unique borrow of r."), ("r@L18:dot", "The unique borrow of r ends when f returns.")],
+        note: "an immutable borrow lets others read r. This one doesn't: println!(\"{}\", r) while the closure lives is E0501. \
+               `unique borrow` is the compiler's name for it",
         must_not_contain: &[("r>f@L14:arrow", "mutable reference to r")],
         lines: &[Unusable("r", 14, 18), Usable("r", 18, 19), Unusable("n", 13, 22), Usable("n", 22, 24)],
-        // Right: "The closure takes a unique borrow of r and is passed to apply."
-        known_wrong: &[("r@L19:dot", "unique immutable borrow")],
+        known_wrong: &[
+            // Right: "f takes mutable access through r, so nothing else can use r until f's last use."
+            ("r>f@L14:arrow", "The closure takes a unique borrow of r."),
+            // Right: "f's access through r ends when f returns."
+            ("r@L18:dot", "The unique borrow of r ends when f returns."),
+            // Right: "The closure takes mutable access through r and is passed to apply."
+            ("r@L19:dot", "unique immutable borrow"),
+        ],
         ..PROGRAM
     },
     Program {
         id: "rv3_issues/1627_closure_unique_capture_of_mut_ref",
-        must_contain: &[("r>f@L4:arrow", "The closure takes a unique borrow of r."), ("r@L8:dot", "The unique borrow of r ends when f returns.")],
+        note: "`unique borrow` is the compiler's name for the closure's access",
         must_not_contain: &[("r@L4:dot", "immutable borrow")],
         lines: &[Unusable("r", 4, 8), Unusable("n", 3, 8), Usable("n", 8, 9)],
+        known_wrong: &[
+            // Right: "f takes mutable access through r, so nothing else can use r until f's last use."
+            ("r>f@L4:arrow", "The closure takes a unique borrow of r."),
+            // Right: "f's access through r ends when f returns."
+            ("r@L8:dot", "The unique borrow of r ends when f returns."),
+        ],
         ..PROGRAM
     },
     // &Ok(1) lives as long as the program: r borrows from no variable.
@@ -947,9 +961,9 @@ pub const PROGRAMS: &[Program] = &[
         ],
         lines: &[ReadOnly("v17", 19, 26), Usable("v17", 26, 27), Dashed("s17", 25, 27)],
         known_wrong: &[
-            // Right: "When c is false, the immutable borrow of mixed_v created for mixed_x ends here."
+            // Right: "In the branch where c is false, the immutable borrow of mixed_v through mixed_x ends." (maybe may hold another.)
             ("mixed_v@L35:dot", "The immutable borrow of mixed_v ends when c is false and continues when c is true."),
-            // Right: "When Rust matches None, the immutable borrow of mixed_v created for the pattern ends here."
+            // Right: nothing about an end, unless the holder can be proven.
             ("mixed_v@L36:dot", "The immutable borrow of mixed_v ends for None and continues for Some."),
         ],
         ..PROGRAM

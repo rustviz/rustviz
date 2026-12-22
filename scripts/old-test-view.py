@@ -1,59 +1,50 @@
 #!/usr/bin/env python3
 """An old test's point, its program and today's figure, together.
 
-    scripts/old-test-view.py DUMP_DIR PROGRAM...
+    scripts/old-test-view.py DUMP_DIR PROGRAM[:LINES[:COLUMN,...]]...
 
-For each program (path under rustviz-plugin/tests without .rs): the entries
-and single tests of rustviz-lib/tests/corpus.rs that name it, the numbered
-source, and every mark with its texts from DUMP_DIR, which
-`RV_REGRESSIONS_PROGRAMS=a,b RV_REGRESSIONS_DUMP=DUMP_DIR cargo test -p
-rustviz-lib --test regressions -- --ignored dump_programs` wrote. Of a long
-test only its comment and the parts about the program are printed (FULL=1
-prints all of it). Marks are printed as `NAME LINES KIND [STATE]: TEXT`, with
-kinds | (line), \\\\ (branch line), o (dot), -> (arrow); the Brief text is printed (`~`) only with BRIEF=1. PNG=1 also writes
-DUMP_DIR/<id>.png with chromium.
+For each program (path under rustviz-plugin/tests without .rs): the tests that
+name it, also through a constant, and then the figure: each source line with
+the texts that stand on it, and each column's lines with their states.
+`known_bugs/1637_drop_holder_return:27-38:value,guard` shows only a part.
+
+DUMP_DIR is what `RV_REGRESSIONS_PROGRAMS=a,b RV_REGRESSIONS_DUMP=DUMP_DIR
+cargo test -p rustviz-lib --test regressions -- --ignored dump_programs` wrote.
+
+States:  =  usable, can be changed     ro    read only
+         lent  can't be used           DASH  not usable on this path, or not there yet
+         +skip  a lane that skips this branch
+         ~L5-7  the rows of a line that are dashed although its state is another
+A state after `b` belongs to a branch's lane. `*` after a dot is a notch.
+
+TESTS=0 leaves the old tests out, FULL=1 prints long ones whole, LINES=0
+leaves out the texts on the lines, BRIEF=1 adds the Brief texts. PNG=1 also
+writes DUMP_DIR/<id>.png with chromium.
 """
 import os, re, subprocess, sys, tempfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-corpus = (ROOT / "rustviz-lib/tests/corpus.rs").read_text().split("\n")
-dump = Path(sys.argv[1])
+sys.dont_write_bytecode = True
+import old_tests
+
+STATES = {"full_privilege": "=", "partial_privilege": "ro", "revoked_privilege": "lent", "full_privilege_uninit": "DASH"}
+on = lambda name, default="": os.environ.get(name, default) not in ("", "0")
 
 
-def items():
-    """(first line, line of `fn`/entry, last line) of every fn and table entry."""
-    out, i = [], 0
-    while i < len(corpus):
-        m = re.match(r"(    )?(fn |TooltipExpect \{)", corpus[i])
-        if m:
-            indent = m.group(1) or ""
-            end = i
-            while end + 1 < len(corpus) and not re.match(indent + r"\}", corpus[end]):
-                end += 1
-            start = i
-            while start and re.match(r"\s*(//|#\[)", corpus[start - 1]):
-                start -= 1
-            out.append((start, i, end))
-            i = end
-        i += 1
-    return out
-
-
-ITEMS = items()
-
-
-def excerpt(start, head, end, ident):
+def excerpt(item, names):
+    file, start, head, end, *_ = item
+    lines = old_tests.text(file)
     body = range(start, end + 1)
-    if end - head < 45 or os.environ.get("FULL"):
-        return [corpus[i] for i in body]
-    hits = [i for i in body if ident in corpus[i]]
+    if end - head < 45 or on("FULL"):
+        return [lines[i] for i in body]
+    hits = [i for i in body if any(n in lines[i] for n in names)]
     keep = set(range(start, head + 1))
     for h in hits:
         i = h
         # Up to the next program, but at least the statement with the name.
-        while i <= end and (i == h or not re.search(r'"[\w/]*\d{3,}_\w+"|run_with|render\(', corpus[i])) and i < h + 14:
+        while i <= end and (i == h or not re.search(r'"[\w/]*\d{3,}_\w+"|run_with|render\(', lines[i])) and i < h + 14:
             keep.add(i)
             i += 1
         keep.update(range(max(head, h - 4), h))
@@ -61,12 +52,71 @@ def excerpt(start, head, end, ident):
     for i in sorted(keep):
         if last is not None and i != last + 1:
             out.append("    ...")
-        out.append(corpus[i])
+        out.append(lines[i])
         last = i
     return out
 
 
-def png(prog):
+def state(field):
+    """`full_privilege dashed-L3 dashed-L4` as `= ~L3-4`."""
+    words = field.split()
+    name = words[0] if words and not words[0].startswith("dashed-") else ""
+    gray = name.endswith("_gray")
+    short = STATES.get(name.removesuffix("_gray"), name) + ("+skip" if gray else "")
+    rows = sorted(int(w[8:]) for w in words if w.startswith("dashed-L"))
+    if rows:
+        short += f" ~L{rows[0]}" + (f"-{rows[-1]}" if rows[-1] != rows[0] else "")
+    return short
+
+
+def marks(path):
+    """(name, first, last, kind, state field, text, brief) of each mark of a dump."""
+    out = []
+    for l in path.read_text().split("\n"):
+        m = re.match(r"(\S.*?)@L(\d+)(?:-(\d+))?:(\w+) \[(.*?)\] ?(.*)$", l)
+        if m:
+            name, a, b, kind, field, tip = m.groups()
+            out.append([re.sub(r"@b\d+_p[\d.]+", "", name), int(a), int(b or a), kind, field, tip, tip])
+        elif l.startswith("    brief: ") and out:
+            out[-1][6] = l[11:]
+    return out
+
+
+def figure(prog, path, lo, hi, columns):
+    source = (old_tests.PROGRAMS / f"{prog}.rs").read_text().split("\n")
+    if not path.exists():
+        print(f"not dumped: {path}")
+        return
+    events, lanes = defaultdict(list), {}
+    for name, a, b, kind, field, tip, brief in marks(path):
+        if b < lo or a > hi or kind == "header" or columns and not columns & set(name.split(">")):
+            continue
+        if kind in ("line", "branch_line"):
+            lane = lanes.setdefault(name, {})
+            side = "b" if kind == "branch_line" else ""
+            # A hollow line is several marks that say the same.
+            lane.setdefault((a, b, side + state(field)), tip)
+        elif tip or kind == "arrow" or kind == "dot":
+            short = {"dot": "o", "arrow": "->"}.get(kind, kind) + ("*" if "notch" in field else "")
+            events[a].append(f"{name} {short}: {tip}" + (f"  ~ {brief}" if on("BRIEF") and brief != tip else ""))
+    for n, l in enumerate(source, 1):
+        if lo <= n <= hi:
+            print(f"{n:3} {l}")
+            for e in events[n]:
+                print(f"        {e}")
+    print("--- lines")
+    for name, lane in lanes.items():
+        print(f"{name}: " + "  ".join(f"L{a}-{b} {s}" for a, b, s in sorted(lane)))
+        if on("LINES", "1"):
+            said = defaultdict(list)
+            for (a, b, _), tip in sorted(lane.items()):
+                said[tip].append(f"L{a}-{b}")
+            for tip, spans in said.items():
+                if tip:
+                    print(f"        {' '.join(dict.fromkeys(spans))}: {tip}")
+
+
+def png(dump, prog):
     ident = prog.replace("/", "__")
     code, line = (dump / f"{ident}.code.svg"), (dump / f"{ident}.svg")
     if not line.exists():
@@ -84,55 +134,24 @@ def png(prog):
                         f"--screenshot={dump / ident}.png", page.as_uri()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-STATES = {"full_privilege": "=", "partial_privilege": "ro", "revoked_privilege": "lent", "full_privilege_uninit": "dashed",
-          "full_privilege_gray": "skip"}
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    dump, progs = Path(sys.argv[1]).resolve(), []
+    for arg in sys.argv[2:]:
+        prog, lines, columns = (arg.split(":") + ["", ""])[:3]
+        progs.append(prog)
+        lo, _, hi = lines.partition("-")
+        print(f"\n{'=' * 30} {prog} {'=' * 30}")
+        for item, constant in old_tests.naming(prog) if on("TESTS", "1") else []:
+            print(f"--- {item[0].relative_to(old_tests.TESTS)}:{item[2] + 1}" + (f" through {constant}" if constant else ""))
+            print("\n".join(l[:230] for l in excerpt(item, [prog.split("/")[-1]] + ([constant] if constant else []))))
+        print("--- today")
+        figure(prog, dump / f"{prog.replace('/', '__')}.txt", int(lo or 0), int(hi or lo or 9999), set(filter(None, columns.split(","))))
+    if on("PNG"):
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda p: png(dump, p), progs))
 
 
-def today(lines):
-    """The marks, one line each: a column's strokes that say the same are joined, headers and textless arrows left out."""
-    marks, briefs = [], {}
-    for l in lines:
-        m = re.match(r"(.+?)@L(\d+)(?:-(\d+))?:(\w+) \[(\S*?)( ?(?:dashed-L\d+ ?)*)\] ?(.*)$", l)
-        if m:
-            name, a, b, kind, state, dash, tip = m.groups()
-            marks.append([name, int(a), int(b or a), kind, state, tip])
-        elif l.startswith("    brief: "):
-            briefs[len(marks) - 1] = l[11:]
-        elif l.strip():
-            print(l)
-    done = set()
-    for i, (name, a, b, kind, state, tip) in enumerate(marks):
-        if i in done or kind == "header" or (not tip and kind in ("arrow", "bracket", "call")) or (kind == "fn"):
-            continue
-        if kind == "bracket" and re.fullmatch(r".* is an? (im)?mutable reference\.", tip):
-            continue
-        spans = [f"L{a}" + (f"-{b}" if b != a else "")]
-        if kind in ("line", "branch_line"):
-            for j in range(i + 1, len(marks)):
-                if marks[j][0] == name and marks[j][3:] == [kind, state, tip]:
-                    done.add(j)
-                    spans.append(f"L{marks[j][1]}-{marks[j][2]}")
-        kind = {"line": "|", "branch_line": "\\", "dot": "o", "arrow": "->"}.get(kind, kind)
-        print(f"{name} {' '.join(spans)} {kind}{' ' + STATES.get(state, state) if state else ''}: {tip}")
-        if os.environ.get("BRIEF") and briefs.get(i) not in (None, "", tip):
-            print("   ~ " + briefs[i])
-
-
-progs = sys.argv[2:]
-for prog in progs:
-    base = prog.split("/")[-1]
-    print(f"\n{'=' * 30} {prog} {'=' * 30}")
-    for start, head, end in ITEMS:
-        text = "\n".join(corpus[head:end + 1])
-        if re.search(rf'["/]{re.escape(base)}"', text):
-            print(f"--- corpus.rs:{head + 1}")
-            print("\n".join(l[:230] for l in excerpt(start, head, end, base)))
-    print("--- source")
-    for n, l in enumerate((ROOT / f"rustviz-plugin/tests/{prog}.rs").read_text().split("\n"), 1):
-        print(f"{n:3} {l}")
-    print("--- today")
-    path = dump / f"{prog.replace('/', '__')}.txt"
-    today(path.read_text().split("\n") if path.exists() else ["not dumped"])
-if os.environ.get("PNG"):
-    with ThreadPoolExecutor(4) as pool:
-        list(pool.map(png, progs))
+if __name__ == "__main__":
+    main()

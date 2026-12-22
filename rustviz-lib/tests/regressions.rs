@@ -14,8 +14,8 @@
 //!     its state and its texts, and the panel as `<id>.svg` (`/` in an id is
 //!     written `__`).
 //!
-//! `scripts/old-test-view.py` prints an old test's program, the test and
-//! today's marks together.
+//! `regressions/README.md` says how to move a batch of old tests here, and
+//! which scripts help.
 //!
 //! Like `corpus.rs`, this runs the *installed* plugin (`cargo rv-plugin`).
 
