@@ -215,9 +215,11 @@ pub fn refuse(reason: String) -> ! {
 }
 
 /// A body RustViz couldn't draw: the fact layer, the drawing model or the
-/// renderer panicked on it. The render then fails with a message naming
-/// the function (`UNSUPPORTED_PREFIX`); a body is never left out silently
-/// (cx-rv3-crtri CR04/CR05).
+/// renderer panicked on it. The function is then left out and the page says
+/// so (`plugin::rv_visitor`); a body is never left out silently (cx-rv3-crtri
+/// CR04/CR05). With `RV3_STRICT` set, as in this repository's tests
+/// (`.cargo/config.toml`), the render fails with a message naming the
+/// function (`UNSUPPORTED_PREFIX`).
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(into = "String")]
 pub struct BodyFailure {
@@ -225,6 +227,10 @@ pub struct BodyFailure {
   pub func: String,
   /// The panic's `file:line: message`.
   pub detail: String,
+  /// The body, and whether rustc reported an error of its own on it: then
+  /// the program is at fault and nothing is left out.
+  def: Option<rustc_hir::def_id::LocalDefId>,
+  compile_error: bool,
 }
 
 impl From<BodyFailure> for String {
@@ -238,7 +244,16 @@ impl BodyFailure {
     let detail = recorded.unwrap_or_else(|| payload.downcast_ref::<String>().cloned()
       .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
       .unwrap_or_else(|| "panic".into()));
-    BodyFailure { func: func.to_owned(), detail }
+    BodyFailure { func: func.to_owned(), detail, def: WORKING_ON.get(), compile_error: payload.is::<rustc_data_structures::FatalErrorMarker>() }
+  }
+
+  /// The failure behind the panic that ended a render, if it can be told
+  /// which body it was in. (A refusal is meant for the whole program.)
+  fn of_render(tcx: rustc_middle::ty::TyCtxt<'_>, payload: &(dyn std::any::Any + Send)) -> Option<Self> {
+    if let Some(failure) = payload.downcast_ref::<BodyFailure>() { return Some(failure.clone()); }
+    if payload.is::<Refusal>() { return None; }
+    let def = WORKING_ON.get()?;
+    Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
 
   /// Fail the render with this failure (`catch_plugin_panic` words it).
@@ -267,6 +282,39 @@ pub(crate) fn injected(_phase: &str, _func: &str) -> bool {
 pub(crate) fn maybe_fail(phase: &'static str, func: &str) {
   if injected(phase, func) {
     panic!("injected failure in {phase}");
+  }
+}
+
+thread_local! {
+  /// The body the plugin works on now, for `BodyFailure::of_render`.
+  static WORKING_ON: std::cell::Cell<Option<rustc_hir::def_id::LocalDefId>> = const { std::cell::Cell::new(None) };
+}
+
+/// A panic from here on is in `body` (`None`: in none in particular).
+pub(crate) fn working_on(body: Option<rustc_hir::def_id::LocalDefId>) { WORKING_ON.set(body) }
+
+/// Run `render` until it comes through, each time without the function the
+/// last run panicked in; the names of the functions left out.
+pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render: impl FnMut() -> T) -> T {
+  let strict = env::var_os("RV3_STRICT").is_some_and(|v| !v.is_empty() && v != "0");
+  leaving_out_failures_unless(tcx, strict, render)
+}
+
+fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: bool, mut render: impl FnMut() -> T) -> T {
+  loop {
+    working_on(None);
+    let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut render)) {
+      Ok(done) => return done,
+      Err(payload) => payload,
+    };
+    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.compile_error);
+    let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
+    if !portable::leave_out(tcx, def) { std::panic::resume_unwind(payload) }
+    forget_last_panic();
+    eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
+    // (rustc's `bug!` counts as an error of the program, which has none: the
+    // render starts after the analysis went through.)
+    tcx.dcx().reset_err_count();
   }
 }
 
@@ -393,28 +441,37 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
 mod body_failure_tests {
   use super::*;
 
-  /// Render `tests/<fixture>.rs` the way the driver does, returning
-  /// `catch_plugin_panic`'s result.
+  /// `catch_plugin_panic`'s result on `tests/<fixture>.rs`.
   fn render(fixture: &str) -> Result<(), String> {
-    struct Run(Option<Result<(), String>>);
-    impl rustc_driver::Callbacks for Run {
+    with_tcx(fixture, |tcx| {
+      let args = RVPluginArgs::parse_from(["rv-plugin"]);
+      catch_plugin_panic(|| plugin::rv_visitor(tcx, &args))
+    })
+  }
+
+  /// Run `f` on `tests/<fixture>.rs` where the driver renders.
+  fn with_tcx<T: Send>(fixture: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+    with_tcx_at(&format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR")), f)
+  }
+
+  fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+    struct Run<F, T>(Option<F>, Option<T>);
+    impl<T: Send, F: FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send> rustc_driver::Callbacks for Run<F, T> {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
         cfg.override_queries = Some(portable::override_queries);
       }
       fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>) -> rustc_driver::Compilation {
         let _session = portable::SessionGuard;
-        let args = RVPluginArgs::parse_from(["rv-plugin"]);
-        self.0 = Some(catch_plugin_panic(|| plugin::rv_visitor(tcx, &args)));
+        self.1 = self.0.take().map(|f| f(tcx));
         rustc_driver::Compilation::Stop
       }
     }
     let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let path = format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"));
-    let args = ["rustc", &path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2021",
+    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2021",
       "-Awarnings", "-Zidentify-regions", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
-    let mut run = Run(None);
+    let mut run = Run(Some(f), None);
     rustc_driver::run_compiler(&args, &mut run);
-    run.0.expect("after_analysis ran")
+    run.1.expect("after_analysis ran")
   }
 
   /// cx-rv3-crtri CR04/CR05: a body whose facts or drawing model panics
@@ -433,6 +490,70 @@ mod body_failure_tests {
       let msg = got.expect_err(phase);
       assert!(msg.starts_with(UNSUPPORTED_PREFIX), "{phase}: {msg}");
       assert!(msg.contains("it couldn't draw `Greet::greet`"), "{phase}: {msg}");
+    }
+  }
+
+  /// What a reader gets (no `RV3_STRICT`): the page without that function,
+  /// whichever stage it failed in, and once around for a second one.
+  #[test]
+  fn a_failing_body_is_left_out_and_the_page_says_so() {
+    let tries = std::sync::Mutex::new(Vec::new());
+    let run = |fail: &'static str| with_tcx("trait_default_method_drawn", |tcx| {
+      let args = RVPluginArgs::parse_from(["rv-plugin"]);
+      leaving_out_failures_unless(tcx, false, || {
+        tries.lock().unwrap().push(fail);
+        *FAIL_BODY.lock().unwrap() = Some((fail, "Greet::greet".to_owned()));
+        let page = plugin::render_crate(tcx, &args).expect("a page").1;
+        FAIL_BODY.lock().unwrap().take();
+        page
+      })
+    });
+    for phase in ["facts", "model"] {
+      let page = run(phase);
+      assert_eq!(page.notes, ["RustViz couldn't draw this function: `Greet::greet`. Please report it at https://github.com/rustviz/rustviz/issues."]);
+      assert!(page.timeline_panel.contains("tooltip-trigger"), "{phase}: the other functions are drawn");
+    }
+    assert_eq!(*tries.lock().unwrap(), ["facts", "facts", "model", "model"]);
+  }
+
+  /// A function left out must not make a caption of another function false.
+  /// Renders each program in `RV3_LEAVE_OUT_LIST` (a file with paths) once in
+  /// full and once without each of its functions, and writes to
+  /// `RV3_LEAVE_OUT_TO` every caption only the smaller page has. To be read:
+  /// fewer captions are fine. (scripts/no_crash/README.md)
+  #[test]
+  #[ignore = "an audit over many programs; needs RV3_LEAVE_OUT_LIST"]
+  fn captions_without_each_function() {
+    use std::{collections::BTreeSet, io::Write};
+    let captions = |svg: &str| svg.split("data-tooltip-text=\"").skip(1)
+      .map(|c| c[..c.find('"').unwrap()].to_owned()).collect::<BTreeSet<_>>();
+    let list = std::fs::read_to_string(env::var("RV3_LEAVE_OUT_LIST").unwrap()).unwrap();
+    let mut out = std::fs::File::create(env::var("RV3_LEAVE_OUT_TO").unwrap()).unwrap();
+    for path in list.lines() {
+      let render = |name: Option<&str>| with_tcx_at(path, |tcx| {
+        let args = RVPluginArgs::parse_from(["rv-plugin"]);
+        let names: Vec<_> = facts::body_owners(tcx, &|_| true).into_iter().filter(|d| !tcx.is_closure_like(d.to_def_id()))
+          .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
+        if let Some(name) = name {
+          let d = names.iter().find(|(n, _)| n == name).unwrap().1;
+          assert!(portable::leave_out(tcx, d));
+        }
+        let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
+        let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));
+        (names.into_iter().map(|(n, _)| n).collect::<Vec<_>>(), page)
+      });
+      let (names, Some((full, _))) = render(None) else { writeln!(out, "{path}\t-\tNO PAGE IN FULL").unwrap(); continue };
+      if names.len() < 2 { continue; }
+      for name in &names {
+        match render(Some(name)).1 {
+          None => writeln!(out, "{path}\t{name}\tNO PAGE").unwrap(),
+          Some((_, warnings)) if !warnings.is_empty() => writeln!(out, "{path}\t{name}\tWARNING {warnings:?}").unwrap(),
+          Some((some, _)) => {
+            writeln!(out, "{path}\t{name}\tpage: {} captions of {}", some.intersection(&full).count(), full.len()).unwrap();
+            for new in some.difference(&full) { writeln!(out, "{path}\t{name}\tNEW {new}").unwrap(); }
+          }
+        }
+      }
     }
   }
 

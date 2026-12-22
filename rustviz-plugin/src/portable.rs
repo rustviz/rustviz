@@ -47,6 +47,8 @@ struct CompilerSession {
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
   /// Bodies rustc itself doesn't borrow-check (`has_body`).
   unchecked: std::collections::BTreeSet<u32>,
+  /// Functions RustViz panicked on (`leave_out`).
+  left_out: std::collections::BTreeSet<u32>,
 }
 
 struct CapturedBody {
@@ -59,6 +61,7 @@ thread_local! {
     borrowck_facts: BTreeMap::new(),
     unreachable_built: BTreeMap::new(),
     unchecked: std::collections::BTreeSet::new(),
+    left_out: std::collections::BTreeSet::new(),
   }) };
 }
 
@@ -78,6 +81,7 @@ pub(crate) fn clear_session() {
     s.borrowck_facts.clear();
     s.unreachable_built.clear();
     s.unchecked.clear();
+    s.left_out.clear();
   });
 }
 
@@ -204,6 +208,46 @@ pub(crate) fn get_body_with_borrowck_facts<'tcx>(
       >(&*ptr)
     }
   })
+}
+
+/// The most work of `polonius_work` a function may ask for. At this size
+/// rustc's Polonius engine alone needs 15 to 20 s of a release build. The
+/// examples of rustc's books stay under 0.6 million, and RustViz's own
+/// 7,430 programs under 5.1 million.
+const MAX_POLONIUS_WORK: usize = 15_000_000;
+
+/// What predicts the time of a solve best: the engine asks for every place
+/// at every point whether it may be initialized, and relates lifetimes.
+fn polonius_work(input: &PoloniusInput) -> usize {
+  input.cfg_edge.len() * (input.path_is_var.len() + input.child_path.len()) + 2 * input.subset_base.len()
+}
+
+/// Whether the function `def_id` is in, closures included, is too large to
+/// draw. Its facts would take minutes and more memory than there is, so the
+/// function is left out and the page says so (`TOO_LARGE`). Known before
+/// the first solve. (`RV3_MAX_WORK`: a smaller bound, for tests.)
+pub(crate) fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let bound = std::env::var("RV3_MAX_WORK").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_POLONIUS_WORK);
+  let root = tcx.typeck_root_def_id(def_id.to_def_id());
+  let _ = tcx.mir_borrowck(root.expect_local());
+  SESSION.with(|s| s.borrow().borrowck_facts.iter().any(|(&index, body)| {
+    let id = LocalDefId { local_def_index: rustc_span::def_id::DefIndex::from_u32(index) };
+    tcx.typeck_root_def_id(id.to_def_id()) == root
+      && body.facts.input_facts.as_deref().is_some_and(|input| polonius_work(input) > bound)
+  }))
+}
+
+/// From now on, leave out the function `def_id` is in, closures included
+/// (`facts::body_owners`); false if it already is.
+pub(crate) fn leave_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
+  SESSION.with(|s| s.borrow_mut().left_out.insert(root.local_def_index.as_u32()))
+}
+
+/// Whether the function `def_id` is in was left out.
+pub(crate) fn left_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
+  SESSION.with(|s| s.borrow().left_out.contains(&root.local_def_index.as_u32()))
 }
 
 /// The full Polonius relations on rustc's unmodified input. Both the

@@ -7,7 +7,9 @@ business. The rest goes through the driver, one process per file.
 
 Outcomes: ok; no-words (drawn, but a warning says the explanations are
 missing and there are none); part-words (such a warning, some are there);
-refusal; panic; crash (killed by a signal, e.g. a stack overflow); ice
+left-out (a page without a function RustViz panicked on); too-large (a page
+without a function above its size bound); refusal; panic; crash (killed by a
+signal, e.g. a stack overflow); ice
 (rustc's own panic, under the plugin's flags); error (the driver reports
 an error rustc doesn't); no-output; broken-svg; slow (over --cpu CPU
 seconds); memory (over --mem GB). The columns: CPU and wall seconds and MB of
@@ -131,7 +133,14 @@ def judge(r, a):
             return 'broken-svg', f'{panel}: {e}'
     if doc.get('warnings'):
         return ('part-words' if captions(r) else 'no-words'), ' | '.join(doc['warnings'])
-    return 'ok', ''
+    # (What the page tells the reader beside the figure, e.g. that async
+    # code isn't drawn: such a page isn't silent.)
+    notes = doc.get('notes') or []
+    kind = ('left-out' if any("RustViz couldn't draw" in n for n in notes) else
+            'too-large' if any('too large for RustViz' in n for n in notes) else 'ok')
+    # (A function left out after a panic is a failure; its reason is on stderr.)
+    why = [l for l in err.splitlines() if l.startswith('rustviz: left out')]
+    return kind, ' | '.join(['note: ' + n for n in notes] + why)
 
 
 def main():

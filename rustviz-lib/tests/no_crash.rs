@@ -1,0 +1,133 @@
+//! Programs that crashed the plugin, made it run without end, or gave a page
+//! a browser can't show, and shapes related to them. Whether each figure is
+//! right is the corpus tests' business (`corpus.rs`); here every program must
+//! render, both panels must be XML, and the page may only say that something
+//! is left out where it is.
+//!
+//! `scripts/no_crash/` looks for more of them in rustc's own tests and books.
+
+mod common;
+
+use common::svg::xml_error;
+use rustviz_lib::Rustviz;
+use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, sync::Mutex};
+
+const MACRO_NOTE: &str = "RustViz doesn't draw variables that a macro makes.";
+const ASYNC_NOTE: &str = "RustViz doesn't draw what happens inside async code.";
+
+/// The fixtures whose page says that something is left out.
+const NOTED: &[(&str, &str)] = &[("macro_made_variable", MACRO_NOTE)];
+
+fn fixtures() -> BTreeMap<String, String> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests/no_crash");
+    fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+        .map(|p| (p.file_stem().unwrap().to_str().unwrap().to_owned(), fs::read_to_string(&p).unwrap()))
+        .collect()
+}
+
+fn render(src: &str) -> Result<Rustviz, String> {
+    std::env::set_var("RV_RUNNER", "local");
+    std::env::remove_var("RV3_TOOLTIP_V2");
+    Rustviz::new(src).map_err(|e| e.to_string())
+}
+
+#[test]
+fn every_program_renders_as_xml() {
+    let fixtures = fixtures();
+    assert!(fixtures.len() >= 20, "{} programs", fixtures.len());
+    let work = Mutex::new(fixtures.iter());
+    let problems = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| loop {
+                let Some((name, src)) = work.lock().unwrap().next() else { return };
+                let rv = match render(src) {
+                    Ok(rv) => rv,
+                    Err(e) => { problems.lock().unwrap().push(format!("{name}: {e}")); continue }
+                };
+                for (panel, svg) in [("code", rv.code_panel_string()), ("timeline", rv.timeline_panel_string())] {
+                    if let Some(e) = xml_error(&svg) {
+                        problems.lock().unwrap().push(format!("{name}: the {panel} panel isn't XML: {e}"));
+                    }
+                }
+                let want: Vec<_> = NOTED.iter().filter(|(n, _)| n == name).map(|(_, note)| note.to_string()).collect();
+                if rv.notes() != want {
+                    problems.lock().unwrap().push(format!("{name}: notes {:?}, not {want:?}", rv.notes()));
+                }
+                if !rv.warnings().is_empty() || !rv.timeline_panel_string().contains("data-tooltip-text=") {
+                    problems.lock().unwrap().push(format!("{name}: no captions, or warnings {:?}", rv.warnings()));
+                }
+            });
+        }
+    });
+    let problems = problems.into_inner().unwrap();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The macro note is about the reader's own macros and the variables they
+/// make in a function the reader wrote.
+#[test]
+fn macro_note_only_for_own_macros() {
+    for (src, notes) in [
+        ("macro_rules! make { ($n:ident) => { let $n = 1; println!(\"{}\", $n); }; }\nfn main() { make!(x); }", &[MACRO_NOTE][..]),
+        // the standard library's macros have variables of their own
+        ("fn main() { let a = 1; assert_eq!(a, 1); dbg!(a); let v = vec![a]; println!(\"{v:?}\"); }", &[]),
+        ("macro_rules! check { ($e:expr) => { assert_eq!($e, 1) }; }\nfn main() { let a = 1; check!(a); }", &[]),
+        // `?` has a variable of rustc's, wherever it stands
+        ("macro_rules! get { ($e:expr) => { $e? }; }\nfn f(a: Option<i32>) -> Option<i32> { let b = get!(a); Some(b) }\nfn main() { f(None); }", &[]),
+        // no variable
+        ("macro_rules! twice { ($e:expr) => { $e + $e }; }\nfn main() { let a = 1; let b = twice!(a); println!(\"{b}\"); }", &[]),
+        // the whole function is the macro's
+        ("macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }", &[]),
+        // both notes, each once
+        ("macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }",
+         &[ASYNC_NOTE, MACRO_NOTE]),
+    ] {
+        let rv = render(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        assert_eq!(rv.notes(), notes, "{src}");
+    }
+}
+
+/// A function whose facts would take minutes is left out, and the page says
+/// so; the others are drawn. The driver itself, as the bound is a test's.
+#[test]
+fn too_large_function_is_left_out() {
+    const SRC: &str = "fn big(s: String) -> usize {
+    let a = s;
+    let b = a;
+    let c = || b.len();
+    c()
+}
+fn small(n: u32) -> u32 { n }
+";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.rs");
+    fs::write(&file, SRC).unwrap();
+    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+    let sysroot = String::from_utf8(sysroot.stdout).unwrap().trim().to_owned();
+    let run = |work: &str| {
+        let out = Command::new("rv-plugin-driver")
+            .args(["--edition=2024", "--crate-name=example", "--crate-type=lib", "--emit=metadata"])
+            .args([format!("--sysroot={sysroot}"), format!("--out-dir={}", dir.path().display())])
+            .arg(&file)
+            .env("CARGO_PRIMARY_PACKAGE", "1")
+            .env("PLUGIN_ARGS", r#"{"write_to_cwd":false,"file":null}"#)
+            .env("LD_LIBRARY_PATH", format!("{sysroot}/lib"))
+            .env("DYLD_LIBRARY_PATH", format!("{sysroot}/lib"))
+            .env("RV3_MAX_WORK", work)
+            .env_remove("RV3_TOOLTIP_V2")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let (all, some) = (run("15000000"), run("300"));
+    let names = |v: &serde_json::Value| ["Move from s to a", "Copy from n to the return value"]
+        .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
+    assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
+    assert_eq!(names(&some), [false, true]);
+    assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw: `big`."]));
+}

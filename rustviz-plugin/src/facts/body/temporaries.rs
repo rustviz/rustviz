@@ -6,19 +6,22 @@ use rustc_hir::{intravisit, Expr, ExprKind, HirId, Node, StmtKind};
 use rustc_middle::middle::region::ScopeData;
 
 /// The owned fields for which the renderer can register a column.
-fn member_places<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, out: &mut Vec<Place<'tcx>>) {
+/// The parts of a value, each before its own; `false` when there are more
+/// than `MAX_PARTS` (a few nested types can name more than memory holds).
+fn member_places<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, out: &mut Vec<Place<'tcx>>) -> bool {
+    const MAX_PARTS: usize = 512;
     let ty = place.ty(body, tcx).ty;
     let fields = match *ty.kind() {
         TyKind::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
         TyKind::Adt(def, args) if def.is_struct() && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
             def.non_enum_variant().fields.iter().map(|field| crate::portable::field_ty(tcx, body, field, args)).collect(),
-        _ => return,
+        _ => return true,
     };
-    for (index, ty) in fields.into_iter().enumerate() {
+    fields.into_iter().enumerate().all(|(index, ty)| {
         let field = tcx.mk_place_field(place, index.into(), ty);
         out.push(field);
-        member_places(tcx, body, field, out);
-    }
+        out.len() <= MAX_PARTS && member_places(tcx, body, field, out)
+    })
 }
 
 pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, TempInfo>,
@@ -31,7 +34,9 @@ pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, 
         let root = Place::from(temp.local);
         places.push(root);
         if temp.extended {
-            member_places(cx.tcx, cx.body, root, &mut places);
+            // (Above the bound the value is one, without parts.)
+            let mut members = Vec::new();
+            if member_places(cx.tcx, cx.body, root, &mut members) { places.append(&mut members); }
         }
     }
     places.into_iter().map(|place| (PlaceId::new(cx.tcx, place), place)).collect()

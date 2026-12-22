@@ -8,3 +8,9 @@
 
 [alias]
 xtask = "run --package xtask --release --quiet --"
+
+# What `cargo test` and `cargo run` do in this repository: a function RustViz
+# panics on fails the render, so no test passes over it. An installed RustViz
+# leaves the function out and says so beside the figure.
+[env]
+RV3_STRICT = "1"

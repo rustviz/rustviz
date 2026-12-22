@@ -988,14 +988,19 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// Reference-valued components of a product or enum, selected by typed
     /// MIR projections. Opaque library storage (including PhantomData) is not
     /// a collection of reference values merely because its type has a region.
+    /// None for a value with more than `MAX_SLOTS` of them (`reference_slots`).
     pub(crate) fn reference_components(&self, place: Place<'tcx>, at: Location,
         calls: &super::call_relationships::CallRelationships) -> Vec<(Place<'tcx>, ReferenceTargets<'tcx>)> {
         use rustc_middle::ty::TyKind;
         let mut work = vec![place];
-        let mut out = Vec::new();
+        let mut references = Vec::new();
+        let mut holds = super::direct_holders::HoldsReference::default();
         while let Some(p) = work.pop() {
-            match *p.ty(self.body, self.tcx).ty.kind() {
-                TyKind::Ref(..) => out.push((p, self.reference_targets(p, at, calls))),
+            let ty = p.ty(self.body, self.tcx).ty;
+            if !holds.any(self.tcx, self.body, ty) { continue; }
+            match *ty.kind() {
+                TyKind::Ref(..) if references.len() == super::direct_holders::MAX_SLOTS => return Vec::new(),
+                TyKind::Ref(..) => references.push(p),
                 TyKind::Tuple(fields) => for (i, ty) in fields.iter().enumerate() {
                     work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
                 },
@@ -1022,7 +1027,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 _ => {}
             }
         }
-        out
+        references.into_iter().map(|p| (p, self.reference_targets(p, at, calls))).collect()
     }
 
     fn reference_targets_inner(&self, place: Place<'tcx>, at: Location,

@@ -41,7 +41,7 @@ fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
 
 // "The main function"
 pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
-  let Some((mut testing_helper, rv)) = render_crate(tcx, args) else { return };
+  let Some((mut testing_helper, rv)) = crate::leaving_out_failures(tcx, || render_crate(tcx, args)) else { return };
   if let Err(e) = testing_helper.emit_vis(&rv, args.write_to_cwd) {
     eprintln!("{}", e);
   }
@@ -81,7 +81,7 @@ pub(crate) fn render_crate(
               log_file,
           )
       ]
-    ).expect("Failed to initialize logger");
+    ).ok(); // (Already there when a render starts over.)
   }
 
   // Data structures to be passed to visitor
@@ -284,6 +284,7 @@ pub(crate) fn render_crate(
       Step::Body(def_id) if drawn.contains(&def_id) => def_id,
       Step::Body(_) => continue,
     };
+    crate::working_on(Some(def_id));
     let closure = tcx.is_closure_like(def_id.to_def_id());
     if closure && tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).is_some_and(|p| untraced.contains(&p)) {
       continue;
@@ -372,6 +373,8 @@ pub(crate) fn render_crate(
     }
   }
 
+  crate::working_on(None);
+
   // (clos1: the capture marks' statement tags, from their closures' models.)
   crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
 
@@ -381,10 +384,34 @@ pub(crate) fn render_crate(
   let mut reader_notes: Vec<String> = Vec::new();
   if !crate::text_oracle::v2::enabled() {
     crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
-  } else if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
-    let note = "RustViz doesn't draw what happens inside async code.";
-    rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note).emit();
-    reader_notes.push(note.to_owned());
+  } else {
+    // (Not for a fn the author hid or asked RustViz to skip.)
+    let line = |d: rustc_hir::def_id::DefId| crate::expr_visitor_utils::span_to_line(&tcx.def_span(d), &tcx);
+    let shown = |d: rustc_hir::def_id::LocalDefId| !hidden_source_lines.contains(&line(d.to_def_id()))
+      && !skip_lines.contains(&line(tcx.typeck_root_def_id(d.to_def_id())));
+    if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
+      reader_notes.push("RustViz doesn't draw what happens inside async code.".to_owned());
+    }
+    let missing: Vec<_> = crate::facts::written_bodies(tcx, &in_target).into_iter()
+      .filter(|d| !tcx.is_closure_like(d.to_def_id()) && shown(*d)).collect();
+    let names = |which: &dyn Fn(rustc_hir::def_id::LocalDefId) -> bool| missing.iter().filter(|d| which(**d))
+      .map(|d| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect::<Vec<_>>();
+    match &names(&|d| crate::portable::left_out(tcx, d))[..] {
+      [] => {}
+      [one] => reader_notes.push(format!("RustViz couldn't draw this function: {one}. Please report it at {}.", crate::ISSUES_URL)),
+      all => reader_notes.push(format!("RustViz couldn't draw these functions: {}. Please report it at {}.", all.join(", "), crate::ISSUES_URL)),
+    }
+    match &names(&|d| !crate::portable::left_out(tcx, d) && crate::portable::too_large(tcx, d))[..] {
+      [] => {}
+      [one] => reader_notes.push(format!("This function is too large for RustViz to draw: {one}.")),
+      all => reader_notes.push(format!("These functions are too large for RustViz to draw: {}.", all.join(", "))),
+    }
+    if drawn.iter().any(|&d| shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
+      reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
+    }
+    for note in &reader_notes {
+      rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note.clone()).emit();
+    }
   }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies

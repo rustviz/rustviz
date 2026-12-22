@@ -7,6 +7,7 @@
 #   PLUGIN_BIN=dir   use the driver in dir instead of building this checkout's
 #   SOURCES=dir      where downloads and the program set live (default OUT/sources; reusable)
 #   LIMIT=n          only n programs of each group, picked with a fixed seed
+#   KNOWN=file       the failures that are known: exit 1 on any other (known-failures.tsv)
 # Resumable: programs already in OUT/table.tsv are skipped.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
@@ -55,4 +56,4 @@ for group in doc-rbe doc-reference rustlings doc-std doc-alloc doc-core ui-stabl
 done
 # A busy machine makes programs slow: those again, one at a time.
 python3 -I "$here/run.py" --index "$src/set/index.tsv" --out "$out" --bin "$PLUGIN_BIN" --toolchain "$tc" --jobs 1 --again slow || true
-python3 -I "$here/summary.py" "$out/table.tsv" | tee "$out/summary.md"
+python3 -I "$here/summary.py" "$out/table.tsv" ${KNOWN:+--known "$KNOWN"} | tee "$out/summary.md"

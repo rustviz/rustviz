@@ -465,9 +465,15 @@ fn return_payloads<'tcx>(
         }
     }
     let mut results = Vec::new();
+    let mut holds = super::direct_holders::HoldsReference::default();
+    let mut references = 0;
     while let Some((place, variant)) = work.pop() {
-        match place.ty(&body.local_decls, tcx).ty.kind() {
+        let ty = place.ty(&body.local_decls, tcx).ty;
+        if !holds.any(tcx, body, ty) { continue; }
+        match ty.kind() {
             TyKind::Ref(..) => {
+                references += 1;
+                if references > super::direct_holders::MAX_SLOTS { return Vec::new(); }
                 if let Some(sources) = return_sources(tcx, body, blocks, None, place) {
                     results.push(ReturnPayload { projection: projection(&place.projection).unwrap(), variant, sources, lender: None });
                 }
