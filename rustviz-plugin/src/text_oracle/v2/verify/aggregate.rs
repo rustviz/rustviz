@@ -375,7 +375,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             && ops.iter().all(|op| self.primitive_constant(op));
         // Only report a negative Copy query for a concrete, non-generic
         // record. An abstract T without a Copy bound could still be Copy.
-        let ty = rv.ty(self.mir, self.tcx);
+        let ty = self.tcx.erase_and_anonymize_regions(rv.ty(self.mir, self.tcx));
         let record_copy = match ty.kind() {
             ty::Adt(def, args)
                 if def.is_struct()
@@ -567,7 +567,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     || c.check_static_ptr(self.tcx) != Some(def_id)
                     || !self.tcx.type_is_copy_modulo_regions(
                         self.mir.typing_env(self.tcx),
-                        p.ty(self.mir, self.tcx).ty,
+                        self.tcx.erase_and_anonymize_regions(p.ty(self.mir, self.tcx).ty),
                     )
                 {
                     return None;

@@ -176,7 +176,7 @@ pub(super) fn preserves_items<'tcx>(
     if tcx.is_lang_item(tr, LangItem::Index) || tcx.is_lang_item(tr, LangItem::IndexMut) {
         // A range of a standard slice or Vec borrows its elements. An
         // overloaded Index implementation can return unrelated storage.
-        return known_collection(tcx, args.type_at(0)) && ty::Instance::try_resolve(tcx, env, callee, args)
+        return known_collection(tcx, args.type_at(0)) && ty::Instance::try_resolve(tcx, env, callee, tcx.erase_and_anonymize_regions(args))
             .ok().flatten().is_some_and(|imp| matches!(tcx.crate_name(imp.def_id().krate),
                 rustc_span::sym::core | rustc_span::sym::alloc));
     }

@@ -556,7 +556,7 @@ pub(crate) fn array_copies<'tcx>(
         if installed.next().is_some() || !loan.holder_stores.iter().any(|st| stored(st) && st.complete) { continue; }
         let Some(lender_local) = loan.lender_local else { continue };
         let read_only = if column(loan) {
-            body.local_decls[lender_local].ty.is_freeze(tcx, typing_env)
+            tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty).is_freeze(tcx, typing_env)
         } else if bare_deref(loan) && loan.through.is_some() { false } else { continue };
         let active = &bindings[&location];
         let restrictions: BTreeSet<String> = facts.loans.iter().filter(|l| l.runs && l.source == LoanSource::Borrow
