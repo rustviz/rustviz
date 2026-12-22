@@ -23,9 +23,6 @@ pub(crate) fn enabled() -> bool {
 pub(crate) struct Event<'a> {
     pub ev: &'a Ev,
     pub row: usize,
-    /// The tests that decide whether it happens, outer first, without those
-    /// every way to this row has passed.
-    pub path: Vec<SourceArm>,
     pub order: (usize, usize, u8),
 }
 
@@ -36,7 +33,7 @@ pub(crate) struct Account<'a, 'tcx> {
     pub facts: &'a BodyFacts,
     /// Source row -> the line number the page prints.
     pub printed: BTreeMap<usize, usize>,
-    pub required: BTreeMap<rustc_middle::mir::BasicBlock, Vec<SourceArm>>,
+    points: BTreeMap<usize, Vec<Location>>,
     pub events: Vec<Event<'a>>,
     /// Statements left out because their path has no short name.
     pub unnamed: std::cell::Cell<usize>,
@@ -44,14 +41,11 @@ pub(crate) struct Account<'a, 'tcx> {
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
-        let mut a = Self { tcx, body, facts, printed, required: facts.required_arms(body), events: vec![], unnamed: Default::default() };
-        let shared = a.row_arms();
+        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.
                 if ev.drop_route == crate::facts::DropRoute::Unwind || facts.dead_blocks.contains(&ev.occurrence.at.block) { continue; }
-                let mut path = a.arms_of(ev);
-                if let Some(common) = shared.get(&row.line) { path.retain(|x| !common.contains(x)); }
                 let mut order = ev.order;
                 // A two-phase borrow counts from the call on, after the arguments.
                 if let crate::facts::Fact::Borrow { loan, .. } = ev.fact {
@@ -59,10 +53,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                         order.1 = order.1.max(at.statement_index);
                     }
                 }
-                a.events.push(Event { ev, row: row.line, path, order });
+                a.events.push(Event { ev, row: row.line, order });
             }
         }
         a.events.sort_by_key(|e| (e.row, e.order));
+        a.points = a.row_points();
         a
     }
 
@@ -80,25 +75,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         self.state_at(After(at)).or_else(|| {
             let row = self.facts.rows.iter().find(|r| r.line == e.row)?;
-            (row.arms.is_empty() && e.path.is_empty()).then_some(&row.after)
+            row.arms.is_empty().then_some(&row.after)
         })
     }
 
     pub fn line(&self, row: usize) -> Option<usize> { self.printed.get(&row).copied() }
-
-    /// Every way on from `from` passes one of `to` (normal ways only).
-    pub fn reaches_always(&self, from: Location, to: &[Location]) -> bool {
-        let mut work = vec![from];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            if to.iter().any(|t| t.block == l.block && t.statement_index >= l.statement_index) { continue; }
-            let next = crate::facts::graph::executable(self.body, l.block);
-            if next.is_empty() { return false; }
-            work.extend(next.into_iter().map(|b| b.start_location()));
-        }
-        true
-    }
 
     pub fn ty(&self, p: &PlaceId) -> Option<rustc_middle::ty::Ty<'tcx>> {
         crate::facts::draw_model::transient_ty(self.tcx, self.body, p)

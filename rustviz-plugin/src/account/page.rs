@@ -4,6 +4,7 @@
 use super::*;
 use crate::facts::draw_model::sites::{place_token, SiteOrigin};
 use crate::facts::draw_model::BodyModel;
+use super::say::{Rel, Said};
 use crate::facts::{Fact, SegmentPoint};
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
 use std::fmt::Write;
@@ -44,20 +45,26 @@ fn matches(e: &Event<'_>, t: &Token<'_>, loose: bool) -> bool {
 impl Account<'_, '_> {
     /// Several events' sentences in the order of the graph: what holds on
     /// more ways once, one heading for what shares it.
-    fn tell(&self, items: Vec<(&Event<'_>, String)>) -> String {
-        let mut groups: Vec<(String, Vec<&Event<'_>>)> = vec![];
+    fn tell(&self, items: Vec<(&Event<'_>, Said)>) -> String {
+        let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
         for (e, s) in items {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
+        let mut told: Vec<(String, Said)> = vec![];
+        for (s, es) in groups {
+            let Some(head) = self.heading(&es) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            // Loans that end for one reason end in one sentence.
+            if let Said::End { because, kind, of, still } = &s {
+                if let Some((h, Said::End { because: b, kind: k, of: o, still: t })) = told.last_mut() {
+                    if *h == head && b == because && k == kind { o.extend(of.clone()); t.push_str(still); continue; }
+                }
+            }
+            told.push((head, s));
+        }
         let mut out = String::new();
         let mut now = String::new();
-        for (s, es) in groups {
-            let first = es[0];
-            let at = first.ev.occurrence.exit.unwrap_or(first.ev.occurrence.at);
-            let Some(head) = self.heading(es.iter().map(|e| e.path.clone()).collect(), first.row, at) else {
-                self.unnamed.set(self.unnamed.get() + 1);
-                continue;
-            };
+        for (head, s) in told {
+            let s = s.text();
             if !out.is_empty() { out.push(' '); }
             if head == now { out.push_str(&s); continue; }
             if head.is_empty() { out.push_str("Either way, "); } else { out.push_str(&head); }
@@ -69,37 +76,38 @@ impl Account<'_, '_> {
         out
     }
 
-    /// Everything on this row that touches the column, with its sentence.
-    fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize) -> Vec<(&'e Event<'e>, String)> {
-        let mut out = vec![];
-        for e in self.events.iter().filter(|e| e.row == row) {
-            let mut said = None;
-            if let Some(rel) = e.ev.place.as_ref().and_then(|p| self.rel(column, p)) {
-                said = self.event(e, column, label, rel);
-            } else if let Some((r, to)) = self.written_through(e) {
-                // The same write, seen from what is written.
-                if to.iter().any(|(q, _)| column.iter().any(|c| q.contains(c) || c.contains(q))) {
-                    let names: Vec<_> = to.iter().map(|(_, w)| w.as_str()).collect();
-                    said = Some(format!("This line changes {} through {r}.", names.join(" or ")));
-                }
-            }
-            if said.is_none() {
-                match &e.ev.fact {
+    /// The events of a column on a row, with their sentences: those of the
+    /// row itself, and those a mark names although their row has no mark.
+    fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize, named: &dyn Fn(&Event<'_>) -> bool) -> Vec<(&'e Event<'e>, Said)> {
+        let mut out: Vec<(&Event<'_>, Rel, Said)> = vec![];
+        for e in self.events.iter().filter(|e| e.row == row || named(e)) {
+            let rel = e.ev.place.as_ref().and_then(|p| self.rel(column, p));
+            let said = match (&e.ev.fact, rel) {
+                (Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. }, _) => {
                     // The loan's two sides: its lender and who holds it.
-                    Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } => {
-                        let Some(l) = self.loan(*loan) else { continue };
-                        let mine = |p: &PlaceId| column.iter().any(|c| c == p || c.contains(p));
-                        let holds = if matches!(e.ev.fact, Fact::Borrow { .. }) { l.direct_holders.iter().any(mine) || l.via_call.iter().any(mine) }
-                            else { e.ev.loan_holders.iter().any(mine) || e.ev.end_places.iter().any(|p| mine(&p.id())) };
-                        let lends = l.lender_place.as_ref().is_some_and(|p| self.rel(column, p).is_some_and(|r| r != say::Rel::Behind));
-                        if holds || lends { said = self.event(e, column, label, say::Rel::Is); }
-                    }
-                    _ => {}
+                    let Some(l) = self.loan(*loan) else { continue };
+                    let mine = |p: &PlaceId| column.iter().any(|c| c == p || c.contains(p));
+                    let holds = if matches!(e.ev.fact, Fact::Borrow { .. }) { l.direct_holders.iter().any(mine) || l.via_call.iter().any(mine) }
+                        else { e.ev.loan_holders.iter().any(mine) || e.ev.end_places.iter().any(|p| mine(&p.id())) };
+                    let lends = l.lender_place.as_ref().is_some_and(|p| self.rel(column, p).is_some_and(|r| r != Rel::Whole || matches!(e.ev.fact, Fact::Borrow { .. })));
+                    if !holds && !lends { continue; }
+                    // The holder's own first value names all it borrows.
+                    if !lends && matches!(e.ev.fact, Fact::Borrow { .. }) && !column.iter().any(|c| self.is_ref(c)) { continue; }
+                    self.event(e, column, label, Rel::Is).map(|s| (Rel::Is, s))
                 }
-            }
-            if let Some(s) = said { out.push((e, s)); }
+                (_, Some(r)) => self.event(e, column, label, r).map(|s| (r, s)),
+                // The same write, seen from what is written.
+                _ => self.written_through(e).filter(|(_, to)| to.iter().any(|(q, _)| column.iter().any(|c| q.contains(c) || c.contains(q))))
+                    .and_then(|_| self.event(e, e.ev.place.as_slice(), label, Rel::Is)).map(|s| (Rel::Behind, s)),
+            };
+            if let Some((r, s)) = said { out.push((e, r, s)); }
         }
-        out
+        // The end of a whole value speaks for its parts.
+        let ends = |e: &Event<'_>| matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
+        let whole = out.iter().any(|(e, r, _)| ends(e) && *r == Rel::Is);
+        let over = out.iter().any(|(e, r, _)| ends(e) && *r == Rel::Whole);
+        out.retain(|(e, r, _)| !ends(e) || *r == Rel::Is || !whole && (*r == Rel::Whole || !over));
+        out.into_iter().map(|(e, _, s)| (e, s)).collect()
     }
 
     fn cut(&self, model: &BodyModel, id: u32, depth: usize) -> Option<SegmentPoint> {
@@ -117,8 +125,47 @@ impl Account<'_, '_> {
     }
 }
 
-fn site(n: roxmltree::Node<'_, '_>, key: &str) -> Option<u32> {
-    n.attribute(key)?.split_whitespace().next()?.split_once(':')?.1.parse().ok()
+fn sites(n: roxmltree::Node<'_, '_>, key: &str) -> Vec<u32> {
+    n.attribute(key).unwrap_or("").split_whitespace().filter_map(|s| s.split_once(':')?.1.parse().ok()).collect()
+}
+fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1.clone()).unwrap_or_default() }
+
+impl<'a> Account<'a, '_> {
+    /// The state along a line: read at the last observation of its run that
+    /// is not below the line's first row.
+    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], _label: &str) -> (Option<rustc_middle::mir::Location>, Option<&'a State>) {
+        let mut ids = sites(n, "data-rv-from-site");
+        ids.extend(sites(n, "data-rv-site"));
+        let mut best: Option<(usize, usize, usize, SegmentPoint)> = None;
+        for id in ids {
+            let (Some(s), Some(c)) = (model.sites.sites.get(id as usize), self.cut(model, id, 0)) else { continue };
+            if s.preferred_row > line { continue; }
+            let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
+            let key = (s.preferred_row, at.block.as_usize() * 0 + at.statement_index, after, c);
+            if best.as_ref().is_none_or(|b| (key.0, key.1, key.2) >= (b.0, b.1, b.2)) { best = Some(key); }
+        }
+        let first = rustc_middle::mir::START_BLOCK.start_location();
+        let cut = best.map(|b| b.3).unwrap_or(SegmentPoint::Before(first));
+        // Walk on to the next sampled point, as long as nothing happens to the column.
+        let mut at = match cut {
+            SegmentPoint::Before(l) => l,
+            SegmentPoint::After(l) => { if let Some(s) = self.state_at(cut) { return (Some(l), Some(s)); } l.successor_within_block() }
+            SegmentPoint::Edge { to, .. } => { if let Some(s) = self.state_at(cut) { return (Some(to), Some(s)); } to }
+        };
+        for _ in 0..200 {
+            if let Some(s) = self.state_at(SegmentPoint::Before(at)) { return (Some(at), Some(s)); }
+            let touched = self.events.iter().any(|e| e.ev.occurrence.at == at && e.ev.place.as_ref().is_some_and(|p| self.rel(column, p).is_some())
+                && !matches!(e.ev.fact, Fact::Copy { .. }));
+            if touched { break; }
+            if let Some(s) = self.state_at(SegmentPoint::After(at)) { return (Some(at), Some(s)); }
+            if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
+            let next = crate::facts::graph::executable(self.body, at.block);
+            let [one] = next[..] else { break };
+            at = one.start_location();
+        }
+        let row = self.facts.rows.iter().find(|r| r.line == line).filter(|r| r.arms.is_empty() && best.is_some());
+        (Some(at), row.map(|r| &r.after))
+    }
 }
 
 pub(crate) fn write<'tcx>(
@@ -156,20 +203,18 @@ pub(crate) fn write<'tcx>(
             let tokens: Vec<Token<'_>> = n.attribute("data-rv-effect").unwrap_or("").split_whitespace().filter_map(token).collect();
             match kind {
                 "dot" => if let Some((_, places)) = col {
-                    let mut items = a.slice(places, label, line);
-                    // Several dots of one column on the row: each event once,
-                    // on the dot that names it.
-                    let twins: Vec<_> = nodes.iter().filter(|m| m.attribute("data-rv-kind") == Some("dot") && hash(**m) == hash(n)
-                        && m.attribute("data-rv-line") == n.attribute("data-rv-line")).collect();
-                    if twins.len() > 1 {
-                        let named = |m: &roxmltree::Node<'_, '_>, e: &Event<'_>, loose: bool| m.attribute("data-rv-effect").unwrap_or("")
-                            .split_whitespace().filter_map(token).any(|t| matches(e, &t, loose));
-                        let me = twins.iter().position(|m| **m == n);
-                        items.retain(|(e, _)| {
-                            let home = twins.iter().position(|m| named(m, e, false)).or_else(|| twins.iter().position(|m| named(m, e, true)));
-                            home.unwrap_or(0) == me.unwrap_or(0)
-                        });
-                    }
+                    let names = |m: &roxmltree::Node<'_, '_>, e: &Event<'_>, loose: bool| m.attribute("data-rv-effect").unwrap_or("")
+                        .split_whitespace().filter_map(token).any(|t| matches(e, &t, loose));
+                    let mine: Vec<_> = nodes.iter().filter(|m| m.attribute("data-rv-kind") == Some("dot") && hash(**m) == hash(n)).collect();
+                    let mut items = a.slice(places, label, line, &|e| names(&n, e, false));
+                    // Each event once, on the dot that names it.
+                    let twins: Vec<_> = mine.iter().filter(|m| m.attribute("data-rv-line") == n.attribute("data-rv-line")).collect();
+                    let me = twins.iter().position(|m| ***m == n);
+                    items.retain(|(e, _)| {
+                        if names(&n, e, false) { return true; }
+                        if mine.iter().any(|m| names(m, e, false)) { return false; }
+                        twins.iter().position(|m| names(m, e, true)).unwrap_or(0) == me.unwrap_or(0)
+                    });
                     if a.facts.dead_lines.contains(&line) { text = "This line never runs.".into(); }
                     else {
                         text = a.tell(items);
@@ -182,13 +227,9 @@ pub(crate) fn write<'tcx>(
                 },
                 "line" | "branch_line" | "bracket" => if let Some(p) = col.and_then(|c| c.1.first()) {
                     let column = a.facts.column(p).filter(|c| c.place == *p);
-                    let state = site(n, "data-rv-from-site").and_then(|s| a.cut(model, s, 0)).and_then(|c| a.state_at(c).or_else(|| match c {
-                        SegmentPoint::Edge { to, .. } => a.state_at(SegmentPoint::Before(to)),
-                        SegmentPoint::After(l) => a.state_at(SegmentPoint::Before(l.successor_within_block())),
-                        _ => None,
-                    })).or_else(|| a.facts.rows.iter().find(|r| r.line == line && r.arms.is_empty()).map(|r| &r.after));
+                    let (at, state) = a.along(model, n, line, &c_places(col), label);
                     if a.facts.dead_lines.contains(&line) && a.facts.dead_lines.contains(&(line + 1)) { text = "This line never runs.".into(); }
-                    else if let (Some(st), Some(c)) = (state, column) { text = a.state(st, p, &c.name, line).unwrap_or_default(); }
+                    else if let (Some(st), Some(c)) = (state, column) { text = a.state(st, p, &c.name, line, at).unwrap_or_default(); }
                 },
                 _ => {
                     let mut found: Vec<&Event<'_>> = vec![];
@@ -202,7 +243,7 @@ pub(crate) fn write<'tcx>(
                     let items: Vec<_> = found.into_iter().filter_map(|e| {
                         let p = e.ev.place.clone()?;
                         let c = a.facts.column(&p).map_or(label, |c| c.name.as_str());
-                        Some((e, a.event(e, &[p], c, say::Rel::Is)?))
+                        Some((e, a.event(e, &[p], c, Rel::Is)?))
                     }).collect();
                     text = a.tell(items);
                 }
