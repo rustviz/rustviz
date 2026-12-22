@@ -7206,6 +7206,9 @@ fn finalize_dots_and_render_arrows(
     fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width);
     fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
     skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::forks(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::arms(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
+    skipped_moves::corners(&pending_dots, &mut pending_strokes, &mut strokes);
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags

@@ -149,6 +149,8 @@ pub(crate) struct SingleBody {
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
     /// Exclusive arm entries, for identifying which arm executed a call folded onto a join.
     pub committed: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
+    /// Every switch edge into an arm: `"a" | "b"` has one for each part.
+    pub arm_entries: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
     /// Calls to the compiler's Try::branch lang item.
     pub try_calls: BTreeSet<Location>,
     /// Standard Result::Err payloads, by MIR place. A user enum can
@@ -3280,6 +3282,9 @@ pub(crate) fn single_body<'tcx>(
             let preds = crate::facts::graph::incoming(body, target);
             (preds.len() == 1 && preds[0] == s.edge.switch.block)
                 .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
+        }).collect(),
+        arm_entries: facts.switches.iter().filter_map(|s| {
+            Some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, s.edge.successor))
         }).collect(),
         try_calls: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
             let rustc_middle::mir::TerminatorKind::Call { func, .. } = &data.terminator().kind else { return None };

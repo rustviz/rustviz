@@ -2,6 +2,7 @@
 //! one column. A scrutinee drop and a payload move need not both run.
 use super::break_routes::ink;
 use super::*;
+use crate::facts::draw_model::{EffectId, EffectSlot};
 use crate::facts::draw_model::{branch_key, LaneSpan};
 
 pub(super) fn payload(
@@ -488,6 +489,82 @@ fn shared_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
         .any(|t| matches!(t.role, Fx::BorrowEnd | Fx::Move))
 }
 
+// A one-line let-else can move the value on success and drop it on
+// failure. The dot's drop notch then marks the move as well. Both are the value's last event, on one dot, yet no path runs
+// both. The failure leaves above the move, for its own end beside it.
+fn moved_or_dropped(d: &SingleDot, bodies: &[SingleBody]) -> bool {
+    if d.dead
+        || d.exit_spur
+        || !d.events.contains(&"move")
+        || !d.events.contains(&"owner_go_out_of_scope")
+        || d.events.contains(&"acquire")
+        || d.events.contains(&"exit_path_drop")
+    {
+        return false;
+    }
+    let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
+        return false;
+    };
+    let order = &body.model.exec_order;
+    let of = |role| d.identity.effects.iter().filter(move |e| e.role == role);
+    let moves: Vec<_> = of(Fx::Move).collect();
+    let drops: Vec<_> = of(Fx::Drop).chain(of(Fx::TempDrop)).collect();
+    // The failure can drop a parent of this column, and so other parts too.
+    let same = |drop: &EffectId| match &drop.slot {
+        EffectSlot::Place(whole) => moves
+            .iter()
+            .all(|m| matches!(&m.slot, EffectSlot::Place(part) if whole.contains(part))),
+        _ => false,
+    };
+    // A part that the parent's drop destroys gets its notch from that drop.
+    let part = |drop: &EffectId| {
+        matches!(&drop.slot, EffectSlot::Place(p) if !p.projection.is_empty()) && moves.iter().any(|m| m.slot == drop.slot)
+    };
+    !moves.is_empty()
+        && drops.iter().any(|end| same(end) && (d.drop || part(end)))
+        && drops.iter().all(|end| {
+            end.occurrence.exit.is_some_and(|exit| {
+                moves.iter().all(|m| {
+                    !order.can_reach(m.occurrence.at, exit) && !order.can_reach(exit, m.occurrence.at)
+                })
+            })
+        })
+}
+
+// The stroke that ends at this dot, where none goes on. Its other path
+// leaves before the dot.
+fn arrival(d: &SingleDot, strokes: &[PendingStroke]) -> Option<ExitPath> {
+    let at = (d.x as f64, d.y as f64);
+    strokes.iter().find_map(|s| {
+        let (state, rows, rap) = match s {
+            PendingStroke::Line(l)
+                if l.hash == d.hash
+                    && !l.is_jump
+                    && (l.line.x2, l.line.y2 as f64) == at
+                    && l.line.x1 == at.0
+                    && l.line.y1 as f64 <= at.1 - 16. =>
+            {
+                (&l.state, l.display_rows, &l.rap)
+            }
+            PendingStroke::Arm(a) if a.hash == d.hash && !a.decorative => {
+                let p = a
+                    .segments
+                    .iter()
+                    .find(|p| !p.is_jump && p.seg.p2 == at && p.seg.p1.0 == at.0 && p.seg.p1.1 <= at.1 - 16.)?;
+                (&p.seg.state, p.seg.rows, &a.rap)
+            }
+            _ => return None,
+        };
+        matches!(state, State::FullPrivilege { s: LineState::Full }).then(|| ExitPath {
+            from: (at.0, at.1 - 16.),
+            toward: at,
+            state: state.clone(),
+            rows,
+            rap: rap.clone(),
+        })
+    })
+}
+
 fn clear(a: Point, b: Point, p: Point, gap: f64) -> bool {
     let (x, y) = (b.0 - a.0, b.1 - a.1);
     let len = x * x + y * y;
@@ -514,7 +591,8 @@ pub(super) fn junctions(
     for i in 0..dots.len() {
         let d = &dots[i];
         let on_row = staged(d, bodies);
-        if !on_row && !shared_exit(d, bodies) && !temporary_exits(d, dots, bodies) {
+        let either = moved_or_dropped(d, bodies);
+        if !on_row && !either && !shared_exit(d, bodies) && !temporary_exits(d, dots, bodies) {
             continue;
         }
         let (x, y) = (d.x as f64, d.y as f64);
@@ -536,7 +614,7 @@ pub(super) fn junctions(
             }
             continue;
         }
-        let Some(path) = path_at(d, pending, true).or_else(|| {
+        let Some(path) = path_at(d, pending, true).filter(|_| !either).or_else(|| {
             if !on_row {
                 return None;
             }
@@ -548,10 +626,11 @@ pub(super) fn junctions(
                 rows: (d.row, d.row),
                 rap: rap.clone(),
             })
-        }) else {
+        })
+        .or_else(|| either.then(|| arrival(d, pending)).flatten()) else {
             continue;
         };
-        let from = (x, y);
+        let from = if either { path.from } else { (x, y) };
         // Respect the side from which a returning loan approaches.
         // A call supplying an assignment also needs the right side.
         let incoming = d
@@ -580,7 +659,17 @@ pub(super) fn junctions(
                         .range((id, 0)..=(id, u64::MAX))
                         .any(|(_, u)| *u > d.x)
             });
-        let dx = if call || returns_on_right || path.toward.0 > x {
+        // The value itself can leave to the right.
+        let moves_right = either
+            && arrows.events.iter().any(|(_, event)| {
+                let id = event.id();
+                arrows.ends.get(&(id, d.hash)) == Some(&d.x)
+                    && matches!(event, crate::svg_generator::data::GivenArrow::Move { from, .. }
+                        if from.extract_rap().is_some_and(|r| *r.hash() == d.hash))
+                    && arrows.end_ys.get(&(id, d.hash)).is_none_or(|y| *y == d.y)
+                    && arrows.ends.range((id, 0)..=(id, u64::MAX)).any(|(_, u)| *u > d.x)
+            });
+        let dx = if call || returns_on_right || moves_right || path.toward.0 > x {
             -18.
         } else {
             18.
@@ -598,6 +687,7 @@ pub(super) fn junctions(
         .find(|&p| {
             p.0 >= 7.
                 && p.0 + 7. <= width as f64
+                && (!either || clear(from, p, (x, y), 9.))
                 && dots.iter().all(|other| {
                     std::iter::once((other.x, other.y))
                         .chain(other.exit_junction)
