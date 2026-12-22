@@ -4551,6 +4551,11 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
         let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
         let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end)
             .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
+        // (A `for` loop that runs out of items goes on past that loop's own
+        // last row: not past its body's `break`, nor past an outer loop a
+        // `continue 'outer` in it goes round.)
+        let runs_out = routes.loop_body.get(&branch_key(*branch)).map(|(end, _)| *end).filter(|_| crate::text_oracle::v2::enabled());
+        let join = join.map(|join| runs_out.unwrap_or(join));
         branch_rows.insert(crate::facts::draw_model::branch_key(*branch), (Some(*fork), join));
     }
     for (branch, _) in fork_rows {

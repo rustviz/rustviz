@@ -5877,3 +5877,5 @@ mod break_track;
 mod nested_exits;
 #[path = "geometry_routes/later_tests.rs"]
 mod later_tests;
+#[path = "geometry_routes/zero_pass.rs"]
+mod zero_pass;
