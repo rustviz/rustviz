@@ -359,4 +359,191 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Usable("x", 9, 10), Usable("d", 59, 61), NoNotch("x", 11), NoNotch("z", 28), NoNotch("k₂", 49), Unusable("h", 20, 22), Notch("h", 22), NoNotch("k", 54), NoNotch("g", 15), NoNotch("q", 40), Usable("cnt", 63, 65)],
         ..PROGRAM
     },
+    // Only the pass that breaks moves the field out; there the rest is dropped.
+    // Every other pass drops the whole value at the end of the body. The truth
+    // for L59-61: p.name can still be used on L60 and L61.
+    Program {
+        id: "break_field_out_1280",
+        note: "p.name's use is told as ending before L60",
+        must_contain: &[("l.name>r@L15:arrow", "l.name"), ("k>r@L23:arrow", "k"), ("b.name>r@L85:arrow", "b.name"), ("l.bio@L14:dot", "drop")],
+        must_not_contain: &[("l.name@L15:dot", "othing is dropped"), ("b@L84:dot", "only the empty"), ("b@L60:dot", "until it gets a new value")],
+        known_wrong: &[("p@L59-61:line", "Before L60")],
+        lines: &[Notch("l", 14), Notch("l.bio", 14), Notch("l", 15), Notch("k", 23), NoNotch("k", 22), Notch("t.1", 31), Notch("o.note", 39), NoNotch("p", 59), Notch("p", 61), NoNotch("b", 60), Notch("j", 70), Notch("b.bio", 84), Notch("b", 85), Usable("p.name", 57, 61), NoNotch("r", 17)],
+        ..PROGRAM
+    },
+    // _guard's drop ends its borrow of text. text may have moved on the way
+    // to L35, so it is dropped there only if it is still there.
+    Program {
+        id: "break_join_boundaries_1966",
+        must_contain: &[("text>drop@L28:arrow", "drop"), ("text@L17:dot", "borrow of text"), ("text@L16-17:line", "can't use text")],
+        must_not_contain: &[("text@L35:dot", "String is dropped.")],
+        lines: &[Notch("_guard", 17), Dashed("text", 34, 35), NoNotch("text", 35), Solid("text", 38, 52), NoNotch("text", 53)],
+        ..PROGRAM
+    },
+    // A pass that doesn't break moves k into take, so nothing is left at the
+    // end of the body; m may be left there. k isn't mut: it never gets a new
+    // value. The truth for L10: n += 1 changes n.
+    Program {
+        id: "break_out_after_move_1156",
+        note: "n += 1 is told like a first value: \"n now holds an i32\"",
+        must_contain: &[("k>found@L13:arrow", "k"), ("k>take@L15:arrow", "take"), ("m@L31:dot", "f it still"), ("q>drop@L57:arrow", "drop")],
+        must_not_contain: &[("k@L16:dot", "String is dropped"), ("q@L58:dot", "String is dropped"), ("k@L15:dot", "until it gets a new value"), ("q@L57:dot", "until it gets a new value"), ("k@L14-15:line", "moved out")],
+        known_wrong: &[("n@L10:dot", "now holds")],
+        lines: &[Usable("k", 14, 15), NoNotch("k", 16), Dashed("m", 30, 31), NoNotch("m", 31), Notch("p", 44), NoNotch("p", 42), NoNotch("q", 58), NoNotch("r", 70), Notch("found", 18), Solid("n", 8, 18)],
+        ..PROGRAM
+    },
+    // The return on L21 leaves the function in the first pass, so v and g are
+    // dropped there once, not on each pass. What a loop always leaves by its
+    // return is dropped on that line; the closing line has no dot for it.
+    Program {
+        id: "breakless_loop_return_1041",
+        must_contain: &[("t@L12:dot", "drop"), ("g@L12:dot", "drop"), ("a@L35:dot", "drop"), ("v>(temporary)@L63:arrow", "loop")],
+        must_not_contain: &[("v@L21:dot", "each pass"), ("g@L21:dot", "each pass"), ("s>v@L21:arrow", "each pass"), ("t@L12:dot", "othing is dropped")],
+        absent_marks: &["t@L13", "g@L14", "a@L36", "a@L37", "u@L82", "u@L84"],
+        lines: &[Notch("g", 12), Notch("t", 12), Notch("v", 21), Notch("g", 21), Notch("g", 23), Notch("a", 35), Notch("(temporary)", 35), Notch("b", 46), Notch("b", 49), Notch("h", 55), Notch("h", 59), Notch("e", 72), Notch("f", 84), ReadOnly("v", 20, 21)],
+        ..PROGRAM
+    },
+    // largest refers into list's elements; only when item is larger does it
+    // take item's reference. result keeps number_list borrowed until L14.
+    Program {
+        id: "book/c10_01_largest_generic",
+        must_contain: &[("item>largest@L5:arrow", "item"), ("largest>result@L13:arrow", "largest"), ("number_list@L14:dot", "borrow of number_list")],
+        must_not_contain: &[("largest@L4:dot", "borrow of an element of list ends"), ("number_list@L13:dot", "moves")],
+        lines: &[Arrow("item", "largest", 5), Arrow("largest", "caller", 8), ReadOnly("number_list", 13, 14), Usable("list", 1, 3), Usable("largest", 2, 8), Notch("number_list", 15), NoNotch("list", 9)],
+        ..PROGRAM
+    },
+    // format! only borrows the two fields. summarize's String is a temporary
+    // value, dropped at the end of L18; t is dropped on L19.
+    Program {
+        id: "book/c10_03_trait_impl",
+        must_contain: &[("self.username@L12:dot", "immutably"), ("self.content@L12:dot", "immutably"), ("t@L18:call", "immutably"), ("(temporary)@L18:dot", "drop")],
+        must_not_contain: &[("self.username@L12:dot", "move"), ("(temporary)@L18:dot", "out of scope")],
+        lines: &[Notch("(temporary)", 18), Notch("t", 19), Notch("t.username", 19), Usable("t", 17, 19), NoNotch("self", 13)],
+        ..PROGRAM
+    },
+    // The result may come from x or from y, so by the signature result refers
+    // to string1's text or to the literal; only string1 is borrowed for it.
+    Program {
+        id: "book/c10_06_longest",
+        must_contain: &[("string1@L9:dot", "borrow of string1"), ("longest>result@L8:arrow", "longest")],
+        must_not_contain: &[("result@L8-9:line", "into string1."), ("result@L8-9:line", "reference to string1.")],
+        absent_marks: &["result>string2"],
+        lines: &[Arrow("x", "caller", 2), Arrow("y", "caller", 2), Arrow("string1", "result", 8), ReadOnly("string1", 8, 9), Usable("string2", 7, 8), Notch("string1", 10), NoNotch("string2", 10)],
+        ..PROGRAM
+    },
+    // The result may refer to either String: both stay borrowed until L10.
+    Program {
+        id: "book/c10_07_longest_inner_scope",
+        must_contain: &[("string1@L10:dot", "borrow of string1"), ("string2@L10:dot", "borrow of string2"), ("result@L9:dot", "string1"), ("result@L9:dot", "string2")],
+        must_not_contain: &[("result@L9-10:line", "to string1."), ("result@L9-10:line", "to string2."), ("result@L9-10:line", "into string1.")],
+        lines: &[Arrow("string1", "result", 9), Arrow("string2", "result", 9), ReadOnly("string1", 9, 10), ReadOnly("string2", 9, 10), Notch("string2", 11), Notch("string1", 12), Usable("string1", 10, 12)],
+        ..PROGRAM
+    },
+    // show takes a String the first time and a copy of an i32 the second: a T
+    // may have nothing to drop.
+    Program {
+        id: "book/c10_08_generic_by_value",
+        must_contain: &[("s>show@L9:arrow", "show"), ("n>show@L11:arrow", "n")],
+        must_not_contain: &[("t@L5:dot", "resource"), ("t@L5:dot", "String is dropped"), ("n@L11:dot", "can't use n")],
+        lines: &[Unusable("s", 9, 13), Usable("n", 10, 13), NoNotch("s", 13), NoNotch("n", 13)],
+        ..PROGRAM
+    },
+    // Calling add_one borrows it for the call; y gets what the call returns.
+    Program {
+        id: "book/c13_01_closure_param",
+        must_contain: &[("add_one>y@L3:arrow", "add_one"), ("add_one@L2:dot", "closure")],
+        must_not_contain: &[("add_one@L3:dot", "moves"), ("y@L3:dot", "closure")],
+        lines: &[Usable("add_one", 2, 5), Usable("y", 3, 5), NoNotch("add_one", 5)],
+        ..PROGRAM
+    },
+    // s moves into the closure, f moves into its one call, and the call gives
+    // the String to t, which drops it.
+    Program {
+        id: "book/c13_02_fnonce_move_return",
+        must_contain: &[("s>f@L3:arrow", "s"), ("f>t@L4:arrow", "f"), ("f@L3-4:line", "closure"), ("f@L4:dot", "can't use f")],
+        must_not_contain: &[("s@L3:dot", "is dropped here"), ("s@L3:dot", "copied")],
+        lines: &[Unusable("s", 3, 6), Unusable("f", 4, 6), Usable("t", 4, 6), Notch("t", 6), NoNotch("s", 6), NoNotch("f", 6)],
+        ..PROGRAM
+    },
+    // The closure holds a mutable reference to count until inc's last call;
+    // each call changes inc's state, so inc is mut.
+    Program {
+        id: "book/c13_03_fnmut_counter",
+        must_contain: &[("count@L5:dot", "borrow of count"), ("inc@L3:dot", "closure")],
+        must_not_contain: &[("count@L3:dot", "copied"), ("inc@L3:dot", "owns count")],
+        lines: &[Unusable("count", 3, 5), Solid("count", 5, 7), Usable("inc", 3, 5), Arrow("count", "inc", 3), Arrow("inc", "count", 5), NoNotch("inc", 7)],
+        ..PROGRAM
+    },
+    // list moves into the closure that the new thread gets, and is dropped there.
+    Program {
+        id: "book/c13_04_thread_spawn_move",
+        must_contain: &[("list>thread::spawn@L5:arrow", "list"), ("list@L5:dot", "can't use list")],
+        must_not_contain: &[("list>thread::spawn@L5:arrow", "copied")],
+        lines: &[Arrow("list", "thread::spawn", 5), Unusable("list", 5, 8), NoNotch("list", 8)],
+        ..PROGRAM
+    },
+    // apply gets a closure that borrows k. An F may have nothing to drop.
+    Program {
+        id: "book/c13_05_closure_to_fn",
+        must_contain: &[("k@L7:dot", "k immutably"), ("apply>r@L7:arrow", "apply")],
+        must_not_contain: &[("f@L3:dot", "resource"), ("k@L7:dot", "closure apply")],
+        lines: &[Usable("k", 6, 9), Usable("r", 7, 9), NoNotch("k", 9)],
+        ..PROGRAM
+    },
+    // iter only borrows v1; collect makes a new Vec for v2. assert_eq!'s own
+    // Vec is dropped on L4, not v1 or v2.
+    Program {
+        id: "book/c13_06_iter_map_collect",
+        must_contain: &[("v1@L3:call", "v1 immutably"), ("collect>v2@L3:arrow", "collect"), ("v2@L4:dot", "immutably")],
+        must_not_contain: &[("v1@L3:dot", "moves"), ("v2@L4:dot", "v2 is dropped")],
+        absent_marks: &["map>collect"],
+        lines: &[Usable("v1", 2, 6), Usable("v2", 3, 6), Notch("v1", 6), Notch("v2", 6), NoNotch("v2", 4)],
+        ..PROGRAM
+    },
+    // The loop keeps v borrowed mutably until it ends. Each x refers to an
+    // element of v, and *x *= 2 changes that element.
+    Program {
+        id: "book/c13_08_iter_mut",
+        must_contain: &[("v@L3:call", "v mutably"), ("v@L5:dot", "borrow of v"), ("v@L4:dot", "through x")],
+        must_not_contain: &[("x@L4:dot", "borrow of v ends"), ("v@L3:call", "immutably")],
+        lines: &[Unusable("v", 3, 5), Solid("v", 5, 7), Usable("x", 3, 4), Notch("v", 7), NoNotch("x", 5)],
+        ..PROGRAM
+    },
+    // next borrows v1_iter mutably for each call. v1 stays borrowed
+    // immutably by v1_iter until its last use on L5.
+    Program {
+        id: "book/c13_10_iter_next",
+        must_contain: &[("v1_iter@L4:call", "mutably"), ("v1@L5:dot", "immutable borrow of v1"), ("v1@L3:call", "v1 immutably")],
+        must_not_contain: &[("v1@L5:dot", "mutable borrow of v1_iter"), ("v1@L3:call", "v1 mutably")],
+        absent_marks: &["v1_iter>v1@L4"],
+        lines: &[ReadOnly("v1", 3, 5), Usable("v1", 5, 6), Usable("v1_iter", 3, 5), Notch("v1", 6)],
+        ..PROGRAM
+    },
+    // sort_by_key borrows list, and the closure passed to it borrows the
+    // counter, both mutably and both until L7.
+    Program {
+        id: "book/c13_11_sort_by_key_fnmut",
+        must_contain: &[("list@L4:dot", "list mutably"), ("num_sort_operations@L4:call", "mutably"), ("num_sort_operations@L7:dot", "borrow of num_sort_operations"), ("r>caller@L6:arrow", "*r")],
+        must_not_contain: &[("num_sort_operations@L4:call", "closure sort_by_key"), ("num_sort_operations@L4:dot", "passed to num")],
+        lines: &[Unusable("list", 4, 7), Unusable("num_sort_operations", 4, 7), Solid("list", 7, 9), Solid("num_sort_operations", 7, 9)],
+        ..PROGRAM
+    },
+    // assert_eq! reads *y through y; it gets no copy of y. y keeps x borrowed
+    // until then, and x can be read all the time.
+    Program {
+        id: "book/c15_03_ref_deref",
+        must_contain: &[("x@L4:call", "x immutably"), ("x@L5:dot", "borrow of x")],
+        must_not_contain: &[("y@L5:dot", "y is copied"), ("x@L4:dot", "moves")],
+        lines: &[Arrow("x", "y", 3), Arrow("y", "x", 5), ReadOnly("x", 3, 5), Usable("x", 2, 6), Usable("y", 3, 5)],
+        ..PROGRAM
+    },
+    // hello(&m) borrows m, and Rust gets the &str through MyBox's deref.
+    // deref returns a reference into self.0.
+    Program {
+        id: "book/c15_04_mybox_deref_coercion",
+        must_contain: &[("m@L18:call", "m immutably"), ("self.0>caller@L8:arrow", "self.0")],
+        must_not_contain: &[("m@L18:dot", "moves"), ("m.0@L18:dot", "copied")],
+        lines: &[Arrow("self.0", "caller", 8), Usable("m", 17, 19), Usable("m.0", 17, 19), Notch("m", 19), Notch("m.0", 19), NoNotch("self", 9)],
+        ..PROGRAM
+    },
 ];
