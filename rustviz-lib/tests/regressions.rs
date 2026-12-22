@@ -27,6 +27,7 @@ mod regressions {
     pub mod p03;
     pub mod p04;
     pub mod p06;
+    pub mod p07;
 }
 
 use common::figures::{Corpus, Program};
@@ -38,6 +39,7 @@ const TABLES: &[&[Program]] = &[
     regressions::p03::PROGRAMS,
     regressions::p04::PROGRAMS,
     regressions::p06::PROGRAMS,
+    regressions::p07::PROGRAMS,
 ];
 
 fn corpus() -> Corpus {
