@@ -137,7 +137,10 @@ pub fn rv_problems(svg: &str) -> Vec<String> {
                 out.push(format!("{:?} ({}) has no {}", id, kind, a));
             }
         }
-        if matches!(kind, "arrow" | "fn") && n.attribute("data-rv-to").is_none() {
+        // (V2: `↩` and `?` mark a function's own result and the value `?`
+        // hands on; they are no arrow's logo and point at nothing.)
+        let output = kind == "fn" && n.attribute("data-rv-event") == Some("output") && matches!(n.attribute("data-rv-var"), Some("↩" | "?"));
+        if matches!(kind, "arrow" | "fn") && n.attribute("data-rv-to").is_none() && !output {
             out.push(format!("{:?} ({}) has no data-rv-to", id, kind));
         }
     }
