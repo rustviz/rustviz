@@ -1,0 +1,721 @@
+  1 | struct Two {
+  2 |     a: Vec<i32>,
+  3 |     b: Vec<i32>,
+  4 |     n: i32,
+  5 | }
+  6 | impl Two {
+  7 |     fn add(&mut self) {
+      self@b8_p0@L7-8:line:full_privilege
+        T self holds a mutable reference here.
+        N self holds a mutable reference.
+      self@b8_p0.a@L7-8:line:full_privilege
+        T 
+        N self.a owns a Vec. You can read and change it through self.
+      self@b8_p0.b@L7-8:line:full_privilege
+        T 
+        N self.b owns a Vec. You can read and change it through self.
+      self@b8_p0.n@L7-8:line:full_privilege
+        T self.n is a field of the value behind the mutable reference self.
+        N self.n holds an i32. You can read and change it through self.
+      self@b8_p0@L7-11:bracket:full_privilege
+        T self is a mutable reference.
+        N self holds a mutable reference.
+      self@b8_p0@L7:dot:init_ref_param
+        T self receives a mutable reference from the caller.
+        N The caller passes a mutable reference as self.
+  8 |         for (x, y) in self.a.iter_mut().zip(self.b.iter()) {
+      self@b8_p0@L8-10:line:revoked_privilege
+        T self holds a mutable reference here. Through self, you can’t use mutably borrowed self.a, assign to immutably borrowed self.b or borrow the whole target.
+        N self.a is borrowed mutably by the loop. Until the loop ends, you can’t use self.
+      self@b8_p0.a@L8-10:line:revoked_privilege
+        T self.a is mutably borrowed. You can’t use it directly here.
+        N self.a is borrowed mutably by the loop. Until the loop ends, you can’t use self.a.
+      self@b8_p0.b@L8-10:line:partial_privilege
+        T self.b is immutably borrowed. You can’t change it or borrow it mutably here.
+        N self.b is borrowed immutably by the loop. Until the loop ends, you can read self.b but not change or move it.
+      self@b8_p0.n@L8-10:line:full_privilege
+        T self.n is a field of the value behind the mutable reference self.
+        N self.n holds an i32. You can read and change it through self.
+      x@b8_p0@L8-9:line:full_privilege
+        T x holds a mutable reference here.
+        N x is a mutable reference to self.a.
+      y@b8_p0@L8-9:line:partial_privilege
+        T y holds an immutable reference here.
+        N y is an immutable reference to self.b.
+      x@b8_p0@L8-9:bracket:full_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to self.a.
+      y@b8_p0@L8-9:bracket:partial_privilege
+        T y is an immutable reference.
+        N y is an immutable reference to self.b.
+      self@b8_p0.a>x@b8_p0@L8:arrow:mutable_borrow
+        T iter_mut borrows self.a mutably.
+        N On each pass, x now holds a mutable reference.
+      self@b8_p0.b>y@b8_p0@L8:arrow:static_borrow
+        T iter borrows self.b immutably.
+        N On each pass, y now holds an immutable reference.
+      self@b8_p0@L8:dot:mutable_lend+static_lend
+        T 
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends. iter borrows self.b immutably, and the for loop keeps this borrow until it ends.
+      self@b8_p0.a@L8:dot:mutable_lend
+        T iter_mut borrows self.a mutably.
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends.
+      self@b8_p0.b@L8:dot:static_lend
+        T iter borrows self.b immutably.
+        N iter borrows self.b immutably, and the for loop keeps this borrow until it ends.
+      x@b8_p0@L8:dot:acquire
+        T On each pass, x now holds the mutable reference moved from the pair’s first field.
+        N On each pass, x now holds a mutable reference.
+      y@b8_p0@L8:dot:acquire
+        T On each pass, y now holds the immutable reference copied from the pair’s second field.
+        N On each pass, y now holds an immutable reference.
+      self@b8_p0.a@L8:call:pass_by_mutable_reference
+        T 
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends.
+      self@b8_p0.b@L8:call:pass_by_static_reference
+        T 
+        N iter borrows self.b immutably, and the for loop keeps this borrow until it ends.
+      zip>@L8:fn:call
+        T iter_mut reborrows the slice from self.a mutably. The result of iter_mut moves to zip. iter reborrows the slice from self.b immutably. The result of iter moves to zip. The result of zip moves to the for loop.
+        N 
+  9 |             *x += *y;
+      self@b8_p0@L9:dot:write_through_ref
+        T 
+        N This line changes self.a through x.
+      x@b8_p0@L9:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *x. This is the last direct use of the current reference in x.
+        N This line changes self.a through x.
+      y@b8_p0@L9:dot:duplicate+hold_end
+        T On each pass, this is the last direct use of the reference in y. This copies the value in *y.
+        N This only reads *y.
+ 10 |         }
+      self@b8_p0@L10-11:line:full_privilege
+        T self holds a mutable reference here.
+        N self holds a mutable reference.
+      self@b8_p0.a@L10-12:line:full_privilege
+        T self.a is a field of the value behind the mutable reference self.
+        N self.a owns a Vec. You can read and change it through self.
+      self@b8_p0.b@L10-12:line:full_privilege
+        T self.b is a field of the value behind the mutable reference self.
+        N self.b owns a Vec. You can read and change it through self.
+      self@b8_p0.n@L10-11:line:full_privilege
+        T self.n is a field of the value behind the mutable reference self.
+        N self.n holds an i32. You can read and change it through self.
+      self@b8_p0@L10:dot:mutable_reacquire+static_reacquire
+        T 
+        N The loop is over, so the mutable borrow of self.a ends here. The loop is over, so the immutable borrow of self.b ends here.
+      self@b8_p0.a@L10:dot:mutable_reacquire
+        T After the loop, the mutable borrow of self.a ends here.
+        N The loop is over, so the mutable borrow of self.a ends here.
+      self@b8_p0.b@L10:dot:static_reacquire
+        T After the loop, the immutable borrow of self.b ends here.
+        N The loop is over, so the immutable borrow of self.b ends here.
+      x@b8_p0@L10:dot:ref_go_out_of_scope
+        T On each pass, x goes out of scope.
+        N x goes out of scope.
+      y@b8_p0@L10:dot:ref_go_out_of_scope
+        T On each pass, y goes out of scope.
+        N y goes out of scope.
+ 11 |         self.n += 1;
+      self@b8_p0.n@L11-12:line:full_privilege
+        T self.n is a field of the value behind the mutable reference self.
+        N self.n holds an i32. You can read and change it through self.
+      self@b8_p0@L11:dot:hold_end+write_through_ref
+        T After the loop, this is the last direct use of the caller’s reference in self.
+        N This line changes self.n through self.
+      self@b8_p0.n@L11:dot:duplicate+acquire
+        T This assignment writes a new value to self.n.
+        N This line changes self.n through self.
+ 12 |     }
+      self@b8_p0@L12:dot:ref_go_out_of_scope
+        T Parameter self goes out of scope when the function returns.
+        N self goes out of scope.
+ 13 |     fn bump(&mut self) {
+      self@b9_p1@L13-14:line:full_privilege
+        T self holds a mutable reference here.
+        N self holds a mutable reference.
+      self@b9_p1.a@L13-14:line:full_privilege
+        T 
+        N self.a owns a Vec. You can read and change it through self.
+      self@b9_p1@L13-16:bracket:full_privilege
+        T self is a mutable reference.
+        N self holds a mutable reference.
+      self@b9_p1@L13:dot:init_ref_param
+        T self receives a mutable reference from the caller.
+        N The caller passes a mutable reference as self.
+ 14 |         for (i, e) in self.a.iter_mut().enumerate() {
+      self@b9_p1@L14-16:line:revoked_privilege
+        T self holds a mutable reference here. While self.a is mutably borrowed, you can’t use self.a through self or borrow the whole target.
+        N self.a is borrowed mutably by the loop. Until the loop ends, you can’t use self.
+      self@b9_p1.a@L14-16:line:revoked_privilege
+        T self.a is mutably borrowed. You can’t use it directly here.
+        N self.a is borrowed mutably by the loop. Until the loop ends, you can’t use self.a.
+      i@b9_p0@L14-15:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      e@b9_p0@L14-15:line:full_privilege
+        T e holds a mutable reference here.
+        N e is a mutable reference to self.a.
+      e@b9_p0@L14-15:bracket:full_privilege
+        T e is a mutable reference.
+        N e is a mutable reference to self.a.
+      self@b9_p1.a>e@b9_p0@L14:arrow:mutable_borrow
+        T iter_mut borrows self.a mutably.
+        N On each pass, e now holds a mutable reference.
+      self@b9_p1@L14:dot:mutable_lend+hold_end
+        T This is the last direct use of the caller’s reference in self.
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends.
+      self@b9_p1.a@L14:dot:mutable_lend
+        T iter_mut borrows self.a mutably.
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends.
+      i@b9_p0@L14:dot:acquire
+        T On each pass, i now holds the usize copied from the pair’s first field.
+        N On each pass, i now holds a usize.
+      e@b9_p0@L14:dot:acquire
+        T On each pass, e now holds the mutable reference moved from the pair’s second field.
+        N On each pass, e now holds a mutable reference.
+      self@b9_p1.a@L14:call:pass_by_mutable_reference
+        T 
+        N iter_mut borrows self.a mutably, and the for loop keeps this borrow until it ends.
+      enumerate>@L14:fn:call
+        T iter_mut reborrows the slice from self.a mutably. The result of iter_mut moves to enumerate. The result of enumerate moves to the for loop.
+        N 
+ 15 |             *e += i as i32;
+      i@b9_p0@L15-16:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      self@b9_p1@L15:dot:write_through_ref
+        T 
+        N This line changes self.a through e.
+      i@b9_p0@L15:dot:duplicate
+        T On each pass, this copies the value in i.
+        N This only reads i.
+      e@b9_p0@L15:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *e. This is the last direct use of the current reference in e.
+        N This line changes self.a through e.
+ 16 |         }
+      self@b9_p1.a@L16-17:line:full_privilege
+        T self.a is a field of the value behind the mutable reference self.
+        N self.a owns a Vec. You can read and change it through self.
+      self@b9_p1@L16:dot:mutable_reacquire+hold_end
+        T After the loop, by the end of this reborrow, the function has finished using parameter self directly.
+        N The loop is over, so the mutable borrow of self.a ends here.
+      self@b9_p1.a@L16:dot:mutable_reacquire
+        T After the loop, the mutable borrow of self.a ends here.
+        N The loop is over, so the mutable borrow of self.a ends here.
+      i@b9_p0@L16:dot:owner_go_out_of_scope
+        T On each pass, i goes out of scope.
+        N i goes out of scope.
+      e@b9_p0@L16:dot:ref_go_out_of_scope
+        T On each pass, e goes out of scope.
+        N e goes out of scope.
+ 17 |     }
+      self@b9_p1@L17:dot:ref_go_out_of_scope
+        T Parameter self goes out of scope when the function returns.
+        N self goes out of scope.
+ 18 | }
+ 19 | fn add(a: &mut Vec<i32>, b: &mut Vec<i32>) {
+      a@b10_p0@L19-20:line:full_privilege
+        T a holds a mutable reference here.
+        N a holds a mutable reference.
+      b@b10_p0@L19-20:line:full_privilege
+        T b holds a mutable reference here.
+        N b holds a mutable reference.
+      a@b10_p0@L19-20:bracket:full_privilege
+        T a is a mutable reference.
+        N a holds a mutable reference.
+      b@b10_p0@L19-20:bracket:full_privilege
+        T b is a mutable reference.
+        N b holds a mutable reference.
+      a@b10_p0@L19:dot:init_ref_param
+        T a receives a mutable reference from the caller.
+        N The caller passes a mutable reference as a.
+      b@b10_p0@L19:dot:init_ref_param
+        T b receives a mutable reference from the caller.
+        N The caller passes a mutable reference as b.
+ 20 |     for (x, y) in a.iter_mut().zip(b.iter()) {
+      a@b10_p0@L20-22:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through a.
+        N *a is borrowed mutably by the loop. Until the loop ends, you can’t use a.
+      b@b10_p0@L20-22:line:partial_privilege
+        T *b is immutably borrowed here. You can read through b, but you can’t change *b through it.
+        N b holds a mutable reference.
+      x@b10_p1@L20-21:line:full_privilege
+        T x holds a mutable reference here.
+        N x is a mutable reference to *a.
+      y@b10_p1@L20-21:line:partial_privilege
+        T y holds an immutable reference here.
+        N y is an immutable reference to *b.
+      a@b10_p0@L20-22:bracket:revoked_privilege
+        T a is a mutable reference.
+        N *a is borrowed mutably by the loop. Until the loop ends, you can’t use a.
+      b@b10_p0@L20-22:bracket:partial_privilege
+        T b is a mutable reference.
+        N b holds a mutable reference.
+      x@b10_p1@L20-21:bracket:full_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to *a.
+      y@b10_p1@L20-21:bracket:partial_privilege
+        T y is an immutable reference.
+        N y is an immutable reference to *b.
+      a@b10_p0>x@b10_p1@L20:arrow:mutable_borrow
+        T 
+        N On each pass, x now holds a mutable reference.
+      b@b10_p0>y@b10_p1@L20:arrow:static_borrow
+        T 
+        N On each pass, y now holds an immutable reference.
+      a@b10_p0@L20:dot:mutable_lend+hold_end
+        T iter_mut borrows *a mutably. This is the last direct use of the caller’s reference in a.
+        N iter_mut borrows *a mutably, and the for loop keeps this borrow until it ends.
+      b@b10_p0@L20:dot:static_lend
+        T iter borrows *b immutably.
+        N iter borrows *b immutably, and the for loop keeps this borrow until it ends.
+      x@b10_p1@L20:dot:acquire
+        T On each pass, x now holds the mutable reference moved from the pair’s first field.
+        N On each pass, x now holds a mutable reference.
+      y@b10_p1@L20:dot:acquire
+        T On each pass, y now holds the immutable reference copied from the pair’s second field.
+        N On each pass, y now holds an immutable reference.
+      a@b10_p0@L20:call:pass_by_mutable_reference
+        T iter_mut borrows *a mutably.
+        N iter_mut borrows *a mutably, and the for loop keeps this borrow until it ends.
+      b@b10_p0@L20:call:pass_by_static_reference
+        T iter borrows *b immutably.
+        N iter borrows *b immutably, and the for loop keeps this borrow until it ends.
+      zip>@L20:fn:call
+        T The result of iter_mut moves to zip. The result of iter moves to zip. The result of zip moves to the for loop.
+        N 
+ 21 |         *x += *y;
+      a@b10_p0@L21:dot:write_through_ref
+        T 
+        N This line changes *a through x.
+      x@b10_p1@L21:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *x. This is the last direct use of the current reference in x.
+        N This line changes *a through x.
+      y@b10_p1@L21:dot:duplicate+hold_end
+        T On each pass, this is the last direct use of the reference in y. This copies the value in *y.
+        N This only reads *y.
+ 22 |     }
+      b@b10_p0@L22-23:line:full_privilege
+        T b holds a mutable reference here.
+        N b holds a mutable reference.
+      b@b10_p0@L22-23:bracket:full_privilege
+        T b is a mutable reference.
+        N b holds a mutable reference.
+      a@b10_p0@L22:dot:mutable_reacquire+hold_end
+        T After the loop, the mutable borrow of *a ends here. By the end of this reborrow, the function has finished using parameter a directly.
+        N The loop is over, so the mutable borrow of *a ends here.
+      b@b10_p0@L22:dot:static_reacquire
+        T After the loop, the immutable borrow of *b ends here.
+        N The loop is over, so the immutable borrow of *b ends here.
+      x@b10_p1@L22:dot:ref_go_out_of_scope
+        T On each pass, x goes out of scope.
+        N x goes out of scope.
+      y@b10_p1@L22:dot:ref_go_out_of_scope
+        T On each pass, y goes out of scope.
+        N y goes out of scope.
+ 23 |     b.push(0);
+      b@b10_p0@L23:dot:mutable_lend+mutable_reacquire+hold_end
+        T push(0) borrows *b mutably. After the loop, the mutable borrow of *b ends when push returns. After the loop, this reborrow is the last direct use of parameter b.
+        N push borrows *b mutably, only on this line.
+      b@b10_p0@L23:call:pass_by_mutable_reference
+        T push(0) borrows *b mutably.
+        N push borrows *b mutably, only on this line.
+ 24 | }
+      a@b10_p0@L24:dot:ref_go_out_of_scope
+        T Parameter a goes out of scope when the function returns.
+        N a goes out of scope.
+      b@b10_p0@L24:dot:ref_go_out_of_scope
+        T Parameter b goes out of scope when the function returns.
+        N b goes out of scope.
+ 25 | fn both(a: &mut Vec<i32>, b: &mut Vec<i32>) {
+      a@b11_p1@L25-26:line:full_privilege
+        T a holds a mutable reference here.
+        N a holds a mutable reference.
+      b@b11_p1@L25-26:line:full_privilege
+        T b holds a mutable reference here.
+        N b holds a mutable reference.
+      a@b11_p1@L25-26:bracket:full_privilege
+        T a is a mutable reference.
+        N a holds a mutable reference.
+      b@b11_p1@L25-26:bracket:full_privilege
+        T b is a mutable reference.
+        N b holds a mutable reference.
+      a@b11_p1@L25:dot:init_ref_param
+        T a receives a mutable reference from the caller.
+        N The caller passes a mutable reference as a.
+      b@b11_p1@L25:dot:init_ref_param
+        T b receives a mutable reference from the caller.
+        N The caller passes a mutable reference as b.
+ 26 |     for (x, y) in a.iter_mut().zip(b.iter_mut()) {
+      a@b11_p1@L26-29:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through a.
+        N *a is borrowed mutably by the loop. Until the loop ends, you can’t use a.
+      b@b11_p1@L26-29:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through b.
+        N *b is borrowed mutably by the loop. Until the loop ends, you can’t use b.
+      x@b11_p2@L26-27:line:full_privilege
+        T x holds a mutable reference here.
+        N x is a mutable reference to *a.
+      y@b11_p2@L26-28:line:full_privilege
+        T y holds a mutable reference here.
+        N y is a mutable reference to *b.
+      a@b11_p1@L26-29:bracket:revoked_privilege
+        T a is a mutable reference.
+        N *a is borrowed mutably by the loop. Until the loop ends, you can’t use a.
+      b@b11_p1@L26-29:bracket:revoked_privilege
+        T b is a mutable reference.
+        N *b is borrowed mutably by the loop. Until the loop ends, you can’t use b.
+      x@b11_p2@L26-27:bracket:full_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to *a.
+      y@b11_p2@L26-28:bracket:full_privilege
+        T y is a mutable reference.
+        N y is a mutable reference to *b.
+      a@b11_p1>x@b11_p2@L26:arrow:mutable_borrow
+        T 
+        N On each pass, x now holds a mutable reference.
+      b@b11_p1>y@b11_p2@L26:arrow:mutable_borrow
+        T 
+        N On each pass, y now holds a mutable reference.
+      a@b11_p1@L26:dot:mutable_lend+hold_end
+        T iter_mut borrows *a mutably. This is the last direct use of the caller’s reference in a.
+        N iter_mut borrows *a mutably, and the for loop keeps this borrow until it ends.
+      b@b11_p1@L26:dot:mutable_lend+hold_end
+        T iter_mut borrows *b mutably. This is the last direct use of the caller’s reference in b.
+        N iter_mut borrows *b mutably, and the for loop keeps this borrow until it ends.
+      x@b11_p2@L26:dot:acquire
+        T On each pass, x now holds the mutable reference moved from the pair’s first field.
+        N On each pass, x now holds a mutable reference.
+      y@b11_p2@L26:dot:acquire
+        T On each pass, y now holds the mutable reference moved from the pair’s second field.
+        N On each pass, y now holds a mutable reference.
+      a@b11_p1@L26:call:pass_by_mutable_reference
+        T iter_mut borrows *a mutably.
+        N iter_mut borrows *a mutably, and the for loop keeps this borrow until it ends.
+      b@b11_p1@L26:call:pass_by_mutable_reference
+        T iter_mut borrows *b mutably.
+        N iter_mut borrows *b mutably, and the for loop keeps this borrow until it ends.
+      zip>@L26:fn:call
+        T The result of iter_mut moves to zip. The result of iter_mut moves to zip. The result of zip moves to the for loop.
+        N 
+ 27 |         *x += 1;
+      a@b11_p1@L27:dot:write_through_ref
+        T 
+        N This line changes *a through x.
+      x@b11_p2@L27:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *x. This is the last direct use of the current reference in x.
+        N This line changes *a through x.
+ 28 |         *y += 2;
+      b@b11_p1@L28:dot:write_through_ref
+        T 
+        N This line changes *b through y.
+      y@b11_p2@L28:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *y. This is the last direct use of the current reference in y.
+        N This line changes *b through y.
+ 29 |     }
+      a@b11_p1@L29:dot:mutable_reacquire+hold_end
+        T After the loop, the mutable borrow of *a ends here. By the end of this reborrow, the function has finished using parameter a directly.
+        N The loop is over, so the mutable borrow of *a ends here.
+      b@b11_p1@L29:dot:mutable_reacquire+hold_end
+        T After the loop, the mutable borrow of *b ends here. By the end of this reborrow, the function has finished using parameter b directly.
+        N The loop is over, so the mutable borrow of *b ends here.
+      x@b11_p2@L29:dot:ref_go_out_of_scope
+        T On each pass, x goes out of scope.
+        N x goes out of scope.
+      y@b11_p2@L29:dot:ref_go_out_of_scope
+        T On each pass, y goes out of scope.
+        N y goes out of scope.
+ 30 | }
+      a@b11_p1@L30:dot:ref_go_out_of_scope
+        T Parameter a goes out of scope when the function returns.
+        N a goes out of scope.
+      b@b11_p1@L30:dot:ref_go_out_of_scope
+        T Parameter b goes out of scope when the function returns.
+        N b goes out of scope.
+ 31 | fn bump(v: &mut Vec<i32>) {
+      v@b12_p0@L31-32:line:full_privilege
+        T v holds a mutable reference here.
+        N v holds a mutable reference.
+      v@b12_p0@L31-32:bracket:full_privilege
+        T v is a mutable reference.
+        N v holds a mutable reference.
+      v@b12_p0@L31:dot:init_ref_param
+        T v receives a mutable reference from the caller.
+        N The caller passes a mutable reference as v.
+ 32 |     for (i, e) in v.iter_mut().enumerate() {
+      v@b12_p0@L32-34:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through v.
+        N *v is borrowed mutably by the loop. Until the loop ends, you can’t use v.
+      i@b12_p1@L32-33:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      e@b12_p1@L32-33:line:full_privilege
+        T e holds a mutable reference here.
+        N e is a mutable reference to *v.
+      v@b12_p0@L32-34:bracket:revoked_privilege
+        T v is a mutable reference.
+        N *v is borrowed mutably by the loop. Until the loop ends, you can’t use v.
+      e@b12_p1@L32-33:bracket:full_privilege
+        T e is a mutable reference.
+        N e is a mutable reference to *v.
+      v@b12_p0>e@b12_p1@L32:arrow:mutable_borrow
+        T 
+        N On each pass, e now holds a mutable reference.
+      v@b12_p0@L32:dot:mutable_lend+hold_end
+        T iter_mut borrows *v mutably. This is the last direct use of the caller’s reference in v.
+        N iter_mut borrows *v mutably, and the for loop keeps this borrow until it ends.
+      i@b12_p1@L32:dot:acquire
+        T On each pass, i now holds the usize copied from the pair’s first field.
+        N On each pass, i now holds a usize.
+      e@b12_p1@L32:dot:acquire
+        T On each pass, e now holds the mutable reference moved from the pair’s second field.
+        N On each pass, e now holds a mutable reference.
+      v@b12_p0@L32:call:pass_by_mutable_reference
+        T iter_mut borrows *v mutably.
+        N iter_mut borrows *v mutably, and the for loop keeps this borrow until it ends.
+      enumerate>@L32:fn:call
+        T The result of iter_mut moves to enumerate. The result of enumerate moves to the for loop.
+        N 
+ 33 |         *e += i as i32;
+      i@b12_p1@L33-34:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      v@b12_p0@L33:dot:write_through_ref
+        T 
+        N This line changes *v through e.
+      i@b12_p1@L33:dot:duplicate
+        T On each pass, this copies the value in i.
+        N This only reads i.
+      e@b12_p1@L33:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *e. This is the last direct use of the current reference in e.
+        N This line changes *v through e.
+ 34 |     }
+      v@b12_p0@L34:dot:mutable_reacquire+hold_end
+        T After the loop, the mutable borrow of *v ends here. By the end of this reborrow, the function has finished using parameter v directly.
+        N The loop is over, so the mutable borrow of *v ends here.
+      i@b12_p1@L34:dot:owner_go_out_of_scope
+        T On each pass, i goes out of scope.
+        N i goes out of scope.
+      e@b12_p1@L34:dot:ref_go_out_of_scope
+        T On each pass, e goes out of scope.
+        N e goes out of scope.
+ 35 | }
+      v@b12_p0@L35:dot:ref_go_out_of_scope
+        T Parameter v goes out of scope when the function returns.
+        N v goes out of scope.
+ 36 | fn tail(v: &mut Vec<i32>) {
+      v@b13_p1@L36-37:line:full_privilege
+        T v holds a mutable reference here.
+        N v holds a mutable reference.
+      v@b13_p1@L36-37:bracket:full_privilege
+        T v is a mutable reference.
+        N v holds a mutable reference.
+      v@b13_p1@L36:dot:init_ref_param
+        T v receives a mutable reference from the caller.
+        N The caller passes a mutable reference as v.
+ 37 |     for e in v.iter_mut().rev().skip(1).take(2) {
+      v@b13_p1@L37-39:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through v.
+        N *v is borrowed mutably by the loop. Until the loop ends, you can’t use v.
+      e@b13_p2@L37-38:line:full_privilege
+        T e holds a mutable reference here.
+        N e is a mutable reference to *v.
+      v@b13_p1@L37-39:bracket:revoked_privilege
+        T v is a mutable reference.
+        N *v is borrowed mutably by the loop. Until the loop ends, you can’t use v.
+      e@b13_p2@L37-38:bracket:full_privilege
+        T e is a mutable reference.
+        N e is a mutable reference to *v.
+      v@b13_p1>e@b13_p2@L37:arrow:mutable_borrow
+        T 
+        N On each pass, e now holds a mutable reference.
+      v@b13_p1@L37:dot:mutable_lend+hold_end
+        T iter_mut borrows *v mutably. This is the last direct use of the caller’s reference in v.
+        N iter_mut borrows *v mutably, and the for loop keeps this borrow until it ends.
+      e@b13_p2@L37:dot:acquire
+        T On each pass, e now holds the mutable reference moved from the iterator’s next item.
+        N On each pass, e now holds a mutable reference.
+      v@b13_p1@L37:call:pass_by_mutable_reference
+        T iter_mut borrows *v mutably.
+        N iter_mut borrows *v mutably, and the for loop keeps this borrow until it ends.
+      take>@L37:fn:call
+        T The result of skip moves to take. The result of take moves to the for loop.
+        N 
+      rev>@L37:fn:call
+        T The result of iter_mut moves to rev.
+        N 
+      skip>@L37:fn:call
+        T The result of rev moves to skip.
+        N 
+ 38 |         *e += 1;
+      v@b13_p1@L38:dot:write_through_ref
+        T 
+        N This line changes *v through e.
+      e@b13_p2@L38:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *e. This is the last direct use of the current reference in e.
+        N This line changes *v through e.
+ 39 |     }
+      v@b13_p1@L39:dot:mutable_reacquire+hold_end
+        T After the loop, the mutable borrow of *v ends here. By the end of this reborrow, the function has finished using parameter v directly.
+        N The loop is over, so the mutable borrow of *v ends here.
+      e@b13_p2@L39:dot:ref_go_out_of_scope
+        T On each pass, e goes out of scope.
+        N e goes out of scope.
+ 40 | }
+      v@b13_p1@L40:dot:ref_go_out_of_scope
+        T Parameter v goes out of scope when the function returns.
+        N v goes out of scope.
+ 41 | fn main() {
+ 42 |     let mut t = Two { a: vec![1], b: vec![2], n: 0 };
+      t@L42-43:line:full_privilege
+        T t owns its Two.
+        N t owns a Two. You can read and change it.
+      t@L42:dot:acquire
+        T t now owns a Two. t.n receives a constant.
+        N t now owns a Two.
+      t.a@L42-43:line:full_privilege
+        T t.a owns its Vec.
+        N t.a owns a Vec. You can read and change it.
+      t.b@L42-43:line:full_privilege
+        T t.b owns its Vec.
+        N t.b owns a Vec. You can read and change it.
+      t.a@L42:dot:acquire
+        T t.a now holds a value moved from vec!’s result. t.a[0] receives a constant. The Vec from vec! goes into t.a.
+        N t.a gets its value as part of t.
+      t.b@L42:dot:acquire
+        T t.b now holds a value moved from vec!’s result. t.b[0] receives a constant. The Vec from vec! goes into t.b.
+        N t.b gets its value as part of t.
+ 43 |     t.add();
+      t@L43-44:line:full_privilege
+        T t owns its Two.
+        N t owns a Two. You can read and change it.
+      t@L43:dot:mutable_lend+mutable_reacquire
+        T add borrows t mutably (requires mut on t) until the call returns.
+        N add borrows t mutably, only on this line.
+      t@L43:call:pass_by_mutable_reference
+        T add borrows t mutably.
+        N add borrows t mutably, only on this line.
+      t.a@L43-44:line:full_privilege
+        T t.a owns its Vec.
+        N t.a owns a Vec. You can read and change it.
+      t.b@L43-44:line:full_privilege
+        T t.b owns its Vec.
+        N t.b owns a Vec. You can read and change it.
+      t.a@L43:dot:lent_with_parent
+        T The mutable borrow of t ends when add returns.
+        N add borrows t mutably, only on this line.
+      t.b@L43:dot:lent_with_parent
+        T The mutable borrow of t ends when add returns.
+        N add borrows t mutably, only on this line.
+ 44 |     t.bump();
+      t@L44-51:line:full_privilege
+        T t owns its Two.
+        N t owns a Two. You can read and change it.
+      t@L44:dot:mutable_lend+mutable_reacquire
+        T bump borrows t mutably (requires mut on t) until the call returns.
+        N bump borrows t mutably, only on this line.
+      t@L44:call:pass_by_mutable_reference
+        T bump borrows t mutably.
+        N bump borrows t mutably, only on this line.
+      t.a@L44-51:line:full_privilege
+        T t.a owns its Vec.
+        N t.a owns a Vec. You can read and change it.
+      t.b@L44-51:line:full_privilege
+        T t.b owns its Vec.
+        N t.b owns a Vec. You can read and change it.
+      t.a@L44:dot:lent_with_parent
+        T The mutable borrow of t ends when bump returns.
+        N bump borrows t mutably, only on this line.
+      t.b@L44:dot:lent_with_parent
+        T The mutable borrow of t ends when bump returns.
+        N bump borrows t mutably, only on this line.
+ 45 |     let mut p = vec![1];
+      p@L45-47:line:full_privilege
+        T p owns its Vec.
+        N p owns a Vec. You can read and change it.
+      p@L45:dot:acquire
+        T p now owns the new Vec and its 1 element.
+        N p gets the Vec that vec! returns.
+ 46 |     let mut q = vec![2];
+      q@L46-47:line:full_privilege
+        T q owns its Vec.
+        N q owns a Vec. You can read and change it.
+      q@L46:dot:acquire
+        T q now owns the new Vec and its 1 element.
+        N q gets the Vec that vec! returns.
+ 47 |     add(&mut p, &mut q);
+      p@L47-48:line:full_privilege
+        T p owns its Vec.
+        N p owns a Vec. You can read and change it.
+      q@L47-48:line:full_privilege
+        T q owns its Vec.
+        N q owns a Vec. You can read and change it.
+      p@L47:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of p starts here (requires mut on p). The mutable borrow of p ends when add returns.
+        N add borrows p mutably, only on this line.
+      q@L47:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of q starts here (requires mut on q). The mutable borrow of q ends when add returns.
+        N add borrows q mutably, only on this line.
+      p@L47:call:pass_by_mutable_reference
+        T 
+        N add borrows p mutably, only on this line. add borrows q mutably, only on this line.
+      q@L47:call:pass_by_mutable_reference
+        T 
+        N add borrows p mutably, only on this line. add borrows q mutably, only on this line.
+ 48 |     both(&mut p, &mut q);
+      p@L48-49:line:full_privilege
+        T p owns its Vec.
+        N p owns a Vec. You can read and change it.
+      q@L48-51:line:full_privilege
+        T q owns its Vec.
+        N q owns a Vec. You can read and change it.
+      p@L48:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of p starts here (requires mut on p). The mutable borrow of p ends when both returns.
+        N both borrows p mutably, only on this line.
+      q@L48:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of q starts here (requires mut on q). The mutable borrow of q ends when both returns.
+        N both borrows q mutably, only on this line.
+      p@L48:call:pass_by_mutable_reference
+        T 
+        N both borrows p mutably, only on this line. both borrows q mutably, only on this line.
+      q@L48:call:pass_by_mutable_reference
+        T 
+        N both borrows p mutably, only on this line. both borrows q mutably, only on this line.
+ 49 |     bump(&mut p);
+      p@L49-50:line:full_privilege
+        T p owns its Vec.
+        N p owns a Vec. You can read and change it.
+      p@L49:dot:mutable_lend+mutable_reacquire
+        T bump borrows p mutably (requires mut on p) until the call returns.
+        N bump borrows p mutably, only on this line.
+      p@L49:call:pass_by_mutable_reference
+        T bump borrows p mutably (requires mut on p).
+        N bump borrows p mutably, only on this line.
+ 50 |     tail(&mut p);
+      p@L50-51:line:full_privilege
+        T p owns its Vec.
+        N p owns a Vec. You can read and change it.
+      p@L50:dot:mutable_lend+mutable_reacquire
+        T tail borrows p mutably (requires mut on p) until the call returns.
+        N tail borrows p mutably, only on this line.
+      p@L50:call:pass_by_mutable_reference
+        T tail borrows p mutably (requires mut on p).
+        N tail borrows p mutably, only on this line.
+ 51 | }
+      p@L51:dot:owner_go_out_of_scope
+        T p goes out of scope. Its resource is dropped.
+        N p goes out of scope and its Vec is dropped.
+      q@L51:dot:owner_go_out_of_scope
+        T q goes out of scope. Its resource is dropped.
+        N q goes out of scope and its Vec is dropped.
+      t@L51:dot:owner_go_out_of_scope
+        T t goes out of scope. Its resource is dropped.
+        N t goes out of scope and its Two is dropped.
+      t.a@L51:dot:owner_go_out_of_scope
+        T t.a goes out of scope with t.
+        N t goes out of scope and t.a is dropped with it.
+      t.b@L51:dot:owner_go_out_of_scope
+        T t.b goes out of scope with t.
+        N t goes out of scope and t.b is dropped with it.
+ 52 | 

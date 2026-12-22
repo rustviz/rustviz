@@ -1,0 +1,55 @@
+  1 | fn next() -> Option<String> { None }
+  2 | 
+  3 | fn save(out: &mut Vec<(String, String)>, s: String) -> Option<()> {
+      out@L3-4:line:full_privilege
+        T out holds a mutable reference here.
+        N out holds a mutable reference.
+      s@L3-4:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      out@L3-4:bracket:full_privilege
+        T out is a mutable reference.
+        N out holds a mutable reference.
+      caller>s@L3:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      out@L3:dot:init_ref_param
+        T out receives a mutable reference from the caller.
+        N The caller passes a mutable reference as out.
+      s@L3:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+  4 |     out.push((s, next()?));
+      s>push@L4:arrow:move
+        T 
+        N s moves out here, into a value that is being built. You can’t use s after this.
+      out@L4:dot:mutable_lend+hold_end+mutable_reacquire+ref_go_out_of_scope+conditional_release
+        T This is the last direct use of the reference in out. The call needs a mutable reference to *out. When ? takes the early exit, the mutable borrow of *out ends here. When ? takes the early exit, by the end of this reborrow, the function has finished using parameter out directly. When ? succeeds, this call borrows *out mutably. When ? succeeds, the mutable borrow of *out ends when push returns. When ? succeeds, by the end of this reborrow, the function has finished using parameter out directly.
+        N push borrows *out mutably, only on this line.
+      s@L4:dot:move+owner_go_out_of_scope+owner_drop_if_try_returns
+        T This provides the value moved from s for the first field of push’s argument. s’s resource has moved. You can’t use s. This String value isn’t Copy.
+        N s moves out here, into a value that is being built. You can’t use s after this. When ? returns early, s goes out of scope. Its value moved out on L4, so nothing is dropped here.
+      (temporary)@L4:dot:acquire+move+owner_go_out_of_scope
+        T When ? takes the early exit, Rust drops this temporary here. When ? succeeds, this moves the success value for the second field of push’s argument. When ? succeeds, this provides the success value from ? for the second field of push’s argument.
+        N When ? returns early, the temporary String is dropped here.
+      out@L4:call:pass_by_mutable_reference
+        T 
+        N push borrows *out mutably, only on this line.
+      s>push@L4:fn:move
+        T push
+        N s moves out here, into a value that is being built. You can’t use s after this.
+      next>@L4:fn:call
+        T The result of next moves to the ? operator. If the option is None, ? returns None to the caller.
+        N 
+      ?@L4:fn:output#occ-4-68
+        T When ? succeeds, the value extracted by ? moves, leaving its old location empty.
+        N 
+  5 |     Some(())
+  6 | }
+      out@L6:dot:ref_go_out_of_scope
+        T Parameter out goes out of scope when the function returns.
+        N out goes out of scope.
+      s@L6:dot:owner_go_out_of_scope
+        T Parameter s goes out of scope when the function returns.
+        N s goes out of scope. Its value moved out on L4, so nothing is dropped here.
+  7 | 

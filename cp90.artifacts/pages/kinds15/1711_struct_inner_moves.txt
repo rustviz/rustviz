@@ -1,0 +1,908 @@
+  1 | // Known bug, from the closed 2.x fix PRs (cx/cx-text-b); kept as a RustViz 3 regression case.
+  2 | // Issue(s): #1711 (see known_bugs/README.md for what main draws wrong).
+  3 | struct P { a: [String; 2], q: Box<String>, z: String }
+  4 | 
+  5 | fn run(p: P) {
+      p@b8_p0@L5-6:line:full_privilege
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      caller>p@b8_p0@L5:arrow:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b8_p0@L5:dot:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b8_p0.a@L5-6:line:full_privilege
+        T p.a owns its array.
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b8_p0.q@L5-6:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b8_p0.z@L5-6:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+  6 |     let [x, _] = p.a;
+      x@b8_p0@L6-9:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      x@b8_p0@L6:dot:acquire
+        T x now holds a String moved from p.a[0].
+        N x gets the String from p.a[0].
+      p@b8_p0@L6-7:line:full_privilege
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b8_p0@L6:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b8_p0.a@L6-9:line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b8_p0.q@L6-7:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b8_p0.z@L6-9:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b8_p0.a>x@b8_p0@L6:arrow:move
+        T Move from p.a[0] to x.
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b8_p0.a@L6:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+  7 |     drop(*p.q);
+      p@b8_p0@L7-9:line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b8_p0@L7:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b8_p0.q@L7-9:line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b8_p0.q>drop@L7:arrow:move
+        T Move from *p.q to drop. This String value isn’t Copy.
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b8_p0.q@L7:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b8_p0.q>drop@L7:fn:move
+        T drop
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+  8 |     let n = 1;
+      n@L8-9:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n@L8:dot:acquire
+        T n now holds an i32.
+        N n now holds an i32.
+  9 | }
+      x@b8_p0@L9:dot:owner_go_out_of_scope
+        T x goes out of scope. Its resource is dropped.
+        N x goes out of scope and its String is dropped.
+      n@L9:dot:owner_go_out_of_scope
+        T n goes out of scope.
+        N n goes out of scope.
+      p@b8_p0@L9:dot:owner_go_out_of_scope
+        T Rust drops p.a[1] and p.z. *p.q was moved out.
+        N p goes out of scope. p.a[0] and *p.q moved out before. The rest of p is dropped.
+      p@b8_p0.a@L9:dot:owner_go_out_of_scope
+        T p.a goes out of scope with p.
+        N p.a goes out of scope with p.
+      p@b8_p0.q@L9:dot:owner_go_out_of_scope
+        T Rust runs the Box destructor for p.q here.
+        N p.q goes out of scope. *p.q moved out before, so only the empty Box is dropped.
+      p@b8_p0.z@L9:dot:owner_go_out_of_scope
+        T The value in p.z is dropped here.
+        N p.z goes out of scope and its String is dropped.
+ 10 | 
+ 11 | fn in_arm(p: P, c: bool) {
+      c@L11-12:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      caller>c@L11:arrow:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+      c@L11:dot:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+      p@b9_p1@L11-12:line:full_privilege
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      caller>p@b9_p1@L11:arrow:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b9_p1@L11:dot:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b9_p1.a@L11-12:line:full_privilege
+        T p.a owns its array.
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L11-12:line:full_privilege
+        T p.q owns its Box.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L11-12:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+ 12 |     if c {
+      c@L12-16:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      c@L12:dot:duplicate
+        T This copies the value in c.
+        N This only reads c.
+      p@b9_p1@L12-13:branch_line:full_privilege/side1
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege/side2
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege#2/side1
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege#2/side2
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege/bevel1
+        T This line tracks p in the if branch.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege/bevel2
+        T This line tracks p in the if branch.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-13:branch_line:full_privilege#2
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      p@b9_p1@L12-16:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      p@b9_p1@L12-16:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-13:branch_line:full_privilege/side1
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege/side2
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege#2/side1
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege#2/side2
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege/bevel1
+        T This line tracks p.a in the if branch.
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege/bevel2
+        T This line tracks p.a in the if branch.
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-13:branch_line:full_privilege#2
+        T p.a owns its [String; 2].
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      p@b9_p1.a@L12-16:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-14:branch_line:full_privilege/side1
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege/side2
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege#2/side1
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege#2/side2
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege/bevel1
+        T This line tracks p.q in the if branch.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege/bevel2
+        T This line tracks p.q in the if branch.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-14:branch_line:full_privilege#2
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      p@b9_p1.q@L12-16:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-15:branch_line:full_privilege/side1
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege/side2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege#2/side1
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege#2/side2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege/bevel1
+        T This line tracks p.z in the if branch.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege/bevel2
+        T This line tracks p.z in the if branch.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-15:branch_line:full_privilege#2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      p@b9_p1.z@L12-16:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+ 13 |         let [y, _] = p.a;
+      y@L13-16:line:full_privilege
+        T y owns its String.
+        N y owns a String. y isn’t mut, so you can’t change it.
+      y@L13:dot:acquire
+        T When c is true, y now holds a String moved from p.a[0].
+        N y gets the String from p.a[0].
+      p@b9_p1@L13-14:branch_line:full_privilege/side1
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L13-14:branch_line:full_privilege/side2
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L13-14:branch_line:full_privilege
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L13:dot:move
+        T 
+        N p.a[0] moves to y. You can’t use p as a whole after this.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit/side1
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit/side2
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit#2/side1
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit#2/side2
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit/bevel1
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit/bevel2
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a@L13-16:branch_line:full_privilege_uninit#2
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b9_p1.a>y@L13:arrow:move
+        T When c is true, move from p.a[0] to y.
+        N p.a[0] moves to y. You can’t use p as a whole after this.
+      p@b9_p1.a@L13:dot:move
+        T 
+        N p.a[0] moves to y. You can’t use p as a whole after this.
+ 14 |         drop(*p.q);
+      p@b9_p1@L14-15:branch_line:full_privilege/side1
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L14-15:branch_line:full_privilege/side2
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L14-15:branch_line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b9_p1@L14:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit/side1
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit/side2
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit#2/side1
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit#2/side2
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit/bevel1
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit/bevel2
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q@L14-16:branch_line:full_privilege_uninit#2
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b9_p1.q>drop@L14:arrow:move
+        T When c is true, move from *p.q to drop. This String value isn’t Copy.
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b9_p1.q@L14:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b9_p1.q>drop@L14:fn:move
+        T drop
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+ 15 |         println!("{}", p.z);
+      p@b9_p1@L15-16:branch_line:full_privilege/side1
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege/side2
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege#2/side1
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege#2/side2
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege/bevel1
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege/bevel2
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1@L15-16:branch_line:full_privilege#2
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1.z@L15-16:branch_line:full_privilege/side1
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege/side2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege#2/side1
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege#2/side2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege/bevel1
+        T This line tracks p.z in the if branch.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege/bevel2
+        T This line tracks p.z in the if branch.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15-16:branch_line:full_privilege#2
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b9_p1.z@L15:dot:static_lend+static_reacquire
+        T When c is true, the immutable borrow of p.z ends when the call in println! returns.
+        N println! borrows p.z immutably, only on this line.
+      p@b9_p1.z@L15:call:pass_by_static_reference
+        T When c is true, println! borrows p.z immutably for formatting.
+        N println! borrows p.z immutably, only on this line.
+ 16 |     }
+      c@L16-17:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      y@L16:dot:owner_go_out_of_scope
+        T When c is true, y goes out of scope. Its resource is dropped.
+        N y goes out of scope and its String is dropped.
+      p@b9_p1@L16-17:line:full_privilege
+        T p.a[0] and *p.q may have been moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q may have moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b9_p1.a@L16-17:line:full_privilege_uninit
+        T p.a[0] may have been moved out. You can’t use p.a as a whole.
+        N p.a[0] may have moved out, so you can’t use p.a as a whole.
+      p@b9_p1.q@L16-17:line:full_privilege_uninit
+        T *p.q may have been moved out. You can’t use p.q as a whole.
+        N *p.q may have moved out, so you can’t use p.q as a whole.
+      p@b9_p1.z@L16-17:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+ 17 | }
+      c@L17:dot:owner_go_out_of_scope
+        T Parameter c goes out of scope when the function returns.
+        N c goes out of scope.
+      p@b9_p1@L17:dot:owner_go_out_of_scope
+        T Rust drops the initialized fields of p separately. Rust drops p.a[1].
+        N p goes out of scope. What is left of it is dropped.
+      p@b9_p1.a@L17:dot:owner_go_out_of_scope
+        T Rust drops p.a[0] only if it still holds a value. Rust drops p.a[1].
+        N p.a goes out of scope with p.
+      p@b9_p1.q@L17:dot:owner_go_out_of_scope
+        T Rust checks a drop flag before dropping *p.q. Rust runs the Box destructor for p.q here.
+        N p.q goes out of scope. What is left of it is dropped.
+      p@b9_p1.z@L17:dot:owner_go_out_of_scope
+        T The value in p.z is dropped here.
+        N p.z goes out of scope and its String is dropped.
+ 18 | 
+ 19 | fn replace(mut p: P, next: P) {
+      p@b10_p2@L19-20:line:full_privilege
+        T p owns its P.
+        N p owns a P. You can read and change it.
+      caller>p@b10_p2@L19:arrow:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b10_p2@L19:dot:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b10_p2.a@L19-20:line:full_privilege
+        T p.a owns its array.
+        N p.a owns an array. You can read and change it.
+      p@b10_p2.q@L19-20:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. You can read and change it.
+      p@b10_p2.z@L19-20:line:full_privilege
+        T p.z owns its String here.
+        N p.z owns a String. You can read and change it.
+      next@L19-20:line:full_privilege
+        T next owns its P.
+        N next owns a P. next isn’t mut, so you can’t change it.
+      caller>next@L19:arrow:init_ref_param
+        T next receives a value from the caller.
+        N The caller moves a P into next. next owns it now.
+      next@L19:dot:init_ref_param
+        T next receives a value from the caller.
+        N The caller moves a P into next. next owns it now.
+      next.a@L19-20:line:full_privilege
+        T next.a owns its [String; 2].
+        N next.a owns an array. next isn’t mut, so you can’t change it.
+      next.q@L19-20:line:full_privilege
+        T next.q holds a value here.
+        N next.q owns a Box. next isn’t mut, so you can’t change it.
+      next.z@L19-20:line:full_privilege
+        T next.z owns its String.
+        N next.z owns a String. next isn’t mut, so you can’t change it.
+ 20 |     let [x, _] = p.a;
+      x@b10_p1@L20-24:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      x@b10_p1@L20:dot:acquire
+        T x now holds a String moved from p.a[0].
+        N x gets the String from p.a[0].
+      p@b10_p2@L20-21:line:full_privilege
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b10_p2@L20:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b10_p2.a@L20-22:line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b10_p2.q@L20-21:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. You can read and change it.
+      p@b10_p2.z@L20-22:line:full_privilege
+        T p.z owns its String here.
+        N p.z owns a String. You can read and change it.
+      p@b10_p2.a>x@b10_p1@L20:arrow:move
+        T Move from p.a[0] to x.
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b10_p2.a@L20:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      next@L20-22:line:full_privilege
+        T next owns its P.
+        N next owns a P. next isn’t mut, so you can’t change it.
+      next.a@L20-22:line:full_privilege
+        T next.a owns its [String; 2].
+        N next.a owns an array. next isn’t mut, so you can’t change it.
+      next.q@L20-22:line:full_privilege
+        T next.q holds a value here.
+        N next.q owns a Box. next isn’t mut, so you can’t change it.
+      next.z@L20-22:line:full_privilege
+        T next.z owns its String.
+        N next.z owns a String. next isn’t mut, so you can’t change it.
+ 21 |     drop(*p.q);
+      p@b10_p2@L21-22:line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b10_p2@L21:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b10_p2.q@L21-22:line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b10_p2.q>drop@L21:arrow:move
+        T Move from *p.q to drop. This String value isn’t Copy.
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b10_p2.q@L21:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b10_p2.q>drop@L21:fn:move
+        T drop
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+ 22 |     p = next;
+      p@b10_p2@L22-23:line:full_privilege
+        T p owns its P here, until it moves into drop on L23.
+        N p owns a P. You can read and change it.
+      p@b10_p2@L22:dot:acquire+owner_drop_at_reassign
+        T The remaining fields of p are dropped. *p.q was moved out. Rust drops p.a[1]. p now holds a P. p receives the value moved from next.
+        N p gets a new P. What was left of the old one is dropped.
+      p@b10_p2.a@L22-23:line:full_privilege
+        T p.a owns its [String; 2].
+        N p.a owns an array. You can read and change it.
+      p@b10_p2.q@L22-23:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. You can read and change it.
+      p@b10_p2.z@L22-23:line:full_privilege
+        T p.z owns its String here.
+        N p.z owns a String. You can read and change it.
+      p@b10_p2.a@L22:dot:owner_drop_at_reassign+acquire
+        T Moving the whole value carries the value from next.a into p.a.
+        N p.a gets a new value as part of p.
+      p@b10_p2.q@L22:dot:owner_drop_at_reassign+acquire
+        T Rust runs the Box destructor for the old value in p.q. Moving the whole value carries the value from next.q into p.q. Moving the whole value carries the value from *next.q into *p.q.
+        N p.q gets a new value as part of p.
+      p@b10_p2.z@L22:dot:owner_drop_at_reassign+acquire
+        T Rust drops the old value in p.z before replacing it. Moving the whole value carries the value from next.z into p.z.
+        N p.z gets a new value as part of p.
+      next>p@b10_p2@L22:arrow:move
+        T Move from next to p.
+        N next moves to p. You can’t use next after this.
+      next@L22:dot:move
+        T next’s resource has moved. You can’t use next. This P value isn’t Copy.
+        N next moves to p. You can’t use next after this.
+      next.a@L22:dot:move
+        T 
+        N next moves to p. next.a goes with it.
+      next.q@L22:dot:move
+        T 
+        N next moves to p. next.q goes with it.
+      next.z@L22:dot:move
+        T 
+        N next moves to p. next.z goes with it.
+ 23 |     drop(p);
+      p@b10_p2>drop@L23:arrow:move
+        T Move from p to drop.
+        N p moves into drop and is dropped here. You can’t use p after this.
+      p@b10_p2@L23:dot:move
+        T p’s resource has moved into drop. You can’t use p until you assign it a new value.
+        N p moves into drop and is dropped here. You can’t use p after this.
+      p@b10_p2>drop@L23:fn:move
+        T drop
+        N p moves into drop and is dropped here. You can’t use p after this.
+      p@b10_p2.a@L23:dot:move
+        T 
+        N p moves into drop and is dropped here. p.a goes with it.
+      p@b10_p2.q@L23:dot:move
+        T 
+        N p moves into drop and is dropped here. p.q goes with it.
+      p@b10_p2.z@L23:dot:move
+        T 
+        N p moves into drop and is dropped here. p.z goes with it.
+ 24 | }
+      x@b10_p1@L24:dot:owner_go_out_of_scope
+        T x goes out of scope. Its resource is dropped.
+        N x goes out of scope and its String is dropped.
+      p@b10_p2@L24:dot:owner_go_out_of_scope
+        T Parameter p goes out of scope when the function returns.
+        N p goes out of scope. Its value moved out on L23, so nothing is dropped here.
+      p@b10_p2.a@L24:dot:owner_go_out_of_scope
+        T 
+        N p goes out of scope. p.a moved out on L23 before, so it isn’t dropped here.
+      p@b10_p2.q@L24:dot:owner_go_out_of_scope
+        T 
+        N p.q goes out of scope. Its value moved out on L23, so nothing is dropped here.
+      p@b10_p2.z@L24:dot:owner_go_out_of_scope
+        T 
+        N p goes out of scope. p.z moved out on L23 before, so it isn’t dropped here.
+      next@L24:dot:owner_go_out_of_scope
+        T Parameter next goes out of scope when the function returns.
+        N next goes out of scope. Its value moved out on L22, so nothing is dropped here.
+      next.a@L24:dot:owner_go_out_of_scope
+        T 
+        N next goes out of scope. next.a moved out on L22 before, so it isn’t dropped here.
+      next.q@L24:dot:owner_go_out_of_scope
+        T 
+        N next goes out of scope. next.q moved out on L22 before, so it isn’t dropped here.
+      next.z@L24:dot:owner_go_out_of_scope
+        T 
+        N next goes out of scope. next.z moved out on L22 before, so it isn’t dropped here.
+ 25 | 
+ 26 | fn early(p: P, opt: Option<String>) -> Option<String> {
+      opt@L26-27:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      caller>opt@L26:arrow:init_ref_param
+        T opt receives a value from the caller.
+        N The caller moves an Option into opt. opt owns it now.
+      opt@L26:dot:init_ref_param
+        T opt receives a value from the caller.
+        N The caller moves an Option into opt. opt owns it now.
+      p@b11_p3@L26-27:line:full_privilege
+        T p owns its P.
+        N p owns a P. p isn’t mut, so you can’t change it.
+      caller>p@b11_p3@L26:arrow:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b11_p3@L26:dot:init_ref_param
+        T p receives a value from the caller.
+        N The caller moves a P into p. p owns it now.
+      p@b11_p3.a@L26-27:line:full_privilege
+        T p.a owns its array.
+        N p.a owns an array. p isn’t mut, so you can’t change it.
+      p@b11_p3.q@L26-27:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b11_p3.z@L26-27:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+ 27 |     let [x, _] = p.a;
+      opt@L27-29:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      x@b11_p2@L27-29:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      x@b11_p2@L27:dot:acquire
+        T x now holds a String moved from p.a[0].
+        N x gets the String from p.a[0].
+      p@b11_p3@L27-28:line:full_privilege
+        T p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.
+        N A part of p moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b11_p3@L27:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b11_p3.a@L27-29:line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b11_p3.q@L27-28:line:full_privilege
+        T p.q holds a value here.
+        N p.q owns a Box. p isn’t mut, so you can’t change it.
+      p@b11_p3.z@L27-29:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b11_p3.a>x@b11_p2@L27:arrow:move
+        T Move from p.a[0] to x.
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+      p@b11_p3.a@L27:dot:move
+        T 
+        N p.a[0] moves to x. You can’t use p as a whole after this.
+ 28 |     drop(*p.q);
+      p@b11_p3@L28-29:line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N A part of p may have moved out, so you can’t use p as a whole. You can still use p.q and p.z.
+      p@b11_p3@L28:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b11_p3.q@L28-29:line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b11_p3.q>drop@L28:arrow:move
+        T Move from *p.q to drop.
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b11_p3.q@L28:dot:move
+        T 
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+      p@b11_p3.q>drop@L28:fn:move
+        T drop
+        N *p.q moves into drop and is dropped here. You can’t use p as a whole after this.
+ 29 |     let result = opt?;
+      x@b11_p2@L29-31:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      result@L29-30:line:full_privilege
+        T result owns its String here.
+        N result owns a String. result isn’t mut, so you can’t change it.
+      opt@L29:dot:move+owner_go_out_of_scope
+        T opt’s resource has moved. You can’t use opt. The ? operator receives the value moved from opt. If the option is None, ? returns None to the caller. This Option value isn’t Copy.
+        N opt moves into the ?. You can’t use opt after this. When ? returns early, opt goes out of scope. Its value moved out on L29, so nothing is dropped here.
+      x@b11_p2@L29:dot:owner_go_out_of_scope
+        T When ? takes the early exit, x goes out of scope. Its resource is dropped.
+        N When ? returns early, x goes out of scope and its String is dropped.
+      result@L29:dot:acquire
+        T When ? succeeds, result now holds the value moved from the success payload of ?. When ? succeeds, the value extracted by ? moves to result, leaving its old location empty. When ? takes the early exit, execution leaves this scope without initializing result. When ? succeeds, this provides the success value from ? for result. This String value isn’t Copy.
+        N When ? succeeds, result gets the String inside Some.
+      p@b11_p3@L29-31:line:full_privilege
+        T p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.
+        N *p.q moved out, so you can’t use p as a whole. You can still use p.z.
+      p@b11_p3@L29:dot:owner_go_out_of_scope
+        T When ? takes the early exit, Rust drops p.a[1] and p.z. *p.q was moved out.
+        N When ? returns early, p goes out of scope. p.a[0] and *p.q moved out before. The rest of p is dropped.
+      p@b11_p3.a@L29-31:line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N p.a[0] moved out, so you can’t use p.a as a whole.
+      p@b11_p3.a@L29:branch_line:full_privilege_uninit
+        T p.a[0] was moved out, so you can’t use p.a as a whole.
+        N 
+      p@b11_p3.q@L29-31:line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N *p.q moved out, so you can’t use p.q as a whole.
+      p@b11_p3.q@L29:branch_line:full_privilege_uninit
+        T *p.q was moved out, so you can’t use p.q as a whole.
+        N 
+      p@b11_p3.z@L29-31:line:full_privilege
+        T p.z owns its String.
+        N p.z owns a String. p isn’t mut, so you can’t change it.
+      p@b11_p3.a@L29:dot:owner_go_out_of_scope
+        T 
+        N When ? returns early, p.a goes out of scope with p.
+      p@b11_p3.q@L29:dot:owner_go_out_of_scope
+        T When ? takes the early exit, Rust runs the Box destructor for p.q here.
+        N When ? returns early, p.q goes out of scope. *p.q moved out before, so only the empty Box is dropped.
+      p@b11_p3.z@L29:dot:owner_go_out_of_scope
+        T When ? takes the early exit, the value in p.z is dropped here.
+        N When ? returns early, p.z goes out of scope and its String is dropped.
+ 30 |     Some(result)
+      result>caller@L30:arrow:move
+        T Move from result to the String in the return value.
+        N result moves to the caller.
+      result@L30:dot:move
+        T result’s resource has moved. You can’t use result.
+        N result moves to the caller.
+ 31 | }
+      opt@L31:dot:owner_go_out_of_scope
+        T Parameter opt goes out of scope when the function returns.
+        N opt goes out of scope. Its value moved out on L29, so nothing is dropped here.
+      x@b11_p2@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, x goes out of scope. Its resource is dropped.
+        N x goes out of scope and its String is dropped.
+      result@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, result goes out of scope.
+        N result goes out of scope. Its value moved out on L30, so nothing is dropped here.
+      p@b11_p3@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, Rust drops p.a[1] and p.z. *p.q was moved out.
+        N p goes out of scope. p.a[0] and *p.q moved out before. The rest of p is dropped.
+      p@b11_p3.a@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, p.a goes out of scope with p.
+        N p.a goes out of scope with p.
+      p@b11_p3.q@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, Rust runs the Box destructor for p.q here.
+        N p.q goes out of scope. *p.q moved out before, so only the empty Box is dropped.
+      p@b11_p3.z@L31:dot:owner_go_out_of_scope
+        T When L29’s ? succeeds, the value in p.z is dropped here.
+        N p.z goes out of scope and its String is dropped.
+ 32 | 

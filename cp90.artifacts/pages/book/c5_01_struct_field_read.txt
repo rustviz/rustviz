@@ -1,0 +1,137 @@
+  1 | struct User {
+  2 |     active: bool,
+  3 |     username: String,
+  4 |     email: String,
+  5 |     sign_in_count: u64,
+  6 | }
+  7 | 
+  8 | fn main() {
+  9 |     let user1 = User {
+ 10 |         active: true,
+      user1.active@L10-14:line:full_privilege_uninit
+        T user1.active gets its value when Rust finishes constructing user1.
+        N 
+      user1.active@L10:dot:field_prepared
+        T user1.active gets its value when Rust finishes constructing user1.
+        N user1.active gets its value when user1 is complete, on L14.
+ 11 |         username: String::from("someusername123"),
+      String::from>user1.username@L11:arrow:move
+        T The value returned by String::from moves to user1.username.
+        N What String::from returns becomes user1.username.
+      user1.username@L11-14:line:full_privilege_uninit
+        T user1.username gets its value when Rust finishes constructing user1.
+        N 
+      user1.username@L11:dot:field_prepared
+        T user1.username gets its value when Rust finishes constructing user1.
+        N user1.username gets its value when user1 is complete, on L14.
+      String::from>user1.username@L11:fn:move
+        T String::from
+        N What String::from returns becomes user1.username.
+ 12 |         email: String::from("someone@example.com"),
+      String::from>user1.email@L12:arrow:move
+        T The value returned by String::from moves to user1.email.
+        N What String::from returns becomes user1.email.
+      user1.email@L12-14:line:full_privilege_uninit
+        T user1.email gets its value when Rust finishes constructing user1.
+        N 
+      user1.email@L12:dot:field_prepared
+        T user1.email gets its value when Rust finishes constructing user1.
+        N user1.email gets its value when user1 is complete, on L14.
+      String::from>user1.email@L12:fn:move
+        T String::from
+        N What String::from returns becomes user1.email.
+ 13 |         sign_in_count: 1,
+      user1.sign_in_count@L13-14:line:full_privilege_uninit
+        T user1.sign_in_count gets its value when Rust finishes constructing user1.
+        N 
+      user1.sign_in_count@L13:dot:field_prepared
+        T user1.sign_in_count gets its value when Rust finishes constructing user1.
+        N user1.sign_in_count gets its value when user1 is complete, on L14.
+ 14 |     };
+      user1@L14-15:line:full_privilege
+        T user1 owns its User.
+        N user1 owns a User. user1 isn’t mut, so you can’t change it.
+      user1@L14:dot:acquire
+        T user1 now owns a User.
+        N user1 now owns a User.
+      user1.active@L14-15:line:full_privilege
+        T user1.active holds a bool here.
+        N user1.active holds a bool. user1 isn’t mut, so you can’t change it.
+      user1.username@L14-15:line:full_privilege
+        T user1.username owns its String.
+        N user1.username owns a String. user1 isn’t mut, so you can’t change it.
+      user1.email@L14-15:line:full_privilege
+        T user1.email owns its String.
+        N user1.email owns a String. user1 isn’t mut, so you can’t change it.
+      user1.sign_in_count@L14-15:line:full_privilege
+        T user1.sign_in_count holds a u64 here.
+        N user1.sign_in_count holds a u64. user1 isn’t mut, so you can’t change it.
+      user1.active@L14:dot:acquire
+        T user1.active now holds a bool.
+        N user1.active gets its value as part of user1.
+      user1.username@L14:dot:acquire
+        T user1.username now owns a String moved from String::from’s result.
+        N user1.username gets its value as part of user1.
+      user1.email@L14:dot:acquire
+        T user1.email now owns a String moved from String::from’s result.
+        N user1.email gets its value as part of user1.
+      user1.sign_in_count@L14:dot:acquire
+        T user1.sign_in_count now holds a u64.
+        N user1.sign_in_count gets its value as part of user1.
+ 15 |     println!("{} {} {} {}", user1.active, user1.username, user1.email, user1.sign_in_count);
+      user1@L15-16:line:full_privilege
+        T user1 owns its User.
+        N user1 owns a User. user1 isn’t mut, so you can’t change it.
+      user1.active@L15-16:line:full_privilege
+        T user1.active holds a bool here.
+        N user1.active holds a bool. user1 isn’t mut, so you can’t change it.
+      user1.username@L15-16:line:full_privilege
+        T user1.username owns its String.
+        N user1.username owns a String. user1 isn’t mut, so you can’t change it.
+      user1.email@L15-16:line:full_privilege
+        T user1.email owns its String.
+        N user1.email owns a String. user1 isn’t mut, so you can’t change it.
+      user1.sign_in_count@L15-16:line:full_privilege
+        T user1.sign_in_count holds a u64 here.
+        N user1.sign_in_count holds a u64. user1 isn’t mut, so you can’t change it.
+      user1.active@L15:dot:static_lend+static_reacquire
+        T The immutable borrow of user1.active ends when the call in println! returns.
+        N println! borrows user1.active immutably, only on this line.
+      user1.username@L15:dot:static_lend+static_reacquire
+        T println! borrows user1.username immutably for formatting. The immutable borrow of user1.username ends when the call in println! returns.
+        N println! borrows user1.username immutably, only on this line.
+      user1.email@L15:dot:static_lend+static_reacquire
+        T println! borrows user1.email immutably for formatting. The immutable borrow of user1.email ends when the call in println! returns.
+        N println! borrows user1.email immutably, only on this line.
+      user1.sign_in_count@L15:dot:static_lend+static_reacquire
+        T println! borrows user1.sign_in_count immutably for formatting. The immutable borrow of user1.sign_in_count ends when the call in println! returns.
+        N println! borrows user1.sign_in_count immutably, only on this line.
+      user1.active@L15:call:pass_by_static_reference
+        T println! borrows user1.active immutably for formatting.
+        N println! borrows user1.active immutably, only on this line.
+      user1.email@L15:call:pass_by_static_reference
+        T println! borrows user1.email immutably for formatting.
+        N println! borrows user1.email immutably, only on this line.
+      user1.sign_in_count@L15:call:pass_by_static_reference
+        T println! borrows user1.sign_in_count immutably for formatting.
+        N println! borrows user1.sign_in_count immutably, only on this line.
+      user1.username@L15:call:pass_by_static_reference
+        T println! borrows user1.username immutably for formatting.
+        N println! borrows user1.username immutably, only on this line.
+ 16 | }
+      user1@L16:dot:owner_go_out_of_scope
+        T user1 goes out of scope. Its resource is dropped.
+        N user1 goes out of scope and its User is dropped.
+      user1.active@L16:dot:owner_go_out_of_scope
+        T user1.active goes out of scope with user1.
+        N user1.active goes out of scope with user1.
+      user1.username@L16:dot:owner_go_out_of_scope
+        T user1.username goes out of scope with user1.
+        N user1 goes out of scope and user1.username is dropped with it.
+      user1.email@L16:dot:owner_go_out_of_scope
+        T user1.email goes out of scope with user1.
+        N user1 goes out of scope and user1.email is dropped with it.
+      user1.sign_in_count@L16:dot:owner_go_out_of_scope
+        T user1.sign_in_count goes out of scope with user1.
+        N user1.sign_in_count goes out of scope with user1.
+ 17 | 

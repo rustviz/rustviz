@@ -1,0 +1,61 @@
+  1 | fn change(some_string: &mut String) {
+      some_string@L1-2:line:full_privilege
+        T some_string holds a mutable reference here.
+        N some_string holds a mutable reference.
+      some_string@L1-2:bracket:full_privilege
+        T some_string is a mutable reference.
+        N some_string holds a mutable reference.
+      some_string@L1:dot:init_ref_param
+        T some_string receives a mutable reference from the caller.
+        N The caller passes a mutable reference as some_string.
+  2 |     some_string.push_str(", world");
+      some_string@L2:dot:mutable_lend+mutable_reacquire+hold_end
+        T push_str borrows *some_string mutably until the call returns. This reborrow is the last direct use of parameter some_string.
+        N push_str borrows *some_string mutably, only on this line.
+      some_string@L2:call:pass_by_mutable_reference
+        T push_str borrows *some_string mutably.
+        N push_str borrows *some_string mutably, only on this line.
+  3 | }
+      some_string@L3:dot:ref_go_out_of_scope
+        T Parameter some_string goes out of scope when the function returns.
+        N some_string goes out of scope.
+  4 | 
+  5 | fn main() {
+  6 |     let mut s = String::from("hello");
+      s@L6-7:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      String::from>s@L6:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L6:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L6:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  7 |     change(&mut s);
+      s@L7-8:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      s@L7:dot:mutable_lend+mutable_reacquire
+        T change borrows s mutably (requires mut on s) until the call returns.
+        N change borrows s mutably, only on this line.
+      s@L7:call:pass_by_mutable_reference
+        T change borrows s mutably (requires mut on s).
+        N change borrows s mutably, only on this line.
+  8 |     println!("{}", s);
+      s@L8-9:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      s@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L8:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  9 | }
+      s@L9:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+ 10 | 

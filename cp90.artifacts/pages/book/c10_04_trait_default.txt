@@ -1,0 +1,111 @@
+  1 | trait Summary {
+  2 |     fn summarize(&self) -> String {
+      self@L2-4:line:partial_privilege
+        T self holds an immutable reference.
+        N self holds an immutable reference.
+      self@L2-4:bracket:partial_privilege
+        T self is an immutable reference.
+        N self holds an immutable reference.
+      self@L2:dot:init_ref_param
+        T self receives an immutable reference from the caller.
+        N The caller passes an immutable reference as self.
+  3 |         String::from("(Read more...)")
+      String::from>caller@L3:arrow:move
+        T The call to String::from supplies this function’s return value.
+        N The caller gets what String::from returns.
+      String::from>caller@L3:fn:move
+        T String::from
+        N 
+  4 |     }
+      self@L4:dot:ref_go_out_of_scope
+        T This function returns without using the caller’s reference in self.
+        N self goes out of scope.
+  5 | }
+  6 | 
+  7 | struct Article {
+  8 |     title: String,
+  9 | }
+ 10 | 
+ 11 | impl Summary for Article {}
+ 12 | 
+ 13 | fn main() {
+ 14 |     let a = Article { title: String::from("t") };
+      String::from>a.title@L14:arrow:move
+        T The value returned by String::from moves to a.title.
+        N What String::from returns becomes a.title.
+      a@L14-15:line:full_privilege
+        T a owns its Article.
+        N a owns an Article. a isn’t mut, so you can’t change it.
+      a@L14:dot:acquire
+        T a now owns an Article.
+        N a now owns an Article.
+      a.title@L14-15:line:full_privilege
+        T a.title owns its String.
+        N a.title owns a String. a isn’t mut, so you can’t change it.
+      a.title@L14:dot:acquire
+        T a.title now owns a String moved from String::from’s result.
+        N a.title gets its value as part of a.
+      String::from>a.title@L14:fn:move
+        T String::from
+        N What String::from returns becomes a.title.
+ 15 |     let s = a.summarize();
+      s@L15-16:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      summarize>s@L15:arrow:move
+        T s receives the value returned by summarize.
+        N s gets the String that summarize returns.
+      s@L15:dot:acquire
+        T s now owns a String.
+        N s gets the String that summarize returns.
+      summarize>s@L15:fn:move
+        T summarize
+        N s gets the String that summarize returns.
+      a@L15-16:line:full_privilege
+        T a owns its Article.
+        N a owns an Article. a isn’t mut, so you can’t change it.
+      a@L15:dot:static_lend+static_reacquire
+        T The immutable borrow of a ends when summarize returns.
+        N summarize borrows a immutably, only on this line.
+      a@L15:call:pass_by_static_reference
+        T summarize borrows a immutably.
+        N summarize borrows a immutably, only on this line.
+      a.title@L15-16:line:full_privilege
+        T a.title owns its String.
+        N a.title owns a String. a isn’t mut, so you can’t change it.
+      a.title@L15:dot:lent_with_parent
+        T The immutable borrow of a ends when summarize returns.
+        N summarize borrows a immutably, only on this line.
+ 16 |     println!("{} {}", s, a.title);
+      s@L16-17:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L16:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L16:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+      a@L16-17:line:full_privilege
+        T a owns its Article.
+        N a owns an Article. a isn’t mut, so you can’t change it.
+      a.title@L16-17:line:full_privilege
+        T a.title owns its String.
+        N a.title owns a String. a isn’t mut, so you can’t change it.
+      a.title@L16:dot:static_lend+static_reacquire
+        T println! borrows a.title immutably for formatting. The immutable borrow of a.title ends when the call in println! returns.
+        N println! borrows a.title immutably, only on this line.
+      a.title@L16:call:pass_by_static_reference
+        T println! borrows a.title immutably for formatting.
+        N println! borrows a.title immutably, only on this line.
+ 17 | }
+      s@L17:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      a@L17:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its Article is dropped.
+      a.title@L17:dot:owner_go_out_of_scope
+        T a.title goes out of scope with a.
+        N a goes out of scope and a.title is dropped with it.
+ 18 | 

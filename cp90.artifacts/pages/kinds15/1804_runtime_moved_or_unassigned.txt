@@ -1,0 +1,80 @@
+  1 | pub fn f(c: bool) {
+      c@L1-2:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      caller>c@L1:arrow:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+      c@L1:dot:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a bool as c.
+  2 |     let x: String;
+      c@L2-3:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+  3 |     if c {
+      c@L3-5:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      c@L3:dot:duplicate
+        T This copies the value in c.
+        N This only reads c.
+  4 |         x = String::new();
+      x@L4-5:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+      String::new>x@L4:arrow:move
+        T When c is true, the value returned by String::new moves to x.
+        N x now owns a String.
+      x@L4:dot:acquire
+        T When c is true, x now owns a String moved from String::new’s result.
+        N x now owns a String.
+      String::new>x@L4:fn:move
+        T String::new
+        N x now owns a String.
+  5 |         if let _ = () {
+      c@L5-7:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      x@L5-6:line:full_privilege
+        T x owns its String.
+        N x owns a String. x isn’t mut, so you can’t change it.
+  6 |             drop(x);
+      x>drop@L6:arrow:move
+        T When c is true, move from x to drop.
+        N x moves into drop and is dropped here. You can’t use x after this.
+      x@L6:dot:move
+        T When c is true, x’s resource has moved into drop. You can’t use x. This String value isn’t Copy.
+        N x moves into drop and is dropped here. You can’t use x after this.
+      x>drop@L6:fn:move
+        T drop
+        N x moves into drop and is dropped here. You can’t use x after this.
+  7 |         }
+      c@L7-8:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+  8 |     }
+      c@L8-10:line:full_privilege
+        T c holds a bool here.
+        N c holds a bool. c isn’t mut, so you can’t change it.
+      x@L8-10:line:full_privilege_uninit
+        T x may have been moved out on an earlier path, so you can’t read it here.
+        N x has a value on only some of the ways here, so you can’t use it.
+  9 |     let _k = 0;
+      _k@L9-10:line:full_privilege
+        T _k holds an i32 here.
+        N _k holds an i32. _k isn’t mut, so you can’t change it.
+      _k@L9:dot:acquire
+        T _k now holds an i32.
+        N _k now holds an i32.
+ 10 | }
+      c@L10:dot:owner_go_out_of_scope
+        T Parameter c goes out of scope when the function returns.
+        N c goes out of scope.
+      x@L10:dot:owner_go_out_of_scope
+        T The scope for x ends here. x goes out of scope. Nothing is left to drop.
+        N x goes out of scope. Nothing is left to drop.
+      _k@L10:dot:owner_go_out_of_scope
+        T _k goes out of scope.
+        N _k goes out of scope.
+ 11 | 

@@ -1,0 +1,94 @@
+  1 | fn main() {
+  2 |     let s = String::from("hello world");
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     let hello = &s[0..5];
+      s@L3-4:line:partial_privilege
+        T s is borrowed immutably through hello. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by hello. Until L5, you can read s but not change or move it.
+      hello@L3-5:line:partial_privilege
+        T hello holds an immutable reference here.
+        N hello is a &str into s.
+      hello@L3-5:bracket:partial_privilege
+        T hello is an immutable reference.
+        N hello is a &str into s.
+      s>hello@L3:arrow:static_borrow
+        T hello now holds an immutable reference into s.
+        N hello borrows s immutably until hello’s last use on L5.
+      s@L3:dot:static_lend
+        T Rust borrows s immutably for s[0..5] to supply hello.
+        N hello borrows s immutably until hello’s last use on L5.
+      hello@L3:dot:acquire
+        T hello now holds an immutable reference. Rust reborrows the reference to s[0..5] returned by indexing.
+        N hello borrows s immutably until hello’s last use on L5.
+      s@L3:call:pass_by_static_reference
+        T Rust borrows s immutably for s[0..5] to supply hello.
+        N hello borrows s immutably until hello’s last use on L5.
+  4 |     let world = &s[6..11];
+      s@L4-5:line:partial_privilege
+        T s is borrowed immutably through hello and world. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by hello. Until L5, you can read s but not change or move it.
+      world@L4-5:line:partial_privilege
+        T world holds an immutable reference here.
+        N world is a &str into s.
+      world@L4-5:bracket:partial_privilege
+        T world is an immutable reference.
+        N world is a &str into s.
+      s>world@L4:arrow:static_borrow
+        T world now holds an immutable reference into s.
+        N world borrows s immutably until world’s last use on L5.
+      s@L4:dot:static_lend
+        T Rust borrows s immutably for s[6..11] to supply world.
+        N world borrows s immutably until world’s last use on L5.
+      world@L4:dot:acquire
+        T world now holds an immutable reference. Rust reborrows the reference to s[6..11] returned by indexing.
+        N world borrows s immutably until world’s last use on L5.
+      s@L4:call:pass_by_static_reference
+        T Rust borrows s immutably for s[6..11] to supply world.
+        N world borrows s immutably until world’s last use on L5.
+  5 |     println!("{} {}", hello, world);
+      s@L5-6:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      hello>s@L5:arrow:static_die
+        T The immutable borrow of s used for hello ends when the call in println! returns.
+        N hello isn’t used after this, so the immutable borrow of s ends here.
+      world>s@L5:arrow:static_die
+        T The immutable borrow of s used for world ends when the call in println! returns.
+        N world isn’t used after this, so the immutable borrow of s ends here.
+      s@L5:dot:static_reacquire
+        T The immutable borrow of s used for hello ends when the call in println! returns. The immutable borrow of s used for world ends when the call in println! returns.
+        N hello isn’t used after this, so the immutable borrow of s ends here. world isn’t used after this, so the immutable borrow of s ends here.
+      hello@L5:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in hello. The immutable borrow of hello ends when the call in println! returns.
+        N println! borrows hello immutably, only on this line. hello isn’t used after this, so the immutable borrow of s ends here.
+      world@L5:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in world. println! borrows world immutably for formatting. The immutable borrow of world ends when the call in println! returns.
+        N println! borrows world immutably, only on this line. world isn’t used after this, so the immutable borrow of s ends here.
+      hello@L5:call:pass_by_static_reference
+        T println! borrows hello immutably for formatting.
+        N println! borrows hello immutably, only on this line.
+      world@L5:call:pass_by_static_reference
+        T println! borrows world immutably for formatting.
+        N println! borrows world immutably, only on this line.
+  6 | }
+      s@L6:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      hello@L6:dot:ref_go_out_of_scope
+        T hello goes out of scope.
+        N hello goes out of scope.
+      world@L6:dot:ref_go_out_of_scope
+        T world goes out of scope.
+        N world goes out of scope.
+  7 | 

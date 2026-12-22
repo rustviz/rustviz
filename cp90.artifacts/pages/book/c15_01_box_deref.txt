@@ -1,0 +1,67 @@
+  1 | fn main() {
+  2 |     let x = 5;
+      x@L2-3:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x@L2:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  3 |     let y = Box::new(x);
+      x@L3-4:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L3-4:line:full_privilege
+        T y owns its Box.
+        N y owns a Box. y isn’t mut, so you can’t change it.
+      Box::new>y@L3:arrow:move
+        T y receives the value returned by Box::new.
+        N y gets the Box that Box::new returns.
+      x>Box::new@L3:arrow:copy
+        T Copy from x to Box::new. x’s type is Copy, so you can still use x.
+        N Box::new gets a copy of x.
+      x@L3:dot:duplicate
+        T Copy from x to Box::new.
+        N Box::new gets a copy of x.
+      y@L3:dot:acquire
+        T y now owns a Box.
+        N y gets the Box that Box::new returns.
+      Box::new>y@L3:fn:move
+        T Box::new
+        N y gets the Box that Box::new returns.
+      x>Box::new@L3:fn:copy
+        T Box::new
+        N Box::new gets a copy of x.
+  4 |     assert_eq!(5, x);
+      x@L4-5:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L4-5:line:full_privilege
+        T y owns its Box.
+        N y owns a Box. y isn’t mut, so you can’t change it.
+      x@L4:dot:static_lend+static_reacquire+conditional_release
+        T assert_eq! borrows x immutably and copies its value for the right operand. The immutable borrow of x ends here.
+        N assert_eq! borrows x immutably, only on this line.
+      x@L4:call:pass_by_static_reference
+        T assert_eq! borrows x immutably and copies its value for the right operand.
+        N assert_eq! borrows x immutably, only on this line.
+  5 |     assert_eq!(5, *y);
+      x@L5-6:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      y@L5-6:line:full_privilege
+        T y owns its Box.
+        N y owns a Box. y isn’t mut, so you can’t change it.
+      y@L5:dot:static_lend+static_reacquire+conditional_release
+        T assert_eq! borrows *y immutably and copies its value for the right operand. The immutable borrow of *y ends here.
+        N assert_eq! borrows *y immutably, only on this line.
+      y@L5:call:pass_by_static_reference
+        T assert_eq! borrows *y immutably and copies its value for the right operand.
+        N assert_eq! borrows *y immutably, only on this line.
+  6 | }
+      x@L6:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@L6:dot:owner_go_out_of_scope
+        T y goes out of scope. Its resource is dropped.
+        N y goes out of scope and its Box is dropped.
+  7 | 

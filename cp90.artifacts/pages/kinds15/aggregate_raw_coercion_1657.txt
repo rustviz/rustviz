@@ -1,0 +1,71 @@
+  1 | fn main() {
+  2 |     let mut x = 0;
+      x@L2-3:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@L2:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  3 |     let source = &mut x;
+      x@L3-5:line:revoked_privilege
+        T x is mutably borrowed through source. You can’t use x directly here.
+        N x is borrowed mutably by source. Until L5, you can’t use x.
+      source@L3-5:line:full_privilege
+        T source holds a mutable reference here.
+        N source is a mutable reference to x.
+      source@L3-5:bracket:full_privilege
+        T source is a mutable reference to x. You can read and change x through source.
+        N source is a mutable reference to x.
+      x>source@L3:arrow:mutable_borrow
+        T source receives a mutable reference to x (requires mut on x).
+        N source borrows x mutably until source’s last use on L5.
+      x@L3:dot:mutable_lend
+        T source receives a mutable reference to x (requires mut on x).
+        N source borrows x mutably until source’s last use on L5.
+      source@L3:dot:acquire+mutable_borrow
+        T source now holds a mutable reference.
+        N source borrows x mutably until source’s last use on L5.
+  4 |     let ptr: Option<*const i32> = Some(source);
+      ptr@L4-6:line:full_privilege
+        T ptr owns its Option here. This value’s type implements Copy.
+        N ptr holds an Option. ptr isn’t mut, so you can’t change it.
+      ptr@L4:dot:acquire
+        T ptr now holds the Some variant with 1 field. Rust converts the reference in source to *const i32 for that field.
+        N ptr now holds an Option.
+  5 |     *source = 3;
+      x@L5-7:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      source>x@L5:arrow:mutable_die
+        T The mutable borrow of x created for source ends here.
+        N source isn’t used after this, so the mutable borrow of x ends here.
+      x@L5:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of x created for source ends here. This writes a new value to x through source.
+        N This line changes x through source. source isn’t used after this, so the mutable borrow of x ends here.
+      source@L5:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *source. This is the last direct use of the current reference in source.
+        N This line changes x through source. source isn’t used after this, so the mutable borrow of x ends here.
+  6 |     std::hint::black_box(ptr);
+      ptr@L6-7:line:full_privilege
+        T ptr owns its Option here. This value’s type implements Copy.
+        N ptr holds an Option. ptr isn’t mut, so you can’t change it.
+      ptr>std::hint::black_box@L6:arrow:copy
+        T Copy from ptr to black_box. ptr’s type is Copy, so you can still use ptr.
+        N std::hint::black_box gets a copy of ptr.
+      ptr@L6:dot:duplicate
+        T Copy from ptr to black_box.
+        N std::hint::black_box gets a copy of ptr.
+      ptr>std::hint::black_box@L6:fn:copy
+        T std::hint::black_box
+        N std::hint::black_box gets a copy of ptr.
+  7 | }
+      x@L7:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      source@L7:dot:ref_go_out_of_scope
+        T source goes out of scope.
+        N source goes out of scope.
+      ptr@L7:dot:owner_go_out_of_scope
+        T ptr goes out of scope.
+        N ptr goes out of scope.
+  8 | 

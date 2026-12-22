@@ -1,0 +1,144 @@
+  1 | fn edit(kind: u8) {
+      kind@L1-2:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      caller>kind@L1:arrow:init_ref_param
+        T kind receives a value from the caller.
+        N The caller passes a u8 as kind.
+      kind@L1:dot:init_ref_param
+        T kind receives a value from the caller.
+        N The caller passes a u8 as kind.
+  2 |     let mut scores = vec![1, 2];
+      kind@L2-5:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L2-3:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      scores@L2:dot:acquire
+        T scores now owns the new Vec and its 2 elements.
+        N scores gets the Vec that vec! returns.
+  3 |     let it = scores.iter();
+      scores@L3-4:line:partial_privilege
+        T scores is borrowed immutably through it. You can read scores, but can’t move it, assign to it or borrow it mutably.
+        N scores is borrowed immutably by it. Until L4, you can read scores but not change or move it.
+      it@L3-4:line:full_privilege
+        T it owns its Iter.
+        N it holds an Iter that borrows scores.
+      iter>it@L3:arrow:move
+        T it receives the value returned by iter.
+        N it gets the Iter that iter returns. It borrows scores, so that stays borrowed while it is used.
+      scores>it@L3:arrow:static_borrow
+        T iter borrows scores immutably.
+        N it gets the Iter that iter returns. It borrows scores, so that stays borrowed while it is used.
+      scores@L3:dot:static_lend
+        T iter borrows scores immutably.
+        N iter borrows scores immutably, and it keeps this borrow until it’s last use on L4.
+      it@L3:dot:acquire
+        T it now owns an Iter. In iter’s signature, the receiver shares a lifetime with the return type.
+        N it gets the Iter that iter returns. It borrows scores, so that stays borrowed while it is used.
+      scores@L3:call:pass_by_static_reference
+        T iter borrows scores immutably.
+        N iter borrows scores immutably, and it keeps this borrow until it’s last use on L4.
+      iter>it@L3:fn:move
+        T iter
+        N it gets the Iter that iter returns. It borrows scores, so that stays borrowed while it is used.
+  4 |     println!("{}", it.len());
+      scores@L4-5:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L4-5:line:full_privilege
+        T it owns its Iter.
+        N it isn’t used any more.
+      it>scores@L4:arrow:static_die
+        T The immutable borrow of scores ends when len returns.
+        N it isn’t used after this, so the immutable borrow of scores ends here.
+      scores@L4:dot:static_reacquire
+        T The immutable borrow of scores ends when len returns.
+        N it isn’t used after this, so the immutable borrow of scores ends here.
+      it@L4:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of it ends when len returns.
+        N len borrows it immutably, only on this line. it isn’t used after this, so the immutable borrow of scores ends here.
+      it@L4:call:pass_by_static_reference
+        T len borrows it immutably. println! borrows len’s result immutably for formatting.
+        N len borrows it immutably, only on this line.
+  5 |     match kind {
+      kind@L5-6:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L5-6:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L5-6:line:full_privilege
+        T it owns its Iter.
+        N it isn’t used any more.
+      kind@L5:dot:test_read#occ-3-135
+        T This test reads kind by copying it. It doesn’t move kind.
+        N 
+  6 |         0 => scores.push(3),
+      kind@L6-7:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L6-7:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L6-7:line:full_privilege
+        T it owns its Iter. You can’t use it after push on L6. That would keep scores immutably borrowed across the call.
+        N it isn’t used any more.
+      scores@L6:dot:mutable_lend+mutable_reacquire
+        T In the 0 arm, push(3) borrows scores mutably (requires mut on scores) until the call returns.
+        N push borrows scores mutably, only on this line.
+      scores@L6:call:pass_by_mutable_reference
+        T In the 0 arm, push(3) borrows scores mutably.
+        N push borrows scores mutably, only on this line.
+  7 |         1 => println!("one"),
+      kind@L7-8:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L7-8:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L7-8:line:full_privilege
+        T it owns its Iter.
+        N it isn’t used any more.
+  8 |         _ => println!("many"),
+      kind@L8-9:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L8-9:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L8-9:line:full_privilege
+        T it owns its Iter. You can’t use it after push on L6. That would keep scores immutably borrowed across the call.
+        N it isn’t used any more.
+  9 |     }
+      kind@L9-11:line:full_privilege
+        T kind holds a u8 here.
+        N kind holds a u8. kind isn’t mut, so you can’t change it.
+      scores@L9-10:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      it@L9-11:line:full_privilege
+        T it owns its Iter. You can’t use it after push on L6. That would keep scores immutably borrowed across the call.
+        N it isn’t used any more.
+ 10 |     println!("{}", scores.len());
+      scores@L10-11:line:full_privilege
+        T scores owns its Vec.
+        N scores owns a Vec. You can read and change it.
+      scores@L10:dot:static_lend+static_reacquire
+        T The immutable borrow of scores ends when len returns.
+        N len borrows scores immutably, only on this line.
+      scores@L10:call:pass_by_static_reference
+        T len borrows scores immutably. println! borrows len’s result immutably for formatting.
+        N len borrows scores immutably, only on this line.
+ 11 | }
+      kind@L11:dot:owner_go_out_of_scope
+        T Parameter kind goes out of scope when the function returns.
+        N kind goes out of scope.
+      scores@L11:dot:owner_go_out_of_scope
+        T scores goes out of scope. Its resource is dropped.
+        N scores goes out of scope and its Vec is dropped.
+      it@L11:dot:owner_go_out_of_scope
+        T it goes out of scope.
+        N it goes out of scope.
+ 12 | 

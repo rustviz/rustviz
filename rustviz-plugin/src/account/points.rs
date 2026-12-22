@@ -193,6 +193,9 @@ impl<'tcx> Account<'_, 'tcx> {
         if self.tcx.trait_of_assoc(def).is_some() && own.is_some_and(|t| t.ty_adt_def().is_some_and(|d| d.did().is_local())) { return None; }
         Some(def)
     }
+    fn collection(&self, q: &PlaceId) -> bool {
+        self.ty(q).and_then(|t| t.ty_adt_def()).is_some_and(|d| ["Vec", "VecDeque", "HashMap", "BTreeMap", "HashSet", "BTreeSet", "BinaryHeap", "LinkedList"].contains(&self.tcx.item_name(d.did()).as_str()))
+    }
     /// What a call can put into the places it gets mutably.
     fn called_with(&self, m: &mut Map, b: BasicBlock) {
         let TerminatorKind::Call { func, args, .. } = &self.body[b].terminator().kind else { return };
@@ -209,6 +212,9 @@ impl<'tcx> Account<'_, 'tcx> {
             for t in to {
                 let (To::At(q) | To::In(q)) = t else { continue };
                 let (l, k) = key(&q);
+                // (Only a collection has room for one thing more.)
+                let room = self.collection(&q);
+                if library.is_none() || !room { m.entry((l, k)).or_default().insert(To::Unknown); continue; }
                 if gives { for ((o, e), s) in m.iter_mut() { if *o == l && covers(&k, e) && !s.is_empty() { s.insert(To::Tied); } } }
                 // Each thing it brings is one more thing to hold.
                 for x in &brings {
@@ -230,10 +236,25 @@ impl<'tcx> Account<'_, 'tcx> {
         let unknown = Some((dest.clone(), vec![(vec![], BTreeSet::from([To::Tied]))]));
         if self.library(func, args).is_none() { return unknown; }
         let mut out = BTreeSet::new();
+        let mut parts: Vec<(Vec<K>, BTreeSet<To>)> = vec![];
+        let inside: Vec<Ty<'tcx>> = ty.walk().filter_map(|g| match g.kind() { GenericArgKind::Type(t) if t != ty => Some(self.tcx.erase_and_anonymize_regions(t)), _ => None }).collect();
         for a in args {
             let t = a.node.ty(&self.body.local_decls, self.tcx);
+            // (`iter.map(closure)`: the result is made of both.)
+            if ty.ty_adt_def().is_some() && !t.is_ref() && inside.contains(&self.tcx.erase_and_anonymize_regions(t)) {
+                for (_, s) in self.value(m, &a.node) { parts.push((vec![K::Element(parts.len() as u64)], s)); }
+                continue;
+            }
             if matches!(t.kind(), TyKind::Closure(..) | TyKind::FnDef(..) | TyKind::FnPtr(..)) { return unknown; }
             for (_, s) in self.value(m, &a.node) {
+                // (`iter.next()`: not into the iterator, into what that one goes over.)
+                let s: BTreeSet<To> = s.into_iter().flat_map(|x| match &x {
+                    To::At(q) if t.is_ref() && !self.collection(q) && self.ty(q).is_some_and(refers) => {
+                        let inner: BTreeSet<To> = self.contents(m, q).into_iter().flatten().collect();
+                        if inner.is_empty() { BTreeSet::from([x]) } else { inner }
+                    }
+                    _ => BTreeSet::from([x]),
+                }).collect();
                 out.extend(s.into_iter().map(|x| match x {
                     To::At(q) if !t.is_ref() && self.ty(&q).is_some_and(|q| ty.walk().any(|g| matches!(g.kind(), GenericArgKind::Type(r)
                         if r.builtin_deref(true).is_some_and(|r| self.tcx.erase_and_anonymize_regions(r) == q)))) => To::At(q),
@@ -243,8 +264,8 @@ impl<'tcx> Account<'_, 'tcx> {
             }
         }
         // (`Vec::new()`: nothing came in, so nothing is in it.)
-        if out.is_empty() { return Some((dest, vec![])); }
-        Some((dest, vec![(vec![], out)]))
+        if !out.is_empty() { parts.push((if parts.is_empty() { vec![] } else { vec![K::Element(parts.len() as u64)] }, out)); }
+        Some((dest, parts))
     }
 
     /// The locals whose references can come into these.
@@ -263,8 +284,9 @@ impl<'tcx> Account<'_, 'tcx> {
                         Rvalue::Use(op, ..) | Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => take(op),
                         Rvalue::Aggregate(_, ops) => ops.iter().for_each(take),
                         Rvalue::CopyForDeref(p) => { s.insert(p.local); }
-                        // (Only a reborrow asks what another reference points to.)
-                        Rvalue::Ref(_, _, p) if p.projection.iter().any(|x| matches!(x, rustc_middle::mir::ProjectionElem::Deref)) => { s.insert(p.local); }
+                        // (A reborrow asks what the other reference points to, a call
+                        // what lies in the place it gets.)
+                        Rvalue::Ref(_, _, p) if p.projection.iter().any(|x| matches!(x, rustc_middle::mir::ProjectionElem::Deref)) || refers(p.ty(&self.body.local_decls, self.tcx).ty) => { s.insert(p.local); }
                         _ => {}
                     }
                 }

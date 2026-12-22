@@ -1,0 +1,208 @@
+[1] c4_12_move_then_reassign s@b4_p1@L8:dot:acquire
+   today : s owns a String from String::from again after the move (requires mut on s). This write runs no destructor for s.
+   better: E: s gets a new String. The old one moved into takes, so there is nothing to drop here. B: s gets a new String. Nothing old to drop.
+   TRIAL : s gets a new String. The old one moved out on L7, so there is nothing to drop.
+[2] c13_03_fnmut_counter count@L3:dot:mutable_lend+closure_write
+   today : The FnMut closure writes to count through its captured mutable reference.
+   better: E: Creating the closure borrows count mutably. The body, count += 1, runs only when inc is called. B: count borrowed for inc (mutable).
+   TRIAL : The closure inc borrows count mutably until inc’s last use on L5.
+[3] c13_03_fnmut_counter count@L5:dot:mutable_reacquire
+   today : The mutable borrow of count ends when inc returns.
+   better: This is the last use of inc, so the mutable borrow of count ends here.
+   TRIAL : inc isn’t used after this, so the mutable borrow of count ends here.
+[4] c13_03_fnmut_counter inc>count@L5:arrow:mutable_die
+   today : The mutable borrow of count ends when inc returns.
+   better: This is the last use of inc, so the mutable borrow of count ends here.
+   TRIAL : inc isn’t used after this, so the mutable borrow of count ends here.
+[5] c13_12_closure_borrow_then_use list@L5:dot:static_reacquire
+   today : The immutable borrow of list ends when only_borrows returns.
+   better: This is the last use of only_borrows, so the immutable borrow of list ends here.
+   TRIAL : only_borrows isn’t used after this, so the immutable borrow of list ends here.
+[6] c13_12_closure_borrow_then_use only_borrows>list@L5:arrow:static_die
+   today : The immutable borrow of list ends when only_borrows returns.
+   better: This is the last use of only_borrows, so the immutable borrow of list ends here.
+   TRIAL : only_borrows isn’t used after this, so the immutable borrow of list ends here.
+[7] c13_10_iter_next v1@L5:dot:static_reacquire+conditional_release
+   today : The immutable borrow of v1 ends here.
+   better: This is the last use of v1_iter, so the immutable borrow of v1 ends here.
+   TRIAL : v1_iter isn’t used after this, so the immutable borrow of v1 ends here.
+[8] c13_12_closure_borrow_then_use list@L4:dot:static_lend+static_reacquire
+   today : The immutable borrow of list ends when the call in println! returns.
+   better: println!'s own borrow of list ends when the call returns. list stays borrowed through only_borrows.
+   TRIAL : println! borrows list immutably, only on this line. list stays borrowed through only_borrows.
+[9] c13_12_closure_borrow_then_use list@L3:dot:static_lend+closure_body_borrow
+   today : Inside the closure, println! borrows the captured list immutably for formatting. Inside the closure, the immutable borrow of the captured list ends when the call in println! returns.
+   better: The closure borrows list immutably. The borrow lasts until the last use of only_borrows, on L5. The body runs only when only_borrows is called.
+   TRIAL : The closure only_borrows borrows list immutably until only_borrows’s last use on L5.
+[10] c15_03_ref_deref x@L4:dot:static_lend+static_reacquire+conditional_release
+   today : assert_eq! borrows x immutably and copies its value for the right operand. The immutable borrow of x ends here.
+   better: assert_eq! borrows x immutably. That borrow ends on this line; x stays borrowed through y.
+   TRIAL : assert_eq! borrows x immutably, only on this line. x stays borrowed through y.
+[11] c13_02_fnonce_move_return f@L4:dot:move
+   today : f’s resource has moved. You can’t use f.
+   better: Calling f gives away the String it holds, so the call uses f up. You can call f only once.
+   TRIAL : Calling f uses it up, so you can call it only once.
+[12] c15_05_rc_strong_count b@L5:dot:acquire
+   today : b now owns an Rc.
+   better: b is a second Rc for the same value. a and b now share it; the value is dropped with the last Rc.
+   TRIAL : b is one more Rc for the same value. The value itself isn’t cloned.
+[13] c15_06_rc_method_clone b@L5:dot:acquire
+   today : b now owns an Rc.
+   better: b is a second Rc for the same String. The String itself is not cloned.
+   TRIAL : b is one more Rc for the same value. The value itself isn’t cloned.
+[14] c15_08_rc_refcell a@L6:dot:acquire
+   today : a now owns an Rc.
+   better: a is a second Rc for the same RefCell. value and a now share it.
+   TRIAL : a is one more Rc for the same value. The value itself isn’t cloned.
+[15] c15_04_mybox_deref_coercion m@L18:call:pass_by_static_reference
+   today : The call borrows m immutably to supply a reference for name in hello.
+   better: &m is a reference to a MyBox, but hello wants a &str. Rust gets it by calling deref on m (L7) and then on the String. m stays borrowed until hello returns.
+   TRIAL : This line borrows m immutably.
+[16] c15_09_drop_early c@L13:dot:move
+   today : c’s resource has moved into drop. You can’t use c. This CustomSmartPointer value isn’t Copy.
+   better: c moves into drop, and its value is dropped there. You can’t use c after this, and nothing is left to drop at the end of main.
+   TRIAL : c moves into drop and is dropped here. You can’t use c after this.
+[17] c10_08_generic_by_value t@L5:dot:owner_go_out_of_scope
+   today : t goes out of scope. Its value is dropped.
+   better: t goes out of scope. If T is a type that needs a drop, such as String, the value is dropped here.
+   TRIAL : t goes out of scope. If its value needs a drop, it is dropped here.
+[18] c13_05_closure_to_fn f@L3:dot:owner_go_out_of_scope
+   today : f goes out of scope. Its value is dropped.
+   better: f goes out of scope. If the closure owns something that needs a drop, it is dropped here.
+   TRIAL : f goes out of scope. If its value needs a drop, it is dropped here.
+[19] c10_02_generic_struct_method self.x>caller@L8:arrow:static_borrow
+   today : This function takes an immutable reference to self.x and returns an immutable reborrow.
+   better: The caller gets back an immutable reference into self, so the Point stays borrowed while the result is used.
+   TRIAL : The caller gets back an immutable reference into self.x, so self stays borrowed while the result is used.
+[20] c15_04_mybox_deref_coercion self.0>caller@L8:arrow:static_borrow
+   today : This function takes an immutable reference to self.0 and returns an immutable reborrow.
+   better: The caller gets back an immutable reference into self, so the MyBox stays borrowed while the result is used.
+   TRIAL : The caller gets back an immutable reference into self.0, so self stays borrowed while the result is used.
+[21] c5_09_can_hold self@L8:dot:hold_end
+   today : The function won’t use self directly after either branch. When self.width &gt; other.width, this is the last direct use of the current reference in self.
+   better: This line is the last use of self. self.height is read only when self.width > other.width is true.
+   TRIAL : This only reads self.width. When self.width > other.width is true, this only reads self.height.
+[22] c5_09_can_hold other@L8:dot:hold_end
+   today : The function won’t use other directly after either branch. When self.width &gt; other.width, this is the last direct use of the current reference in other.
+   better: This line is the last use of other. other.height is read only when self.width > other.width is true.
+   TRIAL : This only reads other.width. When self.width > other.width is true, this only reads other.height.
+[23] c5_11_derive_debug rect1@L10
+   today : (no mark on L10)
+   better: rect1 is still usable: println! on L9 only borrowed it. This copies rect1.width and rect1.height.
+   TRIAL : ?? no such mark
+[24] c4_15_mutate_copy_int x@L2:dot:duplicate+acquire
+   today : x now holds an i32.
+   better: This assignment writes a new value to x (requires mut on x).
+   TRIAL : This line changes x, so x must be mut.
+[25] c10_02_generic_struct_method self.x@L7-8:line:full_privilege
+   today : self.x is a field of the value behind the immutable reference self.
+   better: Words stay; state partial_privilege.
+   TRIAL : self.x owns its value.
+[26] c10_03_trait_impl self.username@L11-12:line:full_privilege
+   today : self.username is a field of the value behind the immutable reference self.
+   better: Words stay; state partial_privilege.
+   TRIAL : self.username owns a String. You can only read it, because self is an immutable reference.
+[27] c10_03_trait_impl self.content@L11-12:line:full_privilege
+   today : self.content is a field of the value behind the immutable reference self.
+   better: Words stay; state partial_privilege.
+   TRIAL : self.content owns a String. You can only read it, because self is an immutable reference.
+[28] c15_04_mybox_deref_coercion self.0@L7-8:line:full_privilege
+   today : self.0 is a field of the value behind the immutable reference self.
+   better: Words stay; state partial_privilege.
+   TRIAL : self.0 owns its value.
+[29] c5_10_one_field_getter self.n@L6-7:line:full_privilege
+   today : self.n is a field of the value behind the immutable reference self.
+   better: Words stay; state partial_privilege.
+   TRIAL : self.n holds an i32. You can only read it, because self is an immutable reference.
+[30] c4_14_partial_move_field p@L8-9:line:full_privilege
+   today : p.name was moved out, so you can’t use p as a whole. You can still read p.age.
+   better: Words stay; the same state as opt on c6_04.
+   TRIAL : p.name moved out, so you can’t use p as a whole. You can still use p.age.
+[31] c5_04_struct_update user1@L16-17:line:full_privilege
+   today : user1.username was moved out, so you can’t use user1 as a whole. You can still read user1.active and user1.email.
+   better: Words stay; the same state as opt on c6_04.
+   TRIAL : user1.username moved out, so you can’t use user1 as a whole. You can still use user1.active and user1.email.
+[32] c6_08_let_else x@L6:dot:owner_go_out_of_scope
+   today : When Rust matches Some, x goes out of scope.
+   better: x goes out of scope. Its value moved out on L5, so nothing is dropped here.
+   TRIAL : x goes out of scope. Its value moved out on L5, so nothing is dropped here.
+[33] c8_06_vec_push_string s@L6:dot:owner_go_out_of_scope
+   today : s goes out of scope.
+   better: s goes out of scope. Its value moved out on L4, so nothing is dropped here.
+   TRIAL : s goes out of scope. Its value moved out on L4, so nothing is dropped here.
+[34] c8_09_string_add s1@L6:dot:owner_go_out_of_scope
+   today : s1 goes out of scope.
+   better: s1 goes out of scope. Its value moved out on L4, so nothing is dropped here.
+   TRIAL : s1 goes out of scope. Its value moved out on L4, so nothing is dropped here.
+[35] c8_13_hashmap_moves_keys field_name@L9:dot:owner_go_out_of_scope
+   today : field_name goes out of scope.
+   better: field_name goes out of scope. Its value moved out on L7, so nothing is dropped here.
+   TRIAL : field_name goes out of scope. Its value moved out on L7, so nothing is dropped here.
+[36] c8_13_hashmap_moves_keys field_value@L9:dot:owner_go_out_of_scope
+   today : field_value goes out of scope.
+   better: field_value goes out of scope. Its value moved out on L7, so nothing is dropped here.
+   TRIAL : field_value goes out of scope. Its value moved out on L7, so nothing is dropped here.
+[37] c8_15_vec_for_by_value v@L6:dot:owner_go_out_of_scope
+   today : v goes out of scope.
+   better: v goes out of scope. Its value moved out on L3, so nothing is dropped here.
+   TRIAL : v goes out of scope. Its value moved out on L3, so nothing is dropped here.
+[38] c9_03_expect_string maybe@L5:dot:owner_go_out_of_scope
+   today : maybe goes out of scope.
+   better: maybe goes out of scope. Its value moved out on L3, so nothing is dropped here.
+   TRIAL : maybe goes out of scope. Its value moved out on L3, so nothing is dropped here.
+[39] c9_08_unwrap_or_else r@L5:dot:owner_go_out_of_scope
+   today : r goes out of scope.
+   better: r goes out of scope. Its value moved out on L3, so nothing is dropped here.
+   TRIAL : r goes out of scope. Its value moved out on L3, so nothing is dropped here.
+[40] m_08_early_return_string s@b4_p1@L12:dot:owner_go_out_of_scope
+   today : s goes out of scope.
+   better: s goes out of scope. Its value moved out on L10, so nothing is dropped here.
+   TRIAL : s goes out of scope. Its value moved out on L10, so nothing is dropped here.
+[41] x07_cons_qualified list@L9:dot:owner_go_out_of_scope
+   today : list goes out of scope.
+   better: list goes out of scope. Its value moved out on L8, so nothing is dropped here.
+   TRIAL : list goes out of scope. Its value moved out on L8, so nothing is dropped here.
+[42] x12_cons_qualified_nested list@L9:dot:owner_go_out_of_scope
+   today : list goes out of scope.
+   better: list goes out of scope. Its value moved out on L8, so nothing is dropped here.
+   TRIAL : list goes out of scope. Its value moved out on L8, so nothing is dropped here.
+[43] x14_nested_string_fn s@b3_p0@L3:dot:owner_go_out_of_scope
+   today : Parameter s goes out of scope when the function returns.
+   better: s goes out of scope. Its value moved out on L2, so nothing is dropped here.
+   TRIAL : s goes out of scope. Its value moved out on L2, so nothing is dropped here.
+[44] m_04_loop_break_string counter@L4:dot:duplicate+acquire
+   today : counter now holds an i32.
+   better: This line changes counter, so counter must be mut.
+   TRIAL : This line changes counter, so counter must be mut.
+[45] m_14_while_counter number@L5:dot:duplicate+acquire
+   today : On each pass, number now holds an i32.
+   better: On each pass, this line changes number, so number must be mut.
+   TRIAL : This line changes number, so number must be mut.
+[46] c9_04_question_option x@L2:dot:acquire+copy
+   today : When ? succeeds, x now holds the immutable reference copied from the success payload of ?. When ? succeeds, this is the last direct use of the current reference in the success value from ?. When ? takes the early exit, execution leaves this scope without initializing x.
+   better: When ? succeeds, x now holds an immutable reference into *v. When ? returns None, x never gets a value.
+   TRIAL : When ? returns early, x never gets a value. When ? succeeds, x gets the immutable reference inside Some.
+[47] c9_07_question_result_string parse>n@L2:arrow:copy
+   today : When ? succeeds, copy from the success value from ? to n. i32 implements Copy, so the copy leaves the success value from ? initialized.
+   better: When ? succeeds, n gets the i32 inside Ok.
+   TRIAL : When ? succeeds, n gets the i32 inside Ok.
+[48] x10_existing_question_mark parse>n@L2:arrow:copy
+   today : When ? succeeds, copy from the success value from ? to n. i32 implements Copy, so the copy leaves the success value from ? initialized.
+   better: When ? succeeds, n gets the i32 inside Ok.
+   TRIAL : When ? succeeds, n gets the i32 inside Ok.
+[49] c6_10_match_guard n@L3:dot:test_read#occ-3-135
+   today : When (x &lt; 0) is false, this test reads n by copying it. It doesn’t move n.
+   better: Move the mark to L5: 'When the guard on L4 is false, n is compared with 0. This only reads n.'
+   TRIAL : 
+[50] c8_05_vec_for_mut v@L4:dot:write_through_ref
+   today : On each pass, this writes through i, a mutable reference yielded by the loop over v.
+   better: On each pass, *i += 50 changes the current element of v through i.
+   TRIAL : This line changes an element of v through i.
+[51] c9_08_unwrap_or_else caller>e@L3:arrow:init_ref_param
+   today : e receives a value from the caller.
+   better: When unwrap_or_else calls the closure, a String moves into e. e owns it.
+   TRIAL : The closure’s caller moves a String into e. e owns it now.
+[52] x05_refcell_deref_assign c@L5:dot:static_lend+static_reacquire+guard_write+temporary_drop
+   today : This writes through the mutable RefCell borrow obtained via c. The immutable borrow of c ends when Rust drops the RefMut guard.
+   better: borrow_mut needs only an immutable borrow of c, so c doesn't need mut. The guard it returns lets this line change the value inside. c stays borrowed until the guard is dropped at the end of L5.
+   TRIAL : borrow_mut borrows c immutably, only on this line.

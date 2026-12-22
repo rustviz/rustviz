@@ -1,0 +1,98 @@
+  1 | fn main() {
+  2 |     let v = vec![1, 2, 3];
+      v@L2-3:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L2:dot:acquire
+        T v now owns the new Vec and its 3 elements.
+        N v gets the Vec that vec! returns.
+  3 |     if v.len() > 100 {
+      v@L3-4:branch_line:full_privilege/side1
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege/side2
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege#2/side1
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege#2/side2
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege/bevel1
+        T This line tracks v in the if branch.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege/bevel2
+        T This line tracks v in the if branch.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-4:branch_line:full_privilege#2
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L3-5:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      v@L3-5:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      v@L3:dot:static_lend+static_reacquire+branch
+        T The immutable borrow of v ends when len returns.
+        N len borrows v immutably, only on this line.
+      v@L3:call:pass_by_static_reference
+        T len borrows v immutably.
+        N len borrows v immutably, only on this line.
+  4 |         panic!("too long");
+  5 |     }
+      v@L5-6:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+  6 |     println!("{}", v.len());
+      v@L6-7:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. v isn’t mut, so you can’t change it.
+      v@L6:dot:static_lend+static_reacquire
+        T When (v.len() &gt; 100) is false, the immutable borrow of v ends when len returns.
+        N len borrows v immutably, only on this line.
+      v@L6:call:pass_by_static_reference
+        T When (v.len() &gt; 100) is false, len borrows v immutably. The other branch diverges and cannot reach this borrow. println! borrows len’s result immutably for formatting.
+        N len borrows v immutably, only on this line.
+  7 | }
+      v@L7:dot:owner_go_out_of_scope
+        T When (v.len() &gt; 100) is false, v goes out of scope. Its resource is dropped.
+        N v goes out of scope and its Vec is dropped.
+  8 | 

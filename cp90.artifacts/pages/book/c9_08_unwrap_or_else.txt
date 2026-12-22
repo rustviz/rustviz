@@ -1,0 +1,66 @@
+  1 | fn main() {
+  2 |     let r: Result<i32, String> = Err(String::from("bad"));
+      r@L2-3:line:full_privilege
+        T r owns its Result here, until it moves into unwrap_or_else on L3.
+        N r owns a Result. r isn’t mut, so you can’t change it.
+      String::from>r@L2:arrow:move
+        T The value returned by String::from moves to the Err payload of r.
+        N r now owns a Result.
+      r@L2:dot:acquire
+        T r now holds the Err variant with 1 field. The Err payload of r now owns a String moved from String::from’s result.
+        N r now owns a Result.
+      String::from>r@L2:fn:move
+        T String::from
+        N r now owns a Result.
+  3 |     let n = r.unwrap_or_else(|e| e.len() as i32);
+      n@L3-4:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      r>unwrap_or_else@L3:arrow:move
+        T Move from r to unwrap_or_else.
+        N r moves into unwrap_or_else. You can’t use r after this.
+      unwrap_or_else>n@L3:arrow:copy
+        T n receives the value returned by unwrap_or_else, called with a closure that captures nothing.
+        N n gets the i32 that unwrap_or_else returns.
+      caller>e@L3:arrow:init_ref_param
+        T e receives a value from the caller.
+        N The closure’s caller moves a String into e. e owns it now.
+      return>caller@L3:arrow:return
+        T The return value is the result of len cast to i32.
+        N 
+      r@L3:dot:move
+        T r’s resource has moved into unwrap_or_else. You can’t use r. This Result value isn’t Copy.
+        N r moves into unwrap_or_else. You can’t use r after this.
+      n@L3:dot:acquire
+        T n now holds an i32.
+        N n gets the i32 that unwrap_or_else returns.
+      e@L3:dot:static_lend+static_reacquire+owner_go_out_of_scope+init_ref_param+closure_param
+        T The immutable borrow of e ends when len returns. e goes out of scope. Its resource is dropped.
+        N The closure’s caller moves a String into e. e owns it now. len borrows e immutably, only on this line. e goes out of scope and its String is dropped.
+      e@L3:call:pass_by_static_reference
+        T len borrows e immutably.
+        N len borrows e immutably, only on this line.
+      r>unwrap_or_else@L3:fn:move
+        T unwrap_or_else
+        N r moves into unwrap_or_else. You can’t use r after this.
+      unwrap_or_else>n@L3:fn:copy
+        T unwrap_or_else
+        N n gets the i32 that unwrap_or_else returns.
+  4 |     println!("{}", n);
+      n@L4-5:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of n ends when the call in println! returns.
+        N println! borrows n immutably, only on this line.
+      n@L4:call:pass_by_static_reference
+        T println! borrows n immutably for formatting.
+        N println! borrows n immutably, only on this line.
+  5 | }
+      r@L5:dot:owner_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope. Its value moved out on L3, so nothing is dropped here.
+      n@L5:dot:owner_go_out_of_scope
+        T n goes out of scope.
+        N n goes out of scope.
+  6 | 

@@ -1,0 +1,62 @@
+  1 | use std::cell::RefCell;
+  2 | 
+  3 | fn main() {
+  4 |     let c = RefCell::new(vec![1]);
+      c@L4-5:line:full_privilege
+        T c owns its RefCell.
+        N c owns a RefCell. c isn’t mut, so you can’t assign to it.
+      RefCell::new>c@L4:arrow:move
+        T c receives RefCell::new’s return value, with vec!’s result moved into RefCell::new.
+        N c gets the RefCell that RefCell::new returns.
+      c@L4:dot:acquire
+        T c now owns a RefCell.
+        N c gets the RefCell that RefCell::new returns.
+      RefCell::new>c@L4:fn:move
+        T RefCell::new
+        N c gets the RefCell that RefCell::new returns.
+  5 |     c.borrow_mut().push(2);
+      c@L5-6:line:full_privilege
+        T c owns its RefCell.
+        N c owns a RefCell. c isn’t mut, so you can’t assign to it.
+      borrow_mut>(temporary)@L5:arrow:move
+        T borrow_mut returns a temporary RefMut guard. Rust borrows this guard mutably. That borrow ends when push returns.
+        N What borrow_mut returns is a temporary value.
+      c@L5:dot:static_lend+static_reacquire+temporary_drop
+        T The immutable borrow of c ends when Rust drops the RefMut guard.
+        N borrow_mut borrows c immutably, only on this line.
+      (temporary)@L5:dot:acquire+temporary_drop
+        T Rust drops the temporary RefMut guard here.
+        N The temporary RefMut is dropped here.
+      c@L5:call:pass_by_static_reference
+        T borrow_mut borrows c immutably. push reborrows *c.borrow_mut() mutably.
+        N borrow_mut borrows c immutably, only on this line.
+      borrow_mut>(temporary)@L5:fn:move
+        T borrow_mut
+        N 
+  6 |     println!("{}", c.borrow().len());
+      c@L6-7:line:full_privilege
+        T c owns its RefCell.
+        N c owns a RefCell. c isn’t mut, so you can’t assign to it.
+      borrow>(temporary_2)@L6:arrow:move
+        T borrow returns a temporary Ref guard. Rust borrows this guard immutably. That borrow ends when len returns.
+        N What borrow returns is a temporary value.
+      c@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of c ends when Rust drops the Ref guard.
+        N borrow borrows c immutably, only on this line.
+      (temporary_2)@L6:dot:acquire+temporary_drop
+        T Rust drops the temporary Ref guard here.
+        N The temporary Ref is dropped here.
+      c@L6:call:pass_by_static_reference
+        T borrow borrows c immutably. len reborrows *c.borrow() immutably. println! borrows len’s result immutably for formatting.
+        N borrow borrows c immutably, only on this line.
+      borrow>(temporary_2)@L6:fn:move
+        T borrow
+        N 
+      println!>@L6:fn:call
+        T println!
+        N 
+  7 | }
+      c@L7:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its RefCell is dropped.
+  8 | 

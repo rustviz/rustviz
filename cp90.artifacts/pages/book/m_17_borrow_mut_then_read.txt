@@ -1,0 +1,77 @@
+  1 | fn main() {
+  2 |     let mut x = 10;
+      x@L2-3:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@L2:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  3 |     let r = &mut x;
+      x@L3-4:line:revoked_privilege
+        T x is mutably borrowed through r. You can’t use x directly here.
+        N x is borrowed mutably by r. Until L4, you can’t use x.
+      r@L3-4:line:full_privilege
+        T r holds a mutable reference here.
+        N r is a mutable reference to x.
+      r@L3-4:bracket:full_privilege
+        T r is a mutable reference to x. You can read and change x through r.
+        N r is a mutable reference to x.
+      x>r@L3:arrow:mutable_borrow
+        T r receives a mutable reference to x (requires mut on x).
+        N r borrows x mutably until r’s last use on L4.
+      x@L3:dot:mutable_lend
+        T r receives a mutable reference to x (requires mut on x).
+        N r borrows x mutably until r’s last use on L4.
+      r@L3:dot:acquire+mutable_borrow
+        T r now holds a mutable reference.
+        N r borrows x mutably until r’s last use on L4.
+  4 |     *r += 1;
+      x@L4-5:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      r>x@L4:arrow:mutable_die
+        T The mutable borrow of x created for r ends here.
+        N r isn’t used after this, so the mutable borrow of x ends here.
+      x@L4:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of x created for r ends here. This writes a new value to x through r.
+        N This line changes x through r. r isn’t used after this, so the mutable borrow of x ends here.
+      r@L4:dot:duplicate+acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *r. This is the last direct use of the current reference in r.
+        N This line changes x through r. r isn’t used after this, so the mutable borrow of x ends here.
+  5 |     let y = x;
+      x@L5-7:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      y@L5-6:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      x>y@L5:arrow:copy
+        T Copy from x to y. x’s type is Copy, so you can still use x.
+        N y gets a copy of x.
+      x@L5:dot:duplicate
+        T Copy from x to y.
+        N y gets a copy of x.
+      y@L5:dot:acquire+copy
+        T y now holds a copy of x.
+        N y gets a copy of x.
+  6 |     println!("{}", y);
+      y@L6-7:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      y@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of y ends when the call in println! returns.
+        N println! borrows y immutably, only on this line.
+      y@L6:call:pass_by_static_reference
+        T println! borrows y immutably for formatting.
+        N println! borrows y immutably, only on this line.
+  7 | }
+      x@L7:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      r@L7:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      y@L7:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+  8 | 

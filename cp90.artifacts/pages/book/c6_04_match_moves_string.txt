@@ -1,0 +1,155 @@
+  1 | fn main() {
+  2 |     let opt = Some(String::from("hi"));
+      opt@L2-3:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      String::from>opt@L2:arrow:move
+        T The value returned by String::from moves to the String in opt.
+        N opt now owns an Option.
+      opt@L2:dot:acquire
+        T opt now owns Some(String).
+        N opt now owns an Option.
+      String::from>opt@L2:fn:move
+        T String::from
+        N opt now owns an Option.
+  3 |     match opt {
+      opt@L3-4:branch_line:full_privilege/side1
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege/side2
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege#2/side1
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege#2/side2
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege/bevel1
+        T This line tracks opt in the Some(s) arm.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege/bevel2
+        T This line tracks opt in the Some(s) arm.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege#2
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L3-4:branch_line:full_privilege_gray/side1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray/side2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:full_privilege_gray#2
+        T This line skips code outside the None arm.
+        N 
+  4 |         Some(s) => println!("{}", s),
+      opt@L4-5:branch_line:full_privilege_uninit/side1
+        T The String in opt was moved out, so you can’t use opt as a whole.
+        N A part of opt may have moved out, so you can’t use opt as a whole.
+      opt@L4-5:branch_line:full_privilege_uninit/side2
+        T The String in opt was moved out, so you can’t use opt as a whole.
+        N A part of opt may have moved out, so you can’t use opt as a whole.
+      opt@L4-5:branch_line:full_privilege_uninit
+        T The String in opt was moved out, so you can’t use opt as a whole.
+        N A part of opt may have moved out, so you can’t use opt as a whole.
+      opt@L4-5:branch_line:full_privilege/side1
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L4-5:branch_line:full_privilege/side2
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L4-5:branch_line:full_privilege
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt>s@L4:arrow:move
+        T In the Some arm, move from the String in opt to s.
+        N the value inside opt moves to s. You can’t use opt as a whole after this.
+      opt@L4:dot:move
+        T In the Some arm, moving the String in opt out means you can’t use opt as a whole.
+        N the value inside opt moves to s. You can’t use opt as a whole after this.
+      s@L4:dot:acquire+static_lend+static_reacquire+owner_go_out_of_scope
+        T In the Some arm, s now holds a String moved from the String in opt. The immutable borrow of s ends when the call in println! returns. s goes out of scope. Its resource is dropped.
+        N s now owns a String. println! borrows s immutably, only on this line. s goes out of scope and its String is dropped.
+      s@L4:call:pass_by_static_reference
+        T In the Some arm, println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  5 |         None => println!("none"),
+      opt@L5-6:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege/side1
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege/side2
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege#2/side1
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege#2/side2
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege/bevel1
+        T This line tracks opt in the None arm.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege/bevel2
+        T This line tracks opt in the None arm.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L5-6:branch_line:full_privilege#2
+        T In the None arm, opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+  6 |     }
+      opt@L6-7:line:full_privilege_uninit
+        T The String in opt may have been moved out. You can’t use opt as a whole.
+        N A part of opt may have moved out, so you can’t use opt as a whole.
+      opt@L6:dot:branch_join
+        T In the Some arm, moving the String in opt out means you can’t use opt as a whole.
+        N 
+  7 | }
+      opt@L7:dot:owner_go_out_of_scope
+        T opt goes out of scope. Any String it held was moved out, so nothing is dropped.
+        N opt goes out of scope. Nothing is left to drop.
+  8 | 

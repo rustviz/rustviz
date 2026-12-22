@@ -1,0 +1,28 @@
+  1 | static GREETING: &str = "hi";
+      GREETING@b3_p0@L1:dot:static_init#occ-3-46
+        T GREETING holds an immutable reference to a string literal.
+        N 
+  2 | 
+  3 | fn main() {
+  4 |     let g = GREETING;
+      g@L4-5:line:partial_privilege
+        T g holds an immutable reference here.
+        N g holds a &str.
+      g@L4-5:bracket:partial_privilege
+        T g is an immutable reference.
+        N g holds a &str.
+      g@L4:dot:acquire
+        T g now holds a copy of the immutable reference in the static GREETING.
+        N g now holds a &str.
+  5 |     println!("{}", g);
+      g@L5:dot:static_lend+static_reacquire
+        T This is the last direct use of the reference in g. The immutable borrow of g ends when the call in println! returns.
+        N println! borrows g immutably, only on this line.
+      g@L5:call:pass_by_static_reference
+        T println! borrows g immutably for formatting.
+        N println! borrows g immutably, only on this line.
+  6 | }
+      g@L6:dot:ref_go_out_of_scope
+        T g goes out of scope.
+        N g goes out of scope.
+  7 | 

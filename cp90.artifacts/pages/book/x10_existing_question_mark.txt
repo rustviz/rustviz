@@ -1,0 +1,33 @@
+  1 | fn parse() -> Result<i32, std::num::ParseIntError> {
+  2 |     let n: i32 = "5".parse()?;
+      n@L2-3:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      parse>n@L2:arrow:copy
+        T When ? succeeds, copy from the success value from ? to n. i32 implements Copy, so the copy leaves the success value from ? initialized.
+        N When ? succeeds, n gets the i32 inside Ok.
+      n@L2:dot:acquire+copy
+        T When ? succeeds, n now holds a copy from the success payload of ?. When ? takes the early exit, execution leaves this scope without initializing n.
+        N When ? returns early, n never gets a value. When ? succeeds, n gets the i32 inside Ok.
+      parse>n@L2:fn:copy
+        T The result of parse moves to the ? operator. If parsing fails, ? moves the error into the Err returned to the caller.
+        N When ? succeeds, n gets the i32 inside Ok.
+  3 |     Ok(n)
+      n@L3-4:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n>caller@L3:arrow:copy
+        T Copy from n to the Ok payload of the return value.
+        N The caller gets a copy of n.
+      n@L3:dot:duplicate
+        T Copy from n to the Ok payload of the return value.
+        N The caller gets a copy of n.
+  4 | }
+      n@L4:dot:owner_go_out_of_scope
+        T When L2’s ? succeeds, n goes out of scope.
+        N n goes out of scope.
+  5 | 
+  6 | fn main() {
+  7 |     let _ = parse();
+  8 | }
+  9 | 

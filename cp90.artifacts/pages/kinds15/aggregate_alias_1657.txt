@@ -1,0 +1,201 @@
+  1 | type Alias<'a> = Option<(&'a i32,)>;
+  2 | 
+  3 | fn main() {
+  4 |     let x = 0;
+      x@b5_p0@L4-5:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x@b5_p0@L4:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  5 |     let aliased: Alias = Alias::Some((&x,));
+      x@b5_p0@L5-6:line:partial_privilege
+        T x is borrowed immutably through aliased. You can read or copy x, but can’t assign to it or borrow it mutably.
+        N x is borrowed immutably by aliased. Until L6, you can read x but not change it.
+      aliased@L5-6:line:full_privilege
+        T aliased holds a value of type Option here.
+        N aliased holds an Option that borrows x.
+      x@b5_p0@L5:dot:static_lend
+        T The immutable borrow of x starts here.
+        N aliased borrows x immutably until aliased’s last use on L6.
+      aliased@L5:dot:acquire
+        T aliased now holds the Some variant with 1 field. The first field of the Some payload of aliased receives an immutable reference to x.
+        N aliased now holds an Option. It borrows x, so that stays borrowed while aliased is used.
+  6 |     println!("{aliased:?}");
+      x@b5_p0@L6-7:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      aliased@L6-7:line:full_privilege
+        T aliased holds a value of type Option here.
+        N aliased holds an Option that borrows x.
+      aliased>x@b5_p0@L6:arrow:static_die
+        T The immutable borrow of x ends when the call in println! returns.
+        N aliased isn’t used after this, so the immutable borrow of x ends here.
+      x@b5_p0@L6:dot:static_reacquire
+        T The immutable borrow of x ends when the call in println! returns.
+        N aliased isn’t used after this, so the immutable borrow of x ends here.
+      aliased@L6:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of aliased ends when the call in println! returns.
+        N println! borrows aliased immutably, only on this line. aliased isn’t used after this, so the immutable borrow of x ends here.
+      aliased@L6:call:pass_by_static_reference
+        T println! borrows aliased immutably for formatting.
+        N println! borrows aliased immutably, only on this line.
+  7 | }
+      x@b5_p0@L7:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      aliased@L7:dot:owner_go_out_of_scope
+        T aliased goes out of scope.
+        N aliased goes out of scope.
+  8 | 
+  9 | enum Entry<'a> {
+ 10 |     Case((&'a i32, &'a mut i32)),
+ 11 | }
+ 12 | type Entries<'a> = Entry<'a>;
+ 13 | 
+ 14 | fn variant() {
+ 15 |     let mut x = 1;
+      x@b13_p1@L15-17:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b13_p1@L15:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 16 |     let mut y = 2;
+      y@L16-18:line:full_privilege
+        T You can read, copy, borrow or change y here.
+        N y holds an i32. You can read and change it.
+      y@L16:dot:acquire
+        T y now holds an i32.
+        N y now holds an i32.
+ 17 |     let a = &mut x;
+      x@b13_p1@L17-20:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by a. Until L21, you can’t use x.
+      a@L17-19:line:full_privilege
+        T a holds a mutable reference here.
+        N a is a mutable reference to x.
+      a@L17-19:bracket:full_privilege
+        T a is a mutable reference to x. You can read and change x through a.
+        N a is a mutable reference to x.
+      x@b13_p1>a@L17:arrow:mutable_borrow
+        T a receives a mutable reference to x (requires mut on x).
+        N a borrows x mutably until h’s last use on L21.
+      x@b13_p1@L17:dot:mutable_lend
+        T a receives a mutable reference to x (requires mut on x).
+        N a borrows x mutably until h’s last use on L21.
+      a@L17:dot:acquire+mutable_borrow
+        T a now holds a mutable reference.
+        N a borrows x mutably until h’s last use on L21.
+ 18 |     let b = &mut y;
+      y@L18-22:line:revoked_privilege
+        T y is mutably borrowed through b. You can’t use y directly here.
+        N y is borrowed mutably by b. Until L22, you can’t use y.
+      b@L18-19:line:full_privilege
+        T b holds a mutable reference here.
+        N b is a mutable reference to y.
+      b@L18-19:bracket:full_privilege
+        T b is a mutable reference to y. You can read and change y through b.
+        N b is a mutable reference to y.
+      y>b@L18:arrow:mutable_borrow
+        T b receives a mutable reference to y (requires mut on y).
+        N b borrows y mutably until b’s last use on L22.
+      y@L18:dot:mutable_lend
+        T b receives a mutable reference to y (requires mut on y).
+        N b borrows y mutably until b’s last use on L22.
+      b@L18:dot:acquire+mutable_borrow
+        T b now holds a mutable reference.
+        N b borrows y mutably until b’s last use on L22.
+ 19 |     let h = Entries::Case((a, b));
+      a@L19-20:line:partial_privilege
+        T *a is immutably borrowed here. You can’t change *a using a.
+        N a is a mutable reference to x.
+      b@L19-21:line:revoked_privilege
+        T While the mutable reborrow from L19 lasts, you can’t use *b through b.
+        N *b is borrowed mutably by h. Until L21, you can’t use b.
+      h@L19-21:line:full_privilege
+        T h owns its Entry.
+        N h holds an Entry that borrows x and y.
+      a@L19-21:bracket:partial_privilege
+        T a is a mutable reference to x.
+        N a is a mutable reference to x.
+      b@L19-21:bracket:revoked_privilege
+        T b is a mutable reference to y.
+        N *b is borrowed mutably by h. Until L21, you can’t use b.
+      a@L19:dot:static_lend
+        T The immutable borrow of *a starts here.
+        N h borrows *a immutably until h’s last use on L21.
+      b@L19:dot:mutable_lend
+        T The mutable borrow of *b starts here.
+        N h borrows *b mutably until h’s last use on L21.
+      h@L19:dot:acquire
+        T h now holds the Case variant with 1 field. The first field of the Case payload of h receives an immutable reference to *a. The second field of the Case payload of h receives a mutable reference to *b.
+        N h now holds an Entry. It borrows x and y, so they stay borrowed while h is used.
+ 20 |     let _ = *a;
+      x@b13_p1@L20-21:line:revoked_privilege
+        T x is mutably borrowed through h. You can’t use x directly here.
+        N x is borrowed mutably by h. Until L21, you can’t use x.
+      a@L20-21:line:partial_privilege
+        T *a is immutably borrowed here. You can’t change *a using a.
+        N a holds a mutable reference.
+      a@L20:dot:last_use+hold_end
+        T This is the last direct use of a, even though _ leaves the value in place.
+        N 
+ 21 |     std::hint::black_box(h);
+      x@b13_p1@L21-23:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      b@L21-22:line:full_privilege
+        T b holds a mutable reference here.
+        N b is a mutable reference to y.
+      b@L21-22:bracket:full_privilege
+        T b is a mutable reference to y. You can read and change y through b.
+        N b is a mutable reference to y.
+      h>std::hint::black_box@L21:arrow:move
+        T Move from h to black_box.
+        N h moves into std::hint::black_box. You can’t use h after this.
+      x@b13_p1@L21:dot:mutable_reacquire
+        T The mutable borrow of x created for a ends when black_box returns.
+        N h isn’t used after this, so the mutable borrow of x ends here.
+      a@L21:dot:mutable_die+static_reacquire
+        T The immutable borrow of *a ends when black_box returns.
+        N h isn’t used after this, so the mutable borrow of x ends here. h isn’t used after this, so the immutable borrow of *a ends here.
+      b@L21:dot:mutable_reacquire
+        T The mutable borrow of *b ends when black_box returns.
+        N h isn’t used after this, so the mutable borrow of *b ends here.
+      h@L21:dot:last_use+move
+        T h’s value has moved into black_box. You can’t use h. This Entry value isn’t Copy.
+        N h moves into std::hint::black_box. You can’t use h after this. h isn’t used after this, so the mutable borrow of x ends here. h isn’t used after this, so the immutable borrow of *a ends here. h isn’t used after this, so the mutable borrow of *b ends here.
+      h>std::hint::black_box@L21:fn:move
+        T std::hint::black_box
+        N h moves into std::hint::black_box. You can’t use h after this.
+ 22 |     *b = 3;
+      y@L22-23:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. You can read and change it.
+      b>y@L22:arrow:mutable_die
+        T The mutable borrow of y created for b ends here.
+        N b isn’t used after this, so the mutable borrow of y ends here.
+      y@L22:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of y created for b ends here. This writes a new value to y through b.
+        N This line changes y through b. b isn’t used after this, so the mutable borrow of y ends here.
+      b@L22:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *b. This is the last direct use of the current reference in b.
+        N This line changes y through b. b isn’t used after this, so the mutable borrow of y ends here.
+ 23 | }
+      x@b13_p1@L23:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@L23:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      a@L23:dot:ref_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@L23:dot:ref_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      h@L23:dot:owner_go_out_of_scope
+        T h goes out of scope.
+        N h goes out of scope. Its value moved out on L21.
+ 24 | 

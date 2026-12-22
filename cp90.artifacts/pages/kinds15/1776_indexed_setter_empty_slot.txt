@@ -1,0 +1,84 @@
+  1 | fn set<'a>(slot: &mut Option<&'a String>, v: &'a String) { *slot = Some(v); }
+      slot@L1:dot:acquire+hold_end+init_ref_param+ref_go_out_of_scope+write_through_ref
+        T slot receives a mutable reference from the caller. This assignment writes a new value to *slot. This is the last direct use of the caller’s reference in slot. The Some payload of (*slot) receives an immutable reference to *v.
+        N The caller passes a mutable reference as slot. slot gets a copy of v. This line changes *slot through slot.
+      v@L1:dot:static_lend+hold_end+init_ref_param+ref_go_out_of_scope
+        T v receives an immutable reference from the caller. The immutable borrow of *v starts here. This is the last direct use of the caller’s reference in v.
+        N The caller passes an immutable reference as v. slot gets a copy of v.
+  2 | fn main() {
+  3 |     let t = String::new();
+      t@L3-5:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      String::new>t@L3:arrow:move
+        T t receives the value returned by String::new.
+        N t gets the String that String::new returns.
+      t@L3:dot:acquire
+        T t now owns a String.
+        N t gets the String that String::new returns.
+      String::new>t@L3:fn:move
+        T String::new
+        N t gets the String that String::new returns.
+  4 |     let mut slots: [Option<&String>; 1] = [None];
+      slots@L4-5:line:full_privilege
+        T slots holds an array here.
+        N slots holds an array. You can read and change it.
+      slots@L4:dot:acquire
+        T slots now holds an array with 1 element.
+        N slots now holds an array.
+  5 |     set(&mut slots[0], &t);
+      t@L5-6:line:partial_privilege
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by slots. Until L7, you can read t but not change or move it.
+      slots@L5-7:line:full_privilege
+        T slots holds an array here.
+        N slots holds an array that borrows t.
+      t@L5:dot:static_lend
+        T v in set receives an immutable reborrow of &amp;t.
+        N set borrows t immutably, and slots keeps this borrow until slots’s last use on L7.
+      slots@L5:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of the indexed element of slots starts here. The mutable borrow of the indexed element of slots ends when set returns.
+        N set borrows slots[0] mutably, only on this line.
+      slots@L5:call:pass_by_mutable_reference
+        T 
+        N set borrows slots[0] mutably, only on this line. set borrows t immutably, and slots keeps this borrow until slots’s last use on L7.
+      t@L5:call:pass_by_static_reference
+        T v in set receives an immutable reborrow of &amp;t.
+        N set borrows slots[0] mutably, only on this line. set borrows t immutably, and slots keeps this borrow until slots’s last use on L7.
+  6 |     println!("{t}");
+      t@L6-7:line:partial_privilege
+        T t is borrowed immutably. You can read t, but you can’t move it, assign to it or borrow it mutably.
+        N t is borrowed immutably by slots. Until L7, you can read t but not change or move it.
+      t@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of t ends when the call in println! returns.
+        N println! borrows t immutably, only on this line. t stays borrowed through slots.
+      t@L6:call:pass_by_static_reference
+        T println! borrows t immutably for formatting.
+        N println! borrows t immutably, only on this line. t stays borrowed through slots.
+  7 |     println!("{:?}", slots[0]);
+      t@L7-8:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      slots@L7-8:line:full_privilege
+        T slots holds an array here.
+        N slots holds an array. You can read and change it.
+      slots>t@L7:arrow:static_die
+        T The immutable borrow of t ends when the call in println! returns.
+        N slots isn’t used after this, so the immutable borrow of t ends here.
+      t@L7:dot:static_reacquire
+        T The immutable borrow of t ends when the call in println! returns.
+        N slots isn’t used after this, so the immutable borrow of t ends here.
+      slots@L7:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of the indexed element of slots ends when the call in println! returns.
+        N println! borrows an element of slots immutably, only on this line. slots isn’t used after this, so the immutable borrow of t ends here.
+      slots@L7:call:pass_by_static_reference
+        T println! borrows the indexed element of slots immutably for formatting.
+        N println! borrows an element of slots immutably, only on this line.
+  8 | }
+      t@L8:dot:owner_go_out_of_scope
+        T t goes out of scope. Its resource is dropped.
+        N t goes out of scope and its String is dropped.
+      slots@L8:dot:owner_go_out_of_scope
+        T slots goes out of scope.
+        N slots goes out of scope.
+  9 | 
