@@ -67,6 +67,7 @@ mod extract;
 pub(super) mod inline;
 mod interval;
 mod iteration;
+mod kept;
 mod invoked;
 pub(super) mod lifetimes;
 pub(super) mod reborrow;
@@ -292,6 +293,8 @@ pub(super) struct Execution {
     // Terms of the condition that this line is behind on every path.
     // The certificate keeps them, the text leaves them out.
     pub settled: Vec<usize>,
+    // The variable that kept this borrow from an earlier pass of the loop.
+    pub kept_by: Option<Named>,
     // The panel line of the ? in the condition, when it isn't this one.
     pub question_line: Option<usize>,
     pub join_store:bool,
@@ -2524,6 +2527,7 @@ pub(super) fn prove<'tcx>(
         c.match_writes(nodes, extra, &mut out);
         c.exit_scope_dots(body.local_def_index.as_u32(), extra, &mut out);
     }
+    c.kept_borrows(&mut out);
     // Include terminal and companion events. A callee name, a closure
     // type or an enclosing source range says nothing about this body.
     if c.raw.mir.closure_body

@@ -1003,6 +1003,7 @@ fn record<'a>(
     if !p.execution.carriers.is_empty(){row["carriers"]=json!(p.execution.carriers)}
     if let Some(code)=&p.execution.operator_place{row["operator_place"]=json!(code)}
     if let Some(op)=&p.execution.written {row["written"]=json!(op)}
+    if let Some(holder)=&p.execution.kept_by {row["kept_by"]=json!(holder)}
     if let Some(adj)=&p.execution.adjustment {row["adjustment"]=json!(adj)}
     if p.execution.element {row["element"]=json!(true)}
     if let Some(ids)=&p.execution.before_dot {row["before_dot"]=json!(ids)}

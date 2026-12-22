@@ -3093,6 +3093,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                  format!("Tracking ends for the other path’s possible {k} borrow of {p}."))
             }
         }
+        End{..} if proof.execution.kept_by.is_some()=>{
+            let h=&proof.execution.kept_by.as_ref().unwrap().name;
+            (format!("The borrow that {h} kept from an earlier pass ends here."),
+             format!("The borrow {h} kept from an earlier pass ends."))
+        }
         End{loan,link:Some(EndLink::Demand{region_after,region_before,..}),..}=>{
             let p=&loan.source.name;
             let k=noun(loan.kind);

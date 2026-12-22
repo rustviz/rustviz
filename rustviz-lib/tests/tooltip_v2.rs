@@ -17386,3 +17386,5 @@ mod line_styles;
 mod scope_columns;
 #[path = "tooltip_v2/earlier_questions.rs"]
 mod earlier_questions;
+#[path = "tooltip_v2/kept_borrows.rs"]
+mod kept_borrows;
