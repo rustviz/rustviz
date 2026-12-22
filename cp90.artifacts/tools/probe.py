@@ -43,6 +43,29 @@ for f in map(Path, sys.argv[2:]):
         for want, use in ((r, f"let _ = &{name};"), (w, f"let _ = &mut {name};")):
             if want is not None: jobs.append((f, n, name, want, use, t))
         if r is None and w is None: skipped += 1
+# Dots and arrows: what holds right behind the row. Texts with a heading are left out.
+LENT = {"E0499", "E0502", "E0505", "E0506", "E0503"}
+dots = 0; seen = set()
+for f in map(Path, sys.argv[2:]):
+    p = pages / (f.stem + ".txt")
+    if not p.exists(): continue
+    lines = f.read_text().split("\n")
+    for i, st, a, b in marks(p):
+        m = re.match(r"(.+?)@L(\d+):(dot|arrow|call)", i)
+        if not m or not b or re.search(r"When |In the |On each pass|After the l|Either way|never runs", b): continue
+        n = int(m[2]); src = lines[n - 1].split("//")[0].rstrip()
+        if not src.endswith(";") or re.search(r"\b(return|break|continue|panic!)\b", src) or src.strip() == "};" : continue
+        for t in re.split(r"(?<=\.) ", b):
+            names = lambda s: [x for x in re.split(r", | and ", s) if re.fullmatch(r"[a-z_]\w*(\.\w+)*", x)]
+            for pat, want, use in ((r"borrows? of (.+?) ends? here", "free", "let _ = &mut {};"), (r"can’t use (\S+) after this", "no", "let _ = &{};"),
+                                   (r"borrows (\S+) mutably until", "no", "let _ = &{};"), (r"borrows (\S+) mutably, and .* until", "no", "let _ = &{};"),
+                                   (r"borrows (\S+) immutably(?:, and .*)? until", "no", "let _ = &mut {};"), (r"^(\S+) goes out of scope", "no", "let _ = &{};")):
+                g = re.search(pat, t)
+                for x in names(g[1].rstrip(".")) if g else []:
+                    if want == "free" and f"{x} stays borrowed" in b: continue
+                    if (f, n, x, use) in seen: continue
+                    seen.add((f, n, x, use)); dots += 1
+                    jobs.append((f, n, x, want, use.format(x), t))
 def ask(a):
     k, (f, n, name, want, use, t) = a
     l = f.read_text().split("\n"); l.insert(n, use)
@@ -51,10 +74,14 @@ def ask(a):
     r = subprocess.run([RUSTC, "--edition=2024", "--emit=metadata", "-Awarnings", "--out-dir", str(work), str(q), *kind], capture_output=True, text=True)
     codes = set(re.findall(r"error\[(E\d+)\]", r.stderr))
     if r.returncode and not codes & OWN: return "skip", a, r.stderr[:160]
+    if want == "free": return ("WRONG" if codes & LENT else "ok"), a, ",".join(sorted(codes)) or "accepted"
+    want = want is True
     # (An error elsewhere means our insertion keeps a borrow alive: for `&x` it can't.)
     return ("ok" if (r.returncode == 0) == want else "WRONG"), a, ",".join(sorted(codes)) or "accepted"
 with ThreadPoolExecutor(int(os.environ.get("JOBS", 4))) as pool: res = list(pool.map(ask, enumerate(jobs)))
 c = collections.Counter(r[0] for r in res)
 for s, (k, (f, n, name, want, use, t)), why in res:
-    if s == "WRONG": print(f"{f.stem} L{n} {use}  text says {'yes' if want else 'no'}, rustc: {why}\n    {t}")
-print(f"{len(jobs)} questions from line texts: {c['ok']} confirmed, {c['WRONG']} contradicted, {c['skip']} not decidable; {skipped} lines not asked")
+    if s == "WRONG": print(f"{f.stem} L{n} {use}  text says {'yes' if want is True or want == 'free' else 'no'}, rustc: {why}\n    {t}")
+d = collections.Counter(r[0] for r in res if isinstance(r[1][1][3], str))
+print(f"of these from dots and arrows: {dots}: {dict(d)}")
+print(f"{len(jobs)} questions: {c['ok']} confirmed, {c['WRONG']} contradicted, {c['skip']} not decidable; {skipped} lines not asked")

@@ -284,6 +284,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn copied(&self, l: &LoanInfo) -> Option<PlaceId> {
         let p = l.lender_place.as_ref()?;
         let (last, front) = p.projection.split_last()?;
+        // (A closure reaches what it captured through a reference nobody wrote.)
+        if self.facts.kind == crate::facts::BodyKind::Closure && p.local.as_usize() == 1 { return None; }
         let r = PlaceId { local: p.local, projection: front.to_vec() };
         (*last == EndProjection::Deref && l.kind == FactBorrowKind::Shared && self.ty(&r).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not()))).then_some(r)
     }
@@ -314,6 +316,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if rel == Rel::Whole { return self.with_whole(e, column.first()?, &me); }
         Some(Said::Plain(match &e.ev.fact {
             Fact::Init { path, from, reassign, .. } => self.gets(e, place?, path, from, *reassign)?,
+            // (What `?` unwraps is told where it arrives.)
+            Fact::Move { .. } | Fact::Copy { .. } if place.is_some_and(|q| self.unwrapped(e.ev, q).is_some()) => return None,
             Fact::Move { path, to, .. } => {
                 let p = place?;
                 let x = self.place(Some(p), path, at);
@@ -350,7 +354,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (An unnamed step may hold it last: then the variable it came from.)
                 let named = e.ev.loan_holders.iter().chain(&l.via_call).chain(&l.direct_holders).filter_map(|p| self.facts.column(p)).map(|c| c.name.clone()).next();
                 let holder = if self.is_var(holder) || holder == "<iterator>" { holder } else { named.as_ref().unwrap_or(holder) };
-                let because = if self.exhausted(e.ev) { String::new() } else if holder == "<iterator>" { "The loop is over".into() }
+                let because = if holder == "<iterator>" || self.loop_over(l, e) { "The loop is over".into() }
                     else if !self.is_var(holder) { String::new() }
                     else { self.why(e, holder, why) };
                 return Some(Said::End { because, kind: kind(l.kind), of: vec![x], still: self.still(e, lender, *loan) });
@@ -507,8 +511,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, d))
     }
 
+    /// The loop that kept this loan can't ask for another element any more.
+    fn loop_over(&self, l: &LoanInfo, e: &Event<'_>) -> bool {
+        let from = e.ev.occurrence.successor.unwrap_or(e.ev.occurrence.at);
+        self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && !self.can_reach(from, i.next))
+    }
     /// A `for` loop's hidden iterator keeps this loan until the loop ends.
-    fn looped(&self, l: &LoanInfo) -> bool {
+    pub(super) fn looped(&self, l: &LoanInfo) -> bool {
         self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan)))
             || self.events.iter().any(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && self.exhausted(e.ev))
     }

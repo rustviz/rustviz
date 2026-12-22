@@ -284,7 +284,15 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// The very edge out of a `for` loop when there is no next element.
     pub(super) fn exhausted(&self, ev: &Ev) -> bool {
-        self.facts.entered(ev.occurrence.at, ev.occurrence.successor).is_some_and(|a| self.no_more(a))
+        let Some(to) = ev.occurrence.successor else { return false };
+        // (Only one of the two sides may be known as an arm.)
+        self.facts.switches.iter().filter(|s| s.edge.switch == ev.occurrence.at).any(|s| {
+            let Some(branch) = s.branch else { return false };
+            let Node::Expr(e) = self.tcx.hir_node(branch) else { return false };
+            let ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) = e.kind else { return false };
+            let Some(index) = s.arm.filter(|_| arms.len() > 1) else { return false };
+            self.no_more(SourceArm { branch, index }) == (s.edge.successor == to.block)
+        })
     }
 
     /// The value read here reaches the function's result on a straight way,

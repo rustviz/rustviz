@@ -102,6 +102,8 @@ impl Account<'_, '_> {
                     if !holds && !lends { continue; }
                     // A copy of a reference concerns only the two that share it.
                     if !lends && self.copied(l).is_some() && !matches!(&e.ev.dest, Some(crate::facts::FactDest::Place(p)) if mine(p)) { continue; }
+                    // The loop holds it, not the variable it hands out.
+                    if !lends && self.looped(l) { continue; }
                     // The holder's own first value names all it borrows.
                     if !lends && matches!(e.ev.fact, Fact::Borrow { .. }) && !column.iter().any(|c| self.is_ref(c)) { continue; }
                     self.event(e, column, label, Rel::Is).map(|s| (Rel::Is, s))
