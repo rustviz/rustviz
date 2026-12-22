@@ -129,5 +129,5 @@ fn small(n: u32) -> u32 { n }
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
     assert_eq!(names(&some), [false, true]);
-    assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw: `big`."]));
+    assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));
 }

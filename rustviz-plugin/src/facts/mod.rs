@@ -100,12 +100,11 @@ pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId
 /// The drawing (`plugin.rs`) draws the same bodies, minus closures.
 pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners = written_bodies(tcx, in_target);
-    owners.retain(|d| !crate::portable::left_out(tcx, *d) && !crate::portable::too_large(tcx, *d));
+    owners.retain(|d| crate::portable::left_out(tcx, *d).is_none());
     owners
 }
 
-/// `body_owners` and the functions too large to draw (`portable::too_large`)
-/// or left out because RustViz panicked on them (`portable::left_out`).
+/// `body_owners` and the functions left out of the page (`portable::left_out`).
 pub(crate) fn written_bodies(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()

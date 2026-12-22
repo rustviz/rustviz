@@ -139,6 +139,7 @@ def judge(r, a):
     # code isn't drawn: such a page isn't silent.)
     notes = doc.get('notes') or []
     kind = ('left-out' if any("RustViz couldn't draw" in n for n in notes) else
+            'refusal' if any("RustViz doesn't draw this function yet" in n or "RustViz doesn't draw these functions yet" in n for n in notes) else
             'too-large' if any('too large for RustViz' in n for n in notes) else 'ok')
     # (A function left out after a panic is a failure; its reason is on stderr.)
     why = [l for l in err.splitlines() if l.startswith('rustviz: left out')]
