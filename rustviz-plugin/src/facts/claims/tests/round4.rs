@@ -242,16 +242,6 @@ fn from_call() {
         }
     })
 }
-#[test]
-fn into_call() {
-    model("calls", |_, m| {
-        let at = loc(2, 4);
-        let from = sample(m, SegmentPoint::Before(at));
-        let site = effect(m, at, loc(3, 0), EffectKind::Move);
-        let incoming = m.sites.edge(from, site, FlowRole::Within, true);
-        assert_eq!(witness(m, MarkRef::Arrival { site, incoming }).1, Point(Cut::At(at)));
-    })
-}
 
 #[test]
 fn competing_lane_boundary() {

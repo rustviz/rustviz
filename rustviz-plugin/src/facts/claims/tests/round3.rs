@@ -1,6 +1,6 @@
 //! Review pins. Locations refer to -Zmir-opt-level=0 borrowck bodies.
 use super::*;
-use crate::facts::draw_model::{sites::FlowRole, MirEdge};
+use crate::facts::draw_model::sites::FlowRole;
 use MarkWitness::*;
 
 pub(super) fn model(name: &str, mut check: impl FnMut(&mut BodyFacts, &mut BodyModel) + Send) {
@@ -29,40 +29,6 @@ fn result_edge() {
         assert_eq!(witness(m, MarkRef::Arrow(ArrowId(arg as u32))).1, Point(Cut::At(loc(1, 5))));
     })
 }
-#[test]
-fn release_edge() {
-    model("checker", |_, m| {
-        let r = &mut m.arrow_records[0];
-        r.arrow = crate::facts::draw_model::Arrow::Release { holder: None, lender: None, loan: 0, row: 1 };
-        r.at = Some(loc(0, 3));
-        r.edge = Some(MirEdge { from: loc(0, 3), to: loc(1, 0) });
-        assert_eq!(witness(m, MarkRef::Arrow(ArrowId(0))).1, Edge(loc(0, 3), loc(1, 0)));
-    })
-}
-#[test]
-fn call_dots() {
-    model("results", |_, m| {
-        let i = 0;
-        let o = &mut m.effect_ids[i].0.occurrence;
-        o.at = loc(1, 5);
-        o.exit = None;
-        o.successor = Some(loc(2, 0));
-        let o = o.clone();
-        let s = m.sites.sites[0].clone();
-        let id = m.sites.site(
-            s.place,
-            SiteOrigin::Effect { sample: 0, effect: crate::facts::draw_model::sites::EffectIx(i as u32) },
-            s.route,
-            1,
-            None,
-            None,
-            vec![],
-        );
-        assert_eq!(witness(m, MarkRef::DotInput(id)).1, Point(Cut::Before(o.at)));
-        assert_eq!(witness(m, MarkRef::DotEffect(id)).1, Point(Cut::At(o.at)));
-        assert_eq!(witness(m, MarkRef::DotOutput(id)).1, Edge(o.at, o.successor.unwrap()));
-    })
-}
 fn point(m: &mut BodyModel, p: SegmentPoint) -> SiteId {
     let s = m.sites.sites[0].clone();
     m.sites.site(s.place, SiteOrigin::Point { point: p, why: "pin" }, s.route, 1, None, None, vec![])
@@ -74,82 +40,12 @@ fn arriving(m: &mut BodyModel, from: SegmentPoint, to: SegmentPoint) -> MarkRef 
     MarkRef::Arrival { site, incoming }
 }
 #[test]
-fn after_dots() {
-    model("join", |_, m| {
-        let l = loc(1, 0);
-        let id = point(m, SegmentPoint::After(l));
-        for mark in [MarkRef::DotInput(id), MarkRef::DotEffect(id), MarkRef::DotOutput(id)] {
-            assert_eq!(witness(m, mark).1, Point(Cut::AfterNormal(l)));
-        }
-    })
-}
-#[test]
-fn mir_stroke_and_within() {
-    model("latch_name", |_, m| {
-        let e = m
-            .sites
-            .edges
-            .iter()
-            .find(|e| {
-                e.role == FlowRole::Within
-                    && matches!(m.sites.get(e.to).origin, SiteOrigin::Mir { point: SegmentPoint::After(_), .. })
-            })
-            .unwrap();
-        let SiteOrigin::Mir { point: SegmentPoint::After(l), .. } = m.sites.get(e.to).origin else { unreachable!() };
-        assert_eq!(witness(m, MarkRef::Arrival { site: e.to, incoming: e.id }).1, Point(Cut::AfterNormal(l)));
-    })
-}
-#[test]
-fn mir_sides() {
-    model("join", |_, m| {
-        let (from, l) = m
-            .sites
-            .sites
-            .iter()
-            .find_map(|s| match s.origin {
-                SiteOrigin::Mir { point: SegmentPoint::Before(l), .. } => Some((s.id, l)),
-                _ => None,
-            })
-            .unwrap();
-        let (to, r) = m
-            .sites
-            .sites
-            .iter()
-            .find_map(|s| match s.origin {
-                SiteOrigin::Mir { point: SegmentPoint::After(l), .. } => Some((s.id, l)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(endpoint_span(m, from, to), Span { from: vec![Cut::Before(l)], to: vec![Cut::AfterNormal(r)] });
-    })
-}
-#[test]
 fn mid_block() {
     model("join", |f, m| {
         let mark = arriving(m, SegmentPoint::After(loc(1, 0)), SegmentPoint::Before(loc(3, 2)));
         let d = domain(f, m, mark, View::Runtime, Window::At);
         expect(&solve(f, &d, &Hit(loc(3, 1), Phase::Before), Budget::default()), vec![vec![]], vec![]);
         expect(&solve(f, &d, &Hit(loc(2, 0), Phase::Before), Budget::default()), vec![], vec![vec![]]);
-    })
-}
-#[test]
-fn sibling_bypass() {
-    model("skip_arm", |_, m| {
-        let s = m.sites.sites.iter().find(|s| m.sites.places[s.place.0 as usize].locals.contains(&2)).unwrap().clone();
-        let mut sample =
-            |p| m.sites.site(s.place, SiteOrigin::Point { point: p, why: "test" }, s.route, 1, None, None, vec![]);
-        let from = sample(SegmentPoint::After(loc(0, 1)));
-        let site = sample(SegmentPoint::Before(loc(3, 0)));
-        let mark = MarkRef::Arrival { site, incoming: m.sites.edge(from, site, FlowRole::Sequence, false) };
-        assert_eq!(witness(m, mark).1, Edge(loc(2, 1), loc(3, 0)));
-    })
-}
-#[test]
-fn imaginary_arrival() {
-    model("imaginary", |f, m| {
-        let mark = arriving(m, SegmentPoint::Before(loc(2, 0)), SegmentPoint::Before(loc(3, 0)));
-        let d = domain(f, m, mark, View::Borrowck, Window::At);
-        assert_eq!(d.witness, Edge(loc(2, 0), loc(3, 0)));
     })
 }
 #[test]

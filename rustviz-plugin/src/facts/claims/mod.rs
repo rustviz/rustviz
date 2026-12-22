@@ -35,6 +35,8 @@ pub use cfg::Cfg;
 #[allow(unused_imports)]
 pub use solver::solve;
 #[cfg(test)]
+mod marks_tests;
+#[cfg(test)]
 mod tests;
 
 /// Existing compiler loan inventory, indexed by borrowck loan number.

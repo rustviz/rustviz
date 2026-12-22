@@ -25,64 +25,6 @@ fn release_other_arrival() {
     // on leaving the header, not before the observation.
     assert!(step(latch, header));
 }
-#[test]
-fn derived_sides_and_join() {
-    round3::model("results", |_, m| {
-        let s = m.sites.get(SiteId(111)).clone();
-        let id = m.sites.derived(s.place, "fill", Some(s.id), s.route, 1);
-        let at = loc(0, 3);
-        assert_eq!(witness(m, MarkRef::DotInput(id)).1, Point(Cut::Before(at)));
-        assert_eq!(witness(m, MarkRef::DotOutput(id)).1, Point(Cut::AfterNormal(at)));
-        let other = m.sites.site(
-            s.place,
-            SiteOrigin::Point { point: SegmentPoint::Before(loc(1, 4)), why: "other" },
-            s.route,
-            1,
-            None,
-            None,
-            vec![],
-        );
-        let join = m.sites.derived(s.place, "join", Some(other), s.route, 1);
-        m.sites.edge(id, join, crate::facts::draw_model::sites::FlowRole::Derived, false);
-        assert_eq!(
-            witness(m, MarkRef::DotInput(join)).1,
-            Union(vec![Point(Cut::Before(at)), Point(Cut::Before(loc(1, 4)))])
-        );
-    });
-}
-#[test]
-fn no_short_path_end() {
-    round3::model("results", |_, m| {
-        let s = m.sites.get(SiteId(111)).clone();
-        let id = m.sites.derived(s.place, "path_end", Some(s.id), s.route, 1);
-        assert_eq!(witness(m, MarkRef::DotInput(id)).1, Union(vec![]));
-    });
-}
-#[test]
-fn no_unregistered_exit() {
-    round3::model("takes", |_, m| {
-        let s = m.sites.sites[0].clone();
-        let id = m.sites.site(
-            s.place,
-            SiteOrigin::Structural { what: "fn_exit", effect: None },
-            s.route,
-            usize::MAX,
-            None,
-            None,
-            vec![],
-        );
-        assert_eq!(witness(m, MarkRef::DotInput(id)).1, Union(vec![]));
-    });
-}
-#[test]
-fn self_entry_samples_abi() {
-    round3::model("takes", |_, m| {
-        let run = &mut m.places.values_mut().flat_map(|p| p.plan.lanes.values_mut()).next().unwrap().spans[0];
-        let from = run.sites.from.unwrap();
-        run.sites.to = Some(from);
-        assert_eq!(witness(m, MarkRef::Stroke { lane: LaneId(0), from, to: from }).1, Point(Cut::Before(loc(0, 0))));
-    });
-}
 
 #[test]
 fn false_arm() {

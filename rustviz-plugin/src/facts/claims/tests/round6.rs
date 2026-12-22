@@ -53,28 +53,6 @@ fn call_edges() {
     });
 }
 #[test]
-fn release_arrival() {
-    use crate::facts::draw_model::{sites::FlowRole, EffectKind};
-    round3::model("release", |_, m| {
-        let edge = m
-            .sites
-            .edges
-            .iter()
-            .find(|e| {
-                let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin else {
-                    return false;
-                };
-                let id = &m.effect_ids[effect.0 as usize].0;
-                e.role == FlowRole::Within
-                    && id.role == EffectKind::BorrowEnd
-                    && id.occurrence.successor == Some(loc(3, 0))
-            })
-            .unwrap();
-        let mark = MarkRef::Arrival { site: edge.to, incoming: edge.id };
-        assert_eq!(witness(m, mark).1, Edge(loc(0, 5), loc(3, 0)));
-    });
-}
-#[test]
 fn interval_join() {
     struct Intact;
     impl Monitor for Intact {

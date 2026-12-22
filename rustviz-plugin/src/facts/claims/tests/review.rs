@@ -231,44 +231,6 @@ fn join_model(mut check: impl FnMut(&BodyFacts, &mut BodyModel) + Send) {
     assert!(found)
 }
 #[test]
-fn derived_is_not_source() {
-    join_model(|_, m| {
-        let s = m.sites.sites.iter().find(|s| matches!(s.origin, SiteOrigin::Mir { .. })).unwrap().clone();
-        let d = m.sites.derived(s.place, "path_end", Some(s.id), s.route, s.preferred_row + 1);
-        for mark in [MarkRef::DotEffect(d), MarkRef::Stroke { lane: LaneId(0), from: s.id, to: d }] {
-            assert_eq!(witness(m, mark).1, MarkWitness::Union(vec![]));
-        }
-    })
-}
-#[test]
-fn segment_boundaries() {
-    join_model(|_, m| {
-        let s = m.sites.sites[0].clone();
-        let from = m.sites.site(
-            s.place,
-            SiteOrigin::Control { branch: None, role: "fork", point: Some(SegmentPoint::Before(loc(0, 6))) },
-            s.route,
-            1,
-            None,
-            None,
-            vec![],
-        );
-        let to = m.sites.site(
-            s.place,
-            SiteOrigin::Point { point: SegmentPoint::After(loc(3, 2)), why: "test" },
-            s.route,
-            2,
-            None,
-            None,
-            vec![],
-        );
-        assert_eq!(
-            endpoint_span(m, from, to),
-            MarkWitness::Span { from: vec![Cut::Before(loc(0, 6))], to: vec![Cut::AfterNormal(loc(3, 2))] }
-        );
-    })
-}
-#[test]
 fn join_arrival() {
     use crate::facts::draw_model::sites::FlowRole;
     join_model(|f, m| {

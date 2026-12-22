@@ -1,7 +1,7 @@
 //! MIR pins for the final R-core-a review. The fixture is compiled
 //! with the same unoptimised borrowck body used by the two readers.
 use super::*;
-use crate::facts::draw_model::{sites::FlowRole, EffectKind};
+use crate::facts::draw_model::sites::FlowRole;
 use MarkWitness::*;
 
 #[test]
@@ -20,37 +20,6 @@ fn release_inputs() {
             assert_eq!(boundary(m, site, false), Some(Cut::OnEdge(from, to)));
             let s = solve(f, &d, &Hit(loc(1, 1), Phase::Before), Budget::default());
             assert_eq!((s.atoms.len(), s.yes.len(), s.no.len()), (1, live as usize, (!live) as usize));
-        }
-    })
-}
-#[test]
-fn structural_break() {
-    round3::model("break_release", |_, m| {
-        // Preserve the break edge from NLL. Exercise the alternative
-        // structural carrier of this same occurrence, including HoldEnd.
-        let (site, effect, incoming) = m
-            .sites
-            .edges
-            .iter()
-            .find_map(|e| {
-                let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin else {
-                    return None;
-                };
-                let key = &m.effect_ids[effect.0 as usize].0;
-                (e.role == FlowRole::Within
-                    && key.role == EffectKind::BorrowEnd
-                    && key.occurrence.at == loc(2, 3)
-                    && key.occurrence.successor == Some(loc(3, 0)))
-                .then_some((e.to, effect, e.id))
-            })
-            .unwrap();
-        let edge = Edge(loc(2, 3), loc(3, 0));
-        assert_eq!(witness(m, MarkRef::DotEffect(site)).1, edge);
-        m.sites.sites[site.0 as usize].origin = SiteOrigin::Structural { what: "break_jump", effect: Some(effect) };
-        for kind in [EffectKind::BorrowEnd, EffectKind::HoldEnd] {
-            m.effect_ids[effect.0 as usize].0.role = kind;
-            assert_eq!(witness(m, MarkRef::Arrival { site, incoming }).1, edge);
-            assert_eq!(witness(m, MarkRef::DotInput(site)).1, edge);
         }
     })
 }
