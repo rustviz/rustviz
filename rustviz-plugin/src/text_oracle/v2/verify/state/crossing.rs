@@ -700,7 +700,17 @@ impl<'tcx> State<'_, 'tcx> {
                 c.mir.typing_env(c.tcx),
                 c.tcx.erase_and_anonymize_regions(ty),
             );
-            let access = Access::Contact {
+            // A field behind a reference, lent to a call that runs a closure
+            // over these rows: inside the closure the call has started.
+            let callback = match bd.activation_location() {
+                TwoPhaseActivation::ActivatedAt(call) if mutable && reserved && target.id == place.id => c
+                    .activation_method(issue, call)
+                    .zip(c.active_callback(call, q, rows, (a, z))),
+                _ => None,
+            };
+            let access = if let Some((method, callback)) = callback {
+                Access::Pending { method: method.method, line, loan: k, callback: Some(callback) }
+            } else { Access::Contact {
                 target,
                 mutable,
                 line,
@@ -711,7 +721,7 @@ impl<'tcx> State<'_, 'tcx> {
                 via,
                 reserved,
                 pattern: !c.reachable.contains(&issue),
-            };
+            } };
             let span = SpanProof {
                 samples: 1,
                 filtered: true,

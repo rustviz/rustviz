@@ -4329,6 +4329,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                          format!("{x} starts this branch borrowed. You can’t {effect} during L{line}’s {kind} borrow."))
                     }
                 }
+                super::Access::Pending{method,line,callback:Some(super::Callback{kept:true,..}),..}=>(
+                    format!("{method} on L{line} borrows {p} mutably. You can’t use {p} inside the closure."),
+                    format!("{method} borrows {p} mutably. You can’t use {p} inside the closure.")),
                 super::Access::Pending{method,line,callback:Some(_),..}=>(
                     format!("{method} on L{line} borrows {p} mutably while the closure runs. You can’t use {p} inside the closure."),
                     format!("{method} borrows {p} mutably. You can’t use {p} inside the closure.")),

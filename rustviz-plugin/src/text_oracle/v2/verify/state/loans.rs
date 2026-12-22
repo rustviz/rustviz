@@ -276,6 +276,16 @@ impl<'tcx> State<'_, 'tcx> {
                 !detail.cuts.is_empty()
                     && (!detail.lines.is_empty() || detail.loans.iter().any(|l| l.kind == LoanKind::Mutable))
             }) {
+                if p.execution.field_borrows.as_ref().is_some_and(|detail| detail.part.is_none()) {
+                    p.execution.connector_loan = Some(LoanKind::Mutable);
+                }
+                continue;
+            }
+            // Between its reservation and the call a receiver can still
+            // be read, but not from a closure that the call runs.
+            if matches!(p.fact(), Fact::Access { access: Access::Pending { callback: Some(_), .. }, .. })
+                && node.attribute("data-rv-state") == Some("partial_privilege")
+            {
                 p.execution.connector_loan = Some(LoanKind::Mutable);
                 continue;
             }

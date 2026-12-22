@@ -1827,6 +1827,8 @@ struct Callback {
     last: usize,
     #[serde(serialize_with="location")]
     activation: Location,
+    /// The call can keep the closure and run it later.
+    kept: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

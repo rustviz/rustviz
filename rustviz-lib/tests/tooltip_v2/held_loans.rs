@@ -72,6 +72,110 @@ fn a_new_value_makes_the_holder_usable_again() {
     );
 }
 
+// `retain` calls the closure while it borrows `prices` mutably. Between
+// the brackets of an ordinary argument `prices` can still be read.
+#[test]
+fn a_receiver_is_lent_inside_the_calls_closure() {
+    draw(
+        "held_retain",
+        r#"fn main() {
+    let limit = 10;
+    let mut prices = vec![4, 12];
+    prices.retain(|price| {
+        *price < limit
+    });
+    println!("{prices:?}");
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "prices", 3, 17.), ["solid"]);
+            assert_eq!(styles(d, "prices", 4, 17.), ["lent"]);
+            assert_eq!(styles(d, "prices", 5, 17.), ["lent"]);
+            assert_eq!(styles(d, "prices", 6, 17.), ["solid"]);
+        },
+    );
+    draw(
+        "held_retain_map",
+        r#"use std::collections::HashMap;
+
+fn main() {
+    let mut stock = HashMap::from([("nail", 3), ("bolt", 0)]);
+    stock.retain(|name, left| {
+        println!("{name}");
+        *left > 0
+    });
+    println!("{}", stock.len());
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "stock", 4, 17.), ["solid"]);
+            assert_eq!(styles(d, "stock", 6, 17.), ["lent"]);
+            assert_eq!(styles(d, "stock", 8, 17.), ["solid"]);
+        },
+    );
+    draw(
+        "held_retain_field",
+        r#"struct Shelf {
+    items: Vec<u32>,
+    limit: u32,
+}
+
+impl Shelf {
+    fn tidy(&mut self) {
+        self.items.retain(|weight| {
+            let keep = *weight <= self.limit;
+            keep
+        });
+        println!("{}", self.items.len());
+    }
+}
+
+fn main() {
+    Shelf { items: vec![2, 90], limit: 10 }.tidy();
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "self.items", 7, 17.), ["solid"]);
+            assert_eq!(styles(d, "self.items", 9, 17.), ["lent"]);
+            assert_eq!(styles(d, "self.limit", 9, 17.), ["hollow"]);
+            assert_eq!(styles(d, "self.items", 11, 17.), ["solid"]);
+        },
+    );
+    // The iterator keeps this one and runs it later. The closure still can't
+    // hold a borrow of `nums`.
+    draw(
+        "held_kept",
+        r#"fn main() {
+    let mut nums = vec![1, 2, 3, 4];
+    let even = nums.extract_if(.., |n| {
+        println!("{n}");
+        *n % 2 == 0
+    });
+    println!("{}", even.count());
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "nums", 4, 17.), ["lent"]);
+            assert!(d.descendants().filter_map(|n| n.attribute("data-tooltip-text")).all(|t| !t.contains("while the closure runs")));
+        },
+    );
+    draw(
+        "held_reserved",
+        r#"fn main() {
+    let mut prices = vec![4, 12];
+    prices.push(
+        prices.len()
+    );
+    println!("{prices:?}");
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "prices", 3, 17.), ["hollow"]);
+            assert_eq!(styles(d, "prices", 5, 17.), ["solid"]);
+        },
+    );
+}
+
 // A reborrow through `r` that no single field names. A shared one leaves
 // `r` readable.
 fn split(r: &str) -> String {

@@ -892,14 +892,28 @@ impl<'tcx> Compiler<'_, 'tcx> {
     ) -> Option<Callback> {
         use crate::row_space::RowOf;
         let TerminatorKind::Call { func, args, .. } = self.term(at)? else { return None; };
-        let [_, predicate] = &args[..] else { return None; };
         let (id, _) = func.const_fn_def()?;
         let adt = exact.ty(self.mir, self.tcx).ty.ty_adt_def()?;
-        if !self.tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
-            || id.krate != adt.did().krate || self.tcx.opt_item_name(id)?.as_str() != "retain"
-            || self.tcx.trait_of_assoc(id).is_some() {
+        // A method of the standard library runs a closure it takes as a
+        // parameter of its own (`retain`). One of the type's parameter
+        // (`Vec::push` of a closure) or of a user's method can be kept.
+        if adt.did().is_local() || self.tcx.trait_of_assoc(id).is_some()
+            || !matches!(self.tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std") {
             return None;
         }
+        let inputs = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder().inputs();
+        let own = self.tcx.generics_of(id).parent_count;
+        let mut closures = args.iter().zip(inputs).skip(1).filter(|(arg, input)| {
+            matches!(input.kind(), ty::Param(p) if p.index as usize >= own)
+                && matches!(arg.node.ty(self.mir, self.tcx).kind(), ty::Closure(..))
+        });
+        let (Some((predicate, param)), None) = (closures.next(), closures.next()) else { return None; };
+        // One that can be kept for later (`extract_if`, `pre_exec`) is part of
+        // the result's type, or has a bound on how long it lives.
+        let output = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder().output();
+        let of = |ty: Ty<'tcx>| ty.walk().any(|part| part.as_type() == Some(*param));
+        let kept = of(output) || self.tcx.predicates_of(id).predicates.iter().any(|(clause, _)|
+            matches!(clause.kind().skip_binder(), ty::ClauseKind::TypeOutlives(ty::OutlivesPredicate(t, _)) if of(t)));
         let ty::Closure(def, _) = *predicate.node.ty(self.mir,self.tcx).kind() else {return None};
         let def = def.as_local()?;
         let body = self.tcx.hir_maybe_body_owned_by(def)?.value.span;
@@ -910,7 +924,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let first = rows.get(&self.tcx.row_of(body).0)?.0;
         let last = rows.get(&self.tcx.end_row_of(body).0)?.0;
         (first < last && (first,last) == interval).then_some(Callback {
-            body:def.local_def_index.as_u32(), first, last, activation:at,
+            body:def.local_def_index.as_u32(), first, last, activation:at, kept,
         })
     }
 

@@ -22,8 +22,8 @@ pub(super) struct Change {
 fn number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|x| x.is_finite())
 }
-fn key(old: &str, state: &str, ids: &mut BTreeSet<String>) -> Option<String> {
-    let (base, tail) = old.rsplit_once(":full_privilege")?;
+fn key(old: &str, from: &str, state: &str, ids: &mut BTreeSet<String>) -> Option<String> {
+    let (base, tail) = old.rsplit_once(&format!(":{from}"))?;
     if !tail.is_empty() && tail.strip_prefix('#')?.parse::<usize>().ok()? < 2 {
         return None;
     }
@@ -389,8 +389,14 @@ impl Stroke {
     ) -> Option<Self> {
         let mark = n.attribute("data-rv-mark")?;
         let mut handle = MarkHandle::parse(mark)?;
+        // A closure in the arguments runs after the call has started,
+        // so there the receiver's reservation is already the borrow.
+        let callback = matches!(p.fact(), Fact::Access {
+            access: Access::Pending { callback: Some(_), .. }, ..
+        });
+        let old = if callback { "partial_privilege" } else { "full_privilege" };
         if handle.token() != mark
-            || n.attribute("data-rv-state")? != "full_privilege"
+            || n.attribute("data-rv-state")? != old
             || n.has_attribute("transform")
         {
             return None;
@@ -427,11 +433,12 @@ impl Stroke {
             || s.partial
             || s.mutable
             || s.shared
-            || s.reserved
+            || s.reserved != callback
             || s.reference_live != reference.then_some(true)
         {
             return None;
         }
+        s.reserved = false;
         let state = match p.execution.connector_loan? {
             LoanKind::Shared if !reference => {
                 s.shared = true;
@@ -453,7 +460,7 @@ impl Stroke {
             _ => return None,
         };
         let hash = *hash;
-        let stem = key(n.attribute("data-rv-id")?, state, ids)?;
+        let stem = key(n.attribute("data-rv-id")?, old, state, ids)?;
         Some(Self {
             stem,
             token: handle.token(),

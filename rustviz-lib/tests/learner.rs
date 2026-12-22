@@ -7408,7 +7408,7 @@ const LEARNER: &[Program] = &[
             ("prices@L5-12:line", "retain on L5 borrows prices mutably while the closure runs. You can't use prices inside the closure."),
             ("price@L12:dot", "Parameter price goes out of scope when the closure returns."),
         ],
-        known_wrong_lines: &[Unusable("prices", 6, 7)],
+        lines: &[Usable("prices", 3, 5), Unusable("prices", 5, 12), Usable("prices", 12, 14)],
         must_not_contain: &[
             ("prices@L5-12:line", "You can't move it, change it or borrow it mutably here"),
             ("price@L12:dot", "when the function returns"),
@@ -7435,7 +7435,7 @@ const LEARNER: &[Program] = &[
             ("prices@L6:dot", "The mutable borrow of prices ends when retain returns"),
             ("prices@L4-6:line", "retain on L4 borrows prices mutably while the closure runs. You can't use prices inside the closure."),
         ],
-        known_wrong_lines: &[Unusable("prices", 5, 6)],
+        lines: &[Usable("prices", 3, 4), Unusable("prices", 4, 6), Usable("prices", 6, 7)],
         must_not_contain: &[
             ("prices@L4-6:line", "You can't move it, change it or borrow it mutably here"),
         ],
