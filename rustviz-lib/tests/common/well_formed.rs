@@ -170,11 +170,13 @@ pub fn hover_polygons_off_their_segment(timeline_svg: &str) -> Vec<String> {
             // (V2 leaves out a line's tooltip where it can't prove the
             // words: then nothing contradicts the polygon, but it must still
             // lie on its own segment's lines.)
-            let own = |line: &roxmltree::Node| line.attribute("data-tooltip-text").is_none()
-                && line.attribute("data-rv-id").and_then(|i| i.split_once('/')).map(|(i, _)| i) == tag.attribute("data-rv-id")
-                && line.has_tag_name("line");
+            // (A stroke is a `<line>`, or a `<g>` with the id and the paint.)
+            let own = |line: &roxmltree::Node| line.has_tag_name("line")
+                && line.ancestors().find(|n| n.has_attribute("data-rv-id")).is_some_and(|n| n.attribute("data-tooltip-text").is_none()
+                    && n.attribute("data-rv-id").and_then(|i| i.split_once('/')).is_some_and(|(id, part)|
+                        Some(id) == tag.attribute("data-rv-id") && !part.starts_with("bevel")));
             let on_own = covered.is_empty() && {
-                let mut lines = group.descendants().filter(own).filter(|l| !l.attribute("data-rv-part").is_some_and(|p| p.starts_with("bevel"))).peekable();
+                let mut lines = group.descendants().filter(own).peekable();
                 lines.peek().is_some() && lines.all(|l| {
                     let n = |a: &str| l.attribute(a).and_then(|v| v.parse::<f64>().ok()).unwrap_or(f64::NAN);
                     on(((n("x1") + n("x2")) / 2.0, (n("y1") + n("y2")) / 2.0), &poly)

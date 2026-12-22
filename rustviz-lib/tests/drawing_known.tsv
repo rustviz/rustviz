@@ -1,0 +1,769 @@
+# Flaws of the drawing on V2 that are known today, for tests/drawing.rs.
+# check<TAB>program<TAB>kind<TAB>mark<TAB>cause. Causes:
+#   two-texts: a strip's hover area and its lines say different things
+#   output-logo-on-arrow: the ↩ of a result lies on its arrow to the caller (N9)
+#   call-logo-on-arrow: a call's logo lies on another arrow
+#   arrows-on-one-shaft: one arrow's head lies on another's shaft
+#   arrow-through-added-dot: an arrow runs through or grazes a dot with no hop over it (nearly always a dot V2 adds)
+#   join-without-dot: a lane joins its line below or above the join's dot
+#   fork-without-dot: a lane leaves its line where no dot is
+#   floating-line: a piece of line starts or ends in mid-air
+#   continue-lane: the lane of a `continue` stops in mid-air
+#   dot-without-line: a dot stands beside or below its line, with none reaching it
+#   temporary-beside-dot: a temporary's line starts beside its dot and passes over the arrow
+#   owns-after-part-moved: the line after a part's move still says the whole is owned
+#   arrow-to-no-dot: an arrow ends beside the dot it is for
+#   stray-join-dot: a join dot on a line that never forked
+#   temporary-ends-unsaid: a temporary's column ends on a dot that doesn't say so (#1966, #2029)
+invariants	aggregate_hold_end_1941	heads-or-logos-overlap	↩@L166:fn:output#occ-23-2772	output-logo-on-arrow
+invariants	aggregate_hold_end_1941	line-starts-nowhere	rb@b14_p0@L76-79:branch_line:partial_privilege	fork-without-dot
+invariants	aggregate_operand_loans_1657	heads-or-logos-overlap	↩@L92:fn:output#occ-26-1327	output-logo-on-arrow
+invariants	alias_d_copy	shaft-through-mark	d8>s@L12:arrow:static_die	arrow-through-added-dot
+invariants	arrow_tracks_1300	line-ends-nowhere	v@b8_p0@L28-31:branch_line:full_privilege#3	join-without-dot
+invariants	basic_if12	arrow-along-leg	z>c@L11:arrow:static_borrow	fork-without-dot
+invariants	basic_if12	fork-without-dot	c legs fork at (645.0, 335.0), where c has no dot	fork-without-dot
+invariants	block_break_and_tail_move_1504	line-ends-nowhere	bare stroke of t2 at (233.2, 886.7): no dot or other segment there	join-without-dot
+invariants	block_break_and_tail_move_1504	line-ends-nowhere	bare stroke of t3 at (233.2, 1246.7): no dot or other segment there	join-without-dot
+invariants	block_break_and_tail_move_1504	line-ends-nowhere	bare stroke of t4 at (233.2, 1606.7): no dot or other segment there	join-without-dot
+invariants	block_break_and_tail_move_1504	line-ends-nowhere	bare stroke of t4 at (233.2, 1756.7): no dot or other segment there	join-without-dot
+invariants	block_break_and_tail_move_1504	line-ends-nowhere	bare stroke of t@b4_p1 at (233.2, 496.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b11_p4 at (138.2, 2446.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b12_p5 at (141.8, 2866.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b6_p0 at (138.2, 646.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b7_p1 at (138.2, 1036.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b8_p2 at (138.2, 1426.7): no dot or other segment there	join-without-dot
+invariants	block_break_local_1288	line-ends-nowhere	bare stroke of r@b9_p3 at (138.2, 1786.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b10_p3 at (348.2, 1996.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b11_p4 at (208.2, 2386.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b12_p5 at (281.8, 2986.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b13_p6 at (258.2, 3376.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b6_p0 at (208.2, 556.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b8_p1 at (208.2, 1246.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of x@b9_p2 at (208.2, 1636.7): no dot or other segment there	join-without-dot
+invariants	block_break_skips_move_1286	line-ends-nowhere	bare stroke of y at (348.2, 2896.7): no dot or other segment there	join-without-dot
+invariants	borrow_ends_at_condition_exit_1525	heads-or-logos-overlap	↩@L31:fn:output#occ-5-1286	output-logo-on-arrow
+invariants	borrow_ends_at_condition_exit_1525	line-ends-nowhere	o@L67-69:branch_line:full_privilege#3	join-without-dot
+invariants	borrow_stored_through_local_ref	shaft-through-mark	rh>hold@L18:arrow:mutable_die	arrow-through-added-dot
+invariants	borrow_stored_through_local_ref	shaft-through-mark	ri>o.inner@L28:arrow:mutable_die	arrow-through-added-dot
+invariants	borrow_through_aggregate_1340	heads-or-logos-overlap	↩@L25:fn:output#occ-24-1547	output-logo-on-arrow
+invariants	borrow_through_aggregate_1340	heads-or-logos-overlap	↩@L29:fn:output#occ-26-1548	output-logo-on-arrow
+invariants	borrow_through_aggregate_1340	heads-or-logos-overlap	↩@L31:fn:output#occ-26-1549	output-logo-on-arrow
+invariants	box_deref_call_lender_1505	shaft-through-mark	h2>b@b13_p0@L32:arrow:static_die	arrow-through-added-dot
+invariants	box_payload_reassign_893	heads-or-logos-overlap	↩@L12:fn:output#occ-6-331	output-logo-on-arrow
+invariants	branch_extended_temp_1397	line-starts-nowhere	bare stroke of r@b10_p1 at (455.0, 1295.0): no dot or other segment there	fork-without-dot
+invariants	branch_holder_1435	line-ends-nowhere	bare stroke of k at (398.2, 4696.7): no dot or other segment there	join-without-dot
+invariants	code_panel_colours_1189_1190	shaft-through-mark	f>arr@L15:arrow:static_die	arrow-through-added-dot
+invariants	coerced_reborrow_end_1369	shaft-through-mark	o5>c5@L43:arrow:static_die	arrow-through-added-dot
+invariants	coerced_reborrow_end_1369	shaft-through-mark	s2>c2@L21:arrow:static_die	arrow-through-added-dot
+invariants	coerced_reborrow_end_1369	shaft-through-mark	v7>c7@L60:arrow:static_die	arrow-through-added-dot
+invariants	copy_arrow_partial_result	heads-or-logos-overlap	↩@L5:fn:output#occ-3-295	output-logo-on-arrow
+invariants	crfix3_if_no_else_label	line-ends-nowhere	bare stroke of n at (188.2, 376.7): no dot or other segment there	join-without-dot
+invariants	ctor_call_result_783	heads-or-logos-overlap	↩@L9:fn:output#occ-3-114	output-logo-on-arrow
+invariants	ctor_ref_assign_875	shaft-through-mark	q>z@L8:arrow:static_die	arrow-through-added-dot
+invariants	ctor_returned_literal_1185	heads-or-logos-overlap	vec!>@L11:fn:call#occ-5-191	call-logo-on-arrow
+invariants	ctor_returned_literal_1185	heads-or-logos-overlap	↩@L17:fn:output#occ-8-192	output-logo-on-arrow
+invariants	ctor_returned_literal_1185	heads-or-logos-overlap	↩@L8:fn:output#occ-4-190	output-logo-on-arrow
+invariants	cursor_as_deref_mut_2023	shaft-through-mark	n.next>cur@L7:arrow:mutable_borrow	arrow-through-added-dot
+invariants	derive_debug	heads-or-logos-overlap	write!>@L17:fn:call#occ-7-139	call-logo-on-arrow
+invariants	edition2024/chain_multiline_split_1291	shaft-through-mark	o@b5_p0>x@b5_p0@L17:arrow:copy	arrow-through-added-dot
+invariants	edition2024/chain_multiline_split_1291	shaft-through-mark	o@b6_p1>x@b6_p1@L29:arrow:copy	arrow-through-added-dot
+invariants	edition2024/chain_multiline_split_1291	shaft-through-mark	o@b7_p2>x@b7_p2@L41:arrow:copy	arrow-through-added-dot
+invariants	edition2024/chain_multiline_split_1291	shaft-through-mark	o@b8_p3>x@b8_p3@L56:arrow:copy	arrow-through-added-dot
+invariants	edition2024/fork_edge_places_1884	shaft-through-mark	t@b10_p0>q@b10_p1@L24:arrow:static_borrow	arrow-through-added-dot
+invariants	edition2024/if_let_chain_else_try	heads-or-logos-overlap	↩@L10:fn:output#occ-3-219	output-logo-on-arrow
+invariants	edition2024/if_let_chain_else_try_moved	heads-or-logos-overlap	↩@L7:fn:output#occ-3-217	output-logo-on-arrow
+invariants	edition2024/progen_1906_1127_01_event_on_dead_column	heads-or-logos-overlap	↩@L9:fn:output#occ-3-249	output-logo-on-arrow
+invariants	edition2024/progen_1906_1127_08_oracle_usable	heads-or-logos-overlap	↩@L21:fn:output#occ-9-270	output-logo-on-arrow
+invariants	edition2024/progen_1906_1127_46_invalid_state	line-starts-nowhere	s4@L21:branch_line:full_privilege	fork-without-dot
+invariants	edition2024/progen_1906_1127_52_oracle_usable	line-ends-nowhere	bare stroke of s2 at (531.8, 706.7): no dot or other segment there	join-without-dot
+invariants	edition2024/progen_1906_2711_01_event_on_dead_column	heads-or-logos-overlap	↩@L8:fn:output#occ-3-261	output-logo-on-arrow
+invariants	edition2024/progen_1906_2711_12_oracle_usable	line-ends-nowhere	bare stroke of s4 at (541.8, 736.7): no dot or other segment there	join-without-dot
+invariants	edition2024/progen_1906_2711_37_caller_return	event-on-dead-column	r@L7:dot:static_die	dot-without-line
+invariants	edition2024/progen_1906_2711_37_caller_return	line-starts-nowhere	r@L9-10:line:partial_privilege	floating-line
+invariants	edition2024/progen_1906_2711_45_oracle_usable	arrow-near-dot	r>p.b@L22:arrow:static_die	arrow-through-added-dot
+invariants	edition2024/progen_1906_2711_remaining_01	heads-or-logos-overlap	↩@L33:fn:output#occ-12-763	output-logo-on-arrow
+invariants	edition2024/progen_1906_2711_remaining_05	heads-or-logos-overlap	↩@L14:fn:output#occ-5-165	output-logo-on-arrow
+invariants	edition2024/progen_1906_review_iterator_break	line-ends-nowhere	o@L6-9:branch_line:full_privilege#3	join-without-dot
+invariants	edition2024/rv3_1969_00002	line-ends-nowhere	bare stroke of s3 at (348.2, 526.7): no dot or other segment there	join-without-dot
+invariants	edition2024/rv3_1969_00016	line-ends-nowhere	bare stroke of s4 at (798.2, 1696.7): no dot or other segment there	join-without-dot
+invariants	edition2024/rv3_1969_00108	heads-or-logos-overlap	↩@L32:fn:output#occ-9-754	output-logo-on-arrow
+invariants	edition2024/rv3_1969_00108	shaft-through-mark	o>x2@L24:arrow:move	arrow-through-added-dot
+invariants	edition2024/rv3_1969_00113	line-ends-nowhere	bare stroke of s3 at (861.8, 826.7): no dot or other segment there	join-without-dot
+invariants	edition2024/rv3_1969_00113	line-ends-nowhere	bare stroke of s5 at (1118.2, 1336.7): no dot or other segment there	join-without-dot
+invariants	edition2024/rv3_1969_00272	line-ends-nowhere	bare stroke of s5 at (1688.2, 1576.7): no dot or other segment there	join-without-dot
+invariants	edition2024/rv3_1969_00277	heads-or-logos-overlap	↩@L24:fn:output#occ-6-319	output-logo-on-arrow
+invariants	edition2024/rv3_1969_00283	line-starts-nowhere	s2@L40:branch_line:partial_privilege	fork-without-dot
+invariants	edition2024/scrutinee_temp_split_chain_1386	line-starts-nowhere	(temporary)@b4_p0@L9-11:line:full_privilege	temporary-beside-dot
+invariants	edition2024/temporary_let_chain_partly_moved	line-starts-nowhere	(temporary)@L16-18:line:full_privilege	temporary-beside-dot
+invariants	else_if_holder_copy_1421	shaft-through-mark	g2>t@L26:arrow:static_die	arrow-through-added-dot
+invariants	exit_continue_in_match	heads-or-logos-overlap	↩@L10:fn:output#occ-3-266	output-logo-on-arrow
+invariants	exit_loop_body_temporary	line-ends-nowhere	i@L13-14:branch_line:full_privilege	continue-lane
+invariants	exit_loop_body_temporary	line-ends-nowhere	n@L13-14:branch_line:full_privilege	continue-lane
+invariants	exit_temporary_drops	heads-or-logos-overlap	↩@L14:fn:output#occ-4-269	output-logo-on-arrow
+invariants	ext_temp_in_some_or_array_1357	heads-or-logos-overlap	↩@L8:fn:output#occ-3-689	output-logo-on-arrow
+invariants	extended_temp_projection_1165	heads-or-logos-overlap	↩@L3:fn:output#occ-9-352	output-logo-on-arrow
+invariants	field_compound_assign_through_ref	shaft-through-mark	r>p@b7_p1@L20:arrow:mutable_die	arrow-through-added-dot
+invariants	field_moves_with_struct_1283	shaft-through-mark	r@b9_p2>o@b9_p1@L28:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_return_in_line_1349	shaft-through-mark	r@b7_p2>p@b7_p2@L32:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_local_ref	heads-or-logos-overlap	String::from>@L27:fn:call#occ-9-302	call-logo-on-arrow
+invariants	field_write_through_local_ref	shaft-through-mark	q>s.inner@L25:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_local_ref	shaft-through-mark	r>s@L23:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_ref	shaft-through-mark	r>q@L49:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_ref_column	line-ends-nowhere	r1.a@L28-29:branch_line:full_privilege	floating-line
+invariants	field_write_through_ref_column	shaft-through-mark	r5>s@L41:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_ref_column	shaft-through-mark	r6>s@L44:arrow:mutable_die	arrow-through-added-dot
+invariants	field_write_through_ref_column	shaft-through-mark	r7>s@L46:arrow:mutable_die	arrow-through-added-dot
+invariants	fnonce_call_value_tail_1526	line-ends-nowhere	bare stroke of s4 at (303.2, 496.7): no dot or other segment there	join-without-dot
+invariants	fnonce_call_value_tail_1526	line-ends-nowhere	bare stroke of t5 at (303.2, 1876.7): no dot or other segment there	join-without-dot
+invariants	for_break_borrow_end	line-ends-nowhere	v@L10-12:branch_line:full_privilege#3	join-without-dot
+invariants	for_break_borrow_end	line-ends-nowhere	v@L16-18:branch_line:full_privilege#3	join-without-dot
+invariants	for_break_borrow_end	line-ends-nowhere	v@L21-25:branch_line:full_privilege#3	join-without-dot
+invariants	for_break_borrow_end	line-ends-nowhere	w@L30-34:branch_line:full_privilege#3	join-without-dot
+invariants	fubatch4_cond_assign_ref_loop_slant	line-starts-nowhere	r@L10-12:branch_line:partial_privilege_gray	fork-without-dot
+invariants	fubatch4_cond_assign_ref_loop_slant	line-starts-nowhere	s@L10-12:branch_line:partial_privilege_gray	fork-without-dot
+invariants	fx1_intu10_followups	shaft-through-mark	again>maker@L39:arrow:mutable_die	arrow-through-added-dot
+invariants	fx3_followups	line-starts-nowhere	s@L6:branch_line:partial_privilege	fork-without-dot
+invariants	geometry_1907/rv3_1907_1127_04_arrow_along_leg	heads-or-logos-overlap	↩@L9:fn:output#occ-3-282	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_1127_38_arrow_along_leg	heads-or-logos-overlap	↩@L12:fn:output#occ-3-422	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_04_arrow_along_leg	heads-or-logos-overlap	↩@L8:fn:output#occ-3-261	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_05_arrow_along_leg	heads-or-logos-overlap	↩@L14:fn:output#occ-4-263	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_07_arrow_along_leg	heads-or-logos-overlap	↩@L9:fn:output#occ-3-275	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_07_arrow_along_leg	shaft-through-mark	o>x2@L5:arrow:move	arrow-through-added-dot
+invariants	geometry_1907/rv3_1907_2711_11_line_through_fork	line-starts-nowhere	s@b9_p1@L19:branch_line:full_privilege	fork-without-dot
+invariants	geometry_1907/rv3_1907_2711_15_arrow_along_leg	heads-or-logos-overlap	len>@L20:fn:call#occ-5-758	call-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_15_arrow_along_leg	heads-or-logos-overlap	↩@L25:fn:output#occ-5-759	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_17_arrow_along_leg	line-starts-nowhere	m@L3-9:branch_line:full_privilege	fork-without-dot
+invariants	geometry_1907/rv3_1907_2711_18_arrow_along_leg	heads-or-logos-overlap	↩@L25:fn:output#occ-8-608	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_22_arrow_along_leg	heads-or-logos-overlap	↩@L7:fn:output#occ-3-285	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_24_arrow_along_leg	line-ends-nowhere	bare stroke of s6 at (1946.8, 1276.7): no dot or other segment there	join-without-dot
+invariants	geometry_1907/rv3_1907_2711_25_arrow_along_leg	event-on-dead-column	x2@L28:dot:static_die	dot-without-line
+invariants	geometry_1907/rv3_1907_2711_25_arrow_along_leg	line-starts-nowhere	x2@L24-26:branch_line:partial_privilege	fork-without-dot
+invariants	geometry_1907/rv3_1907_2711_26_arrow_along_leg	heads-or-logos-overlap	↩@L11:fn:output#occ-5-197	output-logo-on-arrow
+invariants	geometry_1907/rv3_1907_2711_33_arrow_along_leg	event-on-dead-column	r@L12:dot:static_die	dot-without-line
+invariants	geometry_1907/rv3_1907_2711_33_arrow_along_leg	shaft-through-mark	x3>v@L9:arrow:static_die	arrow-through-added-dot
+invariants	holder_iter_mut	shaft-through-mark	first>v@L5:arrow:mutable_die	arrow-through-added-dot
+invariants	holder_ref_param_iter_mut	shaft-through-mark	first>v@b3_p0@L4:arrow:mutable_die	arrow-through-added-dot
+invariants	if_exit_borrow_end	line-ends-nowhere	v@L10-12:branch_line:full_privilege#3	join-without-dot
+invariants	if_exit_borrow_end	line-ends-nowhere	v@L18-21:branch_line:full_privilege#3	join-without-dot
+invariants	inline_exit_nested_1013	arrow-near-dot	len>caller@L12:arrow:copy	arrow-through-added-dot
+invariants	interior_mut_opaque	heads-or-logos-overlap	Box::new>@L11:fn:call#occ-4-143	call-logo-on-arrow
+invariants	issue_1909_block_binding	line-ends-nowhere	bare stroke of s3 at (251.8, 376.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_closure_break	line-ends-nowhere	bare stroke of s2 at (233.2, 346.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_forwarded_origin	heads-or-logos-overlap	↩@L24:fn:output#occ-11-305	output-logo-on-arrow
+invariants	issue_1909_review_binding	line-ends-nowhere	bare stroke of s@b3_p0 at (68.2, 286.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_binding	line-ends-nowhere	bare stroke of s@b4_p1 at (70.0, 648.0): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_closure	line-ends-nowhere	bare stroke of z@b3_p0 at (233.2, 316.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_closure	line-ends-nowhere	bare stroke of z@b5_p1 at (233.2, 706.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_closure	line-ends-nowhere	bare stroke of z@b7_p2 at (278.2, 1156.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_exits	line-ends-nowhere	bare stroke of z@b4_p0 at (208.2, 496.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_review_exits	line-ends-nowhere	bare stroke of z@b6_p2 at (233.2, 1156.7): no dot or other segment there	join-without-dot
+invariants	issue_1909_skipped_tail	line-ends-nowhere	bare stroke of s3 at (208.2, 316.7): no dot or other segment there	join-without-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	e3@b4_p0>refs@b4_p1@L29:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	e3@b6_p2>refs@b6_p3@L74:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	e6>refs@b6_p3@L83:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	e7>refs@b6_p3@L86:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	el@b3_p0>refs@b3_p0@L14:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	el@b6_p3>refs@b6_p3@L66:arrow:mutable_die	arrow-through-added-dot
+invariants	iter_mut_holder_1399	shaft-through-mark	el@b9_p5>arr@L108:arrow:mutable_die	arrow-through-added-dot
+invariants	known_bugs/1134_labeled_block_value	line-ends-nowhere	bare stroke of x at (303.2, 346.7): no dot or other segment there	join-without-dot
+invariants	known_bugs/1578_match_scrutinee_ref_repointed	line-starts-nowhere	s@b6_p3@L43:branch_line:revoked_privilege	fork-without-dot
+invariants	known_bugs/1595_struct_arm_parts_moved	line-after-column-ends	jl@L272:dot:move	owns-after-part-moved
+invariants	known_bugs/1645_move_then_two_reassigns	heads-or-logos-overlap	String::from>s@L7:arrow:move	arrows-on-one-shaft
+invariants	known_bugs/1645_move_then_two_reassigns	heads-or-logos-overlap	String::from>s@L7:arrow:move#2	arrows-on-one-shaft
+invariants	known_bugs/1660_try_after_diverging_assignment	heads-or-logos-overlap	↩@L15:fn:output#occ-3-547	output-logo-on-arrow
+invariants	known_bugs/1680_nested_holder_copy	shaft-through-mark	g2>t@L10:arrow:static_die	arrow-through-added-dot
+invariants	known_bugs/1682_mixed_vec_elements	heads-or-logos-overlap	↩@L23:fn:output#occ-7-437	output-logo-on-arrow
+invariants	known_bugs/1682_mixed_vec_elements	heads-or-logos-overlap	↩@L25:fn:output#occ-7-438	output-logo-on-arrow
+invariants	known_bugs/1689_kept_field_loans	heads-or-logos-overlap	↩@L159:fn:output#occ-75-1757	output-logo-on-arrow
+invariants	known_bugs/1689_kept_field_loans	shaft-through-mark	same>both@L153:arrow:static_die	arrow-through-added-dot
+invariants	known_bugs/1699_try_projected_place	heads-or-logos-overlap	↩@L20:fn:output#occ-6-867	output-logo-on-arrow
+invariants	known_bugs/1699_try_projected_place	heads-or-logos-overlap	↩@L29:fn:output#occ-7-868	output-logo-on-arrow
+invariants	known_bugs/1715_nested_downgrade	heads-or-logos-overlap	push>@L18:fn:call#occ-7-278	call-logo-on-arrow
+invariants	known_bugs/1732_stored_loan_kinds	heads-or-logos-overlap	↩@L8:fn:output#occ-6-829	output-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_hedge	heads-or-logos-overlap	↩@L11:fn:output#occ-5-907	output-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_kinds	heads-or-logos-overlap	↩@L9:fn:output#occ-3-597	output-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	vec!>@L23:fn:call#occ-11-1612	call-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	↩@L19:fn:output#occ-9-1611	output-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_siblings	shaft-through-mark	v16>a16@L148:arrow:mutable_die	arrow-through-added-dot
+invariants	labeled_block_pattern_1226	line-ends-nowhere	bare stroke of a at (303.2, 946.7): no dot or other segment there	join-without-dot
+invariants	labeled_block_pattern_1226	line-ends-nowhere	bare stroke of x at (303.2, 586.7): no dot or other segment there	join-without-dot
+invariants	labeled_block_value_1134	line-ends-nowhere	bare stroke of w at (233.2, 2296.7): no dot or other segment there	join-without-dot
+invariants	labeled_block_value_1134	line-ends-nowhere	bare stroke of x at (303.2, 496.7): no dot or other segment there	join-without-dot
+invariants	labeled_block_value_1134	line-ends-nowhere	bare stroke of z at (278.2, 1966.7): no dot or other segment there	join-without-dot
+invariants	lender_via_trait_or_ref_1089	heads-or-logos-overlap	↩@L11:fn:output#occ-8-225	output-logo-on-arrow
+invariants	let_else_borrow_ends_in_else_1573	line-starts-nowhere	m@b10_p4@L81-84:branch_line:full_privilege	fork-without-dot
+invariants	let_else_borrow_ends_in_else_1573	line-starts-nowhere	m@b9_p3@L70-73:branch_line:full_privilege	fork-without-dot
+invariants	let_else_slice_1934	heads-or-logos-overlap	↩@L4:fn:output#occ-3-73	output-logo-on-arrow
+invariants	let_else_temp_fork_1481	column-ends-without-scope-end	(temporary)@b9_p0@L11:dot:branch_join	temporary-ends-unsaid
+invariants	let_ref_temporary_value	heads-or-logos-overlap	↩@L16:fn:output#occ-7-144	output-logo-on-arrow
+invariants	let_tuple_branch_value_1007	line-ends-nowhere	bare stroke of a at (618.2, 406.7): no dot or other segment there	join-without-dot
+invariants	let_tuple_branch_value_1007	line-ends-nowhere	bare stroke of x at (618.2, 796.7): no dot or other segment there	join-without-dot
+invariants	let_tuple_branch_value_1007	line-ends-nowhere	bare stroke of y at (688.2, 796.7): no dot or other segment there	join-without-dot
+invariants	let_tuple_branch_value_1007	shaft-through-mark	pr>m@L31:arrow:move	arrow-through-added-dot
+invariants	let_tuple_wild_branch_1011	line-ends-nowhere	bare stroke of b at (618.2, 706.7): no dot or other segment there	join-without-dot
+invariants	lifetime_inside_arg_1084	heads-or-logos-overlap	↩@L20:fn:output#occ-9-587	output-logo-on-arrow
+invariants	lifetime_inside_arg_1084	heads-or-logos-overlap	↩@L25:fn:output#occ-11-588	output-logo-on-arrow
+invariants	loop_break_destructure_init_1396	event-on-dead-column	(temporary)@L60:dot:move+temporary_drop	dot-without-line
+invariants	loop_break_join_1296	line-through-fork	s@L52-53:line:full_privilege_uninit	stray-join-dot
+invariants	loop_break_several_fallthrough	line-ends-nowhere	bare stroke of r at (141.8, 526.7): no dot or other segment there	join-without-dot
+invariants	loop_break_several_locals	line-ends-nowhere	bare stroke of w at (688.2, 616.7): no dot or other segment there	join-without-dot
+invariants	loop_break_several_locals	line-ends-nowhere	bare stroke of w at (688.2, 646.7): no dot or other segment there	join-without-dot
+invariants	macro_dbg	heads-or-logos-overlap	write!>@L7:fn:call#occ-6-213	call-logo-on-arrow
+invariants	match_guard_assigns_call_ref_1068	line-ends-nowhere	r@L13-14:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_call_ref_1068	line-ends-nowhere	t@L13-14:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_call_ref_1068	line-ends-nowhere	v@b4_p1@L14-15:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_call_ref_1068	line-starts-nowhere	r@L10-11:branch_line:partial_privilege#3	fork-without-dot
+invariants	match_guard_assigns_call_ref_1068	line-starts-nowhere	v@b4_p1@L10-13:branch_line:full_privilege_gray	fork-without-dot
+invariants	match_guard_assigns_ref_603	line-ends-nowhere	r@L9-10:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_ref_603	line-ends-nowhere	s@L10-11:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_ref_603	line-ends-nowhere	t@L9-10:branch_line:partial_privilege	join-without-dot
+invariants	match_guard_assigns_ref_603	line-starts-nowhere	r@L6-7:branch_line:partial_privilege#3	fork-without-dot
+invariants	match_guard_assigns_ref_603	line-starts-nowhere	s@L6-9:branch_line:full_privilege_gray	fork-without-dot
+invariants	match_guard_lends_mut_248	shaft-through-mark	opt>push@L5:arrow:copy	arrow-through-added-dot
+invariants	match_if_let_guard	shaft-through-mark	opt>checked_mul@L6:arrow:copy	arrow-through-added-dot
+invariants	match_tuple_literal_moves	arrow-near-dot	t.1.0>n@L11:arrow:copy	arrow-through-added-dot
+invariants	match_tuple_literal_moves	shaft-through-mark	t.0>first@L11:arrow:move	arrow-through-added-dot
+invariants	mut_ref_passed_as_shared_1329	shaft-through-mark	r@b21_p5>c@b21_p1@L72:arrow:mutable_die	arrow-through-added-dot
+invariants	nested_arm_reads_lender_1520	fork-without-dot	m@b5_p2 legs fork at (410.0, 1085.0), where m@b5_p2 has no dot	fork-without-dot
+invariants	nested_arm_reads_lender_1520	line-ends-nowhere	m@b5_p2@L38-39:line:full_privilege	floating-line
+invariants	nested_arm_reads_lender_1520	line-ends-nowhere	m@b5_p2@L41-42:line:full_privilege	floating-line
+invariants	nested_arm_reads_lender_1520	line-starts-nowhere	m@b5_p2@L37-38:line:full_privilege	floating-line
+invariants	nested_arm_reads_lender_1520	line-starts-nowhere	m@b5_p2@L40-41:line:full_privilege	floating-line
+invariants	nested_ext_temp_field_1346	heads-or-logos-overlap	↩@L9:fn:output#occ-15-424	output-logo-on-arrow
+invariants	one_line_arm_events_1200_1223	shaft-through-mark	pr@b3_p0>m@b3_p0@L7:arrow:move	arrow-through-added-dot
+invariants	one_line_nested_if_return_1534	heads-or-logos-overlap	↩@L40:fn:output#occ-11-396	output-logo-on-arrow
+invariants	p4_arm_review	heads-or-logos-overlap	maybe>held@b24_p1@L40:arrow:copy	arrows-on-one-shaft
+invariants	p4_arm_review	heads-or-logos-overlap	maybe>held@b24_p1@L40:arrow:copy#2	arrows-on-one-shaft
+invariants	p4_direct_holders	shaft-through-mark	pair@b9_p1.0>c@L28:arrow:static_die	arrow-through-added-dot
+invariants	p4_indexed_holders	heads-or-logos-overlap	↩@L39:fn:output#occ-16-505	output-logo-on-arrow
+invariants	p4_iterator_review	heads-or-logos-overlap	Box::leak>@L13:fn:call#occ-11-838	call-logo-on-arrow
+invariants	p4_iterator_review	heads-or-logos-overlap	↩@L18:fn:output#occ-12-839	output-logo-on-arrow
+invariants	p4_iterator_review	shaft-through-mark	again@b42_p1>maker@b42_p1@L117:arrow:mutable_die	arrow-through-added-dot
+invariants	p4_iterator_storage	heads-or-logos-overlap	Box::new>@L66:fn:call#occ-27-445	call-logo-on-arrow
+invariants	p4_loop_review	line-ends-nowhere	bare stroke of result@b25_p2 at (266.2, 4186.7): no dot or other segment there	join-without-dot
+invariants	p4_note_review	arrow-misses-target	x@b7_p0>value@b7_p0@L13:arrow:static_die	arrow-to-no-dot
+invariants	p4_owner_segments_review	line-ends-nowhere	v@L11-14:branch_line:full_privilege#3	join-without-dot
+invariants	p4_reference_segments	shaft-through-mark	kept@b29_p2>r@b29_p8.items@L103:arrow:mutable_die	arrow-through-added-dot
+invariants	p4_scope_and_private_field	heads-or-logos-overlap	↩@L9:fn:output#occ-8-318	output-logo-on-arrow
+invariants	p4_scope_and_private_field	shaft-through-mark	whole>q@L18:arrow:mutable_die	arrow-through-added-dot
+invariants	partial_move_one_arm_tuple	arrow-near-dot	t.1.0>n@L9:arrow:copy	arrow-through-added-dot
+invariants	partial_move_one_arm_tuple	shaft-through-mark	t.0>first@L9:arrow:move	arrow-through-added-dot
+invariants	proof_reborrow_issues	shaft-through-mark	d8>s@L11:arrow:static_die	arrow-through-added-dot
+invariants	range_loop_continue_2020	line-ends-nowhere	bare stroke of s at (285.0, 245.0): no dot or other segment there	continue-lane
+invariants	reborrow_explicit_deref_into_call_1332	shaft-through-mark	r@b14_p6>u@b14_p0@L66:arrow:mutable_die	arrow-through-added-dot
+invariants	reborrow_explicit_deref_into_call_1332	shaft-through-mark	r@b15_p7>u@b15_p1@L74:arrow:mutable_die	arrow-through-added-dot
+invariants	ref_copy_into_holder_1384	shaft-through-mark	refs@b3_p0>t1@b3_p0@L12:arrow:static_die	arrow-through-added-dot
+invariants	ref_copy_into_holder_1384	shaft-through-mark	refs@b5_p2>t1@b5_p2@L30:arrow:static_die	arrow-through-added-dot
+invariants	ref_copy_into_holder_1384	shaft-through-mark	refs@b6_p3>t1@b6_p3@L39:arrow:static_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	hold@b13_p3>t@b13_p3@L42:arrow:static_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	rh@b10_p0>hold@b10_p0@L16:arrow:mutable_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	rh@b11_p1>hold@b11_p1@L24:arrow:mutable_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	rh@b13_p3>hold@b13_p3@L41:arrow:mutable_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	ri>o.inner@L49:arrow:mutable_die	arrow-through-added-dot
+invariants	ref_write_through_local_mut_ref_1361	shaft-through-mark	t@b12_p2>rh@b12_p2.r@L32:arrow:static_borrow	arrow-through-added-dot
+invariants	repeated_field_loan_1888	heads-or-logos-overlap	h.r>s@L5:arrow:static_die	arrows-on-one-shaft
+invariants	return_element_copy	heads-or-logos-overlap	↩@L20:fn:output#occ-11-181	output-logo-on-arrow
+invariants	return_element_copy	heads-or-logos-overlap	↩@L26:fn:output#occ-12-182	output-logo-on-arrow
+invariants	return_element_copy	heads-or-logos-overlap	↩@L28:fn:output#occ-12-183	output-logo-on-arrow
+invariants	return_if_value	column-ends-without-scope-end	s@L7:dot:drop#occ-3-269	dot-without-line
+invariants	return_if_value	column-ends-without-scope-end	t@L7:dot:drop#occ-3-268	dot-without-line
+invariants	return_nested_place	heads-or-logos-overlap	↩@L31:fn:output#occ-23-264	output-logo-on-arrow
+invariants	return_nested_place	heads-or-logos-overlap	↩@L68:fn:output#occ-32-269	output-logo-on-arrow
+invariants	return_static_ref	heads-or-logos-overlap	↩@L23:fn:output#occ-15-61	output-logo-on-arrow
+invariants	rv3_1935_38	heads-or-logos-overlap	↩@L12:fn:output#occ-7-239	output-logo-on-arrow
+invariants	rv3_1935_46	heads-or-logos-overlap	↩@L21:fn:output#occ-7-295	output-logo-on-arrow
+invariants	rv3_1954_inline_calls	heads-or-logos-overlap	↩@L11:fn:output#occ-8-551	output-logo-on-arrow
+invariants	rv3_call_holders	heads-or-logos-overlap	↩@L10:fn:output#occ-11-901	output-logo-on-arrow
+invariants	rv3_call_holders	heads-or-logos-overlap	↩@L9:fn:output#occ-11-902	output-logo-on-arrow
+invariants	rv3_call_result_projections	heads-or-logos-overlap	↩@L17:fn:output#occ-10-256	output-logo-on-arrow
+invariants	rv3_call_result_projections	heads-or-logos-overlap	↩@L2:fn:output#occ-6-254	output-logo-on-arrow
+invariants	rv3_call_result_projections	heads-or-logos-overlap	↩@L4:fn:output#occ-8-255	output-logo-on-arrow
+invariants	rv3_closure_return_join	line-starts-nowhere	other@b4_p0@L12-15:line:partial_privilege	floating-line
+invariants	rv3_direct_value_flow	heads-or-logos-overlap	↩@L28:fn:output#occ-10-234	output-logo-on-arrow
+invariants	rv3_facts_review_1833	shaft-through-mark	n@b13_p1>h@b13_p0.r@L50:arrow:mutable_borrow	arrow-through-added-dot
+invariants	rv3_facts_review_1851	heads-or-logos-overlap	↩@L36:fn:output#occ-12-541	output-logo-on-arrow
+invariants	rv3_facts_untracked_loans	shaft-through-mark	o>s@b13_p3@L61:arrow:static_die	arrow-through-added-dot
+invariants	rv3_iterator_item_1972	line-ends-nowhere	xs@b4_p1@L37-44:branch_line:full_privilege#3	join-without-dot
+invariants	rv3_part_loan_arms	shaft-through-mark	raw>h.raw@L27:arrow:mutable_die	arrow-through-added-dot
+invariants	rv3_projection_identity	heads-or-logos-overlap	↩@L5:fn:output#occ-11-234	output-logo-on-arrow
+invariants	rv3_projection_identity	heads-or-logos-overlap	↩@L7:fn:output#occ-13-235	output-logo-on-arrow
+invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L11:fn:output#occ-17-239	output-logo-on-arrow
+invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L3:fn:output#occ-5-237	output-logo-on-arrow
+invariants	rv3_return_provenance	heads-or-logos-overlap	↩@L7:fn:output#occ-10-238	output-logo-on-arrow
+invariants	rv3_review_value_arguments	shaft-through-mark	o>pred@L10:arrow:copy	arrow-through-added-dot
+invariants	rv3_review_value_results	heads-or-logos-overlap	↩@L23:fn:output#occ-12-213	output-logo-on-arrow
+invariants	rv3_table_titles_1848	line-after-column-ends	p@b14_p0@L44:dot:move	owns-after-part-moved
+invariants	rv3_temporary_review	heads-or-logos-overlap	↩@L82:fn:output#occ-38-695	output-logo-on-arrow
+invariants	rv3_v2_reference_contents	heads-or-logos-overlap	↩@L7:fn:output#occ-8-837	output-logo-on-arrow
+invariants	s2_binding_completion	line-ends-nowhere	bare stroke of s@b4_p0 at (138.2, 586.7): no dot or other segment there	join-without-dot
+invariants	s2_binding_completion	line-ends-nowhere	bare stroke of s@b9_p5 at (138.2, 2056.7): no dot or other segment there	join-without-dot
+invariants	scrutinee_temp_split_1386	column-ends-without-scope-end	(temporary)@b22_p9@L111:dot:exit_path_drop	temporary-ends-unsaid
+invariants	scrutinee_temp_split_1386	shaft-through-mark	(temporary)@b19_p6>n@b19_p0@L84:arrow:copy	arrow-through-added-dot
+invariants	scrutinee_temp_taken_1367	shaft-through-mark	z@b10_p1>(temporary)@b10_p1@L25:arrow:move	arrow-through-added-dot
+invariants	staged_residual_drop_1911	heads-or-logos-overlap	vec!>@L90:fn:call#occ-22-1256	call-logo-on-arrow
+invariants	straight_display_windows_1966	shaft-through-mark	copy@b16_p0>value@b16_p4@L75:arrow:static_die	arrow-through-added-dot
+invariants	straight_display_windows_1966	shaft-through-mark	h>value@b15_p3@L67:arrow:static_die	arrow-through-added-dot
+invariants	struct_field_from_literal_arg_1356	heads-or-logos-overlap	↩@L17:fn:output#occ-28-747	output-logo-on-arrow
+invariants	struct_field_holder_1088	heads-or-logos-overlap	↩@L15:fn:output#occ-9-501	output-logo-on-arrow
+invariants	struct_literal_ref_unused_1310	shaft-through-mark	i2>n2@L28:arrow:static_die	arrow-through-added-dot
+invariants	temporary_field_moved_out	heads-or-logos-overlap	↩@L14:fn:output#occ-9-177	output-logo-on-arrow
+invariants	temporary_let_else_update_matched_field	heads-or-logos-overlap	↩@L37:fn:output#occ-19-737	output-logo-on-arrow
+invariants	temporary_let_else_update_matched_field	heads-or-logos-overlap	↩@L41:fn:output#occ-20-738	output-logo-on-arrow
+invariants	try_in_tuple_scrutinee_arm	heads-or-logos-overlap	↩@L13:fn:output#occ-3-378	output-logo-on-arrow
+invariants	try_in_tuple_scrutinee_arm	heads-or-logos-overlap	↩@L22:fn:output#occ-4-380	output-logo-on-arrow
+invariants	tuple_destructure_assign	heads-or-logos-overlap	↩@L8:fn:output#occ-3-124	output-logo-on-arrow
+invariants	tuple_elem_holder_1454	shaft-through-mark	w>s2@L29:arrow:static_die	arrow-through-added-dot
+invariants	tuple_scrutinee_call_temp_942	shaft-through-mark	w>(temporary_7)@L22:arrow:move	arrow-through-added-dot
+invariants	tuple_struct_ref_field_1197	shaft-through-mark	h2>x@L11:arrow:static_die	arrow-through-added-dot
+invariants	txfix4_unwind_drops	arrow-near-dot	w@b14_p1.r>n@b14_p3@L57:arrow:move	arrow-through-added-dot
+invariants	typed_loan_holders	shaft-through-mark	pair>owner@b16_p0@L25:arrow:static_die	arrow-through-added-dot
+invariants	wt1_destructuring_lets	line-ends-nowhere	bare stroke of x at (858.2, 736.7): no dot or other segment there	join-without-dot
+invariants	wt1_destructuring_lets	shaft-through-mark	h>k@L40:arrow:move	arrow-through-added-dot
+well-formed	alias_d_copy	arrow-across-dot	arrow 88..314.75 at y=395 crosses dot at x=160	arrow-through-added-dot
+well-formed	alias_d_copy	arrow-across-dot	arrow 88..314.75 at y=395 crosses dot at x=250	arrow-through-added-dot
+well-formed	alias_d_other	hover-polygon	init@L15:branch_line:partial_privilege	two-texts
+well-formed	alias_d_other	hover-polygon	q@L15:branch_line:partial_privilege	two-texts
+well-formed	alias_d_redirect	hover-polygon	init@L14:branch_line:partial_privilege	two-texts
+well-formed	alias_d_redirect	hover-polygon	q@L14:branch_line:partial_privilege	two-texts
+well-formed	alias_d_slot_capture	hover-polygon	init@L16:branch_line:partial_privilege	two-texts
+well-formed	alias_d_slot_capture	hover-polygon	q@L16:branch_line:partial_privilege	two-texts
+well-formed	alias_d_slot_raw	hover-polygon	init@L16:branch_line:partial_privilege	two-texts
+well-formed	alias_d_slot_raw	hover-polygon	q@L16:branch_line:partial_privilege	two-texts
+well-formed	alias_d_tie	hover-polygon	h.r@L17-19:branch_line:partial_privilege	two-texts
+well-formed	alias_d_tie	hover-polygon	h.r@L19-20:branch_line:partial_privilege	two-texts
+well-formed	alias_d_tie	hover-polygon	h.r@L19-20:branch_line:partial_privilege#2	two-texts
+well-formed	arm_binding_value_1327	hover-polygon	r8@L62-63:branch_line:full_privilege_uninit	two-texts
+well-formed	arm_ref_binding_value_1327	hover-polygon	r1@L10-11:branch_line:full_privilege_uninit	two-texts
+well-formed	arm_ref_binding_value_1327	hover-polygon	r1@L10-11:branch_line:full_privilege_uninit#2	two-texts
+well-formed	arm_ref_binding_value_1327	hover-polygon	r1@L9-10:branch_line:full_privilege_uninit	two-texts
+well-formed	arm_value_after_early_exit_1501	hover-polygon	r2@L20-21:branch_line:partial_privilege#3	two-texts
+well-formed	arm_value_after_early_exit_1501	hover-polygon	r2@L20-21:branch_line:partial_privilege#4	two-texts
+well-formed	arm_value_after_early_exit_1501	hover-polygon	r2@L24-25:branch_line:partial_privilege	two-texts
+well-formed	book/c6_10_match_guard	hover-polygon	msg@L4-5:branch_line:full_privilege_uninit	two-texts
+well-formed	book/c6_10_match_guard	hover-polygon	msg@L5-6:branch_line:full_privilege_uninit	two-texts
+well-formed	book/c6_10_match_guard	hover-polygon	msg@L6-7:branch_line:full_privilege_uninit	two-texts
+well-formed	book/c6_10_match_guard	hover-polygon	msg@L6-7:branch_line:full_privilege_uninit#2	two-texts
+well-formed	borrow_end_join_else	hover-polygon	c@L9:branch_line:partial_privilege	two-texts
+well-formed	borrow_made_in_arm_if	hover-polygon	c@L6:branch_line:partial_privilege	two-texts
+well-formed	borrow_made_in_arm_match	hover-polygon	c@L7-8:branch_line:partial_privilege	two-texts
+well-formed	borrow_made_in_arm_match	hover-polygon	c@L7-8:branch_line:partial_privilege#2	two-texts
+well-formed	borrow_made_in_arm_match	hover-polygon	c@L8-9:branch_line:partial_privilege	two-texts
+well-formed	borrow_made_in_arm_match	hover-polygon	c@L9-10:branch_line:partial_privilege	two-texts
+well-formed	borrow_stored_through_local_ref	arrow-across-dot	arrow 228..407.75 at y=575 crosses dot at x=301	arrow-through-added-dot
+well-formed	borrow_stored_through_local_ref	arrow-across-dot	arrow 306..619.75 at y=935 crosses dot at x=421	arrow-through-added-dot
+well-formed	box_deref_call_lender_1505	arrow-across-dot	arrow 88..404.75 at y=1025 crosses dot at x=340	arrow-through-added-dot
+well-formed	branch_call_ref_match	hover-polygon	w@L8-9:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_call_ref_match	hover-polygon	w@L9-10:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_call_ref_match	hover-polygon	w@L9-10:branch_line:full_privilege_uninit#2	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b10_p1@L37-38:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b11_p2@L49-50:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b11_p2@L50-51:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b11_p2@L50-51:branch_line:full_privilege_uninit#2	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b12_p3@L59-60:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b12_p3@L61-62:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b12_p3@L61-62:branch_line:full_privilege_uninit#2	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b16_p4@L102-103:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b16_p4@L99-100:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b17_p5@L111-112:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b18_p6@L123-124:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b19_p7@L133-134:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b22_p8@L155-156:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b24_p10@L177-178:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b25_p11@L189-190:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b25_p11@L193:branch_line:partial_privilege	two-texts
+well-formed	branch_extended_temp_1397	hover-polygon	r@b27_p13@L212-213:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_legs_table_review_1866	hover-polygon	r@L59-60:branch_line:partial_privilege#3	two-texts
+well-formed	branch_legs_table_review_1866	hover-polygon	r@L59-60:branch_line:partial_privilege#4	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	w@L25-26:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	w@L28-29:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	w@L28-29:branch_line:full_privilege_uninit#2	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	y@L13-14:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	y@L14-15:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	y@L17-18:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	y@L18-19:branch_line:full_privilege_uninit	two-texts
+well-formed	branch_local_ref_value_1453	hover-polygon	y@L18-19:branch_line:full_privilege_uninit#2	two-texts
+well-formed	code_panel_colours_1189_1190	arrow-across-dot	arrow 718..854.75 at y=545 crosses dot at x=790	arrow-through-added-dot
+well-formed	coerced_reborrow_end_1369	arrow-across-dot	arrow 88..224.75 at y=1325 crosses dot at x=160	arrow-through-added-dot
+well-formed	coerced_reborrow_end_1369	arrow-across-dot	arrow 88..224.75 at y=1955 crosses dot at x=160	arrow-through-added-dot
+well-formed	coerced_reborrow_end_1369	arrow-across-dot	arrow 88..244.75 at y=665 crosses dot at x=160	arrow-through-added-dot
+well-formed	copied_ref_end_in_arm_then_fn_1532	hover-polygon	r2@L5:branch_line:partial_privilege	two-texts
+well-formed	ctor_ref_assign_875	arrow-across-dot	arrow 88..224.75 at y=275 crosses dot at x=160	arrow-through-added-dot
+well-formed	cursor_as_deref_mut_2023	arrow-across-dot	arrow 198..454.75 at y=245 crosses dot at x=320	arrow-through-added-dot
+well-formed	dead_loan_call_write_1452	hover-polygon	r8@L13:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_call_write_1452	hover-polygon	r9@L21:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_call_write_1452	hover-polygon	ra@L28-29:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_call_write_1452	hover-polygon	ra@L28-29:branch_line:partial_privilege#2	two-texts
+well-formed	dead_loan_call_write_1452	hover-polygon	ra@L29-30:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_call_write_1452	hover-polygon	rb@L34:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_note_row_1443	hover-polygon	r7@L16:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_note_row_1443	hover-polygon	r8@L33:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_note_row_1443	hover-polygon	r9@L49:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_write_796	hover-polygon	q@L41-42:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_write_796	hover-polygon	q@L41-42:branch_line:partial_privilege#2	two-texts
+well-formed	dead_loan_write_796	hover-polygon	u@L86:branch_line:partial_privilege	two-texts
+well-formed	dead_loan_write_near_796	hover-polygon	c@L12:branch_line:partial_privilege	two-texts
+well-formed	downgrade_ends_1414	hover-polygon	h@b20_p2.r@L75:branch_line:partial_privilege	two-texts
+well-formed	downgrade_ends_1414	hover-polygon	q@L92:branch_line:partial_privilege	two-texts
+well-formed	downgrade_ends_1414	hover-polygon	x2@L51:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_call_ref_1068	hover-polygon	p@L34:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_call_ref_1068	hover-polygon	q@L23:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_call_ref_1068	hover-polygon	r@L10:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_ref_603	hover-polygon	r@L6:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_ref_from_literal_1068	hover-polygon	r@L5:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_ref_lenders_1068	hover-polygon	q@L24:branch_line:partial_privilege	two-texts
+well-formed	edition2024/chain_assigns_ref_lenders_1068	hover-polygon	r@L11:branch_line:partial_privilege	two-texts
+well-formed	edition2024/fork_edge_places_1884	hover-polygon	r@b14_p2@L49-50:branch_line:full_privilege_uninit	two-texts
+well-formed	edition2024/fubatch2_chain_copies_ref_1068	hover-polygon	r@L7:branch_line:partial_privilege	two-texts
+well-formed	edition2024/fubatch2_chain_ref_else_lane	hover-polygon	r@L6:branch_line:partial_privilege	two-texts
+well-formed	edition2024/if_let_chain_else_reads	hover-polygon	r@L8:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1906_1127_17_oracle_moved	hover-polygon	r@L13:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1906_1127_44_event_on_dead_column	hover-polygon	x21@L15:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1906_1127_44_event_on_dead_column	hover-polygon	x21@L15:branch_line:partial_privilege#2	two-texts
+well-formed	edition2024/progen_1906_1127_53_oracle_usable	hover-polygon	x21@L15:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1906_1127_53_oracle_usable	hover-polygon	x21@L15:branch_line:partial_privilege#2	two-texts
+well-formed	edition2024/progen_1906_1127_54_oracle_usable	hover-polygon	x2@L8:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1906_2711_01_late_copy	hover-polygon	r@L26:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1968_6607_conditional_shared_end_before_move	hover-polygon	x@L10:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1968_6607_nested_caller_return	hover-polygon	r2@L7-8:branch_line:partial_privilege	two-texts
+well-formed	edition2024/progen_1968_6607_nested_caller_return	hover-polygon	r2@L7-8:branch_line:partial_privilege#2	two-texts
+well-formed	edition2024/rv3_1955_08	hover-polygon	r@L15:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00001	hover-polygon	r@L32:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00001	hover-polygon	r@L35:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00001	hover-polygon	r@L39:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00008	hover-polygon	r@L19:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00283	hover-polygon	h.r@L52:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00283	hover-polygon	r@L52:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00283	hover-polygon	r@L58-59:branch_line:partial_privilege	two-texts
+well-formed	edition2024/rv3_1969_00283	hover-polygon	r@L58-59:branch_line:partial_privilege#2	two-texts
+well-formed	edition2024/two_ends_one_line_still_borrowed_1440	hover-polygon	r5@L46:branch_line:partial_privilege	two-texts
+well-formed	else_if_holder_copy_1421	arrow-across-dot	arrow 163..419.75 at y=815 crosses dot at x=355	arrow-through-added-dot
+well-formed	else_if_join_1294	hover-polygon	c@b4_p0@L18:branch_line:partial_privilege	two-texts
+well-formed	else_if_join_1294	hover-polygon	c@b4_p0@L20:branch_line:partial_privilege	two-texts
+well-formed	else_if_join_1294	hover-polygon	r@L36:branch_line:partial_privilege	two-texts
+well-formed	else_if_join_1294	hover-polygon	r@L38-40:branch_line:partial_privilege	two-texts
+well-formed	else_if_join_1294	hover-polygon	r@L40-42:branch_line:partial_privilege	two-texts
+well-formed	else_if_join_1294	hover-polygon	r@L40-42:branch_line:partial_privilege#2	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b10_p4@L46-47:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b10_p4@L46-47:branch_line:partial_privilege#2	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b7_p1@L24-25:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b7_p1@L24-25:branch_line:partial_privilege#2	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b7_p1@L25-26:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b7_p1@L26-27:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b9_p3@L38-39:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b9_p3@L38-39:branch_line:partial_privilege#2	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b9_p3@L39-40:branch_line:partial_privilege	two-texts
+well-formed	ended_borrow_join_legs_1370	hover-polygon	s@b9_p3@L40-41:branch_line:partial_privilege	two-texts
+well-formed	exit_outer_borrow_loop	hover-polygon	q@L24:branch_line:partial_privilege	two-texts
+well-formed	exit_outer_borrow_loop	hover-polygon	r@L9:branch_line:partial_privilege	two-texts
+well-formed	exit_outer_borrow_unused	hover-polygon	r@L7:branch_line:partial_privilege	two-texts
+well-formed	exit_outer_borrow_unused	hover-polygon	w@L21-22:branch_line:partial_privilege#2	two-texts
+well-formed	extended_temp_block_branch_1383	hover-polygon	r@b8_p3@L40-41:branch_line:full_privilege_uninit	two-texts
+well-formed	extended_temp_block_branch_1383	hover-polygon	r@b8_p3@L41-42:branch_line:full_privilege_uninit	two-texts
+well-formed	extended_temp_block_branch_1383	hover-polygon	r@b8_p3@L41-42:branch_line:full_privilege_uninit#2	two-texts
+well-formed	extended_temp_block_branch_1383	hover-polygon	r@b9_p4@L49-50:branch_line:full_privilege_uninit	two-texts
+well-formed	field_moves_with_struct_1283	arrow-across-dot	arrow 228..519.75 at y=995 crosses dot at x=288	arrow-through-added-dot
+well-formed	field_write_return_in_line_1349	arrow-across-dot	arrow 88..224.75 at y=1055 crosses dot at x=140	arrow-through-added-dot
+well-formed	field_write_through_local_ref	arrow-across-dot	arrow 306..888.75 at y=785 crosses dot at x=392	arrow-through-added-dot
+well-formed	field_write_through_local_ref	arrow-across-dot	arrow 88..476.75 at y=725 crosses dot at x=392	arrow-through-added-dot
+well-formed	field_write_through_ref	arrow-across-dot	arrow 88..504.75 at y=1505 crosses dot at x=140	arrow-through-added-dot
+well-formed	field_write_through_ref_column	arrow-across-dot	arrow 113..2036.75 at y=1295 crosses dot at x=215	arrow-through-added-dot
+well-formed	field_write_through_ref_column	arrow-across-dot	arrow 113..2196.75 at y=1385 crosses dot at x=617	arrow-through-added-dot
+well-formed	field_write_through_ref_column	arrow-across-dot	arrow 113..2615.75 at y=1445 crosses dot at x=215	arrow-through-added-dot
+well-formed	for_break_borrow_end	hover-polygon	d@L20-21:branch_line:partial_privilege	two-texts
+well-formed	for_break_borrow_end	hover-polygon	d@L20-21:branch_line:partial_privilege#2	two-texts
+well-formed	for_break_borrow_end	hover-polygon	d@L21-22:branch_line:partial_privilege	two-texts
+well-formed	for_break_borrow_end	hover-polygon	d@L22-23:branch_line:partial_privilege	two-texts
+well-formed	fubatch2_guard_copies_ref_1068	hover-polygon	r@L6-7:branch_line:partial_privilege	two-texts
+well-formed	fubatch2_guard_copies_ref_1068	hover-polygon	r@L6-7:branch_line:partial_privilege#2	two-texts
+well-formed	fubatch4_cond_assign_ref_loop_slant	hover-polygon	r@L10:branch_line:partial_privilege	two-texts
+well-formed	fx1_intu10_followups	arrow-across-dot	arrow 158..487.75 at y=1325 crosses dot at x=245	arrow-through-added-dot
+well-formed	geometry_1907/rv3_1907_1127_16_line_starts_nowhere	hover-polygon	r@L15:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_18_arrow_along_leg	hover-polygon	r@L13:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_22_arrow_along_leg	hover-polygon	x6@L10:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_22_arrow_along_leg	hover-polygon	x6@L11:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_22_arrow_along_leg	hover-polygon	x6@L12-13:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_29_arrow_along_leg	hover-polygon	r@L11:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_29_arrow_along_leg	hover-polygon	r@L13:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_34_arrow_along_leg	hover-polygon	r2@L11:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_40_arrow_along_leg	hover-polygon	x5@L9:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_55_outside_figure	hover-polygon	x21@L15:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_1127_55_outside_figure	hover-polygon	x21@L15:branch_line:partial_privilege#2	two-texts
+well-formed	geometry_1907/rv3_1907_2711_07_arrow_along_leg	hover-polygon	r@L4:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_2711_14_arrow_along_leg	hover-polygon	h.r@L15:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_2711_23_arrow_along_leg	hover-polygon	s4@L12-13:branch_line:full_privilege_uninit	two-texts
+well-formed	geometry_1907/rv3_1907_2711_23_arrow_along_leg	hover-polygon	s4@L12-13:branch_line:full_privilege_uninit#2	two-texts
+well-formed	geometry_1907/rv3_1907_2711_24_arrow_along_leg	hover-polygon	r@L18:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_2711_29_arrow_along_leg	hover-polygon	r@L6:branch_line:partial_privilege	two-texts
+well-formed	geometry_1907/rv3_1907_2711_33_arrow_along_leg	arrow-across-dot	arrow 408..1074.75 at y=305 crosses dot at x=900	arrow-through-added-dot
+well-formed	guard_arm_pairing_row_1441	hover-polygon	r@b4_p1@L22-23:branch_line:full_privilege_uninit	two-texts
+well-formed	guard_arm_pairing_row_1441	hover-polygon	r@b4_p1@L23-24:branch_line:full_privilege_uninit	two-texts
+well-formed	guard_arm_pairing_row_1441	hover-polygon	r@b4_p1@L23-24:branch_line:full_privilege_uninit#2	two-texts
+well-formed	head_boxed_in_comes_in_level_1499	hover-polygon	r@L36:branch_line:partial_privilege	two-texts
+well-formed	head_boxed_in_comes_in_level_1499	hover-polygon	r@L38:branch_line:partial_privilege	two-texts
+well-formed	holder_field_last_used_in_arm_1496	hover-polygon	r@b8_p1@L19:branch_line:partial_privilege	two-texts
+well-formed	holder_iter_mut	arrow-across-dot	arrow 88..224.75 at y=185 crosses dot at x=140	arrow-through-added-dot
+well-formed	holder_ref_param_iter_mut	arrow-across-dot	arrow 108..244.75 at y=155 crosses dot at x=160	arrow-through-added-dot
+well-formed	if_exit_borrow_end	hover-polygon	e@L24:branch_line:partial_privilege	two-texts
+well-formed	if_exit_borrow_end	hover-polygon	r@b4_p1@L42:branch_line:partial_privilege	two-texts
+well-formed	if_exit_borrow_end	hover-polygon	w@L24:branch_line:partial_privilege	two-texts
+well-formed	inner_block_before_all_exit_1139	hover-polygon	t@L37:branch_line:partial_privilege	two-texts
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 228..364.75 at y=455 crosses dot at x=280	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 228..544.75 at y=1055 crosses dot at x=460	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 253..1474.75 at y=3215 crosses dot at x=1390	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 253..1634.75 at y=3335 crosses dot at x=1550	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 253..484.75 at y=2555 crosses dot at x=400	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 253..924.75 at y=2855 crosses dot at x=840	arrow-through-added-dot
+well-formed	iter_mut_holder_1399	arrow-across-dot	arrow 508..644.75 at y=4115 crosses dot at x=560	arrow-through-added-dot
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege#2	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege#3	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege#4	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege#5	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L43-44:branch_line:partial_privilege#6	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L47-48:branch_line:partial_privilege	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L47-48:branch_line:partial_privilege#2	two-texts
+well-formed	join_after_early_exit	hover-polygon	x@b7_p1@L51-52:branch_line:partial_privilege	two-texts
+well-formed	joined_call_histories_1884	hover-polygon	ra@b7_p1@L26:branch_line:partial_privilege	two-texts
+well-formed	joined_call_histories_1884	hover-polygon	rb@b7_p1@L26:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1580_repoint_nested_arm_live_loan	hover-polygon	r3@L50:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1580_repoint_nested_arm_live_loan	hover-polygon	r@b5_p2@L33-34:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1580_repoint_nested_arm_live_loan	hover-polygon	r@b5_p2@L33-34:branch_line:partial_privilege#2	two-texts
+well-formed	known_bugs/1580_repoint_nested_arm_live_loan	hover-polygon	r@b5_p2@L35:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1677_drop_holder_rhs	hover-polygon	new@b10_p0@L26-27:branch_line:partial_privilege#3	two-texts
+well-formed	known_bugs/1677_drop_holder_rhs	hover-polygon	new@b10_p0@L26-27:branch_line:partial_privilege#4	two-texts
+well-formed	known_bugs/1680_nested_holder_copy	arrow-across-dot	arrow 163..419.75 at y=335 crosses dot at x=355	arrow-through-added-dot
+well-formed	known_bugs/1689_kept_field_loans	arrow-across-dot	arrow 88..391.75 at y=5405 crosses dot at x=288	arrow-through-added-dot
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	q@L18-19:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	q@L18-19:branch_line:partial_privilege#2	two-texts
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	q@L18-19:branch_line:partial_privilege#3	two-texts
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	q@L18-19:branch_line:partial_privilege#4	two-texts
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	q@L24-25:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1796_dead_loan_maybe_repoint	hover-polygon	r@L5:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/1823_shared_ref_of_mut_siblings	arrow-across-dot	arrow 718..854.75 at y=5435 crosses dot at x=790	arrow-through-added-dot
+well-formed	known_bugs/call_slot_transfers_1898	hover-polygon	init@L27:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/call_slot_transfers_1898	hover-polygon	q@b14_p2@L55:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/call_slot_transfers_1898	hover-polygon	q@b8_p1@L27:branch_line:partial_privilege	two-texts
+well-formed	known_bugs/call_slot_transfers_1898	hover-polygon	r@b14_p1@L55:branch_line:partial_privilege	two-texts
+well-formed	let_else_borrow_ends_in_else_1573	hover-polygon	r@b11_p1@L92:branch_line:partial_privilege	two-texts
+well-formed	let_else_borrow_ends_in_else_1573	hover-polygon	r@b4_p0@L21:branch_line:partial_privilege	two-texts
+well-formed	let_else_move_reborrowed_param_1537	hover-polygon	r2@L3:branch_line:partial_privilege	two-texts
+well-formed	let_move_in_diverging_arm_reborrow_1537	hover-polygon	r@L6:branch_line:partial_privilege	two-texts
+well-formed	let_ref_arms_1069	hover-polygon	r@b5_p1@L36-37:branch_line:partial_privilege	two-texts
+well-formed	let_ref_arms_1069	hover-polygon	r@b5_p1@L37-38:branch_line:partial_privilege	two-texts
+well-formed	let_ref_arms_1069	hover-polygon	r@b5_p1@L38-39:branch_line:partial_privilege	two-texts
+well-formed	let_ref_arms_1069	hover-polygon	r@b5_p1@L38-39:branch_line:partial_privilege#2	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	r@L10-11:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	r@L10-11:branch_line:partial_privilege#2	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	r@L11-12:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	x@L10-11:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	x@L10-11:branch_line:partial_privilege#2	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	x@L11-12:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_break	hover-polygon	x@L12-13:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_panic	hover-polygon	r@L7:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_return	hover-polygon	r@L8-9:branch_line:partial_privilege	two-texts
+well-formed	let_temp_dropped_at_return	hover-polygon	r@L8-9:branch_line:partial_privilege#2	two-texts
+well-formed	let_temp_dropped_at_return_only	hover-polygon	r@L7:branch_line:partial_privilege	two-texts
+well-formed	let_tuple_branch_value_1007	arrow-across-dot	arrow 208..324.75 at y=1115 crosses dot at x=260	arrow-through-added-dot
+well-formed	loop_break_after_move	hover-polygon	v@L38-39:branch_line:partial_privilege	two-texts
+well-formed	loop_break_after_move	hover-polygon	v@L38-39:branch_line:partial_privilege#2	two-texts
+well-formed	loop_break_after_move	hover-polygon	v@L38:branch_line:partial_privilege	two-texts
+well-formed	loop_break_after_move	hover-polygon	v@L39:branch_line:partial_privilege	two-texts
+well-formed	loop_break_call_arg	hover-polygon	re@L31:branch_line:partial_privilege	two-texts
+well-formed	loop_break_call_arg	hover-polygon	rf@L31:branch_line:partial_privilege	two-texts
+well-formed	loop_break_join_1296	hover-polygon	ra@L37-38:branch_line:partial_privilege	two-texts
+well-formed	loop_break_join_1296	hover-polygon	ra@L37-38:branch_line:partial_privilege#2	two-texts
+well-formed	loop_break_join_1296	hover-polygon	ra@L38:branch_line:partial_privilege	two-texts
+well-formed	loop_break_join_1296	hover-polygon	ra@L38:branch_line:partial_privilege#2	two-texts
+well-formed	loop_panic_exhaustion_1884	hover-polygon	x@L4:branch_line:partial_privilege	two-texts
+well-formed	match_guard_assigns_call_ref_1068	hover-polygon	r@L10-11:branch_line:partial_privilege#3	two-texts
+well-formed	match_guard_assigns_call_ref_1068	hover-polygon	r@L10-11:branch_line:partial_privilege#4	two-texts
+well-formed	match_guard_assigns_call_ref_1068	hover-polygon	r@L10-11:branch_line:partial_privilege#5	two-texts
+well-formed	match_guard_assigns_call_ref_1068	hover-polygon	r@L10-11:branch_line:partial_privilege#6	two-texts
+well-formed	match_guard_assigns_call_ref_1068	hover-polygon	r@L13-14:branch_line:partial_privilege#2	two-texts
+well-formed	match_guard_assigns_ref_603	hover-polygon	r@L6-7:branch_line:partial_privilege#3	two-texts
+well-formed	match_guard_assigns_ref_603	hover-polygon	r@L6-7:branch_line:partial_privilege#4	two-texts
+well-formed	match_guard_assigns_ref_603	hover-polygon	r@L6-7:branch_line:partial_privilege#5	two-texts
+well-formed	match_guard_assigns_ref_603	hover-polygon	r@L6-7:branch_line:partial_privilege#6	two-texts
+well-formed	match_guard_assigns_ref_603	hover-polygon	r@L9-10:branch_line:partial_privilege#2	two-texts
+well-formed	match_str_literal_arms	hover-polygon	msg@L4-5:branch_line:full_privilege_uninit	two-texts
+well-formed	match_str_literal_arms	hover-polygon	msg@L5-6:branch_line:full_privilege_uninit	two-texts
+well-formed	match_str_literal_arms	hover-polygon	msg@L6-7:branch_line:full_privilege_uninit	two-texts
+well-formed	match_str_literal_arms	hover-polygon	msg@L6-7:branch_line:full_privilege_uninit#2	two-texts
+well-formed	move_in_diverging_arm_reborrow_1537	hover-polygon	r@L6:branch_line:partial_privilege	two-texts
+well-formed	mut_ref_passed_as_shared_1329	arrow-across-dot	arrow 88..224.75 at y=2495 crosses dot at x=140	arrow-through-added-dot
+well-formed	n30_let_else_continue	hover-polygon	line@L6:branch_line:partial_privilege	two-texts
+well-formed	one_line_arm_events_1200_1223	arrow-across-dot	arrow 208..324.75 at y=245 crosses dot at x=260	arrow-through-added-dot
+well-formed	outer_ref_end_in_match_arm	hover-polygon	r@L5-6:branch_line:partial_privilege	two-texts
+well-formed	outer_ref_end_in_match_arm	hover-polygon	r@L5-6:branch_line:partial_privilege#2	two-texts
+well-formed	outer_ref_end_in_match_arm	hover-polygon	r@L6-7:branch_line:partial_privilege	two-texts
+well-formed	p4_iterator_review	arrow-across-dot	arrow 158..487.75 at y=3845 crosses dot at x=245	arrow-through-added-dot
+well-formed	p4_note_review	hover-polygon	r@b28_p0@L86-87:branch_line:full_privilege_uninit	two-texts
+well-formed	p4_note_review	hover-polygon	r@b28_p0@L86-87:branch_line:full_privilege_uninit#2	two-texts
+well-formed	p4_reference_segments	arrow-across-dot	arrow 186..422.75 at y=3665 crosses dot at x=337	arrow-through-added-dot
+well-formed	p4_scope_and_private_field	arrow-across-dot	arrow 88..267.75 at y=575 crosses dot at x=161	arrow-through-added-dot
+well-formed	pattern_columns_lenders_1201_1222	hover-polygon	w@L18-19:branch_line:partial_privilege#2	two-texts
+well-formed	proof_reborrow_issues	arrow-across-dot	arrow 88..224.75 at y=365 crosses dot at x=160	arrow-through-added-dot
+well-formed	proof_slot_alias	hover-polygon	init@L15:branch_line:partial_privilege	two-texts
+well-formed	proof_slot_alias	hover-polygon	q@L15:branch_line:partial_privilege	two-texts
+well-formed	reassign_co_lender_shared_1493	hover-polygon	r2@L25:branch_line:partial_privilege	two-texts
+well-formed	reassign_dead_old_loan_1524	hover-polygon	x3@L36:branch_line:partial_privilege	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r2@L25:branch_line:partial_privilege	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r3@L39-40:branch_line:partial_privilege	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r3@L39-40:branch_line:partial_privilege#2	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r3@L39-40:branch_line:partial_privilege#3	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r3@L39-40:branch_line:partial_privilege#4	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r3@L43-44:branch_line:partial_privilege	two-texts
+well-formed	reassign_lender_read_1492	hover-polygon	r4@L54:branch_line:partial_privilege	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b3_p0@L15-16:branch_line:partial_privilege#3	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b3_p0@L15-16:branch_line:partial_privilege#4	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b4_p1@L29-30:branch_line:partial_privilege#3	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b4_p1@L29-30:branch_line:partial_privilege#4	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b5_p2@L43-44:branch_line:partial_privilege#3	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b5_p2@L43-44:branch_line:partial_privilege#4	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L66-67:branch_line:partial_privilege#3	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L66-67:branch_line:partial_privilege#4	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L66-67:branch_line:partial_privilege#5	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L66-67:branch_line:partial_privilege#6	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L69-70:branch_line:partial_privilege	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L69-70:branch_line:partial_privilege#2	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L70-71:branch_line:partial_privilege	two-texts
+well-formed	reborrow_copy_in_match_arm_1527	hover-polygon	r@b9_p3@L72-73:branch_line:partial_privilege	two-texts
+well-formed	reborrow_explicit_deref_into_call_1332	arrow-across-dot	arrow 88..294.75 at y=2375 crosses dot at x=210	arrow-through-added-dot
+well-formed	reborrow_explicit_deref_into_call_1332	arrow-across-dot	arrow 88..294.75 at y=2645 crosses dot at x=210	arrow-through-added-dot
+well-formed	reborrow_last_used_in_one_arm_1513	hover-polygon	r2@b4_p0@L13:branch_line:partial_privilege	two-texts
+well-formed	reborrow_last_used_in_one_arm_1513	hover-polygon	r2@b5_p1@L23:branch_line:partial_privilege	two-texts
+well-formed	ref_borrow_end_in_arm_1292	hover-polygon	r@b4_p0@L25-26:branch_line:partial_privilege	two-texts
+well-formed	ref_borrow_end_in_arm_1292	hover-polygon	r@b4_p0@L25-26:branch_line:partial_privilege#2	two-texts
+well-formed	ref_borrow_end_in_arm_1292	hover-polygon	r@b5_p1@L37-38:branch_line:partial_privilege#3	two-texts
+well-formed	ref_borrow_end_in_arm_1292	hover-polygon	r@b5_p1@L37-38:branch_line:partial_privilege#4	two-texts
+well-formed	ref_borrow_end_in_arm_1292	hover-polygon	r@b5_p1@L41-42:branch_line:partial_privilege	two-texts
+well-formed	ref_copy_into_holder_1384	arrow-across-dot	arrow 158..294.75 at y=1025 crosses dot at x=230	arrow-through-added-dot
+well-formed	ref_copy_into_holder_1384	arrow-across-dot	arrow 158..294.75 at y=1325 crosses dot at x=230	arrow-through-added-dot
+well-formed	ref_copy_into_holder_1384	arrow-across-dot	arrow 158..294.75 at y=395 crosses dot at x=230	arrow-through-added-dot
+well-formed	ref_end_on_other_path_1425	hover-polygon	r7@L120:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	r8@L104:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x1@L13:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x2@L25-26:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x2@L25-26:branch_line:partial_privilege#2	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x2@L25-26:branch_line:partial_privilege#3	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x2@L25-26:branch_line:partial_privilege#4	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x3@L42:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x4@L57:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x5@L70:branch_line:partial_privilege	two-texts
+well-formed	ref_end_on_other_path_1425	hover-polygon	x6@L85:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r1@L15:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r2@L28:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r4@L53-54:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r4@L53-54:branch_line:partial_privilege#2	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r4@L54-55:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r5@L66:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	r9@L120:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	x1@L15:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	x4@L53-54:branch_line:partial_privilege	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	x4@L53-54:branch_line:partial_privilege#2	two-texts
+well-formed	ref_reassigned_other_ref_dead_1439	hover-polygon	x4@L54-55:branch_line:partial_privilege	two-texts
+well-formed	ref_static_lender_branches	hover-polygon	b@L12-13:branch_line:full_privilege_uninit	two-texts
+well-formed	ref_static_lender_branches	hover-polygon	b@L13-14:branch_line:full_privilege_uninit	two-texts
+well-formed	ref_write_through_local_mut_ref_1361	arrow-across-dot	arrow 158..294.75 at y=1475 crosses dot at x=230	arrow-through-added-dot
+well-formed	ref_write_through_local_mut_ref_1361	arrow-across-dot	arrow 228..407.75 at y=515 crosses dot at x=301	arrow-through-added-dot
+well-formed	ref_write_through_local_mut_ref_1361	arrow-across-dot	arrow 228..407.75 at y=815 crosses dot at x=301	arrow-through-added-dot
+well-formed	ref_write_through_local_mut_ref_1361	arrow-across-dot	arrow 306..619.75 at y=1745 crosses dot at x=421	arrow-through-added-dot
+well-formed	ref_write_through_local_mut_ref_1361	arrow-across-dot	arrow 318..497.75 at y=1415 crosses dot at x=391	arrow-through-added-dot
+well-formed	reference_arm_privileges_1962	hover-polygon	result@L79-80:branch_line:full_privilege_uninit	two-texts
+well-formed	reference_arm_privileges_1962	hover-polygon	result@L80-81:branch_line:full_privilege_uninit	two-texts
+well-formed	reference_arm_privileges_1962	hover-polygon	result@L80-81:branch_line:full_privilege_uninit#2	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b3_p0@L12:branch_line:partial_privilege	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b3_p0@L14:branch_line:partial_privilege	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b5_p2@L46-47:branch_line:partial_privilege	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b5_p2@L46-47:branch_line:partial_privilege#2	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b5_p2@L47-48:branch_line:partial_privilege	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b6_p3@L63:branch_line:partial_privilege	two-texts
+well-formed	repoint_chain_one_return_1479	hover-polygon	c@b6_p3@L65:branch_line:partial_privilege	two-texts
+well-formed	repoint_if_chain_806	hover-polygon	c@L7:branch_line:partial_privilege	two-texts
+well-formed	repoint_if_chain_806	hover-polygon	c@L9:branch_line:partial_privilege	two-texts
+well-formed	repoint_if_chain_read_middle_806	hover-polygon	c@L7:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_arms_806	hover-polygon	c@L10-11:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_arms_806	hover-polygon	c@L11-12:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_arms_806	hover-polygon	c@L8-9:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_arms_806	hover-polygon	c@L8-9:branch_line:partial_privilege#2	two-texts
+well-formed	repoint_match_arms_806	hover-polygon	c@L9-10:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_read_first_806	hover-polygon	c@L7-8:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_read_first_806	hover-polygon	c@L7-8:branch_line:partial_privilege#2	two-texts
+well-formed	repoint_match_read_first_806	hover-polygon	c@L8-9:branch_line:partial_privilege	two-texts
+well-formed	repoint_match_read_first_806	hover-polygon	c@L9-10:branch_line:partial_privilege	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r2@L30:branch_line:partial_privilege	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r@L12-13:branch_line:partial_privilege	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r@L12-13:branch_line:partial_privilege#2	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r@L12-13:branch_line:partial_privilege#3	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r@L12-13:branch_line:partial_privilege#4	two-texts
+well-formed	repoint_ref_cond_call_loan_1557	hover-polygon	r@L16-17:branch_line:partial_privilege	two-texts
+well-formed	return_deref_copy_early	hover-polygon	r@L4-5:branch_line:partial_privilege	two-texts
+well-formed	return_deref_copy_early	hover-polygon	r@L4-5:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1916_drop_holder_short_circuit_release	hover-polygon	h.0@L7:branch_line:partial_privilege	two-texts
+well-formed	rv3_1935_38	hover-polygon	h.r@L8:branch_line:partial_privilege	two-texts
+well-formed	rv3_1935_53	hover-polygon	r2@L15:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L84-85:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L84-85:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L84-85:branch_line:partial_privilege#3	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L84-85:branch_line:partial_privilege#4	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L85-86:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L86-87:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	left@b16_p4@L87-88:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b24_p2@L105-106:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b24_p2@L105-106:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b24_p2@L106-107:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b24_p2@L107-108:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b24_p2@L107-108:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b25_p3@L117-118:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b25_p3@L117-118:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b25_p3@L118-119:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b25_p3@L119-120:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b25_p3@L119-120:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b3_p0@L6-7:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b3_p0@L6-7:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b3_p0@L7-9:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	other@b3_p0@L7-9:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L84-85:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L84-85:branch_line:partial_privilege#2	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L84-85:branch_line:partial_privilege#3	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L84-85:branch_line:partial_privilege#4	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L85-86:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L86-87:branch_line:partial_privilege	two-texts
+well-formed	rv3_1957_shared_payload_swap	hover-polygon	right@b16_p3@L87-88:branch_line:partial_privilege	two-texts
+well-formed	rv3_facts_holds	hover-polygon	r@b7_p1@L22:branch_line:partial_privilege	two-texts
+well-formed	rv3_facts_review_1833	arrow-across-dot	arrow 75.25..212 at y=1625 crosses dot at x=140	arrow-through-added-dot
+well-formed	rv3_part_loan_arms	arrow-across-dot	arrow 158..386.75 at y=995 crosses dot at x=259	arrow-through-added-dot
+well-formed	scrutinee_temp_taken_1367	arrow-across-dot	arrow 75.25..347 at y=845 crosses dot at x=210	arrow-through-added-dot
+well-formed	shared_reborrow_end_in_arm_then_fn_1532	hover-polygon	r2@L3:branch_line:partial_privilege	two-texts
+well-formed	short_last_leg_head_1540	hover-polygon	r@L28:branch_line:partial_privilege	two-texts
+well-formed	short_last_leg_head_1540	hover-polygon	r@L29:branch_line:partial_privilege	two-texts
+well-formed	store_through_mut_ref_1124	hover-polygon	r4@L31-32:branch_line:partial_privilege	two-texts
+well-formed	store_through_mut_ref_1124	hover-polygon	r4@L31-32:branch_line:partial_privilege#2	two-texts
+well-formed	store_through_mut_ref_1124	hover-polygon	r4@L32-33:branch_line:partial_privilege	two-texts
+well-formed	store_through_mut_ref_1124	hover-polygon	r4@L32-33:branch_line:partial_privilege#2	two-texts
+well-formed	straight_display_windows_1966	arrow-across-dot	arrow 179..492.75 at y=2405 crosses dot at x=386	arrow-through-added-dot
+well-formed	straight_display_windows_1966	arrow-across-dot	arrow 88..224.75 at y=2165 crosses dot at x=160	arrow-through-added-dot
+well-formed	struct_literal_ref_unused_1310	arrow-across-dot	arrow 88..243.75 at y=935 crosses dot at x=161	arrow-through-added-dot
+well-formed	struct_update_after_return_1530	hover-polygon	g.r@L76:branch_line:partial_privilege	two-texts
+well-formed	struct_update_after_return_1530	hover-polygon	h.r@L23:branch_line:partial_privilege	two-texts
+well-formed	struct_update_after_return_1530	hover-polygon	k.r@L33:branch_line:partial_privilege	two-texts
+well-formed	struct_update_after_return_1530	hover-polygon	w.r@L52:branch_line:partial_privilege	two-texts
+well-formed	tuple_scrutinee_call_temp_942	arrow-across-dot	arrow 565.25..1923 at y=845 crosses dot at x=700	arrow-through-added-dot
+well-formed	tuple_struct_ref_field_1197	arrow-across-dot	arrow 88..384.75 at y=365 crosses dot at x=320	arrow-through-added-dot
+well-formed	two_ends_nested_arm_1559	hover-polygon	a@L54:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b10_p3@L44:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b11_p4@L54:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b7_p0@L10:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b8_p1@L20:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b9_p2@L32:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b9_p2@L34-35:branch_line:partial_privilege	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b9_p2@L34-35:branch_line:partial_privilege#2	two-texts
+well-formed	two_ends_nested_arm_1559	hover-polygon	r@b9_p2@L35-36:branch_line:partial_privilege	two-texts
+well-formed	typed_loan_holders	arrow-across-dot	arrow 88..233.75 at y=785 crosses dot at x=160	arrow-through-added-dot
+well-formed	vfix14a2_nc7_else_branch_lenders	hover-polygon	r@L10:branch_line:partial_privilege	two-texts
+well-formed	vfix14a2_nc7_else_branch_lenders	hover-polygon	r@L6-7:branch_line:full_privilege_uninit	two-texts
+well-formed	vfix7_unreachable_in_dead_region	hover-polygon	r@b11_p5@L100:branch_line:partial_privilege	two-texts
+well-formed	vfix7_unreachable_in_dead_region	hover-polygon	r@b5_p0@L20:branch_line:partial_privilege	two-texts
+well-formed	vfix8_while_true_back_edge	hover-polygon	r@b6_p2@L44:branch_line:partial_privilege	two-texts
+well-formed	wt1_destructuring_lets	arrow-across-dot	arrow 385.25..622 at y=1235 crosses dot at x=500	arrow-through-added-dot
+well-formed	wt1_destructuring_lets	arrow-across-dot	arrow 385.25..622 at y=1235 crosses dot at x=570	arrow-through-added-dot

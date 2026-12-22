@@ -572,8 +572,8 @@ const PASS_END: &[&str] = &["loop_end"];
 /// that runs is an exit's, stated on the column). Not an `END` (the place
 /// may still hold its value there), but a column may end on it.
 /// (V2: a static is never dropped, so the dot of its value is all there is
-/// of it; and a scope end V2 states on a dot it adds.)
-const ENDS_STATED: &[&str] = &["runs_no_further", "exits_only", "static_init", "scope_end", "drop"];
+/// of it.)
+const ENDS_STATED: &[&str] = &["runs_no_further", "exits_only", "static_init"];
 /// Uses of a column's value.
 const USE: &[&str] = &["static_lend", "mutable_lend", "duplicate", "move", "or_alt_lend"];
 /// Ends of a borrow (the column's own, or a loan of it).
@@ -1079,7 +1079,11 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // nothing is dropped, so it doesn't end the column silently.
             let moved_then_exit = last.events.iter().all(|e| e == "exit_path_scope_end")
                 && ds[..ds.len() - 1].iter().any(|d| d.has("move"));
-            if !last.has_any(END) && !last.has_any(PASS_END) && !last.has_any(ENDS_STATED) && !moved_then_exit
+            // (V2 sums up on a dot of its own, `scope_end`, where a place
+            // goes out of scope that its line already ended before.)
+            let summed_up = last.events == ["scope_end"]
+                && ds[..ds.len() - 1].iter().rev().find(|d| d.has_any(END) || d.has_any(INIT)).is_some_and(|d| d.has_any(END));
+            if !last.has_any(END) && !last.has_any(PASS_END) && !last.has_any(ENDS_STATED) && !moved_then_exit && !summed_up
                 && !last.has_any(&["tuple_temp_drop", "temporary_drop", "dead_else_note"]) && !taken_temp {
                 out.push(("column-ends-without-scope-end", last.describe()));
             }
