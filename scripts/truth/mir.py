@@ -68,6 +68,12 @@ class Body:
         self.loose, self.tail = set(), set()      # gaps without a step of their own; behind a block's result
         self._live = {}
         self._hold = None
+        self.spots = [[l["at"]] for l in self.loans]      # (where a loan is made: once per copy of its block)
+        self.view, self.tags, self.whole = None, None, self      # (see `fork.py`)
+
+    def sees(self, at):
+        """The view shows this point, or the test isn't decided there yet."""
+        return self.view is None or self.tags.get(at) in self.view or self.tags.get(at) in (None, "T")
 
     # -- the graph ---------------------------------------------------------
     def _reach(self, never):
@@ -320,6 +326,28 @@ class Body:
         return out
 
     # -- does the place have its value -------------------------------------
+    @staticmethod
+    def _fate(s, st, at, x):
+        """What this step does to the state of place x."""
+        def moves(s, ops):
+            for o in ops:
+                if o[0] != "move": continue
+                p = tup(o[1])
+                if prefix(p, x): s = ("moved", frozenset({(p, at)}))
+                elif prefix(x, p) and s[0] == "init": s = (s[0], s[1] | {(p, at)})
+            return s
+        def assign(s, to):
+            if prefix(to, x): return ("init", frozenset())
+            if prefix(x, to): return (s[0], frozenset(m for m in s[1] if not prefix(to, m[0])))
+            return s
+        k = st["k"]
+        if k == "assign": return assign(moves(s, st["v"].get("ops", ())), tup(st["to"]))
+        if k == "call": return assign(moves(s, st["ops"] + [st["fop"]]), tup(st["to"]))
+        if k == "drop":
+            if prefix(tup(st["p"]), x) and s[0] == "init": return ("gone", frozenset())
+        elif k in ("dead", "live") and st["l"] == x[0]: return ("none", frozenset())
+        return s
+
     def status(self, x, never=False):
         """(block, index) -> set of (base, parts moved out): base is "none"
         (no value yet), "init", "moved" or "gone"; each with the move's step."""
@@ -329,31 +357,60 @@ class Body:
         start = ("init", frozenset()) if 1 <= x[0] <= self.args or (x[0] in self.captured()) else ("none", frozenset())
         entry, out, todo = collections.defaultdict(set), collections.defaultdict(set), [(0, start)]
         entry[0].add(start)
-        def moves(s, ops, at):
-            for o in ops:
-                if o[0] != "move": continue
-                p = tup(o[1])
-                if prefix(p, x): s = (("moved", at), frozenset())
-                elif prefix(x, p) and s[0] == "init": s = (s[0], s[1] | {(p, at)})
-            return s
-        def assign(s, to):
-            if prefix(to, x): return ("init", frozenset())
-            if prefix(x, to): return (s[0], frozenset(m for m in s[1] if not prefix(to, m[0])))
-            return s
         while todo:
             b, s = todo.pop()
             for i, st in enumerate(self.steps(b)):
                 out[b, i].add(s)
-                k = st["k"]
-                if k == "assign": s = assign(moves(s, st["v"].get("ops", ()), (b, i)), tup(st["to"]))
-                elif k == "call": s = assign(moves(s, st["ops"] + [st["fop"]], (b, i)), tup(st["to"]))
-                elif k == "drop":
-                    p = tup(st["p"])
-                    if prefix(p, x) and s[0] == "init": s = ("gone", frozenset())
-                elif k in ("dead", "live") and st["l"] == x[0]: s = ("none", frozenset())
+                s = self._fate(s, st, (b, i), x)
             out[b, len(self.steps(b))].add(s)
             for n in self.edges(b, never):
                 if s not in entry[n]: entry[n].add(s); todo.append((n, s))
+        self._flow[key] = out
+        return out
+
+    def fates(self, x):
+        """Like `status`, on the ways of the view, with the variant the value is
+        or a part of it is known to have there: (base, parts moved out, {(path, variant)})."""
+        x = tup(x)
+        key = ("fates", x)
+        if key in self._flow: return self._flow[key]
+        plain = self.status(x)
+        tests = {}      # block -> (path of the tested part, {successor: variant or None})
+        for b, bl in enumerate(self.blocks):
+            t = bl["t"]
+            if t["k"] != "switch" or t["on"][0] == "const": continue
+            on = tup(t["on"][1])
+            read = next((st["v"] for st in reversed(bl["st"]) if st["k"] == "assign" and tup(st["to"]) == on and st["v"]["r"] == "read" and prefix(x, tup(st["v"]["p"]))), None)
+            if not read: continue
+            names, told = {str(a): n for a, n in read.get("variants", ())}, set()
+            to = {}
+            for v, n in t["vals"]: to[n] = names.get(v) if n not in to else None; told.add(v)
+            rest = [n for v, n in names.items() if v not in told]
+            if t["otherwise"] not in to: to[t["otherwise"]] = rest[0] if len(rest) == 1 else None
+            tests[b] = (tup(read["p"])[1][len(x[1]):], to)
+        entry, out, start = collections.defaultdict(set), collections.defaultdict(set), None
+        todo = [(0, s, frozenset()) for s in plain.get((0, 0), ())]
+        entry[0] = {(s, v) for _, s, v in todo}
+        while todo:
+            b, s, v = todo.pop()
+            for i, st in enumerate(self.steps(b)):
+                now = plain.get((b, i), set())
+                out[b, i].add((*s, v))
+                s2 = self._fate(s, st, (b, i), x)
+                to = tup(st["to"]) if st.get("to") else None
+                if to and prefix(to, x) or st["k"] in ("dead", "live") and st["l"] == x[0]: v = frozenset()
+                elif to and prefix(x, to): v = frozenset(k for k in v if not prefix((0, to[1][len(x[1]):]), (0, k[0])))
+                if to and prefix(x, to) and st["k"] == "assign" and st["v"]["r"] == "agg" and st["v"]["what"].startswith("@"): v |= {(to[1][len(x[1]):], st["v"]["what"][1:])}
+                if s2[0] == "init" and s2[1]:      # (what moved out of `@Some` says which variant it is)
+                    v |= {(r[:i], e[1:]) for m in s2[1] for r in [m[0][1][len(x[1]):]] for i, e in enumerate(r) if e.startswith("@")}
+                s = s2
+            out[b, len(self.steps(b))].add((*s, v))
+            for n in self.edges(b):
+                w = v
+                if b in tests and tests[b][1].get(n):
+                    if any(k == tests[b][0] and n2 != tests[b][1][n] for k, n2 in v): continue      # (no program takes this edge on this way)
+                    w = v | {(tests[b][0], tests[b][1][n])}
+                if (s, w) not in entry[n]: entry[n].add((s, w)); todo.append((n, s, w))
         self._flow[key] = out
         return out
 
