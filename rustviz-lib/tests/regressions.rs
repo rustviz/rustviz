@@ -26,6 +26,7 @@ mod regressions {
     pub mod p02;
     pub mod p03;
     pub mod p04;
+    pub mod p05;
     pub mod p06;
     pub mod p07;
 }
@@ -38,6 +39,7 @@ const TABLES: &[&[Program]] = &[
     regressions::p02::PROGRAMS,
     regressions::p03::PROGRAMS,
     regressions::p04::PROGRAMS,
+    regressions::p05::PROGRAMS,
     regressions::p06::PROGRAMS,
     regressions::p07::PROGRAMS,
 ];
