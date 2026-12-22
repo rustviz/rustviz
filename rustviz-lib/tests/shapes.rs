@@ -156,10 +156,10 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         must_contain: &[
             "When ? takes the early exit, out goes out of scope. Its resource is dropped.",
             "Move from out to the Ok payload of the return value.",
-            "When ? succeeds, out goes out of scope.",
+            "When L7’s ? succeeds, out goes out of scope.",
         ],
         must_not_contain: &[
-            "When ? succeeds, out goes out of scope. Its resource is dropped.",
+            "When L7’s ? succeeds, out goes out of scope. Its resource is dropped.",
             "^out goes out of scope. Its resource is dropped.",
         ],
     },
