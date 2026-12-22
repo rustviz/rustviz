@@ -285,9 +285,18 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
         let spot = self.behind_row(near, line, to, m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true })), column);
+        // (A piece known only by its end: what it shows says on which side of
+        // its row's own events it lies.)
+        let spot = match (m.state, column.first()) {
+            (Some(s), Some(p)) if start.is_some() && spot != near && self.permission(p, name, spot, line) != s.shows && self.permission(p, name, near, line) == s.shows => near,
+            _ => spot,
+        };
         // The one line of a variable that no arm touches runs beside a body its
         // own way skips: what it says has to hold there.
-        let spot = if matches!(m.kind, MarkKind::Line { beside: false }) { self.beside(spot, line, to).unwrap_or(spot) } else { spot };
+        let spot = if matches!(m.kind, MarkKind::Line { beside: false }) {
+            // (Not where the variable itself is gone.)
+            self.beside(spot, line, to).filter(|s| column.first().is_some_and(|p| !matches!(self.content(p, *s, line), Some(super::ways::Told::One(super::ways::Content::Empty)) | None))).unwrap_or(spot)
+        } else { spot };
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT line {name} {line}-{to} near {near:?} spot {spot:?}"); }
         // Walk on to the next sampled point, as long as nothing happens to the column.
         if spot == near { if let Some(s) = sampled(cut) { return (Some(spot), Some(s)); } }
@@ -376,6 +385,18 @@ impl Account<'_, '_> {
                 self.state(state, p, name, *r, Some((at, None)), end).is_none_or(|t| t == text)
             });
             if !same { return self.plainly(p).unwrap_or_default(); }
+        }
+        // Further down the same line a part of the value can point elsewhere.
+        if m.kind != MarkKind::Bracket && !text.is_empty() && !text.contains(" borrowed ") {
+            let mut last = text.clone();
+            let mut all = text;
+            for (r, l) in self.points.range(line + 1..end) {
+                // (Only on the line's own way.)
+                let Some(at) = l.last().filter(|l| at.is_some_and(|s| self.reaches_always(s.1.map_or(s.0, |b| b.start_location()), &[(**l, None)]))).and_then(|l| self.next_of((*l, None)).first().copied()) else { continue };
+                let Some(t) = self.state(state, p, name, *r, Some((at, None)), end).filter(|t| *t != last && (t.contains(" that ") && last.contains(" that ")) && !t.contains(" borrowed ") && !t.contains("isn’t used")) else { continue };
+                if let Some(n) = self.line(*r) { all.push_str(&format!(" From L{n} on: {t}")); last = t; }
+            }
+            return all;
         }
         text
     }
