@@ -4304,7 +4304,7 @@ const LEARNER: &[Program] = &[
         id: "methods_sell_from_shop",
         note: "the closure returns the comparison, not sell",
         must_contain: &[
-            ("self.items@L9:dot", "the mutable borrow of self.items ends when remove returns"),
+            ("self.items@L9:dot", "remove borrows self.items mutably until the call returns"),
             ("shop@L18-19:line", "you can't move shop, assign to it or borrow it mutably"),
             ("shop.items@L18-19:line", "you can't move shop.items, change it or borrow it mutably"),
             ("eq>caller@L7:arrow", "The call to eq supplies the closure's return value."),

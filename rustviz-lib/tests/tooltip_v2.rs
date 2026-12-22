@@ -1570,7 +1570,8 @@ fn same_terminal_keeps_the_second_parse_end() {
         .find(|r| r["fact"]["kind"] == "End" && r["witness"] == "Edge(bb5[12], bb8[0])")
         .unwrap();
     assert_eq!(r["fact"]["loan"]["source"]["name"], "*b");
-    assert_eq!(r["label"], "When ? succeeds, ");
+    // That ? is on the line above and b's line has no other way in.
+    assert!(r["label"].is_null());
     assert_eq!(r["fact"]["returning"]["Named"], "parse");
     assert!(rows.iter().any(|v| v["fact"]["kind"] == "CallerBoundary"
         && v["fact"]["holder"]["name"] == "b"
@@ -17383,3 +17384,5 @@ mod leaving_arms;
 mod line_styles;
 #[path = "tooltip_v2/scope_columns.rs"]
 mod scope_columns;
+#[path = "tooltip_v2/earlier_questions.rs"]
+mod earlier_questions;

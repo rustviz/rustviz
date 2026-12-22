@@ -10,6 +10,7 @@ mod repeated;
 mod opposed;
 mod conditional_break;
 mod pass_end;
+mod settled;
 
 #[derive(Default)]
 struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>,Vec<(rustc_hir::HirId,Span)>);
@@ -1341,14 +1342,16 @@ impl Compiler<'_, '_>{
         Some(PassHeading::Iterator{ row:rows.get(&line.0)?.0, item })
     }
 
-    pub(super) fn continuations(&self, proofs:&mut [Proven], rows:&marks::Rows){
+    pub(super) fn continuations(&self, proofs:&mut [Proven], nodes:&[roxmltree::Node<'_, '_>], rows:&marks::Rows){
         use crate::row_space::RowOf;
         let mut alternatives=BTreeMap::new();
         let (headers,loops)=self.loop_headers();
         let mut endings = BTreeMap::new();
+        self.settled_questions(proofs, nodes, rows);
         for p in proofs {
-            let Some((split,leg))=p.arm else{continue};
-            let pass = match &p.cue {
+            let Some((split,leg))=self.shown_edge(p) else{continue};
+            let cue = p.shown_cue();
+            let pass = match &cue {
                 Some(Cue::ForPass { test, arrival, item: true, .. }) => Some((*test, *arrival)),
                 Some(Cue::Enum { choice: Choice::Next(item), .. }) if item == "Some" => Some((split, leg)),
                 _ => None,
@@ -1359,7 +1362,7 @@ impl Compiler<'_, '_>{
             }
             // Keep the two choices in the proof. Only the actual final
             // test edge can rule out another pass through this test.
-            if matches!(&p.cue, Some(Cue::All(terms)) if matches!(terms.as_slice(),
+            if matches!(&cue, Some(Cue::All(terms)) if matches!(terms.as_slice(),
                 [(_, _, Cue::Enum { choice: Choice::Next(item), .. }),
                  (from, to, Cue::Comparison { written: Some(_), .. })]
                      if item == "Some" && *from == format!("{split:?}") && *to == format!("{leg:?}")))
@@ -1395,11 +1398,11 @@ impl Compiler<'_, '_>{
                 p.execution.exhausted_loop = *endings.entry((split,leg,at)).or_insert_with(||
                     self.loop_exhaustion((split,leg), &loops, rows, at));
             }
-            let variant=matches!(p.cue,Some(Cue::Enum{choice:Choice::Variant(_),..}));
+            let variant=matches!(cue,Some(Cue::Enum{choice:Choice::Variant(_),..}));
             // A previous iterator's exhaustion can precede every
             // visit to a different while-let. Check the current
             // pattern and a back edge independently of the prefix.
-            if let Some(Cue::All(parts)) = &p.cue {
+            if let Some(Cue::All(parts)) = &cue {
                 if matches!(parts.as_slice(), [(_, _, Cue::Enum{choice:Choice::Next(end),..}),
                         (test, taken, last @ Cue::Enum{choice:Choice::Variant(_),..})]
                     if end == "None"
@@ -1413,7 +1416,7 @@ impl Compiler<'_, '_>{
                     continue
                 }
             }
-            let header=(variant || matches!(p.cue,Some(Cue::Boolean{..}|Cue::Comparison{..}))) &&
+            let header=(variant || matches!(cue,Some(Cue::Boolean{..}|Cue::Comparison{..}))) &&
                 headers.contains(&self.mir.source_info(split).span);
             if header && self.while_path(p,split,leg){
                 p.execution.while_pass=true;
@@ -1446,8 +1449,14 @@ impl Compiler<'_, '_>{
                 }
                 continue
             }
-            let loop_exit=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");
-            let success=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Continue,..}));
+            let loop_exit=matches!(&cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");
+            let success=matches!(&cue,Some(Cue::Enum{choice:Choice::Continue,..}));
+            // With an earlier loop left out, a bare "the loop" needs its line.
+            if loop_exit && !p.execution.settled.is_empty() {
+                p.execution.exhausted_loop=self.checked_next((split,leg),false).and_then(|call|
+                    rows.get(&self.tcx.row_of(self.mir.source_info(call).span.source_callsite()).0))
+                    .map(|&(line,_)|NestedLoop::Line(line));
+            }
             if !loop_exit && !success || p.contrast.is_some() || p.departure.is_some(){continue}
             let at=match p.domain.witness{
                 MarkWitness::Point(c)=>origin(c),
@@ -1478,6 +1487,7 @@ impl Compiler<'_, '_>{
             let point=self.mir.source_info(at).span.source_callsite();
             if point.is_dummy(){continue}
             p.execution.exhaustion_only=loop_exit && !*exits;
+            if p.execution.exhaustion_only { p.execution.exhausted_loop=None; }
             let suffix=match &p.fact{
                 Fact::CallerBoundary{..}=>false,
                 // An iterator's own loan crosses the test. Only a

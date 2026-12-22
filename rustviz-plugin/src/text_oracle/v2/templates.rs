@@ -511,7 +511,8 @@ fn path_prefix(proof:&verify::Proven)->Option<String>{
         }
     }
     if proof.execution.else_branch {return Some("In the else branch, ".into())}
-    displayed_path(proof,proof.cue())
+    if proof.execution.settled.is_empty() { displayed_path(proof,proof.cue()) }
+    else { displayed_path(proof,proof.shown_cue().as_ref()) }
 }
 
 // Only the for-loop desugaring can construct Choice::Next. Keep
@@ -780,7 +781,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::Enum {
             choice: Choice::Continue,
             ..
-        }) => "When ? succeeds, ".into(),
+        }) => format!("When {}, ", question_succeeds(proof)),
         Some(Cue::Enum {
             choice: Choice::Residual,
             ..
@@ -841,6 +842,11 @@ fn last_direct_condition(proof: &verify::Proven, terms: &[(String, String, Cue)]
         }
     }
     None
+}
+
+// A bare ? is the one on the reader's own line.
+fn question_succeeds(proof: &verify::Proven) -> String {
+    proof.execution.question_line.map_or_else(|| "? succeeds".into(), |n| format!("L{n}’s ? succeeds"))
 }
 
 fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:bool, exhausted:Option<verify::NestedLoop>) -> Option<String> {
@@ -1051,7 +1057,7 @@ fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:
             Cue::Enum {
                 choice: Choice::Continue,
                 ..
-            } => "? succeeds".to_owned(),
+            } => question_succeeds(proof),
             Cue::Enum {
                 choice: Choice::Residual,
                 ..

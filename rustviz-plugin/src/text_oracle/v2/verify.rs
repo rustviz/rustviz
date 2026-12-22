@@ -289,6 +289,11 @@ pub(super) struct Execution {
     pub literal:Option<literal::Direction>,
     // Keep the full arm proof when a continuing line needs no heading.
     pub continuation:bool,
+    // Terms of the condition that this line is behind on every path.
+    // The certificate keeps them, the text leaves them out.
+    pub settled: Vec<usize>,
+    // The panel line of the ? in the condition, when it isn't this one.
+    pub question_line: Option<usize>,
     pub join_store:bool,
     pub brief_read_only: bool,
     pub brief_empty_variant: bool,
@@ -595,6 +600,13 @@ impl Proven {
     }
     pub fn cue(&self) -> Option<&Cue> {
         self.cue.as_ref()
+    }
+    /// The part of the condition a reader of this line still needs.
+    pub fn shown_cue(&self) -> Option<Cue> {
+        let Some(Cue::All(terms)) = &self.cue else { return self.cue.clone() };
+        let mut left: Vec<_> = terms.iter().enumerate()
+            .filter(|(i, _)| !self.execution.settled.contains(i)).map(|(_, t)| t.clone()).collect();
+        if left.len() == 1 { left.pop().map(|t| t.2) } else { Some(Cue::All(left)) }
     }
     pub fn context(&self) -> &[Cut] {
         &self.context
@@ -2055,7 +2067,7 @@ pub(super) fn prove<'tcx>(
     c.check_conditions(&mut out,gaps);
     c.local_tests(&mut out);
     c.assertion_continuations(&mut out);
-    c.continuations(&mut out,extra.rows);
+    c.continuations(&mut out,nodes,extra.rows);
     c.byte_view_ends(&mut out);
     state.loop_carriers(&c, &mut out, nodes);
     state.check_restrictions(&c,&mut out,gaps,extra.rows,nodes,requests);

@@ -247,7 +247,8 @@ fn a_composite_path_to_an_arm_local_keeps_its_heading() {
     let dir = tempfile::tempdir().unwrap();
     let (panel, records) = render(dir.path(), "known_bugs/1699_try_projected_place");
     let doc = Document::parse(&panel).unwrap();
-    let path = "When ? succeeds and matching Ready, ";
+    // The ? is on an earlier line, so the text only names the arm.
+    let path = "In the Ready arm, ";
     for key in ["text@b6_p2@L21:dot:", "text@b7_p3@L30:dot:"] {
         let mut statements = records.iter().filter(|r| {
             r["mark"].as_str().is_some_and(|s| s.starts_with(key)) && r["fact"]["kind"] == "Drop"
@@ -268,7 +269,9 @@ fn a_composite_path_to_an_arm_local_keeps_its_heading() {
         ] {
             let expected = format!("{path}text goes out of scope. {detail}");
             assert_eq!(end[style], expected);
-            assert!(mark.attribute(attr).unwrap().ends_with(&expected));
+            let words = mark.attribute(attr).unwrap();
+            assert!(words.ends_with(&expected));
+            assert!(!words.contains("? succeeds"), "{words}");
         }
     }
 }
