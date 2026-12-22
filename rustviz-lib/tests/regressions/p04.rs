@@ -609,4 +609,229 @@ pub const PROGRAMS: &[Program] = &[
         ],
         ..PROGRAM
     },
+    // A struct takes its borrow along when it is moved: the lender stays borrowed
+    // until the new holder's last use, and is free after it. hold's first value is
+    // dropped unread, so a is free at once.
+    Program {
+        id: "borrow_struct_moved_holder",
+        must_contain: &[("other@L19:dot", "move"), ("c2@L68:dot", "cop")],
+        must_not_contain: &[("t@L19:dot", "ends"), ("p@L83:dot", "ends"), ("c1@L68:dot", "moved")],
+        lines: &[
+            ReadOnly("t", 18, 20), Solid("t", 20, 22), Unusable("other", 19, 22), Solid("a", 27, 35), ReadOnly("b", 30, 33),
+            Solid("b", 33, 35), Unusable("u", 40, 42), Solid("u", 42, 44), ReadOnly("e", 49, 51), Solid("e", 51, 53), ReadOnly("f", 58, 60),
+            Solid("f", 60, 62), ReadOnly("g", 67, 69), Solid("g", 69, 71), ReadOnly("p", 80, 84), Solid("p", 84, 87), ReadOnly("q", 82, 84),
+            Solid("q", 84, 87), ReadOnly("w", 94, 95), Solid("w", 98, 100), Usable("c1", 67, 70),
+        ],
+        ..PROGRAM
+    },
+    // `hold = other` drops hold's old value, so a is free. hold.r holds other's
+    // reference from there to the println!.
+    Program {
+        id: "borrow_struct_moved_over",
+        must_contain: &[("b@L15-17:line", "borrowed"), ("other@L15:dot", "move")],
+        must_not_contain: &[("b@L15:dot", "ends")],
+        lines: &[Solid("a", 11, 18), Unusable("other", 15, 18), ReadOnly("hold.r", 15, 17), Leads("hold.r", 15, 17)],
+        ..PROGRAM
+    },
+    // Overwriting the whole struct drops the old value and its reference: s, a, c
+    // and u are free from there. In same_lender the new value borrows x again, and
+    // in field_struct only a field is written, so x and e stay borrowed.
+    Program {
+        id: "borrow_struct_overwrite_call",
+        must_contain: &[
+            ("t@L22-25:line", "borrowed"), ("b@L35-38:line", "borrowed"), ("c@L46-47:line", "borrowed"), ("d@L48-49:line", "borrowed"),
+            ("x@L68-70:line", "borrowed"), ("e@L81-83:line", "borrowed"), ("f@L82-83:line", "borrowed"),
+        ],
+        must_not_contain: &[("x@L69:dot", "ends"), ("e@L82:dot", "ends")],
+        lines: &[
+            Solid("s", 21, 23), Unusable("s", 23, 24), Solid("s", 24, 26), Solid("a", 33, 36), Unusable("a", 36, 37), Unusable("u", 57, 58),
+            Solid("u", 58, 62), Unusable("v", 59, 61), ReadOnly("e", 81, 83), Solid("e", 83, 85), Unusable("other", 35, 39),
+            Leads("hold.r", 22, 25), Leads("hold.r", 35, 38),
+        ],
+        ..PROGRAM
+    },
+    // `hold = H { r: &t }` replaces the whole struct: the old reference is gone,
+    // and s, u, x and y are free.
+    Program {
+        id: "borrow_struct_overwrite_whole",
+        must_contain: &[("t@L16-19:line", "borrowed"), ("a@L27-28:line", "borrowed"), ("b@L29-30:line", "borrowed"), ("z@L51-52:line", "borrowed")],
+        must_not_contain: &[("a@L28-31:line", "borrowed"), ("u@L41-43:line", "borrowed")],
+        lines: &[
+            Solid("s", 13, 17), Unusable("s", 17, 18), Solid("s", 18, 20), Unusable("u", 38, 39), Solid("u", 39, 43), Unusable("v", 40, 42),
+            Usable("x", 47, 53), Usable("y", 48, 53), Leads("hold.r", 16, 19),
+        ],
+        ..PROGRAM
+    },
+    // rr points to r in slot, so r can't be changed until rr's last use, and the
+    // new reference is to other. In referent rr is a reborrow of *r: n stays
+    // borrowed. In unique the closure keeps r borrowed until its last call.
+    Program {
+        id: "borrow_target_types_q_occ",
+        must_contain: &[("n@L7-9:line", "borrowed"), ("other@L11-12:line", "borrowed"), ("n@L16-18:line", "borrowed")],
+        must_not_contain: &[("r@L18:dot", "moved"), ("n@L18:dot", "ends")],
+        lines: &[
+            Usable("n", 5, 13), Usable("other", 6, 13), Unusable("n", 16, 19), Usable("n", 19, 21), Unusable("r", 18, 19),
+            Unusable("n", 24, 27), Usable("n", 27, 29), Unusable("r", 25, 27), Usable("y", 35, 37),
+        ],
+        ..PROGRAM
+    },
+    // A reference that a call returns inside a struct, a tuple, an array or an
+    // Option, or through `?`, keeps the lender borrowed until the result's last
+    // use. In the callee the shared reference is copied and the mutable one moved.
+    Program {
+        id: "borrow_through_aggregate_1340",
+        must_contain: &[
+            ("s1@L93-94:line", "borrowed"), ("s2@L96-97:line", "borrowed"), ("s3@L101-102:line", "borrowed"),
+            ("s4@L104-105:line", "borrowed"), ("s6@L109-110:line", "borrowed"), ("s9@L113-114:line", "borrowed"),
+            ("t7@L119-120:line", "borrowed"), ("u7@L121-122:line", "borrowed"), ("v@L73-74:line", "borrowed"),
+            ("s8@L135-137:line", "borrowed"), ("v@L76-77:line", "immutabl"),
+        ],
+        must_not_contain: &[("t7@L120-123:line", "borrowed"), ("x@L10:dot", "moved"), ("s1@L93:dot", "ends")],
+        lines: &[
+            Usable("s1", 92, 98), Unusable("s6", 109, 110), Solid("s6", 110, 115), Unusable("s9", 113, 114), Usable("s9", 114, 115),
+            Unusable("y", 41, 42), Unusable("z", 44, 45), Usable("t7", 117, 123), Usable("s8", 125, 138),
+        ],
+        ..PROGRAM
+    },
+    // The first call of the chain borrows (last_mut, as_str, iter, as_mut); the
+    // rest works on its result. The lender stays borrowed until the last use of
+    // what the chain returned.
+    Program {
+        id: "borrow_through_chain_1266",
+        must_contain: &[("s@L9-15:line", "borrowed"), ("v@L11-15:line", "borrowed"), ("o@L13-14:line", "borrowed"), ("w@L6-7:line", "mutabl")],
+        must_not_contain: &[("w@L6:dot", "unwrap borrows w"), ("v@L11:dot", "max borrows v"), ("o@L13:dot", "unwrap borrows o")],
+        lines: &[Unusable("w", 6, 7), Solid("w", 7, 16), Unusable("o", 13, 14), Solid("o", 14, 16), Usable("s", 8, 16), Usable("v", 10, 16)],
+        ..PROGRAM
+    },
+    // r's borrow of a ends at r's last use, so a can be changed on L17. held may
+    // refer to a or to b, by choose's signature: both stay borrowed until its last
+    // use.
+    Program {
+        id: "borrow_wording_1909",
+        must_contain: &[("a@L15-16:line", "borrowed"), ("a@L19-20:line", "borrowed"), ("b@L19-20:line", "borrowed")],
+        must_not_contain: &[("a@L16:dot", " mutabl")],
+        lines: &[ReadOnly("a", 15, 16), Solid("a", 16, 19), ReadOnly("a", 19, 20), Solid("a", 20, 23), ReadOnly("b", 19, 20), Solid("b", 20, 23)],
+        ..PROGRAM
+    },
+    // held may refer to left or right, so both stay lent until its last use.
+    // `restricted` may return a or b. write! takes dst by value here, so dst is
+    // gone.
+    Program {
+        id: "borrow_wording_review_1909",
+        must_contain: &[
+            ("left@L52-53:line", "borrowed"), ("right@L52-53:line", "borrowed"), ("left@L54-55:line", "borrowed"),
+            ("right@L55-56:line", "borrowed"), ("left@L74-75:line", "borrowed"), ("right@L74-75:line", "borrowed"), ("dst@L73:dot", "move"),
+        ],
+        must_not_contain: &[("counter@L64:dot", "ends")],
+        lines: &[
+            Unusable("left", 52, 53), Unusable("right", 52, 53), Solid("left", 56, 74), Solid("right", 56, 74), Solid("left", 75, 76),
+            Unusable("counter", 62, 65), Solid("counter", 65, 76), Unusable("n", 68, 69), Solid("n", 69, 76), Unusable("dst", 73, 76),
+            Usable("c", 70, 76),
+        ],
+        ..PROGRAM
+    },
+    // b owns the box and is dropped at the end; println! only reads it.
+    Program {
+        id: "box",
+        must_contain: &[("b@L4:dot", "dropped")],
+        must_not_contain: &[("b@L3:dot", "moved")],
+        lines: &[Usable("b", 2, 4), Notch("b", 4)],
+        ..PROGRAM
+    },
+    // `*e` moves the String out only if the arm ran. After the join it can't be
+    // used, and the end drops it only if it is still there. A new value for *f, or
+    // a new Box for g, makes the variable usable again.
+    Program {
+        id: "box_contents_maybe_moved_join_921",
+        must_contain: &[("e@L48:dot", "dropp")],
+        must_not_contain: &[("e@L48:dot", "Its resource is dropped"), ("f@L48:dot", "it still"), ("g@L48:dot", "it still")],
+        lines: &[
+            Dashed("e", 20, 48), Dashed("f", 28, 29), Solid("f", 29, 35), Dashed("g", 38, 39), Solid("g", 39, 44), Dashed("b", 47, 48),
+            Usable("w", 16, 17),
+        ],
+        ..PROGRAM
+    },
+    // take(*b) moves the P out of the box. b still owns the empty box, which is
+    // freed at the end; the P isn't dropped again.
+    Program {
+        id: "box_contents_move",
+        must_not_contain: &[("b@L6:dot", "Its resource is dropped"), ("b@L6:dot", "it still")],
+        lines: &[Dashed("b", 5, 6), Usable("b", 4, 5), Arrow("b", "take", 5)],
+        ..PROGRAM
+    },
+    // The pattern moves the Box out of pair.0 and copies the number. take(*b) then
+    // moves the String out of the box.
+    Program {
+        id: "box_contents_move_pattern",
+        must_not_contain: &[("b@L7:dot", "Its resource is dropped"), ("b@L7:dot", "it still")],
+        lines: &[Usable("b", 4, 5), Dashed("b", 5, 7), Unusable("pair.0", 4, 7), Usable("n", 4, 7), Usable("pair.1", 3, 7)],
+        ..PROGRAM
+    },
+    // `let s = *b` moves the String out of the box: s owns it, and b can't be
+    // read.
+    Program {
+        id: "box_contents_move_string",
+        must_contain: &[("s@L3:dot", "move")],
+        must_not_contain: &[("b@L5:dot", "Its resource is dropped"), ("b@L5:dot", "it still")],
+        lines: &[Usable("b", 2, 3), Dashed("b", 3, 5), Usable("s", 3, 5), Notch("s", 5)],
+        ..PROGRAM
+    },
+    // `*b` moves the String out to the caller, not the box; the box is freed as
+    // the function ends. An i32 is copied out, so b stays whole.
+    Program {
+        id: "box_contents_returned_1191",
+        must_not_contain: &[("b@L7:dot", "Its resource is dropped"), ("b@L26:dot", "Its resource is dropped"), ("b@L21:dot", "moved")],
+        lines: &[
+            Dashed("b", 6, 7), Dashed("b", 12, 13), Dashed("b", 15, 16), Dashed("b", 18, 19), Usable("b", 21, 22), Dashed("b", 25, 26),
+            Dashed("b", 32, 33), Dashed("b", 35, 36),
+        ],
+        ..PROGRAM
+    },
+    // *e was surely moved out, so writing *e drops nothing. *f may be gone, so the
+    // write drops the old String only if it is still there. Both boxes are whole
+    // again after it.
+    Program {
+        id: "box_contents_write_after_move_928",
+        must_contain: &[("f@L20:dot", "it still")],
+        must_not_contain: &[("e@L11:dot", "it still"), ("e@L22:dot", "it still"), ("f@L22:dot", "it still")],
+        lines: &[Dashed("e", 10, 11), Solid("e", 11, 22), Dashed("f", 19, 20), Solid("f", 20, 22), Usable("w", 10, 22)],
+        ..PROGRAM
+    },
+    // `*b += 1` changes the number in the box; b keeps the same box.
+    Program {
+        id: "box_deref_assign",
+        must_not_contain: &[("b@L3:dot", "now owns"), ("b@L3:dot", "moved"), ("b@L3:dot", "dropped")],
+        lines: &[Solid("b", 2, 5), Notch("b", 5)],
+        ..PROGRAM
+    },
+    // What id, first and holder return keeps b borrowed until its last use, also
+    // in the loop and in the let-else. The for loop's hidden into_iter has no part
+    // in it.
+    Program {
+        id: "box_deref_call_lender_1505",
+        must_contain: &[("b@L27-28:line", "borrowed"), ("b@L28-29:line", "borrowed"), ("b@L39-40:line", "borrowed"), ("b@L47-48:line", "borrowed")],
+        must_not_contain: &[("b@L38:dot", "into_iter"), ("n@L38:dot", "into_iter"), ("b@L31:dot", "moved")],
+        lines: &[ReadOnly("b", 27, 29), ReadOnly("b", 30, 32), Solid("b", 32, 34), Usable("b", 37, 42), Usable("b", 45, 49), Usable("b", 50, 52)],
+        ..PROGRAM
+    },
+    // `*e` and `*e2` are moved out only if the arm runs: after the if they can't
+    // be used, and the end drops a String only if it is still there.
+    Program {
+        id: "box_deref_move_if_no_else_905",
+        must_not_contain: &[("e@L20:dot", "Its resource is dropped"), ("e2@L20:dot", "Its resource is dropped"), ("w@L15:dot", "it still")],
+        lines: &[Dashed("e", 15, 20), Dashed("e2", 19, 20), Usable("w", 13, 14)],
+        ..PROGRAM
+    },
+    // `&b` used as an &i32 borrows what is in the box, so the box stays borrowed
+    // as long as the holder (p.1, t.b, u.b, r, q.1) is used.
+    Program {
+        id: "box_deref_reborrow_holders",
+        must_contain: &[
+            ("b@L13-14:line", "borrowed"), ("b@L20-21:line", "borrowed"), ("c@L27-28:line", "borrowed"), ("d@L33-34:line", "borrowed"),
+            ("s@L13-14:line", "borrowed"), ("e@L39-40:line", "mutabl"),
+        ],
+        must_not_contain: &[("b@L14:dot", "If p.1"), ("e@L40:dot", "If q.1")],
+        lines: &[Usable("b", 12, 15), Usable("c", 26, 29), Usable("d", 32, 35), Unusable("e", 39, 40), Solid("e", 40, 42), Usable("s", 11, 15)],
+        ..PROGRAM
+    },
 ];
