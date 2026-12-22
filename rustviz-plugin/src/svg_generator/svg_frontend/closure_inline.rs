@@ -575,7 +575,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
         // own drawn on its row, `*m.lock().unwrap() += 1` with `m` captured:
         // its drop is said on that row's capture mark, D46.3's statement
         // moved to where the code is written. Every drop is stated.)
-        let body_id = crate::facts::draw_model::BodyId::new(b.def_id, tcx.def_path_str(b.def_id));
+        let body_id = crate::facts::effects::BodyId::new(b.def_id, tcx.def_path_str(b.def_id));
         for row in &b.rows {
             if local_rows(b).contains(&row.line) { continue; }
             let Some(home) = out.iter().position(|m| !m.local && m.closure == Some(b.def_id) && m.row == row.line && m.event != "closure_param") else { continue };
@@ -584,8 +584,8 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                 if remainder.value == crate::facts::schema::TempValue::Empty { continue; }
                 let text = format!("When the closure body runs, the temporary created by {} is dropped here",
                     crate::facts::draw_model::temporary_source_words(what));
-                let effect = crate::facts::draw_model::EffectId { body: body_id.clone(), occurrence: ev.occurrence,
-                    slot: crate::facts::draw_model::EffectSlot::Place(place.clone()), role: crate::facts::draw_model::EffectKind::TempDrop };
+                let effect = crate::facts::effects::EffectId { body: body_id.clone(), occurrence: ev.occurrence,
+                    slot: crate::facts::effects::EffectSlot::Place(place.clone()), role: crate::facts::effects::EffectKind::TempDrop };
                 let source = out[home].source.clone();
                 out.push(CaptureMark { source, row: row.line, event: "closure_body_temp_drop", text, closure: Some(b.def_id), occurrences: Vec::new(),
                     tokens: vec![crate::facts::draw_model::sites::effect_stmt(&effect)], local: false });

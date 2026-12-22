@@ -141,7 +141,7 @@ fn partial(
         // The root can keep a nominal full brush until V2 attaches
         // the projected ownership facts. Require a move of each
         // possible payload on a sibling column on the success arms.
-        let parts: Vec<_>=d.identity.effects.iter().filter(|e|e.role==Fx::Drop && matches!(&e.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())).collect();
+        let parts: Vec<_>=d.identity.effects.iter().filter(|e|e.role==Fx::Drop && matches!(&e.slot,crate::facts::effects::EffectSlot::Place(p) if !p.projection.is_empty())).collect();
         if parts.len() < 2
             || !parts.iter().all(|e| {
                 dots.iter().any(|q| {

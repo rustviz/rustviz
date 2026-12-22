@@ -237,7 +237,7 @@ fn site(access: &Accesses, m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]>
                 return None;
             }
             let mut cuts = instruction(o.at, o.successor.map_or(Point(Cut::AfterNormal(o.at)), |to| Edge(o.at, to)));
-            use crate::facts::draw_model::EffectKind;
+            use crate::facts::effects::EffectKind;
             if o.successor.is_some() && matches!(effect.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) {
                 return Some(std::array::from_fn(|_| cuts[2].clone()));
             }
@@ -292,7 +292,8 @@ fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool)
 }
 
 pub(super) fn arrow(r: &crate::facts::draw_model::ArrowRecord, w: &MarkWitness) {
-    use crate::facts::draw_model::{Arrow, EffectSlot};
+    use crate::facts::effects::EffectSlot;
+    use crate::facts::draw_model::Arrow;
     let edge = r.edge.filter(|_| {
         matches!(r.arrow, Arrow::Release { .. })
             || r.call_result.is_some()

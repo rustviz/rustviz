@@ -1,5 +1,7 @@
 //! A body as a plain graph, for `lines`.
 use super::lines::{Column, Graph, Kind, Mark, Node};
+use super::marks::Meaning;
+use crate::facts::effects::{BodyId, EffectId};
 use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::permission::Drawn;
 use crate::facts::graph::View;
@@ -16,8 +18,8 @@ use rustc_middle::mir::{BasicBlock, Body, FakeReadCause, Local, Location, Statem
 use rustc_middle::ty::TyCtxt;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) {
-    let graph = graph(tcx, bwf, facts, table, function, jumps, drawing);
+pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> crate::facts::marks::Marks {
+    let (graph, meaning) = graph(tcx, bwf, facts, table, function, jumps, drawing);
     let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
     let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     let name = format!("{name}.b{}", graph.body);
@@ -29,6 +31,7 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, 
     out("lines", super::lines::to_text(&drawn));
     let dashes = if std::env::var_os("RV3_GRAPH_LINES_DASH").is_some_and(|v| v == "one") { super::svg::Dashes::One } else { super::svg::Dashes::Two };
     out("svg", super::svg::render(&graph, &drawn, dashes).text);
+    super::marks::marks(&graph, &drawn, &meaning)
 }
 
 /// What the drawing's column stands for: the variables of one name in scopes
@@ -248,7 +251,7 @@ fn adjustment(body: &Body<'_>, at: Location) -> bool {
     }
 }
 
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
     let runs = View::RuntimeNormal.visible(body);
@@ -362,6 +365,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         loans: loans(tcx, bwf, &points), made: made(tcx, body) };
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
+    let id = BodyId::new(facts.def_id, facts.func.clone());
+    let mut columns = Vec::new();
     for hash in hashes {
         let rap = &drawing.timelines[&hash].resource_access_point;
         if matches!(rap, ResourceAccessPoint::Function(_)) { continue; }
@@ -377,6 +382,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let list: Vec<String> = points.iter().map(|&p| states.of(&column, p)).collect();
         let enters = if column.places.iter().any(|p| p.local.index() <= body.arg_count) { states.of(&column, SegmentPoint::Before(Location::START)) } else { "-".to_owned() };
         let mut marks = Vec::new();
+        let mut events = Vec::new();
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
             if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
             let own = ev.place.as_ref().is_some_and(|p| column.places.contains(p))
@@ -395,14 +401,19 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 Fact::Repoint { .. } => "repoint", Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue,
             };
             marks.push(Mark { node, what: what.to_owned() });
+            events.push(Some(EffectId::of(tcx, body, facts, ev, &id)));
         }
         // (A call that never comes back ends the path with what it holds.)
         for &bb in runs.iter().filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) && View::RuntimeNormal.successors(body, bb).is_empty()) {
-            if needs_drop { marks.push(Mark { node: at[&body.terminator_loc(bb)], what: "never".to_owned() }); }
+            if needs_drop {
+                marks.push(Mark { node: at[&body.terminator_loc(bb)], what: "never".to_owned() });
+                events.push(None);
+            }
         }
         g.columns.push(Column { name: rap.name().clone(), hash, reference: reference.to_owned(),
             places: column.places.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, states: list, marks });
+        columns.push((column.places, events));
     }
-    g
+    (g, Meaning { points, columns })
 }

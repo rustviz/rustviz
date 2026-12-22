@@ -3,7 +3,7 @@
 //! the path goes over to the other arm. Draw that crossing. It carries what
 //! the place is on that very path: moved, if `o` itself went into `x`.
 use super::*;
-use crate::facts::draw_model::EffectSlot;
+use crate::facts::effects::EffectSlot;
 
 /// The lane of `arm` of the branch in the column `hash`.
 fn lane(strokes: &[PendingStroke], key: BranchId, arm: usize, hash: u64) -> Option<usize> {

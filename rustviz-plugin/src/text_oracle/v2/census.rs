@@ -1194,7 +1194,7 @@ pub(super) fn required(
                         !b.model.arrow_records.iter().any(|r|r.body==b.model.body_id && r.consumer==Some(at) &&
                             r.call_result.as_ref().is_some_and(|q|q.at==call && q.place==*selected) &&
                             r.effect.as_ref().is_some_and(|e|e.body==r.body && e.occurrence.at==call &&
-                                matches!(e.slot,crate::facts::draw_model::EffectSlot::Result))){
+                                matches!(e.slot,crate::facts::effects::EffectSlot::Result))){
                         return None
                     }
                 }
@@ -1809,7 +1809,8 @@ fn check_delivery(
 }
 
 fn success_stmt(p: &verify::Proven, ids: &BTreeMap<u32, &SingleBody>) -> Option<String> {
-    use crate::facts::draw_model::{sites, Arrow, EffectKind, EffectSlot};
+    use crate::facts::effects::{EffectKind, EffectSlot};
+    use crate::facts::draw_model::{sites, Arrow};
     let Fact::Handoff { delivery: d } = p.fact() else {
         return None;
     };
@@ -1869,7 +1870,8 @@ fn success_stmt(p: &verify::Proven, ids: &BTreeMap<u32, &SingleBody>) -> Option<
 }
 
 fn restored_read(c: &Value, log: &svg::Audit, ids: &BTreeMap<u32, &SingleBody>) -> Option<String> {
-    use crate::facts::draw_model::{sites, EffectKind, EffectSlot};
+    use crate::facts::effects::{EffectKind, EffectSlot};
+    use crate::facts::draw_model::sites;
     let tag = c["original_stmt"].as_str()?;
     let id = tag.split_once('#')?.0.parse::<u32>().ok()?;
     let b = ids.get(&id)?;

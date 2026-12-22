@@ -4,10 +4,8 @@
 //! (`-Zmir-opt-level=0 -Zdump-mir=nll`), site ids are local to a body.
 //! Nothing here uses the claim solver.
 use super::*;
-use crate::facts::draw_model::{
-    sites::{EffectIx, FlowRole},
-    Arrow, EffectKind, MirEdge,
-};
+use crate::facts::effects::EffectKind;
+use crate::facts::draw_model::{sites::{EffectIx, FlowRole}, Arrow, MirEdge};
 use rustc_middle::ty::TyCtxt;
 use std::{path::PathBuf, sync::OnceLock};
 use MarkWitness::*;

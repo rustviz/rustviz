@@ -927,7 +927,7 @@ fn qualify_and_record_boundary_dot<'a>(
                 && (other.merge || other.structure == "join")
                 && other.leg != b.leg);
     if shared_path && (b.merge || b.structure == "join" || b.effects.iter().any(|e| !matches!(e,
-        crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead))) {
+        crate::facts::effects::EffectKind::ScopeEnd | crate::facts::effects::EffectKind::StorageDead))) {
         // (Not a line that names its path already, "On the If path: …".)
         // (lfO, #1884: effects in a let-chain's part are on the path
         // of the parts before it, not the arm's: `take(r)` in `if let
@@ -974,9 +974,9 @@ fn qualify_and_record_boundary_dot<'a>(
         // must never be attributed to `Else` / `_` / whole-condition-false;
         // qualify it by the condition under which the binding was bound.
         let is_scope_drop_only = b.effects.iter().all(|e| matches!(e,
-            crate::facts::draw_model::EffectKind::Drop
-            | crate::facts::draw_model::EffectKind::ScopeEnd
-            | crate::facts::draw_model::EffectKind::StorageDead))
+            crate::facts::effects::EffectKind::Drop
+            | crate::facts::effects::EffectKind::ScopeEnd
+            | crate::facts::effects::EffectKind::StorageDead))
             && !b.drops.iter().any(|d| d.at_reassign);
         let own_locals = boundary_own_locals(&place.locals, b);
         let place_typed = boundary_typed(&body.model.sites.places[place.place_ix.0 as usize].typed, &own_locals);
@@ -1084,7 +1084,7 @@ fn qualify_and_record_boundary_dot<'a>(
     // unconditional. (A let chain's parts keep #969's wording.)
     if !shared_path {
         let acting: Vec<_> = b.occurrences.iter().filter(|o| !matches!(o.id.role,
-            crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)).collect();
+            crate::facts::effects::EffectKind::ScopeEnd | crate::facts::effects::EffectKind::StorageDead)).collect();
         let chain: BTreeSet<&String> = acting.iter().filter_map(|o| body.condition_parts.get(&o.id.occurrence.at)).collect();
         if let (Some(words), true) = (chain.first(), chain.len() == 1 && !acting.is_empty()
             && acting.iter().all(|o| body.condition_parts.contains_key(&o.id.occurrence.at))) {
@@ -1121,7 +1121,7 @@ fn qualify_and_record_boundary_dot<'a>(
     // its MIR location is dominated by that `?`'s Continue edge.
     // Effects before the `?` (the call's own borrow) are not.
     if !shared_path {
-        use crate::facts::draw_model::EffectKind as K;
+        use crate::facts::effects::EffectKind as K;
         let acting: Vec<_> = b.occurrences.iter().filter(|o| !matches!(o.id.role, K::ScopeEnd | K::StorageDead)).collect();
         // (Only a dot of effects that give a place a value or a
         // loan, and no loan end or last use: those clauses name a
@@ -1322,10 +1322,10 @@ fn qualify_and_record_boundary_dot<'a>(
         let loans: BTreeSet<usize> = key.filter(|_| (l.contains("borrow") || is_last_use) && !remaining_keep).into_iter().flat_map(|(x, y, phase)|
             body.model.effect_ids.iter().filter(move |(id, _)| body.model.exec_key(id.occurrence.at) == (x, y)
                 && match phase {
-                    0 => id.role == crate::facts::draw_model::EffectKind::Borrow,
-                    1 => matches!(id.role, crate::facts::draw_model::EffectKind::BorrowEnd | crate::facts::draw_model::EffectKind::HoldEnd),
+                    0 => id.role == crate::facts::effects::EffectKind::Borrow,
+                    1 => matches!(id.role, crate::facts::effects::EffectKind::BorrowEnd | crate::facts::effects::EffectKind::HoldEnd),
                     _ => false,
-                }).filter_map(|(id, _)| match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
+                }).filter_map(|(id, _)| match &id.slot { crate::facts::effects::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
             .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info|
                 registered_places(vd, body.function.body, rap).iter().any(|p|
                     info.columns.contains(p) || (is_last_use && info.direct_holders.contains(p)))))
@@ -2929,7 +2929,7 @@ fn emit_lane_span_segments(
                 };
                 let mark = stroke_mark(recording, body_ix, hash, lane, from, to, Some(state), None);
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident.clone().marked(&mark));
+                let rv = Rv::new(kind).state(&shown_state).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&span_ident.clone().marked(&mark)).leg(lane);
                 // Close the bends of a solid jump on the main column.
                 // Leave hollow rails and dashed jumps untouched.
                 let round_cap = crate::text_oracle::v2::enabled() && lane.is_empty() && (rap.is_mut() || rap.is_mutref())
@@ -3434,7 +3434,7 @@ fn emit_lane_span_segments(
                     line_class: String::new(), hash, x1, x2, y1, y2,
                     title, opacity: 1.0, dasharray: "none".to_owned(),
                     rv: if trunk_skip { format!(" data-hash=\"{hash}\" data-rv-leg=\"{leg}\"") } else { format!(" data-rv-leg=\"{lane}\"") },
-                    of: Rv::new(kind).state(&shown_part).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&identity),
+                    of: Rv::new(kind).state(&shown_part).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).identity(&identity).leg(leg),
                     round_cap: false,
                 };
                 if lane.is_empty() {
@@ -3668,7 +3668,7 @@ fn draw_column_entry_and_exit_slants(
             seg: layout::BranchSeg {
                 paint_only: false,
                 p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
-                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: Some(Provenance { leg: lane.to_string(), incoming: true, identity: ident.marked(&mark) }),
+                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: Some(Provenance { leg: lane.clone(), incoming: true, identity: ident.marked(&mark) }),
             },
             is_jump: false,
             sites: (fork_site, to),
@@ -3783,7 +3783,7 @@ fn draw_column_entry_and_exit_slants(
             pieces.push((x, bend, x, y));
             for (x1, y1, x2, y2) in pieces.into_iter().filter(|p| p.3 > p.1) {
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2);
+                let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).leg(lane);
                 let line = VerticalLineData { line_class: String::new(), hash, x1, x2, y1, y2, title: title.clone(),
                     opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\""), of: rv, round_cap: false };
                 let (owner_key, is_member) = line_panel_key(rap, data);
@@ -4476,7 +4476,7 @@ fn flush_column_lines_and_runs(
         let x = anchors.x_of(&lane);
         let shown = State::FullPrivilege { s: LineState::Uninit };
         strokes.push(((x, y1 as f64), (x, y2 as f64)));
-        let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2);
+        let rv = Rv::new(rv_attrs::LINE).state(&shown).var_for(*rap.hash(), rap.name(), &rctx.column_ids).rows(r1, r2).leg(&lane);
         let line = VerticalLineData { line_class: String::new(), hash, x1: x, x2: x, y1, y2, title,
             opacity: 1.0, dasharray: "none".to_owned(), rv: format!(" data-rv-leg=\"{lane}\" data-rv-prep=\"true\""), of: rv, round_cap: false };
         let (owner_key, is_member) = line_panel_key(rap, data);
@@ -6598,7 +6598,7 @@ fn find_clause_home(
     // (Only a loan whose lender, by borrowck's `lender_local`, no column of
     // the body draws: `p.0`'s end stays with p's.)
     let lender_drawn = clause.ends.iter().any(|e| match &e.slot {
-        crate::facts::draw_model::EffectSlot::Loan(id) => vd.state_table.loan(body.function, id.loan)
+        crate::facts::effects::EffectSlot::Loan(id) => vd.state_table.loan(body.function, id.loan)
             .and_then(|info| info.lender_local).is_none_or(|l| pending_dots.iter().any(|d| d.body == ix && d.locals.contains(&l))),
         _ => true,
     });
@@ -7449,7 +7449,7 @@ fn finalize_dots_and_render_arrows(
     if crate::text_oracle::v2::enabled() {
         let tokens = &rctx.source_functions;
         own_marks.retain(|(body, call, _, glyph, id)| {
-            use crate::facts::draw_model::{EffectKind, EffectSlot};
+            use crate::facts::effects::{EffectKind, EffectSlot};
             use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
             // A transfer out of the success binding of a question mark
             // does not establish a second function invocation. Protect

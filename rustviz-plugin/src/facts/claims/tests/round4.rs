@@ -1,9 +1,7 @@
 //! A4 review repros. Locations are in borrowck MIR at mir-opt-level=0.
 use super::*;
-use crate::facts::draw_model::{
-    sites::{EffectIx, FlowRole},
-    EffectKind,
-};
+use crate::facts::effects::EffectKind;
+use crate::facts::draw_model::sites::{EffectIx, FlowRole};
 use round3::model;
 use MarkWitness::*;
 

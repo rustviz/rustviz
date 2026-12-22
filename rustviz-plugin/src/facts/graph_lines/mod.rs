@@ -6,11 +6,13 @@
 //!   each column's state on every edge.
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
 //! - `svg`: lanes and strokes. Standard library only.
+//! - `marks`: the same lines as the page's list of marks (`facts::marks`).
 //!
 //! `RV3_GRAPH_LINES_OUT=DIR` says where the files go (default: the current
 //! directory): `NAME.graph` (the input of `lines`), `NAME.lines` and
 //! `NAME.svg` per body.
 mod collect;
+mod marks;
 pub(crate) mod lines;
 pub(crate) mod svg;
 pub(crate) use collect::write;

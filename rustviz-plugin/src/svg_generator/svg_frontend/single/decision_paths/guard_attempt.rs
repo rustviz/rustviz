@@ -2,7 +2,8 @@
 //! A failed attempt and an unmatched pattern need different entrances
 //! to the next arm, even when both continue down the same column.
 use super::*;
-use crate::facts::draw_model::{EdgeKind, EffectSlot};
+use crate::facts::effects::EffectSlot;
+use crate::facts::draw_model::EdgeKind;
 
 #[path = "guard_carry.rs"]
 mod guard_carry;

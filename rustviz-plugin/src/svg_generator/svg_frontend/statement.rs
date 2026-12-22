@@ -552,7 +552,7 @@ pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec
 /// S5: a `data-rv-stmt` value: its segments, space-separated, each
 /// `tokens;qualifier;text` with `,` between tokens and every field
 /// percent-encoded (`seg_field`), so a space-joined merge of two elements'
-/// attributes (`rv_attrs::merge_identity`) keeps whole segments. Empty when
+/// attributes (`rv_attrs::Identity::merge`) keeps whole segments. Empty when
 /// no segment states anything.
 pub(crate) fn stmt_attr(segs: &[Seg]) -> String {
     segs.iter().filter(|s| s.tokens.iter().any(|t| !t.starts_with('@'))).map(seg_attr).collect::<Vec<_>>().join(" ")

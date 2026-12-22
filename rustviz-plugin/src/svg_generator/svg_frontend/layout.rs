@@ -405,7 +405,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize, end
         match provenance(seg) {
             None if seg.paint_only => rv.label_attr() + &strip_attr(&underline, "data-underline"),
             None => drawing.slot(rv) + &underline,
-            Some(p) => { let attrs = p.attrs(); drawing.slot(rv.apart(p.identity)) + &underline + &attrs }
+            Some(p) => { let attrs = p.attrs(); drawing.slot(rv.apart(p)) + &underline + &attrs }
         }
     };
 

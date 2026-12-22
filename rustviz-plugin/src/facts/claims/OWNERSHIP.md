@@ -30,7 +30,7 @@ prefix for private claim tokens. Statement-wide S5 tokens still describe
 the whole statement. They cannot establish an individual proposition.
 Use `Clause::made_from` for rewrites and `carry_claims` when subsuming
 clauses. For raw titles supply the exact fragment and the producer's
-typed subject and mark, or leave it unbound. Use `text_claims::attach`
+typed subject and mark, or leave it unbound. Use `rv_attrs::Identity::claims`
 only on the attribute string that accompanies the displayed text.
 
 `svg_frontend/text_claims.rs` owns the final carrier inventory, offsets

@@ -2,7 +2,8 @@
 //! Keep the actual source access (its projection and branch, including
 //! a break value on another row) and both compiler records.
 use super::*;
-use crate::facts::draw_model::{ArrowRecord, EffectSlot};
+use crate::facts::effects::EffectSlot;
+use crate::facts::draw_model::ArrowRecord;
 
 type Instance = (InstanceArrow, Vec<usize>, bool, Option<(usize, usize)>);
 

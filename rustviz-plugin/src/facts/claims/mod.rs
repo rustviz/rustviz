@@ -5,10 +5,8 @@
 
 /// Ordered draw-model branch/arm pairs. Wording only, never a guard.
 pub use super::draw_model::Leg;
-pub use super::draw_model::{
-    sites::{EdgeId, SiteId},
-    BodyId,
-};
+pub use super::draw_model::sites::{EdgeId, SiteId};
+pub use super::effects::BodyId;
 use super::{
     draw_model::{sites::SiteOrigin, BodyModel},
     BodyFacts, EndProjection, LoanInfo, PlaceId, SegmentPoint,
@@ -193,7 +191,7 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
         _ => None,
     }
 }
-fn effect(model: &BodyModel, id: SiteId) -> Option<&super::draw_model::EffectId> {
+fn effect(model: &BodyModel, id: SiteId) -> Option<&super::effects::EffectId> {
     match model.sites.get(id).origin {
         SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
             Some(&model.effect_ids.get(effect.0 as usize)?.0)
@@ -205,7 +203,7 @@ fn effect(model: &BodyModel, id: SiteId) -> Option<&super::draw_model::EffectId>
 /// input without executing the instruction. Only an effect advances. A stroke runs from exactly
 /// DotOutput(from) to DotInput(to), with other inputs as competitors.
 fn dots(model: &BodyModel, id: SiteId) -> Option<[Cut; 3]> {
-    use super::draw_model::EffectKind;
+    use super::effects::EffectKind;
     use Cut::*;
     let p = point(model, id)?;
     let e = effect(model, id);
@@ -562,7 +560,8 @@ pub(crate) fn bracket(model: &BodyModel, mark: MarkRef) -> Option<MarkWitness> {
 }
 
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
-    use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
+    use super::effects::EffectSlot;
+    use super::draw_model::{sites::FlowRole, Arrow as DrawArrow};
     use MarkRef::*;
     Some(match mark {
         // A carried state has boundaries, but no new execution event.

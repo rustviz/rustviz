@@ -2,7 +2,7 @@
 //! one column. A scrutinee drop and a payload move need not both run.
 use super::break_routes::ink;
 use super::*;
-use crate::facts::draw_model::{EffectId, EffectSlot};
+use crate::facts::effects::{EffectId, EffectSlot};
 use crate::facts::draw_model::{branch_key, LaneSpan};
 
 pub(super) fn payload(
@@ -513,7 +513,7 @@ pub(super) fn separate(
         if d.dead || d.exit_spur || !leaves && !quiet && !released_exit(d, bodies) && (!d.events.contains(&"exit_path_drop")
             || !d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
             || d.identity.effects.is_empty()
-            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())))) {
+            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::effects::EffectSlot::Place(p) if !p.projection.is_empty())))) {
             continue;
         }
         let Some(mut path) = path_at(d, pending, false) else {

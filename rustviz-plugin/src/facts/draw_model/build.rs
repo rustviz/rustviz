@@ -869,8 +869,7 @@ fn process_row_fact_samples<'b, 'a, 'tcx>(
         _ => None,
     };
     let kind = if caller_end { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
-    let fact_effect = EffectId { body: body_id.clone(), occurrence: ev.occurrence,
-        slot: effect_slot(tcx, body, facts, ev, &body_id), role: kind };
+    let fact_effect = EffectId::of(tcx, body, facts, ev, &body_id);
     if census {
         eprintln!("RV3_EFFECT\t{body_name}\t{}\t{}\t{:?}", row.line, sites::effect_token(&fact_effect), ev.drop_route);
     }

@@ -9,7 +9,7 @@
 //!
 //! Nothing here knows how a page is drawn. The present renderer fills the
 //! list in `svg_frontend::rv_attrs::finalize`.
-use super::draw_model::EffectId;
+use super::effects::EffectId;
 use super::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 
@@ -83,11 +83,21 @@ pub(crate) struct Cut {
     pub row: usize,
 }
 
+/// One arm of a branch: the branch by its HIR id within the body's owner
+/// (`SourceArm::branch.local_id`), the arm by its index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Arm {
+    pub branch: u32,
+    pub index: usize,
+}
+
 /// The part of the graph a mark stands for. A dot has only `on`; a line
 /// comes `from` a point, passes others (`on`), and goes `to` one; an arrow
 /// has its two ends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Path {
+    /// The arms it is in where a branch divides its column, outer first.
+    pub arms: Vec<Arm>,
     pub from: Vec<Cut>,
     pub on: Vec<Cut>,
     pub to: Vec<Cut>,
@@ -156,4 +166,13 @@ pub(crate) struct Marks {
     /// index in `list`. (A line can be two strokes and the area one points
     /// at.)
     pub elements: Vec<(String, usize)>,
+}
+
+impl Marks {
+    /// Another body's marks.
+    pub(crate) fn add(&mut self, more: Marks) {
+        let n = self.list.len();
+        self.list.extend(more.list);
+        self.elements.extend(more.elements.into_iter().map(|(id, m)| (id, m + n)));
+    }
 }

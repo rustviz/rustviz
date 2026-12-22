@@ -16,7 +16,8 @@
 //! directly (`code_line_attrs`).
 
 use crate::expr_visitor_utils::display_text;
-use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, EffectId, SpanSites};
+use crate::facts::effects::EffectId;
+use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg, SpanSites};
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
 use crate::facts::PlaceId;
 use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
@@ -89,6 +90,7 @@ pub struct Rv {
     at: Option<String>,
     /// Task A (single renderer only): what the element stands for.
     identity: Identity,
+    leg: Leg,
     /// The element's text already has the identity's attributes.
     apart: bool,
 }
@@ -254,20 +256,19 @@ impl Identity {
 /// What a segment of an arm's column stands for, and the lane it is on.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Provenance {
-    /// The lane (`Leg`), as `data-rv-leg` prints it.
-    pub leg: String,
+    pub leg: Leg,
     /// The slant into an arm from its fork.
     pub incoming: bool,
     pub identity: Identity,
 }
 
 impl Provenance {
-    pub(crate) fn lane(leg: impl std::fmt::Display) -> Self {
-        Provenance { leg: leg.to_string(), ..Default::default() }
+    pub(crate) fn lane(leg: &Leg) -> Self {
+        Provenance { leg: leg.clone(), ..Default::default() }
     }
 
-    pub(crate) fn of(leg: impl std::fmt::Display, identity: Identity) -> Self {
-        Provenance { leg: leg.to_string(), incoming: false, identity }
+    pub(crate) fn of(leg: &Leg, identity: Identity) -> Self {
+        Provenance { leg: leg.clone(), incoming: false, identity }
     }
 
     /// Its attributes, beside the segment's `Rv` (`Rv::apart`).
@@ -366,12 +367,19 @@ impl Rv {
         self
     }
 
+    /// The lane it is on.
+    pub(crate) fn leg(mut self, leg: &Leg) -> Self {
+        self.leg = leg.clone();
+        self
+    }
+
     pub(crate) fn identity_mut(&mut self) -> &mut Identity { &mut self.identity }
 
     /// What it stands for, printed elsewhere in the element's text
     /// (`Provenance::attrs`).
-    pub(crate) fn apart(mut self, identity: Identity) -> Self {
-        self.identity = identity;
+    pub(crate) fn apart(mut self, p: Provenance) -> Self {
+        self.identity = p.identity;
+        self.leg = p.leg;
         self.apart = true;
         self
     }
@@ -418,7 +426,7 @@ impl Rv {
             on, to,
             rows: self.rows.zip(rows).map(|((a, b), rows)| (rows.model_row(SvgRow(a)), rows.model_row(SvgRow(b)))),
             events: i.effects.clone(),
-            path: marks::Path { from: cuts(&i.from), on: cuts(&i.sites), to: cuts(&i.to) },
+            path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from), on: cuts(&i.sites), to: cuts(&i.to) },
             state: self.state.as_ref().map(shown),
             without: [
                 without(Without::ParameterArrives, i.origins.contains(&Origin::Named("argument"))),
@@ -765,6 +773,37 @@ mod tests {
         ]);
         assert!(out.contains(" data-rv-line=\"1\" data-rv-line-end=\"3\" data-rv-part=\"line\""));
         assert!(!out.contains("data-rv-row") && !out.contains("data-rv-at"));
+    }
+
+    /// The list has a mark once, however many elements draw it, and only
+    /// what is on the page.
+    #[test]
+    fn the_list_is_what_the_page_shows() {
+        let rows = test_rows(&[None, Some(1), Some(2)]);
+        let d = Drawing::default();
+        let columns = BTreeMap::from([(7, (3, vec![PlaceId { local: rustc_middle::mir::Local::from_usize(2), projection: Vec::new() }]))]);
+        let page = Page { columns: &columns, model: &|_| None };
+        let names = BTreeMap::from([(7, "s@b3_p0".to_owned())]);
+        let line = |part| {
+            let rv = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2).at("a".into());
+            if let Some(part) = part { rv.part(part) } else { rv }
+        };
+        let _measured = d.slot(Rv::new(DOT).var_for(7, "s", &names).row(1));
+        let svg = format!("<line{}/><line{}/><polygon{}/><g{}/>", d.slot(line(Some("side1"))), d.slot(line(Some("side2"))), d.slot(line(None)),
+            d.slot(Rv::new(ARROW).event("move").var_for(7, "s", &names).to(Stands::Caller, "caller").row(2)));
+        let (out, marks) = finalize(&svg, &d, rows.as_ref(), &page);
+        assert!(!out.contains(OPEN) && !out.contains(CLOSE));
+        assert_eq!(marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect::<Vec<_>>(), [
+            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray/side1", 0),
+            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray/side2", 0),
+            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray", 0),
+            ("s@b3_p0>caller@L2:arrow:move", 1),
+        ]);
+        let [l, a] = &marks.list[..] else { panic!("{:?}", marks.list) };
+        assert_eq!((l.kind, l.state), (MarkKind::Line { beside: true }, Some(Shown { shows: Shows::ReadOnly, waits: true })));
+        let column = l.column().unwrap();
+        assert_eq!((column.label.as_str(), &column.places, l.body), ("s", &columns[&7].1, Some(3)));
+        assert_eq!((a.column().map(|c| c.hash), &a.to), (Some(7), &Some(End::Caller)));
     }
 
     #[test]

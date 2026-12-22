@@ -10,7 +10,7 @@
 //! wording. After the SVG is serialized, `ContractState::marks_from_svg`
 //! finds every handle in it and derives the mark's requirements from the
 //! fact model for that identity. A mark the SVG doesn't show owes nothing;
-//! one it shows is judged wherever its handle went (`merge_identity` keeps
+//! one it shows is judged wherever its handle went (`Identity::merge` keeps
 //! a merged mark's handles, one record each).
 
 use super::*;
@@ -332,7 +332,7 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                         for (rule, role) in [("MOVE.R1", Fx::Move), ("COPY.R1", Fx::Copy), ("LEND.R1", Fx::Borrow), ("DROP.R2", Fx::Drop), ("REL.R1", Fx::BorrowEnd)] {
                             if !m.required.iter().any(|q| q.rule == rule) { continue; }
                             let tags: Vec<String> = body.model.effect_ids.iter().map(|(e, _)| e).filter(|e| e.role == role && at.contains(&e.occurrence.at)
-                                && match &e.slot { crate::facts::draw_model::EffectSlot::Place(p) => place.locals.contains(&p.local), _ => true })
+                                && match &e.slot { crate::facts::effects::EffectSlot::Place(p) => place.locals.contains(&p.local), _ => true })
                                 .map(crate::facts::draw_model::sites::effect_stmt).collect();
                             if !tags.is_empty() { m.stmts.insert(rule, tags); }
                         }
@@ -352,7 +352,7 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                     // `continue` at L52, o goes out of scope here", whose drop
                     // MIR places at the loop body's `}`.)
                     let scope_end_tagged = body.model.effect_ids.iter().map(|(e, _)| e)
-                        .filter(|e| matches!(e.role, Fx::Drop | Fx::ScopeEnd) && matches!(&e.slot, crate::facts::draw_model::EffectSlot::Place(p) if place.locals.contains(&p.local)))
+                        .filter(|e| matches!(e.role, Fx::Drop | Fx::ScopeEnd) && matches!(&e.slot, crate::facts::effects::EffectSlot::Place(p) if place.locals.contains(&p.local)))
                         .filter(|e| tags.contains(&crate::facts::draw_model::sites::effect_stmt(e)))
                         .any(|e| self.with_index(body.function.body, |ix| ix.facts.values().flatten().any(|(f, occ, _)| occ.at == e.occurrence.at
                             && matches!(f, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. }))).unwrap_or(false));

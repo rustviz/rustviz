@@ -131,6 +131,8 @@ pub(crate) fn render_crate(
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
+  // The marks of the trial's lines (`RV3_GRAPH_LINES`).
+  let mut graph_marks = crate::facts::marks::Marks::default();
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
@@ -362,8 +364,9 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       if crate::facts::graph_lines::enabled() {
-        crate::facts::graph_lines::write(tcx, bwf, facts, &state_table, crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line },
+        let lines = crate::facts::graph_lines::write(tcx, bwf, facts, &state_table, crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line },
           &single_body.model.exit_points, &drawing_columns);
+        graph_marks.add(lines);
       }
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
@@ -502,7 +505,10 @@ pub(crate) fn render_crate(
             &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
           if export { facts["tooltip_v2"] = audit; }
           if crate::account::enabled() {
-            crate::account::write(tcx, &rv.timeline_panel, &ctx.marks, &ctx.bodies, &crate_facts, ctx.rows.as_ref());
+            let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
+            crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
+            // (The same texts on the trial's lines.)
+            if crate::facts::graph_lines::enabled() { crate::account::write(tcx, None, &graph_marks, &bodies, &crate_facts, ctx.rows.as_ref(), ".lines"); }
           }
           if let Some(warning) = warning {
             // The driver runs with `--allow warnings`, which drops a plain `warn`.

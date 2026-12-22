@@ -33,6 +33,7 @@ pub(crate) mod selection;
 mod borrow_spelling;
 mod control;
 pub(crate) mod draw_model;
+pub(crate) mod effects;
 pub(crate) mod exec;
 pub(crate) mod exits;
 pub(crate) mod loops;

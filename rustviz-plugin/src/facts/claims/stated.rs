@@ -1,6 +1,7 @@
 //! Stated claims. Producers register typed requests, never answers. Resolve
 //! homes and run monitors only for clauses which survive the final layout.
 use super::super::draw_model::{self, ModelBoundary};
+use super::super::effects;
 use super::*;
 use access::{Accesses, Used};
 use rustc_middle::mir;
@@ -116,7 +117,7 @@ pub(crate) enum Binding {
 // duplicate ids). End effects match by full EffectId, starts by loan.
 #[derive(Default)]
 struct LoanSites {
-    ends: BTreeMap<draw_model::EffectId, SiteId>,
+    ends: BTreeMap<effects::EffectId, SiteId>,
     starts: BTreeMap<usize, SiteId>,
 }
 
@@ -126,7 +127,7 @@ impl LoanSites {
         for site in &model.sites.sites {
             let Some(e) = effect(model, site.id) else { continue };
             sites.ends.entry(e.clone()).or_insert(site.id);
-            if let (draw_model::EffectKind::Borrow, draw_model::EffectSlot::Loan(id)) = (&e.role, &e.slot) {
+            if let (effects::EffectKind::Borrow, effects::EffectSlot::Loan(id)) = (&e.role, &e.slot) {
                 sites.starts.entry(id.loan).or_insert(site.id);
             }
         }
@@ -237,8 +238,8 @@ impl Registry {
             let Some(e) = effect(m,id) else { return false };
             match end {
                 Some(end) => end.effect.is_some_and(|ix| m.effect_ids.get(ix.0 as usize).is_some_and(|x| &x.0 == e)),
-                None => e.role == draw_model::EffectKind::Borrow
-                    && matches!(&e.slot, draw_model::EffectSlot::Loan(id) if id.loan == k),
+                None => e.role == effects::EffectKind::Borrow
+                    && matches!(&e.slot, effects::EffectSlot::Loan(id) if id.loan == k),
             }
         };
         let mut marks: Vec<_> = b.sites.iter().copied().filter(|&id| matches_effect(id)).map(MarkRef::DotEffect).collect();
@@ -298,7 +299,7 @@ impl Registry {
             let chosen = match (&w, template) {
                 (MarkWitness::Point(c), ScopeEnd) => {
                     self.access.get(&c.at()).is_some_and(|a| a.storage_dead == Some(local) || a.returns)
-                        || effect(m, s).is_some_and(|e| e.role == draw_model::EffectKind::ScopeEnd)
+                        || effect(m, s).is_some_and(|e| e.role == effects::EffectKind::ScopeEnd)
                 }
                 _ => false,
             };

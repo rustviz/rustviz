@@ -2007,7 +2007,7 @@ fn build_transfer_or_borrow_event<'b>(
             };
             let operand_key = |r: &&crate::facts::draw_model::ArrowRecord| {
                 r.effect.as_ref().and_then(|e| match e.slot {
-                    crate::facts::draw_model::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
+                    crate::facts::effects::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
                     _ => None,
                 })
             };
@@ -2137,7 +2137,7 @@ fn build_transfer_or_borrow_event<'b>(
             };
             let operand_key = |r: &&crate::facts::draw_model::ArrowRecord| {
                 r.effect.as_ref().and_then(|e| match e.slot {
-                    crate::facts::draw_model::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
+                    crate::facts::effects::EffectSlot::Operand(index) => Some(CallArgKey::Operand(e.occurrence.at, index)),
                     _ => None,
                 })
             };

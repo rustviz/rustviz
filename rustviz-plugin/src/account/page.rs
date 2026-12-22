@@ -2,12 +2,11 @@
 //! The drawing hands its marks over as a list (`facts::marks`): each says
 //! which events it stands for, and which points a line runs between.
 use super::*;
-use crate::facts::draw_model::{EffectId, EffectKind, EffectSlot};
+use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Without};
 use super::say::{Rel, Said, When};
 use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
-use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
 use std::fmt::Write;
 
 /// Whether a mark's event is this one. `loose`: at the same place of the
@@ -376,15 +375,17 @@ fn without_state(id: &str) -> String {
     format!("{head}{rest}")
 }
 
-/// `svg`: the finished page, for today's texts alone.
+/// `svg`: the finished page, for today's texts alone. `suffix`: of the
+/// file's name.
 pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: &str, marks: &Marks, bodies: &[SingleBody], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
+    tcx: TyCtxt<'tcx>, svg: Option<&str>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts,
+    rows: Option<&crate::row_space::SvgRows>, suffix: &str,
 ) {
-    let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
+    let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
+    path.push(suffix);
     let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
     let mut accounts = BTreeMap::new();
-    for b in bodies {
-        let id = b.function.body;
+    for &id in bodies {
         let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
         let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
         accounts.insert(id.index.as_u32(), Account::new(tcx, body, f, printed.clone()));
@@ -411,7 +412,10 @@ pub(crate) fn write<'tcx>(
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
-    let elements = today(svg);
+    let elements = match svg {
+        Some(svg) => today(svg),
+        None => marks.elements.iter().map(|(id, _)| (id.clone(), String::new(), String::new())).collect(),
+    };
     let mut stateless: BTreeMap<String, (Vec<usize>, Vec<&str>)> = BTreeMap::new();
     for (id, m) in &marks.elements { stateless.entry(without_state(id)).or_default().0.push(*m); }
     for (id, ..) in &elements { stateless.entry(without_state(id)).or_default().1.push(id); }
