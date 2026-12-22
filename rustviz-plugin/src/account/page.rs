@@ -79,7 +79,7 @@ impl Account<'_, '_> {
         let mut out = String::new();
         let mut now = String::new();
         // Our own words change their case; code keeps its own.
-        let own = |s: &str| ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On "].iter().any(|w| s.starts_with(w));
+        let own = |s: &str| ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of "].iter().any(|w| s.starts_with(w));
         let low = |s: &str| if own(s) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() };
         for (head, s) in told {
             let s = s.text();

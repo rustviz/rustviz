@@ -18,7 +18,7 @@ pub(super) enum Said {
 impl Said {
     pub fn text(&self) -> String {
         match self {
-            Said::Plain(s) => s.clone(),
+            Said::Plain(s) => up(s),
             // Only some of the ways here have this borrow.
             Said::End { because, of, still, when: When::Some, .. } => {
                 let what = if still.is_empty() { format!("{} {} borrowed any more after this.", list(of, "and"), if of.len() == 1 { "isn’t" } else { "aren’t" }) } else { still.trim_start().to_owned() };
@@ -480,6 +480,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let same_line = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref() == Some(p)
                     && i.row == e.row && i.order > e.order);
                 let tail = if same_line || last { String::new() }
+                    else if !self.facts.bindings.locals.contains_key(&p.local) { String::new() }
                     else if !p.projection.is_empty() { format!(" You can’t use {} as a whole after this.", self.root(p)) }
                     else { format!(" You can’t use {x} after this{}.", if self.refilled(e, p) { " until it gets a new value" } else { "" }) };
                 format!("{goes}{tail}")
