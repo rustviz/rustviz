@@ -187,7 +187,7 @@ fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1
 impl<'a> Account<'a, '_> {
     /// A line from a row on starts behind all the row still does, as long
     /// as there is one way on and no later row begins.
-    fn behind_row(&self, from: Spot, line: usize) -> Spot {
+    fn behind_row(&self, from: Spot, line: usize, to: usize) -> Spot {
         let mut best = from;
         let mut now = from;
         for _ in 0..400 {
@@ -206,16 +206,33 @@ impl<'a> Account<'a, '_> {
                 here |= e.row == line;
             }
             now = if at.statement_index < self.body[at.block].statements.len() { (at.successor_within_block(), None) } else {
-                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return best };
-                (at, Some(one))
+                match crate::facts::graph::executable(self.body, at.block)[..] {
+                    [one] => (at, Some(one)),
+                    // The line goes into a body: it stands for the way in.
+                    ref ways => {
+                        let into: Vec<_> = ways.iter().filter(|w| self.next_row(w.start_location(), line).is_some_and(|r| r > line && r <= to)).collect();
+                        return if let [one] = into[..] { (at, Some(*one)) } else { best };
+                    }
+                }
             };
             if here { best = now; }
         }
         best
     }
+    /// The first other row on the straight way on.
+    fn next_row(&self, mut at: Location, line: usize) -> Option<usize> {
+        for _ in 0..400 {
+            if let Some(r) = self.points.iter().find(|(r, l)| **r != line && l.contains(&at)).map(|p| *p.0) { return Some(r); }
+            at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
+                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return None };
+                one.start_location()
+            };
+        }
+        None
+    }
     /// The state along a line: read at the last observation of its run that
     /// is not below the line's first row.
-    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
+    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut ids = sites(n, "data-rv-from-site");
         ids.extend(sites(n, "data-rv-site"));
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
@@ -248,7 +265,7 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
-        let spot = self.behind_row(near, line);
+        let spot = self.behind_row(near, line, to);
         // Walk on to the next sampled point, as long as nothing happens to the column.
         if spot == near { if let Some(s) = sampled(cut) { return (Some(spot), Some(s)); } }
         let mut at = match spot {
@@ -314,6 +331,7 @@ pub(crate) fn write<'tcx>(
             .min_by_key(|(_, (a, _))| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
         let label = n.attribute("data-rv-label").or(n.attribute("data-rv-var")).unwrap_or("");
         let line = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(0);
+        let end = n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(line + 1);
         let mut text = String::new();
         if let Some((a, model)) = owner.and_then(|o| accounts.get(&o)) {
             let label = col.and_then(|(_, ps)| ps.first()).and_then(|p| a.facts.column(p)).map_or(label, |c| c.name.as_str());
@@ -353,7 +371,7 @@ pub(crate) fn write<'tcx>(
                 "line" | "branch_line" | "bracket" => if let Some(p) = col.and_then(|c| c.1.first()) {
                     let column = a.facts.column(p).filter(|c| c.place == *p);
                     let name = column.map_or(label, |c| c.name.as_str());
-                    let (at, state) = a.along(model, n, line, &c_places(col), name);
+                    let (at, state) = a.along(model, n, line, end, &c_places(col), name);
                     let gray = n.attribute("data-rv-state").is_some_and(|s| s.contains("_gray"));
                     if a.facts.dead_lines.contains(&line) && a.facts.dead_lines.contains(&(line + 1)) { text = "This line never runs.".into(); }
                     else if let (Some(st), Some(c), false) = (state, column, gray) { text = a.state(st, p, &c.name, line, at).unwrap_or_default(); }

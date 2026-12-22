@@ -46,8 +46,8 @@ fn refers(ty: Ty<'_>) -> bool {
 
 impl<'tcx> Account<'_, 'tcx> {
     /// A place, with an index that is a constant written as one.
-    fn fixed(&self, p: rustc_middle::mir::Place<'tcx>) -> PlaceId {
-        let mut q = PlaceId::new(self.tcx, p);
+    fn fixed(&self, p: rustc_middle::mir::Place<'tcx>) -> PlaceId { self.exact(PlaceId::new(self.tcx, p)) }
+    pub(super) fn exact(&self, mut q: PlaceId) -> PlaceId {
         for s in &mut q.projection {
             let P::Index(i) = *s else { continue };
             let mut given = self.body.basic_blocks.iter().flat_map(|d| &d.statements).filter_map(|st| match &st.kind {
