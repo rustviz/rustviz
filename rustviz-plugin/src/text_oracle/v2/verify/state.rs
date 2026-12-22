@@ -1,3 +1,4 @@
+use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
 use super::*;
 mod alternatives;
 mod arrivals;
@@ -2985,6 +2986,26 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     c.phase_at(k,at).is_some_and(|p| !p.reserved());
                 let entire=run.iter().all(&mut conflicts);
                 let guarded=!sites.iter().all(&mut conflicts);
+                // An arm without an event of its own is proved at the test,
+                // where the loan can still be open. The stroke is in the
+                // arm: some gap it crosses there has to have the loan, or,
+                // where it only passes other arms, some point of its own.
+                if a<z && n.attribute("data-rv-state")==Some("full_privilege") {
+                    let arm=n.attribute("data-rv-mark").and_then(MarkHandle::parse).and_then(|m| {
+                        let MarkHandle::Stroke{leg,..}=m else{return None};
+                        let (branch,i)=leg.0.last()?;
+                        rails::selection(c,branch.0,*i)
+                    });
+                    // (A guard runs on the way in, with the loan in force.)
+                    let tested=arm.is_some_and(|(_,guard)|guard);
+                    let arm=arm.map(|(span,_)|span);
+                    let inside=|at:&&Location|
+                        arm.is_none_or(|arm|arm.contains(c.mir.source_info(**at).span.source_callsite()))
+                            && !c.returned_before_retirement(**at,z,rows);
+                    let mut here=sites.iter().filter(inside).collect::<Vec<_>>();
+                    if here.is_empty() && arm.is_some() {here=c.reachable.iter().filter(inside).collect()}
+                    if !tested && !here.is_empty() && !here.into_iter().any(&mut conflicts) {continue}
+                }
                 if reference_slots.contains(&r.node) && (!entire || guarded) {continue}
                 // In a nested diamond one entry may lose the loan
                 // before the join. Rust still rejects the edit in a

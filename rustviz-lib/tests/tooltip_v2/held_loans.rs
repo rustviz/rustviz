@@ -347,3 +347,125 @@ fn main() {
     );
 }
 
+// The loan that a `return` takes away is over on the line that goes on.
+#[test]
+fn a_returned_borrow_does_not_restrict_the_line_below() {
+    draw(
+        "held_returned",
+        r#"struct Shelf {
+    names: Vec<String>,
+}
+
+impl Shelf {
+    fn slot(&mut self, name: &str) -> &mut String {
+        if let Some(i) = self.names.iter().position(|n| n == name) {
+            return &mut self.names[i];
+        }
+        self.names.push(name.to_string());
+        self.names.last_mut().unwrap()
+    }
+}
+
+fn main() {
+    let mut shelf = Shelf { names: vec![] };
+    shelf.slot("a").push('!');
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "self", 9, 17.), ["solid"]);
+            assert_eq!(styles(d, "self.names", 9, 17.), ["solid"]);
+        },
+    );
+    // The way out has a jump of its own at the end of the function.
+    draw(
+        "held_returned_slice",
+        r#"fn squeeze(values: &mut [i32]) -> &[i32] {
+    if values.is_empty() {
+        return values;
+    }
+    let kept = 1;
+    values[0] = kept;
+    values
+}
+
+fn main() {
+    println!("{:?}", squeeze(&mut [3, 1]));
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "values", 4, 17.), ["solid"]);
+            assert_eq!(styles(d, "values", 5, 17.), ["solid"]);
+            assert_eq!(styles(d, "values", 7, 17.), ["hollow"]);
+        },
+    );
+}
+
+// The `None` arm has no mark of `self`. rustc ended the borrow of
+// `self.water` on the way into it.
+#[test]
+fn a_loan_that_ends_at_the_test_does_not_restrict_an_arm() {
+    draw(
+        "held_none_arm",
+        r#"struct Kettle {
+    water: Option<u32>,
+}
+
+impl Kettle {
+    fn pour(&mut self) -> u32 {
+        match &mut self.water {
+            Some(level) => {
+                *level -= 1;
+                1
+            }
+            None => 0,
+        }
+    }
+}
+
+fn main() {
+    let mut kettle = Kettle { water: Some(2) };
+    println!("{}", kettle.pour());
+}
+"#,
+        |d| {
+            // The second lane is the `None` arm, still grey.
+            assert_eq!(styles(d, "self", 8, 17.), ["lent", "dashed"]);
+            assert_eq!(styles(d, "self", 11, 17.), ["solid"]);
+        },
+    );
+    // The lane of `None` passes beside the arm of `Some(_)` first.
+    draw(
+        "held_none_lane",
+        r#"struct Kettle {
+    water: Option<u32>,
+}
+
+impl Kettle {
+    fn pour(&mut self) -> u32 {
+        match &mut self.water {
+            Some(level) if *level > 1 => {
+                *level -= 1;
+                1
+            }
+            Some(_) => {
+                self.water = None;
+                1
+            }
+            None => {
+                0
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut kettle = Kettle { water: Some(2) };
+    println!("{}", kettle.pour());
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "self", 11, 17.), ["solid", "solid"]);
+            assert_eq!(styles(d, "self", 15, 17.), ["solid"]);
+        },
+    );
+}

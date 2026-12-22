@@ -601,7 +601,9 @@ impl<'tcx> State<'_, 'tcx> {
             for (&row, points) in cuts.range(s.lo..s.hi) {
                 let mut found = false;
                 let blocked = points.iter().any(|&at| {
-                    if span.as_ref().is_some_and(|run| !run.contains(&at)) || !s.on_arm(c, at) {
+                    if span.as_ref().is_some_and(|run| !run.contains(&at)) || !s.on_arm(c, at)
+                        || !s.arm && c.returned_before_retirement(at, row + 1, extra.rows)
+                    {
                         return false;
                     }
                     found = true;

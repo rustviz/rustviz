@@ -536,12 +536,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
     }
 
     // An early return may retire a local at the lexical brace. That
-    // drop or storage end is not an arrival at the statement after
-    // the arm. Require the completed return expression on *every*
+    // drop or storage end, or the jump behind the last of them, is not
+    // an arrival at the statement after the arm. Require the completed return expression on *every*
     // incoming path, strictly above the interval. A residual, a
     // multi-line return still in progress or a shared tail fails closed.
     pub(super) fn returned_before_retirement(&self, at: Location, first: usize, rows: &marks::Rows) -> bool {
-        (matches!(self.term(at), Some(TerminatorKind::Drop { replace: false, .. }))
+        (matches!(self.term(at), Some(TerminatorKind::Drop { replace: false, .. } | TerminatorKind::Goto { .. }))
             || self.mir[at.block].statements.get(at.statement_index)
                 .is_some_and(|s| matches!(s.kind, StatementKind::StorageDead(_))))
             && self.retiring_sites(at, Some).is_some_and(|exits| {
