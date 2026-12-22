@@ -705,9 +705,12 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
     // back edge drawn to the loop's closing brace.
     let left_by = |leg: &Leg, row: usize| leg_arm_list(leg).iter().any(|(k, i)| branches.get(k)
         .and_then(|b| b.arms.iter().find(|a| a.index == *i)).and_then(PlaceArm::exit_row).is_some_and(|e| e <= row));
-    let rejoins = |leg: &Leg| leg_arm_list(leg).iter().any(|(key, index)| branches.get(key)
+    // (An arm whose other arm leaves has the rest of the body to itself: its
+    // path goes on past the join it comes to.)
+    let rejoins = |leg: &Leg, last: usize| leg_arm_list(leg).iter().any(|(key, index)| branches.get(key)
         .and_then(|b| b.arms.iter().find(|a| a.index == *index)).is_some_and(|a| !a.leaves_branch())
-        && ctx.join_sites.get(key).is_some_and(|sites| ancestors(leg).iter().any(|anc| per_leg.get(anc).is_some_and(|ps| ps.iter().any(|o| sites.contains(&o.site))))));
+        && ctx.join_sites.get(key).is_some_and(|sites| ancestors(leg).iter().any(|anc| per_leg.get(anc).is_some_and(|ps| ps.iter().any(|o| sites.contains(&o.site)
+            && (o.row >= last || !crate::text_oracle::v2::enabled()))))));
     let inner_pass = |leg: &Leg, lp: &LoopSpan| leg_arm_list(leg).iter().any(|(k, i)|
         ctx.loop_body.get(k).is_some_and(|(end, body)| body == i && *end < lp.end)
             || branches.get(k).is_some_and(|b| b.arms.iter().any(|a| a.index == *i && (a.latch_row.is_some_and(|r| r < lp.end)
@@ -726,8 +729,9 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
         })
     });
     for lp in loops.iter().filter(|lp| lp.goes_round) {
-        for (leg, points) in per_leg.iter().filter(|(leg, _)| !rejoins(leg) && !inner_pass(leg, lp)) {
+        for (leg, points) in per_leg.iter().filter(|(leg, _)| !inner_pass(leg, lp)) {
             let Some(last) = points.iter().rfind(|o| o.row >= lp.head && o.row < lp.end) else { continue };
+            if rejoins(leg, last.row) { continue; }
             let Some(state) = last.state.as_ref().filter(|s| live_value(s)) else { continue };
             // (A join on the row the `match` ends that no arm brings it to.)
             if crate::text_oracle::v2::enabled() && state.init != Init::Maybe && !brought(last) { continue; }

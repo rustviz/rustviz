@@ -1048,7 +1048,9 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
                         "index reads this exact operand",
                 (Fact::Parameter{part:None,dest,..},_) if kind=="dot" && member("init_ref_param") && on(&dest.id)=>"parameter entry",
                 (Fact::Drop{place,..}|Fact::StorageEnd{place,..}|Fact::CheckedUse{place,..},MarkWitness::Point(cut))
-                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>{
+                    if kind=="dot" && same(&place.id) && (member("owner_go_out_of_scope") && location(cut.at()) ||
+                        // (On an early way out, the drop its owner has there.)
+                        member("exit_path_scope_end") && !on(&place.id) && effect(&format!("Drop@{:?}/{:?}",cut.at(),place.id.local)))=>{
                     if !on(&place.id){
                         // Never replay the parent's list of dropped and
                         // moved siblings under an unrelated field. Bind

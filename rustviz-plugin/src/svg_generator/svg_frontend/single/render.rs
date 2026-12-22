@@ -3868,6 +3868,7 @@ mod break_tracks;
 mod fork_paths;
 #[path = "late_else.rs"]
 mod late_else;
+mod moved_exits;
 #[path = "decision_paths.rs"]
 mod decision_paths;
 #[path = "skipped_moves.rs"]
@@ -4366,34 +4367,6 @@ fn draw_column_fork_and_join_geometry(
                         if let Some(last) = segments.last_mut() { last.3 = start; }
                         carry(start, x, low, (before, r2), state_of(rap, &state), false, (None, site));
                     }
-                    // Only the terminal move reaches the post-loop
-                    // part of a split latch. Run past the repeating
-                    // join on the arm. Use the exit's actual paint,
-                    // which knows if any variant payload is left.
-                    let landing = (|| {
-                        if !terminal || x == parent_x { return None; }
-                        let latch = arm.breaks_to?;
-                        let after = place.plan.lanes.get(&parent)?.spans.iter().find(|s| {
-                            s.from == join && s.before_latch.as_ref().is_some_and(|pass| pass.0 == latch)
-                        })?;
-                        if after.state.init != crate::facts::table::Init::Partly
-                            || branch.arms.iter().any(|a| a.index != arm.index && a.latch_row != Some(latch))
-                            || at.keys().any(|(l, r)| l == &lane && q < *r && *r <= latch)
-                        {
-                            return None;
-                        }
-                        let (end, base) = y_of(latch)?;
-                        let (moved, ..) = cs.trunk_lines.iter().find(|(_, line, (from, _), _, _, sites)| {
-                            *from == latch && line.x1 == parent_x && line.y1 == base
-                                && *sites == (after.sites.from, after.sites.to)
-                        })?;
-                        (low + SLANT < base).then_some((end, base, after.sites.to, moved.clone()))
-                    })();
-                    if let Some((end, base, dest, moved)) = landing {
-                        let corner = base - SLANT;
-                        carry(low, x, corner, (r2, end), moved.clone(), true, (site, dest));
-                        carry(corner, parent_x, base, (r2, end), moved, true, (site, dest));
-                    }
                     let ident = span_identity(body_ix, &crate::facts::draw_model::SpanSites {
                         from: from_site, to: to_site, through: Vec::new(), rules: vec![rule] });
                     for (sx, sy, ex, ey) in segments {
@@ -4415,6 +4388,7 @@ fn draw_column_fork_and_join_geometry(
     }
     if crate::text_oracle::v2::enabled() {
         continuations::connect(cc, cs, anchors, strokes, &y_of);
+        moved_exits::land(cc, cs, anchors, strokes, &y_of);
     }
     rs.bottom = bottom;
 }
