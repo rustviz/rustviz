@@ -411,6 +411,9 @@ pub(super) struct Execution {
     pub selected_payload:Option<Location>,
     pub stale_drop:Option<Location>,
     pub empty_replacement:bool,
+    // This end of the scope is reached on a path that drops no part of
+    // the owner: its value was moved out, or it never had one.
+    pub undropped:bool,
     pub empty_temporary:bool,
     pub terminal_fields:Vec<PlaceId>,
     pub open_input:bool,
@@ -479,6 +482,14 @@ pub(super) struct Execution {
     pub(super) reborrow: Option<reborrow::Binding>,
     pub(super) horizons: Vec<lifetimes::Horizon>,
     pub(super) construction: Option<Box<constructed_members::Detail>>,
+}
+
+impl Execution {
+    // This end belongs to a `return` or `?`, which has a mark of its own.
+    // It is no arrival at the closing brace.
+    pub(super) fn leaves_early(&self)->bool{
+        !self.early_exits.is_empty() || self.bound_returns.is_some()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -757,6 +768,17 @@ fn placed_chain_steps(proofs: &mut [Proven]) {
 pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::def_id::LocalDefId>,
     proofs:&mut Vec<Proven>, nodes:&[roxmltree::Node<'_, '_>]){
     placed_chain_steps(proofs);
+    // An end without a destructor matters where another arrival at the
+    // same dot has one.
+    let dropped:BTreeSet<_>=proofs.iter().filter_map(|p|match p.fact(){
+        Fact::Drop{place,exit:None,..}=>Some((p.node,p.domain.body.def_index(),place.id.local)),
+        _=>None,
+    }).collect();
+    for p in proofs.iter_mut().filter(|p|p.execution.undropped){
+        p.execution.undropped=matches!(p.fact(),Fact::StorageEnd{place,..}
+            if !p.execution.leaves_early()
+                && dropped.contains(&(p.node,p.domain.body.def_index(),place.id.local)));
+    }
     // Layout has now folded the separately proved endpoints onto their
     // physical dots. Keep exact arm labels where possible. When several
     // routes share a tail, name the proven binding history of that tail.

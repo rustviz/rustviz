@@ -949,3 +949,199 @@ fn a_flagged_index_keeps_the_unconditional_sibling() {
         },
     );
 }
+
+// One arrival at the closing brace dropped the value, the other moved it
+// into drop. The words name both, so the dot can't have the notch.
+#[test]
+fn an_arrival_after_a_move_leaves_the_scope_end_plain() {
+    check(
+        "chain_drop",
+        r#"fn main() {
+    let word = Some(String::from("hi"));
+    if let Some(w) = word
+        && w.len() > 1
+    {
+        drop(w);
+    }
+}
+"#,
+        &[(
+            "w@L7:dot:owner_go_out_of_scope",
+            0,
+            " 1, w goes out of scope.",
+        )],
+    );
+    // Control: every arrival drops w.
+    check(
+        "chain_read",
+        r#"fn main() {
+    let word = Some(String::from("hi"));
+    if let Some(w) = word
+        && w.len() > 1
+    {
+        println!("{w}");
+    }
+}
+"#,
+        &[(
+            "w@L7:dot:owner_go_out_of_scope",
+            1,
+            "Its resource is dropped.",
+        )],
+    );
+}
+
+#[test]
+fn a_return_with_its_own_mark_is_no_arrival_at_the_brace() {
+    // The value leaves on L5, which has its own mark. L9 always drops it.
+    check(
+        "returned_owner",
+        r#"struct Card { name: String, bio: String }
+fn pick(c: bool) -> Card {
+    let p = Card { name: String::from("n"), bio: String::from("b") };
+    if c {
+        return p;
+    }
+    println!("{}", p.name);
+    Card { name: String::from("x"), bio: String::from("y") }
+}
+fn main() {
+    println!("{}", pick(true).bio);
+}
+"#,
+        &[("p@L9:dot:owner_go_out_of_scope", 1, "When c is false, p goes")],
+    );
+}
+
+#[test]
+fn an_early_return_without_a_value_keeps_the_notch_at_the_brace() {
+    // The `return` and the `?` have marks of their own. Every path that
+    // runs on to the brace drops the value.
+    check(
+        "return_before_value",
+        include_str!("../../../rustviz-plugin/tests/join_type_wording.rs"),
+        &[("s@b4_p1@L18:dot:owner_go_out_of_scope", 1, "When flag is false, s goes")],
+    );
+    check(
+        "question_after_move",
+        r#"fn send(s: String) -> Option<usize> {
+    if s.len() > 3 { Some(s.len()) } else { None }
+}
+fn f(c: bool) -> Option<usize> {
+    let s = String::from("abcd");
+    if c {
+        let n = send(s)?;
+        return Some(n);
+    }
+    println!("{s}");
+    None
+}
+fn main() {
+    f(true);
+}
+"#,
+        &[("s@L12:dot:owner_go_out_of_scope", 1, "When c is false, s goes")],
+    );
+}
+
+#[test]
+fn the_fields_of_a_moved_owner_end_plain_with_it() {
+    check(
+        "moved_owner",
+        r#"struct Card { name: String, bio: String }
+fn main() {
+    let card = Some(Card { name: String::from("n"), bio: String::from("b") });
+    if let Some(p) = card
+        && p.name.len() > 1
+    {
+        drop(p);
+    }
+}
+"#,
+        &[
+            ("p@L8:dot:owner_go_out_of_scope", 0, " 1, p goes out of scope."),
+            ("p.name@L8:dot:owner_go_out_of_scope", 0, ""),
+        ],
+    );
+    // Control: the return takes one field and drops the other.
+    check(
+        "early_return_field",
+        include_str!("../../../rustviz-plugin/tests/early_return_field_1141.rs"),
+        &[("p@L11:dot:owner_go_out_of_scope", 1, "p goes out of scope on return at L9")],
+    );
+}
+
+// The guard borrows the String mutably, in an arm that can't lead to the
+// None arm. The value replaced there is known to be None.
+#[test]
+fn a_mutable_guard_binding_leaves_the_none_arm_known_empty() {
+    let source = |guard: &str, arm: &str| {
+        format!(
+            r#"fn main() {{
+    let mut slot = Some(String::from("draft"));
+    let done = false;
+    match slot {{
+        Some(ref mut text) if {guard} => {{
+            text.push_str(" v2");
+            println!("{{text}}");
+        }}
+        Some(_) => println!("done"),
+        {arm} => slot = Some(String::from("new")),
+    }}
+    println!("{{slot:?}}");
+}}
+"#
+        )
+    };
+    check(
+        "guarded_none",
+        &source("!done", "None"),
+        &[(
+            "slot@L10:dot:owner_drop_at_reassign+acquire",
+            0,
+            "In the None arm",
+        )],
+    );
+    // An earlier borrow whose loan has ended changes nothing either.
+    check(
+        "borrowed_before",
+        r#"fn main() {
+    let mut slot = Some(String::from("a"));
+    if let Some(s) = slot.as_mut() {
+        s.push('b');
+    }
+    match slot {
+        Some(_) => println!("full"),
+        None => slot = Some(String::from("c")),
+    }
+    println!("{slot:?}");
+}
+"#,
+        &[(
+            "slot@L8:dot:owner_drop_at_reassign+acquire",
+            0,
+            "In the None arm",
+        )],
+    );
+    // Control: the other arm replaces a String.
+    check(
+        "replaced_some",
+        r#"fn main() {
+    let mut slot = Some(String::from("a"));
+    if let Some(s) = slot.as_mut() {
+        s.push('b');
+    }
+    match slot {
+        Some(_) => slot = Some(String::from("c")),
+        None => println!("empty"),
+    }
+    println!("{slot:?}");
+}
+"#,
+        &[(
+            "slot@L7:dot:owner_drop_at_reassign+acquire",
+            1,
+            "",
+        )],
+    );
+}

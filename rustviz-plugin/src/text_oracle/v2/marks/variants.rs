@@ -581,6 +581,52 @@ fn selected(
     None
 }
 
+// The notch means that every arrival at the dot drops a resource. A scope
+// end proved on a path without any destructor of the owner is an arrival
+// that drops nothing. The same words that say so leave the dot plain, on the
+// owner's column and on the columns of its fields.
+fn bare_arrivals(
+    nodes: &[Node<'_, '_>],
+    proofs: &[verify::Proven],
+    columns: &Columns,
+) -> BTreeSet<usize> {
+    let handle = |n: &Node<'_, '_>| match n.attribute("data-rv-mark").and_then(MarkHandle::parse) {
+        Some(MarkHandle::Dot { body, hash, leg, row, .. })
+            if n.attribute("data-rv-v2-exit-spur") != Some("1")
+                && n.attribute("data-rv-event").is_some_and(|e| {
+                    e.split_whitespace().any(|e| e == "owner_go_out_of_scope")
+                }) => Some((body, hash, leg, row)),
+        _ => None,
+    };
+    let mut ends = Vec::new();
+    for p in proofs.iter().filter(|p| p.execution.undropped && !p.execution.leaves_early()) {
+        let Fact::StorageEnd { place, .. } = p.fact() else { continue };
+        let Some((body, hash, leg, row)) = nodes.get(p.node()).and_then(handle) else { continue };
+        if p.domain().body.def_index() == body
+            && columns.get(&hash).is_some_and(|(b, ids)| *b == body && ids.contains(&place.id))
+        {
+            ends.push((body, leg, row, place.id.local));
+        }
+    }
+    if ends.is_empty() {
+        return BTreeSet::new();
+    }
+    nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let (body, hash, leg, row) = handle(n)?;
+            let (b, ids) = columns.get(&hash)?;
+            ends.iter()
+                .any(|(owner, l, r, local)| {
+                    *owner == body && *b == body && *l == leg && *r == row
+                        && !ids.is_empty() && ids.iter().all(|id| id.local == *local)
+                })
+                .then_some(i)
+        })
+        .collect()
+}
+
 // A parent records a surviving array slice even if the array column
 // itself only carries a guarded element or has no caption at all.
 // Use that proof only at the identical drop, on the same branch.
@@ -781,8 +827,9 @@ pub(super) fn scopes(
     proofs: &[verify::Proven],
     columns: &Columns,
 ) -> Vec<Glyph> {
-    // Index every drop on the target first. Never remove a notch for
-    // the empty alternative of a dot that also drops a resource.
+    // Index every drop on the target first. The empty alternative alone
+    // removes no notch: the dot may also carry another resource's drop.
+    // An arrival of this owner that drops nothing does (`bare`).
     let mut drops = BTreeMap::<usize, Vec<_>>::new();
     for p in proofs {
         if matches!(
@@ -933,7 +980,12 @@ pub(super) fn scopes(
         drops.entry(i).or_default();
     }
     residual_members(nodes, columns, &mut drops);
-    drops
+    let bare = bare_arrivals(nodes, proofs, columns);
+    drops.retain(|i, _| !bare.contains(i));
+    let plain: Vec<Glyph> = bare.iter().filter_map(|&i| notch(nodes, i).map(Glyph::Plain)).collect();
+    plain
+        .into_iter()
+        .chain(drops
         .into_iter()
         .filter_map(|(i, group)| {
             if group.is_empty() && conditional_fields.contains(&i){return notch(nodes,i).map(Glyph::Plain)}
@@ -1056,6 +1108,6 @@ pub(super) fn scopes(
                 }
                 _ => None,
             }
-        })
+        }))
         .collect()
 }
