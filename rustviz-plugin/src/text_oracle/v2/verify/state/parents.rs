@@ -502,6 +502,32 @@ impl<'tcx> State<'_, 'tcx> {
                     self.moved_in_execution(c,k,*b)
                 }))
             {return Some(run.clone())}
+            // A normal arm can write its unit result between the
+            // payload move's temporary ending and the Box destructor.
+            // Require every point on that straight interval, including
+            // the drop itself. The checks below still require one live
+            // registered binding and identical access on every sample.
+            if !branch && a.block == b.block && a.statement_index < b.statement_index
+                && matches!(c.term(*b), Some(TerminatorKind::Drop { place, replace: false, .. })
+                    if place.as_local().is_some_and(|l| c.mir.local_decls[l].ty.is_box()
+                        && group.iter().any(|id| id.local == l)))
+            {
+                let mut point = a.successor_within_block();
+                let mut expected = BTreeSet::from([*b]);
+                while point != *b {
+                    let (slot, Rvalue::Use(Operand::Constant(_))) = c.assignment(point)? else {
+                        return None;
+                    };
+                    if !c.mir.local_decls[slot.as_local()?].ty.is_unit() {
+                        return None;
+                    }
+                    expected.insert(point);
+                    point = point.successor_within_block();
+                }
+                if run == expected {
+                    return Some(run.clone());
+                }
+            }
             (run == BTreeSet::from([*b]) && c.normal_step(*a,*b)
                 && matches!(c.term(*b),Some(TerminatorKind::Drop { place, .. })
                     if group.iter().any(|id|place.as_local()==Some(id.local)))).then_some(run.clone())

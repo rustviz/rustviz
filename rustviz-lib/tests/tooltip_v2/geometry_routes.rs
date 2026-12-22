@@ -5788,3 +5788,6 @@ mod freed_box;
 
 #[path = "geometry_routes/never_call.rs"]
 mod never_call;
+
+#[path = "geometry_routes/box_tail.rs"]
+mod box_tail;
