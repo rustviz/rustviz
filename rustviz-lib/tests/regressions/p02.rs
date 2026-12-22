@@ -1013,6 +1013,7 @@ pub const PROGRAMS: &[Program] = &[
             ("b@L22:dot", "After the loop, the immutable borrow of *b ends here."),
             ("b@L29:dot", "After the loop, the mutable borrow of *b ends here."),
             ("v@L39:dot", "After the loop, the mutable borrow of *v ends here."),
+            ("self.b>y@L8:arrow", "iter borrows self.b immutably."),
         ],
         lines: &[
             Unusable("self.a", 8, 10), ReadOnly("self.b", 8, 10), Usable("self.a", 10, 12), Usable("self.n", 8, 12),
@@ -1032,7 +1033,7 @@ pub const PROGRAMS: &[Program] = &[
             ("c@L7:dot", "The immutable borrow of c ends"),
         ],
         absent_marks: &["x>z@L5:arrow"],
-        lines: &[ReadOnly("x", 4, 7), Unusable("y", 5, 7), ReadOnly("c", 6, 7), Solid("c", 7, 10), Solid("x", 7, 8), ReadOnly("x", 8, 9)],
+        lines: &[ReadOnly("x", 4, 7), Unusable("y", 5, 7), ReadOnly("c", 6, 7), Solid("c", 7, 10), Solid("x", 7, 8), ReadOnly("x", 8, 9), NoLoneDot("x", 7), NoLoneDot("c", 7), NoLoneDot("y", 6), NoLoneDot("y", 7)],
         ..PROGRAM
     },
     // y never uses its reference to x, so x is free before y borrows c.
@@ -1089,6 +1090,7 @@ pub const PROGRAMS: &[Program] = &[
             ("a@L61:dot", "When flag is true"),
             ("b@L61:dot", "In the else branch"),
         ],
+        absent_marks: &["a@L186:dot"],
         lines: &[
             ReadOnly("a", 8, 11), ReadOnly("b", 8, 11), Usable("a", 11, 14),
             ReadOnly("a", 19, 22), ReadOnly("b", 19, 22), Usable("a", 22, 25),
@@ -1124,6 +1126,7 @@ pub const PROGRAMS: &[Program] = &[
             ("x@L68:dot", "This writes a new value to x through q."),
             ("a@L121-123:line", "keeps the mutable borrow of a active"),
             ("b@L123:dot", "In the else branch, the immutable borrow of b starts here."),
+            ("b@L123:dot", "for the first field of push's argument"),
         ],
         lines: &[
             Unusable("x", 7, 13), Unusable("x", 20, 27), Unusable("x", 64, 77), Usable("x", 77, 78), Unusable("x", 82, 87), Unusable("x", 98, 101),
