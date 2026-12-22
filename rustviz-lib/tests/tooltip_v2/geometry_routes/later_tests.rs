@@ -408,14 +408,43 @@ fn later_test_after_a_question_mark_while_borrowed() {
 "#
             ),
             |d| {
-                // `b?` was false: from the matched arm's lane, past the
-                // exit, into the mark where the borrow ends on that path.
-                let (yes, no) = (
-                    "a@L2:dot:exit_path_drop+conditional_release",
-                    "a@L2:dot:conditional_release",
+                // `b?` was false: from the matched arm's lane into the mark
+                // where the borrow ends on that path. The exit's own mark
+                // is off that lane, on its spur.
+                let fork = decision_point(
+                    d,
+                    if borrow == "&a" {
+                        "a@L2:dot:static_lend+branch"
+                    } else {
+                        "a@L2:dot:mutable_lend+branch"
+                    },
                 );
-                assert!(leads(d, yes, no, &[]), "{borrow}");
-                assert!(!leads(d, no, yes, &[]), "{borrow}");
+                let no = decision_point(d, "a@L2:dot:conditional_release");
+                let lane = (fork.0 - 25., fork.1 + 10.);
+                let exit = decision_point(d, "a@L2:dot:exit_path_drop+conditional_release");
+                assert!((exit.0 - lane.0).abs() > 10., "{borrow}: {exit:?}");
+                let hash = port_id(d, "a@L2:dot:conditional_release").attribute("data-hash");
+                let near = |a: Pos, b: Pos| (a.0 - b.0).hypot(a.1 - b.1) < 4.;
+                let ends = |n: Node<'_, '_>| {
+                    (
+                        (coord(n, "x1"), coord(n, "y1")),
+                        (coord(n, "x2"), coord(n, "y2")),
+                    )
+                };
+                let lines: Vec<_> = d
+                    .descendants()
+                    .filter(|n| {
+                        n.has_tag_name("line")
+                            && n.has_attribute("x1")
+                            && n.attribute("data-hash") == hash
+                    })
+                    .map(ends)
+                    .collect();
+                assert!(
+                    lines.iter().any(|&(a, b)| near(a, lane)
+                        && lines.iter().any(|&(p, q)| near(p, b) && near(q, no))),
+                    "{borrow}: no way over"
+                );
             },
         );
     }

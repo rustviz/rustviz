@@ -68,7 +68,9 @@ pub(super) fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state:
     let all = pieces(d, var);
     let near = |a: Pos, b: Pos| (a.0 - b.0).hypot(a.1 - b.1) < 1.;
     let mut path = vec![start];
-    while !ends.iter().any(|&end| near(*path.last().unwrap(), end)) {
+    // (It joins just below a mark that is only of the loop's own end.)
+    let lands = |a: Pos, end: Pos| (a.0 - end.0).abs() < 1. && (-1. ..14.).contains(&(a.1 - end.1));
+    while !ends.iter().any(|&end| lands(*path.last().unwrap(), end)) {
         let here = *path.last().unwrap();
         let next: Vec<_> = all
             .iter()
@@ -461,6 +463,40 @@ fn break_track_not_for_a_value_of_the_block_itself() {
                 n.attribute("data-rv-id")
                     .is_some_and(|k| k.starts_with("c@") && k.contains("break_jump"))
             }));
+        },
+    );
+}
+
+#[test]
+fn break_track_joins_below_the_end_of_the_loops_own_borrow() {
+    inspect_turn(
+        "own_borrow",
+        r#"fn run(a: bool, mut v: Vec<String>) {
+    for x in &mut v {
+        if a {
+            x.push('!');
+            break;
+        }
+        std::hint::black_box(x);
+    }
+    drop(v);
+}
+"#,
+        |d| {
+            // `v` is free again at L4 on this path. The mark on L8 is of
+            // the other one, where the loop runs out.
+            let (free, end) = (dots(d, "v", 4)[0], dots(d, "v", 8)[0]);
+            let next = dots(d, "v", 9)[0];
+            let onto: Vec<f64> = pieces(d, "v")
+                .iter()
+                .filter(|(a, b, _)| {
+                    (a.0 - free.0).abs() < 1. && (b.0 - end.0).abs() < 1. && b.0 != a.0
+                })
+                .map(|(_, b, _)| b.1)
+                .filter(|&y| y > end.1 - 15.)
+                .collect();
+            assert_eq!(onto.len(), 1, "{onto:?}");
+            assert!(end.1 + 6. < onto[0] && onto[0] < next.1 - 6., "{onto:?}");
         },
     );
 }
