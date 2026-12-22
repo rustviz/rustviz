@@ -4,6 +4,7 @@
 use super::*;
 use crate::facts::draw_model::sites::{place_token, SiteOrigin};
 use crate::facts::draw_model::BodyModel;
+use super::paths::Turn;
 use super::say::{Rel, Said};
 use crate::facts::{Fact, SegmentPoint};
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
@@ -42,6 +43,9 @@ fn matches(e: &Event<'_>, t: &Token<'_>, loose: bool) -> bool {
     }
 }
 
+/// A text's sentences, without their full stops. (`?` belongs to the code.)
+fn split(s: &str) -> Vec<&str> { s.trim_end_matches('.').split(". ").collect() }
+
 impl Account<'_, '_> {
     /// Several events' sentences in the order of the graph: what holds on
     /// more ways once, one heading for what shares it.
@@ -52,25 +56,44 @@ impl Account<'_, '_> {
         }
         let mut told: Vec<(String, Said)> = vec![];
         for (s, es) in groups {
-            let Some(head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            let Some(mut head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            // A borrow from before the loop ends once, not on each pass.
+            let mut s = s;
+            if let Said::End { turn, .. } = &mut s {
+                match *turn {
+                    Turn::First if head.is_empty() || head == "On each pass, " => { head = "On the first pass, ".into(); *turn = Turn::Every; }
+                    Turn::First if head.starts_with("When ") => { head = format!("{} for the first time, ", head.trim_end_matches(", ")); *turn = Turn::Every; }
+                    Turn::Later if head.is_empty() || head == "On each pass, " => { head = "On each later pass, ".into(); *turn = Turn::Every; }
+                    Turn::First | Turn::Later => *turn = Turn::Some,
+                    _ => {}
+                }
+            }
             // Loans that end for one reason end in one sentence.
-            if let Said::End { because, kind, of, still } = &s {
-                if let Some((h, Said::End { because: b, kind: k, of: o, still: t })) = told.last_mut() {
-                    if *h == head && b == because && k == kind { o.extend(of.clone()); t.push_str(still); continue; }
+            if let Said::End { because, kind, of, still, turn } = &s {
+                if let Some((h, Said::End { because: b, kind: k, of: o, still: t, turn: u })) = told.last_mut() {
+                    if *h == head && b == because && k == kind && u == turn { o.extend(of.clone()); t.push_str(still); continue; }
                 }
             }
             told.push((head, s));
         }
         let mut out = String::new();
         let mut now = String::new();
+        // Our own words change their case; code keeps its own.
+        let own = |s: &str| ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On "].iter().any(|w| s.starts_with(w));
+        let low = |s: &str| if own(s) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() };
         for (head, s) in told {
             let s = s.text();
-            if !out.is_empty() { out.push(' '); }
-            if head == now { out.push_str(&s); continue; }
-            if head.is_empty() { out.push_str("Either way, "); } else { out.push_str(&head); }
-            // Code keeps its own case; only our own words change it.
-            let own = ["The ", "This ", "It "].iter().any(|w| s.starts_with(w));
-            if own { out.push_str(&s[..1].to_lowercase()); out.push_str(&s[1..]); } else { out.push_str(&s); }
+            if head.is_empty() {
+                if !out.is_empty() { out.push(' '); }
+                if now.is_empty() { out.push_str(&s); } else { out.push_str("Either way, "); out.push_str(&low(&s)); }
+                now = head;
+                continue;
+            }
+            // All that depends on the test is one sentence with it.
+            let s = split(&s).iter().map(|x| low(x)).collect::<Vec<_>>().join("; ");
+            if head == now && out.ends_with('.') { out.pop(); out.push_str("; "); out.push_str(&s); }
+            else { if !out.is_empty() { out.push(' '); } out.push_str(&head); out.push_str(&s); }
+            out.push('.');
             now = head;
         }
         // Two fields leave together: what that means for the whole, once.
@@ -110,7 +133,7 @@ impl Account<'_, '_> {
                 }
                 (_, Some(r)) => self.event(e, column, label, r).map(|s| (r, s)),
                 // The same write, seen from what is written.
-                _ => self.written_through(e).filter(|(_, to)| to.iter().any(|(q, _)| column.iter().any(|c| q.contains(c) || c.contains(q))))
+                _ => self.written_through(e).filter(|(_, to, _)| to.iter().any(|(q, _)| column.iter().any(|c| q.contains(c) || c.contains(q))))
                     .and_then(|_| self.event(e, e.ev.place.as_slice(), label, Rel::Is)).map(|s| (Rel::Behind, s)),
             };
             if let Some((r, s)) = said { out.push((e, r, s)); }
@@ -156,6 +179,9 @@ impl Account<'_, '_> {
 fn sites(n: roxmltree::Node<'_, '_>, key: &str) -> Vec<u32> {
     n.attribute(key).unwrap_or("").split_whitespace().filter_map(|s| s.split_once(':')?.1.parse().ok()).collect()
 }
+fn cut_point(c: SegmentPoint) -> super::paths::Point {
+    match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to.block)) }
+}
 fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1.clone()).unwrap_or_default() }
 
 impl<'a> Account<'a, '_> {
@@ -164,13 +190,21 @@ impl<'a> Account<'a, '_> {
     fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], name: &str) -> (Option<rustc_middle::mir::Location>, Option<&'a State>) {
         let mut ids = sites(n, "data-rv-from-site");
         ids.extend(sites(n, "data-rv-site"));
-        let mut best: Option<(usize, usize, usize, SegmentPoint)> = None;
+        let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
         for id in ids {
             let (Some(s), Some(c)) = (model.sites.sites.get(id as usize), self.cut(model, id, 0)) else { continue };
             if s.preferred_row > line { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
-            let key = (s.preferred_row, at.block.as_usize() * 0 + at.statement_index, after, c);
-            if best.as_ref().is_none_or(|b| (key.0, key.1, key.2) >= (b.0, b.1, b.2)) { best = Some(key); }
+            let key = (s.preferred_row, at, after, c);
+            // The later one on the way: what the graph says, not the row.
+            let later = best.as_ref().is_none_or(|b| {
+                if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
+                match (self.goes_on(cut_point(b.3), at, &[]), self.goes_on(cut_point(c), b.1, &[])) {
+                    (true, false) => true, (false, true) => false,
+                    _ => key.0 >= b.0,
+                }
+            });
+            if later { best = Some(key); }
         }
         // (Some samples hold only the columns they were taken for.)
         let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
@@ -311,7 +345,11 @@ pub(crate) fn write<'tcx>(
                     text = a.tell(items, line);
                     let to = n.attribute("data-rv-to-label").or(n.attribute("data-rv-to")).unwrap_or("");
                     if text.is_empty() && kind == "arrow" && !a.is_var(label) && label != "return" {
-                        if to == "caller" { text = format!("The caller gets what {label} returns."); }
+                        if to == "caller" { 
+                            use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
+                            let whole = a.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
+                                if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| a.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
+                            text = if whole { format!("The caller gets what {label} returns.") } else { format!("What {label} returns goes into the value that the caller gets.") }; }
                         else if to.starts_with("(temporary") { text = format!("What {label} returns is a temporary value."); }
                     }
                     let target = a.facts.columns.iter().find(|c| c.name == to);

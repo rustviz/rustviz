@@ -166,7 +166,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     /// Can `to` be reached from `from` without passing one of `avoid`?
-    fn slips(&self, from: Location, to: Location, avoid: &[Point]) -> bool {
+    pub(super) fn slips(&self, from: Location, to: Location, avoid: &[Point]) -> bool {
         let mut work = vec![from];
         let mut seen = std::collections::BTreeSet::new();
         while let Some(l) = work.pop() {
@@ -383,6 +383,102 @@ impl<'tcx> Account<'_, 'tcx> {
         crate::facts::enclosing_arms(self.tcx, *id, false).into_iter().map(Step::Arm).collect()
     }
 
+    /// The arms a variable's pattern stands in, with those of `if let`,
+    /// guards and `let … else`: without them the variable doesn't exist.
+    pub(super) fn home(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
+        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
+        crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().map(Step::Arm).collect()
+    }
+    /// The variable exists on the ways to this point.
+    pub(super) fn exists(&self, local: rustc_middle::mir::Local, at: Location, to: Option<Location>) -> bool {
+        let home = self.home(local);
+        if home.is_empty() { return true; }
+        let here = self.steps(at, to);
+        home.iter().all(|s| here.contains(s) || matches!(s, Step::Arm(a) if self.live_arms(a.branch).len() < 2))
+    }
+    pub(super) fn exists_at(&self, local: rustc_middle::mir::Local, ev: &Ev) -> bool {
+        self.exists(local, Self::site(ev), ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()))
+    }
+    /// The test whose pattern binds this variable, in words.
+    pub(super) fn tested_by(&self, local: rustc_middle::mir::Local) -> &'static str {
+        match self.home(local).first() {
+            Some(Step::Arm(a)) => match self.tcx.hir_node(a.branch) {
+                Node::Expr(e) => match e.kind { ExprKind::Match(..) => "the match", ExprKind::If(..) => "the if let", ExprKind::Loop(..) => "the while let", _ => "this line" },
+                _ => "this line",
+            },
+            _ => "this line",
+        }
+    }
+    /// A variable only the compiler wrote: what `?` binds.
+    pub(super) fn hidden(&self, local: rustc_middle::mir::Local) -> bool {
+        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return false };
+        self.tcx.hir_parent_iter(*id).take(4).any(|(p, n)| matches!(n, Node::Arm(_)) && self.tcx.hir_parent_iter(p).next().is_some_and(|(_, m)|
+            matches!(m, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))))
+    }
+    /// The event is in one arm of the value a `let` waits for: is it an arm
+    /// of a `match`?
+    pub(super) fn inside_value(&self, ev: &Ev, span: rustc_span::Span) -> Option<bool> {
+        self.steps_of(ev).iter().rev().find_map(|s| {
+            let Step::Arm(a) = s else { return None };
+            let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+            if !span.contains(e.span) { return None; }
+            match e.kind { ExprKind::Match(_, _, MatchSource::Normal) => Some(true), ExprKind::If(..) => Some(false), _ => None }
+        })
+    }
+    /// Where the ways go on from a point.
+    pub(super) fn next_of(&self, p: Point) -> Vec<Location> {
+        match p.1 {
+            Some(to) => vec![to.start_location()],
+            None if p.0.statement_index < self.body[p.0.block].statements.len() => vec![p.0.successor_within_block()],
+            None => graph::executable(self.body, p.0.block).into_iter().map(|b| b.start_location()).collect(),
+        }
+    }
+    /// Can `to` be reached from just behind `from` without one of `avoid`?
+    pub(super) fn goes_on(&self, from: Point, to: Location, avoid: &[Point]) -> bool {
+        self.next_of(from).into_iter().any(|s| self.slips(s, to, avoid))
+    }
+    /// Over all real ways to this point: can one of these loans be active
+    /// there, and can none be? `made` and `ends` are per loan.
+    pub(super) fn active(&self, loans: &[(Point, Vec<Point>)], at: Location) -> (bool, bool) {
+        if loans.is_empty() || loans.len() > 16 { return (true, false); }
+        let turn = |p: Point, mask: u32| {
+            let mut m = mask;
+            for (i, (_, ends)) in loans.iter().enumerate() { if ends.contains(&p) { m &= !(1 << i); } }
+            for (i, (made, _)) in loans.iter().enumerate() { if *made == p { m |= 1 << i; } }
+            m
+        };
+        let (mut some, mut none) = (false, false);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut work = vec![(rustc_middle::mir::START_BLOCK, 0u32)];
+        while let Some((b, mut mask)) = work.pop() {
+            if !seen.insert((b, mask)) { continue; }
+            let last = self.body[b].statements.len();
+            for i in 0..=last {
+                let l = Location { block: b, statement_index: i };
+                if l == at { if mask == 0 { none = true } else { some = true } }
+                mask = turn((l, None), mask);
+            }
+            let l = Location { block: b, statement_index: last };
+            for n in graph::executable(self.body, b) { work.push((n, turn((l, Some(n)), mask))); }
+        }
+        (some, none)
+    }
+    /// Which passes of a loop an end belongs to: a loan made before the
+    /// loop ends once, one made at the end of a pass not on the first.
+    /// `group`: all loans of the same place that end here.
+    pub(super) fn turn(&self, e: &Event<'_>, issue: Point, ends: &[Point], group: &[(Point, Vec<Point>)]) -> Turn {
+        let me = self.point(e.ev);
+        let at = me.0;
+        if !self.active(group, at).1 { return Turn::Every; }
+        let again = self.goes_on(me, at, &[issue]);
+        let fresh = self.slips(rustc_middle::mir::START_BLOCK.start_location(), at, &[issue]);
+        let other = ends.iter().any(|x| *x != me && x.0 != at && self.goes_on(*x, at, &[issue]));
+        if other || again && fresh { return Turn::Some; }
+        if again { return Turn::First; }
+        if fresh { return if self.goes_on(me, issue.0, &[]) { Turn::Later } else { Turn::Some }; }
+        Turn::Every
+    }
+
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
         if span.from_expansion() { return None; }
         let s = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
@@ -416,6 +512,9 @@ impl<'tcx> Account<'_, 'tcx> {
                 // The way on from a `for` loop's hidden test that has an element.
                 if self.facts.switches.iter().any(|s| s.edge.switch.block == b && s.edge.successor != to
                     && s.branch.zip(s.arm).is_some_and(|(branch, index)| self.no_more(SourceArm { branch, index }))) { return Some("On each pass, ".into()); }
+                // (A pattern's test isn't a condition: `(x, false)` says nothing by itself.)
+                let test = tcx.hir_node(self.body.location_to_hir_id(self.body.terminator_loc(b)));
+                if !matches!(test, Node::Expr(x) if x.span == self.body[b].terminator().source_info.span && tcx.typeck(x.hir_id.owner.def_id).expr_ty_opt(x).is_some_and(|t| t.is_bool())) { return None; }
                 if !here || !discr.ty(&self.body.local_decls, tcx).is_bool() || targets.target_for_value(0) == targets.target_for_value(1) { return None; }
                 let c = self.quote(self.test_span(step)?)?;
                 return Some(format!("When {c} is {}, ", to != targets.target_for_value(0)));
@@ -491,6 +590,10 @@ impl<'tcx> Account<'_, 'tcx> {
         }
     }
 }
+
+/// How often an event's sentence is true where the event stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Turn { Every, First, Later, Some }
 
 /// A `break` or `continue` somewhere in this code: the way goes on below.
 struct Jumps(bool);
