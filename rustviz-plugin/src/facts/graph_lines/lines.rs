@@ -234,7 +234,8 @@ fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
     for &n in &order {
         let floor = prev[n].iter().map(|&m| row[m]).max().unwrap_or(0);
         let (own, kind) = u.kinds[n];
-        // (Code written above what ran already bounds nothing.)
+        // (A scope's end isn't held up by code written above what ran.)
+        let first = below[n].first().copied().unwrap_or(usize::MAX);
         let below = below[n].range(floor..).next().copied().unwrap_or(usize::MAX);
         row[n] = match kind {
             // (R2: on a jump's way out nothing has a row of its own.)
@@ -246,7 +247,7 @@ fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
                 let own = own.max(floor);
                 let ran = prev[n].iter().map(|&m| code[m]).max().unwrap_or(0);
                 let apart = ran == own && prev[n].iter().any(|&m| code[m] < ran);
-                (own + usize::from(apart)).min(below).min(last).max(floor)
+                (own + usize::from(apart)).min(first).min(last).max(floor)
             }
             Kind::Silent => floor,
         };
@@ -489,11 +490,13 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let mut marks: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut spurs: BTreeSet<usize> = BTreeSet::new();
     let known: BTreeSet<usize> = u.nodes.iter().map(|n| n.0).collect();
-    // (What happens to an empty slot is no event: a scope's end after a move.)
+    // (An empty slot's end is no event: a scope's end after a move. What
+    // comes and goes within a row still is one.)
     let held: BTreeSet<usize> = u.edges.iter().filter(|e| c.states[e.2] != NOTHING).flat_map(|e| [e.0, e.1]).collect();
     for m in c.marks.iter().filter(|m| known.contains(&m.node)) {
         for (n, &(orig, jump)) in u.nodes.iter().enumerate() {
-            if orig != m.node || !held.contains(&n) || u.kinds[n].1 == Kind::Silent && g.nodes[orig].kind != Kind::Silent { continue; }
+            let gone = !held.contains(&n) && (m.what == "scope" || m.what == "drop" && !held.is_empty());
+            if orig != m.node || gone || u.kinds[n].1 == Kind::Silent && g.nodes[orig].kind != Kind::Silent { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             if jump.is_some() && matches!(m.what.as_str(), "drop" | "scope") { spurs.insert(group[n]); }
         }
