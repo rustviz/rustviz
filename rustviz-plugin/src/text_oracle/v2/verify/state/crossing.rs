@@ -245,8 +245,12 @@ impl<'tcx> State<'_, 'tcx> {
                 BorrowKind::Mut { .. } => true,
                 _ => continue,
             };
-            let reserved = matches!(bd.activation_location(), TwoPhaseActivation::ActivatedAt(_));
-            if through && reserved || bd.activation_location() == TwoPhaseActivation::NotActivated {
+            // Use a point proof for two-phase calls through another
+            // reference. The crossing words for such a reborrow
+            // describe continuous exclusion through the receiver.
+            if through && matches!(bd.activation_location(), TwoPhaseActivation::ActivatedAt(_))
+                || bd.activation_location() == TwoPhaseActivation::NotActivated
+            {
                 continue;
             }
             let Some((line, _)) = span_rows(issue) else {
@@ -276,9 +280,10 @@ impl<'tcx> State<'_, 'tcx> {
                 {
                     continue;
                 }
-                if carried == latch
-                    && self.in_scope(k, at, false)
-                    && !matches!(bd.activation_location(),TwoPhaseActivation::ActivatedAt(q) if q.dominates(at,dom))
+                // The call itself is not a gap before the call. Its
+                // activation already has its own proof on the dot.
+                if carried == latch && self.in_scope(k, at, false)
+                    && bd.activation_location()!=TwoPhaseActivation::ActivatedAt(at)
                 {
                     if imaginary {
                         checked.insert(at);
@@ -360,6 +365,21 @@ impl<'tcx> State<'_, 'tcx> {
                 c.tcx.erase_and_anonymize_regions(ty),
             );
             let imaginary = !witnesses.is_subset(&points);
+            if Self::lane_origin(c, &r.domain.witness, k).is_none() {
+                continue;
+            }
+            // Do not turn a span covering *both* sides of activation
+            // into either a continuous reservation or a continuous
+            // exclusion. Let the point proof describe that visit.
+            let Some(phase) = witnesses.first().and_then(|&p| c.phase_at(k, p)) else {
+                continue;
+            };
+            let reserved = phase.reserved();
+            if through && reserved
+                || !witnesses.iter().all(|&p| c.phase_at(k, p).is_some_and(|x| x.reserved() == reserved))
+            {
+                continue;
+            }
             let access = Access::Crossing {
                 target,
                 mutable,
@@ -569,10 +589,17 @@ impl<'tcx> State<'_, 'tcx> {
             .collect::<Vec<_>>();
         // A field with exclusive access is the more restrictive
         // conflict when different fields are borrowed simultaneously.
-        loans.sort_by_key(|(_, (_, b))| matches!(b.kind(), BorrowKind::Shared));
+        loans.retain(|(_, (_, b))| b.borrowed_place().local == place.id.local);
+        // Within one kind, prefer an issue inside the visit. Distances
+        // on unrelated incoming paths are not comparable.
+        loans.sort_by_cached_key(|(k, (&issue, b))| (
+            matches!(b.kind(), BorrowKind::Shared),
+            location(issue).is_none_or(|(line,_)|line>a)
+                || Self::lane_origin(c, &r.domain.witness, *k)!=Some(origin::Origin::Inside),
+        ));
         for (k, (&issue, bd)) in loans {
             let q = bd.borrowed_place();
-            if q.local != place.id.local || c.mir[issue.block].is_cleanup {
+            if c.mir[issue.block].is_cleanup || Self::lane_origin(c, &r.domain.witness, k).is_none() {
                 continue;
             }
             let id = PlaceId::new(c.tcx, q);
@@ -659,13 +686,8 @@ impl<'tcx> State<'_, 'tcx> {
             }) else {
                 continue;
             };
-            let reserved = match bd.activation_location() {
-                TwoPhaseActivation::NotTwoPhase => false,
-                TwoPhaseActivation::ActivatedAt(x) => {
-                    !x.dominates(at, c.mir.basic_blocks.dominators())
-                }
-                _ => continue,
-            };
+            let Some(phase) = c.phase_at(k, at) else { continue };
+            let reserved = phase.reserved();
             let mut domain = r.domain.clone();
             domain.window = Window::At;
             domain.witness = MarkWitness::Point(if at == issue {
@@ -748,7 +770,7 @@ impl<'tcx> State<'_, 'tcx> {
         let mut todo = vec![at.successor_within_block()];
         let mut seen = BTreeSet::new();
         while let Some(p) = todo.pop() {
-            if !live.contains(&loc(p)) || !seen.insert(p) {
+            if p == at || c.mir[p.block].is_cleanup || !live.contains(&loc(p)) || !seen.insert(p) {
                 continue;
             }
             if facts.loan_killed_at.contains(&(k, table.mid_index(p))) {
@@ -852,6 +874,7 @@ impl<'tcx> State<'_, 'tcx> {
         gaps: &mut Vec<Value>,
         rows: &marks::Rows,
         nodes: &[roxmltree::Node<'_, '_>],
+        requests: &[Request],
     ) {
         let mut cache = BTreeMap::new();
         let mut cuts = None;
@@ -894,23 +917,35 @@ impl<'tcx> State<'_, 'tcx> {
                 let check=|point:Location,before:bool|{
                     if before && !live.contains(&point){return false}
                     if !before && point!=issue{return false}
-                    match data.activation_location(){
-                        TwoPhaseActivation::NotTwoPhase=>!reserve,
-                        TwoPhaseActivation::ActivatedAt(active)=>{
-                            let active_here=active.dominates(point,c.mir.basic_blocks.dominators());
-                            active_here!=reserve
-                        }
-                        _=>false
-                    }
+                    Self::replay_active(c,k,point)==Some(!reserve)
                 };
-                match (&p.domain.witness,access){
-                    (MarkWitness::Point(Cut::At(x)),_)=>check(*x,false),
-                    (MarkWitness::Edge(x,y),Access::AtBranch{ending,..})=>check(if *ending{*x}else{*y},true),
-                    _=>{
-                        let (run,_)=Self::sampling_points(c,&p.domain.witness)?;
-                        !run.is_empty() && run.into_iter().all(|x|check(x,true))
+                let (points,before)=match (&p.domain.witness,access){
+                    (MarkWitness::Point(Cut::At(x)),_)=>(BTreeSet::from([*x]),false),
+                    (MarkWitness::Edge(x,y),Access::AtBranch{ending,..})=>
+                        (BTreeSet::from([if *ending{*x}else{*y}]),true),
+                    _=>(Self::sampling_points(c,&p.domain.witness)?.0,true),
+                };
+                if points.is_empty() || !points.iter().all(|&x|check(x,before)){return None}
+                let mut lanes=requests.iter().filter(|r|r.node==p.node).peekable();
+                if lanes.peek().is_none(){
+                    return Self::replay_origin(c,&p.domain.witness,issue,live,&points).then_some(())
+                }
+                for r in lanes {
+                    if matches!(&r.domain.witness,MarkWitness::Union(ws) if ws.is_empty()){
+                        // For a folded segment without saved endpoints
+                        // require its actual transition across this row.
+                        let n=nodes.get(p.node)?;
+                        let first=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+                        let last=n.attribute("data-rv-line-end")?.parse::<usize>().ok()?;
+                        let all=cuts.get_or_insert_with(||Self::visible_cuts(c,rows));
+                        if first+1==last && all.get(&first).is_some_and(|s|!points.is_disjoint(s)){
+                            return Some(())
+                        }
+                    }else if Self::replay_origin(c,&r.domain.witness,issue,live,&points){
+                        return Some(())
                     }
-                }.then_some(())
+                }
+                None
             };
             if validate().is_some(){return true}
             gaps.push(json!({"reason":"recheck: restriction without matching loan","node":p.node,

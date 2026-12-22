@@ -151,7 +151,6 @@ impl<'tcx> State<'_, 'tcx> {
                     continue;
                 };
                 if bd.borrowed_place() != prior.borrowed_place()
-                    || k == loan
                     || !matches!(bd.kind(), BorrowKind::Mut { .. })
                     || !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase)
                     || !(prior.assigned_place().as_local() == Some(holder)
@@ -167,8 +166,6 @@ impl<'tcx> State<'_, 'tcx> {
                 if (!conditional && (!issue.dominates(latch, dom) || !c.continuous(k, latch)))
                     || !self.in_scope(k, latch, false)
                     || !c.continuous(k, store)
-                    || self.in_scope(loan, latch, false)
-                    || self.in_scope(loan, issue, false)
                 {
                     continue;
                 }
@@ -218,10 +215,38 @@ impl<'tcx> State<'_, 'tcx> {
             {
                 continue;
             }
+            // The point at the header can already select a loan from
+            // this iteration. Require it to be among the final stores
+            // and recover the displaced input of the very same holder.
+            // Check its absence against *all* the candidates together.
+            let displaced = if self.in_scope(loan, latch, false) {
+                if !found.iter().any(|t| t.1 == loan) {
+                    continue;
+                }
+                let Some((j, _)) = loans.iter().enumerate().find(|(j, (&at, b))| {
+                    at.dominates(header, dom)
+                        && b.borrowed_place() == prior.borrowed_place()
+                        && matches!(b.kind(), BorrowKind::Mut { .. })
+                        && (b.assigned_place().as_local() == Some(holder)
+                            || bindings.iter().any(|&(q, l, _)| q == at && l == holder))
+                        && self.in_scope(*j, header, false)
+                        && !self.in_scope(*j, latch, false)
+                }) else {
+                    continue;
+                };
+                j
+            } else {
+                loan
+            };
+            if found
+                .iter()
+                .any(|t| t.1 == displaced || self.in_scope(displaced, t.0, false))
+            {
+                continue;
+            }
             proof.evidence = format!(
                 "bw{k} at {issue:?}, reassignment of {holder:?} at {store:?}, \
-                 in {region:?} on {latch:?} -> {header:?}, previous bw{} absent before the back edge",
-                loan
+                 in {region:?} on {latch:?} -> {header:?}, previous bw{displaced} absent before the back edge"
             );
             *access = if found.len() == 1 {
                 Access::Crossing {

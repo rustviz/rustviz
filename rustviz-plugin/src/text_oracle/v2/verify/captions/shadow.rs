@@ -392,7 +392,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // Recheck the proof for each reused header. A field names its
     // containing variable, not a second declaration at the field.
-    pub(super) fn column_site(&self, local: Local) -> Option<Site> {
+    pub(in super::super) fn different_headers(&self, lhs:Local, rhs:Local) -> bool {
+        matches!((self.column_site(lhs),self.column_site(rhs)),(Some(a),Some(b))
+            if !a.inline && !b.inline && a.location()!=b.location())
+    }
+
+    pub(in super::super) fn column_site(&self, local: Local) -> Option<Site> {
         let sites = self
             .uses
             .shadow_sites

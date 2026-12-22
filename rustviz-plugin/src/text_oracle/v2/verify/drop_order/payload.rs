@@ -10,6 +10,15 @@ pub(super) fn eligible(p: &Proven) -> bool {
         p.fact(),
         Fact::Drop {
             decision: DropDecision::BoxDestructor,
+            ..
+        }
+    ) && unqualified(p)
+}
+
+fn unqualified(p: &Proven) -> bool {
+    matches!(
+        p.fact(),
+        Fact::Drop {
             exit: None,
             leg: None,
             temporary: false,
@@ -45,14 +54,24 @@ fn label<'tcx>(
     id: &PlaceId,
     inner: Ty<'tcx>,
 ) -> Option<String> {
-    use EndProjection::*;
     if id.local != owner.id.local {
         return None;
     }
-    let (ty, suffix) = match (id.projection.as_slice(), inner.kind()) {
+    member(c, &owner.name, &id.projection, inner)
+}
+
+fn member<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    name: &str,
+    path: &[EndProjection],
+    inner: Ty<'tcx>,
+) -> Option<String> {
+    use EndProjection::*;
+    let (ty, suffix) = match (path, inner.kind()) {
         ([Deref, Field(i)], ty::Adt(adt, args)) if adt.is_struct() => {
             let f = adt.non_enum_variant().fields.iter().nth(*i)?;
-            (f.ty(c.tcx, args), format!(".{}", f.name))
+            let field = rustc_span::Ident::new(f.name, c.mir.span);
+            (f.ty(c.tcx, args), format!(".{field}"))
         }
         ([Deref, Field(i)], ty::Tuple(fields)) => (*fields.get(*i)?, format!(".{i}")),
         (
@@ -82,7 +101,7 @@ fn label<'tcx>(
     if ty.has_param() || ty.has_aliases() || !ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
         return None;
     }
-    Some(format!("{}{suffix}", owner.name))
+    Some(format!("{name}{suffix}"))
 }
 
 pub(super) fn retained<'tcx>(
@@ -143,6 +162,43 @@ fn fits(place: &Named, parts: Vec<RetainedPart>, replace: bool) -> Option<Vec<Re
     (a.split_whitespace().count() <= 25 && b.split_whitespace().count() <= 25).then_some(parts)
 }
 
+fn named_owner<'a, 'tcx>(
+    c: &'a Compiler<'_, 'tcx>,
+    at: Location,
+) -> Option<(Place<'tcx>, &'a str, bool)> {
+    let TerminatorKind::Drop {
+        place: root,
+        replace,
+        target,
+        ..
+    } = *c.term(at)?
+    else {
+        return None;
+    };
+    let name = c.names.get(&root.as_local()?)?.as_str();
+    // The debug name must identify this binding, even if the other
+    // binding has no owner column. A replacement also needs the exact
+    // normal store. No conclusion follows from its cleanup copy.
+    let mut names = c
+        .mir
+        .var_debug_info
+        .iter()
+        .filter(|d| d.name.as_str() == name);
+    if !matches!(names.next()?.value, VarDebugInfoContents::Place(q) if q == root)
+        || names.next().is_some()
+    {
+        return None;
+    }
+    if replace {
+        let store = target.start_location();
+        let (dest, _) = c.assignment(store)?;
+        if *dest != root || c.mir[store.block].is_cleanup || c.run(at, store) != Some(1) {
+            return None;
+        }
+    }
+    Some((root, name, replace))
+}
+
 // A sibling's flag can bypass that sibling while both arms still run
 // another field's destructor. Keep the flag on its existing mark. Use
 // the elaborated graph to decide which fields must run on every normal
@@ -163,38 +219,10 @@ pub(super) fn alongside<'tcx>(
     else {
         return None;
     };
-    let TerminatorKind::Drop {
-        place: root,
-        replace,
-        target,
-        ..
-    } = *c.term(at)?
-    else {
-        return None;
-    };
-    // The debug name must identify this binding, even if the other
-    // binding has no owner column. A replacement also needs the exact
-    // normal store. No conclusion follows from its cleanup copy.
-    let mut names = c
-        .mir
-        .var_debug_info
-        .iter()
-        .filter(|d| d.name.as_str() == owner.name);
-    if !matches!(names.next()?.value, VarDebugInfoContents::Place(q) if q == root)
-        || names.next().is_some()
-    {
-        return None;
-    }
-    if replace {
-        let store = target.start_location();
-        let (dest, _) = c.assignment(store)?;
-        if *dest != root || c.mir[store.block].is_cleanup || c.run(at, store) != Some(1) {
-            return None;
-        }
-    }
+    let (root, name, replace) = named_owner(c, at)?;
     if root.as_local()? != owner.id.local
         || !owner.id.projection.is_empty()
-        || c.names.get(&root.local) != Some(&owner.name)
+        || name != owner.name
         || !graph.get(block)?.next.is_empty()
         || !rt.check_strength(at, *block, &Lowering::Whole, &[], false)?
     {
@@ -280,4 +308,144 @@ pub(super) fn alongside<'tcx>(
         missing.into_iter().map(|(_, part)| part).collect(),
         replace,
     )
+}
+
+// Walk the retained normal edges backwards, starting at their sole
+// exit. Reject joins, skips, branches and cycles. No MIR block number
+// or nesting depth determines which destructor executes first.
+fn backwards(graph: &BTreeMap<u32, Part>) -> Option<Vec<(u32, &PlaceId, bool)>> {
+    let mut previous = BTreeMap::new();
+    for (&bb, part) in graph {
+        let next = match part.next.as_slice() {
+            [] if part.action.is_some() => None,
+            [next] => Some(*next),
+            _ => return None,
+        };
+        if previous.insert(next, bb).is_some() {
+            return None;
+        }
+    }
+    let mut actions = Vec::new();
+    let mut next = None;
+    while let Some(bb) = previous.remove(&next) {
+        if let Some((id, allocation)) = &graph[&bb].action {
+            actions.push((bb, id, *allocation));
+        }
+        next = Some(bb);
+    }
+    previous.is_empty().then_some(actions)
+}
+
+// Keep the existing destruction order, including any visible fields.
+// Only add an unrepresented sequence immediately before the innermost
+// allocation. This also covers fields of an old value on reassignment.
+pub(super) fn nested<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    rt: &runtime::Replay<'tcx>,
+    p: &Proven,
+    at: Location,
+    graph: &BTreeMap<u32, Part>,
+    proofs: &[Proven],
+) -> Option<Vec<RetainedPart>> {
+    let Fact::Drop {
+        decision:
+            DropDecision::Runtime {
+                how: Lowering::Allocation,
+                cleanup: None,
+                ..
+            },
+        place,
+        block,
+        ..
+    } = p.fact()
+    else {
+        return None;
+    };
+    let (root, name, replace) = named_owner(c, at)?;
+    let path = &place.id.projection;
+    if path.is_empty()
+        || root.local != place.id.local
+        || !path.iter().all(|e| matches!(e, EndProjection::Deref))
+        || place.name != format!("{}{name}", "*".repeat(path.len()))
+    {
+        return None;
+    }
+
+    // Before layout the inner and outer Box may still be on different
+    // nodes. Identify each operation by body, drop occurrence, retained
+    // place and block. The final ordering check compares placed nodes.
+    let mut covered = BTreeSet::new();
+    for q in proofs {
+        if q.domain.body != p.domain.body || q.domain.witness != p.domain.witness {
+            continue;
+        }
+        let (child, bb) = match q.fact() {
+            Fact::Drop {
+                place,
+                block,
+                decision:
+                    DropDecision::BoxDestructor
+                    | DropDecision::Runtime {
+                        how: Lowering::Whole | Lowering::Allocation,
+                        cleanup: None,
+                        ..
+                    },
+                ..
+            } if unqualified(q) => (place, *block),
+            Fact::Drop { .. } | Fact::NoPayload { .. } => return None,
+            _ => continue,
+        };
+        let (id, allocation) = graph.get(&bb)?.action.as_ref()?;
+        if id != &child.id || operation(q) != Some((at, *allocation)) {
+            return None;
+        }
+        covered.insert(bb);
+    }
+
+    let mut inner = root.ty(c.mir, c.tcx).ty;
+    let mut layers = 0;
+    let mut visible = false;
+    let mut parts = Vec::new();
+    for (bb, id, allocation) in backwards(graph)? {
+        if id.local != root.local {
+            return None;
+        }
+        if allocation {
+            if !covered.remove(&bb)
+                || id.projection.as_slice() != path.get(..layers)?
+                || (bb == *block) != (layers == path.len())
+                || !rt.check_strength(at, bb, &Lowering::Allocation, &[], false)?
+            {
+                return None;
+            }
+            inner = inner.boxed_ty()?;
+            layers += 1;
+            continue;
+        }
+        if layers != path.len() + 1 || !rt.check_strength(at, bb, &Lowering::Whole, &[], false)? {
+            return None;
+        }
+        if covered.remove(&bb) {
+            visible = true;
+            continue;
+        }
+        // An earlier gap cannot be inserted here without putting it
+        // after a field that the same dot may already describe.
+        if visible {
+            return None;
+        }
+        let member_path = id.projection.strip_prefix(path.as_slice())?;
+        parts.push(RetainedPart {
+            name: member(c, name, member_path, inner)?,
+            place: id.clone(),
+            block: bb,
+            guard: None,
+            action: PartAction::Drop,
+        });
+    }
+    if !covered.is_empty() || parts.is_empty() {
+        return None;
+    }
+    parts.reverse();
+    fits(place, parts, replace)
 }

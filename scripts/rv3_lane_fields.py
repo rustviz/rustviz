@@ -189,6 +189,125 @@ def enum_claims(d,m,leg,moves,span,whole):
                     d.flag(m,"missing variant field at merge",[v,sorted(labels),sorted(which)],style)
 
 
+def projected_move(d,m):
+    """Read a field's own claim where a written match arm finishes.
+
+    Reaching moves propagate forwards, including writes which kill the
+    move. Check them on edges leaving this arm, before a later join
+    can mix in another pattern. Never borrow the parent's wording.
+    """
+    if (m.role!="branch_line" or not m.binding or not m.line or m.line>=m.end
+            or "." not in m.column or not all(m.words)
+            or not any(describe(s)[0] for s in m.words)):
+        return
+    b=m.binding
+    leg=d.leg(m)
+    if not leg or leg[-1]!="match" or leg[3]!=m.line:
+        return
+    suffix=m.column.partition(".")[2]
+    fields=[k for k,v in d.members[b].items() if v==suffix]
+    if len(fields)!=1:
+        return
+    prefix=[{"field":i} for i in fields[0]]
+    paths={}
+    for e in d.events(b,("Move",)):
+        path=e["place"]["projection"]
+        if (not e.get("move_out") or e.get("copy_type") or len(path)<=len(prefix)
+                or path[:len(prefix)]!=prefix or not inside(d.site(b,e)["callsite"],leg[8:10])):
+            continue
+        tail=path[len(prefix):]
+        if all(isinstance(k,dict) and "field" in k for k in tail):
+            labels=d.members[b].get(tuple(k["field"] for k in path))
+            if not labels:
+                return
+            name=m.column.partition(".")[0]+"."+labels
+        elif (len(tail)==2 and isinstance(tail[0],dict) and "downcast" in tail[0]
+                and isinstance(tail[1],dict) and "field" in tail[1]):
+            name=m.column
+        else:
+            return
+        paths.setdefault(str(path),(path,name,set()))[2].add(tuple(e["at"]))
+    if len(paths)!=1:
+        return
+    path,name,sites=next(iter(paths.values()))
+    body=d.bodies[b.body]
+    # Seek the last point in the body of the selected arm. A guard
+    # failure can also cause storage cleanup at the arm's first byte.
+    # Require a normal transition to a common continuation, with no
+    # call or effect at the transition.
+    exits=set()
+    span=lambda q: body["sites"]["bb%d[%d]"%tuple(q)]["callsite"]
+    preds=defaultdict(set)
+    for block in body["blocks"]:
+        if block["cleanup"] or not block["real"]:
+            continue
+        for bb,offset in block["targets"]:
+            if not body["blocks"][bb]["cleanup"]:
+                preds[bb,offset].add(tuple(block["end"]))
+    for target,entries in preds.items():
+        if len(entries)<2 or inside(span(target),leg):
+            continue
+        for q in entries:
+            if not inside(span(q),leg):
+                continue
+            block=body["blocks"][q[0]]
+            if len(block["targets"])!=1 or any(e["at"]==list(q) for e in body["events"]):
+                return
+            exits.add(q)
+    if not exits:
+        return
+    reaching=d.move_data(b,path)
+    sources=set().union(*(reaching[q] for q in exits))
+    if not sources or None in sources or not sources<=sites or not all(reaching[q] for q in exits):
+        return
+    d.stats["definite field on match exit"]+=1
+    evidence=dict(moved=name,operand=path,arm=leg,exits=sorted(exits),sources=sorted(sources))
+    for style,words in enumerate(m.words):
+        missing,readable=describe(words)
+        subject=missing.partition(" moved out")[0]
+        if (not says(subject,name) or says(readable,name)
+                or re.search(r"\b(?:may|possible|possibly|either)\b",missing,re.I)):
+            d.flag(m,"field move on selected arm",evidence,style)
+    return evidence
+
+
+def whole_at_outer_exit(d, mark, span, parts, field):
+    """An inner match and its enclosing if may close on the same row.
+    The next common stroke is reached from the opposite arm as well.
+    Verify an actual whole move there and a common continuation. Neither
+    a field move alone nor two unrelated final braces suffice."""
+    b = mark.binding
+    body = d.bodies[b.body]
+    if mark.lane or mark.role != "line" or not parts or mark.words != [
+            f"{b.name} may have been moved out on an earlier path, so you can’t read it here.",
+            f"{b.name} may have moved. No read here."]:
+        return False
+    for (owner, _), leg in d.legs.items():
+        if (owner != b.body or leg[-1] != "else" or leg[7] != mark.line or not inside(span, leg)
+                or leg[4:6] == span or not any(x[:2] == leg[4:6] for x in d.hir["tail"])):
+            continue
+        other = [q for (k,_),q in d.legs.items() if k==owner and q[-1]=="if" and q[4:6]==leg[4:6]]
+        if len(other)!=1:
+            continue
+        moves = [q for q in d.events(b, ("Move",)) if q.get("move_out") and not q["copy_type"]
+                 and not q["place"]["projection"] and inside(d.site(b,q)["callsite"],other[0])
+                 and body["blocks"][q["at"][0]]["real"] and not body["blocks"][q["at"][0]]["cleanup"]]
+        if len(moves)!=1 or any(inside(d.site(b,q)["callsite"],leg[4:6])
+                                for q in d.events(b,("Assignment","StorageDead","StorageLive"))):
+            continue
+        whole,=moves
+        common=continued(body,whole)
+        for op in parts:
+            route=continued(body,op)
+            if op["at"][0] in continued(body,whole) or whole["at"][0] in route:
+                return False
+            common &= route
+        if common and all(d.probe(mark,b,name,mode)=="E0382"
+                          for name in (b.name, field) for mode in ("read","move")):
+            return True
+    return False
+
+
 def inspect(d, report=None):
     cases=defaultdict(list)
     for m,n in d.strokes:
@@ -201,6 +320,7 @@ def inspect(d, report=None):
         if labels and labels!=[leg]:
             d.flag(m,"different arm in stroke handle",[leg,labels])
     for m in d.marks:
+        projected_move(d,m)
         if (m.role not in ("line","branch_line") or not m.line or m.line>=m.end or not m.binding
                 or "." in m.column or not all(m.words) or "_gray" in m.id):
             continue
@@ -277,4 +397,7 @@ def inspect(d, report=None):
                             and not unavailable and not any(says(missing,col+"."+slots[key[:j]])
                                 for j in range(1,len(key)) if key[:j] in slots)
                             and not any(not op["place"]["projection"] for op in chosen)):
-                        d.flag(x,"moved field not named",[name,read,moved,leg],style)
+                        if leg is None and whole_at_outer_exit(d,x,span,operands[key],name):
+                            d.stats["whole move on enclosing alternative"] += 1
+                        else:
+                            d.flag(x,"moved field not named",[name,read,moved,leg],style)

@@ -2150,6 +2150,8 @@ pub(crate) struct Routes {
     /// still the arm's, not yet the leg it left), and a guarded `match`
     /// arm on its pattern's and guard's code (`guarded_arm_attempt`).
     pub in_arm: BTreeMap<usize, Vec<SourceArm>>,
+    /// Assignment of a value to a binding declared by a match arm.
+    pub committed_arms: BTreeMap<Location, (BranchId, usize)>,
     /// Joins drawn below the source row of their MIR join location
     /// (`join_below_arms`): the location and the row drawn.
     pub late_joins: Vec<(rustc_middle::mir::Location, usize)>,
@@ -5475,6 +5477,9 @@ pub(crate) struct InventoryTransfer {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    /// Exact site of an assignment to a pattern binding, used for placement.
+    #[serde(skip)]
+    pub(crate) committed_arms: BTreeMap<Location, (BranchId, usize)>,
     /// Compiler identity even for a body with no arrows or effects.
     #[serde(skip)]
     pub body_id: BodyId,
@@ -5599,6 +5604,9 @@ pub(crate) struct BodyModel {
     /// loop (`continuations`): `if n == 6 { …; break j; }`. Code written in
     /// such an arm runs only on the pass that leaves the loop.
     pub loop_exit_arms: BTreeSet<(BranchId, usize)>,
+    /// Switches resolved to a written while or while let in HIR.
+    #[serde(skip)]
+    pub while_tests: BTreeSet<BranchId>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.

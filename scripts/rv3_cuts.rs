@@ -228,10 +228,39 @@ fn check(
         .mir_borrowck)(tcx, id)
 }
 
+// D70 evaluates private standard-library platform synchronization
+// storage as on a host where it has no extra destructor. A different
+// target changes even the block numbers of later, unrelated locals.
+// Keep user ADTs, payloads, public locks and guards under rustc's
+// default rules. Do not consult renderer outputs or import its code.
+fn private_sync(tcx: TyCtxt<'_>, id: rustc_hir::def_id::DefId) -> bool {
+    if id.is_local() || tcx.crate_name(id.krate).as_str() != "std" {
+        return false;
+    }
+    let path = tcx.def_path(id);
+    let mut parts = path.data.iter().filter_map(|x| x.data.get_opt_name());
+    matches!((parts.next(), parts.next()), (Some(a), Some(b))
+        if a.as_str() == "sys" && b.as_str() == "sync")
+}
+
 struct AnalysisOnly;
 impl rustc_driver::Callbacks for AnalysisOnly {
     fn config(&mut self, config: &mut rustc_interface::interface::Config) {
-        config.override_queries = Some(|_, providers| providers.queries.mir_borrowck = check);
+        config.override_queries = Some(|_, providers| {
+            providers.queries.adt_drop_tys = |tcx, id| {
+                if private_sync(tcx, id) {
+                    return Ok(ty::List::empty());
+                }
+                (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.adt_drop_tys)(tcx, id)
+            };
+            providers.queries.adt_significant_drop_tys = |tcx, id| {
+                if private_sync(tcx, id) {
+                    return Ok(ty::List::empty());
+                }
+                (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.adt_significant_drop_tys)(tcx, id)
+            };
+            providers.queries.mir_borrowck = check;
+        });
     }
     fn after_analysis<'tcx>(
         &mut self,
