@@ -80,15 +80,12 @@ pub const PROGRAMS: &[Program] = &[
     // after the loop.
     Program {
         id: "alias_d_repeat",
-        note: "it tells the borrows Rust makes to convert an argument, not what the program says",
         must_contain: &[
             ("d8@L11:dot", "On each pass, d8 now owns a Two."),
             ("s@L13:dot", "After the loop, the immutable borrow of s created for x ends here."),
         ],
         must_not_contain: &[("d8@L12:dot", "s"), ("x@L11:dot", "last direct use")],
         lines: &[Usable("x", 9, 13), ReadOnly("s", 9, 13), Usable("s", 13, 14)],
-        // Right: "On each pass, the immutable borrow of *x for d8 ends here."
-        known_wrong: &[("x@L12:dot", "the immutable borrow of *x and its reborrow used to prepare argument 1 of two end here. The immutable borrow of *x and its reborrow used to prepare argument 2 of two end here.")],
         ..PROGRAM
     },
     // replace puts &t into x and gives back the old reference: t's borrow goes
@@ -426,8 +423,6 @@ pub const PROGRAMS: &[Program] = &[
         known_wrong: &[
             // Right: "The mutable borrow of s3 ends here."
             ("s3@L27:dot", "The checker stops tracking a possible mutable borrow of s3 here."),
-            // Right: "After the match, you can't use o3 as a whole: in the Some arm, its Some part has moved to x3."
-            ("o3@L25:dot", "At the join, only some incoming paths leave o3 fully initialized, so you can't use it as a whole."),
         ],
         ..PROGRAM
     },
@@ -449,7 +444,6 @@ pub const PROGRAMS: &[Program] = &[
     // decides whether it is still dropped.
     Program {
         id: "arm_join_boundaries_1966",
-        note: "it tells how rustc checks the guard, and L40 can't assign to input anyway",
         must_contain: &[
             ("value@L15:dot", "In the else branch, the mutable borrow of value ends here."),
             ("value@L23:dot", "Rust checks a drop flag and drops value only if it still holds a value."),
@@ -459,8 +453,6 @@ pub const PROGRAMS: &[Program] = &[
         ],
         must_not_contain: &[("input@L53:dot", "dropped"), ("_guard@L80:dot", "ach pass"), ("value@L18:dot", "drop")],
         lines: &[Usable("value", 15, 17), Unusable("trace", 63, 65), Notch("_guard", 15), Notch("_guard", 80), Notch("_guard", 43), Dashed("value", 22, 23), NoNotch("input", 53), NoNotch("value", 23)],
-        // Right: nothing here; the arrow and the moves say it.
-        known_wrong: &[("input@b12_p0@L40:dot", "In the Some arm, the guard's immutable borrow of the String in input for binding prevents reassignment.")],
         ..PROGRAM
     },
     // x2 lives only in its arm; vr may still hold a reference to it, so vr
@@ -643,7 +635,7 @@ pub const PROGRAMS: &[Program] = &[
     // given back, once each, and a gets no end of a borrow of its own.
     Program {
         id: "array_moved_mut_params_one_end_1337",
-        note: "it tells how rustc prepares the values, in the wrong order: x owns its String last",
+        note: "the end of the borrow says it already",
         must_contain: &[
             ("a>k@L7:arrow", "Move from the mutable reference in a to k[0]."),
             ("b>k@L7:arrow", "k[1] receives a mutable reference to *b."),
@@ -654,8 +646,6 @@ pub const PROGRAMS: &[Program] = &[
         absent_marks: &["k@L9:arrow", "a>k@L8", "k>a@L8"],
         lines: &[Unusable("a", 7, 9), Unusable("b", 7, 8), Unusable("d", 11, 12), Usable("k", 7, 9), Usable("x", 21, 25)],
         known_wrong: &[
-            // Right: "x receives the result of the first String::new. x now owns a String."
-            ("x@L21:dot", "Move from the first field of a temporary tuple. This prepares the result of String::new in a temporary. The assignment to x uses that value."),
             // Right: only the first sentence.
             ("b@L8:dot", "By the end of this reborrow, the function has finished using parameter b directly."),
         ],
@@ -685,7 +675,6 @@ pub const PROGRAMS: &[Program] = &[
     // takes it along, and a move in one branch leaves the end to a flag.
     Program {
         id: "array_of_strings_drop",
-        note: "a branch either moved it or not: the page can say which",
         must_contain: &[
             ("again@L16:dot", "Rust drops the old value in again before replacing it."),
             ("gone@L20:dot", "gone's resource has moved into drop."),
@@ -694,8 +683,6 @@ pub const PROGRAMS: &[Program] = &[
         ],
         must_not_contain: &[("again@L14:dot", "old value"), ("again@L16:dot", "borrow"), ("gone@L29:dot", "drop"), ("nums@L29:dot", "drop")],
         lines: &[Notch("again", 16), Notch("again", 29), Notch("names", 29), NoNotch("gone", 29), NoNotch("maybe", 29), Dashed("maybe", 25, 29), Unusable("first", 11, 29), NoNotch("nums", 29)],
-        // Right: "When names.len() > 5, maybe moved into drop, so you can't read it after the if."
-        known_wrong: &[("maybe@L25:dot", "At the join, maybe may have been moved out. Only some incoming paths leave it initialized, so you can't read it.")],
         ..PROGRAM
     },
     // One arrow per part: n is copied out of msg and s moved out; o's two
@@ -822,7 +809,7 @@ pub const PROGRAMS: &[Program] = &[
     // block's end, and a stays borrowed up to v's last use.
     Program {
         id: "assign_block_reborrow_1486",
-        note: "r3 doesn't exist yet on L41; and it tells how rustc works, in place of what holds in the program",
+        note: "r3 doesn't exist yet on L41",
         must_contain: &[
             ("v@L16:dot", "Rust drops the old value in v before replacing it."),
             ("a@L17:dot", "The mutable borrow of a created for r ends when push returns."),
@@ -835,8 +822,6 @@ pub const PROGRAMS: &[Program] = &[
         known_wrong: &[
             // Right, on L44: "The Some payload of y receives a mutable reference to *r3."
             ("y@L41:dot", "The Some payload of y receives a mutable reference to *r3."),
-            // Right: "r goes out of scope. a stays borrowed through v."
-            ("r@L16:dot", "Rust stops tracking this loan through r when it goes out of scope. The reborrow's lifetime continues."),
         ],
         ..PROGRAM
     },
@@ -990,7 +975,7 @@ pub const PROGRAMS: &[Program] = &[
     // until h, h2 or k is dropped. G, M and K have none: their last use ends it.
     Program {
         id: "assign_branch_struct_fields_1483",
-        note: "the article is wrong; and q.0 is not a K",
+        note: "the article is wrong",
         must_contain: &[
             ("h@L30:dot", "Rust drops the old value in h before replacing it."),
             ("b@L30:dot", "The immutable borrow of b ends here."),
@@ -1008,8 +993,6 @@ pub const PROGRAMS: &[Program] = &[
         known_wrong: &[
             // Right: "h now holds an H."
             ("h@L30:dot", "h now holds a H."),
-            // Right: nothing here; q's own dot says it.
-            ("q.0@L137:dot", "q now holds a K."),
         ],
         ..PROGRAM
     },
@@ -1155,7 +1138,7 @@ pub const PROGRAMS: &[Program] = &[
     // L14, the rest of pair on L57, and nothing where all had moved out.
     Program {
         id: "edition2024/assignment_review_p4",
-        note: "the arm is `0 | 1`, so `match arm 1` reads as the pattern 1; and x is assigned before the branches come together",
+        note: "the arm is `0 | 1`, so `match arm 1` reads as the pattern 1",
         must_contain: &[
             ("a@L14:dot", "Before the second reassignment, Rust drops the old value in a."),
             ("a@L14:dot", "a receives the value moved from c."),
@@ -1174,8 +1157,6 @@ pub const PROGRAMS: &[Program] = &[
         known_wrong: &[
             // Right: "This line skips the 0 | 1 arm."
             ("guarded@L84-86:line", "This line skips code outside match arm 1."),
-            // Right: "When c and d are true, x now holds a Token. ..."; if d is false, x stays moved out.
-            ("x@L22:dot", "At the join, x may have been moved out. Only some incoming paths leave it initialized, so you can't read it. When c is true and d is true, x now holds a Token."),
         ],
         ..PROGRAM
     },
