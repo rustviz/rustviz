@@ -9,7 +9,6 @@ pub mod invariants;
 pub mod marks;
 pub mod oracle;
 pub mod svg;
-pub mod text_claims;
 pub mod workers;
 
 /// For a test binary whose expectations are V1 wording: its renders ask for

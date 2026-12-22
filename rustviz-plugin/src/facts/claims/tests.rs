@@ -763,7 +763,7 @@ fn b7_drop_cuts() {
 #[test]
 fn carbon_aliases() {
     use crate::facts::body;
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rustviz-lib/tests/fixtures/text_claims/fam1_alias.rs");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fam1_alias.rs");
     let mut checked = 0;
     compile(path, |tcx, f| {
         let i = match f.func.as_str() {

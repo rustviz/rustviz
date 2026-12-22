@@ -8,7 +8,7 @@ use std::{
     sync::OnceLock,
 };
 
-pub const DRIVER: &str = concat!(include_str!("../../fixtures/text_claims/extract.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/operands.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/alias.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/identity.rs"));
+pub const DRIVER: &str = concat!(include_str!("../../fixtures/holders/extract.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/operands.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/alias.rs"), include_str!("../../../../rustviz-plugin/src/text_oracle/identity.rs"));
 
 pub fn compiler(tc: &str) -> Result<Command, String> {
     static BIN: OnceLock<Result<(PathBuf, PathBuf), String>> = OnceLock::new();
@@ -34,7 +34,7 @@ pub fn compiler(tc: &str) -> Result<Command, String> {
                 .arg(root.join("lib"))
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/tests/fixtures/text_claims/extract.rs"
+                    "/tests/fixtures/holders/extract.rs"
                 ))
                 .arg("-o")
                 .arg(&bin))?;
