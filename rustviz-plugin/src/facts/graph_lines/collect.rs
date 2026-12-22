@@ -172,7 +172,7 @@ fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
                 match body[at.block].statements.get(at.statement_index) {
                     Some(s) if matches!(s.kind, StatementKind::StorageDead(l) if l == local) => {}
                     Some(_) => work.push(at.successor_within_block()),
-                    None => work.extend(body[at.block].terminator().successors().map(|b| b.start_location())),
+                    None => work.extend(View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location())),
                 }
             }
         }

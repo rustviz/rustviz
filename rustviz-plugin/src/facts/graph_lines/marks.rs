@@ -40,7 +40,8 @@ impl Meaning {
 /// What a line in one of the states of `lines` shows.
 fn shows(state: &str) -> Shows {
     let state = seen(state);
-    if state == NOTHING || state == "soon" || state.starts_with("maybe") || state.starts_with("partly") { return Shows::NoValue; }
+    if state == NOTHING || state == "soon" || state.starts_with("maybe") { return Shows::NoValue; }
+    if state.starts_with("partly") { return Shows::Partly; }
     if state.ends_with("+mut") { Shows::Lent } else if state.ends_with("+shared") { Shows::ReadOnly } else { Shows::All }
 }
 
