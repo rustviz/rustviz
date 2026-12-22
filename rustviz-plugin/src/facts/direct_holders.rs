@@ -100,7 +100,7 @@ pub(super) fn operand_place<'tcx>(
         (AggregateKind::Adt(_, variant, ..), TyKind::Adt(def, args)) if !def.is_union() => {
             let v = def.variant(*variant);
             let base = if def.is_enum() { tcx.mk_place_downcast(place, *def, *variant) } else { place };
-            Some(tcx.mk_place_field(base, f, v.fields.get(f)?.ty(tcx, args)))
+            Some(tcx.mk_place_field(base, f, crate::portable::field_ty(tcx, body, v.fields.get(f)?, args)))
         }
         (AggregateKind::Array(_), TyKind::Array(_, len)) => {
             Some(element(tcx, place, f.index() as u64, len.try_to_target_usize(tcx)?))
@@ -121,6 +121,7 @@ pub(super) fn reference_slots<'tcx>(
 ) {
     fn visit<'tcx>(
         tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
         place: Place<'tcx>,
         ty: Ty<'tcx>,
         offsets: &BTreeMap<u64, BTreeSet<u64>>,
@@ -138,22 +139,22 @@ pub(super) fn reference_slots<'tcx>(
         match ty.kind() {
             TyKind::Tuple(fields) => {
                 for (f, ty) in fields.iter().enumerate() {
-                    visit(tcx, tcx.mk_place_field(place, FieldIdx::from_usize(f), ty), ty, offsets, parents, out);
+                    visit(tcx, body, tcx.mk_place_field(place, FieldIdx::from_usize(f), ty), ty, offsets, parents, out);
                 }
             }
             TyKind::Adt(def, args) if !def.is_union() && !def.is_box() => {
                 for (v, variant) in def.variants().iter_enumerated() {
                     let base = if def.is_enum() { tcx.mk_place_downcast(place, *def, v) } else { place };
                     for (f, field) in variant.fields.iter_enumerated() {
-                        let ty = field.ty(tcx, args);
-                        visit(tcx, tcx.mk_place_field(base, f, ty), ty, offsets, parents, out);
+                        let ty = crate::portable::field_ty(tcx, body, field, args);
+                        visit(tcx, body, tcx.mk_place_field(base, f, ty), ty, offsets, parents, out);
                     }
                 }
             }
             TyKind::Array(ty, len) => {
                 if let Some(len) = len.try_to_target_usize(tcx) {
                     for &offset in offsets.get(&len).into_iter().flatten() {
-                        visit(tcx, element(tcx, place, offset, len), *ty, offsets, parents, out);
+                        visit(tcx, body, element(tcx, place, offset, len), *ty, offsets, parents, out);
                     }
                 }
             }
@@ -161,7 +162,7 @@ pub(super) fn reference_slots<'tcx>(
         }
         parents.pop();
     }
-    visit(tcx, place, decl_place_ty(tcx, body, place), offsets, &mut Vec::new(), out);
+    visit(tcx, body, place, decl_place_ty(tcx, body, place), offsets, &mut Vec::new(), out);
 }
 
 impl<'tcx> DirectHolders<'_, 'tcx> {

@@ -560,7 +560,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
                 .non_enum_variant()
                 .fields
                 .iter()
-                .map(|fd| (fd.ty(tcx, args), tcx.visibility(fd.did).is_accessible_from(here, tcx)))
+                .map(|fd| (crate::portable::field_ty(tcx, body, fd, args), tcx.visibility(fd.did).is_accessible_from(here, tcx)))
                 .collect(),
             TyKind::Tuple(tys) => tys.iter().map(|t| (t, true)).collect(),
             _ => continue,

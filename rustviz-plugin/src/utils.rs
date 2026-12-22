@@ -350,6 +350,21 @@ pub fn sanitize_source_line(line: &str) -> String {
   line.replace([MARK_OPEN, MARK_CLOSE], "\u{FFFD}")
 }
 
+/// `panel` without the characters XML has no way to write (a form feed or
+/// another control character in the student's source, U+FFFF): one of them
+/// makes the panel broken XML, an error where a page loads it as a file, as
+/// mdBook's do. A control character is shown as
+/// its picture (`␌`), anything else as U+FFFD.
+pub fn xml_chars(panel: String) -> String {
+  let illegal = |c: char| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}');
+  if !panel.contains(illegal) { return panel; }
+  panel.chars().map(|c| match c {
+    c if !illegal(c) => c,
+    c if c < ' ' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{FFFD}'),
+    _ => '\u{FFFD}',
+  }).collect()
+}
+
 /// Merge a set of annotations of the same source line into a single line
 /// that contains every annotation's marker-delimited wrappers.
 ///

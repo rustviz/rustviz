@@ -625,8 +625,8 @@ pub fn register_body<'tcx>(
                                         pointee,
                                     ),
                                     rc: rc_kind(tcx, pointee),
-                                    rc_inside: rc_inside_kind(tcx, pointee),
-                                    holds: holds_phrase(tcx, pointee),
+                                    rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), pointee),
+                                    holds: holds_phrase(tcx, typing_env(tcx, owner_id), pointee),
                                     ..Default::default()
                                 };
                                 let rap = ResourceAccessPoint::Owner(owner);
@@ -853,8 +853,8 @@ pub fn register_body<'tcx>(
             is_static: true,
             static_def: Some(def),
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         });
         drawing.timelines.insert(hash, Timeline { resource_access_point: rap });
@@ -1010,9 +1010,9 @@ fn register_local_column<'tcx>(
             union_drop,
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             is_box,
             holds_borrow: false,
         })
@@ -1063,8 +1063,8 @@ fn register_local_column<'tcx>(
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             holds_borrow,
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         })
     };
@@ -1321,9 +1321,9 @@ fn register_member_columns<'tcx>(
                 union_drop,
                 is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
                 rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, field_ty),
-                rc_inside: rc_inside_kind(tcx, field_ty),
-                holds: holds_phrase(tcx, field_ty),
+                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
                 is_box: false,
                 holds_borrow,
             })
@@ -1423,9 +1423,9 @@ fn register_temp_member_columns<'tcx>(
                 union_drop,
                 is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
                 rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, field_ty),
-                rc_inside: rc_inside_kind(tcx, field_ty),
-                holds: holds_phrase(tcx, field_ty),
+                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
+                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
                 is_box: false,
                 holds_borrow: false,
             })
@@ -1509,9 +1509,9 @@ fn register_temp_column<'tcx>(
             union_drop,
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             is_box: false,
             holds_borrow: false,
         })
@@ -1531,8 +1531,8 @@ fn register_temp_column<'tcx>(
             is_manually_drop: ty_is_manually_drop(tcx, ty),
             is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
             rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, ty),
-            holds: holds_phrase(tcx, ty),
+            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
+            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
             ..Default::default()
         })
     };

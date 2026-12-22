@@ -708,7 +708,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 _ if ty.is_box() => work.push((self.tcx.mk_place_deref(p), seen)),
                 rustc_middle::ty::Adt(adt, args) if !adt.is_enum() => {
                     for (i, field) in adt.non_enum_variant().fields.iter_enumerated() {
-                        work.push((p.project_deeper(&[ProjectionElem::Field(i, field.ty(self.tcx, args))], self.tcx), seen.clone()));
+                        work.push((p.project_deeper(&[ProjectionElem::Field(i, crate::portable::field_ty(self.tcx, self.body, field, args))], self.tcx), seen.clone()));
                     }
                 }
                 _ => {}

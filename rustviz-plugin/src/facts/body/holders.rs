@@ -703,7 +703,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                 match ty.kind() {
                     TyKind::Tuple(tys) => tys.get(index.index()).copied(),
                     TyKind::Adt(def, args) if def.is_struct() =>
-                        def.non_enum_variant().fields.get(*index).map(|fd| fd.ty(tcx, args)),
+                        def.non_enum_variant().fields.get(*index).map(|fd| crate::portable::field_ty(tcx, body, fd, args)),
                     _ => None,
                 }
             }) else { continue };

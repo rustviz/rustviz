@@ -13,7 +13,7 @@ use super::call_relationships::{Projection, project, projection};
 /// is untouched even when its lifetimes accept the argument's loan.
 pub(super) fn no_indirect_writes(tcx: TyCtxt<'_>, def: DefId) -> bool {
     let Some(local) = def.as_local() else { return false };
-    if !tcx.is_mir_available(def) || tcx.trait_of_assoc(def).is_some() { return false; }
+    if !crate::portable::has_body(tcx, local) || tcx.trait_of_assoc(def).is_some() { return false; }
     let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;
     let block = &body[START_BLOCK];
     matches!(block.terminator().kind, TerminatorKind::Return) && block.statements.iter().all(|st| match &st.kind {
@@ -333,7 +333,7 @@ fn stores<'tcx>(tcx: TyCtxt<'tcx>, def: DefId, active: &mut std::collections::Ha
         return BTreeSet::from([Store { destination: 0, projection: Vec::new(), source: 1, through_source: None, replaces: false, guaranteed: true, iterator, exact: !iterator }]);
     }
     let Some(local) = def.as_local() else { return BTreeSet::new() };
-    if !tcx.is_mir_available(def) || !active.insert(def) {
+    if !crate::portable::has_body(tcx, local) || !active.insert(def) {
         return BTreeSet::new();
     }
     let body = &crate::portable::get_body_with_borrowck_facts(tcx, local).body;

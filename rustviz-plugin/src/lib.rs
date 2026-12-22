@@ -163,6 +163,12 @@ impl rustc_driver::Callbacks for RVCallbacks {
     fn config(&mut self, config: &mut rustc_interface::Config) {
       // You MUST configure rustc to ensure `get_body_with_borrowck_facts` will work.
       config.override_queries = Some(portable::override_queries);
+      // The plugin runs with `--allow warnings`, so a warning that an
+      // `#[expect(..)]` waits for may never come. That mustn't fail a crate
+      // that denies unfulfilled expectations and that plain rustc accepts.
+      config.lint_caps.insert(
+        rustc_session::lint::LintId::of(rustc_session::lint::builtin::UNFULFILLED_LINT_EXPECTATIONS),
+        rustc_session::lint::Level::Allow);
     }
 
     fn after_analysis<'tcx>(

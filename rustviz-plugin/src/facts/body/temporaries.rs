@@ -11,7 +11,7 @@ fn member_places<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
     let fields = match *ty.kind() {
         TyKind::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
         TyKind::Adt(def, args) if def.is_struct() && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
-            def.non_enum_variant().fields.iter().map(|field| field.ty(tcx, args)).collect(),
+            def.non_enum_variant().fields.iter().map(|field| crate::portable::field_ty(tcx, body, field, args)).collect(),
         _ => return,
     };
     for (index, ty) in fields.into_iter().enumerate() {
@@ -514,7 +514,7 @@ pub(super) fn has_glue<'tcx>(
             def.variants().iter_enumerated().filter(|(v, _)| active.is_none_or(|a| a == *v)).any(|(v, variant)| {
                 let base = if def.is_enum() { tcx.mk_place_downcast(place, def, v) } else { place };
                 variant.fields.iter_enumerated().any(|(i, f)|
-                    has_glue(tcx, rt, sites, after, tcx.mk_place_field(base, i, f.ty(tcx, args)), moved))
+                    has_glue(tcx, rt, sites, after, tcx.mk_place_field(base, i, crate::portable::field_ty(tcx, rt.body, f, args)), moved))
             })
         }
         TyKind::Array(_, n) => {
@@ -642,13 +642,13 @@ fn iterator_remainder<'tcx>(cx: &Cx<'_, 'tcx>, rt: &mut Flow<'_, '_, 'tcx>,
     if !tcx.is_lang_item(option.did(), rustc_hir::LangItem::Option) { return None; }
     let (index, variant) = option.variants().iter_enumerated()
         .find(|(_, v)| tcx.is_lang_item(v.def_id, rustc_hir::LangItem::OptionSome))?;
-    let ty = variant.fields[rustc_abi::FieldIdx::from_usize(0)].ty(tcx, args);
+    let ty = crate::portable::field_ty(tcx, cx.body, &variant.fields[rustc_abi::FieldIdx::from_usize(0)], args);
     let payload = tcx.mk_place_field(tcx.mk_place_downcast(place, option, index), 0usize.into(), ty);
     let fields: Vec<_> = match *ty.kind() {
         TyKind::Tuple(fields) => fields.iter().enumerate().map(|(i, ty)| (i.to_string(), ty)).collect(),
         TyKind::Adt(def, args) if def.is_struct() && !def.has_dtor(tcx)
             && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
-            def.non_enum_variant().fields.iter().map(|f| (f.name.to_string(), f.ty(tcx, args))).collect(),
+            def.non_enum_variant().fields.iter().map(|f| (f.name.to_string(), crate::portable::field_ty(tcx, cx.body, f, args))).collect(),
         _ => return None,
     };
     let mut left = Vec::new();
@@ -766,7 +766,7 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
                         let ty = p.ty(body, tcx).ty;
                         let fty = match ty.kind() {
                             TyKind::Tuple(fs) => fs[f.index()],
-                            TyKind::Adt(def, args) if def.is_struct() => def.non_enum_variant().fields[*f].ty(tcx, args),
+                            TyKind::Adt(def, args) if def.is_struct() => crate::portable::field_ty(tcx, body, &def.non_enum_variant().fields[*f], args),
                             _ => ty,
                         };
                         tcx.mk_place_field(p, *f, fty)

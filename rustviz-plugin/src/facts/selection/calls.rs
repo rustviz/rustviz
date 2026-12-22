@@ -7,7 +7,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
     pub(super) fn simple_store(&mut self, id: DefId, at: Location, args: &[Origin], drop: bool) -> Option<()> {
         if !id.is_local()
             || !matches!(self.tcx.def_kind(id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn)
-            || !self.tcx.is_mir_available(id)
+            || !crate::portable::has_body(self.tcx, id.expect_local())
         {
             return None;
         }

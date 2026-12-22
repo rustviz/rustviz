@@ -2,26 +2,25 @@
 //! reference-count note of an `Rc` / `Arc` / `Weak` (#373) or what else
 //! the drop drops (#542). Pure functions of the type, so the walk's RAPs
 //! and the fact layer (per `(body, local)`, `BodyModel::drop_notes`)
-//! share them.
+//! share them. `env` is the environment of the body the type occurs in: the
+//! bounds of its generics, without which rustc can't answer `needs_drop`
+//! for a `T::Item` or a `[T; N]`.
 
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::{Ty, TyCtxt, TypingEnv};
+use crate::expr_visitor_utils::needs_drop_in;
 use crate::svg_generator::data::{RcDrop, RcKind};
-
-fn needs_drop_mono<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-  crate::expr_visitor_utils::needs_drop_in(tcx, ty, rustc_middle::ty::TypingEnv::fully_monomorphized())
-}
 
 /// The parenthetical a drop of a value of type `ty` appends (the same as
 /// `ResourceAccessPoint::drop_note` for a RAP marked from `ty`): the
 /// reference-count note, else what its elements are, else empty.
-pub fn drop_note<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> crate::svg_generator::hover_messages::DropNote {
+pub fn drop_note<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> crate::svg_generator::hover_messages::DropNote {
   use crate::svg_generator::hover_messages::DropNote;
-  let rc = rc_fields_kind(tcx, ty).map(RcDrop::Fields)
-    .or_else(|| rc_inside_kind(tcx, ty))
+  let rc = rc_fields_kind(tcx, env, ty).map(RcDrop::Fields)
+    .or_else(|| rc_inside_kind(tcx, env, ty))
     .or_else(|| rc_kind(tcx, ty).map(RcDrop::Own));
   if rc.is_some() { return DropNote::after(crate::svg_generator::hover_messages::rc_drop_note(rc)); }
   if ty.ty_adt_def().is_some_and(|d| d.is_manually_drop()) { return DropNote::default(); }
-  holds_phrase(tcx, ty)
+  holds_phrase(tcx, env, ty)
     .map(|h| DropNote::holds(format!(" (including {})", crate::svg_generator::hover_messages::escape_tooltip_name(&h))))
     .unwrap_or_default()
 }
@@ -40,14 +39,14 @@ pub fn rc_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcKind> {
 /// `Some(k)` iff `ty` is a struct without a `Drop` impl whose fields
 /// that need drop are all `Rc`/`Arc`/`Weak`s of one kind `k` (at least
 /// one), so dropping it only lowers counts (#373).
-pub fn rc_fields_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcKind> {
+pub fn rc_fields_kind<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> Option<RcKind> {
   let adt = ty.ty_adt_def().filter(|d| d.is_struct())?;
   if adt.has_dtor(tcx) || adt.is_manually_drop() { return None; }
   let rustc_middle::ty::TyKind::Adt(_, args) = ty.kind() else { return None };
   let mut kind = None;
   for field in adt.all_fields() {
     let fty = field.ty(tcx, args);
-    if !needs_drop_mono(tcx, fty) { continue; }
+    if !needs_drop_in(tcx, fty, env) { continue; }
     let k = rc_kind(tcx, fty)?;
     if kind.is_some_and(|o| o != k) { return None; }
     kind = Some(k);
@@ -63,12 +62,12 @@ pub fn rc_fields_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcKind> {
 /// `BTreeMap` (which also free a buffer). Any other type that needs
 /// drop (a `String`, a user type, which may have its own `Drop`, a
 /// trait object, ...) makes the answer `None` (#373).
-pub fn rc_inside_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcDrop> {
+pub fn rc_inside_kind<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> Option<RcDrop> {
   use rustc_span::sym;
   use rustc_middle::ty::TyKind;
   struct Acc { kind: Option<RcKind>, count: usize, buffer: bool }
-  fn go<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, acc: &mut Acc, depth: usize) -> bool {
-    if !needs_drop_mono(tcx, ty) { return true; }
+  fn go<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>, acc: &mut Acc, depth: usize) -> bool {
+    if !needs_drop_in(tcx, ty, env) { return true; }
     if depth > 8 { return false; }
     if let Some(k) = rc_kind(tcx, ty) {
       if acc.kind.is_some_and(|o| o != k) { return false; }
@@ -77,8 +76,8 @@ pub fn rc_inside_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcDrop> {
       return true;
     }
     match ty.kind() {
-      TyKind::Tuple(ts) => ts.iter().all(|t| go(tcx, t, acc, depth + 1)),
-      TyKind::Array(t, _) => { acc.count += 1; go(tcx, *t, acc, depth + 1) }
+      TyKind::Tuple(ts) => ts.iter().all(|t| go(tcx, env, t, acc, depth + 1)),
+      TyKind::Array(t, _) => { acc.count += 1; go(tcx, env, *t, acc, depth + 1) }
       TyKind::Adt(def, args) => {
         let did = def.did();
         let item = |s| tcx.is_diagnostic_item(s, did);
@@ -88,14 +87,14 @@ pub fn rc_inside_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<RcDrop> {
         }
         if buffer { acc.buffer = true; }
         // Allocator / hasher arguments that need drop make it `Other`.
-        args.types().all(|t| go(tcx, t, acc, depth + 1))
+        args.types().all(|t| go(tcx, env, t, acc, depth + 1))
       }
       _ => false,
     }
   }
   if rc_kind(tcx, ty).is_some() { return None; }
   let mut acc = Acc { kind: None, count: 0, buffer: false };
-  if !go(tcx, ty, &mut acc, 0) { return None; }
+  if !go(tcx, env, ty, &mut acc, 0) { return None; }
   Some(RcDrop::Inside { kind: acc.kind?, many: acc.count > 1 || acc.buffer, buffer: acc.buffer })
 }
 
@@ -140,10 +139,10 @@ pub fn short_ty_name<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> String {
 /// (#542). `None` for anything else, including a collection of
 /// elements that need no drop (`Vec<i32>`). The count isn't known
 /// statically, so none is given.
-pub fn holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
+pub fn holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> Option<String> {
   use rustc_span::sym;
   use rustc_middle::ty::TyKind;
-  let needs = |t: Ty<'tcx>| needs_drop_mono(tcx, t);
+  let needs = |t: Ty<'tcx>| needs_drop_in(tcx, t, env);
   if !needs(ty) { return None; }
   let TyKind::Adt(def, args) = ty.kind() else {
     return match ty.kind() {
@@ -181,7 +180,7 @@ pub fn holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
       _ => None,
     };
   }
-  if def.is_enum() { return enum_holds_phrase(tcx, ty); }
+  if def.is_enum() { return enum_holds_phrase(tcx, env, ty); }
   None
 }
 
@@ -191,8 +190,7 @@ pub fn holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
 /// known statically, so say `, if any` when some variant holds none,
 /// and `, whichever variant it is` when every variant holds exactly
 /// one value of the same type. (#684)
-fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
-  let env = rustc_middle::ty::TypingEnv::fully_monomorphized();
+fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> Option<String> {
   let rustc_middle::ty::TyKind::Adt(def, args) = ty.kind() else { return None };
   let mut names: Vec<String> = Vec::new();
   let mut some_variant_empty = false;
@@ -200,7 +198,7 @@ fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
   for v in def.variants() {
     let held: Vec<String> = v.fields.iter()
       .map(|f| tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new(f.ty(tcx, args))))
-      .filter(|t| needs_drop_mono(tcx, *t))
+      .filter(|t| needs_drop_in(tcx, *t, env))
       .map(|t| if t.is_box() { "boxed value".to_owned() } else { short_ty_name(tcx, t) })
       .collect();
     if held.is_empty() { some_variant_empty = true; }

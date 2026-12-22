@@ -138,7 +138,7 @@ pub(crate) fn returns_self_field<'tcx>(
     func: &Operand<'tcx>,
 ) -> bool {
     let Some(def) = super::call_stores::resolved_callee(tcx, caller, func.const_fn_def()) else { return false };
-    if !def.is_local() || !tcx.is_mir_available(def) { return false; }
+    if !def.as_local().is_some_and(|d| crate::portable::has_body(tcx, d)) { return false; }
     let body = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
     if body.basic_blocks.len() != 1 { return false; }
     let block = &body[Location::START.block];
@@ -170,7 +170,7 @@ pub(crate) fn returns_self_field<'tcx>(
 /// The index of the argument returned directly by this function's MIR.
 /// A signature or an indirect callee cannot prove that value transfer.
 pub(super) fn returned_argument(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> Option<usize> {
-    if !def.is_local() || tcx.trait_of_assoc(def).is_some() || !tcx.is_mir_available(def) {
+    if tcx.trait_of_assoc(def).is_some() || !def.as_local().is_some_and(|d| crate::portable::has_body(tcx, d)) {
         return None;
     }
     let body = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;

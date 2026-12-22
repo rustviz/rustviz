@@ -1009,7 +1009,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     for (v, variant) in def.variants().iter_enumerated() {
                         let base = if def.is_enum() { p.project_deeper(&[ProjectionElem::Downcast(Some(variant.name), v)], self.tcx) } else { p };
                         for (i, field) in variant.fields.iter_enumerated() {
-                            work.push(base.project_deeper(&[ProjectionElem::Field(i, field.ty(self.tcx, args))], self.tcx));
+                            work.push(base.project_deeper(&[ProjectionElem::Field(i, crate::portable::field_ty(self.tcx, self.body, field, args))], self.tcx));
                         }
                     }
                 }

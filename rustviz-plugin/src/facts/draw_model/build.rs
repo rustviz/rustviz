@@ -6442,7 +6442,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
         column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
         drop_notes: facts.bindings.locals.keys()
-            .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
+            .map(|&l| (l, crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), body.local_decls[l].ty)))
             .filter(|(_, note)| !note.is_empty())
             .collect(),
         drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),

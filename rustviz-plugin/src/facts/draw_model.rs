@@ -7280,7 +7280,7 @@ pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &P
             (super::schema::EndProjection::Deref, _) => ty.builtin_deref(true)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Tuple(fields)) => *fields.get(*f)?,
             (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Adt(def, args)) if def.is_struct() =>
-                def.non_enum_variant().fields.iter().nth(*f)?.ty(tcx, args),
+                crate::portable::field_ty(tcx, body, def.non_enum_variant().fields.iter().nth(*f)?, args),
             _ => return None,
         };
     }

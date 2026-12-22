@@ -199,7 +199,7 @@ fn glue_paths<'tcx>(tcx:TyCtxt<'tcx>,body:&Body<'tcx>,moves:&MoveData<'tcx>,p:Pl
         let fields=match *ty.kind(){
             ty::Tuple(fields)=>fields.iter().collect::<Vec<_>>(),
             ty::Adt(def,args) if def.is_struct() && !def.has_dtor(tcx) =>
-                def.non_enum_variant().fields.iter().map(|f|f.ty(tcx,args)).collect(),
+                def.non_enum_variant().fields.iter().map(|f|crate::portable::field_ty(tcx,body,f,args)).collect(),
             _=>vec![],
         };
         if fields.is_empty() {
@@ -949,7 +949,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                     let parts=v.fields.iter_enumerated().flat_map(|(i,f)|{
                                         let child=p.project_deeper(&[
                                             ProjectionElem::Downcast(Some(v.name),idx),
-                                            ProjectionElem::Field(i,f.ty(tcx,args)),
+                                            ProjectionElem::Field(i,crate::portable::field_ty(tcx,b,f,args)),
                                         ],tcx);
                                         glue_paths(tcx,b,&moves,child)
                                     }).collect::<Vec<_>>();

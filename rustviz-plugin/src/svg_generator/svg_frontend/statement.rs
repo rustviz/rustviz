@@ -624,14 +624,15 @@ fn format_note(line: &str, terminate: bool) -> String {
     format!("{indent}{bullet}{out}")
 }
 
-/// Escape bare `<` and bare `&` (not already starting a valid XML entity) for
-/// `data-tooltip-text="..."` XML attribute values.
+/// Escape bare `<`, bare `"` and bare `&` (not already starting a valid XML
+/// entity) for `data-tooltip-text="..."` XML attribute values.
 pub(crate) fn escape_xml_attr(text: &str) -> String {
-    if !text.contains(['<', '&']) { return text.to_owned(); }
+    if !text.contains(['<', '&', '"']) { return text.to_owned(); }
     let mut out = String::with_capacity(text.len());
     for (i, ch) in text.char_indices() {
         match ch {
             '<' => out.push_str("&lt;"),
+            '"' => out.push_str("&quot;"),
             '&' if !starts_entity(&text[i..]) => out.push_str("&amp;"),
             _ => out.push(ch),
         }

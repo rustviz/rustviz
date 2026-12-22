@@ -32,7 +32,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput, PoloniusOutput};
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::mir::Body;
+use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt};
 use rustc_middle::util::Providers;
 
 /// The single compiler-session bridge required by rustc's bare-`fn` query/hook
@@ -44,6 +45,8 @@ use rustc_middle::util::Providers;
 struct CompilerSession {
   borrowck_facts: BTreeMap<u32, CapturedBody>,
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
+  /// Bodies rustc itself doesn't borrow-check (`has_body`).
+  unchecked: std::collections::BTreeSet<u32>,
 }
 
 struct CapturedBody {
@@ -55,6 +58,7 @@ thread_local! {
   static SESSION: RefCell<CompilerSession> = const { RefCell::new(CompilerSession {
     borrowck_facts: BTreeMap::new(),
     unreachable_built: BTreeMap::new(),
+    unchecked: std::collections::BTreeSet::new(),
   }) };
 }
 
@@ -73,6 +77,7 @@ pub(crate) fn clear_session() {
     let mut s = s.borrow_mut();
     s.borrowck_facts.clear();
     s.unreachable_built.clear();
+    s.unchecked.clear();
   });
 }
 
@@ -104,6 +109,16 @@ fn mir_borrowck(
   tcx: TyCtxt<'_>,
   def_id: LocalDefId,
 ) -> rustc_middle::queries::mir_borrowck::ProvidedValue<'_> {
+  // What rustc's own query skips: a body that failed earlier checks, and
+  // custom MIR (`#[custom_mir]`) written for a phase after borrow checking.
+  let skipped = {
+    let body = tcx.mir_promoted(def_id).0.borrow();
+    body.tainted_by_errors.is_some() || body.should_skip()
+  };
+  if skipped {
+    SESSION.with(|s| s.borrow_mut().unchecked.insert(def_id.local_def_index.as_u32()));
+    return (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_borrowck)(tcx, def_id);
+  }
   let bodies_with_facts = rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
     tcx,
     def_id,
@@ -126,6 +141,31 @@ fn mir_borrowck(
   let mut providers = Providers::default();
   rustc_borrowck::provide(&mut providers.queries);
   (providers.queries.mir_borrowck)(tcx, def_id)
+}
+
+/// The type of `field` in a value of its struct or enum with arguments
+/// `args`, as `body` sees it. A field can be declared with a type the
+/// program only names (`offsets: <Global<[u32; 2]> as DataBind>::Data`):
+/// a place made with that name panics in `Place::ty` at the next step
+/// (`d.offsets[0]`), so resolve it as rustc does for its own places.
+pub(crate) fn field_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, field: &ty::FieldDef, args: ty::GenericArgsRef<'tcx>) -> ty::Ty<'tcx> {
+  let declared = field.ty(tcx, args);
+  if !declared.has_aliases() { return declared; }
+  let env = ty::TypingEnv::non_body_analysis(tcx, body.source.def_id());
+  tcx.try_normalize_erasing_regions(env, ty::Unnormalized::new(declared)).unwrap_or(declared)
+}
+
+/// Whether `def_id` has a body `get_body_with_borrowck_facts` can give:
+/// not an `extern` block's fn, a trait's required method, a body rustc
+/// makes itself (an async closure's by-move twin), or one it doesn't
+/// borrow-check. `is_mir_available` is true for some of these.
+pub(crate) fn has_body(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  if matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::SyntheticCoroutineBody) || tcx.hir_maybe_body_owned_by(def_id).is_none() {
+    return false;
+  }
+  let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
+  let _ = tcx.mir_borrowck(root);
+  !SESSION.with(|s| s.borrow().unchecked.contains(&root.local_def_index.as_u32()))
 }
 
 /// Gets the MIR body and Polonius borrowck facts captured by `override_queries`
@@ -199,6 +239,15 @@ pub fn override_queries(_session: &rustc_session::Session, providers: &mut Provi
     let built = (rustc_interface::DEFAULT_QUERY_PROVIDERS.hooks.build_mir_inner_impl)(tcx, def);
     crate::facts::notes::record_built(tcx, def, &built);
     built
+  };
+  // While the lint `tail_expr_drop_order` is on (`#![deny(..)]` in the
+  // crate, before edition 2024), MIR carries a `BackwardIncompatibleDropHint`
+  // for it, on which rustc's own Polonius fact generation panics. Without
+  // the lint there is no such statement; nothing else in MIR changes.
+  providers.queries.lints_that_dont_need_to_run = |tcx, ()| {
+    let mut lints = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.lints_that_dont_need_to_run)(tcx, ());
+    lints.insert(rustc_session::lint::LintId::of(rustc_session::lint::builtin::TAIL_EXPR_DROP_ORDER));
+    lints
   };
   providers.queries.adt_drop_tys = |tcx, def_id| {
     if is_platform_sync(tcx, def_id) {

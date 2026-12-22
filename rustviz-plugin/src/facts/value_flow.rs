@@ -319,7 +319,7 @@ fn try_output_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, destination: Pla
     let field = rustc_abi::FieldIdx::from_usize(0);
     Some(destination.project_deeper(&[
         ProjectionElem::Downcast(Some(variant.name), index),
-        ProjectionElem::Field(field, variant.fields[field].ty(tcx, args)),
+        ProjectionElem::Field(field, crate::portable::field_ty(tcx, body, &variant.fields[field], args)),
     ], tcx))
 }
 

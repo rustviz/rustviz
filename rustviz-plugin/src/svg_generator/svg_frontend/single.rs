@@ -3019,7 +3019,8 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
                     (text, EffectKind::Drop)
                 }
                 crate::facts::Fact::TempDrop { what, remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
-                    (closure_drop_text(&format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), None, DropHow::Drops, *early_exit, line,
+                    (closure_drop_text(&format!("the temporary created by {}",
+                        crate::svg_generator::hover_messages::escape_tooltip_name(&crate::facts::draw_model::temporary_source_words(what))), None, DropHow::Drops, *early_exit, line,
                         every_run(ev.occurrence.at), &exits, &moves, false), EffectKind::TempDrop),
                 _ => continue,
             };
@@ -11364,7 +11365,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
             if let Some(def) = through(&a.0) {
                 let n = name(def);
                 let (text, kind) = if dropped == Some(def) {
-                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    let note = crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), a.0.ty(body, tcx).ty);
                     (format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign)
                 } else { (format!("{} is assigned a new {}", styled(&n), noun(a.0.ty(body, tcx).ty)), StaticKind::PlainAssign) };
                 push(row, def, text, kind);
@@ -11393,7 +11394,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     let StatementKind::Assign(a) = &st.kind else { continue };
                     if through(&a.0) != Some(def) { continue; }
                     let n = name(def);
-                    let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
+                    let note = crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), a.0.ty(body, tcx).ty);
                     push(line(st.source_info.span), def, format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign);
                 }
             }

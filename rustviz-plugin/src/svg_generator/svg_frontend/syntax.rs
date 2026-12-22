@@ -6,25 +6,27 @@
 //! code panel emits a line, those wrappers are already present and the
 //! rest of the line is HTML-escaped (`&amp;`, `&lt;`, `&gt;`).
 //!
-//! [`highlight`] walks one such already-annotated line, treats
-//! `<tspan …>…</tspan>` regions as opaque (passes them through
-//! verbatim), and wraps three additional token kinds in new `<tspan>`s:
+//! [`highlight`] wraps three additional token kinds in new `<tspan>`s and
+//! passes the existing `<tspan …>…</tspan>` regions through verbatim:
 //!
 //! - **Keywords** (`let`, `fn`, `mut`, …) get `class="kw"` (rendered
 //!   bold by the templates' CSS).
-//! - **Line comments** (`// …`) and **block comments** (`/* … */`,
-//!   including ones that span multiple lines) get `class="comment"`
-//!   (dark gray italic).
+//! - **Line comments** (`// …`) and **block comments** (`/* … */`) get
+//!   `class="comment"` (dark gray italic).
 //! - **String literals** (`"…"`, `r"…"`, `b"…"`, `r#"…"#`, …) get
-//!   `class="string"` (navy). Raw / byte / C prefixes are folded into
-//!   the same span so the prefix character is colored too.
+//!   `class="string"` (navy), their prefix included.
 //!
-//! Block-comment state crosses line boundaries via the `in_block_comment`
-//! flag — callers thread one mutable bool through their per-line loop.
-//! Nested block comments (`/* outer /* inner */ outer */`) close on the
-//! first `*/`; this is the only documented Rust grammar deviation.
+//! Where a comment or a string starts and ends is rustc's own lexer's
+//! answer, on the whole panel's text without its markup. (Reading one
+//! annotated line at a time took the quote that ends a string begun on an
+//! earlier line, or the one in `'"'`, for the start of a string, and went on
+//! into the markup: broken XML, an error where a page loads the SVG as
+//! a file, as mdBook's do.)
 //! Number / char literals aren't styled (intentionally — too noisy on
 //! teaching snippets that are mostly numeric examples).
+
+use rustc_lexer::{tokenize, FrontmatterAllowed, LiteralKind, TokenKind};
+use std::ops::Range;
 
 /// Reserved words plus contextual keywords. Picked to match what
 /// `rustc_lexer` treats as a keyword token, minus the truly obscure
@@ -38,222 +40,151 @@ const KEYWORDS: &[&str] = &[
     "union", "unsafe", "use", "where", "while",
 ];
 
-/// Wrap Rust keywords / comments / string literals in classed `<tspan>`s,
-/// leaving the line's existing `<tspan data-hash="…">` and
-/// `<tspan class="fn" …>` wrappers untouched.
-///
-/// `in_block_comment` is the running state of an open `/* … */` from a
-/// previous line. Set it to `false` for the first line and pass the same
-/// `&mut bool` to every subsequent call so a multi-line block comment
-/// stays styled across the whole span.
-pub fn highlight(line: &str, in_block_comment: &mut bool) -> String {
-    let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len() + 32);
-    let mut i = 0;
+#[derive(Clone, Copy, PartialEq)]
+enum Class { Comment, Str }
 
-    // We entered this line still inside a `/* … */` from above. Emit
-    // everything up to (and including) the closing `*/` — or the entire
-    // line, if it doesn't close here — as a comment span.
-    if *in_block_comment {
-        out.push_str("<tspan class=\"comment\">");
-        if let Some(end_off) = line.find("*/") {
-            let end = end_off + 2;
-            out.push_str(&line[..end]);
-            out.push_str("</tspan>");
-            *in_block_comment = false;
-            i = end;
-        } else {
-            out.push_str(line);
-            out.push_str("</tspan>");
-            return out;
+impl Class {
+    fn open(self) -> &'static str {
+        match self {
+            Class::Comment => "<tspan class=\"comment\">",
+            Class::Str => "<tspan class=\"string\">",
         }
     }
+}
 
-    while i < bytes.len() {
-        // Pass annotation tspans through verbatim. The plugin only
-        // emits flat `<tspan …>name</tspan>` (no nesting), so a
-        // forward scan to the matching `</tspan>` is safe.
-        if line[i..].starts_with("<tspan") {
-            if let Some(end) = find_close_tspan(&line[i..]) {
-                out.push_str(&line[i..i + end]);
-                i += end;
-                continue;
+/// Wrap the keywords, comments and string literals of the panel's lines in
+/// classed `<tspan>`s, leaving their existing `<tspan data-hash="…">` and
+/// `<tspan class="fn" …>` wrappers untouched.
+pub fn highlight(lines: &[String]) -> Vec<String> {
+    let mut text = String::new();
+    let starts: Vec<usize> = lines.iter().map(|line| {
+        let start = text.len();
+        push_plain(&mut text, line);
+        text.push('\n');
+        start
+    }).collect();
+    let spans = classes(&text);
+    lines.iter().zip(starts).map(|(line, start)| highlight_line(line, start, &spans)).collect()
+}
+
+/// The comments and string literals of `text`, in order.
+fn classes(text: &str) -> Vec<(Range<usize>, Class)> {
+    let mut at = 0;
+    tokenize(text, FrontmatterAllowed::No).filter_map(|token| {
+        let start = at;
+        at += token.len as usize;
+        match token.kind {
+            TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => Some((start..at, Class::Comment)),
+            TokenKind::Literal { kind, suffix_start } if matches!(kind,
+                LiteralKind::Str { .. } | LiteralKind::ByteStr { .. } | LiteralKind::CStr { .. }
+                    | LiteralKind::RawStr { .. } | LiteralKind::RawByteStr { .. } | LiteralKind::RawCStr { .. }) =>
+                Some((start..start + suffix_start as usize, Class::Str)),
+            _ => None,
+        }
+    }).collect()
+}
+
+/// The next piece of an annotated line: a whole `<tspan …>…</tspan>`, an
+/// entity, or one character. The annotation pass only emits flat tspans.
+fn piece(line: &str) -> &str {
+    let end = if line.starts_with("<tspan") { find_close_tspan(line) }
+        else if line.starts_with('&') { line.find(';').map(|i| i + 1) }
+        else { None };
+    &line[..end.unwrap_or_else(|| line.chars().next().map_or(0, char::len_utf8))]
+}
+
+/// `annotated` as the student wrote it: no markup, `&lt;` as `<`.
+fn push_plain(out: &mut String, mut annotated: &str) {
+    while !annotated.is_empty() {
+        let p = piece(annotated);
+        match p {
+            "&amp;" => out.push('&'),
+            "&lt;" => out.push('<'),
+            "&gt;" => out.push('>'),
+            _ if p.starts_with("<tspan") => {
+                let (from, to) = (p.find('>').unwrap_or(0) + 1, p.len() - "</tspan>".len());
+                push_plain(out, &p[from..to]);
             }
-            // Malformed tag — bail, emit rest as-is.
-            out.push_str(&line[i..]);
-            return out;
+            _ => out.push_str(p),
         }
+        annotated = &annotated[p.len()..];
+    }
+}
 
-        // Line comment: // through end of line.
-        if line[i..].starts_with("//") {
-            out.push_str("<tspan class=\"comment\">");
-            out.push_str(&line[i..]);
-            out.push_str("</tspan>");
-            return out;
-        }
+fn plain_len(annotated: &str) -> usize {
+    let mut plain = String::new();
+    push_plain(&mut plain, annotated);
+    plain.len()
+}
 
-        // Block comment: /* through */, possibly spanning lines.
-        if line[i..].starts_with("/*") {
-            if let Some(end_off) = line[i + 2..].find("*/") {
-                let end = i + 2 + end_off + 2;
-                out.push_str("<tspan class=\"comment\">");
-                out.push_str(&line[i..end]);
-                out.push_str("</tspan>");
-                i = end;
-                continue;
+/// One line, whose text starts at `at` in the text `spans` index.
+fn highlight_line(line: &str, mut at: usize, spans: &[(Range<usize>, Class)]) -> String {
+    let mut out = String::with_capacity(line.len() + 32);
+    let mut rest = line;
+    // (An empty line inside a block comment keeps its empty span.)
+    if rest.is_empty() && spans.iter().any(|(r, c)| *c == Class::Comment && r.start < at && at < r.end) {
+        return format!("{}</tspan>", Class::Comment.open());
+    }
+    let first = spans.partition_point(|(r, _)| r.end <= at);
+    let mut spans = spans[first..].iter().peekable();
+    while !rest.is_empty() {
+        while spans.next_if(|(r, _)| r.end <= at).is_some() {}
+        if let Some((range, class)) = spans.peek().filter(|(r, _)| r.contains(&at)) {
+            // The part of the comment or literal on this line.
+            let mut len = 0;
+            while at < range.end && len < rest.len() {
+                let p = piece(&rest[len..]);
+                at += plain_len(p);
+                len += p.len();
             }
-            // Unclosed on this line — emit the rest as a comment span
-            // and flag the next call so it picks up where we left off.
-            out.push_str("<tspan class=\"comment\">");
-            out.push_str(&line[i..]);
-            out.push_str("</tspan>");
-            *in_block_comment = true;
-            return out;
-        }
-
-        // Bare string literal (`"…"`). Backslash escapes are honored
-        // so a quote inside the string doesn't terminate it early.
-        if bytes[i] == b'"' {
-            let end = scan_string_body(bytes, i, /*is_raw=*/ false);
-            emit_string(&mut out, &line[i..end]);
-            i = end;
+            emit(&mut out, &rest[..len], *class);
+            rest = &rest[len..];
             continue;
         }
-
-        // Identifier — possibly a keyword, or possibly the prefix of a
-        // raw / byte / C string literal (`r"…"`, `b"…"`, `br"…"`,
-        // `r#"…"#`, …). Check the closed prefix set first so we color
-        // the prefix character as part of the string.
-        if line[i..].chars().next().is_some_and(is_ident_start) {
+        let len = if rest.starts_with(is_ident_start) {
             // Char-wise: an identifier can contain non-ASCII letters
             // (`größe`), and a keyword's letters inside one (`fürfn`)
             // aren't a keyword (#1160).
-            let j = line[i..]
-                .char_indices()
-                .find(|&(_, c)| !is_ident_continue(c))
-                .map_or(line.len(), |(k, _)| i + k);
-            let word = &line[i..j];
-
-            if matches!(word, "r" | "b" | "c" | "br" | "rb" | "cr")
-                && j < bytes.len()
-                && (bytes[j] == b'"' || bytes[j] == b'#')
-            {
-                let is_raw = word.contains('r');
-                if let Some(end) = try_prefixed_string(bytes, j, is_raw) {
-                    emit_string(&mut out, &line[i..end]);
-                    i = end;
-                    continue;
-                }
-            }
-
-            if KEYWORDS.contains(&word) {
+            let len = rest.find(|c| !is_ident_continue(c)).unwrap_or(rest.len());
+            if KEYWORDS.contains(&&rest[..len]) {
                 out.push_str("<tspan class=\"kw\">");
-                out.push_str(word);
+                out.push_str(&rest[..len]);
                 out.push_str("</tspan>");
             } else {
-                out.push_str(word);
+                out.push_str(&rest[..len]);
             }
-            i = j;
-            continue;
-        }
-
-        // Anything else — emit one char and advance.
-        let ch = line[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+            at += len;
+            len
+        } else {
+            let p = piece(rest);
+            out.push_str(p);
+            at += plain_len(p);
+            p.len()
+        };
+        rest = &rest[len..];
     }
-
     out
 }
 
-// The source has already been escaped. Literal '<' can only begin
-// markup here. Keep the annotations flat so the capture has its own
-// colour and the surrounding braces keep the string colour.
-fn emit_string(out: &mut String, mut literal: &str) {
-    const START: &str = "<tspan class=\"string\">";
-    out.push_str(START);
-    if literal.contains("<tspan data-hash=") && crate::text_oracle::v2::enabled() {
-        while let Some(pos) = literal.find("<tspan data-hash=") {
-            let Some(len) = find_close_tspan(&literal[pos..]) else { break };
-            out.push_str(&literal[..pos]);
-            out.push_str("</tspan>");
-            out.push_str(&literal[pos..pos + len]);
-            out.push_str(START);
-            literal = &literal[pos + len..];
+// The spans stay flat: a variable captured by a format string has its own
+// colour, and the literal around it keeps the string colour.
+fn emit(out: &mut String, mut source: &str, class: Class) {
+    if class == Class::Str && crate::text_oracle::v2::enabled() {
+        while let Some(pos) = source.find("<tspan data-hash=") {
+            let Some(len) = find_close_tspan(&source[pos..]) else { break };
+            if pos > 0 {
+                out.push_str(class.open());
+                out.push_str(&source[..pos]);
+                out.push_str("</tspan>");
+            }
+            out.push_str(&source[pos..pos + len]);
+            source = &source[pos + len..];
         }
+        if source.is_empty() { return; }
     }
-    out.push_str(literal);
+    out.push_str(class.open());
+    out.push_str(source);
     out.push_str("</tspan>");
-}
-
-/// Scan a non-raw string body starting at `start` (which points at the
-/// opening `"`). Honors `\"` and `\\` escapes. On an unterminated
-/// literal returns the end of the slice — the highlighter then just
-/// styles the whole tail of the line as a string, which is the least
-/// surprising fallback for a teaching snippet that's mid-edit.
-fn scan_string_body(bytes: &[u8], start: usize, is_raw: bool) -> usize {
-    debug_assert_eq!(bytes[start], b'"');
-    let mut j = start + 1;
-    while j < bytes.len() {
-        // Quotes delimiting an annotation attribute are not source.
-        if bytes[j..].starts_with(b"<tspan data-hash=") && crate::text_oracle::v2::enabled() {
-            if let Some(end) = bytes[j..].iter().position(|&b| b == b'>') {
-                j += end + 1;
-                continue;
-            }
-        }
-        if !is_raw && bytes[j] == b'\\' && j + 1 < bytes.len() {
-            j += 2;
-            continue;
-        }
-        if bytes[j] == b'"' {
-            return j + 1;
-        }
-        j += 1;
-    }
-    j
-}
-
-/// Scan a raw-string body that may have leading `#`s, starting at the
-/// first `#` or the opening `"`. Returns the end offset past the
-/// matching closer (`"` followed by N `#`s), or None if the input
-/// doesn't actually parse as a string literal here so the caller can
-/// fall back to identifier handling.
-fn try_prefixed_string(bytes: &[u8], start: usize, is_raw: bool) -> Option<usize> {
-    let mut hash_count = 0;
-    let mut q = start;
-    while q < bytes.len() && bytes[q] == b'#' {
-        hash_count += 1;
-        q += 1;
-    }
-    // Hashes only legal in raw strings.
-    if hash_count > 0 && !is_raw {
-        return None;
-    }
-    if q >= bytes.len() || bytes[q] != b'"' {
-        return None;
-    }
-    if hash_count == 0 {
-        return Some(scan_string_body(bytes, q, is_raw));
-    }
-    // r#"…"# — scan to a closing `"` followed by N `#`s.
-    let mut j = q + 1;
-    while j < bytes.len() {
-        if bytes[j] == b'"' {
-            let mut all = true;
-            for k in 0..hash_count {
-                if j + 1 + k >= bytes.len() || bytes[j + 1 + k] != b'#' {
-                    all = false;
-                    break;
-                }
-            }
-            if all {
-                return Some(j + 1 + hash_count);
-            }
-        }
-        j += 1;
-    }
-    Some(j) // unterminated — emit to EOL
 }
 
 /// Given a slice starting with `<tspan`, find the byte offset *past*
@@ -279,7 +210,10 @@ mod tests {
     use super::*;
 
     fn hl(line: &str) -> String {
-        highlight(line, &mut false)
+        highlight(&[line.to_owned()]).remove(0)
+    }
+    fn hl_lines(text: &str) -> Vec<String> {
+        highlight(&text.lines().map(str::to_owned).collect::<Vec<_>>())
     }
 
     #[test]
@@ -356,29 +290,48 @@ mod tests {
     // --- Multi-line block comments ---
 
     #[test]
-    fn block_comment_open_sets_state_and_styles_rest_of_line() {
-        let mut state = false;
-        let h = highlight("let x = 5; /* start", &mut state);
-        assert!(h.contains(r#"<tspan class="comment">/* start</tspan>"#), "got: {}", h);
-        assert!(h.contains("<tspan class=\"kw\">let</tspan>"));
-        assert!(state, "in_block_comment should be set after unclosed /*");
+    fn a_block_comment_goes_on_over_lines() {
+        let h = hl_lines("let x = 5; /* start\n    middle line\n\nend */ let y = 6;");
+        assert_eq!(h, [
+            r#"<tspan class="kw">let</tspan> x = 5; <tspan class="comment">/* start</tspan>"#,
+            r#"<tspan class="comment">    middle line</tspan>"#,
+            r#"<tspan class="comment"></tspan>"#,
+            r#"<tspan class="comment">end */</tspan> <tspan class="kw">let</tspan> y = 6;"#,
+        ]);
+        // Rust's block comments nest.
+        assert_eq!(hl("/* a /* b */ let */ let"), r#"<tspan class="comment">/* a /* b */ let */</tspan> <tspan class="kw">let</tspan>"#);
+    }
+
+    // --- Quotes that open no string (broken XML before) ---
+
+    #[test]
+    fn a_string_goes_on_over_lines() {
+        let h = hl_lines("let s = \"a \\\n  let b\"; let <tspan data-hash=\"1\">t</tspan> = 1;");
+        assert_eq!(h, [
+            "<tspan class=\"kw\">let</tspan> s = <tspan class=\"string\">\"a \\</tspan>",
+            "<tspan class=\"string\">  let b\"</tspan>; <tspan class=\"kw\">let</tspan> <tspan data-hash=\"1\">t</tspan> = 1;",
+        ]);
     }
 
     #[test]
-    fn block_comment_continuation_line_is_all_comment() {
-        let mut state = true;
-        let h = highlight("    middle line", &mut state);
-        assert_eq!(h, r#"<tspan class="comment">    middle line</tspan>"#);
-        assert!(state, "still inside the block comment");
+    fn a_quote_character_opens_no_string() {
+        for quote in ["'\"'", "b'\"'", "'\\\"'"] {
+            let line = format!("f({quote}, <tspan data-hash=\"1\">t</tspan>);");
+            assert_eq!(hl(&line), line);
+        }
     }
 
     #[test]
-    fn block_comment_close_clears_state_and_resumes_highlighting() {
-        let mut state = true;
-        let h = highlight("end */ let y = 6;", &mut state);
-        assert!(h.contains(r#"<tspan class="comment">end */</tspan>"#), "got: {}", h);
-        assert!(h.contains("<tspan class=\"kw\">let</tspan>"));
-        assert!(!state, "in_block_comment should clear after */");
+    fn a_variable_in_a_format_string_keeps_its_own_span() {
+        if !crate::text_oracle::v2::enabled() { return; }
+        assert_eq!(hl(r#""a {<tspan data-hash="1">t</tspan>}";"#),
+            r#"<tspan class="string">"a {</tspan><tspan data-hash="1">t</tspan><tspan class="string">}"</tspan>;"#);
+    }
+
+    #[test]
+    fn escaped_text_is_read_as_written() {
+        assert_eq!(hl(r#"a &lt; b &amp;&amp; "&lt;\"&gt;" // &amp;"#),
+            r#"a &lt; b &amp;&amp; <tspan class="string">"&lt;\"&gt;"</tspan> <tspan class="comment">// &amp;</tspan>"#);
     }
 
     // --- Prefixed string literals ---
@@ -416,10 +369,7 @@ mod tests {
 
     #[test]
     fn raw_string_inside_does_not_apply_backslash_escape() {
-        // In r"a\"b", the backslash is literal — the string ends at the first `"` after `a\`.
-        // So the literal should be `r"a\"`, then `b";` is left as-is (a stray `b"` won't be
-        // matched as a prefixed string because it lacks a closing quote on this line — fall
-        // back to "longest valid string" semantics).
+        // In r"a\", the backslash is literal: the string ends at the next `"`.
         let h = hl(r#"let s = r"a\";"#);
         assert!(h.contains(r#"<tspan class="string">r"a\"</tspan>"#), "got: {}", h);
     }
