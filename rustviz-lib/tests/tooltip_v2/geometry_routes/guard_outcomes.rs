@@ -285,3 +285,71 @@ fn guard_changes_reference_via_call() {
         },
     );
 }
+
+#[test]
+fn guard_stores_before_empty_fallback() {
+    inspect_turn(
+        "guard_stores_before_empty_fallback",
+        include_str!("../../../../rustviz-plugin/tests/fubatch2_guard_ref_arm_lanes.rs"),
+        |d| {
+            crossing(
+                d,
+                "t@L6:dot:static_reacquire",
+                "t@L7:dot:branch_join",
+                false,
+            );
+            crossing(d, "s@L6:dot:static_lend", "s@L7:dot:branch_join", false);
+            crossing(d,"r@L6:dot:static_die+static_lend+static_borrow+acquire+static_reacquire+conditional_release","r@L7:dot:guard_fail",false);
+        },
+    );
+}
+
+#[test]
+fn guard_copies_before_fallback_read() {
+    inspect_turn(
+        "guard_copies_before_fallback_read",
+        include_str!("../../../../rustviz-plugin/tests/fubatch2_guard_copies_ref_1068.rs"),
+        |d| {
+            let key = "r@L7:dot:static_die+static_lend+static_borrow+acquire+static_reacquire+conditional_release";
+            let to = "r@L8:dot:static_lend+loan_end+static_die+static_reacquire";
+            let a = decision_point(d, key);
+            let b = decision_point(d, to);
+            let h = port_id(d, key).attribute("data-hash").unwrap();
+            let edges = d
+                .descendants()
+                .filter(|n| n.has_tag_name("line") && n.attribute("data-hash") == Some(h))
+                .map(|n| {
+                    (
+                        (coord(n, "x1"), coord(n, "y1")),
+                        (coord(n, "x2"), coord(n, "y2")),
+                    )
+                })
+                .collect::<Vec<_>>();
+            // On Some the guard stores a reborrow before testing its length.
+            // None also reaches the print, without executing that assignment.
+            let close = |x: (f64, f64), y: (f64, f64)| (x.0 - y.0).hypot(x.1 - y.1) < 2.;
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|(x, y)| close(*x, a) && close(*y, b))
+                    .count(),
+                2,
+                "both sides of the failed test reach the read"
+            );
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|(x, y)| (x.0 - b.0).abs() < 2. && x.1 < b.1 - 8. && close(*y, b))
+                    .count(),
+                2,
+                "a pattern mismatch still goes directly to the read"
+            );
+            crossing(
+                d,
+                "t@L7:dot:static_reacquire",
+                "t@L8:dot:static_reacquire+branch_join",
+                false,
+            );
+        },
+    );
+}

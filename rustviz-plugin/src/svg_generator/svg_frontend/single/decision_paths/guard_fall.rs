@@ -4,6 +4,9 @@
 use super::*;
 use rustc_middle::mir::BasicBlock;
 
+#[path = "guard_read.rs"]
+mod guard_read;
+
 #[path = "guard_lenders.rs"]
 mod guard_lenders;
 
@@ -285,6 +288,17 @@ pub(super) fn route(
     lines: &mut Vec<(Point, Point)>,
     bodies: &[SingleBody],
 ) {
+    for read in dots.iter().filter(|d| {
+        !d.dead
+            && !d.exit_spur
+            && d.events.contains(&"static_lend")
+            && d.events.contains(&"loan_end")
+            && d.events.contains(&"static_die")
+    }) {
+        if let Some(b) = bodies.iter().find(|b| b.function.body.index == read.body) {
+            guard_read::route(b, dots, read, strokes, lines);
+        }
+    }
     for t in dots.iter().filter(|d| {
         !d.dead
             && !d.exit_spur
