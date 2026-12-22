@@ -50,7 +50,7 @@ fn inert<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, value: Ty<'tcx>) -> bool {
                 }
                 work.extend(substs.types());
                 for variant in adt.variants().iter() {
-                    work.extend(variant.fields.iter().map(|f| f.ty(tcx, substs)));
+                    work.extend(variant.fields.iter().map(|f| crate::facts::type_parts::field_ty(tcx, body, f, substs)));
                 }
             }
             ty::Closure(_, args) => work.extend(args.as_closure().upvar_tys().iter()),

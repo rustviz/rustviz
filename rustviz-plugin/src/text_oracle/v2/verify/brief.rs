@@ -79,7 +79,7 @@ fn read_only(c: &Compiler<'_, '_>, id: &PlaceId) -> bool {
     // Borrowck MIR can still contain region variables. Trait queries
     // may hash their input, so erase those regions first.
     let ty = c.tcx.erase_and_anonymize_regions(place.ty(c.mir, c.tcx).ty);
-    ty.is_freeze(c.tcx, c.mir.typing_env(c.tcx))
+    crate::facts::type_parts::is_freeze(c.tcx, c.mir, ty)
         && ty
             .walk()
             .filter_map(|arg| arg.as_type())
@@ -193,7 +193,7 @@ fn emptied<'tcx>(
                     if fields.iter_enumerated().any(|(index, f)| {
                         index != *taken
                             && c.tcx
-                                .erase_and_anonymize_regions(f.ty(c.tcx, args))
+                                .erase_and_anonymize_regions(crate::facts::type_parts::field_ty(c.tcx, c.mir, f, args))
                                 .needs_drop(c.tcx, env)
                     }) {
                         return None;

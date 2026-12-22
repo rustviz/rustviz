@@ -577,7 +577,7 @@ fn scope_array<'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Lo
                     // be empty without a move, the discriminant identifies it.
                     let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, rt.body.source.def_id());
                     let variants: Vec<_> = adt.variants().iter().filter(|v|
-                        v.fields.iter().all(|f| !f.ty(tcx, args).needs_drop(tcx, env))).collect();
+                        v.fields.iter().all(|f| !crate::facts::type_parts::field_ty(tcx, env, f, args).needs_drop(tcx, env))).collect();
                     if let [v] = &variants[..] { parts.absent_variant.push((label.clone(), v.name.to_string())); }
                 }
             }
@@ -609,7 +609,7 @@ fn payloads_gone<'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[
         TyKind::Adt(def, args) if !def.has_dtor(tcx) && !def.is_union() && !def.is_box() =>
             def.variants().iter_enumerated().all(|(v, variant)| {
                 let base = if def.is_enum() { tcx.mk_place_downcast(place, def, v) } else { place };
-                variant.fields.iter_enumerated().all(|(f, field)| field_empty(base, f, crate::portable::field_ty(tcx, body, field, args)))
+                variant.fields.iter_enumerated().all(|(f, field)| field_empty(base, f, crate::facts::type_parts::field_ty(tcx, body, field, args)))
             }),
         TyKind::Tuple(fields) => fields.iter().enumerate().all(|(i, ty)| field_empty(place, rustc_abi::FieldIdx::from_usize(i), ty)),
         _ => false,
@@ -685,7 +685,7 @@ fn staged_drop_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>)
     let TyKind::Adt(def, args) = *ty.kind() else { return StagedDrop::Value };
     if !def.is_enum() { return StagedDrop::Value; }
     let mut fields = def.variants().iter().flat_map(|variant|
-        variant.fields.iter().map(move |field| (variant.name, field.ty(tcx, args))))
+        variant.fields.iter().map(move |field| (variant.name, crate::facts::type_parts::field_ty(tcx, env, field, args))))
         .filter(|(_, ty)| ty.needs_drop(tcx, env));
     let Some((variant, payload_ty)) = fields.next() else { return StagedDrop::Value };
     if fields.next().is_some() || !always_needs_drop(tcx, payload_ty, env) { return StagedDrop::Value; }
@@ -2299,7 +2299,7 @@ pub(super) fn decl_place_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: P
                 TyKind::Tuple(tys) => tys.get(f.index()).copied().unwrap_or(fty),
                 TyKind::Adt(def, args) => {
                     let v = def.variant(variant.unwrap_or(rustc_abi::FIRST_VARIANT));
-                    v.fields.get(f).map_or(fty, |fd| crate::portable::field_ty(tcx, body, fd, args))
+                    v.fields.get(f).map_or(fty, |fd| crate::facts::type_parts::field_ty(tcx, body, fd, args))
                 }
                 _ => fty,
             },
@@ -2329,7 +2329,7 @@ fn const_kind(ty: rustc_middle::ty::Ty<'_>) -> FactBorrowKind {
 fn aggregate_field_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, k: &AggregateKind<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, f: rustc_abi::FieldIdx) -> Option<rustc_middle::ty::Ty<'tcx>> {
     match (k, ty.kind()) {
         (AggregateKind::Tuple, TyKind::Tuple(tys)) => tys.get(f.index()).copied(),
-        (AggregateKind::Adt(_, v, ..), TyKind::Adt(def, args)) => def.variant(*v).fields.get(f).map(|fd| crate::portable::field_ty(tcx, body, fd, args)),
+        (AggregateKind::Adt(_, v, ..), TyKind::Adt(def, args)) => def.variant(*v).fields.get(f).map(|fd| crate::facts::type_parts::field_ty(tcx, body, fd, args)),
         _ => None,
     }
 }
@@ -2359,7 +2359,7 @@ fn field_paths_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tc
         // (A struct of this crate: another crate's, `Box` among them, has
         // fields the source can't name.)
         TyKind::Adt(def, args) if def.is_struct() && def.did().is_local() => {
-            def.non_enum_variant().fields.iter_enumerated().map(|(f, fd)| (f, crate::portable::field_ty(tcx, body, fd, args))).collect()
+            def.non_enum_variant().fields.iter_enumerated().map(|(f, fd)| (f, crate::facts::type_parts::field_ty(tcx, body, fd, args))).collect()
         }
         TyKind::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (rustc_abi::FieldIdx::from_usize(i), t)).collect(),
         _ => return,

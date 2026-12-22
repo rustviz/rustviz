@@ -45,3 +45,29 @@ fn the_cli_prints_the_note_on_async_code() {
     assert_eq!(stderr.lines().filter(|l| *l == note).count(), 1, "{stderr}");
     assert!(!stderr.contains("warning: "), "{stderr}");
 }
+
+/// Whoever is sent the page alone sees what is missing from it as well.
+#[test]
+fn the_html_page_says_what_is_left_out() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("html_note");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, src, notes) in [
+        ("async", "async fn len(s: String) -> usize {\n    s.len()\n}\nfn main() {\n    drop(len(String::from(\"a\")));\n}\n",
+         &["<p class=\"rv-note\"><b>Note:</b> RustViz doesn't draw what happens inside async code.</p>"][..]),
+        ("plain", "fn main() {\n    let s = String::from(\"a\");\n    drop(s);\n}\n", &[]),
+    ] {
+        let input = dir.join(format!("{name}.rs"));
+        fs::write(&input, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rustviz"))
+            .arg("html")
+            .arg(&input)
+            .env("RV_RUNNER", "local")
+            .env_remove("RV3_TOOLTIP_V2")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let page = fs::read_to_string(dir.join(format!("{name}.html"))).unwrap();
+        let shown: Vec<_> = page.lines().map(str::trim).filter(|l| l.contains("class=\"rv-note\"") || l.contains("class=\"rv-warning\"")).collect();
+        assert_eq!(shown, notes, "{name}");
+    }
+}

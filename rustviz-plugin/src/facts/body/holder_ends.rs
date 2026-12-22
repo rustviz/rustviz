@@ -341,7 +341,7 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         let payload = match data.fields.raw.as_slice() {
             [] => VariantPayload::Empty,
             [field] => {
-                let ty = field.ty(tcx, args);
+                let ty = crate::facts::type_parts::field_ty(tcx, rt.body, field, args);
                 let (copy, needs_drop, _) = ty_info(ty);
                 if copy && ty.is_primitive() {
                     VariantPayload::Copy(ty.to_string())
@@ -496,7 +496,7 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
                     let covered = |i: usize| st.sub_moved.iter().any(|&ch| move_paths[ch].parent == Some(m)
                         && matches!(move_paths[ch].place.projection.last(), Some(ProjectionElem::Field(f, _)) if f.index() == i));
                     if def.non_enum_variant().fields.iter().enumerate()
-                        .any(|(i, fd)| ty_info(fd.ty(tcx, args)).1 && !covered(i)) {
+                        .any(|(i, fd)| ty_info(crate::facts::type_parts::field_ty(tcx, rt.body, fd, args)).1 && !covered(i)) {
                         continue;
                     }
                 }
@@ -660,7 +660,7 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         let product = |q:Place<'tcx>| {
             let TyKind::Adt(def,args)=*q.ty(&body.local_decls,tcx).ty.kind() else {return false};
             def.is_enum() && def.variants().iter().any(|v|
-                v.fields.len()>1 || v.fields.iter().any(|f|matches!(f.ty(tcx,args).kind(),TyKind::Tuple(..))))
+                v.fields.len()>1 || v.fields.iter().any(|f|matches!(crate::facts::type_parts::field_ty(tcx,rt.body,f,args).kind(),TyKind::Tuple(..))))
         };
         split.empty_product=empty_places.values().any(|(q,_)|*q==place) && product(place);
         for (empty_id, (empty_place, empty)) in empty_places.iter().filter(|(_, (p, _))| *p != place) {

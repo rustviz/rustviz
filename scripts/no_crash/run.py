@@ -3,7 +3,9 @@
 
 Each program is first compiled by plain rustc (`--emit=metadata`, never
 linked or run). What rustc rejects is `rejected` and not RustViz's
-business. The rest goes through the driver, one process per file.
+business. The rest goes through the driver, one process per file. Some errors
+rustc reports only in a build, while it generates code; what the driver stops
+at and a build rejects is `rejected` too.
 
 Outcomes: ok; no-words (drawn, but a warning says the explanations are
 missing and there are none); part-words (such a warning, some are there);
@@ -201,6 +203,13 @@ def main():
                 plain = r['cpu'] if r else 0
                 r = procs.run([str(driver), *args], tmp, env, 60)
                 kind, said = judge(r, a)
+                if kind == 'error':
+                    # `cargo check` accepts it; does a build, which generates
+                    # code? If not, the user gets that error anyway.
+                    build = [x.replace('--emit=metadata', '--emit=obj') for x in args]
+                    real = procs.run([f'{tc}/bin/rustc', *build], tmp, base, 60)
+                    if real['code']:
+                        kind, said = 'rejected', 'by a build, not by a check: ' + first_error(real['err'])
                 words = captions(r)
                 if a.keep:
                     p = a.keep / (name + '.json')

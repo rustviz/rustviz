@@ -10,6 +10,9 @@
 # IntoIterator trait; clippy can't ban those for hash types only.
 # FxHashMap / FxHashSet are std types with a fixed hasher, so they are
 # covered too (their order is the same every run but still arbitrary).
+#
+# The last three: what looks true of every type and function and isn't
+# (rustviz-plugin/src/facts/type_parts.rs, portable.rs `has_body`).
 disallowed-methods = [
   { path = "std::collections::HashMap::iter", reason = "random order (#211): sort, or use a BTreeMap / Vec" },
   { path = "std::collections::HashMap::iter_mut", reason = "random order (#211)" },
@@ -27,4 +30,7 @@ disallowed-methods = [
   { path = "std::collections::HashSet::difference", reason = "random order (#211); for a set use `&a | &b`, `&a - &b`, `&a & &b`" },
   { path = "std::collections::HashSet::intersection", reason = "random order (#211); for a set use `&a | &b`, `&a - &b`, `&a & &b`" },
   { path = "std::collections::HashSet::symmetric_difference", reason = "random order (#211); for a set use `&a | &b`, `&a - &b`, `&a & &b`" },
+  { path = "rustc_middle::ty::FieldDef::ty", reason = "may be the name of another type: use facts::type_parts::field_ty" },
+  { path = "rustc_middle::ty::TyCtxt::is_mir_available", reason = "true for bodies the borrow checker never sees: use portable::has_body" },
+  { path = "rustc_middle::ty::Ty::is_freeze", reason = "needs a lang item a #![no_core] program may lack: use facts::type_parts::is_freeze" },
 ]

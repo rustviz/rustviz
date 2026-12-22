@@ -149,7 +149,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         let choices = adt
             .variants()
             .iter_enumerated()
-            .filter(|(_, v)| !v.fields.iter().any(|field| field.ty(tcx, args).is_privately_uninhabited(tcx, env)));
+            .filter(|(_, v)| !v.fields.iter().any(|field| crate::facts::type_parts::field_ty(tcx, env, field, args).is_privately_uninhabited(tcx, env)));
         Some(choices.map(|(v, _)| adt.discriminant_for_variant(tcx, v).val).collect())
     };
     let mut actions = BTreeMap::new();
