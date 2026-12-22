@@ -158,9 +158,6 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         };
         let own: BTreeSet<Location> = own_root.map(|root| all.iter().copied().filter(|l| within(tcx, hir_of[l], root)).collect()).unwrap_or_default();
         // Its target.
-        // (Where the user wrote it. An incremental build also stores the item a
-        // span belongs to, on some spans and not on others.)
-        let bare = |span: rustc_span::Span| span.source_callsite().with_parent(None);
         let loop_of = |t: HirId| { let span = bare(tcx.hir_span(t)); x.loops.iter().position(|lp| bare(lp.span) == span) };
         let target = match e.kind {
             ExitKind::Continue => match e.target.and_then(loop_of) { Some(i) => ExitTarget::LoopHead(i), None => { unmapped.push((*e, "continue of no loop")); continue } },
@@ -358,4 +355,10 @@ pub(crate) fn route_samples<C>(x: &ExitInputs<'_, '_, C>, exits: &mut [ExitPoint
         out.push(RoutedSample { sample: index, route, exit: None });
     }
     out
+}
+
+/// Where the user wrote it. (An incremental build also stores the item a span
+/// belongs to, on some spans and not on others.)
+fn bare(span: rustc_span::Span) -> rustc_span::Span {
+    span.source_callsite().with_parent(None)
 }
