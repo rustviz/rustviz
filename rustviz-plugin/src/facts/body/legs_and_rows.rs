@@ -2123,6 +2123,21 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
             legs.samples.push(Sample { row, leg: path, boundary, input, output: point, effect });
         }
     }
+    // (Trial: a state on every edge. No sample, so the drawing keeps its own.)
+    if crate::facts::graph_lines::enabled() {
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            if data.is_cleanup || !executes_at(block) { continue; }
+            for statement_index in 0..=data.statements.len() {
+                let at = Location { block, statement_index };
+                let edges = executed_successors(at).into_iter().map(|to| SegmentPoint::Edge { from: at, to });
+                for point in edges.chain((statement_index == 0).then_some(SegmentPoint::Before(at))) {
+                    if segment_points.contains_key(&point) || boundary_points.contains_key(&point) { continue; }
+                    let after = matches!(point, SegmentPoint::Edge { .. });
+                    boundary_points.insert(point, state_at(&[at], after, false, None, None, Some(point)));
+                }
+            }
+        }
+    }
     legs.samples.sort_by_key(|sample| match sample.output {
         SegmentPoint::Before(at) => (cx.rows.order(at), 0, at),
         SegmentPoint::After(at) => (cx.rows.order(at), 1, at),

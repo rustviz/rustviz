@@ -118,6 +118,9 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             && super::is_vec_expansion(self.tcx, term.source_info.span.ctxt().outer_expn())).then_some(destination)
     }
 
+    /// The row a location's code is written on, whatever ran before it.
+    pub(crate) fn own_row(&self, l: Location) -> usize { self.raw_row(l) }
+
     /// Rule 2, before rule 1 is applied.
     fn raw_row(&self, l: Location) -> usize {
         let sp = self.span_of(l);

@@ -3077,6 +3077,7 @@ pub(crate) fn single_body<'tcx>(
 ) -> SingleBody {
     let function = FunctionStart { body: def_id.to_def_id(), line: fn_line };
     let model = BodyModel::build(tcx, body, bwf, facts, table, function, shared, bindings);
+    if crate::facts::graph_lines::enabled() { crate::facts::graph_lines::write(tcx, body, facts, table, function, &model.exit_points); }
     let annotations = crate::facts::syntax_notes::collect(
         tcx, body, tcx.hir_body_owned_by(def_id), bwf, facts, &model, def_id, bindings,
     );
