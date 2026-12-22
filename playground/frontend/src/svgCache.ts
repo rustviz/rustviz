@@ -45,6 +45,8 @@ const prerenderedModules = import.meta.glob<PrerenderManifest>('./prerendered.js
 export type SvgPair = {
   code_panel: string;
   timeline_panel: string;
+  /** What the figure leaves out by design (`notes` from /submit-code). */
+  notes?: string[];
 };
 
 type PrerenderManifest = {

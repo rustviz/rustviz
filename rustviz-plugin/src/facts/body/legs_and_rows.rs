@@ -92,14 +92,15 @@ fn arm_paths_for<'tcx>(
     let exclusive_edges = &flags.exclusive_edges;
     let short_circuit_branches = &cols.short_circuit_branches;
     let runtime_blocks = |bb: BasicBlock| env.runtime_blocks(bb);
+    let within = |loc: Location, targets: &BTreeSet<BasicBlock>| checked.contains(&loc.block)
+        && runtime_blocks(loc.block).all(|block| targets.iter().any(|&target| dom.dominates(target, block)))
+        && runtime_blocks(loc.block).next().is_some();
     locations.iter().map(|&loc| {
     let id = body.location_to_hir_id(loc);
     let mut arms = crate::facts::control::enclosing_arms_with(tcx, id, false, |branch| short_circuit_branches.contains(&branch));
     let mut record_edge = |edge: SwitchEdge, branch, index| {
         let on_edge = exclusive_edges.iter().find(|(candidate, _)| *candidate == edge)
-            .is_some_and(|(_, targets)| checked.contains(&loc.block)
-                && runtime_blocks(loc.block).all(|block| targets.iter().any(|&target| dom.dominates(target, block)))
-                && runtime_blocks(loc.block).next().is_some());
+            .is_some_and(|(_, targets)| within(loc, targets));
         if on_edge && !arms.iter().any(|arm| arm.branch == branch) {
             arms.push(crate::facts::SourceArm { branch, index });
         }
@@ -112,6 +113,9 @@ fn arm_paths_for<'tcx>(
         if id == condition || tcx.hir_parent_id_iter(id).any(|parent| parent == condition) {
             record_edge(edge, branch, 0);
         }
+    }
+    for (arm, targets) in &flags.entered_together {
+        if within(loc, targets) && !arms.iter().any(|a| a.branch == arm.branch) { arms.push(*arm); }
     }
     arms
 
@@ -152,8 +156,7 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
     let executes = env.executes;
     let dom = env.rt_body.basic_blocks.dominators();
     let doms = body.basic_blocks.dominators();
-    let exclusive_edges = &eval.flags.exclusive_edges;
-    let short_circuit_branches = &eval.cols.short_circuit_branches;
+    let (flags, cols) = (eval.flags, eval.cols);
     let evs = &eval.loans_data.evs;
     let exec_order = &eval.loans_data.exec_order;
     let first_line = eval.lookups.first_line;
@@ -167,7 +170,7 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         eval.state_at(exits, after, imaginary, runtime, adjacent, point)
     };
-    let _ = (executes, executes_at, runtime_locations, dom, doms, ldom, exclusive_edges, short_circuit_branches, runtime_blocks);
+    let _ = (executes, executes_at, runtime_locations, dom, doms, ldom, runtime_blocks);
     let mut branch_tests = rustc_data_structures::fx::FxIndexMap::<_, BTreeSet<_>>::default();
     for exit in switches {
         if let Some(branch) = exit.branch.filter(|_| checked.contains(&exit.edge.switch.block)) {
@@ -418,29 +421,7 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
             other.edge.switch == s.edge.switch && other.branch == Some(branch) && other.arm == Some(1)))
             .then_some((s.edge, branch, cond.hir_id))
     }).collect();
-    let arm_paths = |locations: &[Location]| locations.iter().map(|&loc| {
-        let id = body.location_to_hir_id(loc);
-        let mut arms = crate::facts::control::enclosing_arms_with(tcx, id, false, |branch| short_circuit_branches.contains(&branch));
-        let mut record_edge = |edge: SwitchEdge, branch, index| {
-            let on_edge = exclusive_edges.iter().find(|(candidate, _)| *candidate == edge)
-                .is_some_and(|(_, targets)| checked.contains(&loc.block)
-                    && runtime_blocks(loc.block).all(|block| targets.iter().any(|&target| dom.dominates(target, block)))
-                    && runtime_blocks(loc.block).next().is_some());
-            if on_edge && !arms.iter().any(|arm| arm.branch == branch) {
-                arms.push(crate::facts::SourceArm { branch, index });
-            }
-        };
-        for switch in switches {
-            let (Some(branch), Some(index)) = (switch.branch, switch.arm) else { continue };
-            record_edge(switch.edge, branch, index);
-        }
-        for &(edge, branch, condition) in &guard_edges {
-            if id == condition || tcx.hir_parent_id_iter(id).any(|parent| parent == condition) {
-                record_edge(edge, branch, 0);
-            }
-        }
-        arms
-    }).collect::<Vec<_>>();
+    let arm_paths = |locations: &[Location]| arm_paths_for(env, flags, cols, &guard_edges, locations);
     let leg_groups = |locations: &[Location], paths: &[Vec<crate::facts::SourceArm>]| {
         let mut groups: Vec<(Vec<crate::facts::SourceArm>, Vec<Location>)> = Vec::new();
         for (&at, path) in locations.iter().zip(paths) {
@@ -1077,6 +1058,15 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             work.extend(&previous);
             region.insert(loc, previous);
         }
+        // The ends of a drawn pass: the back edges from the end of the body,
+        // or (none runs) the running `break`s. A `continue`'s back edge
+        // leaves the drop tree MIR building makes for the jumps, whose
+        // `goto` has no span.
+        let mut pass_ends: Vec<_> = executable_backedges.iter().copied()
+            .filter(|loc| !body.source_info(*loc).span.is_dummy()).collect();
+        if pass_ends.is_empty() {
+            pass_ends.extend(edges.iter().filter(|e| e.runs && e.kind == LoopEdgeKind::Break).map(|e| e.from));
+        }
         let mut round_region = BTreeSet::new();
         let mut work = executable_backedges;
         while let Some(loc) = work.pop() {
@@ -1140,7 +1130,24 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
                 }
                 work.extend(&region[&loc]);
             }
+            // A pass keeps the value where some path back from one of its
+            // ends reaches the head without a move. (`all = all + &name`
+            // fills it again on the move's own row: nothing is missing.)
+            let refilled = |from: Location| writes.iter().any(|&to| cx.rows.row.get(&to) == cx.rows.row.get(&from)
+                && from.dominates(to, body.basic_blocks.dominators()));
+            let gone: BTreeSet<_> = moves.iter().copied().filter(|&loc| !refilled(loc)).collect();
+            let mut work = pass_ends.clone();
+            let mut seen = BTreeSet::new();
+            let mut given_up = !gone.is_empty();
+            while let Some(loc) = work.pop() {
+                if !given_up { break; }
+                if gone.contains(&loc) || !seen.insert(loc) { continue; }
+                let Some(previous) = region.get(&loc) else { continue };
+                given_up = !previous.is_empty();
+                work.extend(previous);
+            }
             let mut change = LoopChange {
+                given_up,
                 moved: !moves.is_empty(), moved_away, wrote: !writes.is_empty(), wrote_away, writes_on_all_exits,
                 ..Default::default()
             };

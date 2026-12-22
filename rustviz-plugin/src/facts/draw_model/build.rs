@@ -61,6 +61,10 @@ pub(super) fn build<'tcx>(
     let mut route_setup = collect_params_and_continuations(&bctx, &mut st);
     collect_leaving_arms_and_targets(&bctx, &mut route_setup);
     let (mut routes, loop_heads) = populate_route_exits_and_loops(&bctx, &route_setup);
+    if crate::text_oracle::v2::enabled() && route_setup.exits.iter().any(|e| matches!(e.kind, ExitKind::Break)) {
+        routes.used_past = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup)
+            .flat_map(|(block, _)| st.end_liveness.used_past(block)).collect();
+    }
     populate_route_cond_falls_and_departures(&bctx, &st, &route_setup, &mut routes);
 
     let mut geom = collect_rpo_merges_dead_and_regions(&bctx, &route_setup, &mut routes);
@@ -366,9 +370,25 @@ fn prepare_samples_and_transfers<'a, 'tcx>(
             if !acc.contains(&b) && !one_arm(b) { acc.push(b); }
             acc
         });
-    let samples: Vec<Sample> = facts.legs.samples.iter()
+    let mut samples: Vec<Sample> = facts.legs.samples.iter()
         .filter(|s| point_locations(s.input).iter().chain(point_locations(s.output).iter()).all(|l| reachable.contains(&l.block)))
         .map(|s| decided_sample(s, &decided)).collect();
+    // An arm that ends in a call leaves by the call's own return edge. The
+    // call's effect is observed on its row (`Row`, up to `After(call)`);
+    // the edge starts there, not before the call ran once more.
+    if crate::text_oracle::v2::enabled() {
+        let done: BTreeSet<rustc_middle::mir::Location> = samples.iter().filter(|s| s.effect && matches!(s.boundary, LegBoundary::Row(_)))
+            .filter_map(|s| match (s.input, s.output) {
+                (SegmentPoint::Before(a), SegmentPoint::After(b)) if a == b && a == body.terminator_loc(a.block)
+                    && matches!(body[a.block].terminator().kind, TerminatorKind::Call { .. }) => Some(a),
+                _ => None,
+            }).collect();
+        for s in samples.iter_mut().filter(|s| matches!(s.boundary, LegBoundary::ArmExit(_))) {
+            if let (SegmentPoint::Before(a), SegmentPoint::Edge { from, .. }) = (s.input, s.output) {
+                if a == from && done.contains(&a) { s.input = SegmentPoint::After(a); }
+            }
+        }
+    }
     let continuing = edge_truth::continuations(body, facts);
     let return_paths = edge_truth::returns(tcx, body, facts);
     let terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)> = facts.legs.terminals.iter()
@@ -461,7 +481,7 @@ fn collect_let_bindings_and_jumps<'tcx>(
     let whole_of = |span: rustc_span::Span| -> BTreeSet<rustc_middle::mir::Location> {
         body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
             .map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-            .filter(|&l| body.source_info(l).span.source_callsite() == span).collect()
+            .filter(|&l| body.source_info(l).span.source_callsite().with_parent(None) == span.with_parent(None)).collect()
     };
     let inner_of = |init: &rustc_hir::Expr<'_>| -> BTreeSet<BranchId> {
         facts.switches.iter().filter_map(|switch| switch.branch.filter(|b| *b != init.hir_id))
@@ -3421,6 +3441,71 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
     route_setup.exit_storage_ends = exit_storage_ends;
 }
 
+/// The guarded arm an edge enters: the one its dispatch block goes to.
+fn guarded_arm_entered<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, point: SegmentPoint) -> Option<SourceArm> {
+    let SegmentPoint::Edge { from, to } = point else { return None };
+    if !crate::text_oracle::v2::enabled() { return None; }
+    let rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } = body[from.block].terminator().kind else { return None };
+    let arm = crate::facts::control::dispatch_arm(tcx, body, from).filter(|_| real_target == to.block)?;
+    let rustc_hir::Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    let rustc_hir::ExprKind::Match(_, arms, _) = expr.kind else { return None };
+    arms.get(arm.index)?.guard.is_some().then_some(arm)
+}
+
+/// rustc can scope a pattern assignment to its match, especially on
+/// the last fallback. The destination is the declared local of this
+/// pattern. Only its assignment from the matched place selects this
+/// arm. The tests of the pattern still belong to the decision.
+fn committed_binding_arm<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    facts: &BodyFacts,
+    at: rustc_middle::mir::Location,
+    id: rustc_hir::HirId,
+) -> Option<SourceArm> {
+    let stmt = body[at.block].statements.get(at.statement_index)?;
+    let StatementKind::Assign(a) = &stmt.kind else {
+        return None;
+    };
+    let local = a.0.as_local()?;
+    match &a.1 {
+        Rvalue::Use(op) => { op.place()?; }
+        // (A `ref` binding's borrow.)
+        Rvalue::Ref(..) if crate::text_oracle::v2::enabled() => {}
+        _ => return None,
+    }
+    let span = stmt.source_info.span;
+    if is_macro_expansion(span) {
+        return None;
+    }
+    let ancestry = std::iter::once((id, tcx.hir_node(id))).chain(tcx.hir_parent_iter(id));
+    for (branch, node) in ancestry {
+        let rustc_hir::Node::Expr(expr) = node else {
+            continue;
+        };
+        let rustc_hir::ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) = expr.kind else {
+            continue;
+        };
+        if is_macro_expansion(expr.span) {
+            return None;
+        }
+        for (index, arm) in arms.iter().enumerate() {
+            if arm.guard.is_some() || !arm.pat.span.contains(span) {
+                continue;
+            }
+            let mut bound = false;
+            arm.pat.each_binding(|_, binding, _, _| {
+                bound |= facts.bindings.declarations.get(&binding) == Some(&local);
+            });
+            if bound {
+                return Some(SourceArm { branch, index });
+            }
+        }
+        return None;
+    }
+    None
+}
+
 /// Stage 9a: initializes `Routes` with branch exits, continuing/returning arm flags,
 /// early-exit paths, loop exit targets, and `for`-loop head metadata.
 fn populate_route_exits_and_loops<'a, 'tcx>(
@@ -3542,6 +3627,19 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         // macro's, `matches!(v, P if g)`.)
         if let Some(arm) = crate::facts::control::guarded_arm_attempt(tcx, hir, body.source_info(at).span).filter(|arm| decided.contains(&arm.branch)
             && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
+        // (Also what ends on the way into it, on the edge from the
+        // scrutinee's test to its pattern: only that arm's path is there.)
+        else if let Some(arm) = guarded_arm_entered(tcx, body, sample.output).filter(|arm| decided.contains(&arm.branch)
+            && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
+        if let Some(arm) = committed_binding_arm(tcx, body, facts, at, hir).filter(|arm| {
+            // The exit of a loop can continue as the parent leg.
+            // Its committed pattern transfer still runs on the
+            // selected arm, before the break leaves the match.
+            decided.contains(&arm.branch) && (!sample.leg.iter().chain(&kept).any(|a| a.branch == arm.branch)
+                || (continuations.contains(arm) && written(arm) && sample.leg.contains(arm) && !kept.contains(arm)))
+        }) {
+            routes.committed_arms.insert(at, (branch_key(arm.branch), arm.index));
+        }
         if !kept.is_empty() { routes.in_arm.insert(index, kept); }
     }
     for (index, sample) in samples.iter().enumerate() {
@@ -3591,6 +3689,7 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
             if exits.iter().filter(|e| e.arm == Some(*arm)).all(|e| matches!(e.kind, ExitKind::Break)) {
                 if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() { routes.break_ends.insert(leg_label(&[*arm]), end); }
             }
+            routes.left_by_break.extend(targets.iter().map(|t| (*t, bctx.line_of(t.shrink_to_hi()))));
             routes.break_targets.insert(leg_label(&[*arm]), targets);
         }
     }
@@ -4469,8 +4568,22 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .map(|(i, s)| routes.exit_rows.get(&i).copied().unwrap_or(s.row)).max()).flatten();
         // (Only where MIR has a join: when every arm returns, nothing joins.
         let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
-        let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end)
+        // Arms in a loop's body that come together again meet at the end of
+        // their own expression, as they do outside a loop. (Where one arm
+        // alone goes on, the code after the join is still on its leg: its
+        // lane runs to the loop's end.)
+        let one_goes_on = |end: usize, at: rustc_middle::mir::Location| samples.iter().any(|s| s.row > end
+            && s.leg.iter().any(|a| a.branch == *branch)
+            && point_locations(s.output).iter().any(|l| dominators.dominates(at.block, l.block)));
+        let meets = end.filter(|&end| crate::text_oracle::v2::enabled() && loop_branches.contains(branch)
+            && !facts.legs.join(*branch).is_some_and(|at| one_goes_on(end, at)));
+        let join = table.join_row(function.body, *branch).or(resumed_exit).or(meets).or(loop_end).or(end)
             .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
+        // (A `for` loop that runs out of items goes on past that loop's own
+        // last row: not past its body's `break`, nor past an outer loop a
+        // `continue 'outer` in it goes round.)
+        let runs_out = routes.loop_body.get(&branch_key(*branch)).map(|(end, _)| *end).filter(|_| crate::text_oracle::v2::enabled());
+        let join = join.map(|join| runs_out.unwrap_or(join));
         branch_rows.insert(crate::facts::draw_model::branch_key(*branch), (Some(*fork), join));
     }
     for (branch, _) in fork_rows {
@@ -6254,6 +6367,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
+        committed_arms: routes.committed_arms,
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
         arrival_cfgs: facts.cfgs.clone(),
         nll_rows: facts.nll_rows.clone(),
@@ -6274,6 +6388,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),
         return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
+        while_tests: routes.while_tests.clone(),
         transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, reborrow_kills, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),

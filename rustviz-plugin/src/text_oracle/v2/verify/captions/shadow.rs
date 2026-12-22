@@ -392,7 +392,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // Recheck the proof for each reused header. A field names its
     // containing variable, not a second declaration at the field.
-    pub(super) fn column_site(&self, local: Local) -> Option<Site> {
+    pub(in super::super) fn different_headers(&self, lhs:Local, rhs:Local) -> bool {
+        matches!((self.column_site(lhs),self.column_site(rhs)),(Some(a),Some(b))
+            if !a.inline && !b.inline && a.location()!=b.location())
+    }
+
+    pub(in super::super) fn column_site(&self, local: Local) -> Option<Site> {
         let sites = self
             .uses
             .shadow_sites
@@ -531,7 +536,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         None
     }
 
-    pub(super) fn header_shadow(&self, local: Local) -> Option<(Named, String, usize)> {
+    pub(in super::super) fn header_shadow(&self, local: Local) -> Option<(Named, String, usize)> {
         let binding = self.declaration(local)?;
         let line = self.rows.get(&self.tcx.row_of(binding.ident.span).0)?.0;
         if let Some((key, arm)) = self.conditional_shadow(&binding) {

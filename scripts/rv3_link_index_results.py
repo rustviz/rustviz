@@ -364,10 +364,12 @@ def inserted(b, q, target, chain, owner, kind, separate, expected):
         if len(separate) != 1 or not path_to(b, ph.reserve, separate[0]):
             return
         before = (
-            [f"{owner}.len() can read {owner} because insert borrows {owner} mutably only when called (requires mut on {owner}).",
+            [f"insert reserves a mutable borrow of {owner}.",
+             f"Until the call starts, {owner}.len() can read {owner}, but another mutable borrow is blocked (requires mut on {owner}).",
              f"len borrows {owner} immutably.", f"The immutable borrow of {owner} ends when len returns.",
              f"The len result for {owner} goes to the key in insert."],
-            [f"{owner}.len() reads {owner} before insert borrows it mutably (requires mut on {owner}).",
+            [f"insert reserves a mutable borrow of {owner}.",
+             f"{owner}.len() can still read {owner} (requires mut on {owner}).",
              f"Immutable borrow of {owner} for len.", f"The immutable borrow of {owner} ends on return from len.",
              f"Transfer of len’s result for {owner} to the key in insert."],
         )

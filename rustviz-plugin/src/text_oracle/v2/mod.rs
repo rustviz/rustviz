@@ -1,4 +1,4 @@
-//! Opt-in tooltip pipeline. Layout supplies *questions*, never answers.
+//! Proof-first tooltip pipeline. Layout supplies *questions*, never answers.
 //! No V1 wording, state, event tag or source row is an input to verification.
 use crate::facts::{
     claims::{self, Cut, Domain, MarkRef, MarkWitness, View, Window},
@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod census;
 mod components;
 mod classify;
+mod exit_dot;
+use exit_dot::{BoundExit, ExitCause, ExitDot};
 mod marks;
 mod plan;
 mod replay;
@@ -26,8 +28,10 @@ macro_rules! immutable {
 mod templates;
 mod verify;
 
+/// V2 text is the default. `RV3_TOOLTIP_V2=0` is the only opt-out, for the
+/// tests written for V1 wording.
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1")
+    std::env::var_os("RV3_TOOLTIP_V2").is_none_or(|v| v != "0")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +124,12 @@ enum ArmLabel {
     Else,
     Wildcard,
     Pass(Box<Cue>),
+    ShortCircuit(Box<[Cue; 2]>),
+    Inner {
+        expression: u32,
+        yes: bool,
+        tests: Box<[Cue; 2]>,
+    },
 }
 
 struct Demand {
@@ -677,6 +687,8 @@ enum Cue {
         value: String,
         #[serde(skip)]
         selected: rustc_hir::def_id::DefId,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subjects: Option<Box<(Named, Named)>>,
         choice: Choice,
     },
     Boolean {
@@ -1132,6 +1144,8 @@ enum EndLink {
         replacement: Option<Named>,
         conditional: bool,
         states: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        through_line: Option<usize>,
     },
     Unwind {
         cleanup: String,
@@ -1372,7 +1386,8 @@ enum StoreOrigin {
     Member {
         operand: usize,
         string: bool,
-        copy: bool,
+        copy_type: bool,
+        copied_from: Option<Named>,
         constant: bool,
     },
     Aggregate {
@@ -1547,6 +1562,10 @@ enum Fact {
     },
     Handoff {
         delivery: Box<Delivery>,
+    },
+    BreakInputs {
+        alternatives: Box<verify::break_inputs::Sources>,
+        deliveries: Vec<Delivery>,
     },
     Output {
         source: Named,
@@ -1802,15 +1821,54 @@ enum WriteRoute {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct Callback {
+    body: u32,
+    first: usize,
+    last: usize,
+    #[serde(serialize_with="location")]
+    activation: Location,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct ReferenceGap {
+    row: usize,
+    #[serde(serialize_with = "locations")]
+    sites: Vec<Location>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct ReferenceWindow {
+    #[serde(serialize_with = "location")]
+    issue: Location,
+    loan: usize,
+    until_call: bool,
+    samples: Vec<ReferenceGap>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    StaticReadDenied,
+    ConditionalTemporary,
+    TemporaryPartial {
+        moves: Vec<((usize, usize), PlaceId)>,
+    },
     BeforeBinding{binding:String,first:usize,last:usize},
     LoopBack{head:usize},
     ArmValue{arm:String},
-    CheckedMove{line:usize},
+    CheckedMove{line:usize,only_dead:bool},
+    CheckedField{field:Named,readable:Named,line:usize,merge:usize},
     CheckedWithPart{whole:Named,line:usize,child:Named,taken:usize},
-    Pending{method:String,line:usize,loan:usize},
+    Pending{
+        method:String,line:usize,loan:usize,
+        #[serde(skip_serializing_if="Option::is_none")]
+        callback:Option<Callback>,
+    },
     Crossing{target:Named,mutable:bool,line:usize,loan:usize,through:bool,reserved:bool,carried:bool,imaginary:bool,conditional:bool,specific:bool},
-    Contact{target:Named,mutable:bool,line:usize,loan:usize,via:Option<Named>,reserved:bool,pattern:bool},
+    Contact{
+        target:Named,mutable:bool,line:usize,loan:usize,via:Option<Named>,reserved:bool,pattern:bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window: Option<Box<ReferenceWindow>>,
+    },
     CheckedLoan{target:Named,mutable:bool,line:usize,loan:usize,pattern:bool,reserved:bool},
     AtBranch{target:Named,line:usize,loan:usize,mutable:bool,ending:bool},
     // A loan must be accounted for statically throughout this visit,
@@ -1838,6 +1896,12 @@ enum Access {
     Moved {
         possible: bool,
     },
+    MovedOrUnassigned {
+        #[serde(serialize_with="locations")]
+        moved: Vec<Location>,
+        #[serde(serialize_with="locations")]
+        unassigned: Vec<Location>,
+    },
     BoxContents {
         possible: bool,
     },
@@ -1853,36 +1917,61 @@ enum Access {
     ExclusiveLoan,
 }
 
+/// Replaces every caption with checked V2 text. A panel whose text can't be
+/// written has no captions at all; the second value then says so, for the
+/// user to read.
 pub(crate) fn finish<'tcx>(
     tcx: TyCtxt<'tcx>,
     code: &mut String,
     timeline: &mut String,
     bodies: &[SingleBody],
     facts: &CrateFacts,
-    contract: &Value,
+    contract: Option<&Value>,
     rows: &marks::Rows,
     columns: &marks::Columns,
-) -> Value {
+) -> (Value, Option<String>) {
     let mut audit = svg::Audit::default();
+    let mut failed = Vec::new();
+    // The driver asks for this dump, unless it couldn't make a directory for
+    // it. Without it no body with a borrow has any checked text.
+    if tcx.sess.opts.unstable_opts.dump_mir.as_deref() != Some("nll") {
+        failed.push("the compiler's borrow regions are missing".to_owned());
+    }
     // No fall-through to unchecked prose, including on malformed input.
     let tokens = marks::FunctionTokens::read(code);
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
-        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns,&tokens);
+        let result = if bodies.iter().any(|b| crate::injected(panel, &tcx.def_path_str(b.function.body))) {
+            Err("injected failure")
+        } else {
+            svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns,&tokens)
+        };
         match result {
-            Ok(s) => *xml = s,
+            Ok(s) => {
+                // (No caption left, whatever the reason: say it.)
+                if svg::captioned(xml) && !svg::captioned(&s) {
+                    failed.push(format!("{panel} panel: no caption could be checked"));
+                }
+                *xml = s
+            }
             Err(reason) => {
                 audit.errors.push(format!("{panel} {reason}"));
+                failed.push(format!("{panel} panel: {reason}"));
                 // Preserve the layout but never expose unchecked V1 text.
                 *xml = svg::without_tooltips(xml);
             }
         }
     }
-    if !crate::facts::enabled()
-        && !claims::export()
-        && std::env::var_os("RV3_TOOLTIP_LOG").is_none()
-    {
-        return Value::Null;
+    let which = if svg::captioned(timeline) { "some of the explanations" } else { "the explanations" };
+    let warning = (!failed.is_empty()).then(|| format!(
+        "This figure isn't complete: {which} that appear when you hover over it are missing, \
+         because RustViz couldn't check them ({}). Please report it at {} with your snippet.",
+        failed.join("; "), crate::ISSUES_URL));
+    // Validation and visible diagnostics above always run. The detailed
+    // report is for the teaching contract and the explicit proof log.
+    if contract.is_none() && std::env::var_os("RV3_TOOLTIP_LOG").is_none() {
+        return (Value::Null, warning);
     }
+    let contract = contract.unwrap_or(&Value::Null);
     for gap in &audit.unproved {
         if gap["reason"].as_str().is_some_and(|r|r.starts_with("recheck:")) {
             audit.errors.push(gap.to_string());
@@ -1909,14 +1998,14 @@ pub(crate) fn finish<'tcx>(
         }
     }
     let report = json!({"mir_bodies":symbols,"legacy_store_checks":extra,"records":audit.records,"gaps":audit.gaps,"unproved":audit.unproved,"errors":audit.errors,
-                        "internal":audit.internal,"components":components::required(tcx,facts,&audit),
+                        "internal":audit.internal,"field_writes":audit.field_writes,"components":components::required(tcx,facts,&audit),
                         "cohorts":census::cohorts(tcx,facts),"obligations":obligations});
     if let Some(path) = std::env::var_os("RV3_TOOLTIP_LOG") {
         if let Err(e) = std::fs::write(path, report.to_string()) {
             eprintln!("rustviz: cannot write V2 log: {e}");
         }
     }
-    report
+    (report, warning)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

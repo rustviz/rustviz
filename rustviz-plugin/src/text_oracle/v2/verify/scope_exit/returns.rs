@@ -96,6 +96,22 @@ fn declaration(
     Some((d.source_info.scope, init))
 }
 
+pub(in super::super) fn bare_let(tcx: TyCtxt<'_>, mir: &Body<'_>, local: Local) -> bool {
+    matches!(declaration(tcx, mir, local), Some((_, None)))
+}
+
+// A shared terminal alone cannot prove that this return happened
+// after the initializer. Check the debug scope on the selected write.
+pub(in super::super) fn in_scope_at(
+    tcx: TyCtxt<'_>, mir: &Body<'_>, local: Local, at: Location,
+) -> bool {
+    let Some((scope, init)) = declaration(tcx, mir, local) else { return false };
+    let info = mir.source_info(at);
+    let span = info.span.source_callsite();
+    !span.is_dummy() && within(mir, info.scope, scope)
+        && init.is_none_or(|s| !s.is_dummy() && !s.contains(span))
+}
+
 // The existing retiring_sites proof covers every incoming normal path
 // and already excludes any intervening initialization. Keep individual
 // MIR witnesses. Row numbers are for display and ambiguity checks only.
