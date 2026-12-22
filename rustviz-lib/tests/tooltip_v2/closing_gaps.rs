@@ -20,7 +20,7 @@ fn after_two_distinct_breaks() {
     check(
         "breaks",
         include_str!("../../../rustviz-plugin/tests/loop_break_after_move.rs"),
-        &[("w@L59-60", "w")],
+        &[("w@L59-60", "After the loop, w")],
     )
 }
 #[test]

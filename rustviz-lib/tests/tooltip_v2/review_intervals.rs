@@ -717,7 +717,7 @@ fn a_sibling_arms_borrow_is_absent_before_the_merge() {
         include_str!("../../../rustviz-plugin/tests/mut_lend_move_join_1297.rs"),
         "t@L31-32",
         2,
-        ("t owns its String.", "t owns its String."),
+        ("In the _ arm, t owns its String.", "In the _ arm, t owns its String."),
     );
 }
 
@@ -728,7 +728,7 @@ fn borrowing_in_one_arm_and_moving_in_another_preserves_the_wildcard_owner() {
         include_str!("../../../rustviz-plugin/tests/branch_mut_lend_move_1132.rs"),
         "t@L22-23",
         2,
-        ("t owns its String.", "t owns its String."),
+        ("In the _ arm, t owns its String.", "In the _ arm, t owns its String."),
     );
 }
 

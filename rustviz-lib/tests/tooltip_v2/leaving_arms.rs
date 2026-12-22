@@ -253,3 +253,152 @@ fn value_before_an_outer_continue_ends_there() {
 fn main() { guess(vec![vec![String::from("dog")]]); }
 "#, |d| assert!(strokes(d, "winner").iter().all(|s| s.1 <= 9), "{:?}", strokes(d, "winner")));
 }
+
+// A pass that takes neither `break` goes round with the value.
+#[test]
+fn pass_past_two_breaks_reaches_the_brace() {
+    inspect("pass_past_two_breaks_reaches_the_brace", r#"fn main() {
+    let mut s = String::from("abc");
+    let mut n = 0;
+    let r = loop {
+        n += 1;
+        if n > 3 {
+            break None;
+        }
+        if s.len() > 2 {
+            break Some(s.as_mut_str());
+        }
+    };
+    println!("{n}");
+    if let Some(p) = r {
+        p.make_ascii_uppercase();
+    }
+    println!("{s}");
+}
+"#, |d| {
+        assert!(leads(d, "s@L11:dot:branch_join", "s@L12:dot:loop_exit_kept"), "the line stops at L11");
+    });
+}
+
+// The value has gone with the `break`. What is left has a line after the
+// block, and this way is the one that leads to it.
+#[test]
+fn moved_value_leads_out_of_its_block() {
+    inspect("moved_value_leads_out_of_its_block", r#"fn unwrap_label(opt: Option<String>) -> String {
+    'blk: {
+        if let Some(s) = opt {
+            break 'blk s;
+        }
+        panic!("missing");
+    }
+}
+"#, |d| {
+        assert!(leads(d, "opt@L4:dot:break_jump", "opt@L8:dot:owner_go_out_of_scope"), "the line after the block starts from nowhere");
+        assert!(!leads(d, "opt@L6:dot:owner_go_out_of_scope", "opt@L8:dot:owner_go_out_of_scope"), "the panic goes on");
+    });
+}
+
+#[test]
+fn values_a_return_may_have_taken_lead_to_their_drop() {
+    inspect("values_a_return_may_have_taken_lead_to_their_drop", r#"fn f(b: bool) -> String {
+    let s = String::from("s");
+    let t = String::from("t");
+    return if b { s } else { t };
+}
+"#, |d| {
+        for var in ["s", "t"] {
+            let last = strokes(d, var).into_iter().max_by_key(|s| s.1).unwrap();
+            assert_eq!((last.0, last.1, last.2.as_str()), (4, 5, "full_privilege_uninit"), "{var}");
+        }
+        // Control: nothing of the copied condition is left to drop.
+        assert!(strokes(d, "b").iter().all(|s| s.1 <= 4));
+    });
+}
+
+#[test]
+fn arm_that_only_continues_reaches_the_end_of_its_loop() {
+    inspect("arm_that_only_continues_reaches_the_end_of_its_loop", r#"fn f(c: bool) {
+    let s = String::from("a");
+    for _ in 0..3 {
+        if c {
+            continue;
+        }
+        drop(s);
+        break;
+    }
+}
+"#, |d| {
+        assert!(leads(d, "s@L4:dot:branch", "s@L5:dot:break_jump"), "no line to the continue");
+        assert!(leads(d, "s@L5:dot:break_jump", "s@L9:dot:branch_join"), "the lane stops at the continue");
+    });
+}
+
+/// How many strokes of the column leave this dot's row to one side.
+fn slants(d: &Document<'_>, dot: &str) -> usize {
+    let hash = d.descendants().find(|n| n.attribute("data-rv-id") == Some(dot)).unwrap().attribute("data-hash");
+    let (x, y) = centre(d, dot);
+    let mut seen = std::collections::BTreeSet::new();
+    for n in d.descendants().filter(|n| n.has_tag_name("line") && n.has_attribute("x1") && n.attribute("data-hash") == hash) {
+        let at = |k: &str| n.attribute(k).unwrap().parse::<f64>().unwrap();
+        if (at("x1") - x).abs() < 4.0 && at("x2") < x - 10.0 && (at("y1") - y).abs() < 22.0 {
+            seen.insert(((at("y1") - y) / 8.0).round() as i64);
+        }
+    }
+    seen.len()
+}
+
+#[test]
+fn two_tests_on_one_row_enter_their_arm_once() {
+    inspect("two_tests_on_one_row_enter_their_arm_once", r#"fn main() {
+    let c = false;
+    let s = String::from("s");
+    let r = &s;
+    if c || r.len() > 1 {
+        println!("yes");
+    }
+}
+"#, |d| {
+        assert_eq!(slants(d, "s@L5:dot:static_reacquire+branch"), 1);
+    });
+}
+
+#[test]
+fn two_patterns_on_one_row_enter_their_arm_once() {
+    inspect("two_patterns_on_one_row_enter_their_arm_once", r#"fn main() {
+    let s = String::from("s");
+    match s.as_str() {
+        "hi" | "ab" => println!("1"),
+        _ => println!("2"),
+    }
+}
+"#, |d| {
+        assert_eq!(slants(d, "s@L4:dot:static_reacquire+branch"), 1);
+    });
+}
+
+// Each way that still needs the reference leaves from the dot where the
+// other one is done with it.
+#[test]
+fn ways_around_a_last_use_start_at_its_dot() {
+    inspect("ways_around_a_last_use_start_at_its_dot", r#"fn read(_: &String) {}
+fn run(m: &mut String, a: bool, b: bool) {
+    let r = &*m;
+    if a {
+        m.push('x');
+    } else if b {
+        m.push('y');
+    } else {
+        read(r);
+    }
+}
+"#, |d| {
+        for dot in ["r@L4:dot:static_die", "r@L6:dot:static_die"] {
+            let (x, y) = centre(d, dot);
+            let hash = d.descendants().find(|n| n.attribute("data-rv-id") == Some(dot)).unwrap().attribute("data-hash");
+            assert!(d.descendants().any(|n| n.has_tag_name("line") && n.has_attribute("x1") && n.attribute("data-hash") == hash && {
+                let at = |k: &str| n.attribute(k).unwrap().parse::<f64>().unwrap();
+                (at("x1") - x).hypot(at("y1") - y) < 3.0 && at("x2") < x - 5.0 && at("y2") > y
+            }), "nothing leaves {dot}");
+        }
+    });
+}

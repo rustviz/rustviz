@@ -2790,20 +2790,13 @@ fn emit_lane_span_segments(
                 .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
             // (A `continue` joins the pass that goes on, where that one still
             // has a mark of its own on the closing brace.)
-            let round = (span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled()
-                && arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && pa.goes_to == Some(to))))
-                .then(|| std::iter::successors(Some(lane.parent()), |l| (!l.is_empty()).then(|| l.parent()))
+            let goes_round = span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled()
+                && arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && pa.goes_to == Some(to)));
+            let round = goes_round.then(|| std::iter::successors(Some(lane.parent()), |l| (!l.is_empty()).then(|| l.parent()))
                     .find(|l| !l.is_empty() && anchors.dots.contains_key(&(l.clone(), to)))).flatten();
-            let goes_round = round.is_some();
-            let (port, onto) = if goes_round { (None, round) } else { (port, onto) };
+            let (port, onto) = if round.is_some() { (None, round) } else { (port, onto) };
             let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
             let y1 = if from_fork { key.and_then(|key| anchors.fork_y(lane, &key)).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
-            // (A mark that only ends the reference on the way into the other
-            // arm isn't on this path: it parts just above. But where another
-            // way around ends on that mark, this one goes on from it.)
-            let ends_there = span.sites.rules == ["other_arm"] && !spans.iter().any(|s| s.sites.rules == ["other_arm"] && s.to == from) && at.get(&(lane.clone(), from)).is_some_and(|e| !e.identity.effects.is_empty()
-                && e.identity.effects.iter().all(|t| matches!(t.role, Fx::BorrowEnd | Fx::HoldEnd) && t.occurrence.successor.is_some()));
-            let y1 = if ends_there { y1 - 12 } else { y1 };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
             if y2 <= y1 + 2 * SLANT {
                 if let Some((_, px)) = port.filter(|_| y2 > y1 && !from_fork) {
@@ -7340,6 +7333,7 @@ fn finalize_dots_and_render_arrows(
     skipped_moves::forks(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
     skipped_moves::arms(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
     skipped_moves::corners(&pending_dots, &mut pending_strokes, &mut strokes);
+    decision_paths::once(&pending_dots, &mut pending_strokes, &mut strokes);
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags

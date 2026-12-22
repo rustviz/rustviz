@@ -13822,7 +13822,8 @@ fn check_field_at_continue(
     test: &str,
 ) {
     let (jump, lexical) = lines;
-    let mark = format!("{binding}.0@L{jump}:dot:exit_path_drop");
+    // (The number itself only goes out of scope: its guard is dropped.)
+    let mark = format!("{binding}.0@L{jump}:dot:exit_path_scope_end");
     let records = data["records"].as_array().unwrap();
     let echo = records
         .iter()
@@ -13916,14 +13917,11 @@ fn main() {
         true,
     );
     check_field_at_continue(&data, "_g_outer", (13, 16), "bb21[7]", "bb22[0]", "j == 0");
-    // There is no corresponding inner field mark on the continue.
-    // The lexical one must name the jump and test for that pass.
-    let echo = data["records"].as_array().unwrap().iter().find(|r| {
-        r["mark"] == "_g_inner.0@L15:dot:owner_go_out_of_scope"
-            && r["explain"].as_str().unwrap().starts_with("On the continue at L13, ")
-    }).unwrap();
-    assert_eq!(echo["explain"], "On the continue at L13, when j == 0, _g_inner.0 goes out of scope with _g_inner.");
-    assert_eq!(echo["brief"], "On the continue at L13, when j == 0, _g_inner.0 leaves scope with _g_inner.");
+    // The inner guard's number has a mark on the continue as well.
+    let echo = data["records"].as_array().unwrap().iter()
+        .find(|r| r["mark"] == "_g_inner.0@L13:dot:exit_path_scope_end").unwrap();
+    assert_eq!(echo["explain"], "On each pass where j == 0, _g_inner.0 goes out of scope with _g_inner.");
+    assert_eq!(echo["brief"], "On each pass where j == 0, _g_inner.0 leaves scope with _g_inner.");
 }
 
 // The proof keeps operand positions. Only the displayed number
