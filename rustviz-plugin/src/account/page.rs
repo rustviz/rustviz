@@ -92,6 +92,8 @@ impl Account<'_, '_> {
                         else { e.ev.loan_holders.iter().any(mine) || e.ev.end_places.iter().any(|p| mine(&p.id())) };
                     let lends = l.lender_place.as_ref().is_some_and(|p| self.rel(column, p).is_some_and(|r| r != Rel::Whole || matches!(e.ev.fact, Fact::Borrow { .. })));
                     if !holds && !lends { continue; }
+                    // A copy of a reference concerns only the two that share it.
+                    if !lends && self.copied(l).is_some() && !matches!(&e.ev.dest, Some(crate::facts::FactDest::Place(p)) if mine(p)) { continue; }
                     // The holder's own first value names all it borrows.
                     if !lends && matches!(e.ev.fact, Fact::Borrow { .. }) && !column.iter().any(|c| self.is_ref(c)) { continue; }
                     self.event(e, column, label, Rel::Is).map(|s| (Rel::Is, s))
@@ -123,6 +125,16 @@ impl Account<'_, '_> {
             SiteOrigin::Derived { of: Some(of), .. } => self.cut(model, of.0, depth + 1),
             _ => None,
         }
+    }
+}
+
+impl Account<'_, '_> {
+    /// A call's result that waits for the value it becomes a part of.
+    fn prepared(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> Option<String> {
+        let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
+        let from = self.events.iter().filter(|e| e.row == line).map(|e| e.ev.occurrence.at).next().or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
+            .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
+        self.reaches_always(from, &[self.point(whole.ev)]).then(|| format!("What {f} returns becomes {}.", self.shown(&c.name)))
     }
 }
 
@@ -195,7 +207,17 @@ pub(crate) fn write<'tcx>(
         let n = *n;
         let today = n.attribute("data-tooltip-text").unwrap_or("");
         let kind = n.attribute("data-rv-kind").unwrap_or("");
-        let col = hash(n).and_then(|h| columns.get(&h));
+        let by_site;
+        let mut col = hash(n).and_then(|h| columns.get(&h));
+        if col.is_none() && !matches!(kind, "arrow" | "call" | "fn") {
+            // (A lane drawn as a group carries no hash, but its sites.)
+            by_site = n.attribute("data-rv-from-site").and_then(|s| s.split_whitespace().next()?.split_once(':')).and_then(|(b, i)| {
+                let (b, i): (u32, usize) = (b.parse().ok()?, i.parse().ok()?);
+                let model = accounts.get(&b)?.1;
+                Some((b, model.sites.places.get(model.sites.sites.get(i)?.place.0 as usize)?.typed.clone()))
+            });
+            col = by_site.as_ref();
+        }
         let owner = col.map(|c| c.0).or_else(|| ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter()
             .find_map(|k| n.attribute(*k)?.split_whitespace().next()?.split_once(':')?.0.parse().ok()));
         let label = n.attribute("data-rv-label").or(n.attribute("data-rv-var")).unwrap_or("");
@@ -225,6 +247,11 @@ pub(crate) fn write<'tcx>(
                         if let Some(p) = argument.filter(|_| n.attribute("data-rv-origin").is_some_and(|o| o.contains("argument"))) {
                             let first = a.parameter(p, label);
                             text = if text.is_empty() { first } else { format!("{first} {text}") };
+                        }
+                        // A parameter without a destructor has no event of its own at the end.
+                        if text.is_empty() && places.len() == 1 && places[0].projection.is_empty() && n.attribute("data-rv-event").is_some_and(|v| v.contains("go_out_of_scope"))
+                            && (1..=a.body.arg_count).contains(&places[0].local.as_usize()) {
+                            text = format!("{} goes out of scope.", a.shown(label));
                         }
                     }
                 },
@@ -265,6 +292,7 @@ pub(crate) fn write<'tcx>(
                             let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
                                 && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
                             text = a.tell(items, line);
+                            if text.is_empty() { text = a.prepared(label, c, line).unwrap_or_default(); }
                         }
                     }
                 }

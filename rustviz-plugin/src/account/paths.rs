@@ -179,7 +179,11 @@ impl<'tcx> Account<'_, 'tcx> {
             if !seen.insert(l) { continue; }
             if these.iter().any(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index) { continue; }
             let next = graph::executable(self.body, l.block);
-            if next.is_empty() { return false; }
+            // (A way that only ends in a panic isn't one the reader follows.)
+            if next.is_empty() {
+                if matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
+                continue;
+            }
             work.extend(next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).map(|b| b.start_location()));
         }
         true
@@ -234,6 +238,21 @@ impl<'tcx> Account<'_, 'tcx> {
         let dead = self.facts.dead_arms.get(&branch);
         self.facts.switches.iter().filter(|s| s.branch == Some(branch)).filter_map(|s| s.arm)
             .filter(|a| !dead.is_some_and(|d| d.contains(a))).collect()
+    }
+
+    /// `?` hands on what is inside: the variant's name, if this local is
+    /// the hidden one that `?` binds.
+    pub(super) fn unwrapped(&self, ev: &Ev, from: &PlaceId) -> Option<&'static str> {
+        if !matches!(self.body.local_decls[from.local].source_info.span.desugaring_kind(), Some(rustc_span::DesugaringKind::QuestionMark)) { return None; }
+        self.steps_of(ev).iter().rev().find_map(|s| {
+            let Step::Arm(a) = s else { return None };
+            let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+            let ExprKind::Match(operand, _, MatchSource::TryDesugar(_)) = e.kind else { return None };
+            let ExprKind::Call(_, [inner]) = operand.kind else { return None };
+            let ty = self.tcx.typeck(e.hir_id.owner.def_id).expr_ty_opt(inner)?;
+            let def = ty.ty_adt_def()?.did();
+            if self.tcx.is_diagnostic_item(rustc_span::sym::Option, def) { Some("Some") } else if self.tcx.is_diagnostic_item(rustc_span::sym::Result, def) { Some("Ok") } else { None }
+        })
     }
 
     /// The edge out of a `for` loop when there is no next element.
@@ -326,6 +345,8 @@ impl<'tcx> Account<'_, 'tcx> {
                             _ => format!("When the if let{on} {verb}, "),
                         });
                     }
+                    // (The test inside `assert!` isn't in the source.)
+                    if cond.span.from_expansion() || e.span.from_expansion() { return None; }
                     let value = a.index == 0;
                     Some(match self.quote(cond.span) {
                         Some(c) if here => format!("When {c} is {value}, "),

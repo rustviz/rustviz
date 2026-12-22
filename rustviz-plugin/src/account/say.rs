@@ -125,6 +125,18 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn generic(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)))
     }
+    /// `Rc` and `Arc`: a clone shares the value.
+    fn shares(&self, p: &PlaceId) -> bool {
+        self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| [rustc_span::sym::Rc, rustc_span::sym::Arc].iter().any(|s| self.tcx.is_diagnostic_item(*s, d.did())))
+    }
+    /// The place a plain assignment takes its value from.
+    fn assigned_from(&self, at: Location) -> Option<PlaceId> {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+        let st = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(a) = &st.kind else { return None };
+        let Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) = &a.1 else { return None };
+        Some(PlaceId::new(self.tcx, *p))
+    }
     fn is_copy(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| self.tcx.type_is_copy_modulo_regions(self.body.typing_env(self.tcx), t))
     }
@@ -172,7 +184,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let Some(st) = self.after(e) else { return String::new() };
         let mut names: Vec<String> = vec![];
         for l in st.lent.get(col).into_iter().flatten().filter(|l| l.loan != not) {
-            if self.loan(l.loan).is_some_and(|i| i.columns.iter().all(|c| self.is_ref(c))) { continue; }
+            if self.loan(l.loan).is_some_and(|i| i.columns.iter().all(|c| self.is_ref(c)) || self.one_line(i) && self.issue_row(i) == e.row) { continue; }
             for h in self.holders(st, l.loan, col) { if !names.contains(&h) { names.push(h); } }
         }
         if names.is_empty() { String::new() } else { format!(" {} stays borrowed through {}.", self.shown(col), list(&names, "and")) }
@@ -196,7 +208,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if l.made_through.iter().any(|i| mine.iter().any(|m| m.loan == *i)) { continue; }
             let (Some(p), Some(at)) = (l.lender_place.clone(), l.issue) else { continue };
             if self.facts.column(&p).is_none() || out.iter().any(|(q, _)| *q == p) { continue; }
-            let w = self.place(Some(&p), &l.lender, at);
+            let mut w = self.place(Some(&p), &l.lender, at);
+            // A loop's variable points to one element of what the loop goes over.
+            if me.is_some_and(|m| self.is_ref(m) && self.facts.iterators.iter().any(|i| i.direct_items && i.bindings.iter().any(|b| b.local == m.local && b.loans.contains(&l.loan)))) { w = format!("an element of {w}"); }
             out.push((p, w));
         }
         out
@@ -254,7 +268,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             && i.ev.place.as_ref().is_some_and(|q| q.contains(p)) && self.can_reach(from, i.ev.occurrence.at))
     }
     /// A shared reference that is passed on (`&*r`) is a copy of `r`.
-    fn copied(&self, l: &LoanInfo) -> Option<PlaceId> {
+    pub(super) fn copied(&self, l: &LoanInfo) -> Option<PlaceId> {
         let p = l.lender_place.as_ref()?;
         let (last, front) = p.projection.split_last()?;
         let r = PlaceId { local: p.local, projection: front.to_vec() };
@@ -311,6 +325,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             Fact::Borrow { loan, .. } => self.borrow(e, *loan)?,
             Fact::BorrowEnd { loan, holder, why, .. } => {
+                // The caller's own loan in a reference parameter: only its last use.
+                if self.facts.loans.iter().any(|l| l.loan == *loan && l.source == LoanSource::Caller) {
+                    return (why == "no further use" && self.is_var(holder) && self.shown(holder) == me).then(|| Said::Plain(format!("{}.", self.why(e, holder, why))));
+                }
                 let l = self.loan(*loan)?;
                 if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
                 let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
@@ -349,6 +367,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Fact::ScopeEnd { path, .. } => {
                 let p = place?;
                 let x = self.place(Some(p), path, at);
+                // An early way out before the variable got its value.
+                let given = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.can_reach(i.ev.occurrence.at, Self::site(e.ev)));
+                if !given && p.local.as_usize() > self.body.arg_count { return e.ev.occurrence.exit.is_some().then(|| Said::Plain(format!("{x} never gets a value."))); }
                 match self.moved_on(p, at).filter(|_| !self.is_copy(p)) {
                     Some(r) => format!("{x} goes out of scope. Its value moved out{}.", self.on(Some(r))),
                     None => format!("{x} goes out of scope."),
@@ -590,10 +611,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let verb = if owns { "owns" } else { "holds" };
         if let Some(f) = call(from) {
             return Some(match self.callee(from, at) {
+                Some(_) if self.shares(p) && f.rsplit("::").next() == Some("clone") => format!("{x} is one more {t} for the same value. The value itself isn’t cloned."),
                 Some(_) if !f.is_empty() && self.called(f, at).is_some() => format!("{x} gets the {t} that {f} returns.{kept}"),
                 _ => format!("{x} now {verb} {}.{kept}", if t == "value" { "a value".into() } else { article(&t) }),
             });
         }
+        let source = self.events.iter().find(|m| m.ev.occurrence.at == at && matches!(&m.ev.fact, Fact::Move { .. } | Fact::Copy { .. })).and_then(|m| m.ev.place.clone())
+            .or_else(|| self.assigned_from(at));
+        if let Some(variant) = source.as_ref().and_then(|q| self.unwrapped(e.ev, q)) { return Some(format!("{x} gets the {t} inside {variant}.{kept}")); }
         if self.is_var(from) {
             let mv = self.events.iter().find(|m| m.row == e.row && matches!(&m.ev.fact, Fact::Move { path, .. } if path == from));
             let y = match mv { Some(m) => self.place(m.ev.place.as_ref(), from, m.ev.occurrence.at), None => self.place(None, from, at) };
