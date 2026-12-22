@@ -147,7 +147,7 @@ pub const PROGRAMS: &[Program] = &[
             ("s@L10:dot", "the immutable borrow of s created for r2 ends when len returns."),
             ("s@L12:dot", "The immutable borrow of s created for r ends"),
         ],
-        lines: &[ReadOnly("s", 5, 12), Usable("s", 12, 13)],
+        lines: &[ReadOnly("s", 5, 12), Usable("s", 12, 13), Usable("r", 15, 16)],
         known_wrong: &[
             // Right: "When a is true, the immutable borrow of s created for r2 ends here."
             ("s@L7:dot", "The immutable borrow of s ends when a is true and continues when a is false."),
@@ -179,11 +179,12 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Usable("s", 4, 9), Notch("s", 5), Notch("x3", 5), NoNotch("o", 5), NoNotch("o", 9)],
         ..PROGRAM
     },
-    // The same with a return: o's String has moved to x4, so o has nothing to drop.
+    // The return on L16 drops the String that moved into x3: not a write of a new value.
     Program {
         id: "known_bugs/1585_unused_ref_binding_nested_return",
-        must_not_contain: &[("o2@L34:dot", "Its resource is dropped")],
-        lines: &[NoNotch("o2", 34)],
+        must_contain: &[("x3@L16:dot", "When matching Some and c is true, x3 goes out of scope. Its resource is dropped.")],
+        must_not_contain: &[("x3@L16:dot", "receives")],
+        lines: &[Notch("x3", 16), Dashed("o2", 42, 43)],
         ..PROGRAM
     },
     // r's borrow ends in the test, before the branch that moves s.
@@ -338,6 +339,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1604_field_two_lender_repoint",
         must_contain: &[
+            ("h.r@L21:dot", "h.r receives an immutable reference to t."),
             ("s@L73:dot", "The mutable borrow of s ends when push returns."),
             ("t@L73:dot", "The mutable borrow of t ends when push returns."),
             ("s@L80:dot", "The immutable borrow of s for a in longest ends here. The immutable borrow of s for b in longest ends here."),
@@ -438,7 +440,7 @@ pub const PROGRAMS: &[Program] = &[
             ("f>f@L32:arrow", "Copy from f to the closure call."),
             ("f>f@L33:arrow", "Copy from f to the closure call."),
         ],
-        must_not_contain: &[("r@L21:dot", "move from the value behind"), ("s.r@L26:dot", "borrows the captured s.r mutably")],
+        must_not_contain: &[("s@L25-29:line", "borrow of s"), ("r@L21:dot", "move from the value behind"), ("s.r@L26:dot", "borrows the captured s.r mutably")],
         lines: &[Unusable("s.r", 25, 29), Unusable("n", 24, 29), Usable("n", 29, 34), Usable("f", 31, 34)],
         ..PROGRAM
     },
@@ -471,8 +473,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1632_extend_field_loan",
         must_contain: &[("p.0@L12:dot", "The immutable borrow of p.0 starts here."), ("p.0@L14:dot", "The immutable borrow of p.0 ends here.")],
-        must_not_contain: &[("p.1@L13:dot", "borrow")],
-        lines: &[ReadOnly("p.0", 12, 14), Solid("p.1", 12, 14), Solid("q.b", 21, 23), ReadOnly("q.a", 21, 23), Unusable("t.0", 30, 31), Usable("t.1", 30, 31)],
+        must_not_contain: &[("p.1@L13:dot", "borrow"), ("p2.0@L60-61:line", "moved out")],
+        lines: &[ReadOnly("p.0", 12, 14), Solid("p.1", 12, 14), Solid("q.b", 21, 23), ReadOnly("q.a", 21, 23), Unusable("t.0", 30, 31), Usable("t.1", 30, 31), Unusable("p2.0", 60, 61), Arrow("z", "p2.0", 61)],
         ..PROGRAM
     },
     // r may point to a or to b: both are borrowed until it is read.
@@ -507,6 +509,8 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Unusable("n2", 21, 23), Usable("n2", 23, 25), Unusable("value", 30, 36)],
         // Right: "In the else branch, the mutable borrow of value ends when guard is dropped." and the same on L33.
         known_wrong: &[("value@L36:dot", "The mutable borrow of value ends here.")],
+        // value's line ends at the returns. Nothing leads to this dot.
+        known_wrong_marks: &["value@L38:dot"],
         ..PROGRAM
     },
     // `match &mut r` borrows r itself: r isn't moved, and can be used after it.
@@ -578,7 +582,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1658_repoint_both_arms_dead_old",
         note: "the same end is told twice, once for `d is false` and once for every path",
-        must_contain: &[("a@L5:dot", "The immutable borrow of a created for r ends here."), ("b@L13:dot", "the immutable borrow of b created for q ends when len returns.")],
+        must_contain: &[("b@L11:dot", "When d is true, the immutable borrow of b created for q ends here."), ("a@L5:dot", "The immutable borrow of a created for r ends here."), ("b@L13:dot", "the immutable borrow of b created for q ends when len returns.")],
         absent_marks: &["r>a@L7:arrow", "r>a@L9:arrow"],
         lines: &[Usable("a", 5, 14), ReadOnly("b", 4, 13), Usable("b", 13, 14)],
         // Right: "When d is false, the immutable borrow of b created for r ends when len returns."
@@ -593,7 +597,7 @@ pub const PROGRAMS: &[Program] = &[
             ("s@L11:dot", "In the _ arm, the mutable borrow of s ends here."),
             ("a@L23:dot", "The mutable borrow of a ends when the call in println! returns."),
         ],
-        must_not_contain: &[("fixed>v@L11:arrow", "borrow of s"), ("r@L7:dot", "r now holds a mutable reference")],
+        must_not_contain: &[("late@L54:dot", "copy of x"), ("fixed>v@L11:arrow", "borrow of s"), ("r@L7:dot", "r now holds a mutable reference")],
         lines: &[Unusable("a", 18, 23), Usable("a", 23, 24), ReadOnly("b", 22, 23), Arrow("w", "b", 23), Arrow("o", "d", 35), Arrow("o", "e", 35)],
         ..PROGRAM
     },
@@ -649,6 +653,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1669_oneline_in_arm_end_order",
         must_contain: &[
+            ("r@L4:dot", "r now holds an immutable reference."),
             ("s@L4:dot", "When c is true, the immutable borrow of s created for r ends when len returns."),
             ("s@L5:dot", "When c is true, the mutable borrow of s created for m ends when push returns."),
         ],
@@ -713,6 +718,9 @@ pub const PROGRAMS: &[Program] = &[
             ("yes@L23:dot", "element 0 of the new vector"),
             ("early@L47:dot", "You can't use early."),
             ("(temporary)@L30:dot", "The loop gets its items from this iterator."),
+            // What is already in the Vec when `?` leaves is dropped with it.
+            ("(temporary)@L41:dot", "When ? takes the early exit, Rust drops this temporary here."),
+            ("(temporary)@L57:dot", "When ? takes the early exit, Rust drops this temporary here."),
         ],
         absent_marks: &["later>missing@L47:arrow"],
         must_not_contain: &[("head@L30:dot", "On each pass")],
@@ -726,7 +734,7 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[("moved_arg@L20:dot", "This provides the value moved from moved_arg for element 0 of the new vector.")],
         // panic_s and quit_s stand after a panic and after a call that never returns.
         must_not_contain: &[("panic_s@L31:dot", "moved"), ("quit_s@L43:dot", "moved"), ("wrap_s@L57:dot", "moved"), ("block_s@L60:dot", "moved")],
-        absent_marks: &["panic_s>pv@L31:arrow", "quit_s>qv@L43:arrow"],
+        absent_marks: &["pv@", "qv@", "wv@", "bv@", "panic_s>pv@L31:arrow", "quit_s>qv@L43:arrow"],
         lines: &[Usable("panic_s", 33, 34), Notch("panic_s", 34)],
         ..PROGRAM
     },
@@ -786,7 +794,7 @@ pub const PROGRAMS: &[Program] = &[
             ("b@L7:dot", "When the comparison is false, the immutable borrow of *b ends when len returns."),
             ("b@L8:dot", "the immutable borrow of *b created for r ends here."),
         ],
-        lines: &[ReadOnly("b", 3, 5), Solid("b", 7, 14)],
+        lines: &[ReadOnly("b", 3, 5), Usable("b", 5, 6), Solid("b", 7, 14)],
         ..PROGRAM
     },
     // Every borrow of a let chain ends in the chain: v is free in the body.
@@ -850,7 +858,23 @@ pub const PROGRAMS: &[Program] = &[
         note: "packaged holds the borrow of item that ends here (assigning to item before L136 is E0506)",
         must_contain: &[("s.0@L22:dot", "The immutable borrow of s.0 starts here."), ("s.0@L24:dot", "The immutable borrow of s.0 ends")],
         must_not_contain: &[("element@L140:dot", "earlier reference")],
-        lines: &[ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf", "p.0", 16)],
+        // slot_holder borrows the variable slot, not x behind it.
+        absent_marks: &["x>slot_holder@L118:arrow"],
+        // A holder keeps what its closure argument lent, each by its own kind and to its last use.
+        lines: &[
+            ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf", "p.0", 16),
+            Arrow("dst", "p.0", 40), Arrow("dst", "extra", 40), ReadOnly("a", 48, 49), Unusable("b", 48, 49), Usable("b", 49, 52), Arrow("value", "a", 49), Arrow("value", "b", 49),
+            Unusable("ignored", 57, 58), Usable("ignored", 58, 60), ReadOnly("shared", 66, 70), Usable("shared", 70, 72),
+            Unusable("exclusive_b", 77, 79), Usable("exclusive_b", 79, 81), Arrow("moved", "exclusive_b", 79),
+            Unusable("assigned", 89, 90), Usable("assigned", 90, 92), Arrow("replacement", "assigned", 90),
+            Unusable("left", 101, 102), Unusable("right", 101, 102), Arrow("joined", "left", 102), Arrow("joined", "right", 102),
+            Unusable("maybe", 109, 110), Arrow("maybe_ref", "maybe", 110),
+            Arrow("slot", "slot_holder", 118), Unusable("slot", 118, 119),
+            Arrow("item", "packaged.item", 134), Unusable("item", 134, 136), Arrow("element", "tuple.1", 139), Unusable("element", 139, 140),
+            ReadOnly("both", 149, 150), ReadOnly("both", 151, 153), Arrow("separate", "both", 150), Arrow("same", "both", 153),
+            Unusable("nested_item", 163, 164), Usable("nested_item", 164, 165), Arrow("nested.inner.0", "nested_item", 164),
+            Unusable("new_item", 167, 168), Arrow("nested.inner.0", "new_item", 168),
+        ],
         known_wrong_lines: &[Arrow("packaged", "item", 136)],
         // The return's fn mark has no data-rv-to ("caller", docs/element-ids.md).
         known_wrong_attributes: &["↩@L159:fn:output"],
@@ -871,6 +895,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1692_for_collect_through_shared_ref_b",
         must_contain: &[("w@L7:dot", "The immutable borrow of w created for v ends when collect returns."), ("w@L9:dot", "clear borrows w mutably")],
+        must_not_contain: &[("v@L4:dot", "until the loop ends")],
         absent_marks: &["w@L11:dot"],
         lines: &[ReadOnly("w", 3, 7), Solid("w", 7, 12), SameLane("w", 7, 9)],
         ..PROGRAM
@@ -916,6 +941,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "known_bugs/1694_nested_overlapping_loans",
         note: "maybe may still borrow mixed_v on both paths (drop(mixed_v) is E0505): mixed_x's borrow is the one that ends",
         must_contain: &[
+            ("mixed_v>maybe@L30:arrow", "When choose is true, first borrows mixed_v immutably."),
             ("x17>v17@L23:arrow", "the immutable borrow of v17 ends when clone returns."),
             ("v17@L26:dot", "The immutable borrow of v17 ends when len returns."),
         ],

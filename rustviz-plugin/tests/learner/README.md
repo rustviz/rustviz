@@ -14,6 +14,8 @@ what must be true of its figure:
 
 `RV_LEARNER_ONLY=maps_,rc_` runs some of them. `RV_LEARNER_DUMP=<dir>` writes
 every mark of each figure, in the form the table uses, and the figure itself.
+`rustviz-lib/tests/regressions.rs` checks tables of the same form for programs
+of the other folders, on the same runner (`common/figures.rs`).
 
 ## A pass is not a measure of quality
 
