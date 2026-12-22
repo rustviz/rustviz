@@ -511,6 +511,9 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 let ls: Vec<_> = n.descendants().filter(|c| c.has_tag_name("line")).map(ends).collect();
                 let (p, q) = match ls.as_slice() {
                     [l] => *l,
+                    // (V2: held, then lent from a row in between: two pieces
+                    // of one stroke, end to end.)
+                    [l, m] if near(l.1, m.0) => (l.0, m.1),
                     [l, m] => (mid(l.0, m.0), mid(l.1, m.1)),
                     _ => continue,
                 };
@@ -880,21 +883,9 @@ impl Geo {
                 }
             }
             for end in [s.a, s.b] {
-                let meets = self.dots.iter().any(|dot| same_column(&dot.hash) && near(end, (dot.x, dot.y)))
-                    || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
-                    || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
-                        && (near(end, other.a) || near(end, other.b)))
-                    // (geo7a2: an exit's stub leaves its line from a point on
-                    // that line, a slant above the exit's row.)
-                    || s.exit_stub && self.segs.iter().any(|other| !std::ptr::eq(s, other) && !other.exit_stub && same_column(&other.hash)
-                        && along(end, other.a, other.b, TOL).is_some_and(|t| t >= -TOL && t <= len(other.a, other.b) + TOL))
-                    // (rowplan: the invariants' convention, `check`'s
-                    // line-ends-nowhere, d3c2472b: a struct's column stops
-                    // on the row an event of a field or of the struct
-                    // around it happens, stated on that column's dot; bk1
-                    // W6's whole-moved struct, a field whose parent's loan
-                    // ends. Only at the stroke's own end row, on the trunk.)
-                    || s.main && self.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var));
+                // (The same question as `check`'s line-ends-nowhere, asked of
+                // every stroke: `check` leaves out one drawn over a longer one.)
+                let meets = anchored(self, s, end, end.1 <= s.a.1.min(s.b.1));
                 if !meets {
                     result.connectivity.push(format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1));
                 }
@@ -1021,6 +1012,62 @@ fn exit_slant(g: &Geo, s: &Seg) -> bool {
         && !g.bare.iter().any(|o| o.hash == s.hash && leaves(o.a, o.b))
 }
 
+/// Whether the end `end` of `s` (its upper one, if `top`) is at something:
+/// a dot, a stop or another stroke of its column.
+fn anchored(g: &Geo, s: &Seg, end: Pt, top: bool) -> bool {
+    // (Not the same stroke drawn a second time: it hangs where `s` hangs.)
+    let twin = |o: &Seg| near(o.a, s.a) && near(o.b, s.b) || near(o.a, s.b) && near(o.b, s.a);
+    let col = || g.segs.iter().filter(|o| o.hash == s.hash && !twin(o));
+    g.dots.iter().any(|d| d.hash == s.hash && (near(end, (d.x, d.y))
+            // (V2: a guard's level way back stops at the dot's side,
+            // inside its circle.)
+            || (s.a.1 - s.b.1).abs() < TOL && (end.1 - d.y).abs() < TOL && len(end, (d.x, d.y)) < d.radius))
+        || col().any(|o| near(end, o.a) || near(end, o.b))
+        || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+        // (V2: a bare stroke goes on from here. Not the segment's
+        // own paint, which ends where the segment does.)
+        || g.bare.iter().any(|b| b.hash == s.hash && !within(b.a, b.b, s.a, s.b) && !within(s.a, s.b, b.a, b.b)
+            && (near(end, b.a) || near(end, b.b)))
+        // (geo7a2: an exit's stub leaves the line it goes on from a
+        // point on that line, a slant above the exit's row.)
+        || ((s.exit_stub || top && exit_slant(g, s)) && col().any(|o| !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
+        // A struct's column stops on the row its field is moved out
+        // (and starts again where the field gets a value back): the
+        // event is on the field's dot.
+        || (s.main && g.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var)))
+}
+
+/// One circle of a dot, whether a line of its column reaches it, and
+/// whether one goes on below it.
+#[derive(Clone)]
+pub(super) struct Reached { pub label: String, pub goes_on: bool, pub id: String, pub hash: String, pub var: String, pub at: Pt, pub line: String, pub events: Vec<String>, pub tip: String, pub by_line: bool }
+
+/// Every dot's circles. A line through a circle's centre reaches it, and so
+/// does one that ends inside it (a guard's way back, a dashed line that
+/// starts at the rim). One that passes beside the centre doesn't.
+pub(super) fn dots_reached(g: &Geo) -> Vec<Reached> {
+    g.dots.iter().map(|d| {
+        let reaches = |a: Pt, b: Pt| {
+            let c = (d.x, d.y);
+            dist_to_segment(c, a, b) <= TOL || len(a, c) < d.painted_radius || len(b, c) < d.painted_radius
+        };
+        let goes_on = g.segs.iter().filter(|s| s.hash == d.hash).map(|s| (s.a, s.b))
+            .chain(g.bare.iter().filter(|s| s.hash == d.hash).map(|s| (s.a, s.b)))
+            .any(|(a, b)| reaches(a, b) && a.1.max(b.1) > d.y + d.painted_radius);
+        let by_line = g.segs.iter().any(|s| s.hash == d.hash && !s.imaginary && reaches(s.a, s.b))
+            || g.bare.iter().any(|s| s.hash == d.hash && reaches(s.a, s.b));
+        Reached { label: g.labels.get(&d.var).cloned().unwrap_or_else(|| d.var.clone()), goes_on, id: d.id.clone(), hash: d.hash.clone(), var: d.var.clone(), at: (d.x, d.y), line: d.line.clone(), events: d.events.clone(), tip: d.tip.clone(), by_line }
+    }).collect()
+}
+
+/// Whether the column `hash` has a line at the height `y` that comes from
+/// above it.
+pub(super) fn line_at(g: &Geo, hash: &str, y: f64) -> bool {
+    g.segs.iter().filter(|s| s.hash == hash && !s.imaginary).map(|s| (s.a, s.b))
+        .chain(g.bare.iter().filter(|s| s.hash == hash).map(|s| (s.a, s.b)))
+        .any(|(a, b)| a.1.min(b.1) < y - TOL && a.1.max(b.1) >= y - TOL)
+}
+
 /// Every geometric violation in one timeline: (invariant, what and where).
 pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -1037,23 +1084,7 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
         let (top, bottom) = if s.a.1 <= s.b.1 { (s.a, s.b) } else { (s.b, s.a) };
         for (end, inv) in [(top, "line-starts-nowhere"), (bottom, "line-ends-nowhere")] {
-            let anchored = g.dots.iter().any(|d| d.hash == s.hash && (near(end, (d.x, d.y))
-                    // (V2: a guard's level way back stops at the dot's side,
-                    // inside its circle.)
-                    || (s.a.1 - s.b.1).abs() < TOL && (end.1 - d.y).abs() < TOL && len(end, (d.x, d.y)) < d.radius))
-                || col().any(|o| !std::ptr::eq(o, s) && (near(end, o.a) || near(end, o.b)))
-                || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
-                // (V2: a bare stroke goes on from here. Not the segment's
-                // own paint, which ends where the segment does.)
-                || g.bare.iter().any(|b| b.hash == s.hash && !within(b.a, b.b, s.a, s.b) && !within(s.a, s.b, b.a, b.b)
-                    && (near(end, b.a) || near(end, b.b)))
-                // (geo7a2: an exit's stub leaves the line it goes on from a
-                // point on that line, a slant above the exit's row.)
-                || ((s.exit_stub || inv == "line-starts-nowhere" && exit_slant(g, s)) && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
-                // A struct's column stops on the row its field is moved out
-                // (and starts again where the field gets a value back): the
-                // event is on the field's dot.
-                || (s.main && g.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var)));
+            let anchored = anchored(g, s, end, inv == "line-starts-nowhere");
             if !anchored {
                 out.push((inv, format!("{} at {}: no dot or other segment of {} there", s.id, fmt(end), s.var)));
             }

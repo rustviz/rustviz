@@ -1,12 +1,15 @@
 //! Helpers shared by the integration tests (`mod common;` in each).
 #![allow(dead_code)]
 
+pub mod cells;
 pub mod contract;
 pub mod figures;
 pub mod fixtures;
 pub mod geometry;
 pub mod holders;
 pub mod invariants;
+pub mod known;
+pub mod lone_dots;
 pub mod marks;
 pub mod oracle;
 pub mod svg;
