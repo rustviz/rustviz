@@ -11,7 +11,9 @@ fn crossings(d: &Document<'_>, from: &str, to: &str) -> Vec<f64> {
     let hash = port_id(d, from).attribute("data-hash");
     let sides: Vec<(Pos, Pos)> = d
         .descendants()
-        .filter(|n| n.has_tag_name("line") && n.attribute("data-hash") == hash && n.has_attribute("x1"))
+        .filter(|n| {
+            n.has_tag_name("line") && n.attribute("data-hash") == hash && n.has_attribute("x1")
+        })
         .map(|n| {
             (
                 (coord(n, "x1"), coord(n, "y1")),
@@ -27,9 +29,10 @@ fn crossings(d: &Document<'_>, from: &str, to: &str) -> Vec<f64> {
         }
         let mut here = b;
         while (here.0 - end.0) * step < -4. {
-            let Some(&(_, next)) = sides.iter().find(|(p, q)| {
-                (p.0 - here.0).hypot(p.1 - here.1) < 3.6 && (q.0 - p.0) * step > 4.
-            }) else {
+            let Some(&(_, next)) = sides
+                .iter()
+                .find(|(p, q)| (p.0 - here.0).hypot(p.1 - here.1) < 3.6 && (q.0 - p.0) * step > 4.)
+            else {
                 break;
             };
             here = next;
@@ -130,6 +133,30 @@ fn later_test_only_where_there_is_one() {
         |d| {
             let (yes, no) = ("o@L3:dot:static_reacquire", "o@L4:dot:static_reacquire");
             assert!(crossings(d, yes, no).is_empty());
+            assert!(crossings(d, no, yes).is_empty());
+        },
+    );
+}
+
+#[test]
+fn later_test_of_a_while_leaves_the_loop() {
+    inspect_turn(
+        "while_chain",
+        r#"fn pop_while_short(stack: &mut Vec<String>, limit: usize) -> usize {
+    let mut popped = 0;
+    while let Some(top) = stack.last() && top.len() <= limit {
+        let _ = stack.pop();
+        popped += 1;
+    }
+    popped
+}
+"#,
+        |d| {
+            let (yes, no) = (
+                "stack@L3:dot:static_reacquire",
+                "stack@L3:dot:hold_end+conditional_release",
+            );
+            assert_eq!(crossings(d, yes, no).len(), 1);
             assert!(crossings(d, no, yes).is_empty());
         },
     );

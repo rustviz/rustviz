@@ -290,8 +290,8 @@ pub(crate) struct SingleBody {
     /// when `n = 2`, but NOT `Some(c)` in `Some(c) if ... => ..., Some(c) => ..., None => {}`).
     pub guard_arm: BTreeMap<Location, (BranchId, usize)>,
     pub forced_guard_calls: BTreeSet<Location>,
-    /// The tests of an `if` condition after its first (`a && b`, a let
-    /// chain), each with an arm it decides for: a path on another arm's
+    /// The tests of an `if` or `while` condition after its first (`a && b`,
+    /// a let chain), each with an arm it decides for: a path on another arm's
     /// lane goes over to that arm there.
     pub later_tests: Vec<(BranchId, usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
@@ -3037,7 +3037,9 @@ pub(crate) fn single_body<'tcx>(
     let (guard_arm, guard_bypassed_arms, guard_false_blocks, forced_guard_calls) = guard_arm_info(tcx, body, facts);
     let later_tests = facts.switches.iter().filter_map(|s| {
         let (branch, arm) = (s.branch?, s.arm?);
-        let is_if = matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::If(..)));
+        // (A `while`'s condition belongs to its loop.)
+        let is_if = matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(e) if matches!(e.kind,
+            rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _)));
         let first = !facts.switches.iter().any(|o| o.branch == Some(branch) && o.edge.switch != s.edge.switch
             && body.basic_blocks.dominators().dominates(o.edge.switch.block, s.edge.switch.block));
         (is_if && !first).then_some((crate::facts::draw_model::branch_key(branch), arm, s.edge.switch))
