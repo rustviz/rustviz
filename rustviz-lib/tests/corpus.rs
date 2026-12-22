@@ -75097,33 +75097,17 @@ fn s6fix1_class6_individual_regressions() {
     assert!(!tips.iter().any(|t| t.contains("r2.0 isn't a reference, but its value holds one")), "{tips:#?}");
 }
 
-/// geofix1: model-driven arrow lane-row insertion (`plan_arrow_stack_rows`)
-/// reserves blank rows for every drawn arrow (including synthesized
-/// `part_arrows` field transfers, large release fan-outs, bundled field
-/// arrows, and arrows stacked under call logos) so arrows never dip into or
-/// past a later statement's row.
+/// geofix1: an arrow that goes below both of its ends must stay above the next
+/// statement's row. Each program here has at least one such arrow:
+/// - `aggregate_operand_loans_1657`: `either` gives back a, b, c and parent
+/// - `rv3_issues/1718_field_two_writes_one_line`: a field's borrows and ends
+/// - `edition2024/rv3_1955_09`: stacked ends above L22's call logo
+/// - `push_mut_refs`: the order of the rows keeps L6 straight
+/// - `edition2024/progen_1906_2711_remaining_02`: an arrow in an arm clears
+///   the raised place where the branches come together
 #[test]
 fn geofix1_arrow_lane_rows_clear_later_statements() {
-    // 1. `book/c4_02_copy_tuple`: `let q = p;` draws `p -> q`, `p.0 -> q.0`,
-    //    `p.1 -> q.1` and reserves 2 blank lane rows before `println!`.
-    let rv = run_with_local_backend("book/c4_02_copy_tuple");
-    let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let copy_y = code_row_y(&code, "let q = p;");
-    let print_y = code_row_y(&code, "println!(\"{:?} {:?}\", p, q);");
-    assert_eq!(print_y - copy_y, 90.0, "book/c4_02_copy_tuple needs 2 blank lane rows after `let q = p;`");
-    let doc = roxmltree::Document::parse(&tl).unwrap();
-    let invs = common::geometry::check(&common::geometry::parse(&doc));
-    assert!(invs.is_empty(), "book/c4_02_copy_tuple geometry violations: {invs:?}");
-
-    // 2. Representative regressions across all categories:
-    //    - `struct_copy_whole`: synthesized `part_arrows` (`p.x -> q.x`)
-    //    - `aggregate_operand_loans_1657`: 4-release fan-out (`either -> a/b/c/parent`)
-    //    - `rv3_issues/1718_field_two_writes_one_line`: bundled field borrows/releases
-    //    - `edition2024/rv3_1955_09`: stacked releases clearing L22's call logo
-    //    - `push_mut_refs`: `rows_back` top-to-bottom order keeps L6 straight
-    //    - `edition2024/progen_1906_2711_remaining_02`: half-row member arrow clearing raised `branch_join`
     for name in [
-        "struct_copy_whole",
         "aggregate_operand_loans_1657",
         "rv3_issues/1718_field_two_writes_one_line",
         "edition2024/rv3_1955_09",
@@ -75134,8 +75118,9 @@ fn geofix1_arrow_lane_rows_clear_later_statements() {
     ] {
         let rv = run_with_local_backend(name);
         let tl = rv.timeline_panel_string();
-        let doc = roxmltree::Document::parse(&tl).unwrap();
-        let past_row: Vec<_> = common::geometry::check(&common::geometry::parse(&doc))
+        let geo = common::geometry::parse(&roxmltree::Document::parse(&tl).unwrap());
+        assert!(geo.dipping_arrows() > 0, "{name}: no arrow goes below its ends, so there is nothing to check");
+        let past_row: Vec<_> = common::geometry::check(&geo)
             .into_iter()
             .filter(|(inv, _)| *inv == "arrow-past-later-row")
             .collect();

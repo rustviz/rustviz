@@ -589,7 +589,7 @@ pub const PROGRAMS: &[Program] = &[
     // and is dropped on that way out.
     Program {
         id: "arm_value_after_early_exit_1501",
-        note: "t4 has nothing to do with L45's exit any more at L51; and paths don't come `in`",
+        note: "t4 has nothing to do with L45's exit any more at L51",
         must_contain: &[
             ("s@L9:dot", "When c is true and r.is_empty() is true, s goes out of scope. Its resource is dropped."),
             ("s2@L22:dot", "When c == 0 and r2.is_empty() is true, s2 goes out of scope. Its resource is dropped."),
@@ -600,8 +600,6 @@ pub const PROGRAMS: &[Program] = &[
         must_not_contain: &[("s@L12:dot", "drop"), ("t@L10:dot", "drop"), ("s3@L35:dot", "dropped")],
         lines: &[Notch("s", 9), Notch("s2", 22), Notch("s4", 45), NoNotch("s", 15), Dashed("s", 13, 14), Dashed("s3", 38, 39), Dashed("t", 8, 10), Usable("t", 13, 15), Unusable("t3", 33, 35)],
         known_wrong: &[
-            // Right: "After the if, you can't read s: in the if branch, it moved to t."
-            ("s@L13:dot", "At the join, s may have been moved out. Only some incoming paths leave it initialized, so you can't read it."),
             // Right: nothing here.
             ("t4@L51:dot", "When ? returns early on L45, execution leaves this scope without initializing t4. Rust skips binding t4."),
         ],
@@ -810,7 +808,6 @@ pub const PROGRAMS: &[Program] = &[
     // use, and t too, for the None arm.
     Program {
         id: "assign_arm_ref_binding_1327",
-        note: "it tells how rustc works, in place of what holds in the program",
         must_contain: &[
             ("r@L8:dot", "In the Some arm, r receives an immutable reference to *x."),
             ("r@L8:dot", "In the None arm, r receives an immutable reference to t."),
@@ -819,8 +816,6 @@ pub const PROGRAMS: &[Program] = &[
         ],
         must_not_contain: &[("r@L9:dot", "borrow of x"), ("x@L8:dot", "drop"), ("o@L8:dot", "In the Some arm, the immutable borrow of o ends")],
         lines: &[ReadOnly("o", 8, 9), ReadOnly("t", 6, 7), Usable("t", 7, 8), ReadOnly("t", 8, 9), Usable("o", 9, 10), Unusable("r", 7, 8)],
-        // Right: "The immutable borrow of o ends when the call in println! returns."
-        known_wrong: &[("o@L9:dot", "The checker stops tracking a possible immutable borrow of o here.")],
         ..PROGRAM
     },
     // What the block gives v is r's borrow of a: r goes out of scope at the
@@ -883,8 +878,6 @@ pub const PROGRAMS: &[Program] = &[
         known_wrong: &[
             // Right: "In the else branch, best keeps its reference."
             ("best@L13:dot", "In the else branch, this provides a copy of best for best. The immutable reborrow through best ends when len returns."),
-            // Right: nothing here.
-            ("m@L23:dot", "Reassigning m ends tracking of a possible mutable reborrow through it. Its lifetime continues."),
         ],
         ..PROGRAM
     },
@@ -892,7 +885,6 @@ pub const PROGRAMS: &[Program] = &[
     // given back at m's last use.
     Program {
         id: "assign_branch_mut_ref_arms_1393",
-        note: "it tells how rustc works, in place of what holds in the program",
         must_contain: &[
             ("s>w@L9:arrow", "When s.len() > 0, w receives a mutable reference to s (requires mut on s)."),
             ("t>m@L9:arrow", "In the else branch, the mutable borrow of t starts here"),
@@ -902,8 +894,6 @@ pub const PROGRAMS: &[Program] = &[
         must_not_contain: &[("t@L9:dot", "ends"), ("w@L9:dot", "drop")],
         absent_marks: &["w@L10"],
         lines: &[Unusable("s", 9, 10), Unusable("t", 9, 10), Usable("s", 10, 11), Usable("t", 8, 9), Unusable("m", 8, 9)],
-        // Right: "... w goes out of scope. s stays borrowed through m."
-        known_wrong: &[("w@L9:dot", "Rust stops tracking this loan through w when it goes out of scope. The reborrow's lifetime continues.")],
         ..PROGRAM
     },
     // The same where m, n are given the value by a let, by &mut *w2 and by a
@@ -985,7 +975,6 @@ pub const PROGRAMS: &[Program] = &[
     // the last use of q, m and w.
     Program {
         id: "assign_branch_split_1463",
-        note: "it is w.o's column",
         must_contain: &[
             ("a@L18:dot", "When c is true, the immutable borrow of a starts here."),
             ("b@L20:dot", "In the else branch, the immutable borrow of b starts here."),
@@ -995,8 +984,6 @@ pub const PROGRAMS: &[Program] = &[
         must_not_contain: &[("a@L17:dot", "to a"), ("r2@L30:dot", "ends"), ("r3@L40:dot", "ends"), ("m@L32:dot", "drop")],
         absent_marks: &["w.o>a@L39", "r3>a@L39"],
         lines: &[ReadOnly("a", 21, 22), ReadOnly("b", 21, 22), Usable("a", 22, 26), ReadOnly("a", 32, 33), ReadOnly("b", 42, 43), Usable("b", 43, 44), OtherLane("a", 18, 21)],
-        // Right: nothing here, or "println! reads w.o through w."
-        known_wrong: &[("w.o@L43:dot", "The immutable borrow of w ends when the call in println! returns.")],
         ..PROGRAM
     },
     // H and N have a Drop impl that reads the reference: a and b stay borrowed
@@ -1100,7 +1087,6 @@ pub const PROGRAMS: &[Program] = &[
     // not dropped, but the old String of each place is.
     Program {
         id: "assign_unmodelled_place",
-        note: "it is r.name's column; and c's String has no arrow to v",
         must_contain: &[
             ("a>self.name@L13:arrow", "Move from a to self.name."),
             ("self.name@L13:dot", "Rust drops the old value in self.name before replacing it."),
@@ -1111,8 +1097,6 @@ pub const PROGRAMS: &[Program] = &[
         ],
         must_not_contain: &[("a@L15:dot", "drop"), ("b@L30:dot", "drop"), ("c@L30:dot", "drop"), ("self.visits@L14:dot", "old value")],
         lines: &[Unusable("a", 13, 15), Unusable("b", 24, 30), Unusable("c", 28, 30), Notch("self.name", 13), Notch("r.name", 24), Notch("v", 28), Notch("v", 30), NoNotch("c", 30), Unusable("u.name", 23, 24)],
-        // Right: nothing here; r's own dot says it.
-        known_wrong: &[("r.name@L23:dot", "r now holds a mutable reference.")],
         ..PROGRAM
     },
     // s is mut, so it can be given a new value after the move: the page says
