@@ -85,6 +85,9 @@ pub(crate) struct Drawn {
     pub lanes: usize,
     /// Row of each row node.
     pub rows: BTreeMap<usize, usize>,
+    /// The rows each edge of the graph leaves from as drawn. (Several: a
+    /// loop's start is drawn at its end too.)
+    pub leaves: BTreeMap<usize, BTreeSet<usize>>,
     /// Edges between two rows with a value on them, and those of them that
     /// no piece in their state stands for.
     pub valued: usize,
@@ -535,6 +538,8 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !run.contains(&n);
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, marks: of.remove(&n).unwrap_or_default(), unrun });
     }
+    let mut leaves: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for &(a, _, e) in &u.edges { leaves.entry(e).or_default().insert(at(a)); }
     let mut valued = 0;
     let mut unlined = Vec::new();
     for &(a, b, e) in u.edges.iter().filter(|x| group[x.0] != group[x.1] && c.states[x.2] != NOTHING) {
@@ -543,7 +548,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     }
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), needs_drop: c.needs_drop, writable: c.writable, pieces: kept, dots: dots.into_values().collect(), lanes, rows, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), needs_drop: c.needs_drop, writable: c.writable, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves, valued, unlined }
 }
 
 pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {

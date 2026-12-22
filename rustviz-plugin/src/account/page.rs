@@ -302,6 +302,9 @@ impl Account<'_, '_> {
         let Some(p) = column.places.first() else { return String::new() };
         let known = self.facts.column(p).filter(|c| c.place == *p);
         let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
+            eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
+        }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return "This line never runs.".into(); }
         match (state, known, m.state.is_some_and(|s| s.waits)) {
             (Some(st), Some(c), false) => self.state(st, p, &c.name, line, at).unwrap_or_default(),

@@ -8,7 +8,6 @@ use crate::facts::marks::{Column, Cut, End, LineState, Mark, MarkKind, Marks, Pa
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 use rustc_middle::mir::Location;
-use std::collections::BTreeSet;
 
 /// What the plain graph stands for in the compiler's terms.
 pub(super) struct Meaning {
@@ -20,12 +19,20 @@ pub(super) struct Meaning {
 }
 
 impl Meaning {
-    /// The point on an edge, and the row of the node the edge leaves. (The
-    /// edge after the last one leads into the function.)
-    fn cut(&self, g: &Graph, edge: usize, first: usize) -> Cut {
+    /// The point on an edge of a piece, and the row the piece leaves there.
+    /// (The edge after the last one leads into the function.)
+    fn cut(&self, d: &Drawn, p: &Piece, edge: usize) -> Cut {
+        let top = d.rows[&p.from];
+        let row = d.leaves.get(&edge).and_then(|rows| rows.iter().copied().find(|r| p.rows.contains(r))).unwrap_or(top);
         match self.points.get(edge) {
-            Some(&at) => Cut { at, row: g.nodes[g.edges[edge].0].row },
-            None => Cut { at: SegmentPoint::Before(Location::START), row: first },
+            Some(&at) => {
+                let at = match at {
+                    SegmentPoint::Edge { from, to } if to == from.successor_within_block() => SegmentPoint::After(from),
+                    at => at,
+                };
+                Cut { at, row }
+            }
+            None => Cut { at: SegmentPoint::Before(Location::START), row },
         }
     }
 }
@@ -40,7 +47,6 @@ fn shows(state: &str) -> Shows {
 pub(super) fn marks(g: &Graph, drawn: &[Drawn], meaning: &Meaning) -> Marks {
     let mut out = Marks::default();
     let body = Some(g.body as u32);
-    let first = g.source.first().map_or(1, |s| s.0);
     for (d, (places, events)) in drawn.iter().zip(&meaning.columns) {
         let label = display_text(&d.name);
         let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: label.clone() }));
@@ -51,7 +57,7 @@ pub(super) fn marks(g: &Graph, drawn: &[Drawn], meaning: &Meaning) -> Marks {
             out.elements.push((if same == 0 { id } else { format!("{id}#{}", same + 1) }, out.list.len()));
             out.list.push(Mark { kind, body, on: on.clone(), to: None, rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without });
         };
-        let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(g, e, first)).collect::<Vec<_>>();
+        let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(d, p, e)).collect::<Vec<_>>();
         for p in &d.pieces {
             // A stretch that waits is drawn apart from one that doesn't.
             let (top, end) = (d.rows[&p.from], d.rows[&p.to]);
@@ -71,10 +77,8 @@ pub(super) fn marks(g: &Graph, drawn: &[Drawn], meaning: &Meaning) -> Marks {
         for dot in &d.dots {
             let events: Vec<EffectId> = dot.marks.iter().filter_map(|&i| events[i].clone()).collect();
             // It stands where the lines below it start, else where those above end.
-            let from = |p: &&Piece| p.from == dot.node;
-            let near: BTreeSet<usize> = if d.pieces.iter().any(|p| p.from == dot.node) { d.pieces.iter().filter(from).flat_map(|p| p.edges.iter().copied()).collect() }
-                else { d.pieces.iter().filter(|p| p.to == dot.node).flat_map(|p| p.edges.iter().copied()).collect() };
-            let on: Vec<Cut> = near.iter().map(|&e| meaning.cut(g, e, first)).filter(|c| c.row == dot.row).collect();
+            let below: Vec<Cut> = d.pieces.iter().filter(|p| p.from == dot.node).flat_map(cuts).filter(|c| c.row == dot.row).collect();
+            let on = if below.is_empty() { d.pieces.iter().filter(|p| p.to == dot.node).filter_map(|p| cuts(p).into_iter().max_by_key(|c| c.row)).collect() } else { below };
             let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope")].into_iter()
                 .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
             let name = if dot.what.is_empty() { "dot".to_owned() } else { format!("dot:{}", dot.what.iter().cloned().collect::<Vec<_>>().join("+")) };
