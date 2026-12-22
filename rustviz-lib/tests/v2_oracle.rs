@@ -182,3 +182,74 @@ fn a_wrong_capture_or_a_wrong_row_is_caught() {
         assert!(wrong.iter().any(|v| v.check == "denial" && v.line == row), "{early}: {wrong:?}");
     }
 }
+
+/// V2's state reader chooses the tested gaps without reading the text.
+/// Even a variable with the same name as the type probe must remain
+/// the operand. Check both styles on the actual hollow segment.
+#[test]
+fn cp89_states_reference_slot_and_owner_are_distinct() {
+    if !on() { return }
+    setup();
+    let src = include_str!("../../rustviz-plugin/tests/learner/lets_late_init_else_returns.rs");
+    let rv = Rustviz::new(src).unwrap();
+    let timeline = rv.timeline_panel_string();
+    let code = rv.code_panel_string();
+    let check = |svg: &str| oracle::check(src, svg, &code);
+    let (errors, _, stats) = check(&timeline);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(stats.skips.get("rustc confirms a reference slot, read accepted").copied().unwrap_or(0) >= 2);
+    for from in ["kind holds an immutable reference here.", "kind holds an immutable reference."] {
+        let changed = timeline.replace(from, &from.replace("an immutable", "a mutable"));
+        assert_ne!(timeline, changed);
+        let (errors, _, _) = check(&changed);
+        assert!(errors.iter().any(|v| v.check == "oracle-reference" && v.var == "kind" && v.line == 2), "{from}: {errors:?}");
+    }
+
+    // A String also implements Deref. Its slot is still an owner,
+    // and a false statement that the owner holds a reference must fail.
+    let own = "fn main() {\n    let kind = String::from(\"boat\");\n    let n = kind.len();\n    drop(kind);\n}\n";
+    let rv = Rustviz::new(own).unwrap();
+    let svg = rv.timeline_panel_string();
+    let code = rv.code_panel_string();
+    let (errors, passed, _) = oracle::check(own, &svg, &code);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(passed.iter().any(|(line, name, check)| *line == 2 && name == "kind" && *check == "oracle-usable"));
+    let changed = svg.replace("kind owns its String.", "kind holds an immutable reference here.");
+    assert_ne!(svg, changed);
+    let (errors, _, _) = oracle::check(own, &changed, &code);
+    assert!(errors.iter().any(|v| v.check == "oracle-reference" && v.var == "kind" && v.line == 2), "{errors:?}");
+}
+
+/// The whole read must fail, and the stated surviving field must
+/// actually be available. Editing either style must invalidate the
+/// explanation even though the drawing still has the very same lines.
+#[test]
+fn cp89_states_partial_move_requires_the_right_whole_and_fields() {
+    if !on() { return }
+    setup();
+    let src = include_str!("../../rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs");
+    let rv = Rustviz::new(src).unwrap();
+    let timeline = rv.timeline_panel_string();
+    let code = rv.code_panel_string();
+    let check = |svg: &str| oracle::check(src, svg, &code);
+    let (errors, passed, _) = check(&timeline);
+    assert!(errors.is_empty(), "{errors:?}");
+    for row in [262, 263] {
+        assert!(passed.iter().any(|(line, name, check)| *line == row && name == "de" && *check == "oracle-moved"));
+    }
+    for changed in [
+        timeline.replace("but not all of de.", "and all of de."),
+        timeline.replace("but not all of de.", "but not all of other."),
+        timeline.replace("de.b stays readable, not all of de.", "de.b and de stay readable."),
+        // Keep the two versions consistent, but name the wrong fields.
+        timeline.replace("move of de.a", "move of de.b")
+            .replace("read de.b but", "read de.a but")
+            .replace("de.b stays readable", "de.a stays readable"),
+    ] {
+        assert_ne!(timeline, changed);
+        let (errors, _, _) = check(&changed);
+        for row in [262, 263] {
+            assert!(errors.iter().any(|v| v.check == "oracle-moved" && v.var == "de" && v.line == row), "{errors:?}");
+        }
+    }
+}

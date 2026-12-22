@@ -199,6 +199,52 @@ pub fn check_permissions(
     Ok(())
 }
 
+// Keep the operand outside the helper's scope. In a block containing
+// fn kind, a use of an outer binding also named kind would instead
+// resolve to the function. Returning the function item preserves the
+// exact trait obligation on T, including for fields and unsized types.
+fn slot_probe(var: &str, mutable: Option<bool>) -> String {
+    let shared = "impl<T: ?Sized> RefSlot for &T {}";
+    let unique = "impl<T: ?Sized> RefSlot for &mut T {}";
+    let types = match mutable {
+        Some(true) => unique.to_owned(),
+        Some(false) => shared.to_owned(),
+        None => format!("{shared} {unique}"),
+    };
+    format!("({{ trait RefSlot {{}} {types} fn kind<T: ?Sized + RefSlot>(_: &T) {{}} kind }})(&{var});")
+}
+
+// An exact claim about the slot's type can be challenged separately.
+// This never decides whether to check an owner's read or exclusive loan.
+fn slot_words(var: &str, text: &str) -> Option<bool> {
+    match text.strip_prefix(var)? {
+        " holds an immutable reference here." | " holds an immutable reference."
+        | " is an immutable reference." => Some(false),
+        " holds a mutable reference here." | " holds a mutable reference."
+        | " is a mutable reference." => Some(true),
+        _ => None,
+    }
+}
+
+// Read the complete restriction. Require the queried whole and two
+// different direct fields of it in both styles. The caller still
+// checks the two field reads independently at the same source gap.
+fn checked_fields<'a>(var: &str, tip: &'a str, brief: &str) -> Option<(&'a str, &'a str)> {
+    let (line, action) = tip.strip_prefix("Rust counts L")?.split_once("’s move of ")?;
+    let (moved, result) = action.split_once(
+        " even though that line never runs. After the branches meet, you can read ",
+    )?;
+    let readable = result.strip_suffix(&format!(" but not all of {var}."))?;
+    let field = |s: &str| s.strip_prefix(var).and_then(|t| t.strip_prefix('.'))
+        .is_some_and(|t| !t.contains('.') && place_name(s).as_deref() == Some(s));
+    if line.parse::<u32>().ok()? == 0 || moved == readable || !field(moved) || !field(readable)
+        || brief != format!("The move of {moved} on L{line} never runs but counts. {readable} stays readable, not all of {var}.")
+    {
+        return None;
+    }
+    Some((moved, readable))
+}
+
 // The drawing convention permits a solid line after a partial move
 // only when its tooltip explains that the whole is unusable. Derive
 // both the type and the partial-move classification independently.
@@ -217,6 +263,7 @@ pub(super) fn classified(
     }
     let mut cases = claims(pts, &d, skips);
     let mut refs = HashMap::new();
+    let mut kind_errors = HashMap::new();
     let mut selected = vec![];
     for mut c in cases.drain(..) {
         let Some(i) = c
@@ -248,7 +295,7 @@ pub(super) fn classified(
         // claims). A blanket impl on T would confuse Deref with &T.
         let k = (c.func, v.clone());
         if !refs.contains_key(&k) {
-            let (typed,loc)=insert(format!("{{ trait RefSlot {{}} impl<T:?Sized> RefSlot for &T {{}} impl<T:?Sized> RefSlot for &mut T {{}} fn kind<T: ?Sized + RefSlot>(_: &T) {{}} kind(&{v}); }}"));
+            let (typed, loc) = insert(slot_probe(v, None));
             let ds = rustc_errors(&typed)?;
             if ds
                 .iter()
@@ -264,12 +311,48 @@ pub(super) fn classified(
                 refs.insert(k.clone(), true);
             }
         }
+        // The reference convention is independent of text. If the
+        // reader sees an explicit type, test that claim as well. A
+        // Deref impl on an owner must never suffice for this check.
+        for words in [&tips[i], &d.segs[i].brief] {
+            let Some(mutable) = slot_words(v, words) else { continue };
+            let id = (k.clone(), mutable);
+            let rejected = if let Some(&no) = kind_errors.get(&id) {
+                no
+            } else {
+                let (probe, loc) = insert(slot_probe(v, Some(mutable)));
+                let ds = rustc_errors(&probe)?;
+                let no = ds.iter().any(|(code, l, ..)| loc.is_some() && *l == loc && code.as_deref() == Some("E0277"));
+                if no || ds.is_empty() {
+                    kind_errors.insert(id, no);
+                }
+                no
+            };
+            if rejected {
+                failures.push(Violation {
+                    check: "oracle-reference",
+                    line: c.line,
+                    var: v.clone(),
+                    text: format!("{}: rustc rejects the stated reference type in {words:?}", d.segs[i].id),
+                });
+                break;
+            }
+        }
         if let Some((_, _, msg, _)) = direct("E0382") {
             if partly_msg(msg, v) {
                 c.drawn = Drawn::PartlyMoved;
                 // Mandatory explanation. A wrong affirmative sentence
                 // cannot be used as a reason to exclude this candidate.
-                if ![
+                let checked = if let Some((gone, kept)) = checked_fields(v, &tips[i], &d.segs[i].brief) {
+                    let (first, at) = insert(format!("let _ = &{gone};"));
+                    let (second, _) = insert(format!("let _ = &{kept};"));
+                    at.is_some() && rustc_errors(&first)?.iter().any(|(code, l, ..)| {
+                        *l == at && code.as_deref() == Some("E0382")
+                    }) && rustc_errors(&second)?.is_empty()
+                } else {
+                    false
+                };
+                if !checked && ![
                     "can’t use ",
                     "can’t read ",
                     "cannot use ",
