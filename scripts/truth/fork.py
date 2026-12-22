@@ -1,0 +1,436 @@
+"""Conditions: "When c is true, …", "In the None arm on L4, …", "On each pass, …".
+
+A condition of the text is looked up in the source (`tests`), which gives four
+regions: where it is tested (T), where it holds (Y), where it doesn't (N), and
+everything else (O: the way past, without a body of its own). `unfold` then
+copies the control-flow graph so that every way keeps in mind how the test came
+out the last time it was made. A `View` of that graph shows only the points
+with (or without) the condition; the judge reads a view like any other body.
+
+So "true on every way with the condition" is the plain claim on the view with
+it, and "not also true without it" the plain claim on the view without it."""
+import collections, copy, re
+from .mir import Body
+
+OPEN, SHUT = "([{", ")]}"
+
+
+class Test:
+    """One test in the source. ops: [(lo, hi, pattern or None, scrutinee or condition)]."""
+    def __init__(self, kind, at, ops, body, other, end, arms=()):
+        self.kind, self.at, self.ops, self.body, self.other, self.end, self.arms = kind, at, ops, body, other, end, arms
+
+
+def squeeze(s): return re.sub(r",(?=[)}\]])", "", re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", s)))
+
+
+def tests(src):
+    """Every `if`, `while`, `for`, `loop`, `match` and `let … else`, from the last to the first."""
+    if hasattr(src, "_tests"): return src._tests
+    t, close, out = src.clean, {a: b for a, b, _ in src.blocks}, {}
+    text = src.text
+    def skip(i): return close[i] + 1 if t[i] in OPEN and i in close else i + 1
+    def eq(i): return t[i] == "=" and t[i + 1] not in "=>" and t[i - 1] not in "=!<>.+-*/%&|^"
+    def head(i):
+        """From behind the keyword to the body's brace: ([operands], brace)."""
+        ops, lo, inside, pat, matches, eqat, either = [], i, False, None, 0, None, False
+        def put(hi):
+            if eqat: ops.append((lo, hi, text[pat:eqat].strip(), text[eqat + 1:hi].strip()))
+            else: ops.append((lo, hi, None, text[lo:hi].strip()))
+        while i < len(t):
+            w = re.match(r"[A-Za-z_]\w*", t[i:]) if t[i].isalpha() and not (t[i - 1].isalnum() or t[i - 1] == "_") else None
+            if w:
+                if w[0] == "let": inside, pat = True, i + 3
+                elif w[0] in ("match", "unsafe", "if"): matches += 1
+                i += len(w[0]); continue
+            c = t[i]
+            if inside:
+                if eq(i): inside, eqat = False, i; i += 1; continue
+                i = skip(i); continue
+            if c == "{":
+                if matches: matches -= 1; i = skip(i); continue
+                if not t[lo if eqat is None else eqat + 1:i].strip(): i = skip(i); continue        # (`a && { …; b } {`: an operand is still missing)
+                if re.search(r"\|\s*$", t[:i]) and "|" in t[lo:i].strip()[:-1]: i = skip(i); continue     # a closure's body
+                put(i)
+                return (ops if not either else [(ops[0][0], i, None, text[ops[0][0]:i].strip())]), i
+            if t.startswith("&&", i) and t[lo:i].strip(): put(i); lo, eqat, i = i + 2, None, i + 2; continue
+            if t.startswith("||", i) and t[lo:i].strip(): either = True; i += 2; continue
+            if c in ";" or c in SHUT: return None
+            i = skip(i)
+        return None
+    for m in reversed(list(re.finditer(r"\b(if|while|for|loop|match|let)\b", t))):
+        k, a = m[1], m.start()
+        if k in ("if", "while"):
+            if re.search(r"=>\s*$", t[:a]) is None and k == "if" and _guard(t, a, src): continue
+            h = head(m.end())
+            if not h or h[1] not in close: continue
+            ops, b = h
+            e, other = close[b] + 1, None
+            n = re.match(r"\s*else\b\s*", t[e:]) if k == "if" else None
+            if n:
+                o = e + n.end()
+                if o in out: other = (o, out[o].end)
+                elif o in close: other = (o, close[o] + 1)
+                if other: e = other[1]
+            out[a] = Test(k, a, ops, (b, close[b] + 1), other, e)
+        elif k == "loop":
+            b = re.match(r"\s*\{", t[m.end():])
+            if b and m.end() + b.end() - 1 in close: b = m.end() + b.end() - 1; out[a] = Test(k, a, [], (b, close[b] + 1), None, close[b] + 1)
+        elif k == "for":
+            g = re.compile(r"\bin\b").search(t, m.end())
+            i = g.end() if g else None
+            if not g or re.search(r"[;{]", re.sub(r"\{[^{}]*\}", "", t[m.end():g.start()])): continue       # (`impl T for U`, `for<'a>`)
+            while i < len(t) and not (t[i] == "{" and not re.search(r"\|\s*$", t[:i])): i = skip(i)
+            if i in close: out[a] = Test(k, a, [(g.end(), i, text[m.end():g.start()].strip(), text[g.end():i].strip())], (i, close[i] + 1), None, close[i] + 1)
+        elif k == "match":
+            i = m.end()
+            while i < len(t) and not (t[i] == "{" and not re.search(r"\b(unsafe|match\b[^{]*)\s*$", t[m.end():i])):
+                if t[i] in ";" + SHUT: break
+                i = skip(i)
+            if i >= len(t) or t[i] != "{" or i not in close: continue
+            arms, j, start, end = [], i + 1, i + 1, close[i]
+            while j < end:
+                if t.startswith("=>", j):
+                    x = j + 2
+                    x = src.code_from(x)
+                    if t[x] == "{" and x in close: e = close[x] + 1
+                    else:
+                        e = x
+                        while e < end and t[e] != ",": e = skip(e)
+                    while t[start].isspace() or t[start] == ",": start += 1
+                    p = text[start:j].strip()
+                    g = _top_if(t, start, j, skip)
+                    arms.append((start, text[start:g].strip() if g else p, (g + 2, j) if g else None, (x, e)))
+                    start = j = e
+                else: j = skip(j)
+            out[a] = Test(k, a, [(m.end(), i, None, text[m.end():i].strip())], (i, end + 1), None, end + 1, arms)
+        elif not re.search(r"\b(if|while)\s*$|&&\s*$", t[:a]):
+            i, eqat = m.end(), None
+            while i < len(t) and t[i] != ";" and t[i] not in SHUT:
+                if eqat is None and eq(i): eqat = i
+                n = re.match(r"else\b\s*", t[i:]) if eqat and t[i] == "e" and not (t[i - 1].isalnum() or t[i - 1] == "_") else None
+                if n and i + n.end() in close:
+                    o = i + n.end()
+                    if t[a:i].count("if ") == 0 or not re.search(r"\}\s*$", t[:i]):
+                        out[a] = Test("else", a, [(m.end(), i, text[m.end():eqat].strip(), text[eqat + 1:i].strip())], (o, close[o] + 1), None, close[o] + 1)
+                    break
+                i = skip(i)
+    # `a && b`, `a || b` outside of an `if`: the right side runs on one of the ways only.
+    heads = [(x.at, x.body[0]) for x in out.values() if x.kind in ("if", "while")]
+    for m in re.finditer(r"(?<=[\s)\]\w])(&&|\|\|)(?=\s)", t):
+        i, j = m.start(), m.end()
+        if any(a < i < b for a, b in heads): continue
+        def back(i):
+            depth = 0
+            while i > 0:
+                c = t[i - 1]
+                if c in SHUT: depth += 1
+                elif c in OPEN:
+                    if not depth: break
+                    depth -= 1
+                elif not depth and (c in ";," or t[i - 2:i] in ("||", "=>") or c == "=" and t[i - 2] not in "=!<>" and t[i] != "="): break
+                i -= 1
+            return i
+        lo, hi = back(i), j
+        lo += len(re.match(r"\s*(?:return\b|let\b)?\s*", t[lo:i])[0])
+        while hi < len(t) and t[hi] not in ";," + SHUT and not t.startswith("||", hi) and not (m[1] == "&&" and t.startswith("&&", hi)): hi = skip(hi)
+        out[i] = Test("and" if m[1] == "&&" else "or", i, [(lo, i, None, text[lo:i].strip())], (j, hi), None, hi)
+    src._tests = [out[a] for a in sorted(out)]
+    return src._tests
+
+
+def _top_if(t, a, b, skip):
+    while a < b:
+        if re.match(r"if\b", t[a:b]) and not (t[a - 1].isalnum() or t[a - 1] == "_"): return a
+        a = skip(a)
+    return None
+
+
+def _guard(t, a, src):
+    """This `if` is a match arm's guard: `=>` comes before any brace of its own."""
+    i = a
+    close = {x: y for x, y, _ in src.blocks}
+    while i < len(t):
+        if t.startswith("=>", i): return True
+        if t[i] in ";" or t[i] in SHUT: return False
+        if t[i] == "{" and re.search(r"=>", t[i:close.get(i, i)]) is None and not re.match(r"\s*(=>|&&|if\b|==|\))", t[close.get(i, i) + 1:]): return False
+        i = close[i] + 1 if t[i] in OPEN and i in close else i + 1
+    return False
+
+
+class Way:
+    """What one condition means: regions and the outcomes with and without it.
+    `without` None: "On each pass" has no other side."""
+    def __init__(self, test, yes, no, with_, without, steps=None, loop=False):
+        self.test, self.yes, self.no, self.with_, self.without, self.steps, self.loop = test, yes, no, frozenset(with_), without and frozenset(without), steps, loop
+        self.guard = None      # (where a match arm's `if` stands: its answer is the branch itself)
+
+    def key(self): return (self.test, tuple(self.yes), tuple(self.no), self.steps, self.loop)
+
+    def turned(self): w = Way(self.test, self.yes, self.no, self.without, self.with_, self.steps, self.loop); w.guard = self.guard; return w
+
+
+def ways(prog, body, head, line, own=None):
+    """All tests the words can mean, the likeliest first. [] if none is found."""
+    src, out = prog.src, []
+    lo, hi = src.offset(body.lo), src.offset(min(body.hi + 1, len(src.rows)))
+    here = [x for x in tests(src) if lo <= x.at < hi]
+    row = lambda o: src.clean.count("\n", 0, o) + 1
+    def same(a, b):
+        a, b = squeeze(a), squeeze(b)
+        if a == b: return True
+        return ("…" in a or "..." in a) and re.fullmatch(".*".join(re.escape(x) for x in re.split(r"…|\.\.\.", a)), b, re.S) is not None
+    def near(x):
+        r, e = row(x.at), row(x.end - 1)
+        return (0 if r == line or any(row(o[0]) <= line <= row(o[1] - 1) for o in x.ops) else 1 if r <= line <= e else 2 if e < line else 3, -r)
+    def operand(x, k, yes):
+        """Operand k of x says yes (or no)."""
+        end = x.ops[k][1]
+        if x.kind == "else": return Way((x.at, x.body[0]), (), (x.body,), "O", "N") if yes else Way((x.at, x.body[0]), (), (x.body,), "N", "O")
+        w = Way((x.at, x.body[0] if k == len(x.ops) - 1 else end), ((x.body[0] if k == len(x.ops) - 1 else end, x.body[1]),), (x.other,) if x.other else (), "Y", "NO")
+        return w if yes else w.turned()
+    def whole(x, yes):
+        w = Way((x.at, x.body[0]), (x.body,), (x.other,) if x.other else (), "Y", "NO")
+        return w if yes else w.turned()
+    def arm(x, picks, yes=True):
+        w = Way((x.at, x.end), tuple(x.arms[i][3] for i in picks), tuple(a[3] for i, a in enumerate(x.arms) if i not in picks), "Y", "N" if len(picks) < len(x.arms) else None)
+        return w if yes else w.turned()
+    h = head[0].lower() + head[1:]
+    cond = [x for x in here if x.kind in ("if", "while")]
+    m = re.fullmatch(r"(?:when )?the (condition|if let|while let|let else|let) on L(\d+) (is true|is false|matches|doesn’t match)", h)
+    if m:
+        for x in cond + [x for x in here if x.kind == "else"]:
+            if row(x.at) == int(m[2]):
+                out.append(whole(x, m[3] in ("is true", "matches")) if x.kind != "else" else operand(x, 0, m[3] == "matches"))
+        if not out:
+            for x in here:
+                for i, a in enumerate(x.arms):
+                    if a[2] and row(a[2][0]) == int(m[2]): out.append(_guarded(x, i, m[3] == "is true"))
+        return out
+    m = re.fullmatch(r"(?:when )?the (?:if|while) let (matches|doesn’t match)", h)
+    if m: return [whole(x, m[1] == "matches") for x in sorted(cond, key=near) if any(o[2] for o in x.ops)][:1]
+    m = re.fullmatch(r"in the (.+?) arms?(?: on L(\d+))?", h, re.S)
+    if m:
+        for x in sorted((x for x in here if x.arms), key=near):
+            if m[2] and row(x.at) != int(m[2]) and not any(row(a[0]) == int(m[2]) for a in x.arms): continue
+            picks = {i for i, a in enumerate(x.arms) if same(m[1], a[1]) or same(m[1], src.text[a[0]:a[3][0]].rsplit("=>", 1)[0])}
+            if not picks:
+                parts = re.split(r", (?:and )?| and ", m[1])
+                got = [{i for i, a in enumerate(x.arms) if same(p, a[1])} for p in parts]
+                if all(got): picks = set().union(*got)
+            if m[2] and len(picks) > 1 and " and " not in m[1]: picks = {i for i in picks if row(x.arms[i][0]) == int(m[2])} or picks
+            if picks: out.append(arm(x, picks))
+        return out[:1] if out and near(here[0]) else out
+    m = re.fullmatch(r"when (.+) (is true|is false)", h, re.S)
+    if m:
+        yes = m[2] == "is true"
+        for x in sorted(cond, key=near):
+            if row(x.at) > line and row(x.at) > (own or line): continue
+            if same(m[1], src.text[x.ops[0][0]:x.ops[-1][1]]): out.append(whole(x, yes))
+            else: out += [operand(x, k, yes) for k, o in enumerate(x.ops) if not o[2] and same(m[1], o[3])]
+        for x in sorted((x for x in here if x.kind in ("and", "or")), key=near):
+            w = Way((x.ops[0][0], x.at), (x.body,), (), "Y", "O")
+            if same(m[1], x.ops[0][3]): out.append(w if yes == (x.kind == "and") else w.turned())
+        for x in sorted((x for x in here if x.arms), key=near):
+            for i, a in enumerate(x.arms):
+                if a[2] and same(m[1], src.text[a[2][0]:a[2][1]]): out.append(_guarded(x, i, yes))
+        return out[:1]
+    m = re.fullmatch(r"when (.+?) (matches|doesn’t match)(?: (.+?))??(?: on L(\d+))?", h, re.S)
+    if m:
+        yes = m[2] == "matches"
+        for x in sorted(cond + [x for x in here if x.kind == "else"], key=near):
+            if m[4] and row(x.at) != int(m[4]): continue
+            for k, o in enumerate(x.ops):
+                if o[2] and (m[3] and same(m[3], o[2]) and same(m[1], o[3]) or not m[3] and same(m[1], o[2])): out.append(operand(x, k, yes))
+        return out[:1]
+    loops = [x for x in here if x.kind in ("for", "while", "loop")]
+    if h == "on each pass":
+        return [Way((x.at, x.body[0]), (x.body,), (), "Y", None, loop=True) for x in sorted(loops, key=lambda x: (not (row(x.at) <= line <= row(x.end - 1)), -x.at))][:1]
+    if h in ("after the last pass", "after the loop"):
+        def key(x):
+            r, e = row(x.at), row(x.end - 1)
+            return (0 if r == line else 1 if e == line else 2 if r <= line <= e else 3 if e < line else 4, -x.at)
+        return [Way((x.at, x.body[0]), (x.body,), (), "O" if h == "after the last pass" else "OB", None, loop=True) for x in sorted(loops, key=key) if x.kind != "loop" or h == "after the loop"][:2]
+    m = re.fullmatch(r"when (?:(.+))?\? (succeeds|returns early)", h, re.S)
+    if m: return _question(prog, body, m[1], m[2] == "succeeds", line)
+    return []
+
+
+def _guarded(x, i, yes):
+    a = x.arms[i]
+    w = Way((x.at, a[3][0]), (a[3],), tuple(b[3] for j, b in enumerate(x.arms) if j != i), "Y", "N")
+    w.guard = a[2][:2]
+    return w if yes else w.turned()
+
+
+def _question(prog, body, what, yes, line):
+    """The `?`s of this line: rustc calls `branch` and, on the way out, `from_residual`."""
+    out, src = [], prog.src
+    seen = set()
+    for b in sorted(body.real):
+        t = body.blocks[b]["t"]
+        if t["k"] != "call" or "from_residual" not in t["f"]: continue
+        s = tuple(t["s"][:4])
+        if s in seen or not s[0] <= line <= s[2]: continue
+        seen.add(s)
+        lo, hi = src.offset(s[0], s[1]), src.offset(s[2], s[3])
+        if what and squeeze(src.text[lo:hi - 1]) != squeeze(what) and squeeze(src.text[lo:hi - 1]).strip("()") != squeeze(what).strip("()"): continue
+        # The last `?` of the line's rows first: what is told of a `let` is its own.
+        out.append(((s[2] != line, -hi), Way((lo, hi), (), (), "O" if yes else "N", "N" if yes else "O", s)))
+    return [w for _, w in sorted(out, key=lambda x: x[0])]
+
+
+# Steps that say nothing about the way taken. (A guard that says no ends the names of
+# its arm too, and rustc writes these steps at the arm's last character.)
+STILL = ("nop", "goto", "live", "unreachable", "fake", "dead", "drop")
+
+
+def unfold(prog, body, way):
+    """The body with every block once per outcome of the test, as a Body."""
+    if not hasattr(body, "_unfolded"): body._unfolded = {}
+    key = way.key()
+    if key in body._unfolded: return body._unfolded[key]
+    inside = lambda o, rs: any(a <= o < b for a, b in rs)
+    kinds = {}
+    def cls(at):
+        st = body.steps(at[0])[at[1]]
+        if st["k"] in STILL:
+            # (`=> continue`: an arm with nothing but its jump.)
+            o = prog.off(body, at)
+            s = st["s"]
+            if st["k"] != "goto" or way.steps or s[0] != s[2]: return None
+            return next((k for k, rs in (("Y", way.yes), ("N", way.no)) if any(a <= o and prog.src.offset(s[2], s[3]) <= b and (o, prog.src.offset(s[2], s[3])) != (b - 1, b) for a, b in rs)), None)
+        if way.steps:
+            if st["k"] == "call" and re.search("from_residual|residual_into_try_type", st["f"]) and tuple(st["s"][:4]) == way.steps: return "N"
+            s = st["s"]
+            a, b = prog.src.offset(s[0], s[1]), prog.src.offset(s[2], s[3])
+            # (Its value being worked out, and what is done with the answer: `E?` itself.)
+            return "T" if way.test[0] <= a and b <= way.test[1] else "O"
+        o = prog.off(body, at)
+        if st["k"] == "assign" and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const" and st["s"][:2] != st["s"][2:4] and o == way.test[0]: return None     # (the `()` of an `if` without `else`)
+        # (The brace that ends a body ends the whole `if` or `for` too: it says nothing.)
+        if any(o == b - 1 and prog.src.clean[o] == "}" and a != o for a, b in way.yes + way.no): return None
+        s = st["s"]
+        end = prog.src.offset(s[2], s[3])
+        if any(o <= a and b <= end and (a, b) != (o, end) for a, b in way.yes + way.no): return None      # (the whole `match` or `if`: its value)
+        if inside(o, way.yes): return "Y"
+        if inside(o, way.no): return "N"
+        if way.test[0] <= o < way.test[1] or o == way.test[1]: return "T"
+        return "O"
+    if way.guard:
+        said = prog.src.clean[way.guard[0]:way.guard[1]]
+        ask = (way.guard[0] + len(said) - len(said.lstrip()), way.guard[0] + len(said.rstrip()))
+    asked = {}      # block that asks the guard -> {next block: outcome}
+    if way.guard:
+        for b in range(len(body.blocks)):
+            t = body.blocks[b]["t"]
+            if t["k"] == "switch" and len(t["next"]) == 2 and [str(v) for v, _ in t["vals"]] == ["0"] and (prog.src.offset(*t["s"][:2]), prog.src.offset(*t["s"][2:4])) == ask:
+                no = t["vals"][0][1]
+                asked[b] = {n: "N" if n == no else "Y" for n in t["next"]}
+    for b in range(len(body.blocks)):
+        for i in range(len(body.steps(b))): kinds[b, i] = cls((b, i))
+    will = {b: frozenset() for b in range(len(body.blocks))}
+    def scan(b, i):
+        for j in range(i, len(body.steps(b))):
+            k = kinds[b, j]
+            if k and k != "T": return frozenset(k)
+        if b in asked: return frozenset(asked[b].values())
+        return frozenset().union(*[will[n] for n in body.edges(b)]) if body.edges(b) else frozenset("O")
+    more = True
+    while more:
+        more = False
+        for b in will:
+            x = scan(b, 0)
+            if x != will[b]: will[b] = x; more = True
+    def run(b, state):
+        """States before each step of b, and behind the last."""
+        out = []
+        for i in range(len(body.steps(b))):
+            k = kinds[b, i]
+            if k == "T":
+                # (Known already, and nothing open any more: still the same outcome.)
+                w = scan(b, i)
+                if len(w) > 1: state = "T"
+                elif state in (None, "T"): state = next(iter(w), state)
+            elif state == "T":
+                if k: state = k
+                else:
+                    w = scan(b, i)
+                    if len(w) == 1: state = next(iter(w))
+            elif state is None and k in ("Y", "N"): state = k
+            elif state == "Y" and k == "O" and way.loop: state = "B"      # (left by a `break`)
+            out.append(state)
+        if b in asked: return out + ["T"]
+        if state == "T":
+            w = frozenset().union(*[will[n] for n in body.edges(b)]) if body.edges(b) else frozenset()
+            if len(w) == 1: state = next(iter(w))
+        return out + [state]
+    nodes, order, todo = {(0, None): 0}, [(0, None)], [(0, None)]
+    ran = {}
+    def out_of(x, n, never):
+        """The outcome so far, on the way from node x to block n. (An imaginary
+        edge says "this arm may not match after all": the test is open again.)"""
+        s = ran[x][-1]
+        if n in asked.get(x[0], ()) and not never: return asked[x[0]][n]
+        if never and s and will[n] != {s}: s = "T"
+        return next(iter(will[n])) if s == "T" and len(will[n]) == 1 else s
+    while todo:
+        x = todo.pop()
+        ran[x] = run(*x)
+        for n, never in [(n, False) for n in body.edges(x[0])] + [(n, True) for n in body.blocks[x[0]]["t"]["never"]]:
+            y = (n, out_of(x, n, never))
+            if y not in nodes: nodes[y] = len(order); order.append(y); todo.append(y)
+    d = dict(body.d)
+    d["blocks"] = []
+    copies = collections.defaultdict(list)
+    for x in order:
+        b, bl = x[0], body.blocks[x[0]]
+        copies[b].append(nodes[x])
+        def to(n, never=False): return nodes[n, out_of(x, n, never)]
+        new = dict(bl["t"], next=[to(n) for n in bl["t"]["next"]], never=[to(n, True) for n in bl["t"]["never"]])
+        if new["k"] == "switch":
+            real = set(bl["t"]["next"])
+            new["vals"] = [[v, to(n) if n in real else -1] for v, n in bl["t"]["vals"]]
+            if new.get("otherwise") is not None: new["otherwise"] = to(new["otherwise"]) if new["otherwise"] in real else -1
+        d["blocks"].append({"st": bl["st"], "t": new})
+    d["loans"] = [dict(l, at=(copies[l["at"][0]] or [0])[0:1] + [l["at"][1]]) for l in body.loans]
+    d["loan_ends"] = [[(c, p[1]), v] for p, v in body.ends.items() for c in copies[p[0]]]
+    d["subset"] = [(a, c, at and [(x, p[1]) for p in at for x in copies[p[0]]]) for a, c, at in body.d["subset"]]
+    new = Body(d, body.crate)
+    new.loan_at = {(c, l["at"][1]): i for i, l in enumerate(body.loans) for c in copies[l["at"][0]]}
+    new.spots = [[(c, l["at"][1]) for c in copies[l["at"][0]]] for l in body.loans]
+    for f in ("names", "made", "by_name", "lets", "prog"): setattr(new, f, getattr(body, f))
+    new.tags = {(nodes[x], i): s for x in order for i, s in enumerate(ran[x])}
+    new.back = {(nodes[x], m) for x in order for m in new.edges(nodes[x]) if (x[0], order[m][0]) in body.back}      # (the loops of the source, not of the copies)
+    new.way, new.view, new.whole, new.orig = way, None, body, [x[0] for x in order]
+    body._unfolded[key] = new
+    return new
+
+
+def view(body, tags):
+    """Only the points whose way has one of these outcomes."""
+    v = copy.copy(body)
+    v.view = frozenset(tags)
+    return v
+
+
+def first_seen(body, starts):
+    """From points where the test is still open: where its outcome is first known."""
+    out, seen, todo = set(), set(), list(starts)
+    while todo:
+        at = todo.pop()
+        if at in seen: continue
+        seen.add(at)
+        s = body.tags.get(at)
+        if s not in (None, "T"):
+            if s in body.view:
+                # On to the next step that does something: what ends, ends before it.
+                while at[1] < len(body.steps(at[0])) and body.steps(at[0])[at[1]]["k"] in ("nop", "live", "fake", "dead", "goto"):
+                    if at[1] + 1 < len(body.steps(at[0])): at = (at[0], at[1] + 1)
+                    elif len(body.edges(at[0])) == 1 and body.tags[body.edges(at[0])[0], 0] == s and (body.edges(at[0])[0], 0) not in seen: at = (body.edges(at[0])[0], 0); seen.add(at)
+                    else: break
+                out.add(at)
+            continue
+        if at[1] < len(body.steps(at[0])): todo.append((at[0], at[1] + 1))
+        else: todo += [(m, 0) for m in body.edges(at[0])]
+    return out

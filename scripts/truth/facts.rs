@@ -106,8 +106,15 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 let kind = match k { BorrowKind::Shared => "shared", BorrowKind::Fake(_) => "fake", BorrowKind::Mut { .. } => "mut" };
                 format!("{{\"r\":\"ref\",\"kind\":\"{kind}\",\"p\":{}}}", self.place(*p))
             }
-            Rvalue::RawPtr(_, p) => format!("{{\"r\":\"raw\",\"p\":{}}}", self.place(*p)),
-            Rvalue::Discriminant(p) => format!("{{\"r\":\"read\",\"p\":{}}}", self.place(*p)),
+            Rvalue::RawPtr(k, p) => format!("{{\"r\":\"raw\",\"kind\":\"{}\",\"p\":{}}}", match k { RawPtrKind::Mut => "mut", RawPtrKind::Const => "shared", _ => "copy" }, self.place(*p)),
+            Rvalue::Discriminant(p) => {
+                let t = p.ty(self.body, self.tcx).ty;
+                let names = match t.kind() {
+                    ty::Adt(d, _) if d.is_enum() => d.discriminants(self.tcx).map(|(i, x)| format!("[{},{}]", q(&x.val.to_string()), q(&d.variant(i).name.to_string()))).collect(),
+                    _ => vec![],
+                };
+                format!("{{\"r\":\"read\",\"p\":{},\"variants\":[{}]}}", self.place(*p), names.join(","))
+            }
             Rvalue::CopyForDeref(p) => format!("{{\"r\":\"use\",\"ops\":[[\"copy\",{},[]]]}}", self.place(*p)),
             Rvalue::Aggregate(k, ops) => {
                 let (what, names): (String, Vec<String>) = match &**k {
@@ -139,6 +146,36 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         format!("\"copy\":{},\"drop\":{},\"freeze\":{},\"ref\":\"{refm}\",\"box\":{}", copy, e.needs_drop(self.tcx, env), freeze, t.is_box())
     }
 }
+/// The parts of a value that need a drop, as paths: [[".name"], ["@Some", ".0"], ["*"], ["box"]].
+fn parts<'tcx>(cx: &Cx<'_, 'tcx>, t: Ty<'tcx>, at: Vec<String>, depth: usize, out: &mut Vec<Vec<String>>) {
+    let env = cx.body.typing_env(cx.tcx);
+    let e = cx.tcx.erase_and_anonymize_regions(t);
+    if !e.has_opaque_types() && !e.needs_drop(cx.tcx, env) { return; }
+    let more = |s: String| { let mut a = at.clone(); a.push(s); a };
+    if depth < 4 && !e.has_opaque_types() {
+        if t.is_box() {
+            if let Some(i) = t.boxed_ty() { parts(cx, i, more("*".into()), depth + 1, out); }
+            out.push(more("box".into()));
+            return;
+        }
+        match t.kind() {
+            ty::Tuple(ts) => { for (i, f) in ts.iter().enumerate() { parts(cx, f, more(format!(".{i}")), depth + 1, out); } return; }
+            ty::Adt(d, args) if !d.has_dtor(cx.tcx) && !d.is_union() && (d.did().is_local() || d.is_enum()) => {
+                for v in d.variants() {
+                    for f in &v.fields {
+                        let mut a = at.clone();
+                        if d.is_enum() { a.push(format!("@{}", v.name)); }
+                        a.push(format!(".{}", f.name));
+                        parts(cx, f.ty(cx.tcx, args), a, depth + 1, out);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    out.push(at);
+}
 fn rustc_abi_first() -> rustc_abi::VariantIdx { rustc_abi::FIRST_VARIANT }
 
 fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx>) -> String {
@@ -148,8 +185,8 @@ fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx
     let _ = write!(o, "\"name\":{},\"kind\":{},\"span\":{},\"args\":{}", q(&tcx.def_path_str(def)), q(&format!("{:?}", tcx.def_kind(def))), cx.span(body.span), body.arg_count);
     let _ = write!(o, ",\"parent\":{}", q(&tcx.def_path_str(tcx.typeck_root_def_id(def.to_def_id()))));
     let _ = write!(o, ",\"locals\":{}", list(body.local_decls.iter(), |d| format!(
-        "{{\"ty\":{},\"ety\":{},\"mut\":{},\"user\":{},\"regions\":{},\"span\":{},{}}}",
-        q(&format!("{}", d.ty)), q(&tcx.erase_and_anonymize_regions(d.ty).to_string()), d.mutability.is_mut(), d.is_user_variable(), cx.regions(d.ty), cx.span(d.source_info.span), cx.flags(d.ty))));
+        "{{\"ty\":{},\"ety\":{},\"mut\":{},\"user\":{},\"regions\":{},\"span\":{},\"parts\":{},{}}}",
+        q(&format!("{}", d.ty)), q(&tcx.erase_and_anonymize_regions(d.ty).to_string()), d.mutability.is_mut(), d.is_user_variable(), cx.regions(d.ty), cx.span(d.source_info.span), { let mut v = vec![]; if d.is_user_variable() || !d.ty.is_scalar() { parts(&cx, d.ty, vec![], 0, &mut v); } list(v, |p| list(p, |s| q(&s))) }, cx.flags(d.ty))));
     let _ = write!(o, ",\"names\":{}", list(body.var_debug_info.iter(), |v| {
         let scope = body.source_scopes[v.source_info.scope].span;
         let p = match v.value { VarDebugInfoContents::Place(p) => cx.place(p), _ => "null".into() };
@@ -174,7 +211,8 @@ fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx
         let mut unwind: Vec<usize> = vec![];
         if let Some(UnwindAction::Cleanup(c)) = t.unwind() { unwind.push(c.as_usize()); }
         let k = match &t.kind {
-            TerminatorKind::FalseEdge { imaginary_target, .. } => { never.push(imaginary_target.as_usize()); "\"k\":\"goto\"".to_string() }
+            // (A guard that fails: both edges may lead to one block, and that way is real.)
+            TerminatorKind::FalseEdge { real_target, imaginary_target } => { if imaginary_target != real_target { never.push(imaginary_target.as_usize()); } "\"k\":\"goto\"".to_string() }
             TerminatorKind::FalseUnwind { .. } | TerminatorKind::Goto { .. } => "\"k\":\"goto\"".to_string(),
             TerminatorKind::SwitchInt { discr, targets } => format!("\"k\":\"switch\",\"on\":{},\"vals\":{},\"otherwise\":{}", cx.operand(discr),
                 list(targets.iter(), |(v, b)| format!("[{},{}]", q(&v.to_string()), b.as_usize())), targets.otherwise().as_usize()),
