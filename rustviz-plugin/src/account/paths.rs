@@ -185,7 +185,11 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     pub(super) fn can_reach(&self, from: Location, to: Location) -> bool { self.slips(from, to, &[]) }
     /// Every normal way on from `from` passes one of these.
-    pub(super) fn reaches_always(&self, from: Location, these: &[Point]) -> bool {
+    pub(super) fn reaches_always(&self, from: Location, these: &[Point]) -> bool { self.reaches(from, these, None) }
+    /// With a row: before the next pass of a loop around it.
+    fn reaches(&self, from: Location, these: &[Point], row: Option<usize>) -> bool {
+        let dom = self.body.basic_blocks.dominators();
+        let outside = |h: BasicBlock| row.is_some_and(|r| !self.points.get(&r).into_iter().flatten().any(|l| l.block == h));
         let mut work = vec![from];
         let mut seen = std::collections::BTreeSet::new();
         while let Some(l) = work.pop() {
@@ -197,7 +201,9 @@ impl<'tcx> Account<'_, 'tcx> {
                 if matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
                 continue;
             }
-            work.extend(next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).map(|b| b.start_location()));
+            let on: Vec<BasicBlock> = next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).collect();
+            if on.iter().any(|h| dom.dominates(*h, l.block) && outside(*h)) { return false; }
+            work.extend(on.into_iter().map(|b| b.start_location()));
         }
         true
     }
@@ -214,7 +220,7 @@ impl<'tcx> Account<'_, 'tcx> {
     fn every_way(&self, row: usize, these: &[Point], given: &[Step]) -> bool {
         self.points.get(&row).into_iter().flatten()
             .filter(|q| { let s = self.steps(**q, None); given.iter().all(|g| s.contains(g)) && !s.iter().any(|x| self.left(*x, row)) })
-            .all(|q| self.reaches_always(*q, these) || self.passed(*q, these))
+            .all(|q| self.reaches(*q, these, Some(row)) || self.passed(*q, these))
     }
 
     /// The heading for one sentence that holds at these events: `Some("")`

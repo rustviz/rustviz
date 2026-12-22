@@ -64,7 +64,7 @@ impl<'tcx> Account<'_, 'tcx> {
         self.ty(&PlaceId { local: p.local, projection: p.projection[..i].to_vec() }).is_some_and(|t| t.is_ref() || t.is_raw_ptr())
     }
     /// The places a path means, once the references in it are followed.
-    fn resolve(&self, m: &Map, p: &PlaceId) -> BTreeSet<To> {
+    pub(super) fn resolve(&self, m: &Map, p: &PlaceId) -> BTreeSet<To> {
         let mut now = BTreeSet::from([To::At(PlaceId::local(p.local))]);
         for (i, s) in p.projection.iter().enumerate() {
             let behind = *s == P::Deref && self.at_ref(p, i);

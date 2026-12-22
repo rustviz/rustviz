@@ -118,6 +118,16 @@ impl Question for Targets<'_, '_, '_> {
     fn answer(&self, s: &Map) -> Self::Value { self.account.contents(s, self.of) }
 }
 
+/// Of these lenders the ones with a loan, and where a value points.
+struct Borrows<'q, 'a, 'tcx> { targets: Targets<'q, 'a, 'tcx>, of: &'q [Vec<Span>] }
+impl Question for Borrows<'_, '_, '_> {
+    type State = (Vec<u64>, Map);
+    type Value = (BTreeSet<usize>, BTreeSet<BTreeSet<To>>);
+    fn start(&self) -> Self::State { (vec![0; self.of.len()], Map::new()) }
+    fn pass(&self, at: Point, s: &mut Self::State) { for (i, l) in self.of.iter().enumerate() { loans(l, at, &mut s.0[i]); } self.targets.pass(at, &mut s.1); }
+    fn answer(&self, s: &Self::State) -> Self::Value { ((0..self.of.len()).filter(|i| s.0[*i] != 0).collect(), self.targets.answer(&s.1)) }
+}
+
 /// The loans there are, each with the variables that point to its place.
 struct Held<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, of: &'q [Span], lenders: &'q [PlaceId], holders: &'q [PlaceId], slice: BTreeSet<Local> }
 impl Question for Held<'_, '_, '_> {
@@ -129,7 +139,8 @@ impl Question for Held<'_, '_, '_> {
         let sets: Vec<_> = self.holders.iter().map(|h| self.account.contents(&s.1, h)).collect();
         (0..self.of.len()).filter(|i| s.0 & (1 << i) != 0).map(|i| {
             let p = &self.lenders[i];
-            let hits = |t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(p) || p.contains(q));
+            let means = self.account.resolve(&s.1, p);
+            let hits = |t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(p) || p.contains(q) || means.iter().any(|m| matches!(m, To::At(m) if q.contains(m) || m.contains(q))));
             let to = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(hits))).collect();
             // (A value nobody can look into: its lifetime alone names the place.)
             let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.contains(&To::Unknown))).collect();
@@ -267,9 +278,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn points(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<BTreeSet<BTreeSet<To>>>> {
         self.ask(&Targets { account: self, of: p, slice: self.slice_of([p.local]) }, spot, row)
     }
+    /// The same, with those of these lenders that have a loan on the path.
+    pub(super) fn points_lent(&self, p: &PlaceId, of: &[Vec<Span>], spot: Spot, row: usize) -> Option<Told<(BTreeSet<usize>, BTreeSet<BTreeSet<To>>)>> {
+        if of.iter().any(|l| l.len() > 60) { return None; }
+        self.ask(&Borrows { targets: Targets { account: self, of: p, slice: self.slice_of([p.local]) }, of }, spot, row)
+    }
     /// The loans there are, and which of `holders` point to their places.
     pub(super) fn held(&self, of: &[Span], lenders: &[PlaceId], holders: &[PlaceId], spot: Spot, row: usize) -> Option<Told<BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>>> {
         if of.len() > 60 { return None; }
-        self.ask(&Held { account: self, of, lenders, holders, slice: self.slice_of(holders.iter().map(|h| h.local)) }, spot, row)
+        self.ask(&Held { account: self, of, lenders, holders, slice: self.slice_of(holders.iter().chain(lenders).map(|h| h.local)) }, spot, row)
     }
 }

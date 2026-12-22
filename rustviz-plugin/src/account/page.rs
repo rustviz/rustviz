@@ -201,7 +201,7 @@ impl<'a> Account<'a, '_> {
                 (l, None) => l,
             };
             let mut here = false;
-            for e in self.events.iter().filter(|e| Self::site(e.ev) == at) {
+            for e in self.events.iter().filter(|e| self.point(e.ev) == (at, None)) {
                 if e.row > line { return best; }
                 here |= e.row == line;
             }
@@ -211,7 +211,10 @@ impl<'a> Account<'a, '_> {
                     // The line goes into a body: it stands for the way in.
                     ref ways => {
                         let into: Vec<_> = ways.iter().filter(|w| self.next_row(w.start_location(), line).is_some_and(|r| r > line && r <= to)).collect();
-                        return if let [one] = into[..] { (at, Some(*one)) } else { best };
+                        let [one] = into[..] else { return best };
+                        best = (at, Some(*one));
+                        now = best;
+                        continue;
                     }
                 }
             };
