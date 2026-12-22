@@ -5785,3 +5785,6 @@ mod guard_attempt;
 
 #[path = "geometry_routes/freed_box.rs"]
 mod freed_box;
+
+#[path = "geometry_routes/never_call.rs"]
+mod never_call;

@@ -7,6 +7,8 @@ use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHa
 use roxmltree::Node;
 use rustc_hir as hir;
 
+mod never_call;
+
 impl<'tcx> Compiler<'_, 'tcx> {
     pub(super) fn unwind_marks(
         &self,
@@ -16,7 +18,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         parts: &mut Option<Option<runtime::Replay<'tcx>>>,
     ) {
         let body = self.mir.source.def_id().index.as_u32();
-        let mut selected = BTreeSet::new();
+        let mut selected = self.helper_owners(out, nodes, extra, parts);
         for ((owner, place), sites) in &extra.scope_sites {
             if *owner != body || !place.projection.is_empty() {
                 continue;
@@ -37,9 +39,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let Some(n) = nodes.get(node).copied() else {
                     continue;
                 };
+                let token = format!("Drop@{:?}~{entry:?}^{call:?}/{:?}", o.at, place.local);
                 if start != entry
+                    || n.attribute("data-rv-effect") != Some(token.as_str())
                     || self
-                        .unwind_terminal(n, extra, place, o.at, call, entry)
+                        .unwind_terminal(n, extra, place, o.at, call)
                         .is_none()
                 {
                     continue;
@@ -63,36 +67,48 @@ impl<'tcx> Compiler<'_, 'tcx> {
         id: &PlaceId,
         at: Location,
         call: Location,
-        entry: Location,
     ) -> Option<()> {
         let token = n.attribute("data-rv-mark")?;
         let MarkHandle::Dot { body, leg, row, .. } = MarkHandle::parse(token)? else {
             return None;
         };
-        let (split, arm) = *leg.0.last()?;
-        marks::variants::owns_dot(n, body, id, extra.columns, None, Some((split.0, arm)))?;
+        let branch = leg.0.last().map(|(split, arm)| (split.0, *arm));
+        marks::variants::owns_dot(n, body, id, extra.columns, None, branch)?;
         let def = self.mir.source.def_id();
+        let variable = if n.has_attribute("data-rv-effect") {
+            n.attribute("data-rv-var")
+        } else {
+            // Several bodies in the panel can each have a local named s.
+            // The signed handle and registered column above supply identity.
+            n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var"))
+        };
         if def.index.as_u32() != body
             || n.attribute("data-rv-event")? != "owner_go_out_of_scope"
             || !n.has_tag_name("circle")
             || self.shadowed.contains(&id.local)
-            || n.attribute("data-rv-effect")?
-                != format!("Drop@{at:?}~{entry:?}^{call:?}/{:?}", id.local)
-            || n.attribute("data-rv-var")? != self.named(Place::from(id.local))?.name
+            || variable? != self.named(Place::from(id.local))?.name
         {
             return None;
         }
-        let owner = self.tcx.local_def_id_to_hir_id(def.as_local()?).owner;
-        let hir::Node::Expr(expr) = self
-            .tcx
-            .hir_owner_nodes(owner)
-            .nodes
-            .get(hir::ItemLocalId::from_u32(split.0))?
-            .node
-        else {
-            return None;
+        let block = if let Some((split, arm)) = branch {
+            let owner = self.tcx.local_def_id_to_hir_id(def.as_local()?).owner;
+            let hir::Node::Expr(expr) = self
+                .tcx
+                .hir_owner_nodes(owner)
+                .nodes
+                .get(hir::ItemLocalId::from_u32(split))?
+                .node
+            else {
+                return None;
+            };
+            state::arm_body(expr, arm)?.span
+        } else {
+            if n.has_attribute("data-rv-effect") {
+                return None;
+            }
+            self.only_path_to_helper(call)?;
+            self.tcx.hir_body_owned_by(def.as_local()?).value.span
         };
-        let block = state::arm_body(expr, arm)?.span;
         let span = self.mir.source_info(call).span.source_callsite();
         if block.from_expansion()
             || span.is_dummy()

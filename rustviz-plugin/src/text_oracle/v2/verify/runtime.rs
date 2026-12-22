@@ -5,6 +5,7 @@
 //! operations generated from each specific NLL Drop. Built lazily.
 use super::*;
 mod aggregate;
+mod unwind_flag;
 
 pub(super) struct Replay<'tcx> {
     body: Body<'tcx>,
