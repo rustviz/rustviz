@@ -1,0 +1,52 @@
+//! Regressions: programs RustViz once drew or explained wrongly.
+//!
+//! Each entry keeps the point of an old test of `corpus.rs` (which expects
+//! the wording that `RV3_TOOLTIP_V2=0` selects), stated on the figure and
+//! the texts users get. The tables stand in `regressions/`, one file per
+//! batch; their form, and what a `known_wrong` is, are described in
+//! `common/figures.rs` and `rustviz-plugin/tests/learner/README.md`. The
+//! programs are those of `rustviz-plugin/tests/`, named by path without `.rs`.
+//!
+//! Environment:
+//!   * `RV_REGRESSIONS_ONLY=1580_,1581_` checks the programs whose id starts
+//!     with one of the prefixes.
+//!   * `RV_REGRESSIONS_DUMP=<dir>` writes `<dir>/<id>.txt` with every mark,
+//!     its state and its texts, and the panel as `<id>.svg` (`/` in an id is
+//!     written `__`).
+//!
+//! `scripts/old-test-view.py` prints an old test's program, the test and
+//! today's marks together.
+//!
+//! Like `corpus.rs`, this runs the *installed* plugin (`cargo rv-plugin`).
+
+mod common;
+mod regressions {
+    pub mod p01;
+}
+
+use common::figures::{Corpus, Program};
+
+const TABLES: &[&[Program]] = &[regressions::p01::PROGRAMS];
+
+fn corpus() -> Corpus {
+    Corpus { name: "REGRESSIONS", folder: "", programs: TABLES.iter().copied().flatten().collect() }
+}
+
+#[test]
+fn regression_tables_are_well_formed() {
+    let problems = corpus().table_problems();
+    assert!(problems.is_empty(), "regression tables:\n  {}", problems.join("\n  "));
+}
+
+#[test]
+fn regressions() {
+    corpus().check_figures();
+}
+
+/// `RV_REGRESSIONS_PROGRAMS=a,b RV_REGRESSIONS_DUMP=<dir>` writes the marks
+/// of programs that need not be in a table yet.
+#[test]
+#[ignore = "a tool: writes files, checks nothing"]
+fn dump_programs() {
+    corpus().dump_figures();
+}

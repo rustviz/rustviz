@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod contract;
+pub mod figures;
 pub mod geometry;
 pub mod holders;
 pub mod invariants;
