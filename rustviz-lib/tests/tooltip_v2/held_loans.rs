@@ -400,6 +400,109 @@ fn main() {
     );
 }
 
+// The item of an iterator over `&mut`, out of a tuple pattern.
+#[test]
+fn a_field_of_an_item_can_be_changed_until_the_pass_ends() {
+    draw(
+        "held_item_field",
+        r#"struct Team {
+    name: String,
+    points: usize,
+}
+
+fn main() {
+    let mut teams = vec![Team { name: String::from("Reds"), points: 1 }];
+    for (i, team) in teams.iter_mut().enumerate() {
+        team.points += i;
+        if team.points > 0 {
+            team.name.push('*');
+        }
+    }
+    println!("{}", teams[0].name);
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "team.name", 9, 17.), ["solid"]);
+            assert_eq!(styles(d, "team.points", 11, 17.), ["solid"]);
+        },
+    );
+}
+
+// Below its arm a lane goes on to the join, or past the loop after `break`.
+// The loan is over there: `name` was last used in the loop.
+#[test]
+fn a_field_can_be_changed_on_the_way_out_of_an_arm() {
+    draw(
+        "held_way_out",
+        r#"struct User {
+    name: String,
+}
+
+fn rename(user: &mut User, options: &[&str]) {
+    let name = &mut user.name;
+    for option in options {
+        if option.is_empty() {
+            break;
+        }
+        name.push_str(option);
+    }
+    user.name.push('.');
+}
+
+fn main() {
+    let mut user = User { name: String::from("x") };
+    rename(&mut user, &["Al", ""]);
+}
+"#,
+        |d| {
+            for row in [10, 11] {
+                let mut looks = styles(d, "user.name", row, 17.);
+                looks.sort();
+                assert_eq!(looks, ["lent", "solid"], "below L{row}");
+            }
+        },
+    );
+}
+
+// Each arm asks at its own points, from the test on. Only the first has the
+// loan there.
+#[test]
+fn a_field_can_be_changed_on_the_way_into_an_arm() {
+    draw(
+        "held_way_in",
+        r#"struct Kettle {
+    water: Option<u32>,
+}
+
+impl Kettle {
+    fn pour(&mut self) -> u32 {
+        match &mut self.water {
+            Some(level) if *level > 1 => {
+                *level -= 1;
+                1
+            }
+            Some(_) => {
+                self.water = None;
+                1
+            }
+            None => 0,
+        }
+    }
+}
+
+fn main() {
+    let mut kettle = Kettle { water: Some(2) };
+    println!("{}", kettle.pour());
+}
+"#,
+        |d| {
+            assert_eq!(styles(d, "self.water", 7, 27.), ["lent", "solid", "solid"]);
+            // The first two lanes are grey beside the arm of `None`.
+            assert_eq!(styles(d, "self.water", 15, 17.), ["dashed", "dashed", "solid"]);
+        },
+    );
+}
+
 // The `None` arm has no mark of `self`. rustc ended the borrow of
 // `self.water` on the way into it.
 #[test]

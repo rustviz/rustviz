@@ -275,7 +275,7 @@ pub(super) fn field_rails(
             || !matches!((n.attribute("data-rv-rule")?, row == end),("observed" | "observed exit" | "exit" | "break_port",false) | ("fork_cell",true)) {
             return None;
         }
-        return exclusive_rail(index,nodes,by_id,None,ended);
+        return exclusive_rail(index,nodes,by_id,None,ended,None);
     }
     // A skip over an irrefutable arm has two turns. The adjoining
     // uprights use the very same mitered ends as the sloping sides.

@@ -392,6 +392,7 @@ impl<'tcx> State<'_, 'tcx> {
         let mut origin = if (!live.is_empty() && self.use_regions_live(c, l, at))
             || Self::initial_parameter(c, l, at)
             || self.item_available(c, l, at).is_some()
+            || self.outlives_its_loans(c, l, at) == Some(true)
         {
             None
         } else {
@@ -592,19 +593,12 @@ impl<'tcx> State<'_, 'tcx> {
             }
             // Both ways out of a test can lie in one gap between rows.
             // A line in one arm asks at that arm's points.
-            if let Some(arm) = arm {
-                let span = |at: Location| c.mir.source_info(at).span.source_callsite();
-                // The path that skips a body without an `else` is written
-                // at its closing brace too.
-                let on = |at: &Location| {
-                    arm.contains(span(*at))
-                        && (span(*at).lo() + rustc_span::BytePos(1) < arm.hi()
-                            || (c.prev.get(at).into_iter().flatten())
-                                .any(|&q| arm.contains(span(q))))
-                };
-                if points.iter().any(on) {
-                    points.retain(on);
-                }
+            if let Some(on_arm) = arm.and_then(|arm| Self::of_arm(c, rows, arm, row, fork, &points)) {
+                points = on_arm;
+            }
+            // So can the way out of a `return` above, which has run by then.
+            if points.iter().any(|&at| !c.returned_before_retirement(at, row + 1, rows)) {
+                points.retain(|&at| !c.returned_before_retirement(at, row + 1, rows));
             }
             let item = Self::some_item(c, l);
             if points.iter().any(|&at| Self::only_leaves(c, left, item, at)) {
