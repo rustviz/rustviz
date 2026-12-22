@@ -1,0 +1,55 @@
+  1 | fn main() {
+  2 |     let s = String::from("Зд");
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     for c in s.chars() {
+      s@L3-5:line:partial_privilege
+        T s is borrowed immutably. You can read s, but you can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by the loop. Until the loop ends, you can read s but not change or move it.
+      c@L3-4:line:full_privilege
+        T c holds a char here.
+        N c holds a char. c isn’t mut, so you can’t change it.
+      s@L3:dot:static_lend
+        T chars borrows s immutably.
+        N chars borrows s immutably, and the for loop keeps this borrow until it ends.
+      c@L3:dot:acquire
+        T On each pass, c now holds a copy of the iterator’s next char.
+        N On each pass, c now holds a char.
+      s@L3:call:pass_by_static_reference
+        T chars borrows s immutably. The result of chars moves to the for loop.
+        N chars borrows s immutably, and the for loop keeps this borrow until it ends.
+  4 |         println!("{c}");
+      c@L4-5:line:full_privilege
+        T c holds a char here.
+        N c holds a char. c isn’t mut, so you can’t change it.
+      c@L4:dot:static_lend+static_reacquire
+        T On each pass, the immutable borrow of c ends when the call in println! returns.
+        N println! borrows c immutably, only on this line.
+      c@L4:call:pass_by_static_reference
+        T On each pass, println! borrows c immutably for formatting.
+        N println! borrows c immutably, only on this line.
+  5 |     }
+      s@L5-6:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5:dot:static_reacquire
+        T After the loop, the immutable borrow of s ends here.
+        N The loop is over, so the immutable borrow of s ends here.
+      c@L5:dot:owner_go_out_of_scope
+        T On each pass, c goes out of scope.
+        N c goes out of scope.
+  6 | }
+      s@L6:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+  7 | 

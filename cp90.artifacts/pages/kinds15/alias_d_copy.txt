@@ -1,0 +1,185 @@
+  1 | struct Two<'a> { a: &'a str, b: &'a str }
+  2 | 
+  3 | fn two<'a>(c: &'a str, d: &'a str) -> Two<'a> {
+      c@L3-4:line:partial_privilege
+        T c holds an immutable reference.
+        N c holds a &str.
+      d@L3-4:line:partial_privilege
+        T d holds an immutable reference.
+        N d holds a &str.
+      c@L3-5:bracket:partial_privilege
+        T c is an immutable reference.
+        N c holds a &str.
+      d@L3-5:bracket:partial_privilege
+        T d is an immutable reference.
+        N d holds a &str.
+      c@L3:dot:init_ref_param
+        T c receives an immutable reference from the caller.
+        N The caller passes a &str as c.
+      d@L3:dot:init_ref_param
+        T d receives an immutable reference from the caller.
+        N The caller passes a &str as d.
+  4 |     Two { a: c, b: d }
+      c@L4-5:line:partial_privilege
+        T c holds an immutable reference.
+        N c holds a &str.
+      d@L4-5:line:partial_privilege
+        T d holds an immutable reference.
+        N d holds a &str.
+      c>caller@L4:arrow:copy
+        T field a of the return value receives an immutable reference to *c.
+        N The caller gets back a reference that comes from c, so c stays borrowed while the result is used.
+      d>caller@L4:arrow:copy
+        T field b of the return value receives an immutable reference to *d.
+        N The caller gets back a reference that comes from d, so d stays borrowed while the result is used.
+      c@L4:dot:static_lend+hold_end
+        T This is the last direct use of the caller’s reference in c. Field a of the return value receives an immutable reference to *c.
+        N The caller gets back a reference that comes from c, so c stays borrowed while the result is used.
+      d@L4:dot:static_lend+hold_end
+        T This is the last direct use of the caller’s reference in d. Field b of the return value receives an immutable reference to *d.
+        N The caller gets back a reference that comes from d, so d stays borrowed while the result is used.
+  5 | }
+      c@L5:dot:ref_go_out_of_scope
+        T Parameter c goes out of scope when the function returns.
+        N c goes out of scope.
+      d@L5:dot:ref_go_out_of_scope
+        T Parameter d goes out of scope when the function returns.
+        N d goes out of scope.
+  6 | 
+  7 | fn main() {
+  8 |     let s = String::from("s");
+      s@L8-9:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L8:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L8:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L8:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  9 |     let x = &s;
+      s@L9-11:line:partial_privilege
+        T s is borrowed immutably through x. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by x. Until L12, you can read s but not change or move it.
+      x@L9-10:line:partial_privilege
+        T x holds an immutable reference here.
+        N x is an immutable reference to s.
+      x@L9-11:bracket:partial_privilege
+        T x is an immutable reference to s. You can read s through x.
+        N x is an immutable reference to s.
+      s>x@L9:arrow:static_borrow
+        T x receives an immutable reference to s.
+        N x borrows s immutably until d8’s last use on L12.
+      s@L9:dot:static_lend
+        T x receives an immutable reference to s.
+        N x borrows s immutably until d8’s last use on L12.
+      x@L9:dot:acquire+static_borrow
+        T x now holds an immutable reference.
+        N x borrows s immutably until d8’s last use on L12.
+ 10 |     let y = x;
+      x@L10-11:line:partial_privilege
+        T x holds an immutable reference here.
+        N x is an immutable reference to s.
+      y@L10-11:line:partial_privilege
+        T y holds an immutable reference here.
+        N y is an immutable reference to s.
+      y@L10-11:bracket:partial_privilege
+        T y is an immutable reference.
+        N y is an immutable reference to s.
+      x>y@L10:arrow:copy
+        T Copy from the immutable reference in x to y.
+        N y gets a copy of x.
+      x@L10:dot:duplicate
+        T Copy from the immutable reference in x to y.
+        N y gets a copy of x.
+      y@L10:dot:acquire+copy
+        T y now holds a copy of the immutable reference in x.
+        N y gets a copy of x.
+ 11 |     let d8 = two(&*x, &*y);
+      s@L11-12:line:partial_privilege
+        T s is borrowed immutably through d8. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by x and y. Until L12, you can read s but not change or move it.
+      d8.a@L11-12:bracket:partial_privilege
+        T d8.a is an immutable reference.
+        N d8.a holds a &str.
+      two>d8@L11:arrow:move
+        T d8 receives the value returned by two.
+        N d8 gets the Two that two returns. It borrows s, so that stays borrowed while d8 is used.
+      x>d8.a@L11:arrow:static_borrow
+        T 
+        N d8.a gets a copy of x. d8.a gets a copy of y.
+      x@L11:dot:static_lend+hold_end
+        T This is the last direct use of the reference in x.
+        N d8.a gets a copy of x.
+      y@L11:dot:static_lend+hold_end
+        T This is the last direct use of the reference in y.
+        N d8.a gets a copy of y.
+      x@L11:call:pass_by_static_reference
+        T Rust takes an immutable reference to *x and makes an immutable reborrow for the conversion. c in two receives an immutable reborrow of the str reached through *x.
+        N d8.a gets a copy of x.
+      y@L11:call:pass_by_static_reference
+        T Rust takes an immutable reference to *y and makes an immutable reborrow for the conversion. d in two receives an immutable reborrow of the str reached through *y.
+        N d8.a gets a copy of y.
+      d8@L11-12:line:full_privilege
+        T d8 still holds a value.
+        N d8 holds a Two that borrows s.
+      d8@L11:dot:acquire
+        T d8 now owns a Two. In two’s signature, c (from *x) shares a lifetime with the return type. In two’s signature, d (from *y) shares a lifetime with the return type.
+        N d8 gets the Two that two returns. It borrows s, so that stays borrowed while d8 is used.
+      two>d8@L11:fn:move
+        T two
+        N d8 gets the Two that two returns. It borrows s, so that stays borrowed while d8 is used.
+      d8.a@L11-12:line:partial_privilege
+        T d8.a holds an immutable reference.
+        N d8.a holds a &str.
+      d8.a@L11:dot:acquire
+        T d8 now owns a Two.
+        N d8.a gets its value as part of d8.
+ 12 |     println!("{}", d8.a);
+      s@L12-13:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L12:dot:static_reacquire
+        T The immutable borrow of s created for x ends when the call in println! returns.
+        N d8 isn’t used after this, so the immutable borrow of s ends here.
+      d8@L12-13:line:full_privilege
+        T d8 still holds a value.
+        N d8 holds a Two that borrows s.
+      d8>s@L12:arrow:static_die
+        T 
+        N d8 isn’t used after this, so the immutable borrow of s ends here.
+      d8@L12:dot:static_lend+static_die+static_reacquire+loan_end
+        T 
+        N println! borrows d8.a immutably, only on this line. d8 isn’t used after this, so the immutable borrow of s ends here.
+      d8.a@L12:dot:static_lend+static_reacquire+static_die
+        T The immutable borrow of d8.a ends when the call in println! returns.
+        N println! borrows d8.a immutably, only on this line.
+      d8.a@L12:call:pass_by_static_reference
+        T println! borrows d8.a immutably for formatting.
+        N println! borrows d8.a immutably, only on this line.
+      x@L12:dot:change#occ-9-175
+        T Both immutable reborrows of *x (s) used to prepare argument 1 of two end here.
+        N 
+      y@L12:dot:change#occ-9-176
+        T Both immutable reborrows of *y (s) used to prepare argument 2 of two end here.
+        N 
+ 13 | }
+      s@L13:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      x@L13:dot:ref_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@L13:dot:ref_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      d8@L13:dot:owner_go_out_of_scope
+        T d8 goes out of scope.
+        N d8 goes out of scope.
+      d8.a@L13:dot:ref_go_out_of_scope
+        T 
+        N d8.a goes out of scope with d8.
+ 14 | 

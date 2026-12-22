@@ -1,0 +1,43 @@
+  1 | fn f() {
+  2 |     let s = String::from("a");
+      s@L2-3:line:full_privilege
+        T s owns its String here.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     match 5 {
+      s@L3-4:line:full_privilege
+        T s owns its String here.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  4 |         _ => println!("all"),
+      s@L4-5:line:full_privilege
+        T s owns its String here.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  5 |         #[allow(unreachable_patterns)]
+      s@L5-7:line:full_privilege
+        T 
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-7:line:full_privilege#2
+        T 
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-7:line:full_privilege#3
+        T 
+        N s owns a String. s isn’t mut, so you can’t change it.
+  6 |         1 => drop(s),
+  7 |     }
+      s@L7-9:line:full_privilege_uninit
+        T s may have been moved out on an earlier path, so you can’t read it here.
+        N You can’t use s here, because Rust also counts code that never runs.
+  8 |     println!("end");
+  9 | }
+      s@L9:dot:owner_go_out_of_scope
+        T Rust drops s here. s goes out of scope.
+        N s goes out of scope and its String is dropped.
+ 10 | 

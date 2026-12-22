@@ -1,0 +1,66 @@
+  1 | enum IpAddr {
+  2 |     V4(u8, u8, u8, u8),
+  3 |     V6(String),
+  4 | }
+  5 | 
+  6 | fn main() {
+  7 |     let home = IpAddr::V4(127, 0, 0, 1);
+      home@L7-9:line:full_privilege
+        T home owns its IpAddr.
+        N home owns an IpAddr. home isn’t mut, so you can’t change it.
+      home@L7:dot:acquire
+        T home now holds the V4 variant with 4 fields from constants.
+        N home now owns an IpAddr.
+  8 |     let loopback = IpAddr::V6(String::from("::1"));
+      loopback@L8-10:line:full_privilege
+        T loopback owns its IpAddr here, until it moves to _b on L10.
+        N loopback owns an IpAddr. loopback isn’t mut, so you can’t change it.
+      String::from>loopback@L8:arrow:move
+        T The value returned by String::from moves to the V6 payload of loopback.
+        N loopback now owns an IpAddr.
+      loopback@L8:dot:acquire
+        T loopback now holds the V6 variant with 1 field. The V6 payload of loopback now owns a String moved from String::from’s result.
+        N loopback now owns an IpAddr.
+      String::from>loopback@L8:fn:move
+        T String::from
+        N loopback now owns an IpAddr.
+  9 |     let _a = home;
+      _a@L9-11:line:full_privilege
+        T _a owns its IpAddr.
+        N _a owns an IpAddr. _a isn’t mut, so you can’t change it.
+      home>_a@L9:arrow:move
+        T Move from home to _a.
+        N home moves to _a. You can’t use home after this.
+      home@L9:dot:move
+        T This IpAddr value isn’t Copy, so home’s value moves to _a. You can’t use home after this.
+        N home moves to _a. You can’t use home after this.
+      _a@L9:dot:acquire
+        T _a now holds a value moved from home.
+        N _a gets the IpAddr from home.
+ 10 |     let _b = loopback;
+      _b@L10-11:line:full_privilege
+        T _b owns its IpAddr.
+        N _b owns an IpAddr. _b isn’t mut, so you can’t change it.
+      loopback>_b@L10:arrow:move
+        T Move from loopback to _b.
+        N loopback moves to _b. You can’t use loopback after this.
+      loopback@L10:dot:move
+        T loopback’s resource has moved to _b. You can’t use loopback.
+        N loopback moves to _b. You can’t use loopback after this.
+      _b@L10:dot:acquire
+        T _b now holds a value moved from loopback.
+        N _b gets the IpAddr from loopback.
+ 11 | }
+      home@L11:dot:owner_go_out_of_scope
+        T home goes out of scope.
+        N home goes out of scope. Its value moved out on L9, so nothing is dropped here.
+      loopback@L11:dot:owner_go_out_of_scope
+        T loopback goes out of scope.
+        N loopback goes out of scope. Its value moved out on L10, so nothing is dropped here.
+      _a@L11:dot:owner_go_out_of_scope
+        T _a goes out of scope. No field of V4 needs dropping.
+        N _a goes out of scope and its IpAddr is dropped.
+      _b@L11:dot:owner_go_out_of_scope
+        T _b goes out of scope. Its resource is dropped.
+        N _b goes out of scope and its IpAddr is dropped.
+ 12 | 

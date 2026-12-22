@@ -1,0 +1,1197 @@
+  1 | // Known bug, from the closed 2.x fix PRs (cx/hedge-t1); kept as a RustViz 3 regression case.
+  2 | // Issue(s): #1699 (see known_bugs/README.md for what main draws wrong).
+  3 | use std::task::Poll;
+  4 | 
+  5 | fn moved_box(result: Result<String, String>) -> Result<usize, String> {
+      result@b4_p0@L5-6:line:full_privilege
+        T result owns its Result.
+        N result owns a Result. result isn’t mut, so you can’t change it.
+      caller>result@b4_p0@L5:arrow:init_ref_param
+        T result receives a value from the caller.
+        N The caller moves a Result into result. result owns it now.
+      result@b4_p0@L5:dot:init_ref_param
+        T result receives a value from the caller.
+        N The caller moves a Result into result. result owns it now.
+  6 |     let moved = Box::new(result);
+      moved@L6-7:line:full_privilege
+        T moved owns its Box.
+        N moved owns a Box. moved isn’t mut, so you can’t change it.
+      Box::new>moved@L6:arrow:move
+        T moved receives the value returned by Box::new.
+        N moved gets the Box that Box::new returns.
+      result@b4_p0>Box::new@L6:arrow:move
+        T Move from result to Box::new.
+        N result moves into Box::new. You can’t use result after this.
+      result@b4_p0@L6:dot:move
+        T result’s resource has moved into Box::new. You can’t use result. This Result value isn’t Copy.
+        N result moves into Box::new. You can’t use result after this.
+      moved@L6:dot:acquire
+        T moved now owns a Box.
+        N moved gets the Box that Box::new returns.
+      Box::new>moved@L6:fn:move
+        T Box::new
+        N moved gets the Box that Box::new returns.
+      result@b4_p0>Box::new@L6:fn:move
+        T Box::new
+        N result moves into Box::new. You can’t use result after this.
+  7 |     let text = (*moved)?;
+      moved@L7-9:line:full_privilege_uninit
+        T The contents of moved were moved out. You can’t read moved, but it still owns its allocation.
+        N *moved moved out, so you can’t use moved as a whole.
+      moved@L7:branch_line:full_privilege_uninit
+        T The contents of moved were moved out. You can’t read moved, but it still owns its allocation.
+        N 
+      text@b4_p0@L7-8:line:full_privilege
+        T text owns its String here.
+        N text owns a String. text isn’t mut, so you can’t change it.
+      moved@L7:dot:move+branch
+        T Move from *moved. The ? operator receives the value moved from *moved. If the result is Err, ? returns an error to the caller.
+        N *moved moves into the ?. You can’t use moved as a whole after this.
+      moved@L7:dot:owner_go_out_of_scope
+        T When ? takes the early exit, Rust runs the Box destructor for moved here.
+        N When ? returns early, moved goes out of scope. *moved moved out before, so only the empty Box is dropped.
+      text@b4_p0@L7:dot:acquire
+        T When ? succeeds, text now holds the value moved from the success payload of ?. When ? succeeds, the value extracted by ? moves to text, leaving its old location empty. When ? takes the early exit, execution leaves this scope without initializing text. When ? succeeds, this provides the success value from ? for text. This String value isn’t Copy.
+        N When ? succeeds, text gets the String inside Ok.
+  8 |     Ok(text.len())
+      text@b4_p0@L8-9:line:full_privilege
+        T text owns its String here.
+        N text owns a String. text isn’t mut, so you can’t change it.
+      len>caller@L8:arrow:copy
+        T The result of len goes into the Ok payload of the return value.
+        N The caller gets what len returns.
+      text@b4_p0@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of text ends when len returns.
+        N len borrows text immutably, only on this line.
+      text@b4_p0@L8:call:pass_by_static_reference
+        T len borrows text immutably.
+        N len borrows text immutably, only on this line.
+      len>caller@L8:fn:copy
+        T len
+        N 
+  9 | }
+      result@b4_p0@L9:dot:owner_go_out_of_scope
+        T Parameter result goes out of scope when the function returns.
+        N result goes out of scope. Its value moved out on L6, so nothing is dropped here.
+      moved@L9:dot:owner_go_out_of_scope
+        T When L7’s ? succeeds, Rust runs the Box destructor for moved here. When L7’s ? succeeds, Rust frees the Box allocation for moved without dropping its contents. When L7’s ? succeeds, moved goes out of scope. When ? returns early on L7, moved goes out of scope.
+        N moved goes out of scope. *moved moved out before, so only the empty Box is dropped.
+      text@b4_p0@L9:dot:owner_go_out_of_scope
+        T When L7’s ? succeeds, text goes out of scope. Its resource is dropped.
+        N text goes out of scope and its String is dropped.
+ 10 | 
+ 11 | fn moved_nested(result: Result<String, String>) -> Result<usize, String> {
+      result@b5_p1@L11-12:line:full_privilege
+        T result owns its Result.
+        N result owns a Result. result isn’t mut, so you can’t change it.
+      caller>result@b5_p1@L11:arrow:init_ref_param
+        T result receives a value from the caller.
+        N The caller moves a Result into result. result owns it now.
+      result@b5_p1@L11:dot:init_ref_param
+        T result receives a value from the caller.
+        N The caller moves a Result into result. result owns it now.
+ 12 |     let nested = Box::new(Box::new(result));
+      nested@L12-13:line:full_privilege
+        T nested owns its Box.
+        N nested owns a Box. nested isn’t mut, so you can’t change it.
+      Box::new>nested@L12:arrow:move
+        T nested receives Box::new’s return value, with another Box::new result moved into Box::new.
+        N nested gets the Box that Box::new returns.
+      result@b5_p1>Box::new@L12:arrow:move
+        T Move from result to Box::new.
+        N result moves into Box::new. You can’t use result after this.
+      result@b5_p1@L12:dot:move
+        T result’s resource has moved into Box::new. You can’t use result. This Result value isn’t Copy.
+        N result moves into Box::new. You can’t use result after this.
+      nested@L12:dot:acquire
+        T nested now owns a Box.
+        N nested gets the Box that Box::new returns.
+      Box::new>nested@L12:fn:move
+        T Box::new
+        N nested gets the Box that Box::new returns.
+      result@b5_p1>Box::new@L12:fn:move
+        T Box::new
+        N result moves into Box::new. You can’t use result after this.
+ 13 |     let text = (**nested)?;
+      nested@L13-15:line:full_privilege_uninit
+        T **nested was moved out, so you can’t use nested as a whole.
+        N **nested moved out, so you can’t use nested as a whole.
+      nested@L13:branch_line:full_privilege_uninit
+        T **nested was moved out, so you can’t use nested as a whole.
+        N 
+      text@b5_p1@L13-14:line:full_privilege
+        T text owns its String here.
+        N text owns a String. text isn’t mut, so you can’t change it.
+      nested@L13:dot:move+branch
+        T Move from **nested. The ? operator receives the value moved from **nested. If the result is Err, ? returns an error to the caller. When ? takes the early exit, Rust runs the Box destructor for *nested here. When ? takes the early exit, Rust runs the Box destructor for nested here.
+        N **nested moves into the ?. You can’t use nested as a whole after this. When ? returns early, nested goes out of scope. **nested moved out before, so only the empty Box is dropped.
+      nested@L13:dot:owner_go_out_of_scope
+        T 
+        N When ? returns early, nested goes out of scope. **nested moved out before, so only the empty Box is dropped.
+      text@b5_p1@L13:dot:acquire
+        T When ? succeeds, text now holds the value moved from the success payload of ?. When ? succeeds, the value extracted by ? moves to text, leaving its old location empty. When ? takes the early exit, execution leaves this scope without initializing text. When ? succeeds, this provides the success value from ? for text. This String value isn’t Copy.
+        N When ? succeeds, text gets the String inside Ok.
+ 14 |     Ok(text.len())
+      text@b5_p1@L14-15:line:full_privilege
+        T text owns its String here.
+        N text owns a String. text isn’t mut, so you can’t change it.
+      len>caller@L14:arrow:copy
+        T The result of len goes into the Ok payload of the return value.
+        N The caller gets what len returns.
+      text@b5_p1@L14:dot:static_lend+static_reacquire
+        T The immutable borrow of text ends when len returns.
+        N len borrows text immutably, only on this line.
+      text@b5_p1@L14:call:pass_by_static_reference
+        T len borrows text immutably.
+        N len borrows text immutably, only on this line.
+      len>caller@L14:fn:copy
+        T len
+        N 
+ 15 | }
+      result@b5_p1@L15:dot:owner_go_out_of_scope
+        T Parameter result goes out of scope when the function returns.
+        N result goes out of scope. Its value moved out on L12, so nothing is dropped here.
+      nested@L15:dot:owner_go_out_of_scope
+        T When L13’s ? succeeds, Rust runs the Box destructor for *nested here. When L13’s ? succeeds, Rust runs the Box destructor for nested here. When L13’s ? succeeds, nested goes out of scope. When ? returns early on L13, nested goes out of scope.
+        N nested goes out of scope. **nested moved out before, so only the empty Box is dropped.
+      text@b5_p1@L15:dot:owner_go_out_of_scope
+        T When L13’s ? succeeds, text goes out of scope. Its resource is dropped.
+        N text goes out of scope and its String is dropped.
+ 16 | 
+ 17 | fn poll_box(value: Poll<Result<String, String>>) -> Poll<Result<usize, String>> {
+      value@b6_p0@L17-18:line:full_privilege
+        T value owns its Poll.
+        N value owns a Poll. value isn’t mut, so you can’t change it.
+      caller>value@b6_p0@L17:arrow:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Poll into value. value owns it now.
+      value@b6_p0@L17:dot:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Poll into value. value owns it now.
+ 18 |     let polled = Box::new(value);
+      polled@L18-19:line:full_privilege
+        T polled owns its Box.
+        N polled owns a Box. polled isn’t mut, so you can’t change it.
+      Box::new>polled@L18:arrow:move
+        T polled receives the value returned by Box::new.
+        N polled gets the Box that Box::new returns.
+      value@b6_p0>Box::new@L18:arrow:move
+        T Move from value to Box::new.
+        N value moves into Box::new. You can’t use value after this.
+      value@b6_p0@L18:dot:move
+        T value’s resource has moved into Box::new. You can’t use value. This Poll value isn’t Copy.
+        N value moves into Box::new. You can’t use value after this.
+      polled@L18:dot:acquire
+        T polled now owns a Box.
+        N polled gets the Box that Box::new returns.
+      Box::new>polled@L18:fn:move
+        T Box::new
+        N polled gets the Box that Box::new returns.
+      value@b6_p0>Box::new@L18:fn:move
+        T Box::new
+        N value moves into Box::new. You can’t use value after this.
+ 19 |     let output = (*polled)?;
+      polled@L19-20:line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N *polled moved out, so you can’t use polled as a whole.
+      polled@L19:branch_line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N 
+      output@b6_p0@L19-20:line:full_privilege
+        T output holds a value of type Poll here.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      polled@L19:dot:move+branch
+        T Move from *polled. The ? operator receives the value moved from *polled. On the failure branch, ? produces the return value and exits early.
+        N *polled moves into the ?. You can’t use polled as a whole after this.
+      polled@L19:dot:owner_go_out_of_scope
+        T When ? takes the early exit, Rust runs the Box destructor for polled here.
+        N When ? returns early, polled goes out of scope. *polled moved out before, so only the empty Box is dropped.
+      output@b6_p0@L19:dot:acquire
+        T When ? succeeds, output now holds the value moved from the success payload of ?. When ? succeeds, the value extracted by ? moves to output, leaving its old location empty. When ? takes the early exit, execution leaves this scope without initializing output. This Poll value isn’t Copy.
+        N When ? succeeds, output gets the Poll from val.
+ 20 |     Poll::Ready(Ok(match output {
+      polled@L20-21:line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N *polled moved out, so you can’t use polled as a whole.
+      output@b6_p0@L20-21:branch_line:full_privilege/side1
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege/side2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege#2/side1
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege#2/side2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege/bevel1
+        T This line tracks output in the Poll::Ready(text) arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege/bevel2
+        T This line tracks output in the Poll::Ready(text) arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege#2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L20-21:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b6_p0@L20-21:branch_line:full_privilege_gray#2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      ↩@L20:fn:output#occ-6-867
+        T In the Pending arm, the Ok payload of the Ready payload of the return value receives a constant.
+        N 
+ 21 |         Poll::Ready(text) => text.len(),
+      polled@L21-22:line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N *polled moved out, so you can’t use polled as a whole.
+      output@b6_p0@L21-22:branch_line:full_privilege_uninit/side1
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b6_p0@L21-22:branch_line:full_privilege_uninit/side2
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b6_p0@L21-22:branch_line:full_privilege_uninit
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b6_p0@L21-22:branch_line:full_privilege/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L21-22:branch_line:full_privilege/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L21-22:branch_line:full_privilege
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0>text@b6_p2@L21:arrow:move
+        T In the Ready arm, move from the Ready part of output to text.
+        N the value inside output moves to text. You can’t use output as a whole after this.
+      len>caller@L21:arrow:copy
+        T 
+        N The caller gets what len returns.
+      output@b6_p0@L21:dot:move
+        T In the Ready arm, moving the Ready part of output out means you can’t use output as a whole.
+        N the value inside output moves to text. You can’t use output as a whole after this.
+      text@b6_p2@L21:dot:acquire+static_lend+static_reacquire+owner_go_out_of_scope
+        T In the Ready arm, text now holds a String moved from the Ready part of output. In the Ready arm, the immutable borrow of text ends when len returns. In the Ready arm, text goes out of scope. Its resource is dropped.
+        N text now owns a String. len borrows text immutably, only on this line. text goes out of scope and its String is dropped.
+      text@b6_p2@L21:call:pass_by_static_reference
+        T In the Ready arm, len borrows text immutably.
+        N len borrows text immutably, only on this line.
+      len>caller@L21:fn:copy
+        T In the Ready arm, this call to len produces a temporary usize. In the Ready arm, the Ok payload of the Ready payload of the return value receives the result of len.
+        N 
+ 22 |         Poll::Pending => 0,
+      polled@L22-23:line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N *polled moved out, so you can’t use polled as a whole.
+      output@b6_p0@L22-23:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege_gray#2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b6_p0@L22-23:branch_line:full_privilege/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege#2/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege#2/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege/bevel1
+        T This line tracks output in the Poll::Pending arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege/bevel2
+        T This line tracks output in the Poll::Pending arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b6_p0@L22-23:branch_line:full_privilege#2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+ 23 |     }))
+      polled@L23-24:line:full_privilege_uninit
+        T The contents of polled were moved out. You can’t read polled, but it still owns its allocation.
+        N *polled moved out, so you can’t use polled as a whole.
+      output@b6_p0@L23-24:line:full_privilege_uninit
+        T The Ready part of output may have been moved out. You can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b6_p0@L23:dot:branch_join
+        T At the join, only some incoming paths leave output fully initialized, so you can’t use it as a whole.
+        N 
+ 24 | }
+      value@b6_p0@L24:dot:owner_go_out_of_scope
+        T Parameter value goes out of scope when the function returns.
+        N value goes out of scope. Its value moved out on L18, so nothing is dropped here.
+      polled@L24:dot:owner_go_out_of_scope
+        T Rust runs the Box destructor for polled here. Rust frees the Box allocation for polled without dropping its contents. polled goes out of scope. When ? returns early on L19, polled goes out of scope.
+        N polled goes out of scope. *polled moved out before, so only the empty Box is dropped.
+      output@b6_p0@L24:dot:owner_go_out_of_scope
+        T output goes out of scope. Nothing is left to drop.
+        N output goes out of scope. Nothing is left to drop.
+ 25 | 
+ 26 | fn poll_place(value: Poll<Result<String, String>>) -> Poll<Result<usize, String>> {
+      value@b7_p1@L26-27:line:full_privilege
+        T value owns its Poll.
+        N value owns a Poll. value isn’t mut, so you can’t change it.
+      caller>value@b7_p1@L26:arrow:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Poll into value. value owns it now.
+      value@b7_p1@L26:dot:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Poll into value. value owns it now.
+ 27 |     let p = value;
+      p@L27-28:line:full_privilege
+        T p owns its Poll.
+        N p owns a Poll. p isn’t mut, so you can’t change it.
+      value@b7_p1>p@L27:arrow:move
+        T Move from value to p.
+        N value moves to p. You can’t use value after this.
+      value@b7_p1@L27:dot:move
+        T This Poll value isn’t Copy, so value’s value moves to p. You can’t use value after this.
+        N value moves to p. You can’t use value after this.
+      p@L27:dot:acquire
+        T p now holds a value moved from value.
+        N p gets the Poll from value.
+ 28 |     let output = p?;
+      output@b7_p1@L28-29:line:full_privilege
+        T output holds a value of type Poll here.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      p@L28:dot:move+owner_go_out_of_scope
+        T p’s resource has moved. You can’t use p. The ? operator receives the value moved from p. On the failure branch, ? produces the return value and exits early. When ? takes the early exit, p goes out of scope.
+        N p moves into the ?. You can’t use p after this. When ? returns early, p goes out of scope. Its value moved out on L28, so nothing is dropped here.
+      output@b7_p1@L28:dot:acquire
+        T When ? succeeds, output now holds the value moved from the success payload of ?. When ? succeeds, the value extracted by ? moves to output, leaving its old location empty. When ? takes the early exit, execution leaves this scope without initializing output. This Poll value isn’t Copy.
+        N When ? succeeds, output gets the Poll from val.
+ 29 |     Poll::Ready(Ok(match output {
+      output@b7_p1@L29-30:branch_line:full_privilege/side1
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege/side2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege#2/side1
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege#2/side2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege/bevel1
+        T This line tracks output in the Poll::Ready(text) arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege/bevel2
+        T This line tracks output in the Poll::Ready(text) arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege#2
+        T output owns its Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L29-30:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      output@b7_p1@L29-30:branch_line:full_privilege_gray#2
+        T This line skips code outside the Poll::Pending arm.
+        N 
+      ↩@L29:fn:output#occ-7-868
+        T In the Pending arm, the Ok payload of the Ready payload of the return value receives a constant.
+        N 
+ 30 |         Poll::Ready(text) => text.len(),
+      output@b7_p1@L30-31:branch_line:full_privilege_uninit/side1
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b7_p1@L30-31:branch_line:full_privilege_uninit/side2
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b7_p1@L30-31:branch_line:full_privilege_uninit
+        T The Ready part of output was moved out, so you can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b7_p1@L30-31:branch_line:full_privilege/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L30-31:branch_line:full_privilege/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L30-31:branch_line:full_privilege
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1>text@b7_p3@L30:arrow:move
+        T In the Ready arm, move from the Ready part of output to text.
+        N the value inside output moves to text. You can’t use output as a whole after this.
+      len>caller@L30:arrow:copy
+        T 
+        N The caller gets what len returns.
+      output@b7_p1@L30:dot:move
+        T In the Ready arm, moving the Ready part of output out means you can’t use output as a whole.
+        N the value inside output moves to text. You can’t use output as a whole after this.
+      text@b7_p3@L30:dot:acquire+static_lend+static_reacquire+owner_go_out_of_scope
+        T In the Ready arm, text now holds a String moved from the Ready part of output. In the Ready arm, the immutable borrow of text ends when len returns. In the Ready arm, text goes out of scope. Its resource is dropped.
+        N text now owns a String. len borrows text immutably, only on this line. text goes out of scope and its String is dropped.
+      text@b7_p3@L30:call:pass_by_static_reference
+        T In the Ready arm, len borrows text immutably.
+        N len borrows text immutably, only on this line.
+      len>caller@L30:fn:copy
+        T In the Ready arm, this call to len produces a temporary usize. In the Ready arm, the Ok payload of the Ready payload of the return value receives the result of len.
+        N 
+ 31 |         Poll::Pending => 0,
+      output@b7_p1@L31-32:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege_gray#2
+        T This line skips code outside the Poll::Ready(text) arm.
+        N 
+      output@b7_p1@L31-32:branch_line:full_privilege/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege#2/side1
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege#2/side2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege/bevel1
+        T This line tracks output in the Poll::Pending arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege/bevel2
+        T This line tracks output in the Poll::Pending arm.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+      output@b7_p1@L31-32:branch_line:full_privilege#2
+        T In the Poll::Pending arm, output holds a value of type Poll.
+        N output owns a Poll. output isn’t mut, so you can’t change it.
+ 32 |     }))
+      output@b7_p1@L32-33:line:full_privilege_uninit
+        T The Ready part of output may have been moved out. You can’t use output as a whole.
+        N A part of output may have moved out, so you can’t use output as a whole.
+      output@b7_p1@L32:dot:branch_join
+        T At the join, only some incoming paths leave output fully initialized, so you can’t use it as a whole.
+        N 
+ 33 | }
+      value@b7_p1@L33:dot:owner_go_out_of_scope
+        T Parameter value goes out of scope when the function returns.
+        N value goes out of scope. Its value moved out on L27, so nothing is dropped here.
+      p@L33:dot:owner_go_out_of_scope
+        T p goes out of scope.
+        N p goes out of scope. Its value moved out on L28, so nothing is dropped here.
+      output@b7_p1@L33:dot:owner_go_out_of_scope
+        T output goes out of scope. Nothing is left to drop.
+        N output goes out of scope. Nothing is left to drop.
+ 34 | 
+ 35 | fn consume_copy(n: i32) -> i32 {
+      n@L35-36:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      caller>n@L35:arrow:init_ref_param
+        T n receives a value from the caller.
+        N The caller passes an i32 as n.
+      n@L35:dot:init_ref_param
+        T n receives a value from the caller.
+        N The caller passes an i32 as n.
+ 36 |     n
+      n@L36-37:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n>caller@L36:arrow:copy
+        T Copy from n to the return value. i32 implements Copy, so the copy leaves n initialized.
+        N The caller gets a copy of n.
+      n@L36:dot:duplicate
+        T Copy from n to the return value.
+        N The caller gets a copy of n.
+ 37 | }
+      n@L37:dot:owner_go_out_of_scope
+        T Parameter n goes out of scope when the function returns.
+        N n goes out of scope.
+ 38 | 
+ 39 | fn copy_payloads(shared: &Option<i32>) -> Option<i32> {
+      shared@L39-40:line:partial_privilege
+        T shared holds an immutable reference.
+        N shared holds an immutable reference.
+      shared@L39-45:bracket:partial_privilege
+        T shared is an immutable reference.
+        N shared holds an immutable reference.
+      shared@L39:dot:init_ref_param
+        T shared receives an immutable reference from the caller.
+        N The caller passes an immutable reference as shared.
+ 40 |     let b = Box::new(Some(10));
+      shared@L40-41:line:partial_privilege
+        T shared holds an immutable reference.
+        N shared holds an immutable reference.
+      b@L40-41:line:full_privilege
+        T b owns its Box.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      Box::new>b@L40:arrow:move
+        T b receives the value returned by Box::new.
+        N b gets the Box that Box::new returns.
+      b@L40:dot:acquire
+        T b now owns a Box.
+        N b gets the Box that Box::new returns.
+      Box::new>b@L40:fn:move
+        T Box::new
+        N b gets the Box that Box::new returns.
+ 41 |     let x = (*b)?;
+      shared@L41-44:line:partial_privilege
+        T shared holds an immutable reference.
+        N shared holds an immutable reference.
+      b@L41-44:line:full_privilege
+        T b owns its Box.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      x@L41-44:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      shared@L41:dot:hold_end+exit_path_scope_end
+        T When ? takes the early exit, no further direct use of the reference parameter shared is needed.
+        N 
+      b@L41:dot:duplicate+exit_path_drop
+        T This copies the value in *b. The ? operator receives a copy of *b. When ? succeeds, this copies the success value from ?. When ? takes the early exit, b goes out of scope. Its resource is dropped. If the option is None, ? returns None to the caller.
+        N The ? gets a copy of *b. When ? returns early, b goes out of scope and its Box is dropped.
+      x@L41:dot:acquire+copy
+        T When ? succeeds, x now holds a copy from the success payload of ?. When ? succeeds, this provides the success value from ? for x.
+        N When ? succeeds, x gets the i32 inside Some.
+ 42 |     let nested_copy = Box::new(Box::new(Some(20)));
+      nested_copy@L42-44:line:full_privilege
+        T nested_copy owns its Box.
+        N nested_copy owns a Box. nested_copy isn’t mut, so you can’t change it.
+      Box::new>nested_copy@L42:arrow:move
+        T nested_copy receives Box::new’s return value, with another Box::new result moved into Box::new.
+        N nested_copy gets the Box that Box::new returns.
+      nested_copy@L42:dot:acquire
+        T nested_copy now owns a Box.
+        N nested_copy gets the Box that Box::new returns.
+      Box::new>nested_copy@L42:fn:move
+        T Box::new
+        N nested_copy gets the Box that Box::new returns.
+ 43 |     let y;
+ 44 |     y = (**nested_copy)?;
+      shared@L44-45:line:partial_privilege
+        T shared holds an immutable reference.
+        N shared holds an immutable reference.
+      b@L44-45:line:full_privilege
+        T b owns its Box.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      x@L44-45:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      nested_copy@L44-45:line:full_privilege
+        T nested_copy owns its Box.
+        N nested_copy owns a Box. nested_copy isn’t mut, so you can’t change it.
+      y@L44-45:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      shared@L44:dot:hold_end+exit_path_scope_end
+        T When one ? succeeds and the next fails, no further direct use of the reference parameter shared is needed.
+        N 
+      b@L44:dot:exit_path_drop
+        T When one ? succeeds and the next fails, b goes out of scope. Its resource is dropped.
+        N When ? returns early, b goes out of scope and its Box is dropped.
+      x@L44:dot:exit_path_scope_end
+        T When ? takes the early exit, x goes out of scope.
+        N 
+      nested_copy@L44:dot:duplicate+exit_path_drop
+        T This copies the value in **nested_copy. The ? operator receives a copy of **nested_copy. After two ? operations succeed, this copies the success value from ?. When one ? succeeds and the next fails, nested_copy goes out of scope. Its resource is dropped. When one ? succeeds and the next fails, ? returns None to the caller.
+        N The ? gets a copy of **nested_copy. When ? returns early, nested_copy goes out of scope and its Box is dropped.
+      y@L44:dot:copy+acquire+exit_path_scope_end
+        T After two ? operations succeed, this provides the success value from ? for y. After two ? operations succeed, y now holds an i32. After two ? operations succeed, y receives the success value from ?.
+        N When ? succeeds, y now holds an i32.
+ 45 |     let z = (*shared)?;
+      b@L45-46:line:full_privilege
+        T b owns its Box.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      x@L45-46:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      nested_copy@L45-46:line:full_privilege
+        T nested_copy owns its Box.
+        N nested_copy owns a Box. nested_copy isn’t mut, so you can’t change it.
+      y@L45-46:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      z@L45-46:line:full_privilege
+        T z holds an i32 here.
+        N z holds an i32. z isn’t mut, so you can’t change it.
+      shared@L45:dot:duplicate+hold_end+ref_go_out_of_scope
+        T After two ? operations succeed, this copies the value in *shared. After two ? operations succeed, the ? operator receives a copy of *shared. After two ? operations succeed, this is the last direct use of the caller’s reference in shared. After three ? operations succeed, this copies the success value from ?. When two ? operations succeed and the next fails, ? returns None to the caller.
+        N The ? gets a copy of *shared.
+      b@L45:dot:exit_path_drop
+        T When two ? operations succeed and the next fails, b goes out of scope. Its resource is dropped.
+        N When ? returns early, b goes out of scope and its Box is dropped.
+      x@L45:dot:exit_path_scope_end
+        T When ? takes the early exit, x goes out of scope.
+        N 
+      nested_copy@L45:dot:exit_path_drop
+        T When two ? operations succeed and the next fails, nested_copy goes out of scope. Its resource is dropped.
+        N When ? returns early, nested_copy goes out of scope and its Box is dropped.
+      y@L45:dot:exit_path_scope_end
+        T When ? takes the early exit, y goes out of scope.
+        N 
+      z@L45:dot:acquire+copy
+        T After three ? operations succeed, z now holds a copy from the success payload of ?. After three ? operations succeed, this provides the success value from ? for z.
+        N When ? succeeds, z gets the i32 inside Some.
+ 46 |     Some(x + y + z + consume_copy((*b)?))
+      b@L46-47:line:full_privilege
+        T b owns its Box.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      x@L46-47:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      nested_copy@L46-47:line:full_privilege
+        T nested_copy owns its Box.
+        N nested_copy owns a Box. nested_copy isn’t mut, so you can’t change it.
+      y@L46-47:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. y isn’t mut, so you can’t change it.
+      z@L46-47:line:full_privilege
+        T z holds an i32 here.
+        N z holds an i32. z isn’t mut, so you can’t change it.
+      b@L46:dot:duplicate+exit_path_drop
+        T After three ? operations succeed, this copies the value in *b. After three ? operations succeed, the ? operator receives a copy of *b. After four ? operations succeed, this copies the success value from ?. After four ? operations succeed, this copies the success value for n in consume_copy. When three ? operations succeed and the next fails, b goes out of scope. Its resource is dropped. After four ? operations succeed, this passes the prepared success value to n in consume_copy. When three ? operations succeed and the next fails, ? returns None to the caller.
+        N When ? succeeds on L45, the ? gets a copy of *b. When ? returns early, b goes out of scope and its Box is dropped.
+      x@L46:dot:duplicate+exit_path_scope_end
+        T When ? takes the early exit, x goes out of scope.
+        N When ? succeeds on L45, this only reads x.
+      nested_copy@L46:dot:exit_path_drop
+        T When three ? operations succeed and the next fails, nested_copy goes out of scope. Its resource is dropped.
+        N When ? returns early, nested_copy goes out of scope and its Box is dropped.
+      y@L46:dot:duplicate+exit_path_scope_end
+        T When ? takes the early exit, y goes out of scope.
+        N When ? succeeds on L45, this only reads y.
+      z@L46:dot:duplicate+exit_path_scope_end
+        T When ? takes the early exit, z goes out of scope.
+        N When ? succeeds on L45, this only reads z.
+      consume_copy>@L46:fn:call
+        T consume_copy
+        N 
+ 47 | }
+      shared@L47:dot:ref_go_out_of_scope
+        T Parameter shared goes out of scope when the function returns.
+        N shared goes out of scope.
+      b@L47:dot:owner_go_out_of_scope
+        T After four ? operations succeed, b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its Box is dropped.
+      x@L47:dot:owner_go_out_of_scope
+        T After four ? operations succeed, x goes out of scope. When ? returns early on L41, Rust hasn’t bound x yet. When ? returns early on L44, L45, or L46, x goes out of scope.
+        N x goes out of scope.
+      nested_copy@L47:dot:owner_go_out_of_scope
+        T After four ? operations succeed, nested_copy goes out of scope. Its resource is dropped.
+        N nested_copy goes out of scope and its Box is dropped.
+      y@L47:dot:owner_go_out_of_scope
+        T After four ? operations succeed, y goes out of scope. When ? returns early on L44, L45, or L46, the scope for y ends.
+        N y goes out of scope.
+      z@L47:dot:owner_go_out_of_scope
+        T After four ? operations succeed, z goes out of scope. When L45’s ? takes the early exit, z isn’t in scope yet. When L46’s ? takes the early exit, z goes out of scope.
+        N z goes out of scope.
+ 48 | 
+ 49 | fn projected_in_branch(flag: bool, value: Result<String, String>) -> Result<(), String> {
+      flag@L49-50:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      value@b10_p2@L49-50:line:full_privilege
+        T value owns its Result.
+        N value owns a Result. value isn’t mut, so you can’t change it.
+      caller>flag@L49:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      caller>value@b10_p2@L49:arrow:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Result into value. value owns it now.
+      flag@L49:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      value@b10_p2@L49:dot:init_ref_param
+        T value receives a value from the caller.
+        N The caller moves a Result into value. value owns it now.
+ 50 |     let maybe_nested = Box::new(Box::new(value));
+      flag@L50-51:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      maybe_nested@L50-51:line:full_privilege
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      Box::new>maybe_nested@L50:arrow:move
+        T maybe_nested receives Box::new’s return value, with another Box::new result moved into Box::new.
+        N maybe_nested gets the Box that Box::new returns.
+      value@b10_p2>Box::new@L50:arrow:move
+        T Move from value to Box::new.
+        N value moves into Box::new. You can’t use value after this.
+      value@b10_p2@L50:dot:move
+        T value’s resource has moved into Box::new. You can’t use value. This Result value isn’t Copy.
+        N value moves into Box::new. You can’t use value after this.
+      maybe_nested@L50:dot:acquire
+        T maybe_nested now owns a Box.
+        N maybe_nested gets the Box that Box::new returns.
+      Box::new>maybe_nested@L50:fn:move
+        T Box::new
+        N maybe_nested gets the Box that Box::new returns.
+      value@b10_p2>Box::new@L50:fn:move
+        T Box::new
+        N value moves into Box::new. You can’t use value after this.
+ 51 |     if flag {
+      flag@L51-52:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege/side1
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege/side2
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege#2/side1
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege#2/side2
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege/bevel1
+        T This line tracks maybe_nested in the if branch.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege/bevel2
+        T This line tracks maybe_nested in the if branch.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-52:branch_line:full_privilege#2
+        T maybe_nested owns its Box.
+        N maybe_nested owns a Box. maybe_nested isn’t mut, so you can’t change it.
+      maybe_nested@L51-53:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#3/side1
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#3/side2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#2/bevel1
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#2/bevel2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      maybe_nested@L51-53:branch_line:full_privilege_gray#3
+        T This path skips the if body.
+        N 
+      flag@L51:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+ 52 |         drop((**maybe_nested)?);
+      flag@L52-53:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit/side1
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit/side2
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit#2/side1
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit#2/side2
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit/bevel1
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit/bevel2
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52-53:branch_line:full_privilege_uninit#2
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N **maybe_nested moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L52:branch_line:full_privilege_uninit
+        T **maybe_nested was moved out, so you can’t use maybe_nested as a whole.
+        N 
+      maybe_nested@L52:dot:move+branch
+        T When flag is true, move from **maybe_nested. When flag is true, the ? operator receives the value moved from **maybe_nested. When flag is true and ? fails, Rust runs the Box destructor for *maybe_nested here. When flag is true and ? fails, Rust runs the Box destructor for maybe_nested here.
+        N **maybe_nested moves into the ?. You can’t use maybe_nested as a whole after this. When ? returns early, maybe_nested goes out of scope. **maybe_nested moved out before, so only the empty Box is dropped.
+      maybe_nested@L52:dot:owner_go_out_of_scope
+        T 
+        N When ? returns early, maybe_nested goes out of scope. **maybe_nested moved out before, so only the empty Box is dropped.
+      drop>@L52:fn:call
+        T drop
+        N 
+      maybe_nested@L52:dot:read#occ-10-869
+        T When flag is true and ? succeeds, the value extracted by ? moves, leaving its old location empty. When flag is true and ? succeeds, this moves the success value for drop. When flag is true and ? succeeds, this passes the prepared success value to drop. When flag is true and ? fails, ? returns an error to the caller. This String value isn’t Copy.
+        N 
+ 53 |     }
+      flag@L53-55:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      maybe_nested@L53-55:line:full_privilege_uninit
+        T **maybe_nested may have been moved out. You can’t use maybe_nested as a whole.
+        N **maybe_nested may have moved out, so you can’t use maybe_nested as a whole.
+      maybe_nested@L53:dot:branch_join
+        T At the join, only some incoming paths leave maybe_nested fully initialized, so you can’t use it as a whole.
+        N 
+ 54 |     Ok(())
+ 55 | }
+      flag@L55:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      value@b10_p2@L55:dot:owner_go_out_of_scope
+        T Parameter value goes out of scope when the function returns.
+        N value goes out of scope. Its value moved out on L50, so nothing is dropped here.
+      maybe_nested@L55:dot:owner_go_out_of_scope
+        T Rust checks a drop flag before dropping **maybe_nested. Rust runs the Box destructor for *maybe_nested here. Rust runs the Box destructor for maybe_nested here. maybe_nested goes out of scope. When ? returns early on L52, maybe_nested goes out of scope.
+        N maybe_nested goes out of scope. What is left of it is dropped.
+ 56 | 
+ 57 | fn projected_return(ret: &Option<Option<i32>>) -> Option<i32> {
+      ret@L57-58:line:partial_privilege
+        T ret is an immutable reference.
+        N ret holds an immutable reference.
+      ret@L57-58:bracket:partial_privilege
+        T ret is an immutable reference.
+        N ret holds an immutable reference.
+      ret@L57:dot:init_ref_param
+        T ret receives an immutable reference from the caller.
+        N The caller passes an immutable reference as ret.
+ 58 |     (*ret)?
+      ret@L58:dot:duplicate+hold_end+ref_go_out_of_scope
+        T This copies the value in *ret. The ? operator receives a copy of *ret. This is the last direct use of the caller’s reference in ret. When ? succeeds, this copies the success value from ?. When ? succeeds, this copies the success value for the return value. If the option is None, ? returns None to the caller. When ? succeeds, the return value receives the success value from ?.
+        N The ? gets a copy of *ret.
+ 59 | }
+      ret@L59:dot:ref_go_out_of_scope
+        T Parameter ret goes out of scope when the function returns.
+        N ret goes out of scope.
+ 60 | 
+ 61 | fn copied_poll(value: Poll<Result<i32, i32>>) -> Poll<Result<Poll<i32>, i32>> {
+      value@b12_p3@L61-62:line:full_privilege
+        T value owns its Poll here. This value’s type implements Copy.
+        N value holds a Poll. value isn’t mut, so you can’t change it.
+      caller>value@b12_p3@L61:arrow:init_ref_param
+        T value receives a value from the caller.
+        N The caller passes a Poll as value.
+      value@b12_p3@L61:dot:init_ref_param
+        T value receives a value from the caller.
+        N The caller passes a Poll as value.
+ 62 |     let poll_copy = Box::new(value);
+      value@b12_p3@L62-63:line:full_privilege
+        T value owns its Poll here. This value’s type implements Copy.
+        N value holds a Poll. value isn’t mut, so you can’t change it.
+      poll_copy@L62-63:line:full_privilege
+        T poll_copy owns its Box.
+        N poll_copy owns a Box. poll_copy isn’t mut, so you can’t change it.
+      Box::new>poll_copy@L62:arrow:move
+        T poll_copy receives the value returned by Box::new.
+        N poll_copy gets the Box that Box::new returns.
+      value@b12_p3>Box::new@L62:arrow:copy
+        T Copy from value to Box::new. value’s type is Copy, so you can still use value.
+        N Box::new gets a copy of value.
+      value@b12_p3@L62:dot:duplicate
+        T Copy from value to Box::new.
+        N Box::new gets a copy of value.
+      poll_copy@L62:dot:acquire
+        T poll_copy now owns a Box.
+        N poll_copy gets the Box that Box::new returns.
+      Box::new>poll_copy@L62:fn:move
+        T Box::new
+        N poll_copy gets the Box that Box::new returns.
+      value@b12_p3>Box::new@L62:fn:copy
+        T Box::new
+        N Box::new gets a copy of value.
+ 63 |     let poll_output = (*poll_copy)?;
+      value@b12_p3@L63-65:line:full_privilege
+        T value owns its Poll here. This value’s type implements Copy.
+        N value holds a Poll. value isn’t mut, so you can’t change it.
+      poll_copy@L63-65:line:full_privilege
+        T poll_copy owns its Box.
+        N poll_copy owns a Box. poll_copy isn’t mut, so you can’t change it.
+      poll_output@L63-64:line:full_privilege
+        T poll_output holds a value of type Poll here.
+        N poll_output holds a Poll. poll_output isn’t mut, so you can’t change it.
+      value@b12_p3@L63:dot:exit_path_scope_end
+        T When ? takes the early exit, value goes out of scope.
+        N 
+      poll_copy@L63:dot:duplicate+branch
+        T This copies the value in *poll_copy. The ? operator receives a copy of *poll_copy. When ? succeeds, this copies the success value from ?. On the failure branch, ? produces the return value and exits early.
+        N The ? gets a copy of *poll_copy.
+      poll_copy@L63:dot:owner_go_out_of_scope
+        T When ? takes the early exit, poll_copy goes out of scope. Its resource is dropped.
+        N When ? returns early, poll_copy goes out of scope and its Box is dropped.
+      poll_output@L63:dot:acquire+copy
+        T When ? succeeds, poll_output now holds a copy from the success payload of ?. When ? takes the early exit, execution leaves this scope without initializing poll_output.
+        N When ? returns early, poll_output never gets a value. When ? succeeds, poll_output gets a copy of val.
+ 64 |     Poll::Ready(Ok(poll_output))
+      poll_output@L64-65:line:full_privilege
+        T poll_output holds a value of type Poll here.
+        N poll_output holds a Poll. poll_output isn’t mut, so you can’t change it.
+      poll_output>caller@L64:arrow:copy
+        T Copy from poll_output to the Ok payload of the Ready payload of the return value. poll_output’s type is Copy, so you can still use poll_output.
+        N The caller gets a copy of poll_output.
+      poll_output@L64:dot:duplicate
+        T Copy from poll_output to the Ok payload of the Ready payload of the return value.
+        N The caller gets a copy of poll_output.
+ 65 | }
+      value@b12_p3@L65:dot:owner_go_out_of_scope
+        T Parameter value goes out of scope when the function returns.
+        N value goes out of scope.
+      poll_copy@L65:dot:owner_go_out_of_scope
+        T When L63’s ? succeeds, poll_copy goes out of scope. Its resource is dropped.
+        N poll_copy goes out of scope and its Box is dropped.
+      poll_output@L65:dot:owner_go_out_of_scope
+        T When L63’s ? succeeds, poll_output goes out of scope.
+        N poll_output goes out of scope.
+ 66 | 
+ 67 | fn main() {
+ 68 |     assert_eq!(moved_box(Err(String::from("stop"))), Err(String::from("stop")));
+      moved_box>(temporary)@b13_p0@L68:arrow:move
+        T This temporary receives the value returned by moved_box. assert_eq! compares moved_box’s result by immutable reference on the left.
+        N What moved_box returns is a temporary value.
+      (temporary)@b13_p0@L68:dot:acquire+temporary_drop+owner_go_out_of_scope
+        T Rust drops this temporary here.
+        N The temporary Result is dropped here.
+      (temporary_2)@L68:dot:acquire+temporary_drop+owner_go_out_of_scope
+        T Rust drops this temporary here.
+        N The temporary Result is dropped here.
+      moved_box>(temporary)@b13_p0@L68:fn:move
+        T The new String moves into Err(…), which is passed to moved_box.
+        N 
+ 69 |     assert_eq!(moved_nested(Ok(String::from("hi"))), Ok(2));
+      moved_nested>(temporary_3)@L69:arrow:move
+        T This temporary receives the value returned by moved_nested. assert_eq! compares moved_nested’s result by immutable reference on the left.
+        N What moved_nested returns is a temporary value.
+      (temporary_3)@L69:dot:acquire+temporary_drop+owner_go_out_of_scope
+        T Rust drops this temporary here.
+        N The temporary Result is dropped here.
+      moved_nested>(temporary_3)@L69:fn:move
+        T The result of String::from moves into the Ok value for result in moved_nested. moved_nested receives Ok(…).
+        N 
+ 70 |     assert_eq!(poll_box(Poll::Pending), Poll::Ready(Ok(0)));
+      poll_box>(temporary_4)@L70:arrow:move
+        T This temporary receives the value returned by poll_box. assert_eq! compares poll_box’s result by immutable reference on the left.
+        N What poll_box returns is a temporary value.
+      (temporary_4)@L70:dot:acquire+temporary_drop+owner_go_out_of_scope
+        T Rust drops this temporary here.
+        N The temporary Poll is dropped here.
+      poll_box>(temporary_4)@L70:fn:move
+        T poll_box receives Pending.
+        N 
+ 71 |     assert_eq!(poll_place(Poll::Pending), Poll::Ready(Ok(0)));
+      poll_place>(temporary_5)@L71:arrow:move
+        T This temporary receives the value returned by poll_place. assert_eq! compares poll_place’s result by immutable reference on the left.
+        N What poll_place returns is a temporary value.
+      (temporary_5)@L71:dot:acquire+temporary_drop+owner_go_out_of_scope
+        T Rust drops this temporary here.
+        N The temporary Poll is dropped here.
+      poll_place>(temporary_5)@L71:fn:move
+        T poll_place receives Pending.
+        N 
+ 72 |     assert_eq!(copy_payloads(&Some(1)), Some(41));
+      assert_eq!>@L72:fn:call
+        T assert_eq!’s left operand borrows copy_payloads’s result immutably for comparison.
+        N 
+ 73 | }
+ 74 | 
+ 75 | fn same_row_tries(first: Result<String, String>, second: Result<String, String>) -> Result<(), String> {
+      first@L75-76:line:full_privilege
+        T first owns its Result.
+        N first owns a Result. first isn’t mut, so you can’t change it.
+      second@L75-76:line:full_privilege
+        T second owns its Result.
+        N second owns a Result. second isn’t mut, so you can’t change it.
+      caller>first@L75:arrow:init_ref_param
+        T first receives a value from the caller.
+        N The caller moves a Result into first. first owns it now.
+      caller>second@L75:arrow:init_ref_param
+        T second receives a value from the caller.
+        N The caller moves a Result into second. second owns it now.
+      first@L75:dot:init_ref_param
+        T first receives a value from the caller.
+        N The caller moves a Result into first. first owns it now.
+      second@L75:dot:init_ref_param
+        T second receives a value from the caller.
+        N The caller moves a Result into second. second owns it now.
+ 76 |     let left = Box::new(first);
+      second@L76-77:line:full_privilege
+        T second owns its Result here, until it moves into Box::new on L77.
+        N second owns a Result. second isn’t mut, so you can’t change it.
+      left@L76-78:line:full_privilege
+        T left owns its Box.
+        N left owns a Box. left isn’t mut, so you can’t change it.
+      Box::new>left@L76:arrow:move
+        T left receives the value returned by Box::new.
+        N left gets the Box that Box::new returns.
+      first>Box::new@L76:arrow:move
+        T Move from first to Box::new.
+        N first moves into Box::new. You can’t use first after this.
+      first@L76:dot:move
+        T first’s resource has moved into Box::new. You can’t use first. This Result value isn’t Copy.
+        N first moves into Box::new. You can’t use first after this.
+      left@L76:dot:acquire
+        T left now owns a Box.
+        N left gets the Box that Box::new returns.
+      Box::new>left@L76:fn:move
+        T Box::new
+        N left gets the Box that Box::new returns.
+      first>Box::new@L76:fn:move
+        T Box::new
+        N first moves into Box::new. You can’t use first after this.
+ 77 |     let right = Box::new(second);
+      right@L77-78:line:full_privilege
+        T right owns its Box.
+        N right owns a Box. right isn’t mut, so you can’t change it.
+      Box::new>right@L77:arrow:move
+        T right receives the value returned by Box::new.
+        N right gets the Box that Box::new returns.
+      second>Box::new@L77:arrow:move
+        T Move from second to Box::new.
+        N second moves into Box::new. You can’t use second after this.
+      second@L77:dot:move
+        T second’s resource has moved into Box::new. You can’t use second.
+        N second moves into Box::new. You can’t use second after this.
+      right@L77:dot:acquire
+        T right now owns a Box.
+        N right gets the Box that Box::new returns.
+      Box::new>right@L77:fn:move
+        T Box::new
+        N right gets the Box that Box::new returns.
+      second>Box::new@L77:fn:move
+        T Box::new
+        N second moves into Box::new. You can’t use second after this.
+ 78 |     drop(((*left)?, (*right)?));
+      left@L78-80:line:full_privilege_uninit
+        T The contents of left were moved out. You can’t read left, but it still owns its allocation.
+        N *left moved out, so you can’t use left as a whole.
+      right@L78-80:line:full_privilege_uninit
+        T The contents of right were moved out. You can’t read right, but it still owns its allocation.
+        N *right moved out, so you can’t use right as a whole.
+      left@L78:dot:move+exit_path_drop
+        T Move from *left. The ? operator receives the value moved from *left. When ? takes the early exit, Rust runs the Box destructor for left here. When one ? succeeds and the next fails, Rust runs the Box destructor for left here. If the result is Err, ? returns an error to the caller. When ? returns early on L78, left goes out of scope.
+        N *left moves into the ?. You can’t use left as a whole after this.
+      right@L78:dot:move+exit_path_drop
+        T When ? succeeds, move from *right. When (*left)? succeeds, the ? operator receives the value moved from *right. After two ? operations succeed, the value extracted by ? moves, leaving its old location empty. After two ? operations succeed, this moves the success value for the second field of drop’s argument. When ? takes the early exit, Rust runs the Box destructor for right here. When one ? succeeds and the next fails, Rust checks a drop flag and drops *right only if it still holds a value. When one ? succeeds and the next fails, Rust runs the Box destructor for right here. When one ? succeeds and the next fails, ? returns an error to the caller. When ? returns early on L78, right goes out of scope. After two ? operations succeed, this provides the success value from ? for the second field of drop’s argument.
+        N When (*left)? succeeds, *right moves into the ?. You can’t use right as a whole after this. When (*left)? returns early, right goes out of scope and its Box is dropped. When (*right)? returns early, right goes out of scope. What is left of it is dropped.
+      (temporary)@b14_p1@L78:dot:temporary_drop
+        T When one ? succeeds and the next fails, Rust drops this temporary here. When ? succeeds, the value extracted by ? moves, leaving its old location empty. When ? succeeds, this moves the success value for the first field of drop’s argument. When ? succeeds, this provides the success value from ? for the first field of drop’s argument.
+        N When (*right)? returns early, the temporary String is dropped here.
+      drop>@L78:fn:call
+        T drop
+        N 
+ 79 |     Ok(())
+ 80 | }
+      first@L80:dot:owner_go_out_of_scope
+        T Parameter first goes out of scope when the function returns.
+        N first goes out of scope. Its value moved out on L76, so nothing is dropped here.
+      second@L80:dot:owner_go_out_of_scope
+        T Parameter second goes out of scope when the function returns.
+        N second goes out of scope. Its value moved out on L77, so nothing is dropped here.
+      left@L80:dot:owner_go_out_of_scope
+        T After two ? operations succeed, Rust runs the Box destructor for left here. After two ? operations succeed, Rust frees the Box allocation for left without dropping its contents. After two ? operations succeed, left goes out of scope.
+        N left goes out of scope. *left moved out before, so only the empty Box is dropped.
+      right@L80:dot:owner_go_out_of_scope
+        T After two ? operations succeed, Rust runs the Box destructor for right here. After two ? operations succeed, Rust frees the Box allocation for right without dropping its contents. After two ? operations succeed, right goes out of scope.
+        N right goes out of scope. *right moved out before, so only the empty Box is dropped.
+ 81 | 

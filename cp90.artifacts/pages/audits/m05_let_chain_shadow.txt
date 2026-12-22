@@ -1,0 +1,560 @@
+  1 | fn guard(o: Option<u32>, n: u32, s: String) -> String {
+      o@L1-2:line:full_privilege
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L1-2:line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L1-2:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      caller>n@L1:arrow:init_ref_param
+        T n receives a value from the caller.
+        N The caller passes a u32 as n from L1.
+      caller>o@L1:arrow:init_ref_param
+        T o receives a value from the caller.
+        N The caller passes an Option as o.
+      caller>s@L1:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      o@L1:dot:init_ref_param
+        T o receives a value from the caller.
+        N The caller passes an Option as o.
+      n@L1:dot:init_ref_param
+        T n receives a value from the caller.
+        N The caller passes a u32 as n from L1.
+      s@L1:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+  2 |     match o {
+      o@L2-3:branch_line:full_privilege/side1
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege/side2
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege#2/side1
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege#2/side2
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege/bevel1
+        T This line tracks o in the Some(n) if n &gt; 3 arm.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege/bevel2
+        T This line tracks o in the Some(n) if n &gt; 3 arm.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-3:branch_line:full_privilege#2
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L2-4:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-4:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-4:branch_line:full_privilege_gray
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-4:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-4:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-4:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray/side1
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray/side2
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray
+        T This line skips code outside the None arm.
+        N 
+      o@L2-7:branch_line:full_privilege_gray#2
+        T This line skips code outside the None arm.
+        N 
+      n@L2-3:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege#2/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege#2/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege/bevel1
+        T This line tracks n in the Some(n) if n &gt; 3 arm.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege/bevel2
+        T This line tracks n in the Some(n) if n &gt; 3 arm.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-3:branch_line:full_privilege#2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L2-4:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-4:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-4:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-4:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-4:branch_line:full_privilege_gray
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-4:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray/side1
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray/side2
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray
+        T This line skips code outside the None arm.
+        N 
+      n@L2-7:branch_line:full_privilege_gray#2
+        T This line skips code outside the None arm.
+        N 
+      s@L2-3:branch_line:full_privilege/side1
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/side2
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2/side1
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2/side2
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/bevel1
+        T This line tracks s in the Some(n) if n &gt; 3 arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/bevel2
+        T This line tracks s in the Some(n) if n &gt; 3 arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-4:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(_) arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray/side1
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray/side2
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray
+        T This line skips code outside the None arm.
+        N 
+      s@L2-7:branch_line:full_privilege_gray#2
+        T This line skips code outside the None arm.
+        N 
+  3 |         Some(n) if n > 3 => String::new(),
+      o@L3-4:branch_line:full_privilege/side1
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L3-4:branch_line:full_privilege/side2
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L3-4:branch_line:full_privilege
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L3-4:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L3-4:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L3-4:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege/side1
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege/side2
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege
+        T In the Some(n) if n &gt; 3 arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      o>n₂@L3:arrow:copy
+        T When matching Some and n &gt; 3, copy from the Some part of o to n₂.
+        N n from L3 gets a copy of the value inside o.
+      String::new>caller@L3:arrow:move
+        T When matching Some and n &gt; 3, the call to String::new supplies this function’s return value.
+        N The caller gets what String::new returns.
+      o@L3:dot:static_reacquire+duplicate
+        T In the Some arm, the guard’s immutable borrow of the Some part of o for n prevents reassignment. When matching Some and n &gt; 3, the immutable borrow of the Some part of o ends here.
+        N This line borrows the value inside o immutably. n from L3 gets a copy of the value inside o.
+      o@L3:dot:static_reacquire
+        T When matching Some and (n &gt; 3) is false, the immutable borrow of the Some part of o ends here.
+        N 
+      n₂@L3:dot:acquire+copy+owner_go_out_of_scope
+        T When matching Some and n &gt; 3, n₂ now holds a copy of the Some part of o. When matching Some and n &gt; 3, n₂ goes out of scope.
+        N n from L3 now holds a u32. n from L3 goes out of scope.
+      String::new>caller@L3:fn:move
+        T String::new
+        N 
+  4 |         Some(_) => {
+      o@L4-9:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-9:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      o@L4-7:branch_line:full_privilege/side1
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L4-7:branch_line:full_privilege/side2
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L4-7:branch_line:full_privilege
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L4-9:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-9:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      n@L4-5:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L4-5:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L4-5:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L4-9:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-9:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(n) if n &gt; 3 arm.
+        N 
+      s@L4-6:branch_line:full_privilege/side1
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-6:branch_line:full_privilege/side2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-6:branch_line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  5 |             println!("{n}");
+      n@L5-7:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L5-7:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L5-7:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L5:dot:static_lend+static_reacquire
+        T When matching Some and (n &gt; 3) is false, the immutable borrow of n ends when the call in println! returns.
+        N println! borrows n from L1 immutably, only on this line.
+      n@L5:call:pass_by_static_reference
+        T When matching Some and (n &gt; 3) is false, println! borrows n immutably for formatting.
+        N println! borrows n from L1 immutably, only on this line.
+  6 |             s
+      s>caller@L6:arrow:move
+        T In the Some(_) arm, move from s to the return value.
+        N s moves to the caller.
+      s@L6:dot:move
+        T In the Some(_) arm, s’s resource has moved. You can’t use s. This String value isn’t Copy.
+        N s moves to the caller.
+  7 |         }
+      o@L7-9:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-9:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-9:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-9:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-9:branch_line:full_privilege_gray
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-9:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(_) arm.
+        N 
+      o@L7-8:branch_line:full_privilege/side1
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L7-8:branch_line:full_privilege/side2
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L7-8:branch_line:full_privilege
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L7-9:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-9:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-9:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-9:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-9:branch_line:full_privilege_gray
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-9:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(_) arm.
+        N 
+      n@L7-8:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L7-8:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L7-8:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L7-8:branch_line:full_privilege/side1
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L7-8:branch_line:full_privilege/side2
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L7-8:branch_line:full_privilege
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  8 |         None => String::new(),
+      o@L8-9:branch_line:full_privilege/side1
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege/side2
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege#2/side1
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege#2/side2
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege/bevel1
+        T This line tracks o in the None arm.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege/bevel2
+        T This line tracks o in the None arm.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      o@L8-9:branch_line:full_privilege#2
+        T o owns its Option here. This value’s type implements Copy.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege#2/side1
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege#2/side2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege/bevel1
+        T This line tracks n in the None arm.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege/bevel2
+        T This line tracks n in the None arm.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      n@L8-9:branch_line:full_privilege#2
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege/side1
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege/side2
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege#2/side1
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege#2/side2
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege/bevel1
+        T This line tracks s in the None arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege/bevel2
+        T This line tracks s in the None arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8-9:branch_line:full_privilege#2
+        T In the None arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::new>caller@L8:arrow:move
+        T In the None arm, the call to String::new supplies this function’s return value.
+        N The caller gets what String::new returns.
+      String::new>caller@L8:fn:move
+        T String::new
+        N 
+  9 |     }
+      o@L9-10:line:full_privilege
+        T o holds a value of type Option here.
+        N o holds an Option. o isn’t mut, so you can’t change it.
+      n@L9-10:line:full_privilege
+        T n from L1 holds a u32 here.
+        N n from L1 holds a u32. n from L1 isn’t mut, so you can’t change it.
+      s@L9-10:line:full_privilege_uninit
+        T s may have been moved out on an earlier path, so you can’t read it here.
+        N s has a value on only some of the ways here, so you can’t use it.
+ 10 | }
+      o@L10:dot:owner_go_out_of_scope
+        T Parameter o goes out of scope when the function returns.
+        N o goes out of scope.
+      n@L10:dot:owner_go_out_of_scope
+        T Parameter n goes out of scope when the function returns.
+        N n from L1 goes out of scope.
+      s@L10:dot:owner_go_out_of_scope
+        T Rust checks a drop flag and drops s only if it still holds a value.
+        N s goes out of scope. If it still has its value, that is dropped here.
+ 11 | 

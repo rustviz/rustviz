@@ -1,0 +1,54 @@
+  1 | fn main() {
+  2 |     let a = [1, 2, 3, 4, 5];
+      a@L2-3:line:full_privilege
+        T a holds a value of a Copy type.
+        N a holds an array. a isn’t mut, so you can’t change it.
+      a@L2:dot:acquire
+        T a now holds an array with 5 elements from constants.
+        N a now holds an array.
+  3 |     let slice = &a[1..3];
+      a@L3-4:line:partial_privilege
+        T a is borrowed immutably through slice. You can read or copy a, but can’t assign to it or borrow it mutably.
+        N a is borrowed immutably by slice. Until L4, you can read a but not change it.
+      slice@L3-4:line:partial_privilege
+        T slice holds an immutable reference here.
+        N slice is an immutable reference to a.
+      slice@L3-4:bracket:partial_privilege
+        T slice is an immutable reference.
+        N slice is an immutable reference to a.
+      a>slice@L3:arrow:static_borrow
+        T slice now holds an immutable reference into a.
+        N slice borrows a immutably until slice’s last use on L4.
+      a@L3:dot:static_lend
+        T Rust borrows a immutably for a[1..3] to supply slice.
+        N slice borrows a immutably until slice’s last use on L4.
+      slice@L3:dot:acquire
+        T slice now holds an immutable reference. Rust reborrows the reference to a[1..3] returned by indexing.
+        N slice borrows a immutably until slice’s last use on L4.
+      a@L3:call:pass_by_static_reference
+        T Rust borrows a immutably for a[1..3] to supply slice.
+        N slice borrows a immutably until slice’s last use on L4.
+  4 |     assert_eq!(slice, &[2, 3]);
+      a@L4-5:line:full_privilege
+        T a holds a value of a Copy type.
+        N a holds an array. a isn’t mut, so you can’t change it.
+      slice>a@L4:arrow:static_die
+        T The immutable borrow of a ends here.
+        N slice isn’t used after this, so the immutable borrow of a ends here.
+      a@L4:dot:static_reacquire+conditional_release
+        T The immutable borrow of a ends here.
+        N slice isn’t used after this, so the immutable borrow of a ends here.
+      slice@L4:dot:static_lend+static_die+static_reacquire+conditional_release
+        T This is the last direct use of the reference in slice. assert_eq! borrows slice immutably and reborrows it for the left operand of the comparison. The left input to the assert_eq! comparison receives an immutable reborrow of slice. The immutable borrow of slice ends here.
+        N assert_eq! borrows slice immutably, only on this line. slice isn’t used after this, so the immutable borrow of a ends here.
+      slice@L4:call:pass_by_static_reference
+        T assert_eq! borrows slice immutably and reborrows it for the left operand of the comparison.
+        N assert_eq! borrows slice immutably, only on this line.
+  5 | }
+      a@L5:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      slice@L5:dot:ref_go_out_of_scope
+        T slice goes out of scope.
+        N slice goes out of scope.
+  6 | 

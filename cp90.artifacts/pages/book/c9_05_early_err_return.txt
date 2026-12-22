@@ -1,0 +1,75 @@
+  1 | fn check(x: i32) -> Result<i32, String> {
+      x@L1-2:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      caller>x@L1:arrow:init_ref_param
+        T x receives a value from the caller.
+        N The caller passes an i32 as x.
+      x@L1:dot:init_ref_param
+        T x receives a value from the caller.
+        N The caller passes an i32 as x.
+  2 |     if x < 0 {
+      x@L2-3:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x@L2:dot:duplicate
+        T This copies the value in x.
+        N This only reads x.
+  3 |         return Err(String::from("negative"));
+      x@L3-4:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      String::from>caller@L3:arrow:move
+        T When x &lt; 0, the value returned by String::from moves to the Err payload of the return value.
+        N The caller gets what String::from returns.
+      String::from>caller@L3:fn:move
+        T String::from
+        N 
+  4 |     }
+      x@L4-5:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+  5 |     Ok(x)
+      x@L5-6:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x>caller@L5:arrow:copy
+        T When (x &lt; 0) is false, copy from x to the Ok payload of the return value. x’s type is Copy, so you can still use x.
+        N The caller gets a copy of x.
+      x@L5:dot:duplicate
+        T When (x &lt; 0) is false, copy from x to the Ok payload of the return value.
+        N The caller gets a copy of x.
+  6 | }
+      x@L6:dot:owner_go_out_of_scope
+        T Parameter x goes out of scope when the function returns.
+        N x goes out of scope.
+  7 | 
+  8 | fn main() {
+  9 |     let r = check(5);
+      r@L9-10:line:full_privilege
+        T r owns its Result.
+        N r owns a Result. r isn’t mut, so you can’t change it.
+      check>r@L9:arrow:move
+        T r receives the value returned by check.
+        N r gets the Result that check returns.
+      r@L9:dot:acquire
+        T r now owns a Result.
+        N r gets the Result that check returns.
+      check>r@L9:fn:move
+        T check
+        N r gets the Result that check returns.
+ 10 |     println!("{:?}", r);
+      r@L10-11:line:full_privilege
+        T r owns its Result.
+        N r owns a Result. r isn’t mut, so you can’t change it.
+      r@L10:dot:static_lend+static_reacquire
+        T The immutable borrow of r ends when the call in println! returns.
+        N println! borrows r immutably, only on this line.
+      r@L10:call:pass_by_static_reference
+        T println! borrows r immutably for formatting.
+        N println! borrows r immutably, only on this line.
+ 11 | }
+      r@L11:dot:owner_go_out_of_scope
+        T r goes out of scope. Its resource is dropped.
+        N r goes out of scope and its Result is dropped.
+ 12 | 

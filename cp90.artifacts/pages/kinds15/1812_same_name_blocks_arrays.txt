@@ -1,0 +1,50 @@
+  1 | fn main() {
+  2 |     { let a = [String::new(), String::new()]; let [s, _] = a; drop(s); }
+      String::new>a@L2:arrow:move
+        T The value returned by String::new moves to a[0]. a was declared on L2.
+        N a now owns an array.
+      String::new>a@L2:arrow:move#2
+        T The value returned by String::new moves to a[1]. a was declared on L2.
+        N a now owns an array.
+      a>s@L2:arrow:move
+        T Move from a[0] to s. a was declared on L2.
+        N a[0] moves to s. You can’t use a as a whole after this.
+      s>drop@L2:arrow:move
+        T Move from s to drop.
+        N s moves into drop and is dropped here. You can’t use s after this.
+      a@L2:dot:acquire+move+owner_go_out_of_scope
+        T a now holds an array with 2 elements. a[0] receives the result of String::new. a[1] receives the result of String::new. Rust drops a[1]. a goes out of scope. a was declared on L2.
+        N a now owns an array. a[0] moves to s. You can’t use a as a whole after this. a goes out of scope. a[0] moved out before. The rest of a is dropped.
+      s@L2:dot:acquire+move+owner_go_out_of_scope
+        T s now holds a String moved from a[0]. s’s resource has moved into drop. You can’t use s. s goes out of scope. This String value isn’t Copy. a was declared on L2.
+        N s gets the String from a[0]. s moves into drop and is dropped here. You can’t use s after this. s goes out of scope. Its value moved out on L2, so nothing is dropped here.
+      String::new>a@L2:fn:move
+        T String::new
+        N a now owns an array.
+      String::new>a@L2:fn:move#2
+        T String::new
+        N a now owns an array.
+      s>drop@L2:fn:move
+        T drop
+        N s moves into drop and is dropped here. You can’t use s after this.
+  3 |     { let a = [String::new(), String::new()]; println!("{}", a.len()); }
+      String::new>a@L3:arrow:move
+        T The value returned by String::new moves to a[0]. a was declared on L3.
+        N 
+      String::new>a@L3:arrow:move#2
+        T The value returned by String::new moves to a[1]. a was declared on L3.
+        N 
+      a@L3:dot:acquire+static_lend+static_reacquire+owner_go_out_of_scope
+        T a now holds an array with 2 elements. a[0] receives the result of String::new. a[1] receives the result of String::new. The immutable borrow of a starts here. Rust passes this array reference to len as a slice reference. The immutable borrow of a ends when len returns. println! uses an immutable reference to len’s result for formatting. a goes out of scope. Its resource is dropped. a was declared on L3.
+        N a now owns an array. len borrows a immutably, only on this line. a goes out of scope and is dropped.
+      a@L3:call:pass_by_static_reference
+        T 
+        N len borrows a immutably, only on this line.
+      String::new>a@L3:fn:move
+        T String::new
+        N 
+      String::new>a@L3:fn:move#2
+        T String::new
+        N 
+  4 | }
+  5 | 

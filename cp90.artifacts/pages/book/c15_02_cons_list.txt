@@ -1,0 +1,48 @@
+  1 | enum List {
+  2 |     Cons(i32, Box<List>),
+  3 |     Nil,
+  4 | }
+  5 | 
+  6 | use List::{Cons, Nil};
+  7 | 
+  8 | fn main() {
+  9 |     let list = Cons(1, Box::new(Cons(2, Box::new(Nil))));
+      list@L9-10:line:full_privilege
+        T list owns its List here, until it moves to _l on L10.
+        N list owns a List. list isn’t mut, so you can’t change it.
+      Box::new>list@L9:arrow:move
+        T The value returned by Box::new moves to the second field of Cons(…) in list.
+        N list now owns a List.
+      list@L9:dot:acquire
+        T list now holds the Cons variant with 2 fields. The first field of Cons(…) in list now holds the assigned value. The second field of Cons(…) in list now holds a value moved from Box::new’s result.
+        N list now owns a List.
+      Box::new>list@L9:fn:move
+        T Box::new
+        N list now owns a List.
+      Box::new>@L9:fn:call#occ-13-58
+        T Box::new receives Nil.
+        N 
+      Box::new>@L9:fn:call#occ-13-59
+        T The inner Box moves into Cons(…), which moves into the outer Box::new.
+        N 
+ 10 |     let _l = list;
+      _l@L10-11:line:full_privilege
+        T _l owns its List.
+        N _l owns a List. _l isn’t mut, so you can’t change it.
+      list>_l@L10:arrow:move
+        T Move from list to _l.
+        N list moves to _l. You can’t use list after this.
+      list@L10:dot:move
+        T This List value isn’t Copy, so list’s value moves to _l. You can’t use list after this.
+        N list moves to _l. You can’t use list after this.
+      _l@L10:dot:acquire
+        T _l now holds a value moved from list.
+        N _l gets the List from list.
+ 11 | }
+      list@L11:dot:owner_go_out_of_scope
+        T list goes out of scope.
+        N list goes out of scope. Its value moved out on L10, so nothing is dropped here.
+      _l@L11:dot:owner_go_out_of_scope
+        T _l goes out of scope. Its resource is dropped.
+        N _l goes out of scope and its List is dropped.
+ 12 | 

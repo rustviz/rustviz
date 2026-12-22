@@ -1,0 +1,74 @@
+  1 | struct Color(i32, i32, i32);
+  2 | 
+  3 | fn main() {
+  4 |     let black = Color(0, 0, 0);
+      black@L4-6:line:full_privilege
+        T black owns its Color.
+        N black holds a Color. black isn’t mut, so you can’t change it.
+      black@L4:dot:acquire
+        T black now owns a Color. black.1 receives a constant.
+        N black now holds a Color.
+      black.0@L4-5:line:full_privilege
+        T black.0 holds an i32 here.
+        N black.0 holds an i32. black isn’t mut, so you can’t change it.
+      black.2@L4-6:line:full_privilege
+        T black.2 holds an i32 here.
+        N black.2 holds an i32. black isn’t mut, so you can’t change it.
+      black.0@L4:dot:acquire
+        T black.0 now holds an i32.
+        N black.0 gets its value as part of black.
+      black.2@L4:dot:acquire
+        T black.2 now holds an i32.
+        N black.2 gets its value as part of black.
+  5 |     let r = black.0;
+      r@L5-6:line:full_privilege
+        T r holds an i32 here.
+        N r holds an i32. r isn’t mut, so you can’t change it.
+      r@L5:dot:acquire+copy
+        T r now holds a copy of black.0.
+        N r gets a copy of black.0.
+      black.0@L5-7:line:full_privilege
+        T black.0 holds an i32 here.
+        N black.0 holds an i32. black isn’t mut, so you can’t change it.
+      black.0>r@L5:arrow:copy
+        T Copy from black.0 to r. black.0’s type is Copy, so you can still use black.0.
+        N r gets a copy of black.0.
+      black.0@L5:dot:duplicate
+        T Copy from black.0 to r.
+        N r gets a copy of black.0.
+  6 |     println!("{} {}", r, black.2);
+      r@L6-7:line:full_privilege
+        T r holds an i32 here.
+        N r holds an i32. r isn’t mut, so you can’t change it.
+      r@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of r ends when the call in println! returns.
+        N println! borrows r immutably, only on this line.
+      r@L6:call:pass_by_static_reference
+        T println! borrows r immutably for formatting.
+        N println! borrows r immutably, only on this line.
+      black@L6-7:line:full_privilege
+        T black owns its Color.
+        N black holds a Color. black isn’t mut, so you can’t change it.
+      black.2@L6-7:line:full_privilege
+        T black.2 holds an i32 here.
+        N black.2 holds an i32. black isn’t mut, so you can’t change it.
+      black.2@L6:dot:static_lend+static_reacquire
+        T println! borrows black.2 immutably for formatting. The immutable borrow of black.2 ends when the call in println! returns.
+        N println! borrows black.2 immutably, only on this line.
+      black.2@L6:call:pass_by_static_reference
+        T println! borrows black.2 immutably for formatting.
+        N println! borrows black.2 immutably, only on this line.
+  7 | }
+      r@L7:dot:owner_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      black@L7:dot:owner_go_out_of_scope
+        T black goes out of scope.
+        N black goes out of scope.
+      black.0@L7:dot:owner_go_out_of_scope
+        T black.0 goes out of scope with black.
+        N black.0 goes out of scope with black.
+      black.2@L7:dot:owner_go_out_of_scope
+        T black.2 goes out of scope with black.
+        N black.2 goes out of scope with black.
+  8 | 

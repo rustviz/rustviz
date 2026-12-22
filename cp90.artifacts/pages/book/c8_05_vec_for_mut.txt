@@ -1,0 +1,59 @@
+  1 | fn main() {
+  2 |     let mut v = vec![100, 32, 57];
+      v@L2-3:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      v@L2:dot:acquire
+        T v now owns the new Vec and its 3 elements.
+        N v gets the Vec that vec! returns.
+  3 |     for i in &mut v {
+      v@L3-5:line:revoked_privilege
+        T v is mutably borrowed. You can’t use it directly here.
+        N v is borrowed mutably by the loop. Until the loop ends, you can’t use v.
+      i@L3-4:line:full_privilege
+        T i holds a mutable reference here.
+        N i is a mutable reference to an element of v.
+      i@L3-4:bracket:full_privilege
+        T i is a mutable reference.
+        N i is a mutable reference to an element of v.
+      v>i@L3:arrow:mutable_borrow
+        T On each pass, i gets a mutable reference to the next element of v.
+        N On each pass, i now holds a mutable reference.
+      v@L3:dot:mutable_lend
+        T Rust takes a mutable reference to v for this loop’s iterator (requires mut on v).
+        N The for loop borrows v mutably until it ends.
+      i@L3:dot:acquire
+        T On each pass, i now holds the mutable reference moved from the iterator’s next item.
+        N On each pass, i now holds a mutable reference.
+  4 |         *i += 50;
+      v@L4:dot:write_through_ref
+        T On each pass, this writes through i, a mutable reference yielded by the loop over v.
+        N This line changes an element of v through i.
+      i@L4:dot:duplicate+acquire+hold_end+write_through_ref
+        T On each pass, this assignment writes a new value to *i. This is the last direct use of the current reference in i.
+        N This line changes an element of v through i.
+  5 |     }
+      v@L5-6:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      v@L5:dot:mutable_reacquire
+        T After the loop, the mutable borrow of v ends here.
+        N The loop is over, so the mutable borrow of v ends here.
+      i@L5:dot:ref_go_out_of_scope
+        T On each pass, i goes out of scope.
+        N i goes out of scope.
+  6 |     println!("{:?}", v);
+      v@L6-7:line:full_privilege
+        T v owns its Vec here. You can read, borrow, change or move it.
+        N v owns a Vec. You can read and change it.
+      v@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of v ends when the call in println! returns.
+        N println! borrows v immutably, only on this line.
+      v@L6:call:pass_by_static_reference
+        T println! borrows v immutably for formatting.
+        N println! borrows v immutably, only on this line.
+  7 | }
+      v@L7:dot:owner_go_out_of_scope
+        T v goes out of scope. Its resource is dropped.
+        N v goes out of scope and its Vec is dropped.
+  8 | 

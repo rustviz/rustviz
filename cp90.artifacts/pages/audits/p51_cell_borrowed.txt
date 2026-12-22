@@ -1,0 +1,69 @@
+  1 | use std::cell::Cell;
+  2 | 
+  3 | fn f() {
+  4 |     let far = Cell::new(1);
+      far@L4-5:line:full_privilege
+        T far owns its Cell.
+        N far holds a Cell. far isn’t mut, so you can’t assign to it.
+      Cell::new>far@L4:arrow:move
+        T far receives the value returned by Cell::new.
+        N far gets the Cell that Cell::new returns.
+      far@L4:dot:acquire
+        T far now owns a Cell.
+        N far gets the Cell that Cell::new returns.
+      Cell::new>far@L4:fn:move
+        T Cell::new
+        N far gets the Cell that Cell::new returns.
+  5 |     let r = &far;
+      far@L5-6:line:partial_privilege
+        T far is borrowed immutably through r. This borrow allows reads and calls through &amp;far. You can’t move far, assign to it or borrow it mutably.
+        N far is borrowed immutably by r. Until L7, you can’t move far or assign to it.
+      r@L5-7:line:partial_privilege
+        T r holds an immutable reference here.
+        N r is an immutable reference to far.
+      r@L5-7:bracket:partial_privilege
+        T r is an immutable reference to far.
+        N r is an immutable reference to far.
+      far>r@L5:arrow:static_borrow
+        T r receives an immutable reference to far.
+        N r borrows far immutably until r’s last use on L7.
+      far@L5:dot:static_lend
+        T r receives an immutable reference to far.
+        N r borrows far immutably until r’s last use on L7.
+      r@L5:dot:acquire+static_borrow
+        T r now holds an immutable reference.
+        N r borrows far immutably until r’s last use on L7.
+  6 |     far.set(8);
+      far@L6-7:line:partial_privilege
+        T far is borrowed immutably through r. This borrow allows reads and calls through &amp;far. You can’t move far, assign to it or borrow it mutably.
+        N far is borrowed immutably by r. Until L7, you can’t move far or assign to it.
+      far@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of far ends when set returns.
+        N set borrows far immutably, only on this line. far stays borrowed through r.
+      far@L6:call:pass_by_static_reference
+        T set borrows far immutably.
+        N set borrows far immutably, only on this line. far stays borrowed through r.
+  7 |     println!("{}", r.get());
+      far@L7-8:line:full_privilege
+        T far owns its Cell.
+        N far holds a Cell. far isn’t mut, so you can’t assign to it.
+      r>far@L7:arrow:static_die
+        T The immutable borrow of far created for r ends when get returns.
+        N r isn’t used after this, so the immutable borrow of far ends here.
+      far@L7:dot:static_reacquire
+        T The immutable borrow of far created for r ends when get returns.
+        N r isn’t used after this, so the immutable borrow of far ends here.
+      r@L7:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in r. The immutable reborrow through r ends when get returns.
+        N get gets a copy of r. r isn’t used after this, so the immutable borrow of far ends here.
+      r@L7:call:pass_by_static_reference
+        T get reborrows *r immutably. println! borrows get’s result immutably for formatting.
+        N get gets a copy of r.
+  8 | }
+      far@L8:dot:owner_go_out_of_scope
+        T far goes out of scope.
+        N far goes out of scope.
+      r@L8:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+  9 | 

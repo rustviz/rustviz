@@ -1,0 +1,54 @@
+  1 | fn main() {
+  2 |     let maybe: Option<String> = Some(String::from("x"));
+      maybe@L2-3:line:full_privilege
+        T maybe owns its Option here, until it moves into expect on L3.
+        N maybe owns an Option. maybe isn’t mut, so you can’t change it.
+      String::from>maybe@L2:arrow:move
+        T The value returned by String::from moves to the String in maybe.
+        N maybe now owns an Option.
+      maybe@L2:dot:acquire
+        T maybe now owns Some(String).
+        N maybe now owns an Option.
+      String::from>maybe@L2:fn:move
+        T String::from
+        N maybe now owns an Option.
+  3 |     let s = maybe.expect("should have a value");
+      s@L3-4:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      expect>s@L3:arrow:move
+        T s receives the value returned by expect.
+        N s gets the String that expect returns.
+      maybe>expect@L3:arrow:move
+        T Move from maybe to expect.
+        N maybe moves into expect. You can’t use maybe after this.
+      maybe@L3:dot:move
+        T maybe’s resource has moved into expect. You can’t use maybe. This Option value isn’t Copy.
+        N maybe moves into expect. You can’t use maybe after this.
+      s@L3:dot:acquire
+        T s now owns a String.
+        N s gets the String that expect returns.
+      expect>s@L3:fn:move
+        T expect
+        N s gets the String that expect returns.
+      maybe>expect@L3:fn:move
+        T expect
+        N maybe moves into expect. You can’t use maybe after this.
+  4 |     println!("{}", s);
+      s@L4-5:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L4:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  5 | }
+      maybe@L5:dot:owner_go_out_of_scope
+        T maybe goes out of scope.
+        N maybe goes out of scope. Its value moved out on L3, so nothing is dropped here.
+      s@L5:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+  6 | 

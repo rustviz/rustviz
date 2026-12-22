@@ -1,0 +1,39 @@
+  1 | fn main() {
+  2 |     let mut s = String::from("lo");
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     s.push('l');
+      s@L3-4:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      s@L3:dot:mutable_lend+mutable_reacquire
+        T push borrows s mutably (requires mut on s) until the call returns.
+        N push borrows s mutably, only on this line.
+      s@L3:call:pass_by_mutable_reference
+        T push borrows s mutably.
+        N push borrows s mutably, only on this line.
+  4 |     println!("{}", s);
+      s@L4-5:line:full_privilege
+        T s owns its String.
+        N s owns a String. You can read and change it.
+      s@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L4:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  5 | }
+      s@L5:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+  6 | 

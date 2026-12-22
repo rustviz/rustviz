@@ -1,0 +1,184 @@
+  1 | struct User {
+  2 |     active: bool,
+  3 |     username: String,
+  4 |     email: String,
+  5 | }
+  6 | 
+  7 | fn main() {
+  8 |     let user1 = User {
+  9 |         active: true,
+      user1.active@L9-12:line:full_privilege_uninit
+        T user1.active gets its value when Rust finishes constructing user1.
+        N 
+      user1.active@L9:dot:field_prepared
+        T user1.active gets its value when Rust finishes constructing user1.
+        N user1.active gets its value when user1 is complete, on L12.
+ 10 |         username: String::from("someusername123"),
+      String::from>user1.username@L10:arrow:move
+        T The value returned by String::from moves to user1.username.
+        N What String::from returns becomes user1.username.
+      user1.username@L10-12:line:full_privilege_uninit
+        T user1.username gets its value when Rust finishes constructing user1.
+        N 
+      user1.username@L10:dot:field_prepared
+        T user1.username gets its value when Rust finishes constructing user1.
+        N user1.username gets its value when user1 is complete, on L12.
+      String::from>user1.username@L10:fn:move
+        T String::from
+        N What String::from returns becomes user1.username.
+ 11 |         email: String::from("someone@example.com"),
+      String::from>user1.email@L11:arrow:move
+        T The value returned by String::from moves to user1.email.
+        N What String::from returns becomes user1.email.
+      user1.email@L11-12:line:full_privilege_uninit
+        T user1.email gets its value when Rust finishes constructing user1.
+        N 
+      user1.email@L11:dot:field_prepared
+        T user1.email gets its value when Rust finishes constructing user1.
+        N user1.email gets its value when user1 is complete, on L12.
+      String::from>user1.email@L11:fn:move
+        T String::from
+        N What String::from returns becomes user1.email.
+ 12 |     };
+      user1@L12-16:line:full_privilege
+        T user1 holds a value of type User here.
+        N user1 owns a User. user1 isn’t mut, so you can’t change it.
+      user1@L12:dot:acquire
+        T user1 now owns a User.
+        N user1 now owns a User.
+      user1.active@L12-16:line:full_privilege
+        T user1.active holds a bool here.
+        N user1.active holds a bool. user1 isn’t mut, so you can’t change it.
+      user1.username@L12-16:line:full_privilege
+        T user1.username owns its String here.
+        N user1.username owns a String. user1 isn’t mut, so you can’t change it.
+      user1.email@L12-17:line:full_privilege
+        T user1.email owns its String.
+        N user1.email owns a String. user1 isn’t mut, so you can’t change it.
+      user1.active@L12:dot:acquire
+        T user1.active now holds a bool.
+        N user1.active gets its value as part of user1.
+      user1.username@L12:dot:acquire
+        T user1.username now owns a String moved from String::from’s result.
+        N user1.username gets its value as part of user1.
+      user1.email@L12:dot:acquire
+        T user1.email now owns a String moved from String::from’s result.
+        N user1.email gets its value as part of user1.
+ 13 |     let user2 = User {
+ 14 |         email: String::from("another@example.com"),
+      String::from>user2.email@L14:arrow:move
+        T The value returned by String::from moves to user2.email.
+        N What String::from returns becomes user2.email.
+      user2.email@L14-16:line:full_privilege_uninit
+        T user2.email gets its value when Rust finishes constructing user2.
+        N 
+      user2.email@L14:dot:field_prepared
+        T user2.email gets its value when Rust finishes constructing user2.
+        N user2.email gets its value when user2 is complete, on L16.
+      String::from>user2.email@L14:fn:move
+        T String::from
+        N What String::from returns becomes user2.email.
+ 15 |         ..user1
+ 16 |     };
+      user1@L16-17:line:full_privilege
+        T user1.username was moved out, so you can’t use user1 as a whole. You can still read user1.active and user1.email.
+        N user1.username moved out, so you can’t use user1 as a whole. You can still use user1.active and user1.email.
+      user1@L16:dot:move
+        T Moving user1.username out means you can’t use user1 as a whole.
+        N user2 gets a copy of user1.active. user1.username moves to user2. You can’t use user1 as a whole after this.
+      user1.active@L16-18:line:full_privilege
+        T user1.active holds a bool here.
+        N user1.active holds a bool. user1 isn’t mut, so you can’t change it.
+      user1.username>user2.username@L16:arrow:move
+        T Move from user1.username to user2.username. This String value isn’t Copy.
+        N user1.username moves to user2. You can’t use user1 as a whole after this.
+      user1.active>user2.active@L16:arrow:copy
+        T Copy from user1.active to user2.active. user1.active’s type is Copy, so you can still use user1.active.
+        N user2 gets a copy of user1.active.
+      user1.active@L16:dot:duplicate
+        T Copy from user1.active to user2.active.
+        N user2 gets a copy of user1.active.
+      user1.username@L16:dot:move
+        T Move from user1.username to user2.username.
+        N user1.username moves to user2. You can’t use user1 as a whole after this.
+      user2@L16-17:line:full_privilege
+        T user2 owns its User.
+        N user2 owns a User. user2 isn’t mut, so you can’t change it.
+      user2@L16:dot:acquire+copy
+        T user2 now owns a User.
+        N user2 now owns a User.
+      user2.active@L16-17:line:full_privilege
+        T user2.active holds a bool here.
+        N user2.active holds a bool. user2 isn’t mut, so you can’t change it.
+      user2.username@L16-17:line:full_privilege
+        T user2.username owns its String.
+        N user2.username owns a String. user2 isn’t mut, so you can’t change it.
+      user2.email@L16-18:line:full_privilege
+        T user2.email owns its String.
+        N user2.email owns a String. user2 isn’t mut, so you can’t change it.
+      user2.active@L16:dot:acquire
+        T user2.active now holds a copy of user1.active.
+        N user2.active gets its value as part of user2.
+      user2.username@L16:dot:acquire
+        T user2.username now holds a String moved from user1.username.
+        N user2.username gets its value as part of user2.
+      user2.email@L16:dot:acquire
+        T user2.email now owns a String moved from String::from’s result.
+        N user2.email gets its value as part of user2.
+ 17 |     println!("{} {} {}", user2.active, user2.username, user1.email);
+      user1@L17-18:line:full_privilege
+        T user1.username was moved out, so you can’t use user1 as a whole. You can still read user1.active and user1.email.
+        N user1.username moved out, so you can’t use user1 as a whole. You can still use user1.active and user1.email.
+      user1.email@L17-18:line:full_privilege
+        T user1.email owns its String.
+        N user1.email owns a String. user1 isn’t mut, so you can’t change it.
+      user1.email@L17:dot:static_lend+static_reacquire
+        T println! borrows user1.email immutably for formatting. The immutable borrow of user1.email ends when the call in println! returns.
+        N println! borrows user1.email immutably, only on this line.
+      user1.email@L17:call:pass_by_static_reference
+        T println! borrows user1.email immutably for formatting.
+        N println! borrows user1.email immutably, only on this line.
+      user2@L17-18:line:full_privilege
+        T user2 owns its User.
+        N user2 owns a User. user2 isn’t mut, so you can’t change it.
+      user2.active@L17-18:line:full_privilege
+        T user2.active holds a bool here.
+        N user2.active holds a bool. user2 isn’t mut, so you can’t change it.
+      user2.username@L17-18:line:full_privilege
+        T user2.username owns its String.
+        N user2.username owns a String. user2 isn’t mut, so you can’t change it.
+      user2.active@L17:dot:static_lend+static_reacquire
+        T The immutable borrow of user2.active ends when the call in println! returns.
+        N println! borrows user2.active immutably, only on this line.
+      user2.username@L17:dot:static_lend+static_reacquire
+        T println! borrows user2.username immutably for formatting. The immutable borrow of user2.username ends when the call in println! returns.
+        N println! borrows user2.username immutably, only on this line.
+      user2.active@L17:call:pass_by_static_reference
+        T println! borrows user2.active immutably for formatting.
+        N println! borrows user2.active immutably, only on this line.
+      user2.username@L17:call:pass_by_static_reference
+        T println! borrows user2.username immutably for formatting.
+        N println! borrows user2.username immutably, only on this line.
+ 18 | }
+      user1@L18:dot:owner_go_out_of_scope
+        T user1 goes out of scope. user1.username was moved out, so only user1.email is dropped.
+        N user1 goes out of scope. user1.username moved out before. The rest of user1 is dropped.
+      user1.active@L18:dot:owner_go_out_of_scope
+        T user1.active goes out of scope with user1.
+        N user1.active goes out of scope with user1.
+      user1.email@L18:dot:owner_go_out_of_scope
+        T The value in user1.email is dropped here.
+        N user1.email goes out of scope and its String is dropped.
+      user2@L18:dot:owner_go_out_of_scope
+        T user2 goes out of scope. Its resource is dropped.
+        N user2 goes out of scope and its User is dropped.
+      user2.active@L18:dot:owner_go_out_of_scope
+        T user2.active goes out of scope with user2.
+        N user2.active goes out of scope with user2.
+      user2.username@L18:dot:owner_go_out_of_scope
+        T user2.username goes out of scope with user2.
+        N user2 goes out of scope and user2.username is dropped with it.
+      user2.email@L18:dot:owner_go_out_of_scope
+        T user2.email goes out of scope with user2.
+        N user2 goes out of scope and user2.email is dropped with it.
+ 19 | 

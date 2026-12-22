@@ -1,0 +1,29 @@
+  1 | fn main() {
+  2 |     let n: i32 = "42".parse().unwrap();
+      n@L2-3:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      unwrap>n@L2:arrow:copy
+        T n receives unwrap’s return value, with parse’s result moved into unwrap.
+        N n gets the i32 that unwrap returns.
+      n@L2:dot:acquire
+        T n now holds an i32.
+        N n gets the i32 that unwrap returns.
+      unwrap>n@L2:fn:copy
+        T unwrap
+        N n gets the i32 that unwrap returns.
+  3 |     println!("{}", n);
+      n@L3-4:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n@L3:dot:static_lend+static_reacquire
+        T The immutable borrow of n ends when the call in println! returns.
+        N println! borrows n immutably, only on this line.
+      n@L3:call:pass_by_static_reference
+        T println! borrows n immutably for formatting.
+        N println! borrows n immutably, only on this line.
+  4 | }
+      n@L4:dot:owner_go_out_of_scope
+        T n goes out of scope.
+        N n goes out of scope.
+  5 | 

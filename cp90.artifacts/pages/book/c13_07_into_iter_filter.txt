@@ -1,0 +1,107 @@
+  1 | struct Shoe {
+  2 |     size: u32,
+  3 | }
+  4 | 
+  5 | fn shoes_in_size(shoes: Vec<Shoe>, shoe_size: u32) -> Vec<Shoe> {
+      shoes@b5_p0@L5-6:line:full_privilege
+        T shoes owns its Vec.
+        N shoes owns a Vec. shoes isn’t mut, so you can’t change it.
+      shoe_size@L5-6:line:full_privilege
+        T shoe_size holds a u32 here.
+        N shoe_size holds a u32. shoe_size isn’t mut, so you can’t change it.
+      caller>shoe_size@L5:arrow:init_ref_param
+        T shoe_size receives a value from the caller.
+        N The caller passes a u32 as shoe_size.
+      caller>shoes@b5_p0@L5:arrow:init_ref_param
+        T shoes receives a value from the caller.
+        N The caller moves a Vec into shoes. shoes owns it now.
+      shoes@b5_p0@L5:dot:init_ref_param
+        T shoes receives a value from the caller.
+        N The caller moves a Vec into shoes. shoes owns it now.
+      shoe_size@L5:dot:init_ref_param
+        T shoe_size receives a value from the caller.
+        N The caller passes a u32 as shoe_size.
+  6 |     shoes.into_iter().filter(|s| s.size == shoe_size).collect()
+      shoe_size@L6-7:line:full_privilege
+        T shoe_size holds a u32 here.
+        N shoe_size holds a u32. shoe_size isn’t mut, so you can’t change it.
+      shoes@b5_p0>into_iter@L6:arrow:move
+        T Move from shoes to into_iter.
+        N shoes moves into into_iter. You can’t use shoes after this.
+      collect>caller@L6:arrow:move
+        T The call to collect supplies this function’s return value.
+        N The caller gets what collect returns.
+      shoes@b5_p0@L6:dot:move
+        T shoes’s resource has moved into into_iter. You can’t use shoes. filter takes ownership of into_iter’s result for shoes. This Vec value isn’t Copy.
+        N shoes moves into into_iter. You can’t use shoes after this.
+      shoe_size@L6:dot:static_lend+static_reacquire
+        T The closure borrows shoe_size immutably and is passed to filter. The immutable borrow of shoe_size ends when collect returns.
+        N This line borrows shoe_size immutably.
+      s@L6:dot:hold_end+init_ref_param+ref_go_out_of_scope
+        T s receives an immutable reference from the caller. This is the last direct use of the caller’s reference in s.
+        N The closure’s caller passes an immutable reference as s. This only reads s.size.
+      shoe_size@L6:call:pass_by_static_reference
+        T The closure borrows shoe_size immutably and is passed to filter.
+        N This line borrows shoe_size immutably.
+      shoes@b5_p0>into_iter@L6:fn:move
+        T into_iter
+        N shoes moves into into_iter. You can’t use shoes after this.
+      collect>caller@L6:fn:move
+        T The result of filter moves to collect.
+        N 
+  7 | }
+      shoes@b5_p0@L7:dot:owner_go_out_of_scope
+        T Parameter shoes goes out of scope when the function returns.
+        N shoes goes out of scope. Its value moved out on L6, so nothing is dropped here.
+      shoe_size@L7:dot:owner_go_out_of_scope
+        T Parameter shoe_size goes out of scope when the function returns.
+        N shoe_size goes out of scope.
+  8 | 
+  9 | fn main() {
+ 10 |     let shoes = vec![Shoe { size: 10 }, Shoe { size: 13 }];
+      shoes@b7_p1@L10-11:line:full_privilege
+        T shoes owns its Vec here, until it moves into shoes_in_size on L11.
+        N shoes owns a Vec. shoes isn’t mut, so you can’t change it.
+      shoes@b7_p1@L10:dot:acquire
+        T shoes now owns the Vec that vec! creates. shoes[1].size now holds the assigned value. shoes[0].size now holds the assigned value.
+        N shoes gets the Vec that vec! returns.
+ 11 |     let mine = shoes_in_size(shoes, 10);
+      mine@L11-12:line:full_privilege
+        T mine owns its Vec.
+        N mine owns a Vec. mine isn’t mut, so you can’t change it.
+      shoes@b7_p1>shoes_in_size@L11:arrow:move
+        T Move from shoes to shoes in shoes_in_size.
+        N shoes moves into shoes_in_size. You can’t use shoes after this.
+      shoes_in_size>mine@L11:arrow:move
+        T mine receives the value returned by shoes_in_size.
+        N mine gets the Vec that shoes_in_size returns.
+      shoes@b7_p1@L11:dot:move
+        T shoes’s resource has moved into shoes_in_size. You can’t use shoes. This Vec value isn’t Copy.
+        N shoes moves into shoes_in_size. You can’t use shoes after this.
+      mine@L11:dot:acquire
+        T mine now owns a Vec.
+        N mine gets the Vec that shoes_in_size returns.
+      shoes@b7_p1>shoes_in_size@L11:fn:move
+        T shoes_in_size
+        N shoes moves into shoes_in_size. You can’t use shoes after this.
+      shoes_in_size>mine@L11:fn:move
+        T shoes_in_size
+        N mine gets the Vec that shoes_in_size returns.
+ 12 |     println!("{}", mine.len());
+      mine@L12-13:line:full_privilege
+        T mine owns its Vec.
+        N mine owns a Vec. mine isn’t mut, so you can’t change it.
+      mine@L12:dot:static_lend+static_reacquire
+        T The immutable borrow of mine ends when len returns.
+        N len borrows mine immutably, only on this line.
+      mine@L12:call:pass_by_static_reference
+        T len borrows mine immutably. println! borrows len’s result immutably for formatting.
+        N len borrows mine immutably, only on this line.
+ 13 | }
+      shoes@b7_p1@L13:dot:owner_go_out_of_scope
+        T shoes goes out of scope.
+        N shoes goes out of scope. Its value moved out on L11, so nothing is dropped here.
+      mine@L13:dot:owner_go_out_of_scope
+        T mine goes out of scope. Its resource is dropped.
+        N mine goes out of scope and its Vec is dropped.
+ 14 | 

@@ -1,0 +1,188 @@
+  1 | fn f(c: u8, s: String) -> String {
+      c@L1-2:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L1-2:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      caller>c@L1:arrow:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a u8 as c.
+      caller>s@L1:arrow:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+      c@L1:dot:init_ref_param
+        T c receives a value from the caller.
+        N The caller passes a u8 as c.
+      s@L1:dot:init_ref_param
+        T s receives a value from the caller.
+        N The caller moves a String into s. s owns it now.
+  2 |     match c {
+      c@L2-3:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/side1
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/side2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2/side1
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2/side2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/bevel1
+        T This line tracks s in the b'a' arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege/bevel2
+        T This line tracks s in the b'a' arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege#2
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L2-3:branch_line:full_privilege_gray/side1
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-3:branch_line:full_privilege_gray/side2
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-3:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-3:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-3:branch_line:full_privilege_gray
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-3:branch_line:full_privilege_gray#2
+        T This line skips code outside the b'b' arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray/side1
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray/side2
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray
+        T This line skips code outside the _ arm.
+        N 
+      s@L2-4:branch_line:full_privilege_gray#2
+        T This line skips code outside the _ arm.
+        N 
+      c@L2:dot:test_read#occ-3-138
+        T This test reads c by copying it. It doesn’t move c.
+        N 
+  3 |         b'a' => s,
+      c@L3-4:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege/side1
+        T In the b'b' arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege/side2
+        T In the b'b' arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L3-4:branch_line:full_privilege
+        T In the b'b' arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s>caller@L3:arrow:move
+        T When 97 matches, move from s to the return value.
+        N s moves to the caller.
+      s@L3:dot:move
+        T When 97 matches, s’s resource has moved. You can’t use s.
+        N s moves to the caller.
+  4 |         b'b' => { drop(s); String::new() }
+      c@L4-5:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege/side1
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege/side2
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s>drop@L4:arrow:move
+        T When 98 matches, move from s to drop.
+        N s moves into drop and is dropped here. You can’t use s after this.
+      String::new>caller@L4:arrow:move
+        T When 98 matches, the call to String::new supplies this function’s return value.
+        N The caller gets what String::new returns.
+      s@L4:dot:move
+        T When 98 matches, s’s resource has moved into drop. You can’t use s. This String value isn’t Copy.
+        N s moves into drop and is dropped here. You can’t use s after this.
+      s>drop@L4:fn:move
+        T drop
+        N s moves into drop and is dropped here. You can’t use s after this.
+      String::new>caller@L4:fn:move
+        T String::new
+        N 
+  5 |         _ => String::new(),
+      c@L5-6:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege/side1
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege/side2
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege#2/side1
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege#2/side2
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege/bevel1
+        T This line tracks s in the _ arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege/bevel2
+        T This line tracks s in the _ arm.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege#2
+        T In the _ arm, s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::new>caller@L5:arrow:move
+        T In the _ arm, the call to String::new supplies this function’s return value.
+        N The caller gets what String::new returns.
+      String::new>caller@L5:fn:move
+        T String::new
+        N 
+  6 |     }
+      c@L6-7:line:full_privilege
+        T c holds a u8 here.
+        N c holds a u8. c isn’t mut, so you can’t change it.
+      s@L6-7:line:full_privilege_uninit
+        T s may have been moved out on an earlier path, so you can’t read it here.
+        N s has a value on only some of the ways here, so you can’t use it.
+  7 | }
+      c@L7:dot:owner_go_out_of_scope
+        T Parameter c goes out of scope when the function returns.
+        N c goes out of scope.
+      s@L7:dot:owner_go_out_of_scope
+        T Rust checks a drop flag and drops s only if it still holds a value.
+        N s goes out of scope. If it still has its value, that is dropped here.
+  8 | 

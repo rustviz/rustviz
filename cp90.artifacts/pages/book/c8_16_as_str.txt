@@ -1,0 +1,66 @@
+  1 | fn main() {
+  2 |     let s = String::from("hello");
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     let t: &str = s.as_str();
+      s@L3-4:line:partial_privilege
+        T s is borrowed immutably through t. You can read s, but can’t move it, assign to it or borrow it mutably.
+        N s is borrowed immutably by t. Until L4, you can read s but not change or move it.
+      t@L3-4:line:partial_privilege
+        T t holds an immutable reference here.
+        N t is a &str into s.
+      t@L3-4:bracket:partial_privilege
+        T t is an immutable reference.
+        N t is a &str into s.
+      as_str>t@L3:arrow:copy
+        T t gets an immutable reference by reborrowing as_str’s result.
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+      s>t@L3:arrow:static_borrow
+        T as_str borrows s immutably. In as_str’s signature, the receiver (from s) shares a lifetime with the return type. Rust keeps s borrowed through the last direct use of t.
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+      s@L3:dot:static_lend
+        T as_str borrows s immutably.
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+      t@L3:dot:acquire
+        T t now holds an immutable reference. In as_str’s signature, the receiver (from s) shares a lifetime with the return type. Rust keeps s borrowed through the last direct use of t.
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+      s@L3:call:pass_by_static_reference
+        T as_str borrows s immutably.
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+      as_str>t@L3:fn:copy
+        T as_str
+        N as_str borrows s immutably, and t keeps this borrow until t’s last use on L4.
+  4 |     println!("{}", t);
+      s@L4-5:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      t>s@L4:arrow:static_die
+        T The immutable borrow of s ends when the call in println! returns.
+        N t isn’t used after this, so the immutable borrow of s ends here.
+      s@L4:dot:static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N t isn’t used after this, so the immutable borrow of s ends here.
+      t@L4:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in t. The immutable borrow of t ends when the call in println! returns.
+        N println! borrows t immutably, only on this line. t isn’t used after this, so the immutable borrow of s ends here.
+      t@L4:call:pass_by_static_reference
+        T println! borrows t immutably for formatting.
+        N println! borrows t immutably, only on this line.
+  5 | }
+      s@L5:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      t@L5:dot:ref_go_out_of_scope
+        T t goes out of scope.
+        N t goes out of scope.
+  6 | 
