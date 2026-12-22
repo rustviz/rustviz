@@ -39,6 +39,12 @@ pub fn findings(code: &str, timeline: &str) -> Vec<(&'static str, String)> {
             out.push(("empty-tooltip", "an empty data-tooltip-text".into()));
         }
     }
+    // Marks that say nothing: the plugin takes every text off a panel it
+    // can't check. (The code panel has marks that need no text.)
+    let marks = timeline.matches("data-rv-kind=\"").count() - timeline.matches("data-rv-kind=\"header\"").count();
+    if marks > 0 && !timeline.contains("data-tooltip-text=\"") {
+        out.push(("marks-without-texts", format!("the timeline has {marks} marks and not one text")));
+    }
     let mut add = |kind: &'static str, found: Vec<String>| out.extend(found.into_iter().map(|f| (kind, f)));
     // Every hover target has a unique, structured `data-rv-id` (the ids
     // telemetry names hovered elements by; docs/element-ids.md).

@@ -135,6 +135,8 @@ pub const INVARIANTS: &[(&str, &str)] = &[
      "one arrow states two transfers that are not one (two reads of one place, two calls' results) \
       with no decision folding them cited (`data-rv-fold`), or two arrows draw one effect: arrows \
       with the same ends number the distinct effects (D50)"),
+    ("reference-after-its-borrow",
+        "the line of a reference goes on after the dot where its borrow ended, to a dot that is only its scope end: nothing uses it on the way"),
     ("field-outlives-moved-struct",
      "a struct column is moved away as a whole, but a field's column goes on as if it still \
       held its value"),
@@ -958,6 +960,14 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 && d.tip.contains("The right-hand side moved this place's old value before the stores.");
             if m < r && !reboxes_contents(d) && !intervening_store {
                 out.push(("drop-of-moved-value-at-reassign", d.describe()));
+            }
+        }
+        // (What the row plans' "past-stop" and "dead-reference" asked of
+        // metadata that is gone: a reference's line ends at its last use.)
+        if d.has_any(&["static_die", "mutable_die"]) && !inits && !split_or_join {
+            for s in outgoing().filter(|s| dots_of[d.hash.as_str()].iter()
+                .any(|e| e.y > d.y + 2.0 && e.events == ["ref_go_out_of_scope"] && meets(s, e.x, e.y).0)) {
+                out.push(("reference-after-its-borrow", format!("{} after {}", s.id, d.describe())));
             }
         }
         // A whole struct moved away from its own column (not in an arm).

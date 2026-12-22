@@ -52717,8 +52717,6 @@ fn assert_contract_connectivity(fixture: &str, column: Option<&str>) {
     assert!(trunk.strokes + arms.strokes > 0, "{fixture}: no strokes");
     for checks in [trunk, arms] {
         assert!(checks.connectivity.is_empty(), "{fixture}: disconnected endpoints: {:?}", checks.connectivity);
-        assert!(checks.past_stop.is_empty(), "{fixture}: strokes continue after their stop: {:?}", checks.past_stop);
-        assert!(checks.dead_reference_claims.is_empty(), "{fixture}: {:?}", checks.dead_reference_claims);
     }
 }
 
@@ -61285,7 +61283,6 @@ fn nested_arms_keep_the_result_store_in_the_continuation_1966() {
     let checks = geometry.check_arms(Some("original"));
     assert!(checks.strokes > 0);
     assert_eq!(checks.proven, checks.strokes, "{:?}", checks.provenance);
-    assert!(checks.past_stop.is_empty(), "{:?}", checks.past_stop);
 }
 
 #[test]
@@ -61401,7 +61398,6 @@ fn trunk_row_plan_has_fact_cells_and_stops_at_mir_move_1966() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
     let checks = geometry.check_trunk(Some("text"));
-    assert!(checks.past_stop.is_empty(), "{:?}", checks.past_stop);
     assert!(checks.connectivity.is_empty(), "{:?}", checks.connectivity);
     let owned: Vec<_> = geometry.main_segments("text", "full_privilege").collect();
     assert!(!owned.is_empty(), "text owns its String until the move into consume");
@@ -61412,7 +61408,6 @@ fn trunk_row_plan_has_fact_cells_and_stops_at_mir_move_1966() {
     let (x, y) = (coord("cx"), coord("cy"));
     assert!(owned.iter().any(|(_, end)| common::geometry::near(*end, (x, y))));
     assert!(owned.iter().all(|(start, end)| start.1.max(end.1) <= y));
-    assert!(checks.dot_gaps.is_empty(), "{:?}", checks.dot_gaps);
 }
 
 #[test]
@@ -61592,10 +61587,8 @@ fn corpus_row_plan_geometry(trunk: bool) {
     use std::fmt::Write;
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
-    let mut gaps = String::from("fixture\tcolumn\tleg\tbetween\tkind_guess\treason\n");
     let mut findings = String::from("fixture\tcheck\tdetail\n");
-    let (mut strokes, mut proven, mut disconnected, mut dot_gaps, mut past_stop, mut dead_claims) =
-        (0, 0, 0, 0, 0, 0);
+    let (mut strokes, mut proven, mut disconnected) = (0, 0, 0);
     // (A failed render or an SVG that doesn't parse is reported by the
     // loop below, in order, as the serial loop did.)
     let results = par_map(&names, |name| {
@@ -61614,12 +61607,7 @@ fn corpus_row_plan_geometry(trunk: bool) {
                 }
             }
         }
-        let mut gaps = String::new();
-        for gap in geometry.boundary_gaps() {
-            if gap.kind == "DisplayMark" { continue; }
-            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
-        }
-        Some(Ok((checks, gaps)))
+        Some(Ok(checks))
     });
     // (A known gap's stroke is an arm's `branch_line` or a trunk `line`.)
     let known: Vec<_> = KNOWN_ROW_PLAN_GAPS.iter().filter(|(_, id, _)| id.contains(":branch_line:") != trunk).collect();
@@ -61627,7 +61615,7 @@ fn corpus_row_plan_geometry(trunk: bool) {
     let mut known_found = 0;
     for (name, result) in names.into_iter().zip(results) {
         run_with_local_backend(&name);
-        let (mut checks, name_gaps) = result.expect("rendered").unwrap_or_else(|e| panic!("{e}"));
+        let mut checks = result.expect("rendered").unwrap_or_else(|e| panic!("{e}"));
         checks.connectivity.retain(|finding| match known.iter().position(|(n, id, _)| *n == name && finding.starts_with(&format!("{id} at "))) {
             Some(k) => { seen.insert(k); known_found += 1; false }
             None => true,
@@ -61635,37 +61623,21 @@ fn corpus_row_plan_geometry(trunk: bool) {
         strokes += checks.strokes;
         proven += checks.proven;
         disconnected += checks.connectivity.len();
-        dot_gaps += checks.dot_gaps.len();
-        past_stop += checks.past_stop.len();
-        dead_claims += checks.dead_reference_claims.len();
-        gaps.push_str(&name_gaps);
-        for (check, details) in [
-            ("connectivity", checks.connectivity), ("dot-to-dot", checks.dot_gaps),
-            ("past-stop", checks.past_stop), ("provenance", checks.provenance),
-            ("dead-reference", checks.dead_reference_claims),
-        ] {
+        for (check, details) in [("connectivity", checks.connectivity), ("provenance", checks.provenance)] {
             for detail in details {
                 writeln!(findings, "{name}\t{check}\t{detail}").unwrap();
             }
-        }
-    }
-    if trunk {
-        if let Some(path) = env::var_os("RV3_MISSING_BOUNDARIES") {
-            fs::write(path, gaps).expect("write missing boundaries TSV");
         }
     }
     let (kind, variable) = if trunk { ("trunk", "RV3_TRUNK_FINDINGS") } else { ("arm", "RV3_ARM_FINDINGS") };
     if let Some(path) = env::var_os(variable) {
         fs::write(path, findings).expect("write row plan geometry TSV");
     }
-    eprintln!("{kind} row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({known_found} known: KNOWN_ROW_PLAN_GAPS), {dot_gaps} dot-to-dot gaps, {past_stop} past their stop, {dead_claims} dead reference claims");
+    eprintln!("{kind} row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({known_found} known: KNOWN_ROW_PLAN_GAPS)");
     let stale: Vec<_> = known.iter().enumerate().filter(|(k, _)| !seen.contains(k)).map(|(_, e)| e).collect();
     assert!(stale.is_empty(), "{kind}: KNOWN_ROW_PLAN_GAPS entries that now connect (remove them): {stale:?}");
     assert!(strokes > 0);
     assert_eq!(disconnected, 0, "{kind}: every stroke endpoint must connect to a mark or another stroke");
-    assert_eq!(dot_gaps, 0, "{kind}: live intervals must connect adjacent marks");
-    assert_eq!(past_stop, 0);
-    assert_eq!(dead_claims, 0);
 }
 
 #[test]

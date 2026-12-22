@@ -68,6 +68,8 @@ fn check_page(program: &str) -> Result<Vec<Finding>, String> {
     let row = |check| move |(kind, message): (&'static str, String)| Finding {
         check, program: program.to_owned(), kind: kind.to_owned(), mark: mark_of(&message), message };
     let mut out: Vec<Finding> = well_formed::findings(&code, &timeline).into_iter().map(row("well-formed")).collect();
+    // (Some texts missing: the plugin says so beside the figure.)
+    out.extend(rv.warnings().iter().filter(|w| w.contains("isn't complete")).map(|w| ("texts-withheld", w.clone())).map(row("well-formed")));
     if !out.iter().any(|f| f.kind == "bad-xml") {
         out.extend(invariants::check(&invariants::parse(&timeline), &src).into_iter().map(row("invariants")));
         out.extend(row_plans(&timeline, &out).into_iter().map(row("row-plans")));
@@ -223,6 +225,36 @@ fn breaks(program: &str, kind: &str, damage: impl Fn(&str) -> String) {
 /// The paint inside the element `want`: its `<line>`s.
 fn paint_of(want: &'static str) -> impl Fn(&roxmltree::Node) -> bool {
     move |n| n.has_tag_name("line") && n.ancestors().skip(1).any(|p| id(want)(&p))
+}
+
+#[test]
+fn a_page_whose_marks_say_nothing_is_found() {
+    let texts = |n: &roxmltree::Node| n.has_attribute("data-tooltip-text");
+    breaks("box_contents_move", "marks-without-texts", |s| {
+        let ranges: Vec<_> = roxmltree::Document::parse(s).unwrap().descendants().filter(texts)
+            .map(|n| n.attribute_node("data-tooltip-text").unwrap().range()).collect();
+        let mut out = s.to_owned();
+        for r in ranges.into_iter().rev() { out.replace_range(r, ""); }
+        out
+    });
+}
+
+/// What the row plans' "past-stop", "dead-reference" and "dot-gap" asked of
+/// metadata the plugin no longer writes, asked of the drawing itself.
+#[test]
+fn a_line_past_its_stop_or_with_a_piece_missing_is_found() {
+    let paint = |want: &'static str| move |n: &roxmltree::Node| n.has_tag_name("line") && n.ancestors().any(|p| id(want)(&p));
+    // The line of a String moved into a call, drawn on: a row further, and
+    // to the dot of its scope end.
+    let text = "text@L4-7:line:full_privilege";
+    breaks("trunk_move_row_plan_1966", "line-ends-nowhere", |s| edit(s, paint(text), moved(&["y2"], 30.0)));
+    breaks("trunk_move_row_plan_1966", "line-after-column-ends", |s| edit(s, paint(text), moved(&["y2"], 120.0)));
+    // A reference's, past its last use.
+    let y = "y@L10-11:line:full_privilege";
+    breaks("nll_two_borrows", "line-ends-nowhere", |s| edit(s, paint(y), moved(&["y2"], 30.0)));
+    breaks("nll_two_borrows", "reference-after-its-borrow", |s| edit(s, paint(y), moved(&["y2"], 120.0)));
+    // No line between two dots of x.
+    breaks("nll_two_borrows", "event-on-dead-column", |s| edit(s, id("x@L11-12:line:full_privilege"), |_| String::new()));
 }
 
 fn is_stub(n: &roxmltree::Node) -> bool { n.attribute("data-rv-exit-stub").is_some() }
