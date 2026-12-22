@@ -693,12 +693,15 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1677_drop_holder_reassign_if",
         note: "h is written after the if, on L15: inside the branches h.0 is still b's reference, and drop(b) is E0505",
-        must_contain: &[("h@L15:dot", "Rust drops the old value in h before replacing it."), ("b@L15:dot", "The immutable borrow of b ends here.")],
+        must_contain: &[
+            ("h@L15:dot", "Rust drops the old value in h before replacing it."),
+            ("b@L15:dot", "The immutable borrow of b ends here."),
+            ("h.0@L15:dot", "When c is true, h.0 receives an immutable reference to *r. In the else branch, h.0 receives an immutable reference to a."),
+        ],
+        must_not_contain: &[("h.0@L10:dot", "receives")],
         absent_marks: &["b@L10:dot"],
         lines: &[ReadOnly("b", 9, 15), Usable("b", 15, 17), Notch("h", 15), Arrow("h.0", "b", 15)],
         known_wrong: &[
-            // Right, on L15: "h.0 now holds an immutable reference to a."
-            ("h.0@L10:dot", "When c is true, h.0 receives an immutable reference to *r. In the else branch, h.0 receives an immutable reference to a."),
             // Right: "h now holds an H."
             ("h@L15:dot", "h now holds a H."),
         ],
@@ -707,11 +710,10 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1677_drop_holder_rhs",
         note: "p.h is written after the if, on L87",
-        must_contain: &[("p.h@L87:dot", "Rust drops the old value in p.h before replacing it. p.h now holds the new H."), ("old@L89:dot", "borrow of old ends here.")],
+        must_contain: &[("p.h@L87:dot", "Rust drops the old value in p.h before replacing it. p.h now holds the new H."), ("old@L89:dot", "borrow of old ends here."), ("p.h.0@L87:dot", "When c is true, p.h.0 receives an immutable reference to new.")],
+        must_not_contain: &[("p.h.0@L83:dot", "receives")],
         absent_marks: &["p.h@L83:dot"],
         lines: &[ReadOnly("old", 82, 89), Notch("p.h", 87), ReadOnly("b", 15, 17), Usable("b", 17, 19)],
-        // Right, on L87: "p.h.0 now holds an immutable reference to new."
-        known_wrong: &[("p.h.0@L83:dot", "When c is true, p.h.0 receives an immutable reference to new.")],
         ..PROGRAM
     },
     // vec![…] with several elements: each goes to its own place; what follows a

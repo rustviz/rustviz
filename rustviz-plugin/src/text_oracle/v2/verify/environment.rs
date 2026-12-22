@@ -418,7 +418,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let Some(node) = extra.reserve(
                 w.base.body.def_index(),
                 at,
-                self.tcx.row_of(span).0,
+                self.written_row(at),
                 "dot",
                 "capture_write",
                 name.clone(),

@@ -110,6 +110,8 @@ mod reference_payload;
 mod contrast;
 #[path = "tooltip_v2/two_borrows.rs"]
 mod two_borrows;
+#[path = "tooltip_v2/write_order.rs"]
+mod write_order;
 #[path = "tooltip_v2/historical_claims.rs"]
 mod historical_claims;
 #[path = "tooltip_v2/conditional_exits.rs"]
@@ -1228,7 +1230,8 @@ fn join_does_not_describe_the_replacement_as_unusable() {
         same.iter()
             .map(|r| r["fact"]["kind"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Join", "Drop", "Store"]
+        // Then what u gets on each of the two paths.
+        ["Join", "Drop", "Store", "Handoff", "Handoff"]
     );
     assert!(same[0]["explain"]
         .as_str()
@@ -4895,7 +4898,9 @@ fn replacement_at_the_common_merge_follows_both_arms() {
         .iter()
         .filter(|r| r["mark"].as_str().unwrap().starts_with("v@L29:dot:"))
         .collect::<Vec<_>>();
-    assert_eq!(pair.len(), 2);
+    // The value of each arm arrives with that write, too.
+    assert!(pair[2..].iter().all(|r| r["fact"]["kind"] == "Handoff" && r["delivery"] == "bb26[0]"));
+    assert_eq!(pair.len(), 6);
     for (r, kind, cut) in [(pair[0], "Drop", "bb25[1]"), (pair[1], "Store", "bb26[0]")] {
         assert_eq!(r["fact"]["kind"], kind);
         assert_eq!(r["witness"], format!("Point(At({cut}))"));

@@ -4887,16 +4887,14 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "option_field_grown_by_take",
-        note: "`self.text` gets its value on L14, after the arms, not where the match starts",
         must_contain: &[
             ("old@L11:dot", "old's resource has moved"),
             ("self.text@L14:dot", "This assignment writes a new value to self.text"),
+            // After the arms, not where the match starts.
+            ("self.text@L14:dot", "In the Some arm, the String in self.text receives the value moved from old"),
+            ("self.text@L14:dot", "In the None arm, the String in self.text receives the result of to_string"),
         ],
-        // Right: both sentences in their arm (L11, L13), and about the value being built.
-        known_wrong: &[
-            ("self.text@L7:dot", "In the Some arm, the String in self.text receives the value moved from old"),
-            ("self.text@L7:dot", "In the None arm, the String in self.text receives the result of to_string"),
-        ],
+        must_not_contain: &[("self.text@L7:dot", "receives")],
         lines: &[NoNotch("old", 12)],
         ..PROGRAM
     },
@@ -6410,14 +6408,16 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "slices_windows_deepest_fall",
-        note: "`deepest` is written after both arms (L13), not on the `match` row; the borrow that ends is one an earlier pass left in `deepest`; no line for the failed guard",
+        note: "the borrow that ends is one an earlier pass left in `deepest`; no line for the failed guard",
         must_contain: &[
             ("prices@L16:dot", "the immutable borrow of prices ends when the call in println! returns"),
             ("old@L11:dot", "this is the last direct use of the reference in old"),
+            // Written after both arms, not on the row of the `match`.
+            ("deepest@L13:dot", "deepest now holds an Option"),
         ],
-        // Right: that sentence on L13, and which pass's `pair` is meant.
+        must_not_contain: &[("deepest@L10:dot", "deepest now holds")],
+        // Right: which pass's `pair` is meant.
         known_wrong: &[
-            ("deepest@L10:dot", "deepest now holds an Option"),
             ("pair@L11:dot", "the immutable borrow of *pair ends here if present"),
         ],
         lines: &[Usable("falls", 3, 19)],

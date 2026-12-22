@@ -1202,8 +1202,8 @@ fn both_exits_from_a_labeled_block_name_their_own_assignment_source() {
         include_str!("../../../rustviz-plugin/tests/p4_result_loans.rs"),
     );
     let d = Document::parse(&svg).unwrap();
-    // (The number after `#` counts the body's observations.)
-    let dot = "selected@L24:dot:delivery#";
+    // The assignment starts on L24 and ends on L31.
+    let dot = "selected@L31:dot:";
     let id = d
         .descendants()
         .filter_map(|n| n.attribute("data-rv-id"))

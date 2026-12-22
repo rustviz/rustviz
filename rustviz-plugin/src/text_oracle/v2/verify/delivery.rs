@@ -3186,7 +3186,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     _ => false,
                 }
             });
-            let row = if g.row == 0 {
+            let row = if role == "dot" && !g.source_side && !g.receipt {
+                g.row.max(self.written_row(at))
+            } else if g.row == 0 {
                 self.tcx.row_of(self.mir.source_info(at).span).0
             } else {
                 g.row

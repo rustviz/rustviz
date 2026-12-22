@@ -821,7 +821,7 @@ impl Compiler<'_, '_> {
             let Some(dest)=self.named(*slot) else{continue};
             let span=self.mir.source_info(at).span.source_callsite();
             if span.is_dummy(){continue}
-            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
+            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.written_row(at),
                 "dot","acquire",dest.name.clone()) else{continue};
             let mut domain=w.base.clone();
             domain.mark=MarkRef::Operand(at);
@@ -869,7 +869,7 @@ impl Compiler<'_, '_> {
                 let Some(dest)=self.named(*q) else{continue};
                 Fact::Store{dest,origin:None,stored:None,iterator:false}
             }else{continue};
-            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,"dot","acquire",name) else{continue};
+            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.written_row(at),"dot","acquire",name) else{continue};
             let mut domain=w.base.clone();
             domain.mark=MarkRef::Operand(at);
             domain.witness=MarkWitness::Point(Cut::At(at));
@@ -972,7 +972,7 @@ impl Compiler<'_, '_> {
             self.live.seek_after_primary_effect(after);
             if self.live.get().contains(l) || self.raw.mir.steps[&loc(at)].uses.contains(&l.as_u32()){continue}
             let Some(holder)=self.named(Place::from(l)) else{continue};
-            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span.source_callsite()).0,
+            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.written_row(at),
                 "dot","last_use",holder.name.clone()) else{continue};
             let mut domain=w.base.clone();
             domain.mark=MarkRef::Operand(at);
