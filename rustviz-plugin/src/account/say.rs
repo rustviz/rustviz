@@ -44,6 +44,7 @@ fn article(noun: &str) -> String {
 }
 fn call(name: &str) -> Option<&str> { name.strip_suffix("()").filter(|n| !n.starts_with('<')) }
 fn cap(s: &str) -> String { match s.strip_prefix("the ") { Some(r) => format!("The {r}"), None => s.to_owned() } }
+fn up(s: &str) -> String { match s.strip_prefix("the value") { Some(r) => format!("The value{r}"), None => s.to_owned() } }
 fn kind(k: FactBorrowKind) -> &'static str { if k == FactBorrowKind::Shared { "immutable" } else { "mutable" } }
 fn adverb(k: FactBorrowKind) -> &'static str { if k == FactBorrowKind::Shared { "immutably" } else { "mutably" } }
 
@@ -111,7 +112,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 _ if m.is_mut() => "mutable reference".into(),
                 _ => "immutable reference".into(),
             },
-            TyKind::Adt(d, _) => self.tcx.item_name(d.did()).to_string(),
+            TyKind::Adt(d, _) => {
+                let name = self.tcx.item_name(d.did()).to_string();
+                // The program's own `String` must not read like the standard one.
+                if d.did().is_local() && matches!(name.as_str(), "String" | "Vec" | "Option" | "Result" | "Box" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap") { self.tcx.def_path_str(d.did()) } else { name }
+            }
             TyKind::Closure(..) => "closure".into(),
             TyKind::Array(..) => "array".into(),
             TyKind::Tuple(f) if !f.is_empty() => "tuple".into(),
@@ -124,6 +129,20 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     fn generic(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)))
+    }
+    /// The type is known to have a cell inside. (A type parameter isn't.)
+    fn has_cell(&self, p: &PlaceId) -> bool {
+        fn look<'t>(tcx: TyCtxt<'t>, t: rustc_middle::ty::Ty<'t>, deep: usize) -> bool {
+            match t.kind() {
+                _ if deep > 6 => true,
+                TyKind::Adt(d, args) => d.is_unsafe_cell() || !d.is_box() && !d.is_phantom_data() && d.all_fields().any(|f| look(tcx, tcx.erase_and_anonymize_regions(f.ty(tcx, args)), deep + 1)),
+                TyKind::Tuple(f) => f.iter().any(|t| look(tcx, t, deep + 1)),
+                TyKind::Array(t, _) => look(tcx, *t, deep + 1),
+                TyKind::Closure(_, args) => args.as_closure().upvar_tys().iter().any(|t| look(tcx, t, deep + 1)),
+                _ => false,
+            }
+        }
+        self.cell(p) && self.ty(p).is_some_and(|t| look(self.tcx, t, 0))
     }
     /// The reference a place lies behind, and whether it is mutable.
     fn through(&self, p: &PlaceId) -> Option<(String, bool)> {
@@ -141,6 +160,42 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// `Rc` and `Arc`: a clone shares the value.
     fn shares(&self, p: &PlaceId) -> bool {
         self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| [rustc_span::sym::Rc, rustc_span::sym::Arc].iter().any(|s| self.tcx.is_diagnostic_item(*s, d.did())))
+    }
+    /// "The String inside Ok moves to n." The value of a plain assignment, by
+    /// what rustc does with its operand.
+    fn arrival(&self, e: &Event<'_>, p: &PlaceId, x: &str, t: &str) -> Option<String> {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+        let at = e.ev.occurrence.at;
+        let st = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(a) = &st.kind else { return None };
+        let Rvalue::Use(op) = &a.1 else { return None };
+        let (moves, q) = match op { Operand::Move(q) => (true, PlaceId::new(self.tcx, *q)), Operand::Copy(q) => (false, PlaceId::new(self.tcx, *q)), _ => return None };
+        let how = if moves && !self.is_copy(p) { "moves" } else { "is copied" };
+        let the = if t == "value" { "The value".to_owned() } else { format!("The {t}") };
+        if let Some(v) = self.unwrapped(e.ev, &q) { return Some(format!("{the} inside {v} {how} to {x}.")); }
+        let named = self.facts.bindings.locals.get(&q.local);
+        // A `for` loop hands out its next element.
+        if named.is_none() && self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) {
+            let to = if self.is_ref(p) { self.targets(self.after(e), self.facts.column(p)?.name.as_str(), false) } else { vec![] };
+            return Some(match to.first() {
+                Some((_, w)) if w.starts_with("an element of ") => format!("{x} points to the next element of {}.", w.trim_start_matches("an element of ")),
+                _ if how == "moves" && self.needs_drop(p) => format!("The next {t} moves to {x}."),
+                _ => format!("{x} gets the next {}.", if t == "value" { "value" } else { t }),
+            });
+        }
+        if named.is_none() {
+            // Out of a value without a name: `Some(top) = stack.pop()`.
+            let i = q.projection.iter().rposition(|s| matches!(s, EndProjection::Downcast(_)))?;
+            let EndProjection::Downcast(v) = q.projection[i] else { return None };
+            let of = self.ty(&PlaceId { local: q.local, projection: q.projection[..i].to_vec() })?;
+            let name = of.ty_adt_def()?.variants().get(rustc_abi::VariantIdx::from_usize(v))?.name;
+            return Some(format!("{the} inside {name} {how} to {x}."));
+        }
+        let label = self.facts.column(&q).filter(|c| c.place == q).map(|c| c.name.clone()).or_else(|| {
+            self.events.iter().find(|m| m.ev.place.as_ref() == Some(&q)).and_then(|m| match &m.ev.fact { Fact::Move { path, .. } | Fact::Copy { path, .. } => Some(path.clone()), _ => None })
+        })?;
+        let y = self.place(Some(&q), &label, at);
+        Some(if how == "moves" && self.needs_drop(p) { format!("{} moves to {x}. {x} owns the {t} now.", up(&y)) } else { format!("{} {how} to {x}.", up(&y)) })
     }
     /// The place a plain assignment takes its value from.
     fn assigned_from(&self, at: Location) -> Option<PlaceId> {
@@ -223,7 +278,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if self.facts.column(&p).is_none() || out.iter().any(|(q, _)| *q == p) { continue; }
             let mut w = self.place(Some(&p), &l.lender, at);
             // A loop's variable points to one element of what the loop goes over.
-            if me.is_some_and(|m| self.is_ref(m) && self.facts.iterators.iter().any(|i| (i.direct_items || i.borrows_collection || i.slice_iter) && i.bindings.iter().any(|b| b.local == m.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan))))) { w = format!("an element of {w}"); }
+            if me.is_some_and(|m| self.is_ref(m) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == m.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan))))) { w = format!("an element of {w}"); }
             out.push((p, w));
         }
         out
@@ -335,9 +390,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.events.iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return None; }
                 let x = self.place(place, path, at);
                 match self.target(e, to) {
-                    Some(t) if to != "<return>" => cap(&format!("{t} gets a copy of {x}.")),
-                    Some(_) if place.is_some_and(|p| self.is_ref(p)) => format!("The caller gets back {x}, so what {x} points to stays borrowed while the result is used."),
-                    Some(_) => format!("The caller gets a copy of {x}."),
+                    Some(t) if to != "<return>" => cap(&format!("{x} is copied {} {t}.", if call(to).is_some() { "into" } else { "to" })),
+                    Some(_) if place.is_some_and(|p| self.is_ref(p)) => format!("{x} is copied to the caller, so what {x} points to stays borrowed while the result is used."),
+                    Some(_) => format!("{x} is copied to the caller."),
                     None => format!("This only reads {x}."),
                 }
             }
@@ -448,7 +503,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let at = e.ev.occurrence.at;
         let whole = self.facts.column(p).map_or_else(|| self.root(p), |c| self.shown(&c.name));
         Some(Said::Plain(match &e.ev.fact {
-            Fact::Init { reassign, .. } => format!("{me} gets {} value as part of {whole}.", if *reassign { "a new" } else { "its" }),
+            Fact::Init { reassign, from, .. } => match self.assigned_from(at).filter(|q| self.is_var(from) && self.facts.bindings.locals.contains_key(&q.local)) {
+                Some(q) => format!("{} {} to {whole}, and {me} with it.", self.shown(from), if self.is_copy(&q) { "is copied" } else { "moves" }),
+                None => format!("{me} gets {} value as part of {whole}.", if *reassign { "a new" } else { "its" }),
+            },
             Fact::Move { to, .. } => format!("{} {me} goes with it.", self.goes(e, to, &whole).0),
             Fact::Borrow { .. } | Fact::BorrowEnd { .. } => return self.event(e, std::slice::from_ref(p), self.facts.column(p).map_or("", |c| &c.name), Rel::Is),
             Fact::Drop { at_reassign: false, how, .. } => match self.moved_on(c, at) {
@@ -497,7 +555,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (Some(FactDest::ClosureCall(_)), _) => (format!("{x} moves into the closure."), false),
             (Some(FactDest::Scrutinee(_)), _) => (format!("The match takes the value of {x}."), false),
             (Some(FactDest::Call(c)), Some(t)) => {
-                if t == *x { return (format!("Calling {x} uses it up, so you can call it only once."), true); }
+                if t == *x { return (format!("{x} moves into this call."), false); }
                 if self.drops_argument(*c) { return (format!("{x} moves into drop and is dropped here."), false); }
                 (format!("{x} moves into {t}."), false)
             }
@@ -552,13 +610,66 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => format!(" until L{n}"),
         }
     }
+    /// Follows a borrow through steps the source doesn't write (`deref`,
+    /// `index_mut`, a guard): the written call that gets it, and whether this
+    /// very statement assigns through it (`*c.borrow_mut() += 1`).
+    fn follow(&self, e: &Event<'_>, l: &LoanInfo) -> (Option<String>, bool) {
+        use rustc_middle::mir::{Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+        let from = e.ev.occurrence.at;
+        let mut carried: Vec<rustc_middle::mir::Local> = vec![];
+        let mut reader = None;
+        let has = |c: &[rustc_middle::mir::Local], o: &Operand<'_>| o.place().is_some_and(|p| c.contains(&p.local));
+        let user = |x: rustc_middle::mir::Local| self.facts.bindings.locals.contains_key(&x);
+        let (mut b, mut i) = (from.block, from.statement_index);
+        for _ in 0..30 {
+            for (n, st) in self.body[b].statements.iter().enumerate().skip(i) {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                if carried.contains(&a.0.local) && a.0.projection.iter().any(|s| s == ProjectionElem::Deref) {
+                    let at = Location { block: b, statement_index: n };
+                    let live = !self.events.iter().any(|x| matches!(x.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && !self.can_reach(at, x.ev.occurrence.at));
+                    return (reader, live && self.events.iter().all(|x| x.row != e.row || x.ev.occurrence.at != at));
+                }
+                let uses = b == from.block && n == from.statement_index || match &a.1 {
+                    Rvalue::Use(o) | Rvalue::Cast(_, o, _) => has(&carried, o),
+                    Rvalue::Ref(_, _, p) => carried.contains(&p.local),
+                    _ => false,
+                };
+                if uses { if user(a.0.local) { return (reader, false); } carried.push(a.0.local); }
+            }
+            let at = self.body.terminator_loc(b);
+            if let TerminatorKind::Call { args, destination, .. } = &self.body[b].terminator().kind {
+                if args.iter().any(|a| has(&carried, &a.node)) {
+                    let other = args.iter().any(|a| !has(&carried, &a.node) && a.node.ty(&self.body.local_decls, self.tcx).is_ref());
+                    if reader.is_none() { reader = self.written_call(at); }
+                    if other || user(destination.local) { return (reader, false); }
+                    carried.push(destination.local);
+                }
+            }
+            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return (reader, false) };
+            (b, i) = (next, 0);
+        }
+        (reader, false)
+    }
+    /// The name of a call the source shows at this place.
+    fn written_call(&self, at: Location) -> Option<String> {
+        use rustc_hir::{ExprKind, Node};
+        let span = self.body.source_info(at).span;
+        if span.from_expansion() { return crate::facts::syntax_notes::user_macro_name(span); }
+        let Node::Expr(x) = self.tcx.hir_node(rustc_utils::BodyExt::location_to_hir_id(self.body, at)) else { return None };
+        match &x.kind {
+            ExprKind::MethodCall(seg, ..) => Some(seg.ident.to_string()),
+            ExprKind::Call(f, _) if !f.span.from_expansion() => self.tcx.sess.source_map().span_to_snippet(f.span).ok().filter(|s| s.len() <= 40 && !s.contains('\n')),
+            _ => None,
+        }
+    }
     fn borrow(&self, e: &Event<'_>, id: usize) -> Option<String> {
         let l = self.loan(id)?;
         let Fact::Borrow { holder, .. } = &e.ev.fact else { return None };
         let at = e.ev.occurrence.at;
         let returned = self.facts.returned_operand_loans.contains(&id) || matches!(e.ev.dest, Some(FactDest::Return));
         let site = match e.ev.dest { Some(FactDest::Call(c)) => c, _ => at };
-        let by = self.callee(holder, site);
+        let (reader, inside) = self.follow(e, l);
+        let by = self.callee(holder, site).or(reader);
         let keeper = match &e.ev.dest {
             Some(FactDest::Place(p)) if p.projection.last() == Some(&EndProjection::Deref) => Some(format!("*{}", self.root(p))),
             _ => self.keeper(l).map(|c| self.shown(&c.name)),
@@ -570,9 +681,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             let r = self.place(Some(&r), self.facts.column(&r).map_or(l.lender.trim_start_matches('*'), |c| c.name.as_str()), at);
             return Some(match (returned, by, keeper) {
-                (true, ..) => format!("The caller gets a copy of {r}."),
-                (_, Some(f), _) => cap(&format!("{f} gets a copy of {r}.")),
-                (_, _, Some(h)) => format!("{h} gets a copy of {r}."),
+                (true, ..) => format!("{r} is copied to the caller."),
+                (_, Some(f), _) => format!("{r} is copied into {f}."),
+                (_, _, Some(h)) => format!("{r} is copied to {h}."),
                 _ => format!("This line reads through {r}."),
             });
         }
@@ -591,6 +702,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 Some(f) => format!("{f} borrows {x} {how}, and the for loop keeps this borrow until it ends."),
                 None => format!("The for loop borrows {x} {how} until it ends."),
             });
+        }
+        if inside {
+            let change = format!("This line changes the value inside {x}.");
+            return Some(match by { Some(f) if self.one_line(l) => format!("{f} borrows {x} {how}, only on this line. {change}"), _ => change });
         }
         Some(match (by, keeper) {
             (Some(f), Some(h)) => {
@@ -632,7 +747,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if reassign {
             if self.is_ref(p) {
                 let to: Vec<String> = self.targets(self.after(e), path, false).into_iter().map(|(_, w)| w).collect();
-                return Some(if self.is_var(from) { format!("{x} gets the reference from {}.", self.shown(from)) }
+                return Some(if let Some(w) = self.arrival(e, p, &x, &t) { w }
                     else if to.is_empty() { format!("{x} gets a new reference.") } else { format!("{x} now points to {}.", list(&to, "or")) });
             }
             if !owns {
@@ -650,6 +765,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     _ => "It had no value left, so nothing is dropped.".into(),
                 },
             };
+            // A named value arrives: say what it is, not only that it is new.
+            if let Some(w) = self.arrival(e, p, &x, &t) { return Some(format!("{w} {old}{kept}")); }
             return Some(format!("{x} gets {a_new}. {old}{kept}"));
         }
         if from.starts_with('&') { return Some(format!("{x} now holds {}.", article(&t))); }
@@ -661,14 +778,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 _ => format!("{x} now {verb} {}.{kept}", if t == "value" { "a value".into() } else { article(&t) }),
             });
         }
-        let source = self.events.iter().find(|m| m.ev.occurrence.at == at && matches!(&m.ev.fact, Fact::Move { .. } | Fact::Copy { .. })).and_then(|m| m.ev.place.clone())
-            .or_else(|| self.assigned_from(at));
-        if let Some(variant) = source.as_ref().and_then(|q| self.unwrapped(e.ev, q)) { return Some(format!("{x} gets the {t} inside {variant}.{kept}")); }
-        if self.is_var(from) {
-            let mv = self.events.iter().find(|m| m.row == e.row && matches!(&m.ev.fact, Fact::Move { path, .. } if path == from));
-            let y = match mv { Some(m) => self.place(m.ev.place.as_ref(), from, m.ev.occurrence.at), None => self.place(None, from, at) };
-            return Some(if mv.is_some() { format!("{x} gets the {t} from {y}.{kept}") } else { format!("{x} gets a copy of {y}.") });
-        }
+        if let Some(w) = self.arrival(e, p, &x, &t) { return Some(format!("{w}{kept}")); }
         if t == "closure" {
             let caught: Vec<String> = self.facts.closure_capture_list.get(p).into_iter().flatten().map(|(n, how)|
                 if how.contains("value") { format!("owns {}", self.shown(n)) } else if how.contains("mut") || how.contains("unique") { format!("borrows {} mutably", self.shown(n)) }
@@ -677,6 +787,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             return Some(if caught.is_empty() { format!("{x} now holds a closure. {runs}") } else { format!("{x} now holds a closure that {}. {runs}", list(&caught, "and")) });
         }
         Some(format!("{x} now {verb} {}.{kept}", if t == "value" { "a value".into() } else { article(&t) }))
+    }
+
+    /// A call's result on its way into a larger value.
+    pub fn delivered(&self, f: &str, c: &crate::facts::ColumnInfo) -> String {
+        let (x, t) = (self.shown(&c.name), self.thing(&c.place));
+        if self.is_copy(&c.place) { format!("{x} gets the {t} that {f} returns.") } else { format!("The {t} that {f} returns moves into {x}.") }
     }
 
     /// A parameter where the function starts.
@@ -689,13 +805,26 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         else { format!("{who} passes {} as {x}.", article(&t)) }
     }
 
+    /// The last row of the `let` that introduces a variable.
+    fn let_ends(&self, local: rustc_middle::mir::Local) -> Option<usize> {
+        use crate::row_space::RowOf;
+        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local)?;
+        self.tcx.hir_parent_iter(*id).take(6).find_map(|(_, n)| match n {
+            rustc_hir::Node::LetStmt(l) if l.init.is_some() && l.els.is_none() && !l.span.from_expansion() => Some(self.tcx.end_row_of(l.span).0),
+            _ => None,
+        })
+    }
+
     // ---- states ------------------------------------------------------
 
     pub fn state(&self, st: &State, p: &PlaceId, col: &str, row: usize, at: Option<Location>) -> Option<String> {
         let x = self.shown(col);
         let t = self.thing(p);
         let mutable = self.body.local_decls[p.local].mutability.is_mut();
-                match st.state.get(col)? {
+                if let Some(end) = self.let_ends(p.local).filter(|r| *r > row) {
+            return self.line(end).map(|l| format!("You can’t use {x} yet: its let ends on L{l}."));
+        }
+        match st.state.get(col)? {
             Init::Own => {}
             Init::Unassigned => return Some(format!("{x} has no value yet.")),
             Init::Moved => {
@@ -747,7 +876,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if use_.iter().all(|l| l.kind == LentKind::Reserved) { return None; }
             let limits = if !strong.is_empty() {
                 if reference { format!("you can’t use {x}") } else if whole { format!("you can’t use {x}") } else { format!("you can’t use {} or {x} as a whole", list(&what, "or")) }
-            } else if self.cell(p) { format!("you can’t move {x} or assign to it") }
+            } else if self.has_cell(p) { format!("you can’t move {x} or assign to it") }
                 else if self.is_copy(p) { format!("you can read {x} but not change it") }
                 else { format!("you can read {x} but not change or move it") };
             return Some(format!("{subject} {are} borrowed {}{through}. {until}{limits}.", if strong.is_empty() { "immutably" } else { "mutably" }));
@@ -773,9 +902,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(if mutable && !behind { format!("{x} {verb} {what}. You can read and change it.") }
             else if behind { match self.through(p) {
                 Some((r, true)) => format!("{x} {verb} {what}. You can read and change it through {r}."),
-                Some((r, false)) if !self.cell(p) => format!("{x} {verb} {what}. You can only read it, because {r} is an immutable reference."),
+                Some((r, false)) if !self.has_cell(p) => format!("{x} {verb} {what}. You can only read it, because {r} is an immutable reference."),
                 _ => format!("{x} {verb} {what}."),
             } }
-            else { format!("{x} {verb} {what}. {} isn’t mut, so you can’t {}.", self.root(p), if self.cell(p) { "assign to it" } else { "change it" }) })
+            else { format!("{x} {verb} {what}. {} isn’t mut, so you can’t {}.", self.root(p), if self.has_cell(p) { "assign to it" } else { "change it" }) })
     }
 }

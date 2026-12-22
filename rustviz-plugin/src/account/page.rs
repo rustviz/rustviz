@@ -69,7 +69,7 @@ impl Account<'_, '_> {
             if head == now { out.push_str(&s); continue; }
             if head.is_empty() { out.push_str("Either way, "); } else { out.push_str(&head); }
             // Code keeps its own case; only our own words change it.
-            let own = ["The ", "This ", "It ", "Calling "].iter().any(|w| s.starts_with(w));
+            let own = ["The ", "This ", "It "].iter().any(|w| s.starts_with(w));
             if own { out.push_str(&s[..1].to_lowercase()); out.push_str(&s[1..]); } else { out.push_str(&s); }
             now = head;
         }
@@ -149,7 +149,7 @@ impl Account<'_, '_> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         let from = self.events.iter().filter(|e| e.row == line).map(|e| e.ev.occurrence.at).next().or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
             .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
-        self.reaches_always(from, &[self.point(whole.ev)]).then(|| format!("What {f} returns becomes {}.", self.shown(&c.name)))
+        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.delivered(f, c))
     }
 }
 

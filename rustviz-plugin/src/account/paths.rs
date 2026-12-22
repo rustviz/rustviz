@@ -96,7 +96,7 @@ impl<'tcx> Account<'_, 'tcx> {
         match self.tcx.hir_node(a.branch) {
             Node::Expr(e) => match e.kind {
                 ExprKind::If(_, t, els) => std::iter::once(t).chain(els).collect(),
-                ExprKind::Match(_, arms, MatchSource::Normal) => arms.iter().map(|a| a.body).collect(),
+                ExprKind::Match(_, arms, MatchSource::Normal | MatchSource::TryDesugar(_)) => arms.iter().map(|a| a.body).collect(),
                 _ => vec![],
             },
             _ => vec![],
@@ -107,18 +107,18 @@ impl<'tcx> Account<'_, 'tcx> {
     fn left(&self, s: Step, row: usize) -> bool {
         use crate::row_space::RowOf;
         let Step::Arm(a) = s else { return false };
+        if let Node::LetStmt(l) = self.tcx.hir_node(a.branch) {
+            // `let … else { return; }`: rustc makes sure the else leaves.
+            let Some(b) = l.els.filter(|_| a.index == 0) else { return false };
+            let mut jumps = Jumps(false);
+            rustc_hir::intravisit::Visitor::visit_block(&mut jumps, b);
+            return !jumps.0 && self.tcx.end_row_of(b.span.source_callsite()).0 < row;
+        }
         let Some(body) = self.bodies(a).get(a.index).copied() else { return false };
         let never = self.tcx.typeck(body.hir_id.owner.def_id).expr_ty_opt(body).is_some_and(|t| t.is_never())
             || matches!(body.kind, ExprKind::Block(b, _) if b.targeted_by_break == false && b.expr.is_none() && b.stmts.last().is_some_and(|s| matches!(s.kind,
                 rustc_hir::StmtKind::Semi(e) | rustc_hir::StmtKind::Expr(e) if self.tcx.typeck(e.hir_id.owner.def_id).expr_ty_opt(e).is_some_and(|t| t.is_never()))));
         // (A `break` goes on below.)
-        struct Jumps(bool);
-        impl<'h> rustc_hir::intravisit::Visitor<'h> for Jumps {
-            fn visit_expr(&mut self, e: &'h rustc_hir::Expr<'h>) {
-                self.0 |= matches!(e.kind, ExprKind::Break(..) | ExprKind::Continue(..));
-                rustc_hir::intravisit::walk_expr(self, e);
-            }
-        }
         let mut jumps = Jumps(false);
         rustc_hir::intravisit::Visitor::visit_expr(&mut jumps, body);
         never && !jumps.0 && self.tcx.end_row_of(body.span.source_callsite()).0 < row
@@ -247,7 +247,11 @@ impl<'tcx> Account<'_, 'tcx> {
             }
             last.push(step);
         }
-        if let [one] = last.as_slice() { return self.name(*one, row, points[0].0); }
+        if let [one] = last.as_slice() {
+            let ways: Vec<&Vec<Step>> = steps.iter().filter(|w| w.contains(one)).collect();
+            let shared: Vec<Step> = ways[0].iter().copied().filter(|s| !given.contains(s) && ways.iter().all(|w| w.contains(s))).collect();
+            return self.whole_name(&shared, *one, row, points[0].0);
+        }
         let arms: Vec<SourceArm> = last.iter().filter_map(|s| match s { Step::Arm(a) => Some(*a), _ => None }).collect();
         if arms.len() != last.len() || arms.len() > 3 || arms.iter().any(|a| a.branch != arms[0].branch) { return None; }
         let mut names = arms.iter().map(|a| self.arm_pattern(*a)).collect::<Option<Vec<_>>>()?;
@@ -326,6 +330,54 @@ impl<'tcx> Account<'_, 'tcx> {
         false
     }
 
+    /// A quoted test reads as a statement about its variables. So the tests
+    /// of this row that lead to the last one are named with it ("When a is
+    /// false and b is false"): with `a` true, `b` may be false as well.
+    fn whole_name(&self, way: &[Step], last: Step, row: usize, at: Location) -> Option<String> {
+        if self.test_row(last) != Some(row) { return self.name(last, row, at); }
+        let mut whens: Vec<String> = vec![];
+        let mut front = String::new();
+        for (i, s) in way.iter().enumerate().filter(|(_, s)| self.test_row(**s) == Some(row)) {
+            // `a && b` is true says that a is.
+            let told = matches!(s, Step::Test(..)) && way[i + 1..].iter().any(|t| self.says_all(*t, *s));
+            if told { continue; }
+            let n = self.name(*s, row, at)?;
+            match n.strip_prefix("When ") { Some(w) => whens.push(w.trim_end_matches(", ").to_owned()), None => { if !front.is_empty() || !whens.is_empty() { return None; } front = n; } }
+        }
+        if whens.is_empty() { return Some(front); }
+        let cond = whens.join(" and ");
+        if whens.len() > 3 || cond.chars().count() > 70 { return None; }
+        Some(if front.is_empty() { format!("When {cond}, ") } else { format!("{front}when {cond}, ") })
+    }
+    /// The arm's whole condition implies the outcome of this test in it.
+    fn says_all(&self, arm: Step, test: Step) -> bool {
+        let Step::Arm(a) = arm else { return false };
+        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return false };
+        let ExprKind::If(cond, ..) = e.kind else { return false };
+        let Some(t) = self.test_span(test) else { return false };
+        fn all(e: &rustc_hir::Expr<'_>, op: rustc_hir::BinOpKind) -> bool {
+            let e = e.peel_drop_temps();
+            match e.kind { ExprKind::Binary(o, l, r) if matches!(o.node, rustc_hir::BinOpKind::And | rustc_hir::BinOpKind::Or) => o.node == op && all(l, op) && all(r, op), _ => true }
+        }
+        cond.span.contains(t) && all(cond, if a.index == 0 { rustc_hir::BinOpKind::And } else { rustc_hir::BinOpKind::Or })
+    }
+    /// A variable of this test gets another value on the test's own row.
+    fn overtaken(&self, cond: &rustc_hir::Expr<'_>, row: usize) -> bool {
+        struct Names(Vec<HirId>);
+        impl<'h> rustc_hir::intravisit::Visitor<'h> for Names {
+            fn visit_expr(&mut self, e: &'h rustc_hir::Expr<'h>) {
+                if let ExprKind::Path(rustc_hir::QPath::Resolved(_, p)) = e.kind { if let rustc_hir::def::Res::Local(id) = p.res { self.0.push(id); } }
+                rustc_hir::intravisit::walk_expr(self, e);
+            }
+        }
+        let mut names = Names(vec![]);
+        // (The visitor needs the arena's lifetime.)
+        if let Node::Expr(c) = self.tcx.hir_node(cond.hir_id) { rustc_hir::intravisit::Visitor::visit_expr(&mut names, c); }
+        let locals: Vec<_> = names.0.iter().filter_map(|id| self.facts.bindings.declarations.get(id)).collect();
+        self.events.iter().any(|e| e.row == row && matches!(e.ev.fact, crate::facts::Fact::Init { reassign: true, .. } | crate::facts::Fact::Borrow { kind: crate::facts::FactBorrowKind::Mut, .. })
+            && e.ev.place.as_ref().is_some_and(|p| locals.contains(&&p.local)) && !cond.span.contains(self.body.source_info(e.ev.occurrence.at).span))
+    }
+
     fn declared_in(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
         let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
         crate::facts::enclosing_arms(self.tcx, *id, false).into_iter().map(Step::Arm).collect()
@@ -387,6 +439,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 }
                 _ if foreign => None,
                 ExprKind::Match(operand, arms, MatchSource::TryDesugar(_)) => {
+                    if !here { return None; }
                     let leaves = matches!(arms.get(a.index)?.body.kind, ExprKind::Ret(_) | ExprKind::Break(..));
                     let row_of = Some(tested);
                     let mut others: Vec<HirId> = self.facts.switches.iter().filter_map(|s| s.branch).filter(|b| *b != a.branch
@@ -401,11 +454,14 @@ impl<'tcx> Account<'_, 'tcx> {
                     Some(if leaves { format!("When {which} returns early{on}, ") } else { format!("When {which} succeeds{on}, ") })
                 }
                 ExprKind::Match(..) => {
+                    use crate::row_space::RowOf;
                     let p = self.arm_pattern(a)?;
-                    Some(if here || self.line(row).is_some() { format!("In the {p} arm, ") } else { return None })
+                    let own = match self.tcx.hir_node(a.branch) { Node::Expr(e) => match e.kind { ExprKind::Match(_, arms, _) => self.tcx.row_of(arms.get(a.index)?.span).0, _ => return None }, _ => return None };
+                    Some(if own == row || p.contains("(L") { format!("In the {p} arm, ") } else { format!("In the {p} arm on L{}, ", self.line(own)?) })
                 }
                 ExprKind::If(cond, ..) => {
                     let cond = cond.peel_drop_temps();
+                    if here && self.overtaken(cond, row) { return Some(format!("When this condition was {}, ", a.index == 0)); }
                     if let ExprKind::Let(l) = cond.kind {
                         let verb = if a.index == 0 { "matches" } else { "doesn’t match" };
                         return Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
@@ -433,5 +489,14 @@ impl<'tcx> Account<'_, 'tcx> {
             },
             _ => None,
         }
+    }
+}
+
+/// A `break` or `continue` somewhere in this code: the way goes on below.
+struct Jumps(bool);
+impl<'h> rustc_hir::intravisit::Visitor<'h> for Jumps {
+    fn visit_expr(&mut self, e: &'h rustc_hir::Expr<'h>) {
+        self.0 |= matches!(e.kind, ExprKind::Break(..) | ExprKind::Continue(..));
+        rustc_hir::intravisit::walk_expr(self, e);
     }
 }
