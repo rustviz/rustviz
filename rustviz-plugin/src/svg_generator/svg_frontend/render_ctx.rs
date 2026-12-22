@@ -12,9 +12,10 @@ use super::timeline_panel::{
 
 #[derive(Default)]
 pub(crate) struct RenderCtx {
-    /// Function tokens actually linked in the source panel. Failure to
-    /// read the source leaves all fallback glyphs in place.
-    pub(crate) source_functions: Option<std::collections::HashSet<u64>>,
+    /// The code panel's lines and the words in them.
+    pub(crate) code: crate::annotated_source_gen::words::CodeLines,
+    /// The functions with a word in the code panel.
+    pub(crate) source_functions: std::collections::HashSet<u64>,
     /// The figure's rows, once the code panel is laid out.
     pub(crate) rows: Option<crate::row_space::SvgRows>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).

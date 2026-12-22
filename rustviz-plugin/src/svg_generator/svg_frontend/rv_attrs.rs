@@ -20,7 +20,7 @@ use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, EffectI
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
 use crate::facts::PlaceId;
 use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
-use crate::row_space::{SvgRow, SvgRows};
+use crate::row_space::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
@@ -583,7 +583,28 @@ pub fn rap_name(rap: &ResourceAccessPoint) -> String {
 /// The attributes of the code panel's line `line` (as its gutter
 /// numbers it).
 pub fn code_line_attrs(line: usize) -> String {
-    format!(" data-rv-id=\"code:L{line}\" data-rv-kind=\"{CODE_LINE}\" data-rv-line=\"{line}\"")
+    format!(" data-rv-id=\"{}\" data-rv-kind=\"{CODE_LINE}\" data-rv-line=\"{line}\"", code_line_id(line))
+}
+
+fn code_line_id(line: usize) -> String { format!("code:L{line}") }
+
+/// The code panel's marks: its lines, and the words in them.
+pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
+    let printed = rows.printed();
+    for (&row, line) in &code.0 {
+        let Some(number) = printed.get(&row) else { continue };
+        let mark = |kind, on: Option<End>| Mark { kind, body: on.as_ref().and_then(End::column).and_then(|c| c.body), on, to: None,
+            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, without: Vec::new() };
+        marks.elements.push((code_line_id(*number), marks.list.len()));
+        marks.list.push(mark(MarkKind::CodeLine, None));
+        for w in &line.words {
+            let text = line.text[w.from..w.to].to_owned();
+            let on = if w.function { Some(End::Function(text)) } else {
+                page.columns.get(&w.hash).map(|(body, places)| End::Column(marks::Column { hash: w.hash, body: Some(*body), places: places.clone(), label: text }))
+            };
+            marks.list.push(mark(MarkKind::CodeWord { from: w.from, to: w.to }, on));
+        }
+    }
 }
 
 /// Prints each slot's attributes (`Drawing::slot`), and lists the marks.

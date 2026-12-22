@@ -1,3 +1,4 @@
+use crate::annotated_source_gen::words::{CodeLines, Word};
 use crate::row_space::RowOf;
 use anyhow::{Result, anyhow};
 use log::info;
@@ -84,7 +85,7 @@ pub fn span_line_bytes(sm: &rustc_span::source_map::SourceMap, span: rustc_span:
 pub fn annotate_struct_field (
   line_str: &str,
   hash_map: & mut HashMap<String, usize>,
-  a_map: & mut BTreeMap<usize, Vec<String>>,
+  a_map: &mut CodeLines,
   hashes: & mut usize,
   field: & rustc_hir::FieldDef,
   m: & TyCtxt
@@ -112,13 +113,7 @@ pub fn annotate_struct_field (
   let line: usize = m.sess.source_map().row_of(field.ident.span).0;
   let Some((left, right)) = span_line_bytes(m.sess.source_map(), field.ident.span, line_str) else { return };
 
-  let mut line_contents = line_str.to_string();
-  let replace_with = tspan_markup(&name, hash, false);
-  line_contents.replace_range(left..right, &replace_with);
-  let v = a_map.get_mut(&line).unwrap();
-  if !v.contains(&line_contents) {
-    v.push(line_contents);
-  }
+  a_map.add(line, Word { from: left, to: right, hash: hash as u64, function: false });
 }
 
 
@@ -126,7 +121,7 @@ pub fn annotate_toplevel_fn (
   func_ident: rustc_span::symbol::Ident, 
   line_str: &str, 
   fn_hashes: &HashMap<String, u64>,
-  a_map: & mut BTreeMap<usize, Vec<String>>,
+  a_map: &mut CodeLines,
   hashes: & mut usize,
   m: &TyCtxt)  {
   let func_name = func_ident.as_str().to_owned();
@@ -146,13 +141,7 @@ pub fn annotate_toplevel_fn (
   };
 
 
-  let mut line_contents = line_str.to_string();
-  let replace_with: String = tspan_markup(&func_name, hash, true);
-  line_contents.replace_range(left..right, &replace_with);
-  let v = a_map.get_mut(&line).unwrap();
-  if !v.contains(&line_contents) {
-    v.push(line_contents);
-  }
+  a_map.add(line, Word { from: left, to: right, hash, function: true });
 }
 
 pub fn annotate_enum_variant(
@@ -160,23 +149,15 @@ pub fn annotate_enum_variant(
   parent_name: &str,
   variant: & rustc_hir::Variant,
   fn_hashes: &HashMap<String, u64>,
-  a_map: & mut BTreeMap<usize, Vec<String>>,
+  a_map: &mut CodeLines,
   m: & TyCtxt
 ) {
   let rap_name = crate::expr_visitor_utils::fn_key(&format!("{}::{}", parent_name, ctor_name));
   if let Some(&hash) = fn_hashes.get(&rap_name) {
     let span = variant.ident.span;
     let line: usize = m.sess.source_map().row_of(span).0;
-    let line_str = &a_map[&line][0];
-    let Some((left, right)) = span_line_bytes(m.sess.source_map(), span, line_str) else { return };
-
-    let mut line_contents = line_str.to_string();
-    let replace_with = tspan_markup(&ctor_name, hash, true);
-    line_contents.replace_range(left..right, &replace_with);
-    let v = a_map.get_mut(&line).unwrap();
-    if !v.contains(&line_contents) {
-      v.push(line_contents);
-    }
+    let Some((left, right)) = a_map.0.get(&line).and_then(|l| span_line_bytes(m.sess.source_map(), span, &l.text)) else { return };
+    a_map.add(line, Word { from: left, to: right, hash, function: true });
   }
 }
 
@@ -267,7 +248,7 @@ impl RV1Helper {
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn render_vis(
     &mut self,
-    a_map: &mut BTreeMap<usize, Vec<String>>,
+    code: CodeLines,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
@@ -275,7 +256,8 @@ impl RV1Helper {
     state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz> {
-    let annotated_source_str: String = generate_annotated_src(a_map);
+    let annotated_source_str: String = code.markup();
+    ctx.code = code;
 
     let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table, ctx)?;
     // RV3_CONTRACT: the coverage check's records, beside the facts.
@@ -317,37 +299,12 @@ impl RV1Helper {
 
 }
 
-/// Delimiters for the `<tspan …>` markup the annotation pass splices into
-/// source lines. The real `<`/`>` can't be used directly because the line
-/// is HTML-escaped afterwards (see `generate_annotated_src`), so annotations
-/// are written as `MARK_OPEN tspan … MARK_CLOSE` and turned into real angle
-/// brackets after escaping.
-///
-/// These are Unicode private-use code points. The previous delimiters were
-/// `[_` and `_]`, which ordinary Rust contains (`let [_, b] = pair;`,
-/// `[_; 3]`), so user source was turned into raw markup: a broken code panel
-/// at best, injected SVG/HTML at worst. Any occurrence of these code points
-/// in user source is replaced on ingestion (`sanitize_source_line`), so
-/// after that only the annotation pass can produce them.
-pub const MARK_OPEN: char = '\u{E000}';
-pub const MARK_CLOSE: char = '\u{E001}';
-
-/// `MARK_OPEN tspan data-hash="…" MARK_CLOSE name MARK_OPEN /tspan MARK_CLOSE`,
-/// with the extra `class="fn" … hash="…"` attributes for function names.
-pub fn tspan_markup(name: &str, hash: impl std::fmt::Display, is_fn: bool) -> String {
-  let (o, c) = (MARK_OPEN, MARK_CLOSE);
-  if is_fn {
-    format!("{o}tspan class=\"fn\" data-hash=\"0\" hash=\"{hash}\"{c}{name}{o}/tspan{c}")
-  } else {
-    format!("{o}tspan data-hash=\"{hash}\"{c}{name}{o}/tspan{c}")
-  }
-}
-
-/// Replace any literal marker code points in user source so they can't
-/// masquerade as annotation markup. Same UTF-8 width (3 bytes) as the
-/// replacement character, so byte/column offsets are unchanged.
+/// Replace the code points the plugin gives a meaning of its own in names
+/// (`expr_visitor_utils::SCOPE_MARK`) in the user's source. Same UTF-8
+/// width (3 bytes) as the replacement character, so byte/column offsets are
+/// unchanged.
 pub fn sanitize_source_line(line: &str) -> String {
-  line.replace([MARK_OPEN, MARK_CLOSE], "\u{FFFD}")
+  line.replace(['\u{E000}', '\u{E001}'], "\u{FFFD}")
 }
 
 /// `panel` without the characters XML has no way to write (a form feed or
@@ -365,94 +322,6 @@ pub fn xml_chars(panel: String) -> String {
   }).collect()
 }
 
-/// Merge a set of annotations of the same source line into a single line
-/// that contains every annotation's marker-delimited wrappers.
-///
-/// Each input string is the underlying source line with zero or more
-/// `‹open›name‹/close›` regions inserted (see `annotate_src`; `‹` and `›`
-/// stand for `MARK_OPEN` / `MARK_CLOSE`). Stripping every `‹…›` from each
-/// input must yield the same underlying text, which
-/// is the invariant the merge relies on.
-///
-/// The original implementation walked `strings[0]` character-by-character and
-/// assumed that, between any two consecutive characters of the underlying
-/// text, every other string had **at most one** marker. That broke
-/// (with `assert_eq!(char_at_i, '[')`) any time two annotations landed at
-/// the same source position — increasingly common after rustc 1.91 (HIR
-/// span behavior changed). This rewrite tolerates arbitrary numbers of
-/// adjacent markers from multiple strings and is robust to inputs whose
-/// underlying text mismatches: it falls back to emitting whatever the first
-/// non-exhausted string has rather than panicking.
-fn union_strings(strings: &Vec<String>) -> String {
-  if strings.len() == 1 {
-    return strings[0].clone();
-  }
-  if strings.len() == 2 {
-    // Convention: index 0 is the bare source line, index 1 is the only
-    // annotated copy — short-circuit to the annotated one.
-    return strings[1].clone();
-  }
-
-  let bufs: Vec<Vec<char>> = strings.iter().map(|s| s.chars().collect()).collect();
-  let mut offsets = vec![0usize; bufs.len()];
-  let mut res = String::new();
-
-  loop {
-    // Emit every leading `‹…›` marker from any input until none remain.
-    // We loop here because two strings can each carry a marker at the same
-    // underlying position, and a single string can carry several markers
-    // back-to-back (e.g. `‹open›‹close›`).
-    let mut emitted_marker = true;
-    while emitted_marker {
-      emitted_marker = false;
-      for k in 0..bufs.len() {
-        if offsets[k] < bufs[k].len() && bufs[k][offsets[k]] == MARK_OPEN {
-          // Copy from MARK_OPEN through the matching MARK_CLOSE into res,
-          // advance offset. (Matching on a plain `[` here used to treat
-          // array literals in the source as markers and emit them once per
-          // annotated copy of the line: `[1, 2]` -> `[1, 2][1, 2]`.)
-          while offsets[k] < bufs[k].len() {
-            let c = bufs[k][offsets[k]];
-            res.push(c);
-            offsets[k] += 1;
-            if c == MARK_CLOSE { break; }
-          }
-          emitted_marker = true;
-        }
-      }
-    }
-
-    // Pick the next underlying char from the first non-exhausted input;
-    // advance every input whose next char matches.
-    let chosen = bufs.iter().zip(offsets.iter()).find_map(|(buf, &o)| {
-      if o < buf.len() { Some(buf[o]) } else { None }
-    });
-    let Some(ch) = chosen else { break };
-
-    res.push(ch);
-    for k in 0..bufs.len() {
-      if offsets[k] < bufs[k].len() && bufs[k][offsets[k]] == ch {
-        offsets[k] += 1;
-      }
-    }
-  }
-  res
-}
-
-pub fn generate_annotated_src(annotated_line_map: & mut BTreeMap<usize, Vec<String>>) -> String {
-  let mut annotated_str = String::new();
-  for (_k, v) in annotated_line_map {
-    annotated_str.push_str(&union_strings(v));
-    annotated_str.push('\n');
-  }
-  annotated_str = annotated_str.replace("&", "&amp;");
-  annotated_str = annotated_str.replace("<", "&lt;");
-  annotated_str = annotated_str.replace(">", "&gt;");
-  annotated_str = annotated_str.replace(MARK_OPEN, "<");
-  annotated_str = annotated_str.replace(MARK_CLOSE, ">");
-
-  annotated_str
-}
 /// Written code (a snippet of the student's source) on one line, as a
 /// sentence quotes it: each run of whitespace becomes one space, and a run
 /// that breaks a line next to a bracket or a dot goes (`&v\n    [0]` is

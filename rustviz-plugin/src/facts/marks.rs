@@ -34,6 +34,9 @@ pub(crate) enum MarkKind {
     Frame,
     /// A row of the code panel.
     CodeLine,
+    /// A name in the code panel, from one byte of its line to another. It
+    /// lights up what it stands on, if that has a mark.
+    CodeWord { from: usize, to: usize },
 }
 
 /// A variable's column.

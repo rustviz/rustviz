@@ -1652,7 +1652,7 @@ pub(crate) fn finish_body<'tcx>(
     fn_start_line: usize,
     rap_hash_num: &mut usize,
     source_map: &BTreeMap<usize, String>,
-    annotated_lines: &mut BTreeMap<usize, Vec<String>>,
+    annotated_lines: &mut crate::annotated_source_gen::words::CodeLines,
     owner_to_hash: &mut HashMap<String, usize>,
     drawing: &mut DrawingColumns,
     bindings: &BindingNameCache,

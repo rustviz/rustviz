@@ -133,13 +133,9 @@ pub(crate) fn render_crate(
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
-  let mut a_line_map: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+  let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = crate::body_columns::DrawingColumns::default();
-  for k in a_map.keys() {
-    let s = a_map[k].clone();
-    a_line_map.insert(*k, vec![s]);
-  }
   let mut rap_hash_num: usize = 1;
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
@@ -484,7 +480,7 @@ pub(crate) fn render_crate(
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
-    match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
+    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {

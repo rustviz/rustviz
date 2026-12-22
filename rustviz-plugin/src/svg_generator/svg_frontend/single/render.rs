@@ -7446,7 +7446,8 @@ fn finalize_dots_and_render_arrows(
     // return L-arrows take the inner gutter slot (bend_x = 44) rather than
     // being pushed out beside column 1 dots by call `f` icons on that row.
     let mut own_marks = own_marks;
-    if let Some(tokens) = &rctx.source_functions {
+    if crate::text_oracle::v2::enabled() {
+        let tokens = &rctx.source_functions;
         own_marks.retain(|(body, call, _, glyph, id)| {
             use crate::facts::draw_model::{EffectKind, EffectSlot};
             use crate::svg_generator::svg_frontend::statement::OwnMarkKind;

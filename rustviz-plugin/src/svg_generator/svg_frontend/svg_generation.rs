@@ -387,15 +387,8 @@ pub(crate) fn render_svg(
         &synthetic_blank_rows,
     );
 
-    if crate::text_oracle::v2::enabled() {
-        let code = format!("<svg>{code_panel_string}</svg>");
-        ctx.source_functions = roxmltree::Document::parse(&code).ok().map(|doc| {
-            doc.descendants()
-                .filter(|n| n.attribute("class") == Some("fn"))
-                .filter_map(|n| n.attribute("hash")?.parse().ok())
-                .collect()
-        });
-    }
+    ctx.source_functions = ctx.code.0.iter().filter(|(row, _)| !hide_lines.contains(row))
+        .flat_map(|(_, line)| &line.words).filter(|w| w.function).map(|w| w.hash).collect();
     visualization_data.rows = SvgRows::new(
         row_lines
             .iter()
@@ -419,6 +412,7 @@ pub(crate) fn render_svg(
     let (timeline_panel_string, marks) =
         rv_attrs::finalize(&timeline_panel_string, &ctx.drawing, visualization_data.rows.as_ref(), &page);
     ctx.marks = marks;
+    if let Some(rows) = &visualization_data.rows { rv_attrs::code_marks(&ctx.code, rows, &page, &mut ctx.marks); }
     let mut tl_rv = String::new();
     let unreachable = visualization_data
         .state_table
