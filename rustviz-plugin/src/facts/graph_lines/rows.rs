@@ -1,0 +1,176 @@
+//! The rows of a body's points, carried down along its graph: the second half
+//! of the map from points to rows (`facts::rows::points` has the first). Every
+//! edge goes down. Standard library only.
+use super::lines::Graph;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a location is to a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Code: on its row, and what runs after it is not drawn above it.
+    Code,
+    /// A scope's end: on its row, unless code that runs later stands above.
+    ScopeEnd,
+    /// Paths meet: on the row where what they leave ends, or on the next
+    /// code's if that comes first.
+    Meet,
+    /// Shows nothing: wherever the path is.
+    Silent,
+}
+
+/// The graph the rows are read off: every edge goes down. Each edge and
+/// node names the one of the input it stands for.
+pub(super) struct Unrolled { pub nodes: Vec<(usize, Option<usize>)>, pub edges: Vec<(usize, usize, usize)>, pub kinds: Vec<(usize, Kind)> }
+
+/// R2, R3: a jump's scope ends stand once per jump, on the jump's row; an
+/// edge back to a loop's start goes to a copy of that start at the loop's
+/// end, with the ways out the start itself has.
+pub(super) fn unroll(g: &Graph) -> Unrolled {
+    let mut next: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
+    for (i, e) in g.edges.iter().enumerate() { next[e.0].push(i); }
+    let tails: BTreeSet<(usize, usize)> = g.tails.iter().copied().collect();
+    let jumps: BTreeSet<usize> = g.jumps.iter().copied().collect();
+    // (A node, and the jump whose way out it is on.)
+    let mut nodes: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut index: BTreeMap<(usize, Option<usize>), usize> = BTreeMap::new();
+    let mut edges = Vec::new();
+    let mut back = Vec::new();
+    let mut id = |key: (usize, Option<usize>), nodes: &mut Vec<_>, work: &mut Vec<usize>| *index.entry(key).or_insert_with(|| {
+        nodes.push(key); work.push(nodes.len() - 1); nodes.len() - 1
+    });
+    let mut work = Vec::new();
+    let start = id((g.start, None), &mut nodes, &mut work);
+    debug_assert_eq!(start, 0);
+    while let Some(n) = work.pop() {
+        let (node, jump) = nodes[n];
+        for &e in &next[node] {
+            let (_, to, goes_back) = g.edges[e];
+            if goes_back { back.push((n, to, e)); continue; }
+            let on = jump.or(jumps.contains(&node).then_some(node));
+            // (A jump leaves the way out it was on; a meeting point on the
+            // way out is on it too.)
+            let on = on.filter(|&j| tails.contains(&(to, j)) || g.nodes[to].kind == Kind::Meet
+                && next[to].iter().all(|&e| tails.contains(&(g.edges[e].1, j))));
+            let t = id((to, on), &mut nodes, &mut work);
+            edges.push((n, t, e));
+        }
+    }
+    let mut kinds: Vec<(usize, Kind)> = nodes.iter().map(|&(n, _)| (g.nodes[n].row, g.nodes[n].kind)).collect();
+    // What can come round to a loop's start.
+    let heads: BTreeSet<usize> = back.iter().map(|b| b.1).collect();
+    for head in heads {
+        let body = {
+            let mut prev: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            for e in &g.edges { prev.entry(e.1).or_default().push(e.0); }
+            let mut seen = BTreeSet::from([head]);
+            let mut work: Vec<usize> = g.edges.iter().filter(|e| e.2 && e.1 == head).map(|e| e.0).collect();
+            while let Some(n) = work.pop() { if seen.insert(n) { work.extend(prev.get(&n).into_iter().flatten()); } }
+            seen
+        };
+        let end = nodes.len();
+        nodes.push((head, None));
+        kinds.push((g.nodes[head].loop_end, Kind::Meet));
+        // The start's own row: its code up to where another row's begins.
+        let mut row = None;
+        let mut copy: BTreeMap<usize, usize> = BTreeMap::from([(head, end)]);
+        let mut work = vec![head];
+        let mut found = Vec::new();
+        while let Some(n) = work.pop() {
+            for &e in &next[n] {
+                let (_, to, goes_back) = g.edges[e];
+                if goes_back { continue; }
+                if !body.contains(&to) { found.push((copy[&n], to, e, true)); continue; }
+                if g.nodes[to].kind == Kind::Code && *row.get_or_insert(g.nodes[to].row) != g.nodes[to].row { continue; }
+                let new = !copy.contains_key(&to);
+                let t = *copy.entry(to).or_insert_with(|| { nodes.push((to, None)); kinds.push((0, Kind::Silent)); nodes.len() - 1 });
+                found.push((copy[&n], t, e, false));
+                if new { work.push(to); }
+            }
+        }
+        let end_row = g.nodes[head].loop_end;
+        for (a, b, e, leaves) in found {
+            if !leaves { edges.push((a, b, e)); continue; }
+            // (A way out to code written inside the loop was drawn there.)
+            if next_code(g, &next, b).iter().any(|&r| r < end_row && row.is_none_or(|own| own < r)) { continue; }
+            if let Some(&t) = index.get(&(b, None)) { edges.push((a, t, e)); }
+        }
+        for &(from, to, e) in &back { if to == head { edges.push((from, end, e)); } }
+    }
+    // Copies that lead to no way out go: that part of a pass isn't drawn twice.
+    let copies: BTreeSet<usize> = (index.len()..nodes.len()).collect();
+    loop {
+        let from: BTreeSet<usize> = edges.iter().map(|e| e.0).collect();
+        let before = edges.len();
+        edges.retain(|e| !(copies.contains(&e.0) && copies.contains(&e.1) && !from.contains(&e.1)));
+        if edges.len() == before { break; }
+    }
+    Unrolled { nodes, edges, kinds }
+}
+
+/// The rows of the first code on each way from a node.
+fn next_code(g: &Graph, next: &[Vec<usize>], from: usize) -> BTreeSet<usize> {
+    let (mut rows, mut seen, mut work) = (BTreeSet::new(), BTreeSet::new(), vec![from]);
+    while let Some(n) = work.pop() {
+        if !seen.insert(n) { continue; }
+        if g.nodes[n].kind == Kind::Code { rows.insert(g.nodes[n].row); continue; }
+        work.extend(next[n].iter().map(|&e| g.edges[e].1));
+    }
+    rows
+}
+
+/// The nodes, each after all that lead to it.
+fn order(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
+    let mut into = vec![0; count];
+    let mut next = vec![Vec::new(); count];
+    for &(a, b) in edges { into[b] += 1; next[a].push(b); }
+    let mut ready: BTreeSet<usize> = (0..count).filter(|&n| into[n] == 0).collect();
+    let mut out = Vec::new();
+    while let Some(n) = ready.pop_first() {
+        out.push(n);
+        for &m in &next[n] { into[m] -= 1; if into[m] == 0 { ready.insert(m); } }
+    }
+    out
+}
+
+/// R1: the row of each node. Never above what ran before it on its path.
+pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
+    let pairs: Vec<(usize, usize)> = u.edges.iter().map(|e| (e.0, e.1)).collect();
+    let order = order(u.nodes.len(), &pairs);
+    let mut next = vec![Vec::new(); u.nodes.len()];
+    let mut prev = vec![Vec::new(); u.nodes.len()];
+    for &(a, b) in &pairs { next[a].push(b); prev[b].push(a); }
+    // The rows of the next code after a node, one per way.
+    let mut below: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); u.nodes.len()];
+    for &n in order.iter().rev() {
+        for &m in &next[n] {
+            if u.kinds[m].1 == Kind::Code { below[n].insert(u.kinds[m].0); } else { let more = below[m].clone(); below[n].extend(more); }
+        }
+    }
+    let last = g.source.last().map_or(usize::MAX, |s| s.0);
+    let mut row = vec![0; u.nodes.len()];
+    // The last row of code on the way to each node.
+    let mut code = vec![0; u.nodes.len()];
+    for &n in &order {
+        let floor = prev[n].iter().map(|&m| row[m]).max().unwrap_or(0);
+        let (own, kind) = u.kinds[n];
+        // (A scope's end isn't held up by code written above what ran.)
+        let first = below[n].first().copied().unwrap_or(usize::MAX);
+        let below = below[n].range(floor..).next().copied().unwrap_or(usize::MAX);
+        row[n] = match kind {
+            // (R2: on a jump's way out nothing has a row of its own.)
+            _ if u.nodes[n].1.is_some() => floor,
+            Kind::Code => own.max(floor),
+            Kind::ScopeEnd => own.min(below).max(floor),
+            // (Code of one of several paths on that row: they meet below it.)
+            Kind::Meet => {
+                let own = own.max(floor);
+                let ran = prev[n].iter().map(|&m| code[m]).max().unwrap_or(0);
+                let apart = ran == own && prev[n].iter().any(|&m| code[m] < ran);
+                (own + usize::from(apart)).min(first).min(last).max(floor)
+            }
+            Kind::Silent => floor,
+        };
+        code[n] = if kind == Kind::Code { row[n] } else { prev[n].iter().map(|&m| code[m]).max().unwrap_or(0) };
+    }
+    row
+}

@@ -1,8 +1,9 @@
 //! A body as a plain graph, for `lines`.
-use super::lines::{Column, Graph, Kind, Mark, Node};
+use super::lines::{Column, Graph, Mark, Node};
+use super::rows::Kind;
 use crate::facts::draw_model::{exits::{ExitPoint, ExitTarget}, Drawn};
 use crate::facts::graph::View;
-use crate::facts::rows::Rows;
+use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
 use crate::body_columns::DrawingColumns;
 use crate::facts::table::{FunctionStart, Init, RowPlanColumn, StateTable};
@@ -176,28 +177,6 @@ fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
     out
 }
 
-/// The row each `let`'s pattern gets its value on: the last one of what is
-/// right of the `=`. (MIR writes it on the pattern's own row.)
-/// (And where every expression is written.)
-fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> (Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>) {
-    struct Lets<'tcx>(TyCtxt<'tcx>, Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>);
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Lets<'tcx> {
-        fn visit_local(&mut self, l: &'tcx rustc_hir::LetStmt<'tcx>) {
-            if let (Some(init), None, false) = (l.init, l.els, l.span.from_expansion()) {
-                self.1.push((l.pat.span, self.0.end_row_of(init.span.source_callsite()).0));
-            }
-            rustc_hir::intravisit::walk_local(self, l);
-        }
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            self.2.push(e.span.source_callsite());
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    let mut lets = Lets(tcx, Vec::new(), Vec::new());
-    if let Some(def) = body.source.def_id().as_local() { rustc_hir::intravisit::Visitor::visit_body(&mut lets, tcx.hir_body_owned_by(def)); }
-    (lets.1, lets.2)
-}
-
 /// Whether the place can be changed when nothing restricts it. (A `&` keeps
 /// today's look: what it points to is read only.)
 fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool {
@@ -227,26 +206,6 @@ fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool
     match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
 }
 
-/// A block's own `()`: nothing of it is written anywhere.
-fn unit_value(body: &Body<'_>, at: Location) -> bool {
-    use rustc_middle::mir::{Operand, Rvalue};
-    matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind), Some(StatementKind::Assign(a))
-        if matches!(&a.1, Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_unit()))
-}
-
-/// A reborrow or a conversion rustc adds to a value just made. (Its span can
-/// be another arm's: the one that decided the common type.)
-fn adjustment(body: &Body<'_>, at: Location) -> bool {
-    use rustc_middle::mir::{CastKind, Rvalue};
-    let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return false };
-    let made = |l: Local| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count;
-    match &a.1 {
-        Rvalue::Ref(_, _, p) => p.projection.len() == 1 && matches!(p.projection[0], rustc_middle::mir::ProjectionElem::Deref) && made(p.local) && made(a.0.local),
-        Rvalue::Cast(CastKind::PointerCoercion(..), op, _) => op.place().is_some_and(|p| made(p.local)),
-        _ => false,
-    }
-}
-
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
@@ -262,7 +221,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         to.retain(|b| seen.contains(b));
         to
     };
-    let (lets, exprs) = let_rows(tcx, body);
+    let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
@@ -276,37 +235,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     for &bb in &seen {
         let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
         if incoming.len() > 1 || incoming.iter().any(|&p| doms.dominates(bb, p)) {
-            // Paths meet where the smallest expression that holds them all
-            // ends; a loop goes round where its jumps back end.
-            let spans = |back: bool| incoming.iter().filter(move |&&p| doms.dominates(bb, p) == back)
-                .map(|&p| body[p].terminator().source_info.span.source_callsite()).filter(|s| !s.is_dummy());
-            let ends = |back: bool| incoming.iter().filter(|&&p| doms.dominates(bb, p) == back
-                    && matches!(body[p].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseUnwind { .. }))
-                .map(|&p| body[p].terminator().source_info.span).filter(|s| !s.is_dummy()).map(|s| tcx.end_row_of(s.source_callsite()).0).max().unwrap_or(0);
-            let all = spans(false).reduce(|a, b| a.with_lo(a.lo().min(b.lo())).with_hi(a.hi().max(b.hi())));
-            let whole = all.and_then(|all| exprs.iter().filter(|e| e.contains(all)).min_by_key(|e| e.hi().0 - e.lo().0)).map_or(0, |e| tcx.end_row_of(*e).0);
-            let meets = if whole > 0 { whole } else { ends(false) };
+            let from = |back: bool| incoming.iter().copied().filter(move |&p| doms.dominates(bb, p) == back);
             entry.insert(bb, g.nodes.len());
-            g.nodes.push(Node { row: meets.min(last), loop_end: ends(true).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
+            g.nodes.push(Node { row: places.meet(from(false)).min(last), loop_end: places.round(from(true)).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
         }
         for i in 0..=body[bb].statements.len() {
             let loc = Location { block: bb, statement_index: i };
-            let ends_scope = match body[bb].statements.get(i) {
-                Some(s) => matches!(s.kind, StatementKind::StorageDead(_)),
-                None => matches!(body[bb].terminator().kind, TerminatorKind::Drop { .. } | TerminatorKind::Return),
-            };
-            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || unit_value(body, loc) || adjustment(body, loc) || body[bb].statements.get(i)
-                .is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) { Kind::Silent } else { Kind::Code };
-            // (Where a `let` binds, its variable begins.)
-            let binds = body[bb].statements.get(i).filter(|s| matches!(&s.kind, StatementKind::Assign(_))
-                    || matches!(&s.kind, StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_))))
-                .and_then(|s| lets.iter().find(|(pat, _)| pat.contains(s.source_info.span)).map(|l| l.1));
-            // (A loop's own scope ends are spanned where they run, at its end;
-            // their call site is the whole loop.)
-            let sp = rows.span_of(loc);
-            let looped = ends_scope && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop);
-            let own = if looped { tcx.end_row_of(sp).0 } else { rows.own_row(loc) };
-            let (row, kind) = match binds { Some(row) => (row, Kind::Code), None => (own, kind) };
+            let (row, kind) = places.of(loc);
             at.insert(loc, g.nodes.len());
             g.nodes.push(Node { row, loop_end: 0, kind, label: format!("{loc:?}") });
         }

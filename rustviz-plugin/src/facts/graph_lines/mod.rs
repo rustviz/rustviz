@@ -4,6 +4,8 @@
 //! - `collect`: the only part that knows rustc. It writes a body down as a
 //!   plain graph: MIR's running edges, the source row of each location, and
 //!   each column's state on every edge.
+//! - `rows`: the rows, carried down along the graph (with
+//!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
 //! - `svg`: lanes and strokes. Standard library only.
 //!
@@ -12,6 +14,7 @@
 //! `NAME.svg` per body.
 mod collect;
 pub(crate) mod lines;
+pub(crate) mod rows;
 pub(crate) mod svg;
 pub(crate) use collect::write;
 
