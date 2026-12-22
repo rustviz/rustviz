@@ -184,6 +184,9 @@ pub struct Mark {
     /// polyline points).
     pub xs: (f64, f64),
     pub ys: (f64, f64),
+    /// Where a dot stands: its circle's centre. (`xs` and `ys` take in the
+    /// notch, a triangle around that centre.)
+    pub spot: Option<(f64, f64)>,
 }
 
 fn plain(t: &str) -> String {
@@ -321,6 +324,8 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             }),
             xs: range(&xs),
             ys: range(&ys),
+            spot: n.descendants().find(|d| d.has_tag_name("circle") && a("data-rv-kind") == "dot")
+                .and_then(|c| Some((c.attribute("cx")?.parse().ok()?, c.attribute("cy")?.parse().ok()?))),
         });
     }
     out

@@ -25,7 +25,7 @@ pub const PROGRAMS: &[Program] = &[
     // still dropped, but nothing in it; a flag is needed only where the path matters.
     Program {
         id: "known_bugs/1699_try_projected_place",
-        note: "*right was moved on every path on which its own ? fails",
+        note: "*right was moved on every path on which its own ? fails; and maybe_nested's second dot on L52 stands between its lanes",
         must_contain: &[
             ("moved@L7:dot", "When ? takes the early exit, Rust runs the Box destructor for moved here."),
             ("moved@L9:dot", "without dropping its contents"),
@@ -40,6 +40,8 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Dashed("moved", 7, 9), Dashed("nested", 13, 15), Dashed("maybe_nested", 53, 55), Notch("moved", 7), Notch("moved", 9)],
         // Right: "When (*right)? fails, *right was moved out: Rust only frees right's Box."
         known_wrong: &[("right@L78:dot", "When one ? succeeds and the next fails, Rust checks a drop flag and drops *right only if it still holds a value.")],
+        // Right: the second dot on L52 stands on one of the lanes, not between them.
+        known_wrong_lines: &[NoLooseDot("maybe_nested", 52)],
         ..PROGRAM
     },
     // &Ok(N) of a const is 'static, so nothing is dropped after the call.
