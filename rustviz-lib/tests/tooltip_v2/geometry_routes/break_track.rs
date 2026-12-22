@@ -8,12 +8,20 @@ pub(super) type Pos = (f64, f64);
 /// The centre line of every hit area of a column, with its state.
 pub(super) fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a str)> {
     d.descendants()
-        .filter(|n| {
-            n.has_tag_name("polygon")
-                && n.attribute("data-rv-var") == Some(var)
-                && matches!(n.attribute("data-rv-kind"), Some("branch_line" | "line"))
-        })
+        .filter(|n| n.has_tag_name("polygon"))
+        // (A stroke of several lines has its attributes on their group.)
         .filter_map(|n| {
+            [Some(n), n.parent_element()]
+                .into_iter()
+                .flatten()
+                .find(|m| m.has_attribute("data-rv-kind"))
+                .map(|m| (n, m))
+        })
+        .filter(|(_, m)| {
+            m.attribute("data-rv-var") == Some(var)
+                && matches!(m.attribute("data-rv-kind"), Some("branch_line" | "line"))
+        })
+        .filter_map(|(n, m)| {
             let points: Vec<Pos> = n
                 .attribute("points")?
                 .split_whitespace()
@@ -26,7 +34,7 @@ pub(super) fn pieces<'a>(d: &'a Document<'_>, var: &str) -> Vec<(Pos, Pos, &'a s
                 return None;
             };
             let middle = |p: Pos, q: Pos| ((p.0 + q.0) / 2., (p.1 + q.1) / 2.);
-            Some((middle(a, e), middle(b, c), n.attribute("data-rv-state")?))
+            Some((middle(a, e), middle(b, c), m.attribute("data-rv-state")?))
         })
         .collect()
 }
@@ -67,7 +75,10 @@ pub(super) fn routed(d: &Document<'_>, var: &str, from: usize, to: usize, state:
             .filter(|(a, b, _)| near(*a, here) && b.1 > a.1)
             .collect();
         let &[(_, b, paint)] = next.as_slice() else {
-            panic!("{var}: {} lines go on from {here:?}, not to {ends:?}", next.len())
+            panic!(
+                "{var}: {} lines go on from {here:?}, not to {ends:?}",
+                next.len()
+            )
         };
         assert_eq!(*paint, state, "{var} at {here:?}");
         path.push(*b);
@@ -240,9 +251,10 @@ fn break_track_when_the_other_path_returns() {
         |d| {
             routed(d, "s", 7, 12, "full_privilege");
             assert!(dots(d, "t", 7).is_empty());
-            assert!(!d.descendants().any(|n| n
-                .attribute("data-rv-id")
-                .is_some_and(|k| k.starts_with("t@L7:"))));
+            assert!(!d.descendants().any(|n| {
+                n.attribute("data-rv-id")
+                    .is_some_and(|k| k.starts_with("t@L7:"))
+            }));
         },
     );
 }
@@ -302,9 +314,10 @@ fn break_track_from_a_guarded_arm() {
         |d| {
             routed(d, "a", 9, 13, "full_privilege");
             // The loop's own iterator is dropped by the `break`.
-            assert!(!d.descendants().any(|n| n
-                .attribute("data-rv-id")
-                .is_some_and(|k| k.starts_with("(temporary)") && k.contains("break_jump"))));
+            assert!(!d.descendants().any(|n| {
+                n.attribute("data-rv-id")
+                    .is_some_and(|k| k.starts_with("(temporary)") && k.contains("break_jump"))
+            }));
         },
     );
 }
@@ -313,7 +326,10 @@ fn break_track_from_a_guarded_arm() {
 // reads k.
 #[test]
 fn break_track_only_for_a_value_used_later() {
-    for (name, last, used) in [("k_unused", "\"done\"", false), ("k_read", "\"{}\", k", true)] {
+    for (name, last, used) in [
+        ("k_unused", "\"done\"", false),
+        ("k_read", "\"{}\", k", true),
+    ] {
         let src = format!(
             r#"fn count(n: i32) {{
     let k = 3;
@@ -441,9 +457,10 @@ fn break_track_not_for_a_value_of_the_block_itself() {
             "../../../../rustviz-plugin/tests/edition2024/progen_1968_6607_stored_borrow_before_closure_move.rs"
         ),
         |d| {
-            assert!(!d.descendants().any(|n| n
-                .attribute("data-rv-id")
-                .is_some_and(|k| k.starts_with("c@") && k.contains("break_jump"))));
+            assert!(!d.descendants().any(|n| {
+                n.attribute("data-rv-id")
+                    .is_some_and(|k| k.starts_with("c@") && k.contains("break_jump"))
+            }));
         },
     );
 }

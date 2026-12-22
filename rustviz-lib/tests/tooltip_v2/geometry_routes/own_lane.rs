@@ -2,6 +2,7 @@
 //! that line goes on to where the sides meet.
 use super::{
     break_track::{Pos, dots, pieces},
+    zero_pass::past_the_body,
     *,
 };
 
@@ -92,6 +93,88 @@ fn own_lane_of_a_plain_arm() {
 "#,
         |d| {
             on_a_line(d, "o", 3);
+        },
+    );
+}
+
+#[test]
+fn own_lane_beside_the_arm_that_ends_the_reference() {
+    inspect_turn(
+        "one_side_uses",
+        r#"fn run(mut o: Option<String>, flag: bool) -> Option<usize> {
+    let m = o.as_mut().unwrap();
+    if flag {
+        let s2 = match o {
+            Some(y) if y.len() > 1 => y,
+            Some(_) => String::new(),
+            None => String::new(),
+        };
+    } else {
+        m.push_str("ab");
+    }
+    Some(0)
+}
+"#,
+        |d| {
+            assert_eq!(past_the_body(d, "m", 3, 10).len(), 1);
+            // Its own line has nothing where the first arm ended it.
+            let (x, _) = dots(d, "m", 3)[0];
+            let (_, y) = dots(d, "o", 5)[0];
+            assert!(
+                !pieces(d, "m")
+                    .iter()
+                    .any(|(a, b, _)| a.0 == b.0 && (a.0 - x).abs() < 1. && a.1 < y && y < b.1)
+            );
+        },
+    );
+}
+
+#[test]
+fn own_lane_past_an_arm_that_uses_the_reference() {
+    inspect_turn(
+        "used_then_ended",
+        r#"fn see(_: &String) {}
+fn copied(s: &mut String, choose: bool) {
+    let r = &*s;
+    let q = r;
+    if choose {
+        see(r);
+        s.clear();
+    } else {
+        see(q);
+        s.clear();
+    }
+}
+"#,
+        |d| {
+            // The way into the `else` leaves at the `if`, not after `see(r)`.
+            assert_eq!(past_the_body(d, "r", 5, 8).len(), 1);
+            assert!(past_the_body(d, "r", 6, 8).is_empty());
+        },
+    );
+}
+
+#[test]
+fn own_lane_into_the_second_operand() {
+    inspect_turn(
+        "second_operand",
+        r#"fn ensure_nonempty(s: &mut String) -> bool {
+    let r: &str = s.as_str();
+    !r.is_empty() || {
+        s.push_str("default");
+        true
+    }
+}
+"#,
+        |d| {
+            let (a, b) = (on_a_line(d, "s", 3), on_a_line(d, "s", 4));
+            assert!(
+                pieces(d, "s")
+                    .iter()
+                    .any(|(p, q, _)| (p.1 - a.1).abs() < 1. && (q.1 - b.1).abs() < 1.)
+            );
+            // Neither operand uses it later.
+            assert!(!pieces(d, "s").iter().any(|(_, q, _)| q.1 > b.1 + 1.));
         },
     );
 }

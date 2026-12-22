@@ -2720,6 +2720,16 @@ fn emit_lane_span_segments(
     let PreparedLaneSpans {
         x, fork, join, marks, first, last, parent_x, label, seams, spans,
     } = prep;
+    // (Another arm's path past the code of the arm the reference ends in.)
+    let mut spans = spans;
+    let past: Vec<_> = spans.iter().filter(|s| !s.jump).flat_map(|s| reference_ends::inactive(cc, lane, s, at).passed.into_iter()
+        .map(|(from, to)| {
+            let mut s = s.clone();
+            (s.from, s.to, s.jump) = (from.max(s.from), to.min(s.to), true);
+            s.sites.rules = vec!["other_arm"];
+            s
+        })).filter(|s| s.from < s.to).collect();
+    spans.extend(past);
     for span in &spans {
         let (from, to) = (span.from.max(first), span.to.min(last));
         if let Some(check) = cell_check.as_mut().filter(|_| !span.jump) {
@@ -2856,7 +2866,7 @@ fn emit_lane_span_segments(
                 && jx == x + JUMP_DX && group.len() == 1 && x_in == x && x_out == x
                 && spans.iter().any(|other| !other.jump && other.state.reference_live == Some(true)
                     && (other.state.mutable || state.mutable) && other.from < to && from < other.to)
-            { x - JUMP_DX } else { jx };
+            { x - JUMP_DX } else if span.sites.rules == ["other_arm"] { x - JUMP_DX } else { jx };
             // A break that goes on in another lane, past a loop or block
             // the place doesn't divide at, takes the clearest way down.
             let jx = if let Some((_, px)) = port.filter(|_| onto.is_some() && !from_fork) {
@@ -2866,6 +2876,7 @@ fn emit_lane_span_segments(
                 jx
             } else { jx };
             let note = if is_break_jump(span) { break_note(from) }
+            else if span.sites.rules == ["other_arm"] { "This path doesn't run the code beside this line.".to_owned() }
             else if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] || span.sites.rules == ["break_port"] {
                 "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned()
             } else if jumped.is_empty() { crate::svg_generator::hover_messages::jump_stroke_note(&[(from + 1, to - 1)], &unreachable) }
@@ -2884,7 +2895,7 @@ fn emit_lane_span_segments(
             let pieces = [(x_in, y1, jx, y1 + SLANT, title.clone()), (jx, y1 + SLANT, jx, y2 - SLANT, title.clone()), (jx, y2 - SLANT, x_out, y2, title.clone())];
             // (geoM: a `break`'s path is one path of a conditional,
             // drawn beside the lane: a branch line, on the trunk too.)
-            let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+            let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] && span.sites.rules != ["other_arm"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
             // A loop-local value can be dropped on a break and moved on
             // the ordinary path. Only the first bend carries the value
             // on this jump. What remains points back to the lexical end.
@@ -2965,7 +2976,7 @@ fn emit_lane_span_segments(
         cuts.extend(marks.iter().copied().filter(|&m| !neutral(m)).chain(seams.iter().copied()).filter(|&m| m > from && m < to));
         cuts.sort_unstable();
         cuts.dedup();
-        let inactive = reference_ends::inactive(cc, lane, span, at);
+        let inactive = reference_ends::inactive(cc, lane, span, at).rows;
         for piece in cuts.windows(2) {
             let (p, q) = (piece[0], piece[1]);
             if lane.0.is_empty() && cc.forked.iter().any(|id|assertions::returning(cc,id)

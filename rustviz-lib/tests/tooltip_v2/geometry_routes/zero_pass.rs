@@ -8,7 +8,12 @@ use super::{
 
 /// The states along each way from the column's dot on `head` to its dot on
 /// `end` that meets no other dot of the column.
-fn past_the_body<'a>(d: &'a Document<'_>, var: &str, head: usize, end: usize) -> Vec<Vec<&'a str>> {
+pub(super) fn past_the_body<'a>(
+    d: &'a Document<'_>,
+    var: &str,
+    head: usize,
+    end: usize,
+) -> Vec<Vec<&'a str>> {
     let near = |a: Pos, b: Pos| (a.0 - b.0).hypot(a.1 - b.1) < 1.;
     let one = |row| match dots(d, var, row).as_slice() {
         &[at] => at,

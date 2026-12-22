@@ -35,12 +35,20 @@ fn ended(points: &[Observation]) -> Vec<(usize, usize)> {
     runs
 }
 
+/// The stretches of the span an arm leaves without the reference, and
+/// those of them another path still crosses with it.
+#[derive(Default)]
+pub(super) struct Inactive {
+    pub rows: Vec<(usize, usize)>,
+    pub passed: Vec<(usize, usize)>,
+}
+
 pub(super) fn inactive(
     cc: &ColCtx<'_>,
     lane: &Leg,
     span: &LaneSpan,
     dots: &BTreeMap<(Leg, usize), DotEntry>,
-) -> Vec<(usize, usize)> {
+) -> Inactive {
     if !lane.is_empty()
         || !cc.rap.is_ref()
         || span.state.reference_live != Some(true)
@@ -48,17 +56,18 @@ pub(super) fn inactive(
         || cc.place.locals.len() != 1
         || !crate::text_oracle::v2::enabled()
     {
-        return Vec::new();
+        return Inactive::default();
     }
     let Some(&local) = cc.place.locals.first() else {
-        return Vec::new();
+        return Inactive::default();
     };
     let nll = &cc.body.model.nll_rows;
     let Some(candidates) = nll.invalidations.get(&local) else {
-        return Vec::new();
+        return Inactive::default();
     };
     let obs = &cc.place.observations;
     let mut gaps = Vec::new();
+    let mut passed: Vec<(usize, usize)> = Vec::new();
     for (leg, points) in obs.iter().filter(|(l, _)| !l.is_empty()) {
         let writes: BTreeSet<_> = points
             .iter()
@@ -121,14 +130,37 @@ pub(super) fn inactive(
                         .min()
                         .unwrap_or(hi);
                     gaps.push((lo, resume));
+                    // The path into another arm that uses it from there.
+                    // It leaves where the branch parts the two.
+                    let parts = obs
+                        .iter()
+                        .filter(|(l, ps)| {
+                            !l.0.starts_with(&arm.0)
+                                && ps.iter().any(|o| o.row == resume && live(o) == Some(true))
+                        })
+                        .filter_map(|(l, _)| arm.0.iter().find(|a| !l.0.contains(a)))
+                        .map(|(key, _)| cc.place.plan.branches.get(key).and_then(|b| b.fork))
+                        .map(|fork| fork.map_or(lo, |f| f.max(span.from).min(lo)))
+                        .min();
+                    if let Some(from) = parts {
+                        passed.push((from, resume));
+                    }
                 }
             }
             arm.0.pop();
         }
     }
     if gaps.is_empty() {
-        return gaps;
+        return Inactive::default();
     }
+    passed.sort_unstable();
+    passed.dedup_by(|b, a| {
+        let same = b.0 <= a.1;
+        if same {
+            a.1 = a.1.max(b.1);
+        }
+        same
+    });
     // An unused sibling's conditional end can be displayed later
     // than the last direct use. Leave that dot and its words alone.
     let in_run = |l: &Leg, r: usize| l == lane && span.from <= r && r <= span.to;
@@ -152,5 +184,5 @@ pub(super) fn inactive(
             gaps.push((cut, span.to));
         }
     }
-    gaps
+    Inactive { rows: gaps, passed }
 }
