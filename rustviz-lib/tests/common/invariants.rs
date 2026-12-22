@@ -961,7 +961,9 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             }
         }
         // A whole struct moved away from its own column (not in an arm).
-        if d.has("move") && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
+        // (V2: `'blk: { if c { break 'blk p.a; } p.b }` ends p's column at
+        // p.b's move, and says so. p.a is still held on that path.)
+        if d.has("move") && !d.moves_part && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
             let prefix = format!("{}.", d.var);
             for s in fig.segs.iter().filter(|s| s.main && s.live() && s.var.starts_with(&prefix)) {
                 if s.lines.iter().any(|&(_, y1, _, y2)| y1.min(y2) <= d.y + 0.5 && y1.max(y2) > d.y + 2.0) {
@@ -1359,6 +1361,22 @@ mod unit {
         let scope = dot("p", 1, 155, "move owner_go_out_of_scope", false,
             "p's resource is moved / p goes out of scope");
         assert!(invs(&format!("{start}{scope}{partial}")).contains(&"line-after-column-ends"));
+    }
+
+    #[test]
+    fn a_field_may_outlive_only_a_part_move() {
+        let page = |effect: &str| [
+            header("p", 1), header("p.a", 2),
+            dot("p", 1, 95, "acquire", false, "init"), dot("p.a", 2, 95, "acquire", false, "init"),
+            line("p", 1, 95, 155, "full_privilege"), line("p.a", 2, 95, 215, "full_privilege"),
+            dot("p", 1, 155, "move", false, "moving p.b out").replacen("<circle ", &format!("<circle data-rv-effect=\"{effect}\" "), 1),
+        ].concat();
+        let outlives = |effect: &str| invs(&page(effect)).contains(&"field-outlives-moved-struct");
+        assert!(page("x").contains("data-rv-effect"));
+        assert!(!outlives("Move@bb3[1]/_4.1"));
+        assert!(outlives("Move@bb3[1]/_4"));
+        // The whole moved on another path of the same dot.
+        assert!(outlives("Move@bb3[1]/_4.1 Move@bb5[1]/_4"));
     }
 
     /// t5a: a guarded slice arm's one dot states the guard's borrow, its
