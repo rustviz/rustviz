@@ -378,10 +378,10 @@ fn without_state(id: &str) -> String {
 
 /// `svg`: the finished page, for today's texts alone.
 pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: &str, marks: &Marks, bodies: &[SingleBody], facts: &crate::facts::CrateFacts, rows: &BTreeMap<usize, (usize, i64)>,
+    tcx: TyCtxt<'tcx>, svg: &str, marks: &Marks, bodies: &[SingleBody], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
 ) {
     let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    let printed: BTreeMap<usize, usize> = rows.iter().map(|(s, (l, _))| (*s, *l)).collect();
+    let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
     let mut accounts = BTreeMap::new();
     for b in bodies {
         let id = b.function.body;

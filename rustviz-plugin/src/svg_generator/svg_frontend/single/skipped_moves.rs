@@ -8,7 +8,8 @@
 //! arm's way back to its join off the end mark of an exit.
 use super::break_routes::ink;
 use super::*;
-use crate::facts::draw_model::{exec::{ExecOrder, ExecPos}, BranchId};
+use crate::facts::exec::{ExecOrder, ExecPos};
+use crate::facts::draw_model::BranchId;
 use crate::facts::schema::SegmentPoint;
 
 type Point = (f64, f64);

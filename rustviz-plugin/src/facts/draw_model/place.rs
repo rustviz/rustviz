@@ -1973,7 +1973,7 @@ fn plan_and_adjust_lanes(
         let emptied = |pb: &PlaceBranch, r: usize, state: &Permission| !crate::text_oracle::v2::enabled() || !lane_points.iter()
             .filter(|(leg, _)| leg.starts_with(&pb.parent)).flat_map(|(_, ps)| ps)
             .filter(|o| o.row >= r && o.state.as_ref() == Some(state)).filter_map(|o| table.row_plan_cell(function, i.column, SegmentPoint::Before(o.at?)))
-            .any(|seen| seen.cell.is_ok_and(|cell| !crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(table, function, &cell.place, &|p| seen.related(p))));
+            .any(|seen| seen.cell.is_ok_and(|cell| !table.emptied_by_fields(function, &cell.place, &|p| seen.related(p))));
         let goes_on = |lanes: &BTreeMap<Leg, PlaceLane>, pb: &PlaceBranch, r: usize| pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
             .any(|sp| !sp.jump && sp.from <= r && r < sp.to && live_value(&sp.state)
                 // (Nor a stub from a line in a partly moved state

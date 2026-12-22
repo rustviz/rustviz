@@ -480,21 +480,8 @@ pub(crate) fn render_crate(
   let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
-  let mut v2_columns=std::collections::BTreeMap::new();
-  if v2 {
-    drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
-    for (&hash,places) in &drawing_columns.column_places {
-      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
-        v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));
-      }
-    }
-    for (&hash,q) in &drawing_columns.synthetic_places {
-      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
-        v2_columns.entry(hash).or_insert_with(||(start.body.index.as_u32(),Vec::new())).1.push(q.clone());
-      }
-    }
-  }
-  ctx.columns = v2_columns;
+  if v2 { drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns); }
+  ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
@@ -516,10 +503,10 @@ pub(crate) fn render_crate(
         if v2 {
           let export = ctx.contract.enabled();
           let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&ctx.columns);
+            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
           if export { facts["tooltip_v2"] = audit; }
           if crate::account::enabled() {
-            crate::account::write(tcx, &rv.timeline_panel, &ctx.marks, &ctx.bodies, &crate_facts, &ctx.v2_rows);
+            crate::account::write(tcx, &rv.timeline_panel, &ctx.marks, &ctx.bodies, &crate_facts, ctx.rows.as_ref());
           }
           if let Some(warning) = warning {
             // The driver runs with `--allow warnings`, which drops a plain `warn`.

@@ -21,6 +21,12 @@ use super::*;
 use std::fmt::Write;
 pub(crate) type Columns=BTreeMap<u64,(u32,Vec<PlaceId>)>;
 pub(crate) type Rows = BTreeMap<usize, (usize, i64)>;
+/// Each shown source row's printed line, and the y of its dots.
+pub(crate) fn rows(rows: Option<&crate::row_space::SvgRows>) -> Rows {
+    use crate::svg_generator::svg_frontend::layout::get_y_axis_pos;
+    let Some(rows) = rows else { return Rows::new() };
+    rows.first_svg_rows().iter().map(|(row, svg)| (row.0, (rows.panel_line(*svg).0, get_y_axis_pos(svg.0) + 5))).collect()
+}
 pub(super) fn field_stroke(index:usize, p: &verify::FieldWrite, nodes: &[roxmltree::Node<'_, '_>], by_id: &BTreeMap<&str,usize>, extra: &Extra<'_>) -> bool {
     loans::field_rails(index, p.body, &p.place, nodes, by_id, extra.columns, extra.rows, None).is_some()
 }

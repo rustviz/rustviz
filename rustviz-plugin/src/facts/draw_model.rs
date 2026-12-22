@@ -13,12 +13,13 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use super::{exec, exits, loops::{body_loops, LoopSpan}, exits::{hir_exits, ExitKind, HirExit}, permission::{Drawn, Permission}, schema::point_locations};
 use crate::facts::availability::EmptyCause;
 use crate::row_space::RowOf;
 use super::place_wording::{self, Root, Style};
 use super::legs::{Boundary as LegBoundary, Sample};
-use super::table::{DrawKey, FunctionStart, Init, RowCell, RowPlanColumn, StateTable};
-use super::{BodyFacts, ColumnKind, DropHow, DropRoute, EndPlace, EndProjection, Ev, Fact, FactBorrowKind, LentKind, LoanInfo, LoanSource, Occurrence, SegmentPoint, SourceArm, PlaceId};
+use super::table::{DrawKey, FunctionStart, Init, RowPlanColumn, StateTable};
+use super::{BodyFacts, ColumnKind, DropHow, DropRoute, EndPlace, EndProjection, Ev, Fact, FactBorrowKind, LoanInfo, LoanSource, Occurrence, SegmentPoint, SourceArm, PlaceId};
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -73,10 +74,8 @@ pub(crate) mod transfer_census;
 
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
-#[path = "draw_model/exec.rs"]
-pub(crate) mod exec;
-#[path = "draw_model/exits.rs"]
-pub(crate) mod exits;
+#[path = "draw_model/drawn_rows.rs"]
+mod drawn_rows;
 #[path = "draw_model/cells.rs"]
 pub(crate) mod cells;
 mod lanes;
@@ -346,34 +345,6 @@ pub(crate) fn forks<B: PartialEq, S: PartialEq>(
         || observed.windows(2).any(|pair| pair[0] != pair[1]))
 }
 
-/// What a student reads off a stroke: whether the place has a value (and
-/// how surely), whether part of it is gone, which kinds of loan restrict
-/// it, and whether the reference it holds is still in use. Loan ids are not
-/// part of it: a new loan of the same kind keeps the same permissions.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Permission {
-    pub init: Init,
-    pub partial: bool,
-    pub shared: bool,
-    pub mutable: bool,
-    pub reference_live: Option<bool>,
-    /// K7 (lfH): a two-phase borrow's reservation restricts the place:
-    /// until the call starts it can be read but not written, moved or
-    /// mutably borrowed again (E0499/E0506), as under a shared loan. The
-    /// stroke's style reads it (`single::state_of`), as the title does.
-    /// It is no part of the permission's identity (`PartialEq`): where a
-    /// reservation starts and activates is the loan's own boundaries, and
-    /// a reservation inside one statement (`v.push(x)`) adds none.
-    pub reserved: bool,
-}
-
-impl PartialEq for Permission {
-    fn eq(&self, other: &Self) -> bool {
-        (self.init, self.partial, self.shared, self.mutable, self.reference_live)
-            == (other.init, other.partial, other.shared, other.mutable, other.reference_live)
-    }
-}
-impl Eq for Permission {}
 
 /// How the boundary selection rule classifies one sample on one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -1746,52 +1717,6 @@ pub(crate) fn for_loop_of(tcx: TyCtxt<'_>, head: rustc_hir::HirId) -> Option<rus
     })
 }
 
-/// A loop of the body, as written (`loop`, `while`, `for`): the rows of
-/// its head and its closing brace, whether control can get past it (a
-/// `while` or `for`, or a `loop` a `break` leaves), and whether a `return`
-/// (written, or a `?`'s) leaves the function from inside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct LoopSpan {
-    pub head: usize,
-    pub end: usize,
-    /// A `loop` (no condition: only a `break` gets past it).
-    pub bare: bool,
-    /// lfQ: a `loop` whose block has no code at all (`loop {}`): MIR has
-    /// no statement in it, so no place is observed on its rows, and
-    /// nothing in it can leave it, return or unwind.
-    pub empty: bool,
-    pub ends: bool,
-    pub returns: bool,
-    /// The body can reach its end and go round again: a back edge from a
-    /// block that runs (`for s in v { return s.len(); }` never does).
-    pub goes_round: bool,
-    #[serde(skip)]
-    pub span: rustc_span::Span,
-    /// The body a pass runs: a `loop`'s block, a `while`'s block after its
-    /// condition, a `for`'s body after the item is bound (D33: an exit in
-    /// the condition or the iterator's `next` ends no pass).
-    #[serde(skip)]
-    pub body_span: rustc_span::Span,
-    /// The loop's head: the first location of the block its back edges
-    /// return to, where the state on entry and the state the body goes
-    /// round with meet.
-    #[serde(skip)]
-    pub head_at: Option<rustc_middle::mir::Location>,
-    /// txfix6 item 3: a written exit in the body leaves this loop for
-    /// somewhere other than its own end: a `break` or `continue` of an
-    /// enclosing loop or labelled block (`break 'search`), or a `return`
-    /// (written, or a `?`'s). Its path never arrives where the loop's own
-    /// exits meet.
-    pub exits_elsewhere: bool,
-    /// How a pass leaves a `while` or `for` by its own test, for the words
-    /// of the join where those exits meet (`None` for a `loop`).
-    pub test_exit: Option<&'static str>,
-    /// A `break` of this loop written in its body (not a `while`'s or
-    /// `for`'s desugared one): its path arrives where the loop's own exits
-    /// meet.
-    pub own_break: bool,
-}
-
 /// lfQ: a loan a match guard issues: its lender, kind, and where it goes
 /// (`None`: the lender's own call as its receiver, `f(n)`; else the callee).
 #[derive(Clone, Debug)]
@@ -1910,73 +1835,6 @@ fn assigned_expr(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, cond: 
     tcx.sess.source_map().span_to_snippet(rhs).ok().filter(|s| !s.contains('\n'))
 }
 
-pub(crate) fn body_loops(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<LoopSpan> {
-    use rustc_hir::{ExprKind, LoopSource};
-    // (`inner`: the loops and labelled blocks written inside the body, whose
-    // own `break`s and `continue`s stay in it. A `break` or `continue` of
-    // any other target leaves this loop elsewhere, txfix6 item 3.)
-    struct Exits { target: rustc_hir::HirId, breaks: bool, returns: bool, elsewhere: bool, written: bool, inner: Vec<rustc_hir::HirId> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Exits {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            match e.kind {
-                ExprKind::Closure(..) => return,
-                ExprKind::Ret(_) => { self.returns = true; self.elsewhere = true; }
-                ExprKind::Break(dest, _) if dest.target_id.ok() == Some(self.target) => { self.breaks = true; self.written |= !e.span.from_expansion(); }
-                ExprKind::Break(dest, _) | ExprKind::Continue(dest)
-                    if dest.target_id.ok().is_none_or(|t| t != self.target && !self.inner.contains(&t)) => self.elsewhere = true,
-                ExprKind::Loop(..) => self.inner.push(e.hir_id),
-                ExprKind::Block(block, Some(_)) => { self.inner.push(e.hir_id); self.inner.push(block.hir_id); }
-                _ => {}
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    struct V<'tcx> { tcx: TyCtxt<'tcx>, out: Vec<LoopSpan> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            if let ExprKind::Closure(..) = e.kind { return; }
-            if let ExprKind::Loop(block, _, source, _) = e.kind {
-                let span = e.span.source_callsite();
-                if !span.from_expansion() {
-                    let mut exits = Exits { target: e.hir_id, breaks: false, returns: false, elsewhere: false, written: false, inner: Vec::new() };
-                    rustc_hir::intravisit::Visitor::visit_block(&mut exits, block);
-                    let line = |pos| self.tcx.row_at(pos).0;
-                    // (The desugared `if cond { body } else { break }` of a
-                    // `while`, the `match next(..) { None => break, Some(x)
-                    // => body }` of a `for`: the arm that isn't the break.)
-                    let exprs = block.stmts.iter().filter_map(|st| match st.kind {
-                        rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e), _ => None }).chain(block.expr);
-                    let body_span = exprs.into_iter().find_map(|e| match e.kind {
-                        ExprKind::If(_, then, _) if source == LoopSource::While => Some(then.span),
-                        ExprKind::Match(_, arms, _) if source == LoopSource::ForLoop =>
-                            arms.iter().find(|arm| !matches!(arm.body.kind, ExprKind::Break(..))).map(|arm| arm.body.span),
-                        _ => None,
-                    }).unwrap_or(block.span).source_callsite();
-                    let empty = source == LoopSource::Loop && block.stmts.is_empty() && block.expr.is_none();
-                    // (A `while let`'s desugared test is a `let`: its pattern
-                    // fails to match, rather than a condition being false.)
-                    let pattern_test = block.stmts.iter().filter_map(|st| match st.kind {
-                        rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e), _ => None }).chain(block.expr)
-                        .any(|e| matches!(e.kind, ExprKind::If(cond, ..) if matches!(cond.kind, ExprKind::Let(_))));
-                    let test_exit = match source {
-                        LoopSource::While if pattern_test => Some("when its pattern doesn't match"),
-                        LoopSource::While => Some("when its condition is false"),
-                        LoopSource::ForLoop => Some("when its iterator runs out of items"),
-                        LoopSource::Loop => None,
-                    };
-                    self.out.push(LoopSpan { head: line(span.lo()), end: line(span.hi()), bare: source == LoopSource::Loop, empty,
-                        ends: source != LoopSource::Loop || exits.breaks, returns: exits.returns, goes_round: true, span, body_span, head_at: None,
-                        exits_elsewhere: exits.elsewhere, test_exit, own_break: exits.written });
-                }
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    let mut v = V { tcx, out: Vec::new() };
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
-}
-
 /// A join is never drawn above the rows its arms run: `(x, n) = match k {
 /// 0 => (s, 1), … };` stores the arms' result on the `match`'s first row,
 /// after the arms ran. It then sits on the branch expression's last row.
@@ -1984,66 +1842,6 @@ fn join_below_arms(branch: rustc_hir::HirId, join: usize, arm_ends: &[(SourceArm
     let Some(last) = arm_ends.iter().filter(|(a, _)| a.branch == branch).map(|(_, e)| *e).max() else { return join };
     if join >= last { return join; }
     end_rows.iter().find(|(b, _)| *b == branch).map_or(last, |(_, end)| (*end).max(last))
-}
-
-/// How control leaves a scope (a written exit, `hir_exits`; geo6: a call
-/// that never returns, `exits::ExitPoint`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum ExitKind { Break, Continue, Return, Try, Diverge }
-
-/// A written exit: its HIR id and row, the loop or block a `break` or
-/// `continue` leaves, and the innermost decided arm it is written in.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct HirExit {
-    pub hir: rustc_hir::HirId,
-    pub site: rustc_span::Span,
-    pub kind: ExitKind,
-    pub row: usize,
-    /// Where it is written (line, 1-based column of its start), as the
-    /// fact layer's exit sites are located (`single::exit_positions`).
-    pub at: (usize, usize),
-    pub target: Option<rustc_hir::HirId>,
-    pub arm: Option<SourceArm>,
-}
-
-pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, decided: &[rustc_hir::HirId]) -> Vec<HirExit> {
-    struct V<'a, 'tcx> { tcx: TyCtxt<'tcx>, decided: &'a [rustc_hir::HirId], out: Vec<HirExit> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            use rustc_hir::ExprKind;
-            let exit = match e.kind {
-                ExprKind::Break(dest, _) => Some((ExitKind::Break, dest.target_id.ok())),
-                ExprKind::Continue(dest) => Some((ExitKind::Continue, dest.target_id.ok())),
-                // (not the `return` a `?` desugars to: that exit is the `?`'s)
-                ExprKind::Ret(_) if e.span.desugaring_kind().is_none() => Some((ExitKind::Return, None)),
-                ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)) => Some((ExitKind::Try, None)),
-                _ => None,
-            };
-            // (Only exits the student wrote: not the `break` a `while` or
-            // `for` loop's head desugars to.)
-            if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
-                let (line, col) = self.tcx.start_of(e.span.source_callsite());
-                // (A `return` or `break` with a value leaves once its value
-                // is evaluated: `return loop { break b; };` runs the loop's
-                // rows first, so its path departs on the value's last row,
-                // never above where the keyword is written.)
-                let operand = match e.kind {
-                    ExprKind::Ret(Some(v)) | ExprKind::Break(_, Some(v)) if !v.span.from_expansion() && !e.span.from_expansion() => Some(v.span),
-                    _ => None,
-                };
-                let row = operand.map_or(line.0, |v| line.0.max(self.tcx.end_row_of(v).0));
-                let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (line.0, col), target, arm });
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    fn kind_written(e: &rustc_hir::Expr<'_>) -> bool {
-        matches!(e.kind, rustc_hir::ExprKind::Match(..)) || !e.span.from_expansion()
-    }
-    let mut v = V { tcx, decided, out: Vec::new() };
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
 }
 
 pub(crate) struct CallArrival {
@@ -2284,13 +2082,6 @@ fn decided_sample(sample: &Sample, decided: &[rustc_hir::HirId]) -> Sample {
         _ => {}
     }
     sample
-}
-
-pub(crate) fn point_locations(point: SegmentPoint) -> Vec<rustc_middle::mir::Location> {
-    match point {
-        SegmentPoint::Before(l) | SegmentPoint::After(l) => vec![l],
-        SegmentPoint::Edge { from, to } => vec![from, to],
-    }
 }
 
 /// Places in one place tree: equal, or one a field, index or deref path of
@@ -3261,62 +3052,6 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
 // ---------------------------------------------------------------------------
 // The model.
 // ---------------------------------------------------------------------------
-
-/// A place's drawn state, as the row planner compares it (`DrawKey`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Drawn {
-    pub init: Init,
-    pub partial: bool,
-    pub lent: Vec<(usize, &'static str)>,
-    pub reference_live: Option<bool>,
-    /// The loans its value keeps borrowed (`Cell::holds`).
-    pub holds: Vec<usize>,
-}
-
-impl Drawn {
-    pub(crate) fn of(cell: RowCell<'_>) -> Self {
-        let (init, partial, lent, reference_live, holds) = match cell {
-            Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live(), cell.holds.clone()),
-            Err(cell) => (cell.init, !cell.absent.is_empty() || !cell.maybe_absent.is_empty(), &cell.lent,
-                cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()), cell.holds.iter().copied().collect()),
-        };
-        // (A loan of a strict part of a reference's referent restricts that
-        // part, not the reference: its stroke keeps its style, #1073. The
-        // loan stays in the key, so the stroke still splits where it starts
-        // or ends; `permission` doesn't count it.)
-        let kind = |l: &crate::facts::schema::Lent| if !l.referent_part { l.kind.as_str() } else {
-            match l.kind {
-                LentKind::Shared => "part:shared",
-                LentKind::Mut => "part:mut",
-                LentKind::Unique => "part:unique",
-                LentKind::Reserved => "part:reserved",
-            }
-        };
-        Self { init, partial, lent: lent.iter().map(|l| (l.loan, kind(l))).collect(), reference_live, holds }
-    }
-
-    fn has_value(&self) -> bool {
-        self.init.has_value()
-    }
-
-    pub(crate) fn permission(&self) -> Permission {
-        Permission {
-            init: self.init, partial: self.partial,
-            // (A closure's unique capture, `kind == "unique"`, excludes every
-            // other use as a mutable loan does: rustc's E0501.)
-            shared: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Shared),
-            reserved: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Reserved),
-            mutable: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind).exclusive()),
-            reference_live: self.reference_live,
-        }
-    }
-}
-
-impl Permission {
-    pub(crate) fn has_value(&self) -> bool {
-        self.init.has_value()
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop, ValueTransfer }

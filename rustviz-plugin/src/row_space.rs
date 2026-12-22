@@ -132,6 +132,11 @@ impl SvgRows {
         first
     }
 
+    /// The line the code panel prints for each model row it shows.
+    pub fn printed(&self) -> std::collections::BTreeMap<usize, usize> {
+        self.rows.iter().flatten().map(|(m, p)| (m.0, p.0)).collect()
+    }
+
     /// The line the code panel prints on the model row, if it is shown.
     pub fn panel_line_of(&self, model: ModelRow) -> Option<PanelLine> {
         self.rows.iter().flatten().find(|(m, _)| *m == model).map(|(_, p)| *p)

@@ -652,7 +652,7 @@ fn quiet_exit(d: &SingleDot, bodies: &[SingleBody]) -> bool {
     let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
         return false;
     };
-    use crate::facts::draw_model::ExitKind;
+    use crate::facts::exits::ExitKind;
     let mut exits: Vec<_> = body.model.exit_points.iter().filter(|e| e.row == *row).collect();
     if exits.is_empty() {
         // The row plan can place a departure below the line that writes it,
@@ -1174,7 +1174,7 @@ pub(super) fn terminals(
                     .map(String::as_str)
                     != Some("None")
                 || !body.model.exit_points.iter().any(|e| {
-                    e.kind == crate::facts::draw_model::ExitKind::Continue
+                    e.kind == crate::facts::exits::ExitKind::Continue
                         && e.route
                             .last()
                             .is_some_and(|r| branch_key(r.branch) == key && r.index == arm.arm)

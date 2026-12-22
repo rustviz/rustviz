@@ -393,7 +393,7 @@ pub(super) fn connect(
                     b.row == fork
                         && cc.lane_at(&b.leg, fork) == lane
                         && b.route.as_ref().is_some_and(|r| {
-                            r.leaves_fn && r.kind == Some(crate::facts::draw_model::ExitKind::Try)
+                            r.leaves_fn && r.kind == Some(crate::facts::exits::ExitKind::Try)
                         })
                 })
                 && (px - x).abs() >= 22.0

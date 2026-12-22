@@ -78,6 +78,19 @@ impl DrawingColumns {
             .collect()
     }
 
+    /// The page's columns: each one's body (its `DefIndex`) and places.
+    pub(crate) fn places(&self) -> BTreeMap<u64, (u32, Vec<PlaceId>)> {
+        let mut out: BTreeMap<u64, (u32, Vec<PlaceId>)> = BTreeMap::new();
+        let body = |hash: &u64| self.fn_source_lines.get(hash).map(|start| start.body.index.as_u32());
+        for (&hash, places) in &self.column_places {
+            if let Some(body) = body(&hash) { out.insert(hash, (body, places.clone())); }
+        }
+        for (&hash, place) in &self.synthetic_places {
+            if let Some(body) = body(&hash) { out.entry(hash).or_insert_with(|| (body, Vec::new())).1.push(place.clone()); }
+        }
+        out
+    }
+
     pub(crate) fn get_or_alloc_fn_hash(&mut self, key: String, rap_hash_num: &mut usize) -> u64 {
         *self.functions.entry(key).or_insert_with(|| {
             let h = *rap_hash_num as u64;

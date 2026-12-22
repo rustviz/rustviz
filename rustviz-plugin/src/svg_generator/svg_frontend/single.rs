@@ -47,7 +47,8 @@ use super::*;
 use crate::svg_generator::data::BreakAlt;
 use crate::svg_generator::data::ApproxNote;
 use crate::facts::syntax_notes::{BodyAnnotation, BodyNote, SyntaxEffectKind as AnnKind, SyntaxIngredient as Ingredient};
-use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, Endpoint, BodyModel, EffectId, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
+use crate::facts::permission::Permission;
+use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, Endpoint, BodyModel, EffectId, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, PlaceBranch, Selection};
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use crate::facts::{SegmentPoint, PlaceId};
 use crate::facts::call_relationships::CallId;
@@ -918,7 +919,7 @@ impl SingleBody {
     /// path from the panic's, and stays.
     pub(super) fn vacuous_exit(&self, exit: Exit) -> bool {
         self.sole_return && exit == Exit::Return
-            && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::draw_model::ExitKind::Diverge)
+            && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::exits::ExitKind::Diverge)
     }
 
     /// vfix14a2 (NC5): the D10 condition of a `break` (`exit`, written on
@@ -957,7 +958,7 @@ impl SingleBody {
     /// row's exits of its kind it is isn't known (`exit_words` holds the
     /// row's exits when it has several of a kind): "one of the `break`s".
     pub(super) fn row_exit_text(&self, exit: Exit, row: usize) -> String {
-        use crate::facts::draw_model::ExitKind;
+        use crate::facts::exits::ExitKind;
         let kind = match exit {
             Exit::BreakLoop | Exit::BreakBlock => ExitKind::Break,
             Exit::Continue => ExitKind::Continue,
@@ -989,8 +990,8 @@ fn ends_differ(ends: &[&crate::facts::ScopeEnd]) -> bool {
 /// its row: its kind, where it goes, and its arm's test where that arm is
 /// an `if` on a plain boolean place (the place as written, and its value).
 pub(crate) struct ExitWords {
-    kind: crate::facts::draw_model::ExitKind,
-    target: crate::facts::draw_model::exits::ExitTarget,
+    kind: crate::facts::exits::ExitKind,
+    target: crate::facts::exits::ExitTarget,
     test: Option<(String, bool)>,
 }
 
@@ -1093,7 +1094,7 @@ impl SingleBody {
     /// has another exit of its kind (`exit_words`), said on `row` (the row
     /// the caller names it on) and its written column.
     fn exit_words_at(&self, at: Option<(usize, usize)>, row: usize) -> Option<(String, Option<(LoopExitKind, usize)>)> {
-        use crate::facts::draw_model::{exits::ExitTarget, ExitKind};
+        use crate::facts::exits::{ExitTarget, ExitKind};
         let at = at?;
         let w = self.exit_words.get(&at)?;
         let col = at.1;
@@ -1120,8 +1121,8 @@ impl SingleBody {
 /// selects its innermost arm where that arm is an `if` on a plain boolean
 /// place ("If c is true and the function returns through the `return` at
 /// L107:C23"). Other exits keep `Exit::condition`'s row-only words.
-pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::draw_model::exits::ExitPoint]) -> BTreeMap<(usize, usize), ExitWords> {
-    use crate::facts::draw_model::ExitKind;
+pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::exits::ExitPoint]) -> BTreeMap<(usize, usize), ExitWords> {
+    use crate::facts::exits::ExitKind;
     use rustc_hir::{ExprKind, UnOp};
     // (The tested place of an `if`'s arm, as written, and whether that arm
     // runs when it is true.)
@@ -1170,10 +1171,10 @@ pub(crate) struct BreakValue {
 /// that switch is itself inside the `break`.
 pub(crate) fn break_values<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts,
-    points: &[crate::facts::draw_model::exits::ExitPoint],
+    points: &[crate::facts::exits::ExitPoint],
 ) -> BTreeMap<rustc_middle::mir::Location, BreakValue> {
     let mut out: BTreeMap<rustc_middle::mir::Location, BreakValue> = BTreeMap::new();
-    for p in points.iter().filter(|p| p.kind == crate::facts::draw_model::ExitKind::Break) {
+    for p in points.iter().filter(|p| p.kind == crate::facts::exits::ExitKind::Break) {
         for &at in &p.own {
             if out.get(&at).is_some_and(|v| v.size <= p.own.len()) { continue; }
             let test = crate::facts::draw_model::bool_test(tcx, body, facts, at.block, true)
@@ -1385,7 +1386,7 @@ pub(crate) fn exit_scope_locals(
 
 /// The permission a cell shows (`draw_model`'s rule, which is private).
 fn permission_of(cell: crate::facts::table::RowCell<'_>) -> Permission {
-    crate::facts::draw_model::Drawn::of(cell).permission()
+    crate::facts::permission::Drawn::of(cell).permission()
 }
 
 /// The adapter for annotation lookup: every boundary's HIR ancestry.
@@ -1650,7 +1651,7 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
 /// can't be reached from the start without running that `return`'s own
 /// code (its `_0 = …` store): `fn f(b: Box<String>) -> String { return *b; }`.
 fn sole_return(body: &rustc_middle::mir::Body<'_>, model: &BodyModel) -> bool {
-    use crate::facts::draw_model::ExitKind;
+    use crate::facts::exits::ExitKind;
     use rustc_middle::mir::{TerminatorKind, START_BLOCK};
     let mut exits = model.exit_points.iter().filter(|e| matches!(e.kind, ExitKind::Return | ExitKind::Try));
     let (Some(only), None) = (exits.next(), exits.next()) else { return false };
@@ -4591,7 +4592,7 @@ fn scope_end_binds(body: &SingleBody, place: &crate::facts::draw_model::PlaceMod
 /// `continue` ends only the locals declared inside what it leaves
 /// (`exit_scope_locals`); past it, the place's scope goes on.
 fn leaves_scope(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, end: &crate::facts::ScopeEnd) -> bool {
-    use crate::facts::draw_model::point_locations;
+    use crate::facts::point_locations;
     if !end.inputs.iter().any(|i| matches!(i, crate::facts::ScopeInput::Exit(_))) { return false; }
     // (An exit whose terminal leaves the function leaves every scope; the
     // callsite of a macro's `?` is its `break`'s too, so its locals don't
@@ -4634,7 +4635,7 @@ fn scope_occurrences(model: &BodyModel, b: &ModelBoundary) -> BTreeSet<crate::fa
 /// itself, or the input of a drop that runs on that exit alone (then the
 /// exit is that drop occurrence's).
 fn end_exits(model: &BodyModel, end: &crate::facts::ScopeEnd) -> BTreeSet<rustc_middle::mir::Location> {
-    use crate::facts::draw_model::point_locations;
+    use crate::facts::point_locations;
     end.inputs.iter().filter_map(|input| match input {
         crate::facts::ScopeInput::Exit(point) => Some(point_locations(*point)[0]),
         _ => None,
@@ -4654,7 +4655,7 @@ fn exit_terminal_binds(body: &SingleBody, b: &ModelBoundary, end: &crate::facts:
 
 /// Whether `b`'s own MIR point is one of an exit's locations.
 fn exit_point_binds(b: &ModelBoundary, exits: &BTreeSet<rustc_middle::mir::Location>) -> bool {
-    b.structure == "fn_exit" && b.point.is_some_and(|p| crate::facts::draw_model::point_locations(p).iter().any(|l| exits.contains(l)))
+    b.structure == "fn_exit" && b.point.is_some_and(|p| crate::facts::point_locations(p).iter().any(|l| exits.contains(l)))
 }
 
 /// Task C (S4 structured): drop a bare scope end beside the same exit's full one.
@@ -8274,7 +8275,7 @@ fn inherited_lenders(body: &SingleBody, table: &StateTable, place: &crate::facts
             if targets.is_empty() { return None; }
             let from_pos = place.cell_after.get(&(lane.to_owned(), *from)).and_then(|&c| body.model.cell_ref_pos(c));
             let end_pos = place.cell_after.get(&(leg.to_owned(), rows.end)).and_then(|&c| body.model.cell_ref_pos(c))
-                .or_else(|| place.cell_before.get(&(leg.to_owned(), rows.end)).copied().map(crate::facts::draw_model::exec::ExecPos::from));
+                .or_else(|| place.cell_before.get(&(leg.to_owned(), rows.end)).copied().map(crate::facts::exec::ExecPos::from));
             if place.boundaries.iter().any(|b| b.structure != "fn_entry" && on_path(&b.leg)
                 && match (from_pos, body.model.boundary_pos(b)) {
                     (Some(fp), Some(bp)) => b.row != *from && body.model.exec_order.strictly_acyclic_reaches(fp, bp)
@@ -8966,14 +8967,14 @@ pub(super) fn slant_permission(
     // never does.)
     let fork = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref()).and_then(|a| place.plan.branches.get(&a.branch)).and_then(|b| b.fork);
     if let Some(cell) = arm_entry_cell(body, table, place, lane).filter(|_| fork == Some(rows.start) && state.has_value()) {
-        let own = crate::facts::draw_model::Drawn::of(Ok(cell)).permission();
+        let own = crate::facts::permission::Drawn::of(Ok(cell)).permission();
         return Permission { shared: own.shared, mutable: own.mutable, reserved: own.reserved, ..state.clone() };
     }
     if !(state.shared || state.mutable) { return state.clone(); }
     let StrokeCells { cells, dead, .. } = stroke_cells(body, table, place, lane, rows, state, false);
     if dead.is_empty() || cells.is_empty() { return state.clone(); }
     let live: Vec<Permission> = cells.iter().map(|(_, c)| {
-        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        let mut drawn = crate::facts::permission::Drawn::of(Ok(c));
         drawn.lent.retain(|(loan, _)| !dead.contains(loan));
         drawn.permission()
     }).collect();
@@ -8999,7 +9000,7 @@ pub(super) fn arm_stroke_permission(
     let live = live?;
     if !(state.shared || state.mutable) || cells.is_empty() { return Some(state.clone()); }
     let kept: Vec<Permission> = cells.iter().map(|(_, c)| {
-        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        let mut drawn = crate::facts::permission::Drawn::of(Ok(c));
         drawn.lent.retain(|(loan, _)| live.contains(loan));
         drawn.permission()
     }).collect();
@@ -9087,7 +9088,7 @@ fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
 /// txfix29 C019: `place` has a value on no lane on `row` and gets one on a
 /// later row: a binding whose `let` hasn't finished (or not started).
 pub(super) fn unbound_yet(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
-    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::draw_model::Permission>| iv.state.init.has_value();
+    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::permission::Permission>| iv.state.init.has_value();
     !place.legs.values().flatten().filter(valued).any(|iv| iv.from <= row && row <= iv.to)
         && place.legs.values().flatten().filter(valued).any(|iv| iv.from > row)
 }
@@ -10351,7 +10352,7 @@ fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bo
     // whichever matches.)
     let transfers = &body.model.transfers;
     let reach = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| body.model.exec_order.acyclic_reaches(
-        crate::facts::draw_model::exec::ExecPos::from(a), crate::facts::draw_model::exec::ExecPos::from(b));
+        crate::facts::exec::ExecPos::from(a), crate::facts::exec::ExecPos::from(b));
     transfers.iter().any(|t| t.pattern_alternative && t.at == at && transfers.iter()
         .any(|u| u.pattern_alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination
             && !reach(u.at, t.at) && !reach(t.at, u.at)))
@@ -11988,9 +11989,9 @@ impl<'a> Ctx<'a> {
             // (Two `break`s written on the row: the one whose code makes
             // this record, by its column (cn2 F7); say nothing if unknown.)
             let breaks: Vec<_> = self.body.model.exit_points.iter()
-                .filter(|e| e.kind == crate::facts::draw_model::ExitKind::Break && e.written.0 == at).collect();
+                .filter(|e| e.kind == crate::facts::exits::ExitKind::Break && e.written.0 == at).collect();
             let path = if breaks.len() > 1 {
-                let own = |e: &&crate::facts::draw_model::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
+                let own = |e: &&crate::facts::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
                     .any(|l| l == x));
                 match breaks.iter().copied().find(own) {
                     Some(e) => format!("on the path through the `break` at L{}:C{}", crate::row_space::shown_line(at), e.written.1),
@@ -12006,7 +12007,7 @@ impl<'a> Ctx<'a> {
                 // Short circuiting inside a break may store a constant
                 // without executing the call on the other operand.
                 for exit in &self.body.model.exit_points {
-                    if exit.kind==crate::facts::draw_model::ExitKind::Break && exit.own.contains(&call) {
+                    if exit.kind==crate::facts::exits::ExitKind::Break && exit.own.contains(&call) {
                         stores.extend(self.body.flow.defs(l).filter(|at|exit.own.contains(at)));
                     }
                 }
@@ -12273,7 +12274,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn cell_before_at(&self, leg: &Leg, row: usize, target_pos: Option<crate::facts::draw_model::exec::ExecPos>) -> Option<ObservedCell<'a>> {
+    fn cell_before_at(&self, leg: &Leg, row: usize, target_pos: Option<crate::facts::exec::ExecPos>) -> Option<ObservedCell<'a>> {
         let col = self.column_key();
         if let Some(&pt) = self.place.cell_before.get(&(leg.to_owned(), row)) {
             if let Some(obs) = self.table.row_plan_cell(self.body.function, col, pt) {
@@ -13326,7 +13327,7 @@ impl<'a> Ctx<'a> {
                 if change.moved && !change.replaces_moved && !change.test_moved
                     && branch.and_then(|b| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(b)))
                         .is_some_and(|at| self.body.model.exit_points.iter().any(|exit|
-                            exit.kind == crate::facts::draw_model::ExitKind::Return && exit.own.contains(at))) {
+                            exit.kind == crate::facts::exits::ExitKind::Return && exit.own.contains(at))) {
                     return format!("Within this return expression, a branch may move {n}, so it can't be used after this join");
                 }
                 if change.test_moved || change.replaces_moved {
@@ -13469,7 +13470,7 @@ impl<'a> Ctx<'a> {
                         _ => o.row > b.row,
                     }
                     && o.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint)))
-                .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
                 .map(|o| o.row).unwrap_or(usize::MAX);
             // (A row's contents can hold one incoming path's only, the
             // entry row's: their union up to the next new value.)
@@ -13552,7 +13553,7 @@ impl<'a> Ctx<'a> {
             .or_else(|| self.place.plan.lanes.values().filter(|l| l.spans.iter().any(|sp| sp.jump && sp.to == b.row))
                 .flat_map(|l| &l.spans).filter(|sp| !sp.jump && sp.from <= b.row && b.row < sp.to).min_by_key(|sp| b.row - sp.from).map(|sp| sp.state.clone()));
         // (The cell at the target, where it agrees with the merged state.)
-        let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::draw_model::Drawn::of(Ok(c)).permission().init == m.init));
+        let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::permission::Drawn::of(Ok(c)).permission().init == m.init));
         // (fubatch4 item 5: a `while let` scrutinee's temporary is dropped
         // on the test's false edge and at each pass's end before those edges
         // meet the `break`s, which dropped it before they jumped. The merged

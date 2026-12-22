@@ -32,7 +32,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::*;
-use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, EndEndpoint, EndReason, Lender, ModelBoundary, Permission};
+use crate::facts::permission::Permission;
+use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, EndEndpoint, EndReason, Lender, ModelBoundary};
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
 use crate::svg_generator::hover_messages as hm;

@@ -634,7 +634,7 @@ fn evaluate_boundary_dot<'a>(
     let path_end = place.boundaries.iter().find(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
     let exit_id = path_end.and_then(|o| o.route.as_ref()).and_then(|r| r.written).and_then(|w| place.cells.exit_written(w))
         .or_else(|| path_end.and_then(|_| place.cells.exits.iter()
-            .find(|(_, e)| e.kind == crate::facts::draw_model::ExitKind::Diverge && e.row == b.row).map(|(id, _)| *id)));
+            .find(|(_, e)| e.kind == crate::facts::exits::ExitKind::Diverge && e.row == b.row).map(|(id, _)| *id)));
     let wording = crate::facts::draw_model::cells::exit_wording(&place.cells, plan, &crate::facts::draw_model::cells::ExitMark {
         leg: &b.leg, row: b.row, after_join: b.after_join.as_ref(), path_ends: path_end.is_some(), written_exit,
         own_continues: continues, exit: exit_id });
@@ -1500,8 +1500,8 @@ fn attach_column_returns_and_release_notes(
             // A matching pattern doesn't imply that a later ? returned
             // early. The residual arm owns this release's successor.
             if let Some(exit) = body.model.exit_points.iter().find(|x|
-                x.kind == crate::facts::draw_model::ExitKind::Try
-                && x.target == crate::facts::draw_model::exits::ExitTarget::Return
+                x.kind == crate::facts::exits::ExitKind::Try
+                && x.target == crate::facts::exits::ExitTarget::Return
                 && end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::Chain)
                 && end.occurrence.successor.is_some_and(|to| x.own.iter().any(|loc| loc.block == to.block && loc.statement_index >= to.statement_index))) {
                 let (line, col) = exit.written;
@@ -2524,14 +2524,14 @@ fn prepare_lane_spans(
     // (bk1 W6: a struct or tuple every field of which was moved out
     // holds nothing usable and nothing to drop (`let (a, b) = pair;`,
     // E0382 on any use of `pair`; MIR never drops it): its line ends
-    // at the move, as 2.x's `trunk_ends_at_fields` ends it (D15/D29:
+    // at the move, as 2.x ends it (D15/D29:
     // a line ends where its value ends). Its scope end is still a
     // dot.)
     if matches!(rap, ResourceAccessPoint::Struct(s) if !s.is_box) {
         let emptied = |sp: &crate::facts::draw_model::LaneSpan| !sp.jump && sp.state.init == crate::facts::table::Init::Partly
             && stroke_cell(body, &vd.state_table, place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                 .is_some_and(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
-                    && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(&vd.state_table, body.function, &cell.place, &|p| obs.related(p))));
+                    && obs.cell.ok().is_some_and(|cell| vd.state_table.emptied_by_fields(body.function, &cell.place, &|p| obs.related(p))));
         if let Some(check) = cell_check.as_mut() {
             check.cx.undrawn.extend(spans.iter().filter(|sp| emptied(sp)).map(|sp| (lane.clone(), sp.from, sp.to, "fields_all_moved")));
         }
@@ -3596,7 +3596,7 @@ fn draw_column_entry_and_exit_slants(
             let mut ends = place.boundaries.iter().filter(|b| {
                 b.row == *row && b.structure == "fn_exit" && cc.lane_at(&b.leg, b.row) == *lane
                     && b.route.as_ref().is_some_and(|r| r.leaves_fn
-                        && r.kind == Some(crate::facts::draw_model::ExitKind::Try))
+                        && r.kind == Some(crate::facts::exits::ExitKind::Try))
             }).flat_map(|b| b.sites.iter().copied());
             let site = ends.next()?;
             ends.next().is_none().then_some(site)
@@ -7523,10 +7523,6 @@ fn finalize_dots_and_render_arrows(
         ensure_owner_entry(output, -1);
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
             r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
-    }
-    // Additional V2 marks use the same row centres as the column dots.
-    if v2 {
-        rctx.v2_rows=rs.display.iter().map(|(source,svg)|(source.0,(svg_rows.panel_line(*svg).0,get_y_axis_pos(svg.0)+5))).collect();
     }
     (bottom.max(painted.ceil() as i64), right)
 }

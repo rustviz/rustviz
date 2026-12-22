@@ -265,7 +265,7 @@ pub(crate) fn owner_segment_of<'a>(
         && !arm
         && cell.init == Init::Partly
         && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. }))
-        && trunk_ends_at_fields(table, fn_line, &cell.place, cell_for)
+        && table.emptied_by_fields(fn_line, &cell.place, cell_for)
     {
         return None;
     }
@@ -1580,23 +1580,6 @@ pub(crate) fn reference_segment(
         };
     }
     (if mutable { full } else { partial }, unrestricted)
-}
-
-/// Once every field has been moved, field columns can show their own ends.
-pub(crate) fn trunk_ends_at_fields<'a>(
-    table: &StateTable,
-    function: FunctionStart,
-    place: &crate::facts::PlaceId,
-    cell_for: &impl Fn(&crate::facts::PlaceId) -> Option<&'a Cell>,
-) -> bool {
-    let fields = table.fields_of(function, place);
-    !fields.is_empty()
-        && table.fields_complete(function, place)
-        && fields.iter().all(|field| {
-            cell_for(field)
-                .is_some_and(|cell| cell.init == Init::Moved && table.has_move(function, field, cell))
-                || trunk_ends_at_fields(table, function, field, cell_for)
-        })
 }
 
 /// Describe moved fields using their states at this segment's boundary.

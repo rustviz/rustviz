@@ -1051,6 +1051,13 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
+pub(crate) fn point_locations(point: SegmentPoint) -> Vec<Location> {
+    match point {
+        SegmentPoint::Before(l) | SegmentPoint::After(l) => vec![l],
+        SegmentPoint::Edge { from, to } => vec![from, to],
+    }
+}
+
 pub(crate) type SyntheticCleanup = BTreeMap<(Location, PlaceId), BTreeMap<SegmentPoint, TempRemainder>>;
 
 /// The borrow-checker's state of a compiler place with a synthetic column.

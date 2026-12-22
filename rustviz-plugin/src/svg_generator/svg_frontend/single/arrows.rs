@@ -1651,7 +1651,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                 // `one_transfer`'s `source_stores`.)
                 && r.call.is_some() && (r.loan.is_some_and(|l| loans.contains(&l))
                     || recs.iter().any(|issue| crate::facts::draw_model::one_transfer(issue, r))))
-            .min_by_key(|r| (body.model.record_pos(r).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| body.model.exec_order.key(p)), arrow_row(&r.arrow)))
+            .min_by_key(|r| (body.model.record_pos(r).map_or(crate::facts::exec::ExecKey::MAX, |p| body.model.exec_order.key(p)), arrow_row(&r.arrow)))
             .map(|r| arrow_row(&r.arrow))
             // (bkfix 15: a method receiver's borrow whose call-row
             // record isn't drawn names that call's row itself.)
@@ -1661,7 +1661,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                     (Some(a), Some(b)) => call_row != *made_row && body.model.exec_order.strictly_can_reach(a, b),
                     _ => call_row > *made_row,
                 };
-                after.then(|| (r.receiver_call_at.map_or(crate::facts::draw_model::exec::ExecKey::MAX, |at| body.model.exec_order.key(at)), call_row))
+                after.then(|| (r.receiver_call_at.map_or(crate::facts::exec::ExecKey::MAX, |at| body.model.exec_order.key(at)), call_row))
             }).min().map(|(_, row)| row))).flatten();
         let kind = LoanKind::from_fact(kind);
         let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: kind.exclusive() });
@@ -2045,7 +2045,7 @@ fn build_transfer_or_borrow_event<'b>(
                         if *rr == row || !l.place().is_some_and(|p| places.contains(p)) { return false; }
                         let rel_pos = body.model.record_pos(rec)
                             .or_else(|| rec.ends.iter().filter_map(|&e| body.model.ends.get(e))
-                                .map(|e| crate::facts::draw_model::exec::ExecPos::from(e.occurrence.at)).next());
+                                .map(|e| crate::facts::exec::ExecPos::from(e.occurrence.at)).next());
                         match (call_pos.is_empty(), rel_pos) {
                             (false, Some(rp)) => call_pos.iter().any(|&cp| body.model.exec_order.strictly_can_reach(cp, rp)),
                             _ => *rr > row,

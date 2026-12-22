@@ -404,6 +404,7 @@ pub(crate) fn render_svg(
             })
             .collect(),
     );
+    ctx.rows.clone_from(&visualization_data.rows);
     let (timeline_panel_string, max_width, min_height) = if visualization_data.rows.is_some() {
         timeline_panel::render_timeline_panel(visualization_data, ctx)
     } else {

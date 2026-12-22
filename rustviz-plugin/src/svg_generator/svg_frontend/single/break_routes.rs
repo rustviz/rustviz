@@ -1,7 +1,8 @@
 //! A break can be the only path to the use beyond a loop. A separate
 //! assignment on the back edge does not supply that use.
 use super::*;
-use crate::facts::draw_model::{branch_key, exits::ExitTarget, ExitKind};
+use crate::facts::exits::{ExitTarget, ExitKind};
+use crate::facts::draw_model::branch_key;
 
 type Point = (f64, f64);
 

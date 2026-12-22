@@ -15,7 +15,8 @@ pub(crate) struct RenderCtx {
     /// Function tokens actually linked in the source panel. Failure to
     /// read the source leaves all fallback glyphs in place.
     pub(crate) source_functions: Option<std::collections::HashSet<u64>>,
-    pub(crate) v2_rows:BTreeMap<usize,(usize,i64)>,
+    /// The figure's rows, once the code panel is laid out.
+    pub(crate) rows: Option<crate::row_space::SvgRows>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
     pub(crate) bindings: BindingNameCache,
     /// Single-source body models for the crate (replaces `single::BODIES`).

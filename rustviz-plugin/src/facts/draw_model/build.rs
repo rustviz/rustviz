@@ -4735,7 +4735,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
 struct ExitPlan {
     exec_order: exec::ExecOrder,
     exit_points: Vec<exits::ExitPoint>,
-    drawn_rows: exec::DrawnRows,
+    drawn_rows: drawn_rows::DrawnRows,
 }
 
 /// Stage 11: builds `ExecOrder`, computes exit points and sample routes, annotates
@@ -4888,22 +4888,22 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
         }
         _ => sample.row,
     };
-    let row_inputs: Vec<exec::RowInput> = routed.iter().filter_map(|r| {
+    let row_inputs: Vec<drawn_rows::RowInput> = routed.iter().filter_map(|r| {
         let sample = &samples[r.sample];
         let at = point_locations(sample.output).first().copied()?;
-        Some(exec::RowInput { key: exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) }, point: sample.output,
+        Some(drawn_rows::RowInput { key: drawn_rows::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) }, point: sample.output,
             preferred: preferred_row(sample), route: leg_label(&r.route), pinned: None,
             capture: facts.capture.contains(&at), exempt: facts.floor_exempt.contains(&at) })
     }).collect();
     // (An exit's tail is pinned to the row its departure is drawn on.)
-    let departure_row = |e: &exits::ExitPoint, rows: &BTreeMap<exec::ObservationKey, usize>| e.departure_samples.iter()
-        .filter_map(|&s| rows.get(&exec::ObservationKey { sample: s, exit: None })).max().copied();
-    let drawn_rows = exec::DrawnRows::place(&exec_order, row_inputs, |input, rows| {
+    let departure_row = |e: &exits::ExitPoint, rows: &BTreeMap<drawn_rows::ObservationKey, usize>| e.departure_samples.iter()
+        .filter_map(|&s| rows.get(&drawn_rows::ObservationKey { sample: s, exit: None })).max().copied();
+    let drawn_rows = drawn_rows::DrawnRows::place(&exec_order, row_inputs, |input, rows| {
         let e = &exit_points[input.key.exit? as usize];
         Some(departure_row(e, rows).unwrap_or(e.row))
     });
     for e in &mut exit_points {
-        if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(exec::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
+        if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(drawn_rows::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
     }
     if debug().route_dump {
         let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
@@ -4934,7 +4934,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
         }
         for r in &routed {
             let s = &samples[r.sample];
-            let key = exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
+            let key = drawn_rows::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
             let old = canonical_sample_leg(s, r.sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
             eprintln!("RV3_OBS {} {:?} {:?} topo {:?} raw [{}] route [{}] exit {} pref {} drawn {} old [{}]{}", r.sample, s.output, s.boundary, exec_order.key(s.output),
                 leg_label(&s.leg), leg_label(&r.route), r.exit.map_or("-".to_owned(), |e| e.0.to_string()), preferred_row(s),

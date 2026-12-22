@@ -536,7 +536,7 @@ impl<'a> Ctx<'a> {
                     let next = whole.then(|| points.iter().filter(|o| o.state.is_some() && match (b_pos, self.body.model.observation_pos(o)) {
                             (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.acyclic_reaches(bp, op),
                             _ => o.row > b.row,
-                        }).min_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row)))
+                        }).min_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row)))
                         .flatten().and_then(|o| self.table.row_plan_cell(self.body.function, self.column_key(), SegmentPoint::Before(o.at?)))
                         .and_then(|o| o.cell.ok());
                     match next {
@@ -709,7 +709,7 @@ impl<'a> Ctx<'a> {
                     Some((_, true) | (Init::Partly, _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
                         {
                             let moved=self.place.locals.iter().find_map(|l|self.body.selection.removed.get(l)).filter(|(loc,_)|{
-                                let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::draw_model::ExitKind::Break);
+                                let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::exits::ExitKind::Break);
                                 let points=breaks.flat_map(|e| e.departure.iter().map(|(from,_)|*from)).collect::<Vec<_>>();
                                 !points.is_empty() && points.iter().all(|&at|self.body.model.exec_order.dominates(*loc,at))
                             });
@@ -847,8 +847,8 @@ impl<'a> Ctx<'a> {
                 (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
                 _ => o.row < b.row,
             }).collect();
-            before_obs.sort_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row));
-            let mut from: Option<(usize, Option<crate::facts::draw_model::exec::ExecPos>)> = None;
+            before_obs.sort_by_key(|o| (self.body.model.observation_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row));
+            let mut from: Option<(usize, Option<crate::facts::exec::ExecPos>)> = None;
             for o in before_obs {
                 if !maybe(&o) { from = None; } else if from.is_none() { from = Some((o.row, self.body.model.observation_pos(o))); }
             }
@@ -1674,7 +1674,7 @@ impl<'a> Ctx<'a> {
                             (Some(bp), Some(op)) => self.body.model.exec_order.can_reach(bp, op),
                             _ => o.row >= b.row,
                         })
-                    .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::draw_model::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
+                    .min_by_key(|o| (self.body.model.boundary_pos(o).map_or(crate::facts::exec::ExecKey::MAX, |p| self.body.model.exec_order.key(p)), o.row))
                     .map(|o| o.row)
                     .filter(|&at| at != b.row);
                 if let (Some(t), Some(_)) = (staged_from, assigned_at) {
@@ -6050,7 +6050,7 @@ impl<'a> Ctx<'a> {
                 // later, `*a = 2` after `r = &mut y`, keeps its access
                 // through the original loan, #1625.)
                 let end_pos = self.body.model.boundary_pos(b)
-                    .unwrap_or_else(|| crate::facts::draw_model::exec::ExecPos::from(end.occurrence.at));
+                    .unwrap_or_else(|| crate::facts::exec::ExecPos::from(end.occurrence.at));
                 let used_later = self.place.boundaries.iter().any(|o| {
                     let later = match self.body.model.boundary_pos(o) {
                         Some(op) => o.row != b.row && self.body.model.exec_order.strictly_can_reach(end_pos, op),
@@ -8458,7 +8458,7 @@ impl<'a> Ctx<'a> {
                 .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == Init::Partly)
                 .find_map(|sp| stroke_cell(self.body, self.table, self.place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                     .filter(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
-                        && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(self.table, self.body.function, &cell.place, &|p| obs.related(p)))));
+                        && obs.cell.ok().is_some_and(|cell| self.table.emptied_by_fields(self.body.function, &cell.place, &|p| obs.related(p)))));
             if let Some(cell) = all_moved.and_then(|obs| obs.cell.ok()) {
                 let moved = cell.parts.as_ref().map(|p| p.moved.clone()).unwrap_or_default();
                 if !moved.is_empty() { lines.push(hm::state_fields_all_moved(name, &moved)); }

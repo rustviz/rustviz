@@ -15,7 +15,7 @@ mod components;
 mod classify;
 mod exit_dot;
 use exit_dot::{BoundExit, ExitCause, ExitDot};
-mod marks;
+pub(crate) mod marks;
 mod plan;
 mod replay;
 mod svg;

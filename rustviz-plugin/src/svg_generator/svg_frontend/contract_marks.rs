@@ -14,7 +14,8 @@
 //! a merged mark's handles, one record each).
 
 use super::*;
-use crate::facts::draw_model::{BranchId, Leg, Permission};
+use crate::facts::permission::Permission;
+use crate::facts::draw_model::{BranchId, Leg};
 use rustc_middle::mir::{BasicBlock, Location};
 
 /// What a mark stands for, by model identity (`data-rv-mark`, one token).

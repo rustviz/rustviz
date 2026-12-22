@@ -1,7 +1,7 @@
 //! Carry the identity of an early terminal into the independent verifier.
 //! A line can contain more than one exit, logical place or body.
 use super::*;
-use crate::facts::draw_model::ExitKind;
+use crate::facts::exits::ExitKind;
 use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
 
 impl Plan<'_> {

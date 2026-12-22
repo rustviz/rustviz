@@ -2,7 +2,8 @@
 //! The exit and the commit have distinct legs on the same display row.
 //! The nested release identifies the guard arm the residual leaves.
 use super::*;
-use crate::facts::draw_model::{ExitKind, PlaceModel};
+use crate::facts::exits::ExitKind;
+use crate::facts::draw_model::PlaceModel;
 
 pub(super) struct Port {
     branch: BranchId,

@@ -1,6 +1,7 @@
 //! A body as a plain graph, for `lines`.
 use super::lines::{Column, Graph, Kind, Mark, Node};
-use crate::facts::draw_model::{exits::{ExitPoint, ExitTarget}, Drawn};
+use crate::facts::exits::{ExitPoint, ExitTarget};
+use crate::facts::permission::Drawn;
 use crate::facts::graph::View;
 use crate::facts::rows::Rows;
 use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
@@ -109,7 +110,7 @@ impl States<'_> {
         let held = !loans.is_empty();
         if !p.has_value() || (p.reference_live == Some(false) || behind_dead) && !held { return none(); }
         // Emptied field by field, it holds nothing any more.
-        if p.init == Init::Partly && crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(self.table, self.function, place,
+        if p.init == Init::Partly && self.table.emptied_by_fields(self.function, place,
             &|field| self.cell(field, false, at).and_then(|c| c.cell.ok())) { return none(); }
         // A value stored for a variable whose `let` isn't done yet.
         let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
