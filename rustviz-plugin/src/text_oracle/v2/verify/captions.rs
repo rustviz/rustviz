@@ -61,7 +61,7 @@ impl Label{
             Self::Static{name,mutable,..}=>format!("{name}, {} static", if *mutable{"mutable"}else{"immutable"}),
             Self::Temporary{ty,..}=>if let Some(t)=ty{format!("A temporary value of type {t}.")}else{"A temporary value with no variable name.".into()},
             Self::Holding{place,ty,arm,..}=>{
-                let start=arm.as_ref().map_or(String::new(),|s|format!("In {s}, "));
+                let start=arm.as_ref().map_or(String::new(),|s|if s=="the loop exit" {"After the loop, ".into()}else{format!("In {s}, ")});
                 let here=if arm.is_none(){" here"}else{""};
                 let action=match place.ty{
                     Category::SharedRef=>"holds an immutable reference".into(),
@@ -92,6 +92,7 @@ impl Label{
             Self::Function{name,..}=>name.clone(),
             Self::Arm{inactive:Some(Inactive::Skips(other)),..}=>format!("This path skips {other}."),
             Self::Arm{inactive:Some(Inactive::Outside),arm,..}=>format!("This line skips code outside {arm}."),
+            Self::Arm{arm,name,..} if arm=="the loop exit"=>format!("This line tracks {name} after the loop."),
             Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
             Self::Column{place,mutable,arg,bracket,source,shadow,permission,declaration,lender,..}=>{
                 let mut name=place.name.clone();

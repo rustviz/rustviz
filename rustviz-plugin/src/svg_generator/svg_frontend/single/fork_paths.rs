@@ -182,7 +182,8 @@ pub(super) fn split(
         return;
     };
     let x = last.1.x1;
-    let y = if start == cut { top - 16 } else { top };
+    // (Received and moved on one row, the two ways part at that one dot.)
+    let y = top;
     let bottom = last.1.y2;
     let r = x + 20.;
     if bottom - y < 40 || r + 6. > rs.width as f64 {
@@ -206,12 +207,7 @@ pub(super) fn split(
     entry.sites.1 = last.5 .0;
     let mut exit = make(low, base);
     exit.sites.0 = last.5 .1;
-    let mut segments = vec![entry, exit];
-    if start == cut {
-        let target = (x, top as f64);
-        rs.strokes.push((fork, target));
-        segments.push(make(fork, target));
-    }
+    let segments = vec![entry, exit];
     let (owner_key, is_member) = arm_panel_key(cc.data);
     rs.pending_strokes.push(PendingStroke::Arm(PendingArm {
         owner_key,

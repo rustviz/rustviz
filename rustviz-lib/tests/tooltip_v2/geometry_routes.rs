@@ -4654,14 +4654,13 @@ fn fork_path_guarded_temporary() {
                         .attribute("style")
                         .is_some_and(|s| s.contains("pointer-events: none"))
             };
-            let a = d
-                .descendants()
-                .find(|&n| adjacent(n) && (coord(n, "x2") - x).abs() < 2. && coord(n, "y2") == y)
-                .unwrap();
+            // It is received and moved on one row: both ways part at that
+            // dot, and nothing of the temporary is above it.
             assert!(d.descendants().any(|n| adjacent(n)
-                && coord(n, "x1") == coord(a, "x1")
-                && coord(n, "y1") == coord(a, "y1")
+                && (coord(n, "x1") - x).hypot(coord(n, "y1") - y) < 3.
                 && coord(n, "x2") > x + 10.));
+            assert!(!d.descendants().any(|n| adjacent(n)
+                && (coord(n, "x2") - x).abs() < 3. && coord(n, "y2") == y));
         },
     );
 }

@@ -438,9 +438,10 @@ fn break_track_not_where_the_path_stops() {
     );
 }
 
-// The payload goes on as the block's value. What it left of opt doesn't.
+// The payload goes on as the block's value. What it left of opt goes out of
+// scope after the block, and this is the only way that leads there.
 #[test]
-fn break_track_not_for_the_rest_of_a_moved_value() {
+fn break_track_for_the_rest_of_a_moved_value() {
     inspect_turn(
         "payload_exit",
         r#"fn unwrap_label(opt: Option<String>) -> String {
@@ -452,7 +453,7 @@ fn break_track_not_for_the_rest_of_a_moved_value() {
     }
 }
 "#,
-        |d| assert!(bar(d, "opt", 4)),
+        |d| assert!(!bar(d, "opt", 4)),
     );
 }
 
