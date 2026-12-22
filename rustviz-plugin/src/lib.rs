@@ -219,6 +219,19 @@ pub struct Refusal(pub String);
 /// (`portable::too_large` is the bound known beforehand).
 pub(crate) struct TooLarge;
 
+/// How many cells, columns times rows, a function's figure may have. The
+/// drawing model takes 20 to 30 KB for each: 1 GB at this size, before
+/// anything is drawn. RustViz's own largest program has 22,143.
+const MAX_CELLS: usize = 40_000;
+
+/// Leave the function out if its figure would have more than `MAX_CELLS`.
+/// Asked as soon as its columns and rows are known. (`RV3_MAX_CELLS`: a
+/// smaller bound, for tests.)
+pub(crate) fn bound_cells(columns: usize, rows: usize) {
+  let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
+  if columns * rows > bound { std::panic::panic_any(TooLarge) }
+}
+
 /// Refuse the program (see `Refusal`).
 pub fn refuse(reason: String) -> ! {
   std::panic::panic_any(Refusal(reason))
@@ -323,7 +336,7 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
       Ok(done) => return done,
       Err(payload) => payload,
     };
-    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.is_the_programs(tcx));
+    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
     let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
       portable::WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))

@@ -205,6 +205,8 @@ pub fn collect_crate(
         }));
         match r {
             Ok(b) => bodies.push(b),
+            // (No failure: the function is left out, `leaving_out_failures`.)
+            Err(e) if e.is::<crate::TooLarge>() => std::panic::resume_unwind(e),
             Err(e) => errors.push(crate::BodyFailure::caught(&func, &*e)),
         }
     }
