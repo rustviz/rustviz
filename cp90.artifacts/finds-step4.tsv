@@ -87,3 +87,38 @@ A-old20	today	1742_copy_chain_over_four_c	4,5	a,b	misleading	no-holder	a is muta
 A-old20	today	1752_several_writes_one_line	3	s	misleading	no-holder	While the immutable borrow of s lasts	
 A-old20	today	1627_closure_unique_capture	13	n	misleading	no-holder	n is mutably borrowed	
 A-old20	today	aggregate_iterator_controls_agg7	19,22	second,third,first	misleading	no-holder	second is immutably borrowed	
+B-learner	trial	refcell_guard_in_condition_nested	8	word	false	lane-after-the-row	word has no value here	the drop is on the continue, at the end of this row
+B-learner	trial	option_min_max_refs	3	iter	false	lane-without-its-condition	iter isn’t used any more	only when ? returns early
+B-learner	trial	rc_weak_parent	13	child.parent	false	type-parameter-as-result	The Weak that RefCell::new returns	it returns a RefCell
+B-learner	trial	jumps_label_leaves_game	16	rolls	misleading	after-which-loop	After the loop, rolls goes out of scope	the while loop, but the row closes the outer one
+B-old20	trial	1626_repoint_return_let_else	6-7	r	false	lane-without-its-condition	r isn’t used again with this value	only when the pattern fails (program looked at while building)
+B-old20	trial	1823_shared_ref_of_mut_hedge	35	x19	false	either-for-both	owns a Vec that borrows either a19 or b19	it holds both (program looked at while building)
+B-old20	trial	1802_letchain_mut_of_ref_local	5	r	false	lane-without-its-condition	r isn’t used any more	only when both tests hold
+B-old20	trial	1732_choose_id_two_lenders	13-14	v	misleading	one-of-two-as-both	v owns a Vec that borrows a and b	r is one of the two
+B-learner	today	mutex_guard_in_block	6-8	total	misleading	no-holder	total is borrowed immutably	
+B-learner	today	lets_else_if_borrows	8-12	long,short	misleading	no-holder	While the immutable borrow of long lasts	
+B-learner	today	maps_get_mut_question	4-5	bank	misleading	no-holder	While the mutable reborrow from L4 lasts	
+B-learner	today	option_get_or_insert_with_branch	5-9	nickname,name	misleading	no-holder	The checker stops tracking a possible mutable borrow	
+B-learner	today	iter_held_while_pushing	10-12	queue	misleading	no-holder	queue is borrowed immutably	
+B-learner	today	option_min_max_refs	18-19	temps	misleading	no-holder	While the immutable borrow of temps from L18 lasts	
+B-learner	today	threads_scope_mutates	6	s	misleading	closure-caller	s receives an immutable reference from the caller	
+B-learner	today	box_own_deref	6	self.0	misleading	returned-borrow	returns an immutable reborrow	
+B-learner	today	rwlock_read_in_block	6-8	speed	misleading	no-holder	speed is borrowed immutably	
+B-learner	today	jumps_label_leaves_game	12	lives	misleading	change-as-first-value	lives now holds an i32	
+B-learner	today	y07	4-5	v	misleading	no-holder	While the mutable borrow of v lasts	
+B-learner	today	rc_list_shared_tail	14-15	right	misleading	no-holder	While the immutable borrow of right from L14 lasts	
+B-learner	today	question_pop_and_parse	5	sum	misleading	change-as-first-value	sum now holds an i32	
+B-learner	today	rc_refcell_account	12-13	partner	misleading	no-holder	partner is borrowed immutably	
+B-learner	today	generics_stack_limit	11-21	self.items,stack	misleading	no-holder	While the mutable borrow of stack from L17 lasts	
+B-learner	today	rc_get_mut_when_alone	7-8	score	misleading	no-holder	While the mutable borrow of score from L7 lasts	
+B-old20	today	1581_nested_shared_ends	10-11	s	misleading	no-holder	s is borrowed immutably	
+B-old20	today	1626_repoint_return_let_else	6-28	a,left,right	misleading	no-holder	While the mutable borrow of a from L6 lasts	
+B-old20	today	1686_match_unused_ref	5-9	b	misleading	no-holder	The immutable borrow of *b reaches this test	
+B-old20	today	1823_shared_ref_of_mut_hedge	29-31	a18,b18	misleading	no-holder	While the mutable borrow of a18 from L29 lasts	
+B-old20	today	1686_a_while_borrow_then_move_in_else	8	n	misleading	change-as-first-value	n now holds an i32	
+B-old20	today	1686_e_nested_let_chains_body	3	v	misleading	no-holder	The immutable borrow of v reaches this test	
+B-old20	today	1726_try_block_scope_end	7	d	misleading	moved-not-said	d goes out of scope	
+B-old20	today	1732_choose_id_two_lenders	13-14	a,b	misleading	no-holder	a is mutably borrowed	
+B-old20	today	1732_ref_to_one_of_two_holders	8-13	a,x,y	misleading	no-holder	The checker stops tracking	
+B-old20	today	1782_iflet_brace_own_line	4-6	v	misleading	no-holder	While the immutable borrow of v from L4 lasts	
+B-old20	today	1802_letchain_mut_of_ref_local	4-5	a	misleading	no-holder	a is immutably borrowed	

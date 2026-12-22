@@ -3,7 +3,7 @@
 //! which events it stands for, and which points a line runs between.
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
-use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Without};
+use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
 use super::say::{Rel, Said, When};
 use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
@@ -155,7 +155,7 @@ impl<'a> Account<'a, '_> {
     }
     /// Several variables of one name can share a column: the one declared last.
     fn on_the_line<'p>(&self, places: &'p [PlaceId], line: usize) -> Option<&'p PlaceId> {
-        let row = |p: &PlaceId| self.facts.bindings.declarations.iter().find(|(_, l)| **l == p.local).map(|(id, _)| { use crate::row_space::RowOf; self.tcx.row_of(self.tcx.hir_span(*id)).0 });
+        let row = |p: &PlaceId| self.declared.get(&p.local).map(|id| { use crate::row_space::RowOf; self.tcx.row_of(self.tcx.hir_span(*id)).0 });
         places.iter().filter(|p| row(p).is_some_and(|r| r <= line)).max_by_key(|p| row(p)).or(places.first())
     }
     /// A line from a row on starts behind all the row still does, as long
@@ -292,7 +292,7 @@ impl<'a> Account<'a, '_> {
         // (A piece known only by its end: what it shows says on which side of
         // its row's own events it lies.)
         let spot = match (m.state, column.first()) {
-            (Some(s), Some(p)) if start.is_some() && spot != near && self.permission(p, name, spot, line) != s.shows && self.permission(p, name, near, line) == s.shows => near,
+            (Some(s), Some(p)) if start.is_some() && spot != near && !alike(self.permission(p, name, spot, line), s.shows) && alike(self.permission(p, name, near, line), s.shows) => near,
             _ => spot,
         };
         // The one line of a variable that no arm touches runs beside a body its
@@ -486,6 +486,14 @@ fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> String {
     if own { format!("{name} is a static from outside this program, so reading it needs unsafe.") } else { format!("{name} is a static. It lives as long as the program.") }
 }
 
+/// Two states a line shows are the same as far as both drawings tell them
+/// apart: the columns draw a value that lost a part, or that rustc refuses,
+/// like none.
+fn alike(a: Shows, b: Shows) -> bool {
+    let coarse = |s| if matches!(s, Shows::Partly | Shows::Refused) { Shows::NoValue } else { s };
+    a == b || coarse(a) == coarse(b)
+}
+
 /// An element's id without its state and number: `s@L4-5:branch_line/side1`.
 fn without_state(id: &str) -> String {
     let Some((head, tail)) = id.rsplit_once(':') else { return id.to_owned() };
@@ -570,7 +578,7 @@ pub(crate) fn write<'tcx>(
     for (id, state, text) in &elements {
         let mark = mine.get(id.as_str()).copied().or_else(|| renamed(id));
         if mark.is_none() { missing.push(id.as_str()); }
-        let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.and_then(|m| texts[m].as_deref()).unwrap_or(""));
+        let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
     // (Drawn by today's text stage, not by the drawing.)

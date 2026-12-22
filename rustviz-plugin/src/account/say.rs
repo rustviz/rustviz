@@ -726,7 +726,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn told_as(&self, l: rustc_middle::mir::Local, column: &str) -> String {
         let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
         let (Some(own), Some(at)) = (self.facts.bindings.locals.get(&l).map(|n| base(n)), self.declared_on(l)) else { return self.shown(column) };
-        let twins: Vec<_> = self.facts.bindings.declarations.values().filter(|o| **o != l && self.facts.bindings.locals.get(*o).is_some_and(|n| base(n) == own)).filter_map(|o| self.declared_on(*o)).collect();
+        let twins: Vec<_> = self.declared.keys().filter(|o| **o != l && self.facts.bindings.locals.get(*o).is_some_and(|n| base(n) == own)).filter_map(|o| self.declared_on(*o)).collect();
         if twins.is_empty() { return self.shown(column); }
         let Some(line) = self.line(at) else { return self.shown(column) };
         let rest = column.find(['.', '[']).map_or("", |i| &column[i..]);
@@ -736,7 +736,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     fn declared_on(&self, l: rustc_middle::mir::Local) -> Option<usize> {
         use crate::row_space::RowOf;
-        self.facts.bindings.declarations.iter().find(|(_, o)| **o == l).map(|(id, _)| self.tcx.row_of(self.tcx.hir_span(*id)).0)
+        self.declared.get(&l).map(|id| self.tcx.row_of(self.tcx.hir_span(*id)).0)
     }
     fn root(&self, p: &PlaceId) -> String {
         self.column_name(p.local).map_or("it".into(), |n| self.told_as(p.local, n))
@@ -1340,7 +1340,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The last row of the `let` that introduces a variable.
     fn let_ends(&self, local: rustc_middle::mir::Local) -> Option<usize> {
         use crate::row_space::RowOf;
-        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local)?;
+        let id = self.declared.get(&local)?;
         // (Only the `let` whose own pattern this is: not one around a closure or block.)
         let (_, n) = self.tcx.hir_parent_iter(*id).find(|(_, n)| !matches!(n, rustc_hir::Node::Pat(_) | rustc_hir::Node::PatField(_)))?;
         match n {
@@ -1352,7 +1352,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// In an arm of a `let`'s own value: the variable doesn't exist yet.
     fn waits(&self, e: &Event<'_>, local: rustc_middle::mir::Local) -> Option<(bool, usize)> {
         let end = self.let_ends(local).filter(|r| *r > e.row)?;
-        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local)?;
+        let id = self.declared.get(&local)?;
         let span = self.tcx.hir_parent_iter(*id).find_map(|(_, n)| match n { rustc_hir::Node::LetStmt(l) => Some(l.span), _ => None })?;
         Some((self.inside_value(e.ev, span)?, self.line(end)?))
     }
@@ -1360,7 +1360,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn made_by(&self, local: rustc_middle::mir::Local) -> Option<&'static str> {
         use crate::row_space::RowOf;
         use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
-        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local)?;
+        let id = self.declared.get(&local)?;
         let (_, Node::LetStmt(l)) = self.tcx.hir_parent_iter(*id).next()? else { return None };
         let init = l.init?;
         if init.span.from_expansion() || self.tcx.row_of(init.span).0 == self.tcx.end_row_of(init.span).0 { return None; }
@@ -1578,7 +1578,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// What can be done with a place here, as a line shows it.
     pub(super) fn permission(&self, p: &PlaceId, col: &str, spot: Spot, row: usize) -> crate::facts::marks::Shows {
         use crate::facts::marks::Shows;
-        if !matches!(self.content(p, spot, row), Some(Told::One(Content::Has)) | None) { return Shows::NoValue; }
+        match self.content(p, spot, row) {
+            Some(Told::One(Content::Has)) | None => {}
+            Some(Told::One(Content::Parts(_))) => return Shows::Partly,
+            _ => return Shows::NoValue,
+        }
         let mut kinds: Vec<(usize, bool)> = self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten())
             .filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind.is_exclusive())).collect();
         kinds.sort(); kinds.dedup();

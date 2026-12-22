@@ -44,6 +44,8 @@ pub(crate) struct Account<'a, 'tcx> {
     /// Source row -> the line number the page prints.
     pub printed: BTreeMap<usize, usize>,
     points: BTreeMap<usize, Vec<Location>>,
+    /// The binding in the source that each user variable comes from.
+    pub declared: BTreeMap<rustc_middle::mir::Local, rustc_hir::HirId>,
     pub events: Vec<Event<'a>>,
     /// Statements left out because their path has no short name.
     pub unnamed: std::cell::Cell<usize>,
@@ -57,7 +59,12 @@ pub(crate) struct Account<'a, 'tcx> {
 impl<'a, 'tcx> Account<'a, 'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, raw: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
         let body = &raw.body;
-        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
+        #[expect(clippy::disallowed_methods, reason = "sorted by its place in the source")]
+        let mut bindings: Vec<_> = facts.bindings.declarations.iter().map(|(id, l)| (id.local_id.as_u32(), *id, *l)).collect();
+        bindings.sort_by_key(|b| b.0);
+        // (Of two bindings with one variable the first counts.)
+        let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
+        let mut a = Self { tcx, body, facts, printed, declared, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

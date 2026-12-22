@@ -335,7 +335,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// `?` hands on what is inside: the variant's name, if this local is
     /// the hidden one that `?` binds.
     pub(super) fn unwrapped(&self, ev: &Ev, from: &PlaceId) -> Option<&'static str> {
-        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == from.local)?;
+        let id = self.declared.get(&from.local)?;
         if !self.tcx.hir_parent_iter(*id).take(7).any(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))) { return None; }
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
@@ -446,14 +446,14 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     fn declared_in(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
+        let Some(id) = self.declared.get(&local) else { return vec![] };
         crate::facts::enclosing_arms(self.tcx, *id, false).into_iter().map(Step::Arm).collect()
     }
 
     /// The arms a variable's pattern stands in, with those of `if let`,
     /// guards and `let … else`: without them the variable doesn't exist.
     pub(super) fn home(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
+        let Some(id) = self.declared.get(&local) else { return vec![] };
         crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().map(Step::Arm).collect()
     }
     /// The variable exists on the ways to this point.
@@ -478,7 +478,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// A variable only the compiler wrote: what `?` binds.
     pub(super) fn hidden(&self, local: rustc_middle::mir::Local) -> bool {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return false };
+        let Some(id) = self.declared.get(&local) else { return false };
         self.tcx.hir_parent_iter(*id).take(4).any(|(p, n)| matches!(n, Node::Arm(_)) && self.tcx.hir_parent_iter(p).next().is_some_and(|(_, m)|
             matches!(m, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))))
     }
