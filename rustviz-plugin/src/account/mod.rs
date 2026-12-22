@@ -22,6 +22,8 @@ mod points;
 mod say;
 mod ways;
 pub(crate) use page::write;
+#[expect(unused_imports, reason = "for the page of the new lines (j5624, j5967)")]
+pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")

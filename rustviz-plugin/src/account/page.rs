@@ -483,14 +483,23 @@ fn without_state(id: &str) -> String {
     format!("{head}{rest}")
 }
 
-/// `svg`: the finished page, for today's texts alone. `suffix`: of the
-/// file's name.
-pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: Option<&str>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts,
-    rows: Option<&crate::row_space::SvgRows>, suffix: &str,
-) {
-    let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    path.push(suffix);
+/// The texts of a page's marks.
+pub(crate) struct Texts {
+    /// `of[n]` belongs to `marks.list[n]`. Empty: there is nothing to say.
+    pub of: Vec<String>,
+    /// For the measurement: marks without a function, statements left out
+    /// because their path has no short name, marks with too many paths.
+    pub unlinked: usize,
+    pub unnamed: usize,
+    pub too_many: usize,
+}
+
+/// Every mark's text. The only way in: whoever draws a page hands over its
+/// marks, the functions it shows (`bodies`), the facts of the crate, and the
+/// line numbers the page prints (`rows`; without them no line is named).
+pub(crate) fn texts<'tcx>(
+    tcx: TyCtxt<'tcx>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
+) -> Texts {
     let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
     let mut accounts = BTreeMap::new();
     for &id in bodies {
@@ -519,6 +528,19 @@ pub(crate) fn write<'tcx>(
         texts[n] = crate::expr_visitor_utils::display_text(&texts[n]);
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
+    Texts { of: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
+}
+
+/// Writes both texts of each element into the file `RV3_ACCOUNT_OUT`.
+/// `svg`: the finished page, for today's texts alone. `suffix`: of the
+/// file's name.
+pub(crate) fn write<'tcx>(
+    tcx: TyCtxt<'tcx>, svg: Option<&str>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts,
+    rows: Option<&crate::row_space::SvgRows>, suffix: &str,
+) {
+    let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
+    path.push(suffix);
+    let Texts { of: texts, unlinked, unnamed, too_many } = texts(tcx, marks, bodies, facts, rows);
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
@@ -540,7 +562,6 @@ pub(crate) fn write<'tcx>(
         if mark.is_none() { missing.push(id.as_str()); }
         let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
     }
-    let unnamed: usize = accounts.values().map(|a| a.unnamed.get()).sum();
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
     // (Drawn by today's text stage, not by the drawing.)
     if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }
