@@ -610,4 +610,206 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Usable("o", 4, 5), Unusable("o", 9, 11), Usable("r", 9, 11), NoNotch("o", 11), Notch("r", 11)],
         ..PROGRAM
     },
+    // The pattern copies the number and moves the Box out of list. Where it
+    // doesn't match, list is Nil and has nothing to drop. There is no `else`.
+    Program {
+        id: "crfix3_if_let_no_else_label",
+        must_contain: &[("x@L8:dot", "cop"), ("rest@L8:dot", "rest"), ("rest@L10:dot", "drop")],
+        must_not_contain: &[("list@L8:dot", "else"), ("list@L11:dot", "else"), ("list@L12:dot", "Its resource is dropped"), ("list@L8:dot", "false"), ("rest@L11:dot", "Its resource is dropped")],
+        lines: &[Usable("list", 7, 8), Unusable("list", 11, 12), Unusable("rest", 10, 11), NoNotch("list", 12), NoNotch("rest", 11)],
+        ..PROGRAM
+    },
+    // The `break` leaves the block with s untouched; otherwise s moves to t,
+    // which is dropped at the block's end. So s can't be used after the block,
+    // and is dropped at the end only when it wasn't moved.
+    Program {
+        id: "crfix3_if_no_else_label",
+        must_contain: &[("s>t@L10:arrow", "s"), ("t@L12:dot", "dropped"), ("s@L8:dot", "borrow")],
+        must_not_contain: &[("s@L10:dot", "else"), ("s@L14:dot", "Its resource is dropped"), ("s@L8:dot", "moves")],
+        lines: &[Usable("s", 5, 6), Unusable("s", 12, 14), Usable("t", 10, 11), Notch("t", 12), NoNotch("s", 14)],
+        ..PROGRAM
+    },
+    // `&v` and `[0]` on the next line are one expression: first points to an
+    // element, and v is borrowed until first's last use on L8.
+    Program {
+        id: "crfix3_index_borrow_two_lines",
+        must_contain: &[("v>first@L7:arrow", "first"), ("v@L8:dot", "ends")],
+        must_not_contain: &[("v@L7:dot", "v [0]"), ("v@L7:dot", "moves"), ("v@L7:dot", "ends"), ("v@L6:dot", "ends")],
+        absent_marks: &["v>first@L6:arrow"],
+        lines: &[Usable("v", 5, 6), ReadOnly("v", 7, 8), Usable("v", 8, 9), Usable("first", 7, 8), Notch("v", 9), NoNotch("first", 9)],
+        ..PROGRAM
+    },
+    // `continue 'rows` and `break 'rows` leave both loops' bodies: j, row and i
+    // end there, and row's String is dropped. Where the inner loop runs to its
+    // end, row moves into out instead.
+    Program {
+        id: "crfix3_labeled_continue_break",
+        must_contain: &[("row@L12:dot", "push")],
+        must_not_contain: &[("row@L13:dot", "Its resource is dropped"), ("i@L9:dot", "dropped"), ("row@L11:dot", "dropped")],
+        lines: &[Notch("row", 9), Notch("row", 10), NoNotch("row", 13), NoNotch("i", 13), Unusable("row", 12, 13), Usable("row", 7, 8), Usable("out", 5, 6), Notch("out", 15)],
+        ..PROGRAM
+    },
+    // The pattern `Some(s)` over three lines moves the String to s, which is
+    // dropped at the end of its arm. With None nothing moves.
+    Program {
+        id: "crfix3_multiline_pattern_label",
+        must_contain: &[("o>s@L7:arrow", "s"), ("s@L8:dot", "dropped")],
+        must_not_contain: &[("o@L11:dot", "Its resource is dropped"), ("o@L5:dot", "moves"), ("o@L9:dot", "moves"), ("s@L7:dot", "cop")],
+        lines: &[Usable("o", 4, 5), Unusable("o", 7, 8), Unusable("o", 10, 11), Notch("s", 8), NoNotch("o", 11)],
+        ..PROGRAM
+    },
+    // Rc::clone makes a second Rc of the same String; dropping s drops that Rc
+    // only, and outer's stays usable. The s of c is a plain String.
+    Program {
+        id: "crfix3_rc_drop_note_clone_sibling",
+        must_contain: &[("s@L7:dot", "Rc is dropped"), ("s@L8:dot", "Rc is dropped"), ("s@L10:dot", "dropped"), ("o@L11:dot", "Rc is dropped")],
+        must_not_contain: &[("s@L10:dot", "Rc"), ("s@L7:dot", "String is dropped"), ("outer@L7:dot", "moves"), ("outer@L9:dot", "dropped")],
+        lines: &[Notch("s", 7), Notch("s", 8), Notch("s", 10), Notch("o", 11), NoNotch("outer", 9), Usable("outer", 6, 7)],
+        ..PROGRAM
+    },
+    // Each branch makes an Rc of its own, and drops it at the branch's end.
+    Program {
+        id: "crfix3_rc_drop_note_sibling",
+        must_contain: &[("s@L6:dot", "Rc is dropped"), ("s@L7:dot", "Rc is dropped")],
+        must_not_contain: &[("s@L6:dot", "Its resource is dropped"), ("s@L7:dot", "Its resource is dropped")],
+        lines: &[Notch("s", 6), Notch("s", 7), NoNotch("cond", 8)],
+        ..PROGRAM
+    },
+    // `return S { a: s }` moves s into the returned struct, once. Where the
+    // `if` doesn't run, s is dropped at the end of f.
+    Program {
+        id: "crfix3_return_struct_field_move",
+        must_contain: &[("s>caller@L7:arrow", "s"), ("s@L7:dot", "s"), ("s@L10:dot", "dropped")],
+        must_not_contain: &[("s@L7:dot", "Its resource is dropped"), ("s@L7:dot", "S moves"), ("s@L10:dot", "drop flag")],
+        lines: &[Usable("s", 5, 6), Usable("s", 8, 9), NoNotch("s", 7), Notch("s", 10), Arrow("s", "caller", 7)],
+        ..PROGRAM
+    },
+    // g is a guard: its drop ends the borrow of c, and c keeps its String. Each
+    // arm drops its own g once, the loop's body one g in each pass.
+    Program {
+        id: "crfix3_scope_end_refcell_arms",
+        must_contain: &[("g@L10:dot", "dropped"), ("g@L13:dot", "dropped"), ("g@L14:dot", "On each pass"), ("c@L10:dot", "ends"), ("c@L13:dot", "ends")],
+        must_not_contain: &[("g@L10:dot", "On each pass"), ("g@L13:dot", "On each pass"), ("g@L9:dot", "String inside g"), ("g@L10:dot", "String is dropped"), ("c@L9:dot", "ends")],
+        lines: &[ReadOnly("c", 8, 9), ReadOnly("c", 11, 12), Usable("c", 13, 15), Notch("g", 10), Notch("g", 13), Notch("g", 14), Notch("c", 15)],
+        ..PROGRAM
+    },
+    // The block's g is dropped once, the loop's g at the end of each pass.
+    Program {
+        id: "crfix3_scope_end_same_name_loop",
+        must_contain: &[("g@L9:dot", "dropped"), ("g@L13:dot", "dropped")],
+        must_not_contain: &[("g@L9:dot", "pass")],
+        lines: &[Usable("g", 7, 9), Usable("g", 11, 13), Notch("g", 9), Notch("g", 13)],
+        ..PROGRAM
+    },
+    // What the call makes goes into the Err or Some that is returned; it isn't
+    // the return value itself. `Some(make());` keeps nothing: the String is
+    // dropped on its own line.
+    Program {
+        id: "ctor_call_result_783",
+        must_contain: &[("String::from>caller@L7:arrow", "String::from"), ("make>caller@L17:arrow", "make"), ("(temporary)@L25:dot", "drop"), ("_w@L33:dot", "dropped")],
+        must_not_contain: &[("make>caller@L17:arrow", "copy"), ("(temporary)@L25:dot", "returned by Some")],
+        absent_marks: &["Some>", "Err>", "Ok>"],
+        lines: &[Notch("(temporary)", 25), Notch("_w", 33), Notch("_b", 33), NoNotch("x", 10)],
+        ..PROGRAM
+    },
+    // _x, _y and _p hold a Some or an Ok with the number that the call gave,
+    // not the number itself. `h()` only borrows the closure.
+    Program {
+        id: "ctor_call_value_1183",
+        must_contain: &[("one>_x@L5:arrow", "_x"), ("h>_y@L7:arrow", "_y"), ("h@L7:dot", "h")],
+        must_not_contain: &[("one>_x@L5:arrow", "_x receives the value returned by one"), ("h>_y@L7:arrow", "_y receives the value returned by h"), ("h@L7:dot", "move")],
+        absent_marks: &["Some>", "Ok>"],
+        lines: &[Usable("h", 6, 10), Usable("_x", 5, 10), NoNotch("_x", 10), NoNotch("_y", 10), NoNotch("_p", 10)],
+        ..PROGRAM
+    },
+    // The Option (or tuple, or struct) gets a reference to a or to b, in one
+    // branch each. Both stay borrowed until its last use, for rustc doesn't
+    // know which branch ran. x in L46 is the only holder left of the `&mut`.
+    Program {
+        id: "ctor_cond_assign_holder_1470",
+        must_contain: &[("a@L16:dot", "When c is true"), ("a@L17:dot", "a"), ("b@L17:dot", "b"), ("a@L45:dot", "mutabl"), ("a@L71:dot", "a"), ("x@L47:dot", "push")],
+        must_not_contain: &[("b@L16:dot", "When c is true"), ("a@L46:dot", "ends"), ("a@L69:dot", "ends"), ("a@L17:dot", "moved")],
+        lines: &[ReadOnly("a", 16, 17), ReadOnly("b", 16, 17), Usable("a", 17, 18), ReadOnly("b", 26, 27), Unusable("a", 45, 47), Unusable("b", 45, 47), Usable("a", 48, 50), ReadOnly("d", 57, 58), Usable("a", 60, 61), ReadOnly("a", 80, 81), ReadOnly("a", 88, 89), ReadOnly("b", 98, 99), ReadOnly("b", 106, 107), ReadOnly("a", 116, 117), Usable("a", 117, 118)],
+        ..PROGRAM
+    },
+    // k, km and kr each hold a reference to one of two Strings, and both stay
+    // borrowed until the last use. Of r1 and r2 each is read in one branch; the
+    // borrows of s and u go on in kr.
+    Program {
+        id: "ctor_cond_holder_1457",
+        must_contain: &[("s@L9:dot", "When c is true"), ("s@L10:dot", "s"), ("m1@L17:dot", "mutabl"), ("m2@L21:dot", "m2"), ("s@L28:dot", "s")],
+        must_not_contain: &[("u@L9:dot", "When c is true"), ("m1@L20:dot", "ends"), ("s@L10:dot", "moved"), ("r1@L27:dot", "moves"), ("km@L22:dot", "dropped")],
+        lines: &[ReadOnly("s", 9, 10), ReadOnly("u", 9, 10), Usable("s", 10, 16), Unusable("m1", 19, 21), Unusable("m2", 19, 21), Usable("m1", 22, 29), ReadOnly("s", 25, 28), ReadOnly("u", 26, 28)],
+        ..PROGRAM
+    },
+    // The Option holds the reference from the branch's own r, and has no value
+    // before the `if` or `match` is done. Both Strings stay borrowed until the
+    // Option's last use; the `&mut` in yu too.
+    Program {
+        id: "ctor_cond_ref_value_1472",
+        must_contain: &[("s1>r@L15:arrow", "r"), ("s1@L21:dot", "s1"), ("s2@L30:dot", "s2"), ("ym@L46:dot", "ym now"), ("s1@L55:dot", "mutabl"), ("s1@L94:dot", "s1")],
+        must_not_contain: &[("s1>r@L15:arrow", "s2"), ("s1@L17:dot", "ends"), ("s2@L20:dot", "ends"), ("s1@L57:dot", "ends"), ("s1@L90:dot", "ends"), ("r@L17:dot", "dropped")],
+        lines: &[ReadOnly("s1", 20, 21), ReadOnly("s2", 20, 21), Usable("s1", 21, 22), Unusable("s1", 60, 61), Unusable("s2", 60, 61), Usable("s1", 61, 63), ReadOnly("s1", 77, 78), ReadOnly("s2", 93, 94), Unusable("ym", 39, 40)],
+        ..PROGRAM
+    },
+    // `let W(y) = W(g)` moves g's String to y. What the pattern leaves out (b
+    // and d) is dropped with the rest of the value at the end of its line.
+    // wrap takes m, and v gets the String out of what it returns.
+    Program {
+        id: "ctor_let_950",
+        must_contain: &[("g@L16:dot", "g"), ("y@L16:dot", "y"), ("b@L21:dot", "b"), ("(temporary)@L21:dot", "drop"), ("m>wrap@L48:arrow", "m"), ("v@L48:dot", "v"), ("p@L22:dot", "drop")],
+        must_not_contain: &[("g@L16:dot", "g moves to W"), ("p@L21:dot", "from b"), ("d@L26:dot", "to q"), ("v@L48:dot", "from m"), ("b@L23:dot", "Its resource is dropped")],
+        absent_marks: &["W>", "W2>", "g>W@", "a>W2@"],
+        lines: &[Unusable("g", 16, 18), Unusable("a", 21, 23), Unusable("b", 21, 23), Unusable("d", 26, 28), Unusable("m", 48, 50), Usable("y", 16, 17), Unusable("y", 17, 18), Notch("(temporary)", 21), Notch("(temporary)", 26), NoNotch("g", 18), NoNotch("b", 23)],
+        ..PROGRAM
+    },
+    // b, c and d each hold a reference to s, w's moves on into c, and p's comes
+    // from pick. s stays borrowed until d's last use on L43. m, m2 and w move
+    // into an Option and can't be used again.
+    Program {
+        id: "ctor_literals_768",
+        must_contain: &[("s@L29:dot", "s"), ("w@L31:dot", "w"), ("m@L35:dot", "m"), ("m2@L37:dot", "take"), ("s@L43:dot", "ends"), ("c@L41:dot", "map"), ("wrapped@L44:dot", "dropped")],
+        must_not_contain: &[("s@L29:dot", "moves"), ("s@L33:dot", "moves"), ("m@L35:dot", "copied"), ("a@L14:dot", "ends"), ("m@L44:dot", "Its resource is dropped")],
+        absent_marks: &["Some>", "Ok>", "Err>", "None>", "m>Some@"],
+        lines: &[ReadOnly("s", 29, 43), Usable("s", 43, 44), Unusable("w", 31, 44), Unusable("m", 35, 44), Unusable("m2", 37, 44), Unusable("c", 41, 44), Usable("b", 29, 41), Notch("s", 44), Notch("moved", 44), Notch("wrapped", 44), NoNotch("m", 44), NoNotch("o", 44)],
+        ..PROGRAM
+    },
+    // A variant or tuple struct written with its values is a value, not a
+    // call. `a + &b` moves a and borrows b. The second value of o drops the
+    // String of the first. pt is Copy.
+    Program {
+        id: "ctor_not_actor_873",
+        note: "`0` is the field's name in Wrapper(..), it reads like a number",
+        must_contain: &[("a@L21:dot", "a moves"), ("b@L21:dot", "borrow"), ("o@L23:dot", "drop"), ("s@L26:dot", "s"), ("pt.0>px@L31:arrow", "pt.0"), ("t.0@L33:dot", "t.0")],
+        must_not_contain: &[("y@L18:dot", "drops the old String"), ("b@L21:dot", "moves"), ("pt.0>px@L31:arrow", "Move"), ("n@L33:dot", "Its resource is dropped"), ("s@L33:dot", "Its resource is dropped")],
+        absent_marks: &["Fruit::Banana>", "Pair::Two>", "Some>", "None>", "Marker>", "Wrapper>"],
+        lines: &[Unusable("a", 21, 33), Usable("b", 20, 33), Unusable("s", 26, 33), Usable("pt", 30, 33), Notch("o", 23), Notch("o", 33), Notch("t.0", 33), NoNotch("n", 33), NoNotch("pt.0", 33), NoNotch("p", 33)],
+        // Right: "t now owns a Wrapper. Its field t.0 owns the String that format! made."
+        known_wrong: &[("t@L29:dot", "with 0 set by the format! expression")],
+        ..PROGRAM
+    },
+    // Every number is copied: z into the Apples, and out of them, the Options
+    // and the Pair again. The matched values stay whole, and nothing is
+    // dropped.
+    Program {
+        id: "ctor_payload_copy_866",
+        note: "\"matching Some then Apple\" joins the let-else of L29 to the match of L31; only `f is an Apple` matters",
+        must_contain: &[("z@L20:dot", "z"), ("x@L26:dot", "x"), ("w@L29:dot", "w"), ("n@L32:dot", "n"), ("a@L37:dot", "a"), ("b@L37:dot", "b"), ("k@L39:dot", "k")],
+        must_not_contain: &[("z@L20:dot", "move"), ("f@L31:dot", "moves"), ("x@L26:dot", "copy of opt."), ("k@L39:dot", "copy of y."), ("w>read@L30:arrow", "Move")],
+        absent_marks: &["Some>", "Fruit::Banana>", "Pair::Two>"],
+        lines: &[Usable("z", 19, 42), Usable("f", 20, 42), Usable("y", 22, 42), Usable("opt", 25, 42), NoNotch("f", 42), NoNotch("y", 42), NoNotch("opt", 42)],
+        // Right: "When f is an Apple, n now holds a copy of the number in it."
+        known_wrong: &[("n@L32:dot", "When matching Some then Apple, ")],
+        ..PROGRAM
+    },
+    // `q = Some(r)` copies the reference: z stays borrowed until q's last use.
+    // `t = Some(&b)` replaces the reference to a, so a can be changed on L16
+    // while b is borrowed until L17.
+    Program {
+        id: "ctor_ref_assign_875",
+        must_contain: &[("z@L8:dot", "ends"), ("a@L16:dot", "push"), ("b@L15:dot", "b")],
+        must_not_contain: &[("z@L7:dot", "ends"), ("a@L16:dot", "still"), ("r@L7:dot", "moves"), ("b@L16:dot", "ends"), ("t@L15:dot", "dropped")],
+        lines: &[ReadOnly("z", 5, 8), Usable("z", 8, 18), ReadOnly("a", 13, 14), Solid("a", 14, 18), ReadOnly("b", 15, 17), Usable("b", 17, 18), Notch("a", 18), Notch("z", 18), NoNotch("t", 18)],
+        ..PROGRAM
+    },
 ];
