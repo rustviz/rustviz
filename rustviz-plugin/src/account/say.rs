@@ -125,6 +125,19 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn generic(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)))
     }
+    /// The reference a place lies behind, and whether it is mutable.
+    fn through(&self, p: &PlaceId) -> Option<(String, bool)> {
+        let mut mutable = true;
+        let mut name = None;
+        for (i, s) in p.projection.iter().enumerate().filter(|(_, s)| **s == EndProjection::Deref) {
+            let _ = s;
+            let r = PlaceId { local: p.local, projection: p.projection[..i].to_vec() };
+            let Some(m) = self.ty(&r)?.ref_mutability() else { continue };
+            mutable &= m.is_mut();
+            name = Some(self.facts.column(&r).map_or_else(|| self.root(p), |c| self.shown(&c.name)));
+        }
+        Some((name?, mutable))
+    }
     /// `Rc` and `Arc`: a clone shares the value.
     fn shares(&self, p: &PlaceId) -> bool {
         self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| [rustc_span::sym::Rc, rustc_span::sym::Arc].iter().any(|s| self.tcx.is_diagnostic_item(*s, d.did())))
@@ -160,7 +173,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             .filter(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == id)).map(|e| e.row).collect();
         (rows.len() == 1).then(|| rows.into_iter().next()).flatten()
     }
-    fn is_var(&self, name: &str) -> bool {
+    pub(super) fn is_var(&self, name: &str) -> bool {
         let root = name.trim_start_matches(['*', '(']);
         self.facts.columns.iter().any(|c| c.name == name) ||
             self.facts.vars.iter().any(|v| root == v.name || root.strip_prefix(v.name.as_str()).is_some_and(|r| r.starts_with(['.', '['])))
@@ -173,7 +186,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             for l in st.lent.values().flatten().filter(|l| l.loan == id) {
                 let n = if self.is_var(&l.holder) { self.shown(&l.holder) }
                     else if l.holder == "<iterator>" || l.iterator.is_some() { "the loop".into() }
-                    else if let Some(c) = call(&l.holder) { c.to_owned() } else { continue };
+                    else if let Some(c) = call(&l.holder) { match c.strip_prefix("closure ") { Some(f) => format!("the closure passed to {f}"), None => c.to_owned() } } else { continue };
                 if n != not && !out.contains(&n) { out.push(n); }
             }
         }
@@ -210,7 +223,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if self.facts.column(&p).is_none() || out.iter().any(|(q, _)| *q == p) { continue; }
             let mut w = self.place(Some(&p), &l.lender, at);
             // A loop's variable points to one element of what the loop goes over.
-            if me.is_some_and(|m| self.is_ref(m) && self.facts.iterators.iter().any(|i| i.direct_items && i.bindings.iter().any(|b| b.local == m.local && b.loans.contains(&l.loan)))) { w = format!("an element of {w}"); }
+            if me.is_some_and(|m| self.is_ref(m) && self.facts.iterators.iter().any(|i| (i.direct_items || i.borrows_collection || i.slice_iter) && i.bindings.iter().any(|b| b.local == m.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan))))) { w = format!("an element of {w}"); }
             out.push((p, w));
         }
         out
@@ -333,6 +346,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
                 let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
                 let lender = l.lender_place.as_ref().and_then(|p| self.facts.column(p)).map_or("", |c| c.name.as_str());
+                // (An unnamed step may hold it last: then the variable it came from.)
+                let named = e.ev.loan_holders.iter().chain(&l.via_call).chain(&l.direct_holders).filter_map(|p| self.facts.column(p)).map(|c| c.name.clone()).next();
+                let holder = if self.is_var(holder) || holder == "<iterator>" { holder } else { named.as_ref().unwrap_or(holder) };
                 let because = if self.exhausted(e.ev) { String::new() } else if holder == "<iterator>" { "The loop is over".into() }
                     else if !self.is_var(holder) { String::new() }
                     else { self.why(e, holder, why) };
@@ -405,7 +421,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn empty_end(&self, x: &str, p: &PlaceId, at: Location) -> String {
         match self.moved_on(p, at) {
             Some(r) => format!("{x} goes out of scope. Its value moved out{}, so nothing is dropped here.", self.on(Some(r))),
-            None => format!("{x} goes out of scope. It has no value here, so nothing is dropped."),
+            None => format!("{x} goes out of scope. Nothing is left to drop."),
         }
     }
     /// The parts of `p` that moved out on every way here.
@@ -447,6 +463,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         match self.body.source_info(at).span.desugaring_kind() {
             Some(rustc_span::DesugaringKind::QuestionMark) => Some("the ?".into()),
             Some(rustc_span::DesugaringKind::ForLoop) => Some("the for loop".into()),
+            // An operator calls a function the source doesn't name.
+            None => ["add +", "sub -", "mul *", "div /", "rem %", "neg -", "not !", "add_assign +="].iter()
+                .filter_map(|p| p.split_once(' ')).find(|(n, _)| *n == f).map(|(_, op)| format!("the {op} operator")),
             _ => None,
         }
     }
@@ -487,15 +506,20 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, d))
     }
 
+    /// A `for` loop's hidden iterator keeps this loan until the loop ends.
+    fn looped(&self, l: &LoanInfo) -> bool {
+        self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan)))
+            || self.events.iter().any(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && self.exhausted(e.ev))
+    }
     /// A borrow that no variable keeps and that ends on its own row.
     fn one_line(&self, l: &LoanInfo) -> bool {
-        self.keeper(l).is_none() && self.end_row(l.loan) == Some(self.issue_row(l))
+        !self.looped(l) && self.keeper(l).is_none() && self.end_row(l.loan) == Some(self.issue_row(l))
     }
     fn issue_row(&self, l: &LoanInfo) -> usize {
         self.events.iter().find(|e| matches!(e.ev.fact, Fact::Borrow { loan, .. } if loan == l.loan)).map_or(l.line, |e| e.row)
     }
     /// The variable that keeps the loan first.
-    fn keeper(&self, l: &LoanInfo) -> Option<&'a crate::facts::ColumnInfo> {
+    pub(super) fn keeper(&self, l: &LoanInfo) -> Option<&'a crate::facts::ColumnInfo> {
         let issue = self.events.iter().find(|e| matches!(e.ev.fact, Fact::Borrow { loan, .. } if loan == l.loan))?;
         let not = l.lender_place.as_ref().map(|p| p.local);
         let named = match &issue.ev.dest { Some(FactDest::Place(p) | FactDest::ClosurePlace(p)) => Some(p), _ => None };
@@ -547,6 +571,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         if by.as_deref() == Some(x.as_str()) { return Some(format!("This line calls {x}.")); }
         let col = l.lender_place.as_ref().and_then(|p| self.facts.column(p)).map_or("", |c| c.name.as_str());
+        if self.looped(l) {
+            return Some(match by {
+                Some(f) if f == "the for loop" => format!("The for loop borrows {x} {how} until it ends."),
+                Some(f) => format!("{f} borrows {x} {how}, and the for loop keeps this borrow until it ends."),
+                None => format!("The for loop borrows {x} {how} until it ends."),
+            });
+        }
         Some(match (by, keeper) {
             (Some(f), Some(h)) => {
                 let until = self.until(l, &h, e.row);
@@ -662,10 +693,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Init::Partly => {
                 let gone = st.parts.get(col).map(|q| q.moved.iter().chain(&q.maybe).map(|s| if s.contains(" as ") { format!("the value inside {x}") } else { self.shown(s) }).collect::<BTreeSet<_>>());
                 let gone: Vec<String> = gone.into_iter().flatten().collect();
-                let some = st.parts.get(col).is_some_and(|q| q.moved.is_empty());
+                let sure = at.is_some_and(|at| self.gone(p, at).is_some());
+                let some = !sure;
                 let left: Vec<String> = self.facts.columns.iter().filter(|c| p.contains(&c.place) && c.place.projection.len() == p.projection.len() + 1)
                     .filter(|c| st.state.get(&c.name) == Some(&Init::Own) && st.lent.get(&c.name).is_none_or(Vec::is_empty)).map(|c| self.shown(&c.name)).collect();
-                let why = if gone.is_empty() { format!("Part of {x} moved out") } else { format!("{} {}moved out", list(&gone, "and"), if some { "may have " } else { "" }) };
+                let why = if gone.is_empty() { format!("{}{x} {}moved out", if p.projection.is_empty() { "A part of " } else { "Part of " }, if some { "may have " } else { "" }) } else { format!("{} {}moved out", list(&gone, "and"), if some { "may have " } else { "" }) };
                 let rest = if left.is_empty() { String::new() } else { format!(" You can still use {}.", list(&left, "and")) };
                 return Some(format!("{why}, so you can’t use {x} as a whole.{rest}"));
             }
@@ -679,7 +711,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let mut who: Vec<String> = vec![]; let mut what: Vec<String> = vec![]; let mut ends = BTreeSet::new();
             for l in use_ {
                 let info = self.loan(l.loan)?;
-                for h in self.holders(st, l.loan, col) { if !who.contains(&h) { who.push(h); } }
+                if self.looped(info) { if !who.iter().any(|w| w == "the loop") { who.push("the loop".into()); } }
+                else { for h in self.holders(st, l.loan, col) { if !who.contains(&h) { who.push(h); } } }
                 let w = self.place(info.lender_place.as_ref(), &info.lender, info.issue?);
                 if !what.contains(&w) { what.push(w); }
                 ends.insert(self.end_row(l.loan).filter(|r| *r > row));
@@ -687,6 +720,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let through = if who.is_empty() { String::new() } else { format!(" by {}", list(&who, "and")) };
             let until = match (ends.len(), ends.first().copied().flatten().and_then(|r| self.line(r))) {
                 (1, Some(n)) => format!("Until L{n}, "),
+                _ if who == ["the loop"] => "Until the loop ends, ".into(),
                 _ if who.is_empty() => "Until that borrow ends, ".into(),
                 _ => format!("While {} {} used, ", list(&who, "or"), if who.len() == 1 { "is" } else { "are" }),
             };
@@ -707,7 +741,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if st.holds.get(col).is_none_or(Vec::is_empty) && !st.live_references.contains(col) && !st.read_references.contains(col) {
                 return Some(format!("{x} isn’t used any more."));
             }
-            return Some(if to.is_empty() { format!("{x} holds {}.", article(&word)) } else { format!("{x} is {} to {}.", article(&word), list(&to, "or")) });
+            return Some(if to.is_empty() { format!("{x} holds {}.", article(&word)) } else { format!("{x} is {} {} {}.", article(&word), if word == "&str" { "into" } else { "to" }, list(&to, "or")) });
         }
         let verb = if self.needs_drop(p) { "owns" } else { "holds" };
         let what = if t == "value" { if self.needs_drop(p) { "its value".into() } else { "a value".into() } } else { article(&t) };
@@ -717,7 +751,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if !keeps.is_empty() { return Some(format!("{x} {verb} {what} that borrows {}.", list(&keeps, "and"))); }
         let behind = p.projection.contains(&EndProjection::Deref);
         Some(if mutable && !behind { format!("{x} {verb} {what}. You can read and change it.") }
-            else if behind { format!("{x} {verb} {what}.") }
-            else { format!("{x} {verb} {what}. {} isn’t mut, so you can’t change it.", self.root(p)) })
+            else if behind { match self.through(p) {
+                Some((r, true)) => format!("{x} {verb} {what}. You can read and change it through {r}."),
+                Some((r, false)) if !self.cell(p) => format!("{x} {verb} {what}. You can only read it, because {r} is an immutable reference."),
+                _ => format!("{x} {verb} {what}."),
+            } }
+            else { format!("{x} {verb} {what}. {} isn’t mut, so you can’t {}.", self.root(p), if self.cell(p) { "assign to it" } else { "change it" }) })
     }
 }

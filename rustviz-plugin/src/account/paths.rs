@@ -215,6 +215,7 @@ impl<'tcx> Account<'_, 'tcx> {
         let home = first.ev.place.as_ref().map(|p| self.declared_in(p.local)).unwrap_or_default();
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
               .filter(|s| self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
+        if events.iter().all(|e| self.exhausted(e.ev)) { return Some("After the last pass, ".into()); }
         if self.every_way(row, &points, &given) { return Some(String::new()); }
         // Else the last test of each way, if all it leads to here has the event.
         let mut last: Vec<Step> = vec![];
@@ -243,7 +244,8 @@ impl<'tcx> Account<'_, 'tcx> {
     /// `?` hands on what is inside: the variant's name, if this local is
     /// the hidden one that `?` binds.
     pub(super) fn unwrapped(&self, ev: &Ev, from: &PlaceId) -> Option<&'static str> {
-        if !matches!(self.body.local_decls[from.local].source_info.span.desugaring_kind(), Some(rustc_span::DesugaringKind::QuestionMark)) { return None; }
+        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == from.local)?;
+        if !self.tcx.hir_parent_iter(*id).take(3).any(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))) { return None; }
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
             let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };

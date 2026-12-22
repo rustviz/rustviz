@@ -80,7 +80,7 @@ impl Account<'_, '_> {
     /// row itself, and those a mark names although their row has no mark.
     fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize, named: &dyn Fn(&Event<'_>) -> bool) -> Vec<(&'e Event<'e>, Said)> {
         let mut out: Vec<(&Event<'_>, Rel, Said)> = vec![];
-        for e in self.events.iter().filter(|e| e.row == row || e.row < row && named(e)) {
+        for e in self.events.iter().filter(|e| e.row == row || e.row < row && matches!(e.ev.fact, Fact::BorrowEnd { .. }) && named(e)) {
             if matches!(e.ev.fact, Fact::Drop { .. } | Fact::ScopeEnd { .. }) && self.gone_before(e) { continue; }
             let rel = e.ev.place.as_ref().and_then(|p| self.rel(column, p));
             let said = match (&e.ev.fact, rel) {
@@ -292,7 +292,12 @@ pub(crate) fn write<'tcx>(
                             let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
                                 && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
                             text = a.tell(items, line);
-                            if text.is_empty() { text = a.prepared(label, c, line).unwrap_or_default(); }
+                            if text.is_empty() {
+                                let items: Vec<_> = a.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Borrow { loan, .. }
+                                    if a.loan(loan).is_some_and(|l| a.keeper(l).is_some_and(|k| k.place == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
+                                text = a.tell(items, line);
+                            }
+                            if text.is_empty() && !a.is_var(label) { text = a.prepared(label, c, line).unwrap_or_default(); }
                         }
                     }
                 }
