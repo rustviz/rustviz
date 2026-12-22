@@ -220,6 +220,7 @@ impl<'a> PlaceCtx<'a> {
     /// condition starts on, if a borrow of the place ends on every way into
     /// that arm: by then it has ended on all of them.
     fn last_failure(&self, arm: SourceArm) -> Option<usize> {
+        if !crate::text_oracle::v2::enabled() { return None; }
         let i = self.input;
         let entries: Vec<_> = i.samples.iter().enumerate().filter_map(|(index, s)| match (s.boundary, s.output) {
             (LegBoundary::ArmEntry(a), SegmentPoint::Edge { from, .. }) if a == arm => Some((index, from)),

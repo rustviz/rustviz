@@ -208,7 +208,7 @@ pub(in super::super) fn way_out(
     index: usize,
     nodes: &[Node<'_, '_>],
     restored: Option<i64>,
-) -> Option<(Vec<Edit>, usize)> {
+) -> Option<(Vec<Edit>, Vec<usize>)> {
     let n = *nodes.get(index)?;
     let hash = n.attribute("data-hash").or_else(|| {
         n.children().find(|t| t.is_element())?.attribute("data-hash")
@@ -232,8 +232,10 @@ pub(in super::super) fn way_out(
             && !t.has_attribute("data-rv-id")
             && t.attribute("style").is_some_and(|s| s.contains("stroke-dasharray: none;"))
     };
-    (0..nodes.len().saturating_sub(1)).find_map(|i| {
-        let (a, b) = (nodes[i], nodes[i + 1]);
+    let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
+    // The two lines as one, from `from` to `to`.
+    let filled = |i: usize| {
+        let (a, b) = (*nodes.get(i)?, *nodes.get(i + 1)?);
         if !bare(a) || !bare(b) || a.parent() != b.parent() {
             return None;
         }
@@ -244,16 +246,25 @@ pub(in super::super) fn way_out(
         {
             return None;
         }
-        let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
         let (from, to) = (middle(p, r), middle(q, s));
-        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
-            return None;
-        }
         let mut edits = vec![(a.attribute_node("class")?.range(), r#"class="solid""#.to_owned())];
         for (key, value) in [("x1", from.0), ("y1", from.1), ("x2", to.0), ("y2", to.1)] {
             edits.push((a.attribute_node(key)?.range(), format!(r#"{key}="{value}""#)));
         }
         edits.push((b.range(), String::new()));
-        Some((edits, i + 1))
+        Some((edits, from, to))
+    };
+    (0..nodes.len()).find_map(|i| {
+        let (mut edits, from, to) = filled(i)?;
+        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
+            return None;
+        }
+        let mut gone = vec![i + 1];
+        // (A way over to the other lane of a fork is drawn in two halves.)
+        if let Some((more, ..)) = filled(i + 2).filter(|(_, next, _)| near(next.0, to.0) && near(next.1, to.1)) {
+            edits.extend(more);
+            gone.push(i + 3);
+        }
+        Some((edits, gone))
     })
 }

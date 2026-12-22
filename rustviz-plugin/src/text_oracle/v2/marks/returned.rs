@@ -454,7 +454,7 @@ pub(super) fn owners(
     if xml.contains("data-rv-exit-stub=") {
         for (index, restored) in solid {
             if let Some((change, gone)) = loans::way_out(index, nodes, restored) {
-                if removed.insert(gone) {
+                if gone.iter().all(|&g| removed.insert(g)) {
                     edits.extend(change);
                 }
             }

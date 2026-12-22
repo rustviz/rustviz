@@ -295,8 +295,8 @@ pub(crate) struct SingleBody {
     /// lane goes over to that arm there.
     pub later_tests: Vec<(BranchId, usize, Location)>,
     /// The last test of a condition that goes on below the row of its fork,
-    /// by the arm it fails into, with its row. (Of `&&`: an earlier test can
-    /// fail into the same arm.)
+    /// by the arm it goes over to, with its row: the `else` of `a && b`, the
+    /// body of `a || b`.
     pub last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
@@ -3097,12 +3097,10 @@ pub(crate) fn single_body<'tcx>(
     }).collect::<Vec<_>>();
     let mut last_test_rows: BTreeMap<(BranchId, usize), (usize, Location)> = BTreeMap::new();
     for s in &facts.switches {
-        let (Some(branch), Some(arm @ 1..)) = (s.branch, s.arm) else { continue };
+        let (Some(branch), Some(arm)) = (s.branch, s.arm) else { continue };
         let (key, at) = (crate::facts::draw_model::branch_key(branch), s.edge.switch);
-        let goes_on = facts.switches.iter().any(|o| o.branch == s.branch && o.arm == s.arm && o.edge.switch != at
-            && model.exec_order.acyclic_reaches(o.edge.switch, at));
         let row = tcx.end_row_of(body.source_info(at).span.source_callsite()).0;
-        if !goes_on || row <= tcx.row_of(tcx.hir_span(branch)).0 || !later_tests.contains(&(key, arm, at)) || guard_arm.contains_key(&at) { continue; }
+        if row <= tcx.row_of(tcx.hir_span(branch)).0 || !later_tests.contains(&(key, arm, at)) || guard_arm.contains_key(&at) { continue; }
         let last = last_test_rows.entry((key, arm)).or_insert((row, at));
         *last = (*last).max((row, at));
     }

@@ -125,8 +125,12 @@ fn crossing(b: &SingleBody, d: &SingleDot, test: Location, from: &PendingArm, to
         for m in ahead.iter().filter(|m| m.1 == Mark::Others && m.0 > start.1 && m.0 < past) {
             if m.0 + 16. > end.1 { (end.1, joins_below) = (m.0 + 16., true); }
         }
-        // Its own first operation is still ahead.
-        if past <= end.1 + 5. && past > at.1 { return None; }
+        // Its own first operation is just ahead: into that dot, where there
+        // is room for a line.
+        if past <= end.1 + 5. && past > at.1 {
+            if past < start.1 + 12. { return None; }
+            end.1 = past;
+        }
     }
     // (Any piece of the lane, also one that `fork_paths` cut off it.)
     let onto = match to.segments.iter().filter(|s| s.seg.p1.0 == x && s.seg.p2.0 == x).find(|s| s.seg.p1.1 <= end.1 && end.1 <= s.seg.p2.1) {
@@ -241,7 +245,7 @@ pub(super) fn route(
                 .and_then(|t| display.get(&ModelRow(t.0))).map(|&SvgRow(row)| (row, get_y_axis_pos(row))) else { continue };
             for p in strokes.iter() {
                 let PendingStroke::Arm(from) = p else { continue };
-                if from.decorative || BranchId(from.branch as u32) != key || from.arm != 0 || marked.contains(&from.hash) { continue; }
+                if from.decorative || BranchId(from.branch as u32) != key || from.arm == arm || Some(&from.arm) != b.model.test_sides.get(&test) || marked.contains(&from.hash) { continue; }
                 let Some(top) = from.segments.iter().filter(|s| !s.seg.paint_only && s.seg.p1.0 == s.seg.p2.0).min_by(|a, b| a.seg.p1.1.total_cmp(&b.seg.p1.1)) else { continue };
                 let Some(i) = dots.iter().position(|d| d.hash == from.hash && d.body == b.function.body.index && !d.dead) else { continue };
                 let Some(PendingStroke::Arm(to)) = lane(strokes, key, arm, from.hash).map(|i| &strokes[i]) else { continue };

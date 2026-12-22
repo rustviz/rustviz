@@ -2194,6 +2194,9 @@ pub(crate) struct Routes {
     /// (`[only] =>`'s length test after `[first, .., last]` fails), by
     /// its sample's location: the branch's key.
     pub arm_tests: BTreeMap<rustc_middle::mir::Location, BranchId>,
+    /// The arm each later test of a condition is drawn on: `b` of `a && b`
+    /// on the first, of `a || b` on the other.
+    pub test_sides: BTreeMap<rustc_middle::mir::Location, usize>,
     /// The `for` loops' heads with their last line and the arm that runs
     /// the body (`for_loop_heads`), by key.
     pub loop_body: BTreeMap<BranchId, (usize, usize)>,
@@ -5773,6 +5776,10 @@ pub(crate) struct BodyModel {
     /// vfix14a2 (NC6): `Routes::arm_tests`.
     #[serde(skip)]
     pub arm_tests: BTreeMap<rustc_middle::mir::Location, BranchId>,
+    /// The arm each later test of a condition is drawn on: `b` of `a && b`
+    /// on the first, of `a || b` on the other.
+    #[serde(skip)]
+    pub test_sides: BTreeMap<rustc_middle::mir::Location, usize>,
     /// Parameter columns and their whole MIR argument's Copy classification.
     /// Fields arrive with that argument, never as separate caller transfers.
     #[serde(serialize_with = "serialize_params")]

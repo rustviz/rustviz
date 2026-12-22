@@ -132,3 +132,34 @@ fn labelled_block_outside_loops_control() {
         |d| route(d, "input", 5, 14., 9, 11),
     );
 }
+
+/// Two ways to give `value` its value, in a loop: no path runs from the
+/// `break`'s to the last expression's, so that one is beside the line.
+#[test]
+fn last_value_of_a_block_in_a_loop_is_beside_the_line() {
+    inspect_turn(
+        "label_value",
+        r#"fn f(inputs: Vec<String>) {
+    for input in inputs {
+        let value = 'check: {
+            if let Ok(n) = input.parse::<i32>() {
+                break 'check n;
+            }
+            0
+        };
+        println!("{value}");
+    }
+}
+"#,
+        |d| {
+            let [first, last, line] = [
+                "value@L5:dot:staged_init",
+                "value@L7:dot:staged_init",
+                "value@L8:dot:acquire",
+            ]
+            .map(|key| decision_point(d, key).0);
+            assert_eq!(first, line);
+            assert!((last - line).abs() > 10.);
+        },
+    );
+}
