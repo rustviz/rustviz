@@ -5146,6 +5146,58 @@ fn common_exit(d: &Document<'_>, key: &str) -> ((f64, f64), (f64, f64)) {
     (a, b)
 }
 
+// Every effect of this mark lies on a way out, and the column goes on. So
+// each end is off the line `on` lies on, with its own way out of it.
+fn exit_ends(d: &Document<'_>, key: &str, on: &str) -> Vec<(f64, f64)> {
+    let dot = port_id(d, key);
+    let hash = dot.attribute("data-hash").unwrap();
+    let axis = port_id(d, on)
+        .descendants()
+        .find(|n| n.has_tag_name("circle"))
+        .map(|n| coord(n, "cx"))
+        .unwrap();
+    let lines: Vec<_> = d
+        .descendants()
+        .filter(|n| {
+            n.has_tag_name("line") && n.has_attribute("x1") && n.attribute("data-hash") == Some(hash)
+        })
+        .map(|n| {
+            (
+                (coord(n, "x1"), coord(n, "y1")),
+                (coord(n, "x2"), coord(n, "y2")),
+            )
+        })
+        .collect();
+    let ends: Vec<_> = dot
+        .descendants()
+        .filter(|n| n.has_tag_name("circle"))
+        .map(|n| (coord(n, "cx"), coord(n, "cy")))
+        .collect();
+    for &(x, y) in &ends {
+        assert!((x - axis).abs() >= 14., "{key} is on the line");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|(a, b)| {
+                    (a.0 - axis).hypot(a.1 - (y - 24.)) < 2.4 && (b.0 - x).hypot(b.1 - y) < 2.4
+                })
+                .count(),
+            2,
+            "missing exit branch at {key}"
+        );
+        assert!(lines.iter().any(|(a, b)| {
+            (a.0 - axis).abs() < 2.4 && (b.0 - axis).abs() < 2.4 && a.1 <= y && b.1 > y
+        }));
+    }
+    assert!(dot
+        .descendants()
+        .skip(1)
+        .all(|n| !n.has_attribute("data-rv-id")
+            && !n.has_attribute("data-tooltip-text")
+            && !n.has_attribute("data-tooltip-brief")));
+    ends
+}
+
 #[test]
 fn exit_junction_two_forks() {
     inspect_turn(
@@ -5238,14 +5290,22 @@ fn exit_junction_transfer_or_drop() {
         "transfer_or_drop",
         include_str!("../../../rustviz-plugin/tests/rv3_issues/1794_break_value_if_drops.rs"),
         |d| {
-            common_exit(
-                d,
-                "a@L5:dot:exit_path_move+exit_path_scope_end+exit_path_drop+branch_join",
-            );
-            common_exit(
-                d,
-                "b@L5:dot:exit_path_move+exit_path_drop+exit_path_scope_end+branch_join",
-            );
+            // The break moves one value and drops the other. Where c is
+            // false, both lines go on.
+            for (key, on) in [
+                (
+                    "a@L5:dot:exit_path_move+exit_path_scope_end+exit_path_drop+branch_join",
+                    "a@L3:dot:acquire",
+                ),
+                (
+                    "b@L5:dot:exit_path_move+exit_path_drop+exit_path_scope_end+branch_join",
+                    "b@L4:dot:acquire",
+                ),
+            ] {
+                let ends = exit_ends(d, key, on);
+                assert_eq!(ends.len(), 2);
+                assert_eq!((ends[0].0 - ends[1].0).abs(), 36.);
+            }
         },
     );
 }
@@ -5316,7 +5376,12 @@ fn exit_junction_partial_operand() {
         "partial_operand",
         include_str!("../../../rustviz-plugin/tests/scope_drop_edges.rs"),
         |d| {
-            common_exit(d, "pair@b8_p0@L12:dot:exit_path_move+exit_path_drop");
+            // pair.a moves and then pair.b drops, both on the return's path.
+            let key = "pair@b8_p0@L12:dot:exit_path_move+exit_path_drop";
+            assert_eq!(exit_ends(d, key, "pair@b8_p0@L17:dot:move").len(), 1);
+            assert!(port_id(d, key)
+                .descendants()
+                .any(|n| n.has_tag_name("polygon")));
         },
     );
 }

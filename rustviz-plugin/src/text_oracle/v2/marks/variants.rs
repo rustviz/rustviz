@@ -353,7 +353,12 @@ fn residual_members<'a>(
     let mut add = Vec::new();
     for (&i, group) in drops.iter() {
         let n = nodes[i];
-        if n.attribute("data-rv-v2-exit-spur") != Some("1") {
+        // A child that only moves out there is no drop of the parent's.
+        if n.attribute("data-rv-v2-exit-spur") != Some("1")
+            || !n.attribute("data-rv-event").is_some_and(|s| {
+                s.split_whitespace().any(|e| e == "exit_path_drop")
+            })
+        {
             continue;
         }
         let Some(MarkHandle::Dot { hash, body, row, leg, .. }) =

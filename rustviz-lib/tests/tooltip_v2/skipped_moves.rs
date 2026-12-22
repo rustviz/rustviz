@@ -415,3 +415,162 @@ fn run(a: bool, b: bool, s: String, t: String) -> Option<()> {
         },
     );
 }
+
+
+/// Whether the column goes straight on past `y` at `x`, without a break there.
+fn goes_on(d: &Document<'_>, hash: &str, x: f64, y: f64) -> bool {
+    d.descendants().any(|n| {
+        n.has_tag_name("line")
+            && n.attribute("data-hash") == Some(hash)
+            && n.attribute("x1").is_some()
+            && (num(n, "x1") - x).abs() < 3.
+            && (num(n, "x2") - x).abs() < 3.
+            && num(n, "y1") <= y
+            && num(n, "y2") > y
+    })
+}
+
+/// The mark is off the line, on its own way out of it, and the line goes on.
+fn beside(d: &Document<'_>, var: &str, row: &str, event: &str, last: (&str, &str)) {
+    let (hash, dot) = mark(d, var, row, event);
+    let (_, end) = mark(d, var, last.0, last.1);
+    assert_ne!(dot.0, end.0, "{var} on L{row}");
+    assert!(way(d, &hash, (end.0, dot.1 - 24.), dot));
+    assert!(goes_on(d, &hash, end.0, dot.1));
+}
+
+// Where c is false, p.0 stays in p and is dropped at the end of the body.
+#[test]
+fn a_break_s_move_leaves_the_line_that_goes_on() {
+    draw(
+        "break_field",
+        r#"fn run(c: bool) -> String {
+    loop {
+        let p = (String::from("a"), String::from("b"));
+        if c { break p.0; }
+    }
+}
+"#,
+        |d| {
+            beside(d, "p.0", "4", "exit_path_move", ("5", "owner_go_out_of_scope"));
+            // The arrow to the caller starts at the mark, not on the line.
+            let (_, dot) = mark(d, "p.0", "4", "exit_path_move");
+            assert!(d.descendants().any(|n| {
+                n.has_tag_name("polyline")
+                    && n.attribute("points").is_some_and(|p| {
+                        let mut p = p.split_whitespace().map(|v| v.parse::<f64>().unwrap());
+                        let (x, y) = (p.next().unwrap(), p.next().unwrap());
+                        (y - dot.1).abs() < 3. && x > dot.0 && x < dot.0 + 14.
+                    })
+            }));
+        },
+    );
+}
+
+// Each `break` value is moved on one path and dropped on the other. The
+// two ends stand on the two sides of the line.
+#[test]
+fn a_break_s_move_and_drop_keep_two_ends() {
+    draw(
+        "break_either",
+        r#"fn run(c: bool, d: bool) -> String {
+    loop {
+        let a = String::from("a");
+        let b = String::from("b");
+        if c { break if d { a } else { b }; }
+    }
+}
+"#,
+        |d| {
+            for var in ["a", "b"] {
+                beside(d, var, "5", "exit_path_move", ("6", "owner_go_out_of_scope"));
+                let (hash, _) = mark(d, var, "5", "exit_path_move");
+                let [moved, dropped] = circles(d, var, "5", "exit_path_move")[..] else {
+                    panic!("{var} has one end")
+                };
+                let (_, end) = mark(d, var, "6", "owner_go_out_of_scope");
+                assert!((moved.0 - end.0) * (dropped.0 - end.0) < 0.);
+                assert!(way(d, &hash, (end.0, dropped.1 - 24.), dropped));
+            }
+        },
+    );
+}
+
+// The last exit's drop lies on the line to the end of the scope.
+#[test]
+fn a_last_exit_s_drop_leaves_the_line_that_goes_on() {
+    draw(
+        "last_exit",
+        r#"fn run(mut a: Option<String>, b: Option<String>) -> String {
+    'outer: loop {
+        let f = String::from("none");
+        let Some(x) = a.take() else {
+            break 'outer f;
+        };
+        let Some(y) = b else {
+            break 'outer x;
+        };
+        break 'outer format!("{x}-{y}");
+    }
+}
+"#,
+        |d| {
+            for (row, event) in [("5", "exit_path_move"), ("8", "exit_path_drop"), ("10", "exit_path_drop")] {
+                let (hash, dot) = mark(d, "f", row, event);
+                let (_, first) = mark(d, "f", "3", "acquire");
+                assert_ne!(dot.0, first.0, "L{row}");
+                assert!(way(d, &hash, (first.0, dot.1 - 24.), dot));
+            }
+        },
+    );
+}
+
+// Nothing goes on below this move: the mark ends its arm.
+#[test]
+fn a_return_s_move_that_ends_its_arm_stays_on_it() {
+    draw(
+        "return_in_arm",
+        r#"fn run(s: String, c: bool) -> String {
+    if c {
+        return s;
+    }
+    String::from("other")
+}
+"#,
+        |d| {
+            let (hash, dot) = mark(d, "s", "3", "exit_path_move");
+            let (_, end) = mark(d, "s", "6", "owner_go_out_of_scope");
+            assert_ne!(dot.0, end.0);
+            assert!(!goes_on(d, &hash, dot.0, dot.1));
+            assert!(!way(d, &hash, (end.0, dot.1 - 24.), dot));
+        },
+    );
+}
+
+// The rest of p drops behind the move, on the same way out: one notched
+// mark. The other paths keep p on its line.
+#[test]
+fn a_move_and_the_drop_of_the_rest_share_a_mark() {
+    draw(
+        "move_then_rest",
+        r#"fn run(p: (String, String), s: String, c: u8) -> String {
+    match c {
+        0 => { drop(p.0); return String::new(); }
+        1 => return s,
+        _ => {}
+    }
+    println!("on");
+    p.1
+}
+"#,
+        |d| {
+            beside(d, "p", "3", "exit_path_move", ("8", "move"));
+            assert_eq!(circles(d, "p", "3", "exit_path_move").len(), 1);
+            assert!(d.descendants().any(|n| {
+                n.attribute("data-rv-var") == Some("p")
+                    && n.attribute("data-rv-line") == Some("3")
+                    && n.descendants().any(|n| n.has_tag_name("polygon"))
+            }));
+        },
+    );
+}

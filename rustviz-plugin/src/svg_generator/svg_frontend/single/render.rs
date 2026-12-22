@@ -7203,7 +7203,7 @@ fn finalize_dots_and_render_arrows(
     }
     decision_paths::connect(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &mut arrows);
     let plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
-    fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width);
+    fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width, &mut arrows, bodies);
     fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
     skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
     skipped_moves::forks(&pending_dots, &mut pending_strokes, &mut strokes, bodies);

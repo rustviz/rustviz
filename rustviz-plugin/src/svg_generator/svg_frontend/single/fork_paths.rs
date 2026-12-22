@@ -382,29 +382,89 @@ fn path_at(d: &SingleDot, strokes: &[PendingStroke], shared: bool) -> Option<Exi
     })
 }
 
+// `if c { break b.name; }` moves the value on the way out, and b.name's
+// line goes on where c is false. A last exit's drop can lie on a line that
+// goes on to the scope end in the same way. No arm may end at the mark.
+fn leaves_line(d: &SingleDot, strokes: &[PendingStroke], geometry: &[(Point, Point)]) -> bool {
+    let (x, y) = (d.x as f64, d.y as f64);
+    let exits = |e: &&str| {
+        matches!(*e, "exit_path_move" | "exit_path_drop" | "exit_path_scope_end" | "hold_end" | "branch_join" | "exits_only")
+    };
+    (d.events.contains(&"exit_path_move") || d.events.contains(&"exits_only") && d.events.contains(&"exit_path_drop"))
+        && d.events.iter().all(|e| exits(&e))
+        && !geometry.iter().any(|&(a, b)| a.0 != b.0 && (a == (x, y) || b == (x, y)))
+        && strokes.iter().any(|s| {
+            let on = |a: Point, b: Point, state: &State| {
+                a.0 == x && b.0 == x && a.1 <= y && b.1 > y && !crate::svg_generator::svg_frontend::layout::state_is_dashed(state)
+            };
+            match s {
+                PendingStroke::Line(l) => {
+                    l.hash == d.hash
+                        && !l.is_jump
+                        && on((l.line.x1, l.line.y1 as f64), (l.line.x2, l.line.y2 as f64), &l.state)
+                }
+                PendingStroke::Arm(a) => {
+                    a.hash == d.hash
+                        && !a.decorative
+                        && a.segments.iter().any(|p| {
+                            !p.is_jump && p.seg.inactive_arm.is_none() && on(p.seg.p1, p.seg.p2, &p.seg.state)
+                        })
+                }
+            }
+        })
+}
+
+// `break b.name` moves the field, and the rest of b drops on the same way
+// out.
+fn drops_rest(d: &SingleDot, bodies: &[SingleBody]) -> bool {
+    let Some(body) = bodies.iter().find(|b| b.function.body.index == d.body) else {
+        return false;
+    };
+    let effects = &d.identity.effects;
+    effects.iter().filter(|e| e.role == Fx::Move).any(|m| {
+        effects.iter().filter(|e| matches!(e.role, Fx::Drop | Fx::TempDrop)).any(|end| {
+            body.model.exec_order.can_reach(m.occurrence.at, end.occurrence.exit.unwrap_or(end.occurrence.at))
+        })
+    })
+}
+
 pub(super) fn separate(
     dots: &mut [SingleDot],
     pending: &mut Vec<PendingStroke>,
     geometry: &mut Vec<(Point, Point)>,
     width: i32,
+    arrows: &mut ModelArrows,
+    bodies: &[SingleBody],
 ) {
     if !crate::text_oracle::v2::enabled() {
         return;
     }
     for i in 0..dots.len() {
         let d = &dots[i];
-        if d.dead || d.exit_spur || !d.events.contains(&"exit_path_drop")
+        let leaves = leaves_line(d, pending, geometry);
+        if d.dead || d.exit_spur || !leaves && (!d.events.contains(&"exit_path_drop")
             || !d.events.iter().all(|s|matches!(*s,"exit_path_drop"|"exit_path_scope_end"|"exit_path_move"))
             || d.identity.effects.is_empty()
-            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty()))){
+            || !d.identity.effects.iter().all(|id|matches!(id.role,Fx::Drop|Fx::TempDrop|Fx::ScopeEnd|Fx::StorageDead) || (id.role==Fx::Move && d.events.contains(&"exit_path_move") && matches!(&id.slot,crate::facts::draw_model::EffectSlot::Place(p) if !p.projection.is_empty())))) {
             continue;
         }
         let Some(path) = path_at(d, pending, false) else {
             continue;
         };
         let (x, y) = (d.x as f64, d.y as f64);
-        let side = if path.toward.0 > x { -18. } else { 18. };
-        let Some(u) = [x + side, x - side].into_iter().find(|&u| {
+        // The value's own arrow leaves from the mark, on the mark's side.
+        let sent: Vec<_> = arrows
+            .ends
+            .iter()
+            .filter(|&(k, end)| {
+                k.1 == d.hash && *end == d.x && arrows.end_ys.get(k).copied().unwrap_or_else(|| arrow_row(arrows, k.0)) == d.y
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        let left = sent.iter().any(|k| arrows.ends.range((k.0, 0)..=(k.0, u64::MAX)).any(|(_, end)| *end < d.x));
+        // A reference has a rail of its own to the right of its line.
+        let side = if path.toward.0 > x || leaves && (left || path.rap.is_ref()) { -18. } else { 18. };
+        let free = |u: f64| {
             u >= 7.
                 && u + 7. <= width as f64
                 && dots
@@ -419,11 +479,32 @@ pub(super) fn separate(
                             || (b.0 - x).abs() < 0.01 && b.1 == y)
                             && (path.toward.0 - x) * (u - x) <= 0.
                 })
-        }) else {
+        };
+        let Some(u) = [x + side, x - side].into_iter().find(|&u| free(u)) else {
             continue;
         };
         let to = (u, y);
+        // A drop that no path runs after the move has an end of its own,
+        // across the line. One notched mark states a move and the drop of
+        // the rest behind it.
+        let mut dropped = None;
+        if leaves
+            && d.events.contains(&"exit_path_move")
+            && d.events.contains(&"exit_path_drop")
+            && !drops_rest(d, bodies)
+        {
+            let p = (x - (u - x), y);
+            if p.0 < 7.
+                || p.0 + 7. > width as f64
+                || dots.iter().any(|t| (t.x as f64 - p.0).hypot(t.y as f64 - p.1) < 14.)
+                || !geometry.iter().all(|&(a, b)| clear(a, b, p, 9.))
+            {
+                continue;
+            }
+            dropped = Some((path.from, p));
+        }
         geometry.push((path.from, to));
+        geometry.extend(dropped);
         pending.push(PendingStroke::Arm(PendingArm {
             owner_key: d.owner_key,
             is_member: d.is_member,
@@ -435,12 +516,30 @@ pub(super) fn separate(
             split_row: path.from.1,
             stop_at: None,
             group_attrs: String::new(),
-            segments: vec![ink(path.from, to, path.state, path.rows)],
+            segments: std::iter::once((path.from, to))
+                .chain(dropped)
+                .map(|(a, b)| ink(a, b, path.state.clone(), path.rows))
+                .collect(),
             decorative: true,
         }));
+        if leaves {
+            dots[i].exit_junction = dropped.map(|(_, p)| (p.0 as i64, p.1 as i64));
+            for k in sent {
+                arrows.ends.insert(k, u as i64);
+            }
+        }
         dots[i].x = u as i64;
         dots[i].exit_spur = true;
     }
+}
+
+// The row of an arrow with no end of its own height.
+fn arrow_row(arrows: &ModelArrows, id: usize) -> i64 {
+    arrows
+        .events
+        .iter()
+        .find(|(_, event)| event.id() == id)
+        .map_or(i64::MIN, |(line, _)| get_y_axis_pos(*line))
 }
 
 // A dot for an acquisition, call or test shared by success and failure
