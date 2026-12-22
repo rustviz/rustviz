@@ -2,10 +2,16 @@
 use super::{brief_conditions::edit, render_source, Document};
 
 fn check(src: &str, key: &str, solid: &[&str], hollow: &[&str]) {
+    check_all(src, key, solid, hollow, &[]);
+}
+
+/// `lent`: rustc refuses even a read of the whole target there. The dots go
+/// down the middle, over all of the stroke or over the part that is lent.
+fn check_all(src: &str, key: &str, solid: &[&str], hollow: &[&str], lent: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let (panel, _) = render_source(dir.path(), key, src, false);
     let doc = Document::parse(&panel).unwrap();
-    for (names, exclusive) in [(solid, true), (hollow, false)] {
+    for (names, exclusive) in [(solid, true), (hollow, false), (lent, false)] {
         for &name in names {
             let n = doc
                 .descendants()
@@ -68,6 +74,15 @@ fn check(src: &str, key: &str, solid: &[&str], hollow: &[&str]) {
                             .is_some_and(|s| !s.contains("transparent"))
                 })
                 .count();
+            if lent.contains(&name) {
+                let dots = lines.iter().filter(|z| {
+                    let at = |key| z.attribute(key).and_then(|v| v.parse::<f64>().ok()).unwrap();
+                    z.attribute("class") == Some("lent") && z.ancestors().any(|a| Some(a) == n.parent())
+                        && at("y1") >= y - 1e-6 && at("y2") <= v + 1e-6 && (at("x1") - x).abs() < 30.
+                });
+                assert!((count, sides) == (0, 0) && dots.count() > 0, "{name}");
+                continue;
+            }
             assert_eq!(
                 (count, sides),
                 if exclusive { (1, 0) } else { (0, 2) },
@@ -92,7 +107,13 @@ fn iterator_loan_prevents_the_whole_reborrow_only_inside_the_loop() {
         "let _ = &mut *self; *x += *y;\n        }\n        self.n",
         Some("E0499"),
     );
-    check(
+    edit(
+        src,
+        "*x += *y;\n        }\n        self.n",
+        "let _w = &*self; *x += *y;\n        }\n        self.n",
+        Some("E0502"),
+    );
+    check_all(
         src,
         "loop_hold",
         &[
@@ -100,7 +121,8 @@ fn iterator_loan_prevents_the_whole_reborrow_only_inside_the_loop() {
             "self@b8_p0@L10-11:line:full_privilege",
             "x@b8_p0@L8-9:line:full_privilege",
         ],
-        &["self@b8_p0@L8-10:line:full_privilege"],
+        &[],
+        &["self@b8_p0@L8-10:line:revoked_privilege"],
     );
 }
 
@@ -228,14 +250,16 @@ fn one_handle_can_have_different_permissions_on_the_returning_diagonal() {
         "let _=&mut *n; l.val += 1;",
         Some("E0499"),
     );
+    edit(src, "l.val += 1;", "let _w = &*n; l.val += 1;", Some("E0502"));
     edit(src, "l.val += 1;", "l.val += 1; let _=&mut *n;", None);
-    check(
+    check_all(
         src,
         "ref_leaf",
         &["n@L8-10:branch_line:full_privilege#3"],
+        &[],
         &[
             "n@L8-10:branch_line:full_privilege",
-            "n@L11-12:line:full_privilege",
+            "n@L11-12:line:revoked_privilege",
         ],
     );
     // The vertical piece straddles the last use of l. The existing hit
@@ -253,18 +277,17 @@ fn one_handle_can_have_different_permissions_on_the_returning_diagonal() {
     let mut ink = Vec::new();
     for n in doc.descendants().filter(|n| n.has_tag_name("line") && n.attribute("data-hash") == Some(hash)) {
         let pos = |key| n.attribute(key).unwrap().parse::<f64>().unwrap();
-        if pos("x1") != pos("x2") || !(318.25..=321.75).contains(&pos("x1"))
+        if n.attribute("x1").is_none() || pos("x1") != pos("x2") || !(318.25..=321.75).contains(&pos("x1"))
             || pos("y1") >= 325. || pos("y2") <= 285. { continue; }
         let style = n.attribute("style").unwrap_or_default();
         if style.contains("transparent") { continue; }
-        assert!(style.contains("stroke-dasharray: none"));
+        assert!(n.attribute("class") == Some("lent") || style.contains("stroke-dasharray: none"));
         ink.push((pos("x1"), pos("y1"), pos("y2"), n.attribute("class").unwrap()));
     }
     ink.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(ink, vec![
-        (318.25, 285., 305., "hollow"),
+        (320., 285., 305., "lent"),
         (320., 305., 325., "solid"),
-        (321.75, 285., 305., "hollow"),
     ]);
 }
 

@@ -3628,9 +3628,10 @@ fn bump_leaves(head: &mut Option<Box<Node>>) {
 }
 "###,
         |d| {
-            for x in [318.25, 321.75] {
-                guard_rail_piece(d, "6", x, 285., 305., "hollow");
-            }
+            // While `l` is in use rustc refuses even a read of `n` as a whole
+            // (E0502): dots down the middle.
+            assert!(d.descendants().any(|n| n.attribute("data-hash") == Some("6") && n.attribute("class") == Some("lent")
+                && ["x1", "y1", "x2", "y2"].map(|key| coord(n, key)) == [320., 285., 320., 305.]));
             guard_rail_piece(d, "6", 320., 305., 325., "solid");
         },
     );
