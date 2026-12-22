@@ -217,8 +217,9 @@ fn own_lane_of_an_else_if_reaches_the_outer_join() {
             let mut joins = d
                 .descendants()
                 .filter(|n| {
+                    // (The outer one also receives the value.)
                     n.attribute("data-rv-id")
-                        .is_some_and(|id| id.starts_with("tf@L11:dot:branch_join"))
+                        .is_some_and(|id| id.starts_with("tf@L11:dot:") && id.contains("branch_join"))
                 })
                 .map(continuation_point)
                 .collect::<Vec<_>>();
@@ -226,7 +227,9 @@ fn own_lane_of_an_else_if_reaches_the_outer_join() {
             let &[outer, inner] = joins.as_slice() else {
                 panic!("{joins:?}")
             };
-            port_ink(d, inner, outer, true);
+            // Solid, as wherever an inner join hands on the value
+            // (else_if_join_1294, `x` on L65).
+            port_ink(d, inner, outer, false);
         },
     );
 }
