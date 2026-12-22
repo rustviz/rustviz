@@ -43,7 +43,7 @@ pub(super) fn cuts(
         let Some(conflict) = &p.execution.holder_conflict else {
             continue;
         };
-        let Some(&(_, base)) = rows.values().find(|(row, _)| *row == conflict.row) else {
+        let Some(&(_, base)) = rows.values().find(|(row, _)| *row == conflict.past.map_or(conflict.row, |(row, _)| row)) else {
             continue;
         };
         let y = base - 5;

@@ -4474,7 +4474,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     "Part of this temporary was moved out, so you can’t use it as a whole.".into(),
                     "Temporary partly moved; can’t use it as a whole.".into()),
                 super::Access::NotYet=>(format!("{p} has no value yet."),format!("{p} has no value yet.")),
-                super::Access::Initialized | super::Access::StoredValue | super::Access::FieldOfReference { .. }
+                super::Access::Initialized | super::Access::StoredValue | super::Access::FieldOfReference { .. } | super::Access::ReferenceSlot
                     if proof.execution.holder_conflict.is_some() => holder::warning(proof,p,*copy,owned_type.as_ref()),
                 super::Access::FieldOfReference{root,entry_read_write:true,..}=>(
                     format!("You can read and change {p} through {} here.",root.name),

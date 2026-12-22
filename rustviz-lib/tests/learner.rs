@@ -1750,8 +1750,7 @@ const LEARNER: &[Program] = &[
             ("queue@L4-5:line", "queue is borrowed immutably through tasks. You can read queue, but can't move it, assign to it or borrow it mutably"),
             ("tasks@L10:dot", "You can't use tasks until reassigned"),
         ],
-        lines: &[Unusable("queue", 14, 16)],
-        known_wrong_lines: &[Unusable("done", 14, 16)],
+        lines: &[Unusable("queue", 14, 16), Solid("done", 11, 14), Unusable("done", 14, 16)],
         ..PROGRAM
     },
     Program {

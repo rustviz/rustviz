@@ -8,6 +8,21 @@ pub(super) fn warning(
     copy: bool,
     owned_type: Option<&String>,
 ) -> (String, String) {
+    let words = |s: &str| s.split_whitespace().count();
+    let (explain, brief) = both(proof, p, copy, owned_type);
+    // Too long a caption is not shown at all.
+    if words(&explain) > 25 && words(&brief) <= 25 {
+        return (brief.clone(), brief);
+    }
+    (explain, brief)
+}
+
+fn both(
+    proof: &verify::Proven,
+    p: &str,
+    copy: bool,
+    owned_type: Option<&String>,
+) -> (String, String) {
     let conflict = proof.execution.holder_conflict.as_ref().unwrap();
     let owner = &conflict.source.name;
     let how = if conflict.mutable {
@@ -91,6 +106,19 @@ pub(super) fn warning(
             ),
             "the assignment",
         ),
+        verify::HolderAction::ScopeEnd => {
+            let row = conflict.row;
+            if let Some((_, fork)) = conflict.past {
+                let denial = format!("{held} You can’t use {p} after the {fork}");
+                return (
+                    format!("{denial}. It may still borrow from {owner}, which goes out of scope on L{row}."),
+                    format!("{denial}: {owner} is out of scope."),
+                );
+            }
+            let brief = format!("{held} You can’t use {p} after {owner} goes out of scope on L{row}.");
+            let may = if conflict.maybe { "may still borrow" } else { "still borrows" };
+            return (format!("{brief} {p} {may} from {owner}."), brief);
+        }
     };
     let which = if conflict.reassigned {
         "this value of "

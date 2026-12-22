@@ -148,6 +148,8 @@ impl Compiler<'_, '_> {
             at: a.at,
             action: a.action.clone(),
             row: a.row,
+            past: None,
+            maybe: false,
         }));
     }
 }

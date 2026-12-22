@@ -17371,6 +17371,8 @@ mod edge_clauses;
 mod skipped_moves;
 #[path = "tooltip_v2/field_loans.rs"]
 mod field_loans;
+#[path = "tooltip_v2/held_loans.rs"]
+mod held_loans;
 #[path = "tooltip_v2/arm_lanes.rs"]
 mod arm_lanes;
 #[path = "tooltip_v2/exit_spurs.rs"]

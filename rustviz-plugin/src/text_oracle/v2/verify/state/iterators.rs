@@ -19,6 +19,7 @@ mod latches;
 mod outcomes;
 mod parts;
 mod reassigned;
+mod refused;
 mod selections;
 pub(in crate::text_oracle::v2) use carriers::TrackedHolder;
 pub(in crate::text_oracle::v2) use selections::NextPair;
@@ -32,6 +33,7 @@ pub(in crate::text_oracle::v2) enum Action {
     Read(Option<String>),
     Move,
     Assign(Option<String>),
+    ScopeEnd,
 }
 
 pub(in crate::text_oracle::v2) struct Conflict {
@@ -45,6 +47,11 @@ pub(in crate::text_oracle::v2) struct Conflict {
     pub closure: bool,
     pub action: Action,
     pub row: usize,
+    /// A `match` or `if` with another path beside the action: its last
+    /// row and its keyword. Only from there on is every use refused.
+    pub past: Option<(usize, &'static str)>,
+    /// A path to the refused use avoids the loan altogether.
+    pub maybe: bool,
 }
 
 impl<'tcx> State<'_, 'tcx> {
@@ -100,7 +107,15 @@ impl<'tcx> State<'_, 'tcx> {
                 candidates.push((index, local));
             }
         }
-        if candidates.is_empty() {
+        // A reference's own line says only that it holds one.
+        let references = proofs.iter().enumerate().filter_map(|(index, p)| match p.fact() {
+            Fact::Access { access: Access::ReferenceSlot, place, .. }
+                if place.id.projection.is_empty() && !c.shadowed.contains(&place.id.local)
+                    && !origins[place.id.local.index()].is_empty()
+                    && c.mir.local_decls[place.id.local].is_user_variable() => Some((index, place.id.local)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        if candidates.is_empty() && references.is_empty() {
             return;
         }
 
@@ -113,6 +128,7 @@ impl<'tcx> State<'_, 'tcx> {
         let borrow_set = c.bwf.borrow_set.location_map();
         let mut cuts = None;
         let mut replays = BTreeMap::new();
+        let mut ends = Vec::new();
         let mut choices = BTreeMap::<(usize, Location), Vec<invalidation::PrintLoan>>::new();
         for &(invalidated, token) in &input.loan_invalidated_at {
             let at = table.to_location(invalidated);
@@ -139,8 +155,7 @@ impl<'tcx> State<'_, 'tcx> {
             let Some(source) = c.named(borrowed) else {
                 continue;
             };
-            let Some((event, after, action, span)) =
-                c.conflicting_action(at, borrowed)
+            let known = c.conflicting_action(at, borrowed)
                     .and_then(|(event, after, action)| {
                         let span = c.mir.source_info(event).span;
                         (!span.from_expansion()).then_some((event, after, action, span))
@@ -161,13 +176,19 @@ impl<'tcx> State<'_, 'tcx> {
                         {return None}
                         let (event,after,Action::Call(name),span)=c.print_conflict(at,base)? else{return None};
                         Some((event,after,Action::ThroughReference(name),span))
-                    })
-            else {
+                    });
+            let known = known.filter(|&(_, after, _, span)| {
+                !span.is_dummy() && !span.from_expansion() && c.run(at, after).is_some()
+            });
+            // The shapes below want to know the written action. The replay
+            // for whole lines only needs what the statement does.
+            let named = known.is_some();
+            let Some((event, after, action, span)) = known.or_else(|| {
+                let (action, span) = c.plain_action(at, borrowed.local)?;
+                Some((at, at, action, span))
+            }) else {
                 continue;
             };
-            if span.is_dummy() || span.from_expansion() || c.run(at, after).is_none() {
-                continue;
-            }
             let line=if matches!(action,Action::OtherClosure){
                 // Capture starts at the opening pipes. The body can
                 // extend over many rows, or never be called at all.
@@ -187,6 +208,17 @@ impl<'tcx> State<'_, 'tcx> {
                 if possible.insert(origin.as_u32()) {
                     todo.extend(subsets.get(&origin).into_iter().flatten().copied());
                 }
+            }
+            if !c.shadowed.contains(&borrowed.local)
+                && !matches!(action, Action::ThroughReference(_) | Action::OtherClosure)
+            {
+                ends.push(refused::Ended {
+                    token, at, action: action.clone(), row,
+                    source: source.clone(), origins: possible.clone(),
+                });
+            }
+            if !named {
+                continue;
             }
             for &(index, local) in &candidates {
                 if !self.use_origins.as_ref().is_some_and(|origins| {
@@ -452,12 +484,16 @@ impl<'tcx> State<'_, 'tcx> {
                     at,
                     action: action.clone(),
                     row,
+                    past: None,
+                    maybe: false,
                 }));
             }
         }
         for ((index,event),loans) in choices {
             c.printed_lenders(&mut proofs[index],event,&loans);
         }
+        candidates.extend(references);
+        self.refused_lines(c, proofs, nodes, &candidates, ends);
     }
 }
 

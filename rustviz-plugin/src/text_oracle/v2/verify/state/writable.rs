@@ -325,7 +325,7 @@ impl<'tcx> State<'_, 'tcx> {
     // decision can occupy rows with no MIR point of their own. Replay
     // each real edge that spans the gap. Include the transition to an
     // enclosing unit expression at a block end.
-    fn spanning(c: &Compiler<'_, 'tcx>, row: usize) -> BTreeSet<Location> {
+    pub(super) fn spanning(c: &Compiler<'_, 'tcx>, row: usize) -> BTreeSet<Location> {
         let mut set = BTreeSet::new();
         for &p in &c.reachable {
             if c.mir[p.block].is_cleanup {
