@@ -1920,7 +1920,7 @@ fn plan_and_adjust_lanes(
             || b.drops.is_empty() && b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead)))
             && o.at.zip(b.at).is_some_and(|(from, to)| if from.block == to.block { from.statement_index <= to.statement_index } else { dominates(from.block, to.block) }))
         .and_then(|b| b.sites.first().copied());
-    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past, &dropped_at);
+    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past, &dropped_at, &routes.while_tests);
     // The final join or break target *inside* a match arm can be
     // the very same MIR location as the join of the entire match.
     // The parent lane uses the joined snapshot. An incoming lane

@@ -5913,7 +5913,7 @@ mod late_else;
 #[path = "geometry_routes/box_tail.rs"]
 mod box_tail;
 #[path = "geometry_routes/break_track.rs"]
-mod break_track;
+pub(super) mod break_track;
 #[path = "geometry_routes/nested_exits.rs"]
 mod nested_exits;
 #[path = "geometry_routes/later_tests.rs"]
