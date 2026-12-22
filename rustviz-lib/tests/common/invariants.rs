@@ -200,6 +200,12 @@ struct Dot {
     line: u32,
     x: f64,
     y: f64,
+    /// Every circle of the mark, top to bottom (V2: a guard's test and,
+    /// below it, the move once the guard holds are one mark).
+    circles: Vec<(f64, f64)>,
+    /// Every move stated here takes a part of the column's place (V2: read
+    /// from `data-rv-effect`'s slots, since V2 may leave a dot's text out).
+    moves_part: bool,
     events: Vec<String>,
     identity: LoanIdentity,
     drop: bool,
@@ -225,6 +231,7 @@ impl Dot {
 struct Seg {
     id: String,
     var: String,
+    label: String,
     hash: String,
     /// `line` (a column outside conditionals), not `branch_line`.
     main: bool,
@@ -352,6 +359,18 @@ pub struct Fig {
     missing_boundaries: String,
     /// Where things are drawn, for the geometric invariants.
     geo: super::geometry::Geo,
+    /// The strokes without an id (V2).
+    bare: Vec<super::geometry::Bare>,
+}
+
+/// Whether every move among `effects` (`Move@bb9[0]/_4.0`; `/op0` is the
+/// same value handed to a call) takes a field or element below the place
+/// the column `label` stands for: more projections than the label's own.
+fn moves_part(label: &str, effects: &str) -> bool {
+    let depth = |s: &str| s.matches(['.', '[', '*']).count();
+    let slots: Vec<&str> = effects.split_whitespace().filter(|e| e.starts_with("Move@"))
+        .filter_map(|e| e.rsplit_once('/')).map(|(_, slot)| slot).filter(|s| !s.starts_with("op")).collect();
+    !slots.is_empty() && slots.iter().all(|s| depth(s) > depth(label))
 }
 
 /// Tooltip text without its markup: `<br>` becomes " / ".
@@ -403,6 +422,9 @@ pub fn parse(svg: &str) -> Fig {
                     id, var, hash,
                     identity: LoanIdentity::read(n),
                     line: a("data-rv-line").parse().unwrap_or(0),
+                    circles: n.descendants().filter(|c| c.has_tag_name("circle")).map(|c| (num(c, "cx"), num(c, "cy"))).collect(),
+                    moves_part: moves_part(n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or(""),
+                        n.attribute("data-rv-effect").unwrap_or("")),
                     x: num(c, "cx"),
                     y: num(c, "cy"),
                     events: a("data-rv-event").split(' ').filter(|e| !e.is_empty()).map(str::to_owned).collect(),
@@ -417,14 +439,17 @@ pub fn parse(svg: &str) -> Fig {
                 } else {
                     // A branch's hover polygon and bevels carry no segment.
                     if kind == "branch_line" && (n.parent().is_some_and(is_branch_group)
-                        || !matches!(part, Some("line" | "side1" | "side2"))) {
+                        // (V2: a jump's stroke is one `<line>` with no parts.)
+                        || !(matches!(part, Some("line" | "side1" | "side2"))
+                            || part.is_none() && n.has_tag_name("line") && n.attribute("data-rv-jump").is_some())) {
                         continue;
                     }
                     (hash, n.descendants().filter(|c| c.has_tag_name("line")).collect())
                 };
                 let lines = strokes.into_iter().map(|l| (num(l, "x1"), num(l, "y1"), num(l, "x2"), num(l, "y2"))).collect();
                 let exit_stub = n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some());
-                fig.segs.push(Seg { id, var, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines, exit_stub });
+                let label = n.attribute("data-rv-label").unwrap_or(&var).to_owned();
+                fig.segs.push(Seg { id, var, label, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines, exit_stub });
             }
             "arrow" => {
                 let columns = fig.geo.arrow_column_hashes(&id).map(|(a, b)| (a.to_owned(), b.to_owned()));
@@ -449,6 +474,13 @@ pub fn parse(svg: &str) -> Fig {
             }
             _ => {}
         }
+    }
+    // (V2: a stroke painted without an id reaches the mark it leads to, as
+    // an exit's stub does, and states nothing. A dashed one shows no value.)
+    fig.bare = super::geometry::bare_strokes(&doc);
+    for b in fig.bare.iter().filter(|b| !b.dashed) {
+        fig.segs.push(Seg { id: "bare".into(), var: String::new(), label: String::new(), hash: b.hash.clone(), main: false, state: "full_privilege".into(),
+            tip: String::new(), lines: b.lines.iter().map(|&((x1, y1), (x2, y2))| (x1, y1, x2, y2)).collect(), exit_stub: true });
     }
     fig
 }
@@ -492,6 +524,29 @@ fn meets(seg: &Seg, x: f64, y: f64) -> (bool, bool) {
     (reach, cont)
 }
 
+/// Whether a level stroke, with or without an id, comes in to the side of
+/// `d` (V2: from a guard's test to where its loan ends if it fails). It
+/// must touch the dot, and come from a dot of the column on the same row.
+fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
+    // The level strokes on the dot's row, as spans of x. Two that meet are
+    // one: half the way is the guarded arm's, half the next arm's.
+    let mut level: Vec<(f64, f64)> = fig.segs.iter().filter(|s| s.hash == d.hash).flat_map(|s| s.lines.iter().copied())
+        .chain(fig.bare.iter().filter(|b| b.hash == d.hash).map(|b| (b.a.0, b.a.1, b.b.0, b.b.1)))
+        .filter(|&(x1, y1, x2, y2)| (y1 - y2).abs() < 0.01 && (y1 - d.y).abs() <= 2.0 && (x1 - x2).abs() > 2.0)
+        .map(|(x1, _, x2, _)| (x1.min(x2), x1.max(x2))).collect();
+    level.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    for (l, r) in level {
+        match spans.last_mut() {
+            Some(last) if l <= last.1 + 0.5 => last.1 = last.1.max(r),
+            _ => spans.push((l, r)),
+        }
+    }
+    let covers = |&(l, r): &(f64, f64), x: f64| l - 4.6 <= x && x <= r + 4.6;
+    spans.iter().any(|s| covers(s, d.x) && fig.dots.iter().any(|p| p.hash == d.hash
+        && p.circles.iter().any(|c| (c.1 - d.y).abs() <= 2.0 && (c.0 - d.x).abs() > 10.0 && covers(s, c.0))))
+}
+
 // ─── The invariants ─────────────────────────────────────────────────
 
 /// Events that give a column a value (or a borrow).
@@ -516,7 +571,9 @@ const PASS_END: &[&str] = &["loop_end"];
 /// and no normal path reaches the scope end (`exits_only`: every scope end
 /// that runs is an exit's, stated on the column). Not an `END` (the place
 /// may still hold its value there), but a column may end on it.
-const ENDS_STATED: &[&str] = &["runs_no_further", "exits_only"];
+/// (V2: a static is never dropped, so the dot of its value is all there is
+/// of it; and a scope end V2 states on a dot it adds.)
+const ENDS_STATED: &[&str] = &["runs_no_further", "exits_only", "static_init", "scope_end", "drop"];
 /// Uses of a column's value.
 const USE: &[&str] = &["static_lend", "mutable_lend", "duplicate", "move", "or_alt_lend"];
 /// Ends of a borrow (the column's own, or a loan of it).
@@ -581,8 +638,24 @@ fn temp_keeps_rest(d: &Dot) -> bool {
 
 const WHOLE_RESTRICTED: &str = "can't be used as a whole";
 
+/// V2's form of `WHOLE_RESTRICTED`, about the column itself: "p.a was
+/// moved out, so you can’t use p as a whole."
+/// (A name shared by two bindings has its line: "a₂(L3)".)
+fn whole_restricted_v2(segment: &Seg) -> bool {
+    segment.tip.split(&format!("ou can’t use {}", segment.label)).skip(1).any(|rest| {
+        let rest = rest.strip_prefix("(L").and_then(|r| r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(')')).unwrap_or(rest);
+        rest.starts_with(" as a whole")
+    })
+}
+
+/// V2, of a Box whose contents were moved out.
+fn contents_restricted_v2(segment: &Seg) -> bool {
+    let says = |rest: &str| segment.tip.contains(&format!("You can’t read {}, but {rest}", segment.label));
+    segment.tip.contains(" moved out. ") && (says("it still owns its allocation.") || says("you still own the Box."))
+}
+
 fn describes_partial_move(segment: &Seg) -> bool {
-    segment.tip.contains(WHOLE_RESTRICTED)
+    segment.tip.contains(WHOLE_RESTRICTED) || whole_restricted_v2(segment)
         // (every field moved out: rustc still calls the whole partially moved)
         || segment.tip.contains(" is partially moved: ") && segment.tip.contains("nor any of its fields can be used")
         || segment.tip.contains("still owns part of its value")
@@ -622,7 +695,7 @@ fn restricted_continuation(fig: &Fig, segment: &Seg, seen: &mut HashSet<String>)
 /// Read the painted continuation's restriction when the dot describes a
 /// pattern transfer or leaves the kind of move unspecified.
 fn payload_move(d: &Dot, restricted: bool) -> bool {
-    contents_moved(d) || elems_moved(d) || temp_keeps_rest(d)
+    contents_moved(d) || elems_moved(d) || temp_keeps_rest(d) || restricted && d.moves_part
         || restricted && d.tip.split(" / ").any(|clause| {
             // (A D20 note ends with its sentence's period.)
             let clause = clause.trim_start_matches("• ").trim_end_matches('.');
@@ -774,7 +847,10 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
     let meets_col = |d: &Dot| {
         let (mut r, mut c) = (false, false);
         for s in live.get(d.hash.as_str()).into_iter().flatten() {
-            let (a, b) = meets(s, d.x, d.y);
+            // (A mark of two circles is reached at either; the line that
+            // goes on from it leaves the last one.)
+            let at = |&(x, y): &(f64, f64)| meets(s, x, y);
+            let (a, b) = (d.circles.iter().any(|c| at(c).0), d.circles.last().is_some_and(|c| at(c).1));
             // Gray padding draws an approach along that arm. It carries no
             // claim that the dot's value remains usable after the event.
             r |= a;
@@ -783,6 +859,9 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
         (r, c)
     };
 
+    // The dashed line that reaches `d` says that a part was moved out.
+    let partly_left = |d: &Dot| fig.segs.iter().any(|s| s.hash == d.hash && s.state.ends_with("_uninit") && meets(s, d.x, d.y).0
+        && (whole_restricted_v2(s) || contents_restricted_v2(s)));
     let on_main = |d: &Dot| fig.header_x.get(&d.hash).is_some_and(|x| (x - d.x).abs() < 1.0);
     // A move of the whole value on the column's own line, on every path
     // as drawn: after it, a scope end that says part of the value is
@@ -809,6 +888,14 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 && earlier.iter().rev().find(|p| p.has_any(END))
                     .is_some_and(|p| p.has("move") && is_for_head(src, p.line));
             let uses = d.events.iter().any(|e| USE.contains(&e.as_str()) && !(e == "move" && break_out_move(d)));
+            // (V2: a second element moved out by the next pattern, `let [a, _]
+            // = x; let [_, b] = x;`: the dashed line that comes in says that
+            // only a part was moved out before.)
+            let uses = uses && !(d.moves_part && d.events == ["move"]
+                && earlier.iter().rev().find(|p| p.has("move") || p.has_any(INIT)).is_some_and(|p| p.has("move") && p.moves_part)
+                && partly_left(d));
+            // (V2: a guard's level way back, to where its loan ends.)
+            let maybe = maybe || guard_way_back(fig, d);
             // A maybe-moved value can't be used, but a loan of it can still end.
             if uses || (d.has_any(BORROW_END) && !maybe && !into_for) {
                 out.push(("event-on-dead-column", d.describe()));
@@ -828,7 +915,13 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 // edge: its dashed incoming line still carries a runtime drop.
                 let held_at_runtime = fig.segs.iter().any(|s| s.hash == d.hash && meets(s, d.x, d.y).0
                     && (s.tip.contains("is assigned on every path that runs") || s.tip.contains("still holds its value at runtime")));
-                if !maybe && !box_contents && !partial && !held_at_runtime {
+                // (V2: the dashed line that comes in says itself that only a
+                // part was moved out; the rest is there to drop.)
+                // (Or that line has no text, and the last move, stated on
+                // its dot, took a part.)
+                let part_left = partly_left(d) || earlier.iter().rev().find(|p| p.has("move") || p.has_any(INIT)).is_some_and(|p| p.has("move") && p.moves_part)
+                    && fig.segs.iter().any(|s| s.hash == d.hash && s.state.ends_with("_uninit") && s.tip.is_empty() && meets(s, d.x, d.y).0);
+                if !maybe && !box_contents && !partial && !held_at_runtime && !part_left {
                     out.push(("drop-without-value", d.describe()));
                 }
             }
@@ -836,7 +929,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
         let outgoing = || live.get(d.hash.as_str()).into_iter().flatten()
             .copied().filter(|s| !s.gray() && !s.exit_stub && meets(s, d.x, d.y).1);
         if continues && !inits && d.has_any(END) && !split_or_join {
-            let restricted = outgoing().all(describes_partial_move);
+            let restricted = outgoing().all(|s| describes_partial_move(s) || contents_restricted_v2(s));
             let ends_here = d.events.iter().any(|event| match event.as_str() {
                 "move" => !payload_move(d, restricted) && !block_local_break_move(d),
                 "loop_exit_move" => false,
