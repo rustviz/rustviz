@@ -546,4 +546,178 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Arrow("self.0", "caller", 8), Usable("m", 17, 19), Usable("m.0", 17, 19), Notch("m", 19), Notch("m.0", 19), NoNotch("self", 9)],
         ..PROGRAM
     },
+    // borrow_mut and borrow only borrow c immutably; c needn't be mut. The
+    // guard each returns is a temporary value, dropped on the same line.
+    Program {
+        id: "book/c15_07_refcell_borrow_mut",
+        must_contain: &[("c@L5:call", "c immutably"), ("c@L6:call", "c immutably"), ("(temporary)@L5:dot", "RefMut")],
+        must_not_contain: &[("c@L5:call", "c mutably"), ("c@L5:call", "mut on c"), ("(temporary)@L5:dot", "out of scope")],
+        lines: &[Usable("c", 4, 7), Notch("(temporary)", 5), Notch("c", 7), NoNotch("c", 5)],
+        ..PROGRAM
+    },
+    // clone makes a second Rc for the same RefCell. The write on L7 goes
+    // through a temporary RefMut and drops no Rc.
+    Program {
+        id: "book/c15_08_rc_refcell",
+        must_contain: &[("value@L6:call", "value immutably"), ("Rc::clone>a@L6:arrow", "a"), ("(temporary)@L7:dot", "RefMut"), ("value@L9:dot", "Rc is dropped")],
+        must_not_contain: &[("value@L7:dot", "value mutably"), ("value@L9:dot", "RefCell is dropped"), ("a@L9:dot", "RefCell is dropped")],
+        lines: &[Usable("value", 5, 9), Usable("a", 6, 9), Notch("(temporary)", 7), Notch("value", 9), Notch("a", 9), NoNotch("value", 7)],
+        ..PROGRAM
+    },
+    // A tuple of numbers is copied: p can still be used, and nothing is dropped.
+    Program {
+        id: "book/c4_02_copy_tuple",
+        must_contain: &[("p>q@L3:arrow", "p")],
+        must_not_contain: &[("p>q@L3:arrow", "moves"), ("p>q@L3:arrow", "Move from")],
+        lines: &[Usable("p", 2, 5), Usable("q", 3, 5), NoNotch("p", 5), NoNotch("q", 5)],
+        ..PROGRAM
+    },
+    // s1's String moves to s2, so only s2 drops one.
+    Program {
+        id: "book/c4_04_move_let_plain",
+        must_contain: &[("s1>s2@L3:arrow", "s1"), ("s1@L3:dot", "can't use s1")],
+        must_not_contain: &[("s1@L5:dot", "String is dropped"), ("s1>s2@L3:arrow", "copied")],
+        lines: &[Usable("s1", 2, 3), Unusable("s1", 3, 5), Usable("s2", 3, 5), Notch("s2", 5), NoNotch("s1", 5)],
+        ..PROGRAM
+    },
+    // The caller gets a copy of i, or what s.len() returns. s is borrowed all
+    // the time: its line runs past the return to L8.
+    Program {
+        id: "book/c4_07_first_word_loop",
+        must_contain: &[("i>caller@L5:arrow", "i"), ("s@L13:call", "s immutably"), ("i@L3-4:line", "usize"), ("item@L3-4:line", "u8")],
+        must_not_contain: &[("i@L3-4:line", "may have"), ("i>caller@L5:arrow", "moves"), ("word@L13:dot", "borrow")],
+        lines: &[Usable("s", 1, 8), Usable("bytes", 2, 3), Usable("i", 3, 5), Usable("item", 3, 5), Usable("s", 12, 15), Notch("s", 15), NoNotch("i", 5), NoNotch("bytes", 9)],
+        ..PROGRAM
+    },
+    // Both returns give a reference into s, so word keeps my_string borrowed
+    // until L14. i is only read for the index.
+    Program {
+        id: "book/c4_09_first_word_str",
+        must_contain: &[("my_string@L14:dot", "borrow of my_string"), ("s@L8:dot", "s"), ("first_word>word@L13:arrow", "first_word"), ("i>index@L5:arrow", "i")],
+        must_not_contain: &[("i>index@L5:arrow", "moves"), ("word@L13-14:line", "owns")],
+        lines: &[Arrow("s", "caller", 5), Arrow("s", "caller", 8), Usable("s", 1, 8), ReadOnly("my_string", 13, 14), Usable("word", 13, 14), Notch("my_string", 15), NoNotch("word", 15)],
+        ..PROGRAM
+    },
+    // s and t both refer to the literal: no variable is borrowed, no borrow ends.
+    Program {
+        id: "book/c4_10_str_literal_copy",
+        must_contain: &[("s>t@L3:arrow", "s")],
+        must_not_contain: &[("s>t@L3:arrow", "moves"), ("t@L3:dot", "borrows s"), ("s@L3:dot", "can't use s")],
+        absent_marks: &["t>s"],
+        lines: &[Usable("s", 2, 4), Usable("t", 3, 4), NoNotch("s", 5), NoNotch("t", 5)],
+        ..PROGRAM
+    },
+    // s's first String moves into takes, so L8 has nothing to drop; s then
+    // owns a new String.
+    Program {
+        id: "book/c4_12_move_then_reassign",
+        must_contain: &[("s>takes@L7:arrow", "takes"), ("s@L7:dot", "can't use s"), ("s@L8:dot", "String")],
+        must_not_contain: &[("s@L8:dot", "old one is dropped"), ("s@L8:dot", "drops the old")],
+        lines: &[Unusable("s", 7, 8), NoNotch("s", 8), Solid("s", 8, 10), Notch("s", 10), Notch("s", 3)],
+        ..PROGRAM
+    },
+    // Only p.name moves: p.age stays usable, p as a whole doesn't, and
+    // nothing of p needs a drop.
+    Program {
+        id: "book/c4_14_partial_move_field",
+        must_contain: &[("p.name>n@L8:arrow", "p.name"), ("p@L9-10:line", "as a whole"), ("p@L9-10:line", "p.age"), ("p@L10:dot", "othing is left to drop")],
+        must_not_contain: &[("p@L10:dot", "Person is dropped"), ("p.name@L7-8:line", "Person")],
+        lines: &[Unusable("p.name", 8, 10), Usable("p.age", 7, 10), Notch("n", 10), NoNotch("p", 10), NoNotch("p.age", 10)],
+        ..PROGRAM
+    },
+    // user1 and its fields have values from L14 on, when the struct is
+    // complete, not from the line on which each field is written.
+    Program {
+        id: "book/c5_01_struct_field_read",
+        must_contain: &[("String::from>user1.username@L11:arrow", "user1.username"), ("user1@L14:dot", "User")],
+        must_not_contain: &[("user1.active@L10:dot", "now holds"), ("user1@L15-16:line", "no value")],
+        lines: &[Unusable("user1.active", 10, 14), Unusable("user1.username", 11, 14), Usable("user1", 14, 16), Usable("user1.active", 14, 16), Notch("user1", 16), Notch("user1.username", 16), NoNotch("user1.active", 16)],
+        ..PROGRAM
+    },
+    // The new String replaces only user1.email's old one, which is dropped on L11.
+    Program {
+        id: "book/c5_02_struct_field_assign",
+        must_contain: &[("String::from>user1.email@L11:arrow", "user1.email"), ("user1.email@L11:dot", "old")],
+        must_not_contain: &[("user1.email@L11:dot", "nothing to drop"), ("user1.email@L11:dot", "User is dropped")],
+        lines: &[Notch("user1.email", 11), Solid("user1.email", 10, 13), Usable("user1", 10, 13), Usable("user1.username", 10, 13), Notch("user1", 13)],
+        ..PROGRAM
+    },
+    // Both parameters move into the User that the caller gets.
+    Program {
+        id: "book/c5_03_build_user_shorthand",
+        must_contain: &[("username>caller@L10:arrow", "username"), ("email>caller@L11:arrow", "email"), ("build_user>u@L16:arrow", "build_user")],
+        must_not_contain: &[("username@L10:dot", "String is dropped"), ("username>caller@L10:arrow", "copied")],
+        lines: &[Arrow("username", "caller", 10), Arrow("email", "caller", 11), Unusable("username", 10, 13), Unusable("email", 11, 13), Usable("u", 16, 18), Notch("u", 18), NoNotch("username", 13)],
+        ..PROGRAM
+    },
+    // ..user1 copies active and moves username; user1.email stays and is
+    // dropped with user1.
+    Program {
+        id: "book/c5_04_struct_update",
+        must_contain: &[("user1.username>user2.username@L16:arrow", "user1.username"), ("user1.active>user2.active@L16:arrow", "user1.active"), ("user1@L17-18:line", "as a whole"), ("user1@L18:dot", "user1.username")],
+        must_not_contain: &[("user1.active@L16:dot", "can't use user1.active"), ("user1.active@L16:dot", "moves"), ("user1@L18:dot", "othing is left")],
+        absent_marks: &["user1.email>user2.email"],
+        lines: &[Unusable("user1.username", 16, 18), Usable("user1.active", 12, 18), Usable("user1.email", 12, 18), Notch("user1.email", 18), Notch("user2", 18), NoNotch("user1.active", 18)],
+        ..PROGRAM
+    },
+    // p moves into into_name as self, and self.name moves out to the caller,
+    // so neither drops anything.
+    Program {
+        id: "book/c5_07_method_self_consume",
+        must_contain: &[("p>into_name@L13:arrow", "into_name"), ("self.name>caller@L7:arrow", "self.name"), ("self@L8:dot", "othing is left to drop")],
+        must_not_contain: &[("self@L8:dot", "Person is dropped"), ("self@L7:dot", "copied")],
+        lines: &[Usable("self.name", 6, 7), Unusable("p", 13, 15), Unusable("self", 7, 8), NoNotch("self", 8), NoNotch("p", 15), Notch("n", 15)],
+        ..PROGRAM
+    },
+    // size is copied twice, once for each field of the Rectangle.
+    Program {
+        id: "book/c5_08_assoc_fn_square",
+        must_contain: &[("size>caller@L8:arrow", "size"), ("Rectangle::square>sq@L13:arrow", "Rectangle::square")],
+        must_not_contain: &[("size@L8:dot", "moves"), ("size@L8:dot", "can't use size")],
+        lines: &[Arrow("size", "caller", 8), Usable("size", 7, 9), Usable("sq", 13, 15), Usable("sq.width", 13, 15), NoNotch("size", 9), NoNotch("sq", 15)],
+        ..PROGRAM
+    },
+    // can_hold borrows both rectangles for the call only.
+    Program {
+        id: "book/c5_09_can_hold",
+        must_contain: &[("rect1@L15:call", "rect1 immutably"), ("rect2@L15:call", "rect2 immutably"), ("self@L8:dot", "self.width"), ("other@L8:dot", "other")],
+        must_not_contain: &[("self@L8:dot", "moves"), ("rect1@L15:call", "mutably borrows")],
+        lines: &[Usable("self", 7, 8), Usable("other", 7, 8), Usable("rect1", 13, 16), Usable("rect2", 14, 16), NoNotch("rect1", 16), NoNotch("rect2", 16)],
+        ..PROGRAM
+    },
+    // The caller gets a copy of the i32, no reference: c is free after L13.
+    Program {
+        id: "book/c5_10_one_field_getter",
+        must_contain: &[("self.n>caller@L7:arrow", "self.n"), ("c@L13:call", "c immutably"), ("get>v@L13:arrow", "get")],
+        must_not_contain: &[("self@L7:dot", "stays borrowed"), ("self.n>caller@L7:arrow", "reference"), ("c@L13:dot", "keeps this borrow")],
+        absent_marks: &["v>c", "c>v"],
+        lines: &[Usable("c", 12, 15), Usable("v", 13, 15), Usable("self", 6, 7), NoNotch("c", 15)],
+        ..PROGRAM
+    },
+    // An Option<i32> is copied into plus_one, so five can still be used.
+    Program {
+        id: "book/c6_03_plus_one",
+        must_contain: &[("five>plus_one@L10:arrow", "plus_one"), ("x>i@L4:arrow", "x"), ("plus_one>none@L11:arrow", "plus_one")],
+        must_not_contain: &[("five@L10:dot", "moves"), ("five@L10:dot", "can't use five"), ("x@L4:dot", "as a whole")],
+        lines: &[Usable("five", 9, 13), Usable("six", 10, 13), Usable("x", 1, 6), NoNotch("x", 6), NoNotch("five", 13)],
+        ..PROGRAM
+    },
+    // In the Some arm the String has surely moved to s, which drops it there.
+    // After the match opt has nothing left to drop, whichever arm ran.
+    Program {
+        id: "book/c6_04_match_moves_string",
+        must_contain: &[("opt>s@L4:arrow", "opt"), ("opt@L6-7:line", "as a whole")],
+        must_not_contain: &[("opt@L4-5:line", "may have"), ("opt@L7:dot", "String is dropped"), ("opt@L7:dot", "f it still")],
+        lines: &[Dashed("opt", 6, 7), NoNotch("opt", 7), Notch("s", 4)],
+        ..PROGRAM
+    },
+    // s refers to the String inside opt; opt is whole again after the match.
+    // The None arm has no s.
+    Program {
+        id: "book/c6_05_match_on_ref",
+        must_contain: &[("s>opt@L4:arrow", "borrow of opt"), ("s@L4:dot", "immutable reference"), ("opt@L5:dot", "borrow of opt")],
+        must_not_contain: &[("opt@L5:dot", "s isn't used"), ("opt@L5-6:line", "by s"), ("s@L4:dot", "moves to s")],
+        lines: &[Usable("opt", 2, 8), ReadOnly("opt", 3, 4), Usable("opt", 6, 8), Notch("opt", 8), NoNotch("s", 4)],
+        ..PROGRAM
+    },
 ];
