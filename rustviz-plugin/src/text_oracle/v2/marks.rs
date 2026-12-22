@@ -265,6 +265,7 @@ impl<'a> Extra<'a> {
             arm_occurrences::reborrow(tcx, facts, &nodes, proofs, registered, i).map(|target|(i,target))).collect();
         let freed = freed_box::targets(tcx, facts, &nodes, registered, proofs);
         let mut after_issues=Vec::new();
+        let mut activations = Vec::new();
         let mut pending_guards=Vec::new();
         for (position,p) in proofs.iter_mut().enumerate() {
             if let Some(&dot) = freed.get(&position) {
@@ -438,6 +439,7 @@ impl<'a> Extra<'a> {
                 }
             }
             let column = candidates.iter().find_map(owner);
+            let mut borrow_dot = None;
             if let Some(indices) = column.and_then(|hash| dots.get(&(column_body, hash, line))) {
                 if old.is_none() && column_body == body {
                     if let Some(index) = guard::residual_fork(p, &nodes, indices) {
@@ -456,24 +458,21 @@ impl<'a> Extra<'a> {
                 if let Some(index) = matching
                     .next()
                     .or_else(|| (indices.len() == 1).then_some(indices[0]))
-                    .or_else(|| {
-                        // A borrow that a call activates has its own dot,
-                        // on its arm. The row can have others: a pattern
-                        // that fails ends the same loan on another arm.
-                        let (Fact::Activate { .. }, [issue, _]) = (p.fact(), p.route()) else {
-                            return None;
-                        };
-                        let start = format!("Borrow@{issue:?}/");
-                        let mut own = indices.iter().copied().filter(|&i| {
-                            nodes[i].attribute("data-rv-effect").is_some_and(|s| {
-                                s.split_whitespace().any(|k| k.starts_with(&start))
-                            })
-                        });
-                        own.next().filter(|_| own.next().is_none())
-                    })
                 {
                     p.placed(index);
                     continue;
+                }
+                // A borrow that a call activates has its own dot, on its
+                // arm. The row can have others: a pattern that fails ends
+                // the same loan on another arm.
+                if let (Fact::Activate { .. }, [issue, _]) = (p.fact(), p.route()) {
+                    let start = format!("Borrow@{issue:?}/");
+                    let mut own = indices.iter().copied().filter(|&i| {
+                        nodes[i].attribute("data-rv-effect").is_some_and(|s| {
+                            s.split_whitespace().any(|k| k.starts_with(&start))
+                        })
+                    });
+                    borrow_dot = own.next().filter(|_| own.next().is_none());
                 }
             }
             // These writes have no new drawing site. The target (or
@@ -631,6 +630,10 @@ impl<'a> Extra<'a> {
                     continue;
                 }
             }
+            if let Some(dot) = borrow_dot {
+                activations.push((position, dot, (column_body, x, cy)));
+                continue;
+            }
             let index=*assigned.entry((column_body,x.clone(),cy)).or_insert_with(||{
                 let id=format!("{label}@L{line}:dot:{event}#occ-{body}-{next}");
                 new.push_str("<circle ");
@@ -642,6 +645,11 @@ impl<'a> Extra<'a> {
                 next-1
             });
             p.placed(index);
+        }
+        // An activation alone needs no auxiliary dot beside its arm: it
+        // goes to the borrow's. One that other facts share stays whole.
+        for (i, dot, key) in activations {
+            proofs[i].placed(assigned.get(&key).copied().unwrap_or(dot));
         }
         // Keep any shared auxiliary dot intact. A restriction alone
         // at the wrong arm goes before the release and transfer, using
