@@ -66,6 +66,10 @@ enum Line {
     NoNotch(&'static str, usize),
     /// The line runs on from the dot on `a` to the dot on `b`, without a gap.
     Leads(&'static str, usize, usize),
+    /// A line runs from the lane beside `a` into another lane beside `b`: a
+    /// guard, or one test of an `&&`, fails on `a`, and the path goes on
+    /// there. Neither line needs a dot of the column.
+    Forks(&'static str, usize, usize),
     /// No stop bar on this line: the value is still used later.
     NoStop(&'static str, usize),
     /// The column's dots on this line lie on no other column's line.
@@ -1316,7 +1320,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "enums_door_mem_replace_guard",
-        note: "`other` is bound on L15, only when its arm is taken",
+        note: "`other` is bound on L15, only when its arm is taken; no line for the failed guard",
         must_contain: &[
             ("self.door@L13:dot", "The mutable borrow of self.door ends when replace returns"),
             ("other@L15:dot", "other's resource has moved"),
@@ -1324,6 +1328,7 @@ const LEARNER: &[Program] = &[
         // Right: told on L15.
         known_wrong: &[("other@L13:dot", "This provides the result of replace for other")],
         lines: &[Notch("house", 24)],
+        known_wrong_lines: &[Forks("self.door", 14, 15)],
         ..PROGRAM
     },
     Program {
@@ -2451,7 +2456,7 @@ const LEARNER: &[Program] = &[
         // Right: told on L4, and on L5 for the third test.
         known_wrong: &[("lines@L3:dot", "When matching Some then None, the immutable borrow of lines ends here")],
         lines: &[Usable("lines", 7, 12)],
-        known_wrong_lines: &[Leads("lines", 4, 10)],
+        known_wrong_lines: &[Forks("lines", 4, 7), Forks("lines", 5, 7)],
         ..PROGRAM
     },
     Program {
@@ -2467,7 +2472,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "lets_chain_in_else_if",
-        note: "on the lane that skips the else-if branch, L6-7 is reached only when `answer` is Ok: nothing was moved",
+        note: "on the lane that skips the else-if branch, L6-7 is reached only when `answer` is Ok: nothing was moved; no line leaves the chain where a later test fails",
         must_contain: &[
             ("problem@L9:dot", "problem's resource has moved"),
             ("answer@L12-13:line", "The Err part of answer may have been moved out"),
@@ -2475,6 +2480,7 @@ const LEARNER: &[Program] = &[
         // Right: "answer owns its Result." until the failed test joins on L7.
         known_wrong: &[("answer@L6-8:line", "The Err part of answer may have been moved out")],
         lines: &[Dashed("answer", 12, 13)],
+        known_wrong_lines: &[Forks("answer", 3, 6)],
         ..PROGRAM
     },
     Program {
@@ -2530,7 +2536,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "lets_chain_remove_and_parse",
-        note: "three paths end `text`'s scope; the second sentence belongs to the two failed tests, and doesn't say so",
+        note: "three paths end `text`'s scope; the second sentence belongs to the two failed tests, and doesn't say so; no line leaves the chain where a later test fails",
         must_contain: &[
             ("text@L6:dot", "text now holds the value moved from the Some payload of remove's result"),
             ("size@L11:dot", "size receives a copy of number"),
@@ -2538,6 +2544,7 @@ const LEARNER: &[Program] = &[
         // Right: "When a later test fails, text goes out of scope …".
         known_wrong: &[("text@L12:dot", "Its resource is dropped. text goes out of scope. Its resource is dropped.")],
         lines: &[Notch("text", 12), Usable("settings", 6, 14)],
+        known_wrong_lines: &[Forks("size", 7, 10), Forks("size", 8, 10)],
         ..PROGRAM
     },
     Program {
@@ -3813,11 +3820,13 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "match_ref_in_pattern",
+        note: "no line for the failed guard",
         must_contain: &[
             ("shape@L12:dot", "created for text ends when len returns"),
             ("shapes@L22:dot", "After the loop, the immutable borrow of shapes ends here"),
         ],
         lines: &[Usable("shapes", 18, 24)],
+        known_wrong_lines: &[Forks("shape", 11, 12)],
         ..PROGRAM
     },
     Program {
@@ -3922,7 +3931,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "match_tuple_field_partly_moved",
-        note: "the caption's second sentence starts in lowercase",
+        note: "the caption's second sentence starts in lowercase; no line for the failed guard",
         must_contain: &[
             ("entry@L7-8:line", "You can still read entry.0 and entry.2"),
             ("name@L8:dot", "name now holds a String moved from entry.0"),
@@ -3930,6 +3939,7 @@ const LEARNER: &[Program] = &[
         // Right: "entry.0 was moved out, and the String in entry.1 may have been."
         known_wrong: &[("entry@L8-9:line", "entry.0 was moved out. the String in entry.1 may have been moved out")],
         lines: &[Dashed("entry.1", 7, 10), Usable("entry.2", 7, 10)],
+        known_wrong_lines: &[Forks("entry.1", 4, 5)],
         ..PROGRAM
     },
     Program {
@@ -4509,7 +4519,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "moves_copy_old_level",
         must_contain: &[("level@L4:dot", "Copy from level to before")],
-        lines: &[Usable("level", 3, 15), Usable("before", 4, 15)],
+        lines: &[Usable("level", 3, 15), Usable("before", 4, 15), Forks("level", 12, 13)],
         ..PROGRAM
     },
     Program {
@@ -4944,11 +4954,13 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "option_cheapest_guard_keeps",
+        note: "no line for the failed guard",
         must_contain: &[
             ("best@L10:dot", "ends when (b.price <= offer.price) is false"),
             ("offers@L23:dot", "the immutable borrow of offers ends when the call in println! returns"),
         ],
         lines: &[Usable("offers", 23, 26), Notch("offers", 21)],
+        known_wrong_lines: &[Forks("best", 10, 11)],
         ..PROGRAM
     },
     Program {
@@ -6497,7 +6509,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "slices_windows_deepest_fall",
-        note: "`deepest` is written after both arms (L13), not on the `match` row; the borrow that ends is one an earlier pass left in `deepest`",
+        note: "`deepest` is written after both arms (L13), not on the `match` row; the borrow that ends is one an earlier pass left in `deepest`; no line for the failed guard",
         must_contain: &[
             ("prices@L16:dot", "the immutable borrow of prices ends when the call in println! returns"),
             ("old@L11:dot", "this is the last direct use of the reference in old"),
@@ -6508,6 +6520,7 @@ const LEARNER: &[Program] = &[
             ("pair@L11:dot", "the immutable borrow of *pair ends here if present"),
         ],
         lines: &[Usable("falls", 3, 19)],
+        known_wrong_lines: &[Forks("deepest", 11, 12), Forks("pair", 11, 12)],
         ..PROGRAM
     },
     Program {
@@ -7694,6 +7707,7 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             !dots.is_empty() && !dots.iter().any(|m| m.drop)
         }
         Leads(var, a, b) => geo.path_leads(var, &a.to_string(), &b.to_string()),
+        Forks(var, a, b) => geo.path_changes_lane(var, &a.to_string(), &b.to_string()),
         NoStop(var, line) => on("stop_bar", var, line).is_empty(),
         Clear(var, line) => {
             let dots = on("dot", var, line);

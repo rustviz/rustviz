@@ -43,8 +43,8 @@ showed. The table refers to source lines, so don't add a comment above the code.
 3. Add an entry with one to four checks on what the program is about:
    - `must_contain`: a mark and a piece of its text that is true;
    - `lines`: what a line of the figure must show (`Usable`, `Unusable`,
-     `Dashed`, `Solid`, `Notch`, `NoNotch`, `Leads`, `NoStop`,
-     `Clear`, `HeaderClear`, `SameLane`, `OtherLane`,
+     `Dashed`, `Solid`, `Notch`, `NoNotch`, `Leads`, `Forks`,
+     `NoStop`, `Clear`, `HeaderClear`, `SameLane`, `OtherLane`,
      `NoLooseDot`, `Arrow`, `Told`).
 4. If the figure says or draws something false, put it in `known_wrong` (the
    false text) or `known_wrong_lines` (what the figure *should* show), and say

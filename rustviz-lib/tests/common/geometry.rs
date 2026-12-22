@@ -548,35 +548,62 @@ impl Geo {
             self.dots.iter().filter(|d| self.selected_label(&d.var, var) && d.line == line).collect()
         };
         let targets = dots(to);
-        // How far below `p` the segment goes on, when `p` is on it.
-        let on = |p: Pt, s: &Seg, reach: f64| dist_to_segment(p, s.a, s.b) <= reach;
-        dots(from).iter().any(|start| {
-            let segs: Vec<&Seg> = self.segs.iter().filter(|s| s.var == start.var).collect();
-            let mut seen = vec![false; segs.len()];
-            let mut open = vec![((start.x, start.y), start.radius + 1.0)];
-            while let Some((p, reach)) = open.pop() {
-                for (i, s) in segs.iter().enumerate() {
-                    if seen[i] || !on(p, s, reach) {
-                        continue;
-                    }
-                    let low = if s.a.1 > s.b.1 { s.a } else { s.b };
-                    if low.1 < p.1 - reach {
-                        continue;
-                    }
-                    if (s.a.1 - s.b.1).abs() > TOL && low.1 <= p.1 + TOL {
-                        continue; // it ends here, coming from above
-                    }
-                    seen[i] = true;
-                    if targets.iter().any(|d| d.var == start.var && d.y > start.y && d.y >= p.1 - TOL
-                        && on((d.x, d.y), s, d.radius + 1.0)) {
-                        return true;
-                    }
-                    let ends = if (s.a.1 - s.b.1).abs() > TOL { vec![low] } else { vec![s.a, s.b] };
-                    open.extend(ends.into_iter().map(|e| (e, 1.0)));
-                }
-            }
-            false
+        dots(from).iter().any(|start| self.path_down(&start.var, (start.x, start.y), start.radius + 1.0, |p, s| {
+            targets.iter().any(|d| d.var == start.var && d.y > start.y && d.y >= p.1 - TOL
+                && dist_to_segment((d.x, d.y), s.a, s.b) <= d.radius + 1.0)
+        }))
+    }
+
+    /// Whether a drawn path runs down from one of a column's lanes on line
+    /// `from` into another lane on line `to`. The column needs no dot on
+    /// either; a dot of any column tells where the line is.
+    pub fn path_changes_lane(&self, var: &str, from: &str, to: &str) -> bool {
+        let row = |line: &str| self.dots.iter().find(|d| d.line == line).map(|d| d.y);
+        let (Some(from), Some(to)) = (row(from), row(to)) else { return false };
+        // Where a stroke that runs down passes a row. (A drop's dot is up to
+        // 3 px off it.)
+        let at = |s: &Seg, y: f64| {
+            let (top, low) = if s.a.1 <= s.b.1 { (s.a, s.b) } else { (s.b, s.a) };
+            (low.1 - top.1 > TOL && top.1 - 3.0 <= y && y <= low.1 + 3.0)
+                .then(|| top.0 + (low.0 - top.0) * ((y - top.1) / (low.1 - top.1)).clamp(0.0, 1.0))
+        };
+        self.segs.iter().filter(|s| self.selected_label(&s.var, var)).any(|first| {
+            at(first, from).is_some_and(|x| self.path_down(&first.var, (x, from), 3.0, |_, s| {
+                at(s, to).is_some_and(|other| (other - x).abs() > 6.0)
+            }))
         })
+    }
+
+    /// Follow the strokes of column `var` down from `start` (`reach` is how
+    /// far off it the first one may be), until `found` holds for one that is
+    /// entered at the given point.
+    fn path_down(&self, var: &str, start: Pt, reach: f64, found: impl Fn(Pt, &Seg) -> bool) -> bool {
+        let segs: Vec<&Seg> = self.segs.iter().filter(|s| s.var == var).collect();
+        let mut seen = vec![false; segs.len()];
+        // False for a stroke whose ends can't be read (NaN).
+        let on = |p: Pt, s: &Seg, reach: f64| dist_to_segment(p, s.a, s.b) <= reach;
+        let mut open = vec![(start, reach)];
+        while let Some((p, reach)) = open.pop() {
+            for (i, s) in segs.iter().enumerate() {
+                if seen[i] || !on(p, s, reach) {
+                    continue;
+                }
+                let low = if s.a.1 > s.b.1 { s.a } else { s.b };
+                if low.1 < p.1 - reach {
+                    continue;
+                }
+                if (s.a.1 - s.b.1).abs() > TOL && low.1 <= p.1 + TOL {
+                    continue; // it ends here, coming from above
+                }
+                seen[i] = true;
+                if found(p, s) {
+                    return true;
+                }
+                let ends = if (s.a.1 - s.b.1).abs() > TOL { vec![low] } else { vec![s.a, s.b] };
+                open.extend(ends.into_iter().map(|e| (e, 1.0)));
+            }
+        }
+        false
     }
 
     /// Check that the shaft starts at the source dot and the head reaches
@@ -1518,5 +1545,22 @@ mod unit {
         assert!(invs(&format!("{cols}{}", dip_to(153.0))).contains(&"arrow-past-later-row"));
         assert!(!invs(&format!("{cols}{}", dip_to(150.0))).contains(&"arrow-past-later-row"));
         assert!(!invs(&format!("{cols}{}", dip_to(140.0))).contains(&"arrow-past-later-row"));
+    }
+
+    #[test]
+    fn a_path_changes_lane_once_its_line_is_drawn() {
+        // Two lanes with a dot-less row 2 to row 3 between them.
+        let row = |line: u32, y: f64| dot("other", 300.0, y, "acquire").replace("/>", &format!(" data-rv-line=\"{line}\"/>"));
+        let lanes = format!("{}{}{}{}{}", row(1, 60.0), row(2, 80.0), row(3, 100.0),
+            arm("s", 1, (70.0, 60.0), (70.0, 90.0)), arm("s", 2, (95.0, 90.0), (95.0, 120.0)));
+        let forks = |body: &str, var: &str| {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"500px\" height=\"500px\">{body}</svg>");
+            parse(&roxmltree::Document::parse(&svg).unwrap()).path_changes_lane(var, "2", "3")
+        };
+        assert!(!forks(&lanes, "s"), "two lanes that nothing joins");
+        assert!(!forks(&format!("{lanes}{}", arm("s", 3, (70.0, 90.0), (70.0, 120.0))), "s"), "the first lane goes straight on");
+        let joined = format!("{lanes}{}", arm("s", 3, (70.0, 80.0), (95.0, 90.0)));
+        assert!(forks(&joined, "s"));
+        assert!(!forks(&joined, "other"));
     }
 }
