@@ -362,8 +362,10 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, acts: &dyn 
         let quiet = pieces.iter().position(|p| {
             if on.contains(&p.to) || !on.contains(&p.from) { return false; }
             let beyond = reach(pieces, p.to, &|_| true);
-            pieces.iter().filter(|q| beyond.contains(&q.from)).all(|q| q.state == p.state) && !beyond.iter().any(|&n| acts(n))
-                && pieces.iter().any(|q| q.from == p.from && on.contains(&q.to) && q.state == p.state)
+            // (The line it shares has to go on in its state for as long.)
+            let until = beyond.iter().map(|&n| row(n)).max().unwrap_or(0);
+            let beside = reach(pieces, p.from, &|q| q.state == p.state && on.contains(&q.to));
+            beside.iter().any(|&n| row(n) >= until) && pieces.iter().filter(|q| beyond.contains(&q.from)).all(|q| q.state == p.state) && !beyond.iter().any(|&n| acts(n))
         });
         let Some(i) = quiet else { return };
         let mut beyond = reach(pieces, pieces[i].to, &|_| true);

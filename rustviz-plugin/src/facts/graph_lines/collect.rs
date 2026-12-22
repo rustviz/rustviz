@@ -32,7 +32,7 @@ pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
 /// apart, or a temporary.
 struct Shown { places: Vec<PlaceId>, temporary: bool }
 
-struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, shared: BTreeSet<Local> }
+struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, shared: BTreeSet<Local>, parts: Vec<PlaceId> }
 
 impl States<'_> {
     fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
@@ -66,7 +66,16 @@ impl States<'_> {
             if !there.contains(&from) { return "soon".to_owned(); }
         }
         let mut s = match p.init { Init::Maybe => "maybe", Init::Partly => "partly", _ if p.partial => "partly", _ => "own" }.to_owned();
-        if p.mutable { s.push_str("+mut"); } else if p.shared || p.reserved { s.push_str("+shared"); }
+        // (What restricts a part restricts the whole.)
+        let (mut mutable, mut shared) = (p.mutable, p.shared || p.reserved);
+        for part in self.parts.iter().filter(|c| c.local == place.local && c.projection.len() > place.projection.len() && c.projection.starts_with(&place.projection)) {
+            if let Some(c) = self.cell(part, false, at) {
+                let c = Drawn::of(c.cell).permission();
+                mutable |= c.mutable;
+                shared |= c.shared || c.reserved;
+            }
+        }
+        if mutable { s.push_str("+mut"); } else if shared { s.push_str("+shared"); }
         s
     }
 }
@@ -139,6 +148,13 @@ fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool
     match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
 }
 
+/// A block's own `()`: nothing of it is written anywhere.
+fn unit_value(body: &Body<'_>, at: Location) -> bool {
+    use rustc_middle::mir::{Operand, Rvalue};
+    matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind), Some(StatementKind::Assign(a))
+        if matches!(&a.1, Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_unit()))
+}
+
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> Graph {
     let rows = Rows { tcx, body };
     let runs = View::RuntimeNormal.visible(body);
@@ -185,7 +201,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &
                 Some(s) => matches!(s.kind, StatementKind::StorageDead(_)),
                 None => matches!(body[bb].terminator().kind, TerminatorKind::Drop { .. } | TerminatorKind::Return),
             };
-            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || body[bb].statements.get(i)
+            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || unit_value(body, loc) || body[bb].statements.get(i)
                 .is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) { Kind::Silent } else { Kind::Code };
             // (Where a `let` binds, its variable begins.)
             let binds = body[bb].statements.get(i).filter(|s| matches!(&s.kind, StatementKind::Assign(_))
@@ -222,7 +238,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &
             let Some(e) = (0..g.edges.len()).find(|&e| g.edges[e].0 == from
                 && (g.edges[e].1 == to || g.nodes[g.edges[e].1].kind == Kind::Meet && g.edges.iter().any(|x| x.0 == g.edges[e].1 && x.1 == to))) else { continue };
             let jump = g.nodes.len();
-            g.nodes.push(Node { row: exit.row, loop_end: 0, kind: Kind::Code, label: format!("{:?}", exit.kind) });
+            g.nodes.push(Node { row: exit.written.0, loop_end: 0, kind: Kind::Code, label: format!("{:?}", exit.kind) });
             let (_, next, back) = g.edges[e];
             g.edges[e] = (from, jump, false);
             g.edges.push((jump, next, back));
@@ -238,7 +254,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, table: &
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
     let states = States { table, function, exists: existence(body),
-        shared: body.local_decls.iter_enumerated().filter(|(_, d)| matches!(d.ty.kind(), rustc_middle::ty::Ref(_, _, m) if m.is_not())).map(|(l, _)| l).collect() };
+        shared: body.local_decls.iter_enumerated().filter(|(_, d)| matches!(d.ty.kind(), rustc_middle::ty::Ref(_, _, m) if m.is_not())).map(|(l, _)| l).collect(),
+        parts: facts.columns.iter().map(|c| c.place.clone()).collect() };
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     for hash in hashes {
