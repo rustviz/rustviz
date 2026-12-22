@@ -159,6 +159,38 @@ class Conventions(unittest.TestCase):
         rows = inspect_program(name, panel, page.bodies, "")["rows"]
         self.assertTrue(wrong(rows, svg), "the missing way isn't seen")
 
+    def test_a_move_in_the_guarded_arm_excuses_no_gap(self):
+        # `s` is moved and given back in the guard; the failed guard's way
+        # to the next arm has a value and no line.
+        page = load("rv3_issues/1805_guard_move_then_reassign")
+        row = next(r for r in page.rows if r["reason"] == "unconnected-neighbors"
+                   and r["from"].startswith("s@L4:") and r["to"].startswith("s@L5:"))
+        dots = marks(page.svg)
+        self.assertIsNone(explained(row, dots, page.machines, page.source))
+        # Were the move on every way, the gap would be right.
+        dots[row["from"]].leaves = {way["path"][0].split("~")[0] for way in row["proof"]["mir"]}
+        self.assertEqual(explained(row, dots, page.machines, page.source), "value-gone")
+
+    def test_one_stroke_must_join_the_two_circles(self):
+        page = load("breakless_loop_return_1041")
+        row = next(r for r in page.rows if r["reason"] == "unconnected-neighbors"
+                   and r["from"] == r["to"] and r["from"].startswith("v@b4_p0@L21:"))
+        dots = marks(page.svg)
+        self.assertEqual(explained(row, dots, page.machines, page.source), "one-stroke")
+        a = dots[row["from"]]
+        a.strokes = [(p, ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)) for p, q in a.strokes]
+        self.assertIsNone(explained(row, dots, page.machines, page.source))
+
+    def test_a_stroke_down_is_no_way_back_up(self):
+        page = load("ref_subpattern_copy_874")
+        row = next(r for r in page.rows if r["reason"] == "unconnected-neighbors"
+                   and r["from"].startswith("orr@L11:") and r["to"].startswith("orr@L10:"))
+        self.assertIsNone(explained(row, marks(page.svg), page.machines, page.source))
+
+    def test_a_dot_inside_a_hollow_line_does_not_stand_alone(self):
+        page = load("learner/match_guards_then_move")
+        self.assertFalse(marks(page.svg)["password@L6:dot:static_reacquire"].alone)
+
     def test_after_an_exit_needs_the_exit(self):
         leaves = r"\b(?:return|break)\b|\?"
         self.holds("rv3_issues/1712_two_letelse_one_line", "o@L1:", "o@L5:", "after-an-exit", source=(leaves, "stay"))

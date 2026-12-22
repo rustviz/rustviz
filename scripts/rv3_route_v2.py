@@ -34,7 +34,7 @@ NAMES_PATH = re.compile(
 # A reference whose holder is not read again has no line from there on.
 LAST_USE = re.compile(r"\b[Tt]his is the last direct use of the (?:current )?reference in ")
 HOLDS_REFERENCE = re.compile(r" now holds an? (?:im)?mutable reference\.")
-# A failed guard goes on to the next arm. V2 has no line for that way.
+# A failed guard goes on to the next arm.
 GUARD = re.compile(r"\bif\b.*=>")
 LEAVES = re.compile(r"\?|\b(?:return|break|continue|panic|unreachable)\b")
 
@@ -83,14 +83,17 @@ def marks(svg):
         if not points:
             continue
         ends = [seg for seg in lines[h]
-                if any(offset(c, *seg) < 1 or math.dist(c, seg[0]) < 6 or math.dist(c, seg[1]) < 6 for c in points)]
+                # (A hollow line's two sides are 1.75 px from its middle.)
+                if any(offset(c, *seg) < 2.5 or math.dist(c, seg[0]) < 6 or math.dist(c, seg[1]) < 6 for c in points)]
         top, foot = min(c[1] for c in points), max(c[1] for c in points)
         out[node.get("data-rv-id")] = N(
             id=node.get("data-rv-id"), hash=h, points=points, line=int(node.get("data-rv-line") or 0),
             events=set((node.get("data-rv-event") or "").split()),
             words=plain(node), told=told[node.get("data-rv-var"), node.get("data-rv-line")],
             cuts=set(re.findall(r"bb\d+\[\d+\]", node.get("data-rv-effect") or "")),
-            alone=not ends, above=any(min(a[1], b[1]) < top - 6 for a, b in ends),
+            leaves=set(re.findall(r"\b(?:Move|Drop|TempDrop|ScopeEnd|HoldEnd|StorageDead)@(bb\d+\[\d+\])",
+                                  node.get("data-rv-effect") or "")),
+            strokes=ends, alone=not ends, above=any(min(a[1], b[1]) < top - 6 for a, b in ends),
             below=any(max(a[1], b[1]) > foot + 6 for a, b in ends))
     return out
 
@@ -99,6 +102,24 @@ def names_path(dot):
     """Its words, or for a dot without words those of its arrow, say on
     which path it happens."""
     return bool(NAMES_PATH.search(dot.words or " ".join(dot.told)))
+
+
+def one_stroke(a, b):
+    """The two dots are circles of one mark, and a stroke leads from one
+    down to the other. (A stroke says nothing of a way back up.)"""
+    at = lambda end: {p for p in a.points if math.dist(p, end) < 6}
+    return a is b and any(at(p) and at(q) and at(p) != at(q) for p, q in a.strokes)
+
+
+def gone(row, dot):
+    """The value ends at `dot` on every way of the row's. (A guard's dot is
+    also the arm's: its move isn't on the way of a failed guard.)"""
+    if dot.events & {"last_use", "ref_last_use"} or LAST_USE.search(dot.words):
+        return True
+    if not dot.events & GONE:
+        return False
+    ways = [{c for p in way["path"] for c in p.split("~")} for way in row["proof"].get("mir", ())]
+    return not dot.leaves or all(dot.leaves & way for way in ways)
 
 
 def always(machine, row, dot):
@@ -189,7 +210,9 @@ def explained(row, dots, machines, source):
     if reason == "unconnected-neighbors":
         if a.alone or b.alone:
             return "stands-alone"  # (whether it may: common/lone_dots.rs)
-        if a.events & GONE or LAST_USE.search(a.words):
+        if one_stroke(a, b):
+            return "one-stroke"  # joined; the checker looked at another circle of the mark
+        if gone(row, a):
             return "value-gone"
         if lane_exits(a, b, dots, source):
             return "after-an-exit"  # its lane ends at the exit; `b` is for who stayed

@@ -31,6 +31,7 @@
 #   temporary-lane-missing: a temporary is held on this row, but its column has no line there
 #   exit-end-missing: an exit's end of the value is on no line of its own
 #   line-without-words: the line is right, but no dot or words say why the value is (or may be) there
+#   event-told-at-one-end: the drawing is right, but the page's data puts an event of the fork's dot on one of the fork's two ends
 cells	deferred_init_loop_break	stroke-without-cell	s in main line 11 path [] lane  cause B	line-without-words
 cells	edition2024/progen_1906_1127_08_oracle_usable	exit-end-off-lane	p in run line 17 path [57.0/65.0]x0 lane 57.0 cause A	exit-end-missing
 cells	iflet_tuple_pattern	cell-without-stroke	(temporary 2) in main line 12 path [119.1] lane 119.1 cause C	failed-test-without-line
@@ -1283,6 +1284,7 @@ routes	learner/match_two_guards_after_none	skips-event	key@L4:dot:init_ref_param
 routes	learner/match_two_guards_after_none	skips-event	root@L4:dot:init_ref_param > root@L11:dot:mutable_lend+mutable_reacquire+hold_end	failed-test-without-line
 routes	learner/match_two_guards_after_none	unconnected-neighbors	key@L10:dot:duplicate > key@L11:dot:duplicate	failed-test-without-line
 routes	learner/match_two_guards_after_none	unconnected-neighbors	key@L11:dot:duplicate > key@L12:dot:duplicate	failed-test-without-line
+routes	learner/match_two_guards_after_none	unconnected-neighbors	root@L10:dot:mutable_lend+mutable_reacquire+hold_end > root@L11:dot:mutable_lend+mutable_reacquire+hold_end	fork-without-dot
 routes	learner/mem_take_items_put_back	intervening-event	self@b8_p1.total@L12:dot:acquire > self@b8_p1.total@L19:dot:owner_go_out_of_scope	arm-not-named
 routes	learner/mem_take_queue_and_print	intervening-event	self@L10:dot:mutable_reacquire > self@L17:dot:value_transfer+hold_end	arm-not-named
 routes	learner/methods_heading_or_title	intervening-event	self@b7_p0@L6:dot:init_ref_param > self@b7_p0@L12:dot:hold_end	arm-not-named
@@ -1338,6 +1340,7 @@ routes	loop_var_in_branch	intervening-event	v@L10:dot:acquire > v@L16:dot:mutabl
 routes	match_binding_end_in_nested_arm_1513	no-executable-path	t@b5_p2.0@L32:dot:static_reacquire > t@b5_p2.0@L33:dot:owner_go_out_of_scope	arm-not-named
 routes	match_guard_assigns_247	unconnected-neighbors	z@L5:dot:owner_drop_at_reassign+acquire+static_lend+conditional_release > z@L6:dot:static_lend+static_reacquire	failed-test-without-line
 routes	match_guard_let_chain	skips-event	words@L5:dot:static_lend+static_reacquire+branch > words@L7:dot:conditional_release	failed-test-without-line
+routes	match_guard_let_chain	unconnected-neighbors	words@L7:dot:static_lend > words@L7:dot:conditional_release	fork-without-dot
 routes	match_guard_move_then_reassign_247	intervening-event	s@b4_p1@L6:dot:move > s@b4_p1@L12:dot:owner_go_out_of_scope	arm-not-named
 routes	match_local_ref_reborrow	no-executable-path	r@L8:dot:last_use+static_lend+hold_end > r@L11:dot:static_die	arm-not-named
 routes	maybe_held_if_1034	intervening-event	i@L75:dot:init_ref_param > i@L90:dot:owner_go_out_of_scope	arm-not-named
@@ -1398,7 +1401,9 @@ routes	rv3_issues/1784_try_before_loop_assign	unconnected-neighbors	i@L9:dot:dup
 routes	rv3_issues/1795_two_failing_guards_assign	skips-event	z@L2:dot:acquire > z@L5:dot:owner_drop_at_reassign+acquire	failed-test-without-line
 routes	rv3_issues/1795_two_failing_guards_assign	unconnected-neighbors	z@L4:dot:owner_drop_at_reassign+acquire > z@L5:dot:owner_drop_at_reassign+acquire	failed-test-without-line
 routes	rv3_issues/1795_two_failing_guards_assign	unconnected-neighbors	z@L5:dot:owner_drop_at_reassign+acquire > z@L6:dot:static_lend+static_reacquire	failed-test-without-line
+routes	rv3_issues/1799_if_let_guard_scrutinee_temp	unconnected-neighbors	(temporary)@L4:dot:acquire+temporary_drop > (temporary)@L4:dot:temporary_drop	event-told-at-one-end
 routes	rv3_issues/1805_guard_move_then_reassign	intervening-event	k@L1:dot:init_ref_param > k@L7:dot:owner_go_out_of_scope	arm-not-named
+routes	rv3_issues/1805_guard_move_then_reassign	unconnected-neighbors	s@L4:dot:move+acquire > s@L5:dot:static_lend+static_reacquire	failed-test-without-line
 routes	rv3_issues/1847_join_copied_both_ways	no-executable-path	a5@L7:dot:static_lend+static_borrow+acquire+static_die+static_reacquire > a5@L8:dot:static_die	arm-not-named
 routes	rv3_iterator_item_1972	intervening-event	xs@b4_p1@L36:dot:acquire+write_through_ref > xs@b4_p1@L45:dot:acquire+hold_end+write_through_ref	arm-not-named
 routes	shapes/str8_loop_repoint_bottom_read_top	intervening-event	r@b7_p2@L36:dot:acquire+mutable_borrow > r@b7_p2@L43:dot:mutable_die	arm-not-named
