@@ -53,9 +53,12 @@ impl<'tcx> Account<'_, 'tcx> {
         }
         steps.reverse();
         // (Code in an arm that several tests lead to: rustc's own scopes.)
-        for a in crate::facts::location_arms(self.tcx, self.body, self.facts, at) {
-            if !steps.contains(&Step::Arm(a)) { steps.push(Step::Arm(a)); }
-        }
+        let single = |a: &SourceArm| matches!(self.tcx.hir_node(a.branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, _) if arms.len() < 2));
+        let mut outer: Vec<Step> = crate::facts::location_arms(self.tcx, self.body, self.facts, at).into_iter().map(Step::Arm).filter(|s| !steps.contains(s)).collect();
+        outer.append(&mut steps);
+        // (A match with one arm decides nothing: the outer half of a `for`.)
+        outer.retain(|s| !matches!(s, Step::Arm(a) if single(a)));
+        steps = outer;
         if let Some(to) = to.filter(|_| at == self.body.terminator_loc(at.block)) {
             if let Some(a) = self.facts.entered(at, Some(to)) { steps.push(Step::Arm(a)); }
             else if matches!(self.body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { steps.push(Step::Test(at.block, to.block)); }
@@ -108,7 +111,17 @@ impl<'tcx> Account<'_, 'tcx> {
         let never = self.tcx.typeck(body.hir_id.owner.def_id).expr_ty_opt(body).is_some_and(|t| t.is_never())
             || matches!(body.kind, ExprKind::Block(b, _) if b.targeted_by_break == false && b.expr.is_none() && b.stmts.last().is_some_and(|s| matches!(s.kind,
                 rustc_hir::StmtKind::Semi(e) | rustc_hir::StmtKind::Expr(e) if self.tcx.typeck(e.hir_id.owner.def_id).expr_ty_opt(e).is_some_and(|t| t.is_never()))));
-        never && self.tcx.end_row_of(body.span.source_callsite()).0 < row
+        // (A `break` goes on below.)
+        struct Jumps(bool);
+        impl<'h> rustc_hir::intravisit::Visitor<'h> for Jumps {
+            fn visit_expr(&mut self, e: &'h rustc_hir::Expr<'h>) {
+                self.0 |= matches!(e.kind, ExprKind::Break(..) | ExprKind::Continue(..));
+                rustc_hir::intravisit::walk_expr(self, e);
+            }
+        }
+        let mut jumps = Jumps(false);
+        rustc_hir::intravisit::Visitor::visit_expr(&mut jumps, body);
+        never && !jumps.0 && self.tcx.end_row_of(body.span.source_callsite()).0 < row
     }
     /// The event belongs only to a way that left above this row.
     pub(super) fn gone_before(&self, e: &Event<'_>) -> bool {
@@ -224,7 +237,14 @@ impl<'tcx> Account<'_, 'tcx> {
             if last.contains(&step) { continue; }
             let mut within = given.clone();
             within.push(step);
-            if !self.every_way(row, &points, &within) { return None; }
+            if !self.every_way(row, &points, &within) {
+                if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
+                    let bad: Vec<_> = self.points.get(&row).into_iter().flatten().filter(|q| { let s = self.steps(**q, None); within.iter().all(|g| s.contains(g)) })
+                        .filter(|q| !self.reaches_always(**q, &points) && !self.passed(**q, &points)).collect();
+                    eprintln!("ACCOUNT no heading: row {row} events {points:?} step {step:?} missed at {bad:?} preds {:?}", bad.iter().map(|q| self.preds(q.block)).collect::<Vec<_>>());
+                }
+                return None;
+            }
             last.push(step);
         }
         if let [one] = last.as_slice() { return self.name(*one, row, points[0].0); }
@@ -333,6 +353,9 @@ impl<'tcx> Account<'_, 'tcx> {
             // A plain yes/no test: `stop && ...`.
             Step::Test(b, to) => {
                 let TerminatorKind::SwitchInt { discr, targets } = &self.body[b].terminator().kind else { return None };
+                // The way on from a `for` loop's hidden test that has an element.
+                if self.facts.switches.iter().any(|s| s.edge.switch.block == b && s.edge.successor != to
+                    && s.branch.zip(s.arm).is_some_and(|(branch, index)| self.no_more(SourceArm { branch, index }))) { return Some("On each pass, ".into()); }
                 if !here || !discr.ty(&self.body.local_decls, tcx).is_bool() || targets.target_for_value(0) == targets.target_for_value(1) { return None; }
                 let c = self.quote(self.test_span(step)?)?;
                 return Some(format!("When {c} is {}, ", to != targets.target_for_value(0)));

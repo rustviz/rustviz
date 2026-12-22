@@ -757,6 +757,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut keeps: Vec<String> = vec![];
         if whole { keeps = self.targets(Some(st), col, false).into_iter().map(|(_, w)| w).collect(); }
         if !keeps.is_empty() { return Some(format!("{x} {verb} {what} that borrows {}.", list(&keeps, "and"))); }
+        // Its borrow is over: another use would have to keep it alive.
+        if whole && !self.is_copy(p) && at.is_some_and(|at| self.events.iter().any(|e| matches!(&e.ev.fact, Fact::BorrowEnd { holder, .. } if holder.split('.').next() == Some(col))
+            && self.can_reach(e.ev.occurrence.at, at) && !self.refilled(e, p))) && !self.needs_drop(p) { return Some(format!("{x} isn’t used any more.")); }
         let behind = p.projection.contains(&EndProjection::Deref);
         Some(if mutable && !behind { format!("{x} {verb} {what}. You can read and change it.") }
             else if behind { match self.through(p) {

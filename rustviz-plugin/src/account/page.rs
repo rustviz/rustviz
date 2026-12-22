@@ -137,6 +137,11 @@ impl Account<'_, '_> {
 }
 
 impl Account<'_, '_> {
+    /// A field whose value is ready before its struct is.
+    fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<String> {
+        let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
+        Some(format!("{} gets its value when {} is complete, on L{}.", self.shown(&c.name), self.shown(c.name.split('.').next()?), self.line(whole.row)?))
+    }
     /// A call's result that waits for the value it becomes a part of.
     fn prepared(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> Option<String> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
@@ -228,6 +233,10 @@ pub(crate) fn write<'tcx>(
         }
         let owner = col.map(|c| c.0).or_else(|| ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter()
             .find_map(|k| n.attribute(*k)?.split_whitespace().next()?.split_once(':')?.0.parse().ok()));
+        // (An arrow from a call to the caller names no site: its row is in one function.)
+        let row = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(0);
+        let owner = owner.or_else(|| accounts.iter().filter(|(_, (a, _))| (a.facts.first_line..=a.facts.last_line).contains(&row))
+            .min_by_key(|(_, (a, _))| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
         let label = n.attribute("data-rv-label").or(n.attribute("data-rv-var")).unwrap_or("");
         let line = n.attribute("data-rv-line").and_then(|l| l.parse().ok()).and_then(|l: usize| source.get(&l)).copied().unwrap_or(0);
         let mut text = String::new();
@@ -255,6 +264,9 @@ pub(crate) fn write<'tcx>(
                         if let Some(p) = argument.filter(|_| n.attribute("data-rv-origin").is_some_and(|o| o.contains("argument"))) {
                             let first = a.parameter(p, label);
                             text = if text.is_empty() { first } else { format!("{first} {text}") };
+                        }
+                        if text.is_empty() && n.attribute("data-rv-event").is_some_and(|v| v.contains("field_prepared")) {
+                            if let Some(w) = a.facts.columns.iter().find(|c| c.name == label).and_then(|c| a.completed(c, line)) { text = w; }
                         }
                         // A parameter without a destructor has no event of its own at the end.
                         if text.is_empty() && places.len() == 1 && places[0].projection.is_empty() && n.attribute("data-rv-event").is_some_and(|v| v.contains("go_out_of_scope"))
@@ -292,6 +304,10 @@ pub(crate) fn write<'tcx>(
                     let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
                     text = a.tell(items, line);
                     let to = n.attribute("data-rv-to-label").or(n.attribute("data-rv-to")).unwrap_or("");
+                    if text.is_empty() && kind == "arrow" && !a.is_var(label) && label != "return" {
+                        if to == "caller" { text = format!("The caller gets what {label} returns."); }
+                        else if to.starts_with("(temporary") { text = format!("What {label} returns is a temporary value."); }
+                    }
                     let target = a.facts.columns.iter().find(|c| c.name == to);
                     if let Some(c) = target.filter(|_| text.is_empty()) {
                         if label == "caller" { text = a.parameter(&c.place, &c.name); }
