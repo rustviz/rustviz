@@ -92,11 +92,11 @@ impl States<'_> {
 
     fn of_place(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> String {
         let none = || "-".to_owned();
-        let Some(seen) = self.cell(place, temporary, at) else { return none() };
-        let p = Drawn::of(seen.cell).permission();
         // Its value is made already, but the whole it goes into isn't yet.
         let coming = || self.made.iter().any(|m| place.local == m.place.local && place.projection.starts_with(&m.place.projection)
             && match at { SegmentPoint::Edge { from, .. } => m.after.contains(&from), SegmentPoint::Before(l) | SegmentPoint::After(l) => m.after.contains(&l) && l != m.at });
+        let Some(seen) = self.cell(place, temporary, at) else { return if coming() { "soon".to_owned() } else { none() } };
+        let p = Drawn::of(seen.cell).permission();
         if !p.has_value() && coming() { return "soon".to_owned(); }
         // A place behind a reference is reached through it: past the
         // reference's last use there is no way to it.
