@@ -1,5 +1,7 @@
 //! V2 pins run against the installed binaries, in fresh scratch crates.
 //! Only child processes opt in. V1 wording tests keep their environment.
+#[path = "tooltip_v2/dynamic_calls.rs"]
+mod dynamic_calls;
 #[path = "tooltip_v2/arm_occurrences.rs"]
 mod arm_occurrences;
 #[path = "tooltip_v2/retained_access.rs"]
