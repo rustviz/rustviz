@@ -366,9 +366,25 @@ fn prepare_samples_and_transfers<'a, 'tcx>(
             if !acc.contains(&b) && !one_arm(b) { acc.push(b); }
             acc
         });
-    let samples: Vec<Sample> = facts.legs.samples.iter()
+    let mut samples: Vec<Sample> = facts.legs.samples.iter()
         .filter(|s| point_locations(s.input).iter().chain(point_locations(s.output).iter()).all(|l| reachable.contains(&l.block)))
         .map(|s| decided_sample(s, &decided)).collect();
+    // An arm that ends in a call leaves by the call's own return edge. The
+    // call's effect is observed on its row (`Row`, up to `After(call)`);
+    // the edge starts there, not before the call ran once more.
+    if crate::text_oracle::v2::enabled() {
+        let done: BTreeSet<rustc_middle::mir::Location> = samples.iter().filter(|s| s.effect && matches!(s.boundary, LegBoundary::Row(_)))
+            .filter_map(|s| match (s.input, s.output) {
+                (SegmentPoint::Before(a), SegmentPoint::After(b)) if a == b && a == body.terminator_loc(a.block)
+                    && matches!(body[a.block].terminator().kind, TerminatorKind::Call { .. }) => Some(a),
+                _ => None,
+            }).collect();
+        for s in samples.iter_mut().filter(|s| matches!(s.boundary, LegBoundary::ArmExit(_))) {
+            if let (SegmentPoint::Before(a), SegmentPoint::Edge { from, .. }) = (s.input, s.output) {
+                if a == from && done.contains(&a) { s.input = SegmentPoint::After(a); }
+            }
+        }
+    }
     let continuing = edge_truth::continuations(body, facts);
     let return_paths = edge_truth::returns(tcx, body, facts);
     let terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)> = facts.legs.terminals.iter()

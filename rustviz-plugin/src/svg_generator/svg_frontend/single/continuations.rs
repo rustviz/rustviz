@@ -26,7 +26,10 @@ pub(super) fn connect(
         let parent = branch.lane.clone().unwrap_or_default();
         let px = a.x_of(&parent);
         let arrive = cs.at.get(&(parent.clone(), join)).filter(|e| {
+            // (A deferred binding's join has its mark alone. The middle
+            // joins of `if … else if … else if … else` acquire nothing.)
             e.marks.contains(&(true, **key))
+                || e.mark == Some((true, **key))
                 || e.events.contains(&"branch_join")
                     && e.events.contains(&"acquire")
                     && a.dots.get(&(parent.clone(), join)) == Some(&jy)

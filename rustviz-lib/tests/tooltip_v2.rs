@@ -9964,7 +9964,8 @@ fn the_let_completes_after_the_branch_value_is_computed() {
     for (case, mark, value) in [
         ("a02_if_value_move","n@L5:dot:staged_init","usize"),
         ("n6_shadow","s₂@L5:dot:staged_init","String moved from s"),
-        ("n6_shadow","s₂@L7:dot:result","String::new"),
+        ("n6_shadow","String::new>s₂@L7:arrow:move","String::new"),
+        ("n6_shadow","s₂@L7:dot:staged_init","String"),
     ] {
         let a=attachment_example(case);
         let row=a["records"].as_array().unwrap().iter().find(|r|
@@ -17364,3 +17365,5 @@ mod drop_glyphs;
 mod edge_clauses;
 #[path = "tooltip_v2/skipped_moves.rs"]
 mod skipped_moves;
+#[path = "tooltip_v2/arm_lanes.rs"]
+mod arm_lanes;
