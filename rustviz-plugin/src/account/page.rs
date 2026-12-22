@@ -62,7 +62,7 @@ impl Account<'_, '_> {
             if let Said::End { when, .. } = &mut s {
                 if let When::Case(c) = when.clone() {
                     *when = When::Every;
-                    let pass = c.0.contains(" pass, ");
+                    let pass = c.0.starts_with("On ");
                     if head.is_empty() || head == "On each pass, " && pass { head = c.0; }
                     else if head.starts_with("When ") && c.0 == "On the first pass, " { head = format!("{} for the first time, ", head.trim_end_matches(", ")); }
                     else { *when = When::Some; }
@@ -249,7 +249,8 @@ impl<'a> Account<'a, '_> {
                 if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
                 match (self.goes_on(cut_point(b.3), at, &[]), self.goes_on(cut_point(c), b.1, &[])) {
                     (true, false) => true, (false, true) => false,
-                    _ => key.0 >= b.0,
+                    // (In a loop: the line's own start comes first in the list.)
+                    _ => key.0 > b.0,
                 }
             });
             if later { best = Some(key); }
@@ -311,6 +312,7 @@ pub(crate) fn write<'tcx>(
     let hash = |n: roxmltree::Node<'_, '_>| n.attribute("data-hash").and_then(|h| h.parse::<u64>().ok());
     let mut out = String::new();
     let mut unlinked = 0;
+    let mut too_many = 0;
     for n in &nodes {
         let n = *n;
         let today = n.attribute("data-tooltip-text").unwrap_or("");
@@ -339,6 +341,7 @@ pub(crate) fn write<'tcx>(
         if let Some((a, model)) = owner.and_then(|o| accounts.get(&o)) {
             let label = col.and_then(|(_, ps)| ps.first()).and_then(|p| a.facts.column(p)).map_or(label, |c| c.name.as_str());
             let tokens: Vec<Token<'_>> = n.attribute("data-rv-effect").unwrap_or("").split_whitespace().filter_map(token).collect();
+            let gave_up = a.gave_up.get();
             match kind {
                 "dot" => if let Some((_, places)) = col {
                     let names = |m: &roxmltree::Node<'_, '_>, e: &Event<'_>, loose: bool| m.attribute("data-rv-effect").unwrap_or("")
@@ -426,11 +429,12 @@ pub(crate) fn write<'tcx>(
                     }
                 }
             }
+            if a.gave_up.get() > gave_up { too_many += 1; }
         } else { unlinked += 1; }
         let state = n.attribute("data-rv-state").unwrap_or("");
         let _ = writeln!(out, "## {} [{state}]\ntoday: {}\ntrial: {}", n.attribute("data-rv-id").unwrap_or(""), today.replace('\n', " "), text);
     }
     let unnamed: usize = accounts.values().map(|a| a.0.unnamed.get()).sum();
-    let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed}", nodes.len());
+    let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", nodes.len());
     if let Err(e) = std::fs::write(&path, out) { eprintln!("rustviz: cannot write the account: {e}"); }
 }

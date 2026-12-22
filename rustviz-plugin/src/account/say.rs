@@ -58,7 +58,10 @@ fn article(noun: &str) -> String {
 }
 fn call(name: &str) -> Option<&str> { name.strip_suffix("()").filter(|n| !n.starts_with('<')) }
 fn cap(s: &str) -> String { if s.starts_with("the ") || s.starts_with("this ") { format!("T{}", &s[1..]) } else { s.to_owned() } }
-fn up(s: &str) -> String { match s.strip_prefix("the value") { Some(r) => format!("The value{r}"), None => s.to_owned() } }
+fn up(s: &str) -> String {
+    let ours = ["the value inside ", "the field ", "the last element of ", "an element of ", "a slice of ", "one of the values inside ", "what ", "the temporary ", "a temporary value", "the function’s "];
+    if ours.iter().any(|w| s.starts_with(w)) { format!("{}{}", s[..1].to_uppercase(), &s[1..]) } else { s.to_owned() }
+}
 /// The reference that a place lies behind.
 fn how_holder(p: &PlaceId) -> Option<PlaceId> {
     let i = p.projection.iter().rposition(|s| *s == EndProjection::Deref)?;
@@ -92,37 +95,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
     }
 
-    /// An event's place in words. `written` is the fact layer's label.
+    /// An event's place in words. (`written`: for a loan without a place.)
     fn place(&self, p: Option<&PlaceId>, written: &str, at: Location) -> String {
-        if p.is_some_and(|p| p.projection.iter().any(|s| matches!(s, EndProjection::Downcast(_)))) {
-            let root = p.and_then(|p| self.facts.bindings.locals.get(&p.local));
-            return match root { Some(r) => format!("the value inside {}", self.shown(r)), None => "the value inside".into() };
-        }
-        if let Some((col, i)) = p.and_then(|p| {
-            let (last, front) = p.projection.split_last()?;
-            let EndProjection::ConstantIndex { offset, from_end: false, .. } = last else { return None };
-            Some((self.facts.column(&PlaceId { local: p.local, projection: front.to_vec() })?, *offset))
-        }) { return format!("{}[{i}]", self.shown(&col.name)); }
-        if written.contains("[_]") || p.is_some_and(|p| p.projection.iter().any(|s| matches!(s, EndProjection::Index(_)))) {
-            let root = written.split('[').next().unwrap_or(written);
-            return self.element(root, at).unwrap_or_else(|| format!("an element of {}", self.shown(root)));
-        }
-        self.shown(written)
+        p.map_or_else(|| self.shown(written), |p| super::place::name(&self.exact_place(p, at)))
     }
 
-    /// `xs[0]` or `xs[i]` as written, if the index is that simple.
-    fn element(&self, root: &str, at: Location) -> Option<String> {
-        let span = self.body.source_info(at).span;
-        if span.from_expansion() { return None; }
-        let s = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
-        let start = s.find(&format!("{root}["))?;
-        let end = start + s[start..].find(']')? + 1;
-        let index = &s[start + root.len() + 1..end - 1];
-        let simple = !index.is_empty() && index.chars().all(|c| c.is_alphanumeric() || c == '_');
-        (simple && s[end..].find('[') != Some(0) && s.matches(&format!("{root}[")).count() == 1).then(|| s[start..end].to_owned())
-    }
-
-    fn noun(&self, p: &PlaceId) -> Option<String> {
+    pub(super) fn noun(&self, p: &PlaceId) -> Option<String> {
         let ty = self.ty(p)?;
         Some(match ty.kind() {
             TyKind::Ref(_, to, m) => match to.kind() {
@@ -191,7 +169,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let how = if moves && !self.is_copy(p) { "moves" } else { "is copied" };
         let the = if t == "value" { "The value".to_owned() } else { format!("The {t}") };
         if let Some(v) = self.unwrapped(e.ev, &q) { return Some(format!("{the} inside {v} {how} to {x}.")); }
-        if self.hidden(q.local) { return Some(format!("{x} gets the {t} that ? hands on.")); }
+        if self.hidden(q.local) { return Some(format!("{x} gets {}.", super::place::name(&self.exact_place(&q, at)))); }
         let named = self.facts.bindings.locals.get(&q.local);
         // A `for` loop hands out its next element.
         if named.is_none() && self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) {
@@ -453,7 +431,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.occurrence.at != e.ev.occurrence.at
             && i.ev.place.as_ref().is_some_and(|q| q.contains(p)) && self.slips(from, i.ev.occurrence.at, &gone))
     }
-    /// A shared reference that is passed on (`&*r`) is a copy of `r`.
+    /// A shared reborrow (`&*r`) keeps nothing borrowed that `r` didn’t: the reference it comes from.
     pub(super) fn copied(&self, l: &LoanInfo) -> Option<PlaceId> {
         let p = l.lender_place.as_ref()?;
         let (last, front) = p.projection.split_last()?;
@@ -578,7 +556,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                         let gone = self.gone(p, at);
                         let boxed = self.ty(p).is_some_and(|t| t.is_box());
                         match gone {
-                            Some(g) if boxed => format!("{x} goes out of scope. {} moved out before, so only the empty {} dropped.", list(&g, "and"), if g.iter().any(|w| w.starts_with("**")) { "Boxes are" } else { "Box is" }),
+                            Some(g) if boxed => format!("{x} goes out of scope. {} moved out before, so only the empty {} dropped.", list(&g, "and"), if self.emptied(p, at) > 1 { "Boxes are" } else { "Box is" }),
                             Some(g) => format!("{x} goes out of scope. {} moved out before. The rest of {x} is dropped.", list(&g, "and")),
                             None => format!("{x} goes out of scope. What is left of it is dropped."),
                         }
@@ -657,6 +635,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The parts of `p` that moved out on every way here.
     fn gone(&self, p: &PlaceId, at: Location) -> Option<Vec<String>> {
         match self.content(p, (at, None), 0)? { Told::One(Content::Parts(q)) => Some(self.parts(&q, at)), _ => None }
+    }
+    /// How many Boxes stay behind empty.
+    fn emptied(&self, p: &PlaceId, at: Location) -> usize {
+        match self.content(p, (at, None), 0) { Some(Told::One(Content::Parts(q))) => q.iter().map(|(q, _)| (0..q.projection.len()).rev().take_while(|i| q.projection[*i] == EndProjection::Deref && self.ty(&PlaceId { local: q.local, projection: q.projection[..*i].to_vec() }).is_some_and(|t| t.is_box())).count()).max().unwrap_or(0), _ => 0 }
     }
     fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<String> {
         let mut out = vec![];
@@ -872,15 +854,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let r = self.root(&r);
                 return Some(format!("The caller gets back a reference that comes from {r}, so {r} stays borrowed while the result is used."));
             }
-            let explicit = self.tcx.sess.source_map().span_to_snippet(self.body.source_info(at).span).is_ok_and(|s| s.starts_with("&*"));
-            let r = self.place(Some(&r), self.facts.column(&r).map_or(l.lender.trim_start_matches('*'), |c| c.name.as_str()), at);
-            return Some(match (returned, by, keeper) {
-                (true, ..) => format!("{r} is copied to the caller."),
-                (_, Some(f), _) => format!("{r} is copied into {f}."),
-                (_, _, Some(h)) if explicit => format!("{h} borrows *{r} immutably."),
-                (_, _, Some(h)) => format!("{r} is copied to {h}."),
-                _ => format!("This line reads through {r}."),
-            });
+            if returned { return Some(format!("The caller gets back an immutable reference to {}.", self.place(l.lender_place.as_ref(), &l.lender, at))); }
         }
         let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = adverb(l.kind);
@@ -1133,6 +1107,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let whole = all.iter().all(|c| matches!(c, Content::Has | Content::Parts(_)));
                 Some(if whole { format!("A part of {x} moved out on some of the ways here, so you can’t use {x} as a whole.") }
                     else if !all.iter().any(|c| matches!(c, Content::Has)) { format!("{x} has no value here, so you can’t use it.") }
+                    else if !all.iter().any(|c| matches!(c, Content::Empty)) { format!("{x}’s value may have moved out, so you can’t use {x}.") }
                     else { format!("{x} has a value on only some of the ways here, so you can’t use it.") })
             }
         })
@@ -1226,7 +1201,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Told::One(_) => format!("{subject} {} borrowed {how}{}.", if sure { are } else { "may be" }, by(&names, "and")),
             _ if every => format!("{subject} {} borrowed {how}{}.", if sure { are } else { "may be" }, by(&names, "or")),
             Told::Split(cases) if sure => {
-                either = if cases.iter().any(|c| c.0.0.contains(" pass")) { ", on every pass" } else { ", either way" };
+                either = if cases.iter().any(|c| c.0.0.starts_with("On ")) { ", on every pass" } else { ", either way" };
                 cases.iter().filter(|c| !c.1.is_empty()).map(|(c, v)| format!("{}{subject} {are} borrowed {how}{}.", c.0, by(&who(v).0, "and"))).collect::<Vec<_>>().join(" ")
             }
             _ => format!("{subject} may still be borrowed {how}{}.", by(&names, "or")),

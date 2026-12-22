@@ -3,6 +3,7 @@
 //! the file `RV3_ACCOUNT_OUT`. The figure itself isn't changed.
 //!
 //! `paths`: which test an event depends on, and how that test is named.
+//! `place`: an exact place, and the one function that names it.
 //! `points`: what a reference points to, from the MIR.
 //! `ways`: a question about the graph, answered with the paths it holds on.
 //! `say`: the grammar. One sentence form per kind of event or state.
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 
 mod page;
 mod paths;
+mod place;
 mod points;
 mod say;
 mod ways;
@@ -41,11 +43,13 @@ pub(crate) struct Account<'a, 'tcx> {
     pub events: Vec<Event<'a>>,
     /// Statements left out because their path has no short name.
     pub unnamed: std::cell::Cell<usize>,
+    /// Questions with too many different paths: the mark stays silent.
+    pub gave_up: std::cell::Cell<usize>,
 }
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
-        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

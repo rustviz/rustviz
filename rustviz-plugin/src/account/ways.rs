@@ -157,7 +157,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut work = vec![(START_BLOCK, q.start(), mark)];
         while let Some((b, mut s, x)) = work.pop() {
             if seen.contains(&(b, s.clone(), x.clone())) { continue; }
-            if seen.len() > 3000 { return None; }
+            if seen.len() > 3000 { self.gave_up.set(self.gave_up.get() + 1); return None; }
             seen.insert((b, s.clone(), x.clone()));
             let end = self.body.terminator_loc(b);
             for i in 0..=end.statement_index {
@@ -207,14 +207,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let (first, later) = (of(false), of(true));
             let ([first], [later]) = (&first[..], &later[..]) else { continue };
             let inside = backs.iter().filter(|b| b.1 == h).any(|b| within(spot.0.block, *b));
-            let words = if inside { ("On the first pass, ".to_owned(), "On each later pass, ".to_owned()) } else {
+            let words = if inside { ("On the first pass, ".to_owned(), "On a later pass, ".to_owned()) } else {
                 // (A `break` leaves in the middle of a pass.)
                 let body: Vec<BasicBlock> = self.body.basic_blocks.indices().filter(|s| !self.body[*s].is_cleanup && backs.iter().any(|b| b.1 == h && within(*s, *b))).collect();
                 let exits = body.iter().flat_map(|s| graph::executable(self.body, *s)).filter(|n| !body.contains(n)).collect::<BTreeSet<_>>();
                 if exits.len() != 1 { continue; }
                 use crate::row_space::RowOf;
                 let Some(l) = self.line(self.tcx.row_of(self.body[h].terminator().source_info.span.source_callsite()).0) else { continue };
-                (format!("When the loop on L{l} makes no pass, "), format!("When the loop on L{l} makes a pass, "))
+                (format!("When the loop on L{l} doesn’t run, "), format!("When the loop on L{l} runs, "))
             };
             return Some(vec![(Case(words.0), first.clone()), (Case(words.1), later.clone())]);
         }
