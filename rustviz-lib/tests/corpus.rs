@@ -44805,10 +44805,10 @@ fn reference_bracket_starts_when_the_call_result_is_initialized() {
         let (_, y, _) = marks.iter().find(|(_, _, tip)| tip.contains(clause)).unwrap_or_else(|| panic!("{marks:?}"));
         f64::from(*y)
     };
-    let receipt = dot("8", "result immutably borrows a value");
+    let receipt = dot("8", "result now holds an immutable reference");
     let end = dot("9", // longest's signature keeps both inputs restricted; it does not
     // prove which input's reference the returned result contains.
-    "borrow ends; the borrow checker tracks a borrow of string1 here");
+    "last direct use of the reference in result");
     assert_eq!(bracket_ranges(&svg, "result"), [(receipt, end)]);
     check_review_tip(&svg, "result@L8-9:line:", &["holds an immutable reference"], &["has no value yet"]);
 }
@@ -49412,15 +49412,15 @@ fn a_value_lent_in_one_branch_and_moved_in_another_stays_moved() {
         let (state, tips) = column_line_at(svg, column, row);
         assert_eq!(state, "full_privilege_uninit", "{column} after row {row}");
         for tip in tips {
-            assert_review_title(&tip, &["may have been moved out", "can't be used here"],
-                &["is the owner of the resource", "has no value yet"]);
+            assert_review_title(&tip, &["may have been moved out"],
+                &["is the owner of the resource", "owns its String", "has no value yet"]);
         }
     }
     // The assignment on row 36 runs whichever arm the conditional took.
     let (state, tips) = column_line_at(&later, "w", 36);
     assert_eq!(state, "full_privilege");
     for tip in tips {
-        assert_review_title(&tip, &["w is the owner of the resource"], &["may have been moved out"]);
+        assert_review_title(&tip, &["w owns its String"], &["may have been moved out"]);
     }
 }
 
@@ -60456,8 +60456,7 @@ fn issue_1966_guard_failure_reaches_the_wildcard_join() {
     let [(_, title, (x, _), (y, _))] = joins.as_slice() else {
         panic!("the wildcard carries b2.0 into the join: {joins:?}");
     };
-    assert_review_title(title, &["was moved in at least one branch above",
-        "with the resource still held, it is dropped there"], &[]);
+    assert_review_title(title, &["b2.0 may have been moved out"], &[]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
     // The failed guard takes the wildcard after destroying its own
@@ -60827,7 +60826,7 @@ fn issue_1966_book_largest_assignment_reaches_its_join() {
     // reference reaches the if's join before the next iteration.
     let (sx, sy, _) = drawn_clauses(&svg, "largest", "5").into_iter()
         // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
-        .find(|(_, _, tip)| tip.contains("largest is given another reference"))
+        .find(|(_, _, tip)| tip.contains("largest now holds an immutable re"))
         .expect("the greater-item arm copies item into largest");
     let (sx, sy) = (f64::from(sx), f64::from(sy));
     {
@@ -60837,7 +60836,7 @@ fn issue_1966_book_largest_assignment_reaches_its_join() {
         let drawing = common::geometry::parse(&doc);
         assert!(drawing.main_segments("largest", "partial_privilege").any(|(start, end)|
             common::geometry::near(start, (sx, sy)) && end.0 == sx && end.1 > sy));
-        check_review_tip(&svg, "largest@L6-7:line:", &["On a path with an assignment, largest holds the assigned value"], &[]);
+        check_review_tip(&svg, "largest@L6-7:line:", &["largest holds an immutable reference"], &[]);
         assert!(drawing.check_arms(Some("largest")).connectivity.is_empty());
         return;
     }
@@ -61026,7 +61025,7 @@ fn issue_1966_reference_result_leaves_its_arm_store() {
     assert!(geometry.main_segments("x", "partial_privilege").any(|(start, end)| {
         common::geometry::near(start, (*x, *y)) && end.1 > start.1
     }), "the stroke must leave the result store");
-    check_review_tip(&svg, "x@L5-6:line:partial_privilege", &["it can read the borrowed value"], &["has no value yet"]);
+    check_review_tip(&svg, "x@L5-6:line:partial_privilege", &["x is an immutable reference"], &["has no value yet"]);
     // The normal return of first_word writes x on this arm, which
     // then reaches the join with x initialized and available to read.
 }
@@ -70732,12 +70731,12 @@ fn d46_drop_census_follows_the_statement_to_its_mark() {
 fn t5b_a_pass_after_a_maybe_moving_join_goes_round_maybe_moved() {
     let name = "break_out_after_move_1156";
     let svg = run_with_local_backend(name).timeline_panel_string();
-    check_review_tip(&svg, "m@L30-31:line:", &["m may have been moved out, so it can't be used here"], &["m is the owner of the resource"]);
+    check_review_tip(&svg, "m@L30-31:line:", &["m may have been moved out"], &["m is the owner of the resource"]);
     assert_eq!(geof1_keys(name, &svg, "owner-after-maybe-moved-join"), Vec::<String>::new());
     let svg = run_with_local_backend("maybe_held_if_1034").timeline_panel_string();
     // (geo7e, #2021: the inner `while`'s lanes meet at L85; past it q's one
     // line is maybe-moved up to the `if x`.)
-    check_review_tip(&svg, "q@L85-86:line:", &["q may have been moved out, so it can't be used here"], &["q is the owner of the resource"]);
+    check_review_tip(&svg, "q@L85-86:line:", &["q may have been moved out"], &["q is the owner of the resource"]);
     assert!(rv_elements_by_id(&svg, "q@L88-89:").iter().all(|(_, tip, ..)| !tip.contains("q is the owner of the resource")), "q@L88-89");
 }
 
@@ -70790,7 +70789,7 @@ fn t5b_a_loan_end_only_exits_run_is_not_a_stray_mark() {
 fn t5b_receipts_start_their_lines() {
     let name = "box_payload_whole_move_898";
     let svg = run_with_local_backend(name).timeline_panel_string();
-    check_review_tip(&svg, "x.0@L13:dot:acquire", &["travels with the moved value into x.0"], &[]);
+    check_review_tip(&svg, "x.0@L13:dot:acquire", &["carries the value from b1.0 into x.0"], &[]);
     assert_eq!(geof1_keys(name, &svg, "event-on-dead-column"), Vec::<String>::new());
     let name = "try_block_drops_1656";
     let svg = run_with_local_backend(name).timeline_panel_string();
@@ -70853,7 +70852,7 @@ fn t5b_a_lent_reference_field_is_drawn_to_its_release() {
 fn t5b_a_staged_arm_value_keeps_its_line_through_its_temporaries() {
     let name = "branch_local_ref_value_1453";
     let svg = run_with_local_backend(name).timeline_panel_string();
-    check_review_tip(&svg, "y@L17-18:branch_line:", &["After the branches join, y holds this value"], &[]);
+    check_review_tip(&svg, "y@L17-18:branch_line:", &["The value for y is an immutable reference"], &[]);
     assert_eq!(geof1_keys(name, &svg, "line-starts-nowhere"), Vec::<String>::new());
 }
 
