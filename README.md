@@ -320,11 +320,14 @@ handles a subset of Rust. The main gaps:
 
 - **Closures:** a closure's body is drawn where it is written, in a frame,
   not where the closure is called (its calls keep their `f`). A closure
-  written inside another closure isn't drawn; its drops are stated in words.
-- **Macros:** standard macros like `println!` and `vec!` are handled; your
-  own `macro_rules!` macros aren't.
+  inside another closure is drawn the same way.
+- **Macros:** what a macro does with your variables, `println!` or your own
+  `macro_rules!`, is drawn on the line that calls it. Variables that your
+  macro declares aren't drawn, and a macro that uses your variable in a
+  closure or `async` block of its own is refused.
 - **Raw pointers and `async` code** aren't modelled: an `async fn`'s body
-  and parameters aren't drawn (the call that makes the future says so).
+  and parameters, and the inside of an `async` block or closure, aren't
+  drawn (a note with the figure says so).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)

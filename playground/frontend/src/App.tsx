@@ -359,16 +359,20 @@ const Description: React.FC = () => (
       <li>
         Closures: a closure&apos;s body is drawn where it is written, in a
         frame, not where the closure is called. A closure inside another
-        closure isn&apos;t drawn.
+        closure is drawn the same way.
       </li>
       <li>
-        Macros: standard macros like <code>println!</code> and <code>vec!</code>{' '}
-        are handled; your own <code>macro_rules!</code> macros aren&apos;t.
+        Macros: what a macro does with your variables, <code>println!</code> or
+        your own <code>macro_rules!</code>, is drawn on the line that calls it.
+        Variables that your macro declares aren&apos;t drawn, and a macro that
+        uses your variable in a closure or <code>async</code> block of its own
+        is refused.
       </li>
       <li>
         Raw pointers and <code>async</code> code aren&apos;t modelled: an{' '}
-        <code>async fn</code>&apos;s body and parameters aren&apos;t drawn (the
-        call that makes the future says so).
+        <code>async fn</code>&apos;s body and parameters, and the inside of an{' '}
+        <code>async</code> block or closure, aren&apos;t drawn (a note with the
+        figure says so).
       </li>
       <li>
         Some drawings are known to be wrong in tricky cases (branches,
@@ -643,6 +647,10 @@ const App: React.FC = () => {
   // The program the shown panels were rendered from (names the figure in
   // the usage log; unused when telemetry is off).
   const [renderedCode, setRenderedCode] = useState<string | null>(null);
+  // What the server says is missing from this figure (its tooltips).
+  const [warnings, setWarnings] = useState<string[]>([]);
+  // What it says the figure leaves out by design.
+  const [notes, setNotes] = useState<string[]>([]);
 
   // Persisted user examples + the current selection. Both hydrated
   // from localStorage on first render (useState initializer runs once)
@@ -791,6 +799,8 @@ const App: React.FC = () => {
       if (inflightRef.current !== controller) return;
       setCodeSvg(cached.code_panel);
       setTimelineSvg(cached.timeline_panel);
+      setWarnings([]);
+      setNotes(cached.notes ?? []);
       setRenderedCode(code);
       setErr(false);
       setIsLoading(false);
@@ -813,15 +823,22 @@ const App: React.FC = () => {
       if (response.status === 200) {
         setCodeSvg(response.data.code_panel);
         setTimelineSvg(response.data.timeline_panel);
+        const warned: string[] = response.data.warnings ?? [];
+        setWarnings(warned);
+        setNotes(response.data.notes ?? []);
         setRenderedCode(code);
         setErr(false);
         // Memoize so a re-run of the same snippet is instant. Fire-
         // and-forget — a localStorage write failure here doesn't
-        // affect the rendering the user is about to see.
-        void cachePut(code, {
-          code_panel: response.data.code_panel,
-          timeline_panel: response.data.timeline_panel,
-        });
+        // affect the rendering the user is about to see. An incomplete
+        // figure isn't kept: the cache holds no warnings.
+        if (warned.length === 0) {
+          void cachePut(code, {
+            code_panel: response.data.code_panel,
+            timeline_panel: response.data.timeline_panel,
+            notes: response.data.notes,
+          });
+        }
       } else {
         console.error('Error:', response.statusText);
         setError(String(response.data));
@@ -1217,6 +1234,16 @@ const App: React.FC = () => {
             <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
           ) : (
             <div className="viz-content">
+              {warnings.map(w => (
+                <p key={w} className="viz-warning" role="status">
+                  <b>Warning:</b> {w}
+                </p>
+              ))}
+              {notes.map(n => (
+                <p key={n} className="viz-warning" role="status">
+                  <b>Note:</b> {n}
+                </p>
+              ))}
               <div className="flex-container vis_block">
                 <div
                   className="ex2 code_panel"

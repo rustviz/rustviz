@@ -275,7 +275,10 @@ impl Columns {
                 let Some(header) = self.entries.get(&(body, local)) else {
                     return;
                 };
-                if (header.site.inline && alias.is_none()) || !handled.insert((p.node, body, local))
+                if (header.site.inline && alias.is_none())
+                    || matches!(&action.fact, Fact::Access{place,..} if &place.id == id &&
+                        place.name == header.site.qualified(&header.printed))
+                    || !handled.insert((p.node, body, local))
                 {
                     return;
                 }
@@ -548,6 +551,12 @@ fn share_path(note: &mut Proven, p: &Proven, group: &[&Proven]) {
     let Some(path) = templates::prefix(p) else {
         return;
     };
+    // The declaration site identifies the input, even on a path
+    // where the destination receives a different value. Only borrow
+    // an existing shared heading if the group really shares it.
+    if group[1..].iter().any(|q| svg::separate_clause(group[0], q)) {
+        return;
+    }
     if group.iter().any(|q| {
         q.arm != p.arm
             || q.cue != p.cue
@@ -635,6 +644,7 @@ fn keep_branch_sides(nodes: &[Node<'_, '_>], proofs: &mut Vec<Proven>, first: us
             name: name.clone(),
             arm: arm.clone(),
             gray: false,
+            inactive: None,
         };
         notes.push(caption(domain, p.node, label, START_BLOCK.start_location()));
     }

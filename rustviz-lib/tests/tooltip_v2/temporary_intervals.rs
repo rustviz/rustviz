@@ -693,10 +693,10 @@ fn main() {}
             .find(|n| n.attribute("data-rv-id") == x["mark"].as_str())
             .unwrap();
         assert!(dot.attribute(replay::TEXT).unwrap().starts_with(
-            "In the Some arm, x now holds an immutable reference. The immutable borrow of *x starts here."
+            "In the Some arm, x now holds an immutable reference. In the Some arm, the immutable borrow of *x starts here."
         ));
         assert!(dot.attribute(replay::BRIEF).unwrap().starts_with(
-            "In the Some arm, x gets an immutable reference. *x borrowed (immutable)."
+            "In the Some arm, x gets an immutable reference. In the Some arm, *x borrowed (immutable)."
         ));
         let y = binding(
             &svg,
@@ -793,11 +793,11 @@ fn main() {}
     }
 }
 
-mod polling {
+mod arms_and_async_code {
     use super::*;
 
     fn ordinary(svg: &str, rows: &[Value]) {
-        let r = receipt(svg, rows, "String::new>(temporary)@b4_p0@L3:arrow:move");
+        let r = receipt(svg, rows, "String::new>(temporary)@L3:arrow:move");
         assert_eq!(r["interval"]["issue"], "bb1[0]");
         assert_eq!(r["interval"]["from"], "bb1[2]");
         assert_eq!(r["interval"]["to"], "bb2[0]");
@@ -808,25 +808,21 @@ mod polling {
         );
     }
 
-    fn qualified(svg: &str, rows: &[Value], mark: &str, witness: &str, prefix: &str) {
-        let r = receipt(svg, rows, mark);
-        assert_eq!(r["witness"], witness);
-        assert!(r["interval"].is_null());
-        assert_eq!(
-            r["explain"],
-            format!("{prefix}this temporary receives the value returned by String::new.")
-        );
-        assert_eq!(
-            r["brief"],
-            format!("{prefix}this temporary holds String::new’s result.")
-        );
+    /// The two bodies' calls are at the same MIR locations. The fn's keep their
+    /// receipts; the async body's have no mark at all.
+    fn only_outside(name: &str, src: &str, inside: &[usize]) {
+        let (svg, rows) = example(name, src);
+        ordinary(&svg, &rows);
+        let doc = Document::parse(&svg).unwrap();
+        for line in inside {
+            let line = line.to_string();
+            assert!(!doc.descendants().any(|n| n.attribute("data-rv-line") == Some(&line)), "{name}: line {line}");
+        }
     }
 
     #[test]
-    fn arguments_keep_their_receipts_when_polling_adds_a_label() {
-        // The two calls in delayed borrow distinct results until bb2[0]
-        // and bb6[0]. Their qualified receipts must still be reachable.
-        let (svg, rows) = example(
+    fn calls_in_an_async_fn_have_no_receipts() {
+        only_outside(
             "poll_arguments",
             r#"fn send(_: &String, _: i32) {}
 fn ready() {
@@ -839,28 +835,13 @@ async fn delayed(c: bool) {
     }
 }
 "#,
-        );
-        ordinary(&svg, &rows);
-        qualified(
-            &svg,
-            &rows,
-            "String::new>(temporary)@b7_p1@L6:arrow:move",
-            "Edge(bb0[7], bb1[0])",
-            "While polling delayed’s future, ",
-        );
-        qualified(
-            &svg,
-            &rows,
-            "String::new>(temporary_2)@L8:arrow:move",
-            "Edge(bb4[4], bb5[0])",
-            "While polling delayed’s future, on this path, ",
+            &[5, 6, 7, 8, 9, 10],
         );
     }
 
     #[test]
-    fn an_unnamed_async_block_also_has_a_polling_label() {
-        // Both bodies use bb0[4] → bb1[0]. Only the inner body has the label.
-        let (svg, rows) = example(
+    fn calls_in_an_async_block_have_no_receipts() {
+        only_outside(
             "poll_block",
             r#"fn send(_: &String, _: i32) {}
 fn f() {
@@ -870,25 +851,13 @@ fn f() {
     };
 }
 "#,
-        );
-        ordinary(&svg, &rows);
-        qualified(
-            &svg,
-            &rows,
-            "String::new>(temporary)@b5_p1@L5:arrow:move",
-            "Edge(bb0[4], bb1[0])",
-            "While polling this future, ",
+            &[5],
         );
     }
 
     #[test]
-    fn keep_the_arm_receipt_and_only_add_the_interval_that_fits() {
-        // Both references are copied out of the Some arm. The print
-        // calls return to bb8[0] and bb12[0]. The second arm also
-        // depends on c and Ok, leaving room for just the old receipt.
-        let (svg, rows) = example(
-            "poll_payload",
-            r#"async fn short(o: Option<String>, other: String) {
+    fn neither_async_arm_publishes_its_internal_interval() {
+        let src = r#"async fn short(o: Option<String>, other: String) {
     let r = match &o { Some(x) => x, None => &other };
     println!("{}", r);
 }
@@ -899,10 +868,52 @@ async fn nested(o: Option<String>, other: String, n: Result<i32, ()>, c: bool) {
         println!("{}", r);
     }
 }
+"#;
+        let rv = rustviz_lib::Rustviz::new(src).unwrap();
+        assert_eq!(rv.notes(), ["RustViz doesn't draw what happens inside async code."]);
+        assert!(!Document::parse(&rv.timeline_panel_string())
+            .unwrap()
+            .descendants()
+            .any(|n| n.has_attribute("data-rv-line")));
+        // The proof reader requires visible text. Give it one ordinary
+        // function and require every single record to belong to it.
+        let (svg, rows) = example("poll_payload", &format!("{src}fn outside(s: String) {{ drop(s); }}\n"));
+        let doc = Document::parse(&svg).unwrap();
+        assert!(rows.iter().any(|r| r["mark"] == "hdr:s"));
+        assert!(rows.iter().any(|r| r["mark"] == "s>drop@L12:arrow:move"));
+        for r in &rows {
+            assert_eq!(r["body"], 9, "{r}");
+            let n = super::super::review_paths::at(&doc, r["mark"].as_str().unwrap());
+            if r["mark"] == "hdr:s" {
+                assert_eq!(n.attribute("data-rv-kind"), Some("header"));
+                assert_eq!(n.attribute("data-rv-var"), Some("s"));
+            } else {
+                assert_eq!(n.attribute("data-rv-line"), Some("12"), "{r}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_arm_receipt_says_when_its_borrow_ends() {
+        // Both references are copied out of the Some arm. The print
+        // calls return to bb8[0] and bb12[0].
+        let (svg, rows) = example(
+            "arm_payload",
+            r#"fn short(o: Option<String>, other: String) {
+    let r = match &o { Some(x) => x, None => &other };
+    println!("{}", r);
+}
+fn nested(o: Option<String>, other: String, n: Result<i32, ()>, c: bool) {
+    if c {
+        let Ok(k) = n else { return };
+        let r = match &o { Some(y) => y, None => &other };
+        println!("{}", r);
+    }
+}
 "#,
         );
         let doc = Document::parse(&svg).unwrap();
-        for (name, line, at) in [("x", 2, "bb4[1]"), ("y", 8, "bb8[1]")] {
+        for (name, line, at, from, to) in [("x", 2, "bb4[1]", "bb7[4]", "bb8[0]"), ("y", 8, "bb8[1]", "bb11[4]", "bb12[0]")] {
             let mark = format!(
                 "{name}@L{line}:dot:static_borrow+acquire+duplicate+hold_end+ref_go_out_of_scope"
             );
@@ -922,17 +933,15 @@ async fn nested(o: Option<String>, other: String, n: Result<i32, ()>, c: bool) {
                 .unwrap()
                 .split_whitespace()
                 .any(|v| v == "tooltip-trigger"));
-            if name == "x" {
-                assert_eq!(r["interval"]["issue"], at);
-                assert_eq!(r["interval"]["from"], "bb7[4]");
-                assert_eq!(r["interval"]["to"], "bb8[0]");
-                assert_eq!(r["explain"], "While polling short’s future, in the Some arm, x immutably borrows the String in o’s Some variant until the call in println! returns.");
-                assert_eq!(r["brief"], r["explain"]);
+            assert_eq!(r["interval"]["issue"], at);
+            assert_eq!(r["interval"]["from"], from);
+            assert_eq!(r["interval"]["to"], to);
+            assert_eq!(r["explain"], if name == "x" {
+                "In the Some arm, x holds an immutable reference to the String in o’s Some variant. That borrow ends when the call in println! returns."
             } else {
-                assert!(r["interval"].is_null());
-                assert_eq!(r["explain"],"While polling nested’s future, when c is true and matching Ok and matching Some, y now holds an immutable reference.");
-                assert_eq!(r["brief"],"While polling nested’s future, when c is true and matching Ok and matching Some, y gets an immutable reference.");
-            }
+                "When c is true and matching Ok and matching Some, y immutably borrows the String in o’s Some variant until the call in println! returns."
+            });
+            assert_eq!(r["brief"], r["explain"]);
             for (attr, key, ending) in [
                 (replay::TEXT, "explain", "goes out of scope."),
                 (replay::BRIEF, "brief", "leaves scope."),

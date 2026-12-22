@@ -165,6 +165,12 @@ pub struct Mark {
     pub tip: String,
     /// The tooltip split at `<br>`, each line plain (as `tooltip_lines`).
     pub lines: Vec<String>,
+    /// The Brief tooltip (`data-tooltip-brief`), plain; empty when none.
+    pub brief: String,
+    /// A stroke drawn as two thin sides, not as a filled bar.
+    pub hollow: bool,
+    /// A stroke's dash pattern (`stroke-dasharray`): empty when solid.
+    pub dash: Vec<f64>,
     /// The x and y ranges of what it draws (circles' centres, line and
     /// polyline points).
     pub xs: (f64, f64),
@@ -208,6 +214,21 @@ impl Mark {
             self.events.iter().any(|e| events.contains(&e.as_str()))
                 || (role == Role::Drop && self.drop)
         }
+    }
+
+    /// Whether a vertical stroke is dashed between `row` and the next. One
+    /// that turns dashed part of the way (a holder past the move of what it
+    /// borrows) starts with one long dash.
+    pub fn dashed_at(&self, row: usize) -> bool {
+        if self.dash.is_empty() || row < self.line || row >= self.line_end {
+            return false;
+        }
+        let rows = (self.line_end - self.line) as f64;
+        let at = (self.ys.1 - self.ys.0) * ((row - self.line) as f64 + 0.5) / rows;
+        let mut end = 0.0;
+        // The run (on or off) that reaches this far down.
+        let run = self.dash.iter().cycle().take(10_000).find(|&&d| { end += d; end >= at });
+        run.is_none_or(|&d| d <= 8.0)
     }
 
     /// The centre of what it draws.
@@ -255,6 +276,11 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             compiler_ids,
             tip: plain(&super::contract::expand_lead_in(raw)),
             lines: raw.split("<br>").map(plain).collect(),
+            brief: plain(a("data-tooltip-brief")),
+            dash: n.descendants().find_map(|d| d.attribute("style")?.split("stroke-dasharray:").nth(1)).map(|d| {
+                d.split(';').next().unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect()
+            }).unwrap_or_default(),
+            hollow: n.descendants().any(|d| d.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "hollow"))),
             xs: range(&xs),
             ys: range(&ys),
         });

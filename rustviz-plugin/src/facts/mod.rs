@@ -110,16 +110,31 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
     owners
 }
 
+/// Whether `def_id` is async code, or a closure in it: the body of an
+/// `async` block, closure or fn, or the async fn itself, whose own body
+/// only moves its parameters into the future. A fn item in async code is
+/// an ordinary fn. V2 draws none of the inside (README.md); what an
+/// `async` block captures is the business of the body it is written in.
+pub(crate) fn in_async(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
+    let mut d = def_id.to_def_id();
+    while tcx.is_closure_like(d) {
+        let Some(rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Closure(c), .. })) = tcx.hir_get_if_local(d) else {
+            return false;
+        };
+        if c.kind != rustc_hir::ClosureKind::Closure {
+            return true;
+        }
+        d = tcx.parent(d);
+    }
+    matches!(tcx.def_kind(d), DefKind::Fn | DefKind::AssocFn) && tcx.asyncness(d).is_async()
+}
+
 /// The default drawing inlines directly nested plain closures. V2 also
-/// draws nested closure bodies and the separate poll bodies of async
-/// functions and blocks. Each frame keeps its own body identity.
+/// draws closures nested in those. Each frame keeps its own body identity.
 pub(crate) fn draws_inline(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
     let d = def_id.to_def_id();
     if crate::text_oracle::v2::enabled() && tcx.def_kind(d)==DefKind::Closure {
-        use rustc_hir::{CoroutineDesugaring,CoroutineKind};
-        if matches!(tcx.coroutine_kind(d),Some(CoroutineKind::Desugared(CoroutineDesugaring::Async,_))){
-            return true
-        }
+        if in_async(tcx,def_id) {return false}
         if tcx.opt_parent(d).is_some_and(|parent|tcx.def_kind(parent)==DefKind::Closure){
             return matches!(tcx.hir_node_by_def_id(def_id),rustc_hir::Node::Expr(rustc_hir::Expr{kind:rustc_hir::ExprKind::Closure(c),..})
                 if c.kind==rustc_hir::ClosureKind::Closure)

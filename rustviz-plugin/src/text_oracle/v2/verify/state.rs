@@ -1,10 +1,30 @@
 use super::*;
+mod alternatives;
 mod arrivals;
+pub(super) use arrivals::body_of as arm_body;
+mod cleanup;
+mod match_return;
+mod loans;
+mod covered;
+mod fields;
+mod writable;
+mod rails;
+mod parents;
+mod returned;
 mod components;
 mod condition;
+mod empty;
+mod bypass;
 mod crossing;
+mod contact;
+mod origin;
+mod phase;
+pub(super) use phase::Phase;
+mod denied;
 pub(super) mod iterators;
+mod loop_exits;
 mod occupancy;
+mod pattern_loan;
 use rustc_mir_dataflow::impls::{always_storage_live_locals, MaybeStorageDead};
 use rustc_mir_dataflow::move_paths::LookupResult;
 
@@ -160,6 +180,10 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
         Some(paths)
     }
+    pub(super) fn whole_incoming(&mut self, place:Place<'tcx>, at: Location)->Option<()> {
+        self.seek(at,false);
+        self.descendants(place)?.iter().all(|&i|self.init.get().contains(i) && !self.uninit.get().contains(i)).then_some(())
+    }
     fn seek(&mut self, at: Location, after: bool) {
         if after {
             self.init.seek_after_primary_effect(at);
@@ -171,11 +195,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             self.loans.seek_before_primary_effect(at);
         }
     }
+    // Keep the exact typed place whose initialization we checked.
     // The bool describes a return suffix. None leaves the flag test
     // conditional. Work forward from this exit's post-state, not the
     // merged state at Drop. The only intervening operations allowed
     // by destruction_route are gotos, drops, Nops and StorageDead.
-    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<bool>{
+    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{place,decision,flag,..}=&p.fact else{return None};
         let field=match decision{
             DropDecision::Direct if *flag=>&place.id,
@@ -184,7 +209,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         };
         self.field_drop(c,p,field,empty)
     }
-    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<bool>{
+    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{exit:Some(exit),leg,..}=&p.fact else{return None};
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
         let TerminatorKind::Drop{place:root,replace:false,target,..}=*c.term(at)? else{return None};
@@ -223,12 +248,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 break
             }
             match block.terminator().kind {
-                TerminatorKind::Return=>return Some(true),
+                TerminatorKind::Return=>return Some((true,checked)),
                 TerminatorKind::Drop{target,replace:false,..}|TerminatorKind::Goto{target}=>next=target,
                 _=>break,
             }
         }
-        Some(false)
+        Some((false,checked))
     }
 
     // Rebuild a product projection from the compiler's field types.
@@ -244,7 +269,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         Self::typed_fields(c,place,fields,false)
     }
 
-    fn typed_fields(c:&Compiler<'_, 'tcx>,mut place:Place<'tcx>,
+    pub(super) fn typed_fields(c:&Compiler<'_, 'tcx>,mut place:Place<'tcx>,
         fields:&[crate::facts::EndProjection],references:bool)->Option<Place<'tcx>>{
         for e in fields {
             let ty=place.ty(c.mir,c.tcx).ty;
@@ -741,6 +766,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
     }
     fn field_readable(&self, c: &Compiler<'_, 'tcx>, p: Place<'tcx>) -> Option<()> {
+        self.readable_paths(c, p, &self.field_paths(p)?)
+    }
+    fn readable_paths(&self, c: &Compiler<'_, 'tcx>, p: Place<'tcx>, paths:&[MovePathIndex]) -> Option<()> {
         if p.projection.is_empty(){ return None }
         for (parent,step) in p.iter_projections() {
             if step==ProjectionElem::Deref && parent.ty(c.mir,c.tcx).ty.is_box() &&
@@ -766,8 +794,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 return None;
             }
         }
-        let paths = self.field_paths(p)?;
-        if paths
+        if paths.is_empty() || paths
             .iter()
             .any(|&i| !self.init.get().contains(i) || self.uninit.get().contains(i))
         {
@@ -941,9 +968,50 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
         found
     }
-    // A reservation permits reads. Only a *dominating activation*
-    // (which can be an unsizing cast, not just a call) establishes
-    // exclusion. A borrow of a field excludes using the whole, and
+
+    // MaybeInitialized is false both for a value moved on every arm
+    // and for a bare let set and moved on just one arm. Stop at each
+    // reaching MoveOut or at this binding's original StorageLive. No
+    // intervening initialization, partial write or death is admissible.
+    fn late_move(&self, c: &Compiler<'_, 'tcx>, path: MovePathIndex, run: &[Location]) -> Option<Access> {
+        let local = self.md.move_paths[path].place.as_local()?;
+        if !scope_exit::returns::bare_let(c.tcx, c.mir, local) { return None; }
+        let mut moved = BTreeSet::new();
+        let mut empty = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut work = run.to_vec();
+        while let Some(at) = work.pop() {
+            if !seen.insert(at) { continue; }
+            if at == START_BLOCK.start_location() { return None; }
+            for &p in c.prev.get(&at)? {
+                if !c.real_edge(p, at) || c.mir[p.block].is_cleanup { continue; }
+                if let Some(s) = c.mir[p.block].statements.get(p.statement_index) {
+                    match s.kind {
+                        StatementKind::StorageLive(l) if l == local => {
+                            empty.insert(p);
+                            continue;
+                        }
+                        StatementKind::StorageDead(l) if l == local => return None,
+                        _ => {}
+                    }
+                }
+                if self.md.init_loc_map[p].iter().any(|&i|
+                    self.md.move_paths[self.md.inits[i].path].place.local == local) { return None; }
+                if self.md.loc_map[p].iter().any(|&m| self.md.moves[m].path == path) {
+                    moved.insert(p);
+                } else {
+                    work.push(p);
+                }
+            }
+        }
+        if empty.is_empty() { return None; }
+        if moved.is_empty() { return Some(Access::Unavailable); }
+        Some(Access::MovedOrUnassigned {
+            moved:moved.into_iter().collect(), unassigned:empty.into_iter().collect(),
+        })
+    }
+    // A reservation permits reads until a path carrying that loan
+    // reaches activation. A borrow of a field excludes using the whole, and
     // a borrow of the whole excludes using that field. Siblings and
     // dereferences are deliberately outside this rule.
     fn exclusive(c:&Compiler<'_, 'tcx>, k:usize, at:Location, place:Place<'tcx>)->bool {
@@ -954,11 +1022,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             !(target.projection.starts_with(&place.projection) || place.projection.starts_with(&target.projection)){
             return false
         }
-        c.continuous(k,at) && match b.activation_location(){
-            TwoPhaseActivation::NotTwoPhase=>true,
-            TwoPhaseActivation::ActivatedAt(active)=>active.dominates(at,c.mir.basic_blocks.dominators()),
-            TwoPhaseActivation::NotActivated=>false,
-        }
+        c.continuous(k,at) && c.phase_at(k,at).is_some_and(|p| !p.reserved())
     }
 
     // A Copy operand alone does not show that the student can still
@@ -2118,6 +2182,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         proofs.retain_mut(|p|{
             if let Some(&node)=nodes.get(p.node) {
                 if self.resolve_arrival(c,p,node,rows).is_some(){return true}
+                if self.denied_break(c,p,node,&loops).is_some(){return true}
             }
             let Fact::Access{place,access,holder:borrower,owned_type,copy,gap,..}=&mut p.fact else{return true};
             let Some(node)=nodes.get(p.node) else{return false};
@@ -2129,9 +2194,20 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 // source gap precedes every ordinary back edge, not
                 // the site reached via break. Bind a separate union
                 // of latch witnesses for it.
+                // The drawn exit can share the latch's rows. On an
+                // ordinary stroke require an actual route from the
+                // visible gap back to this header. A continue earlier
+                // in the body need not visit this gap at all.
                 if let Some((_,_,head))=loops.iter().find(|(a,b,head)| {
                     *a<=lo && lo<hi && *b==hi && c.beyond_loop(*head,from.at()) &&
-                        to.iter().all(|cut|c.beyond_loop(*head,cut.at()))
+                        to.iter().all(|cut|c.beyond_loop(*head,cut.at())) &&
+                        match node.attribute("data-rv-rule") {
+                            Some("loop_exit" | "break_port") | None => false,
+                            Some(rule) if rule.split_whitespace().any(|word|word=="latch") => true,
+                            Some(_) => cuts.get(&lo).is_some_and(|run|run.iter().any(|&q|
+                                c.mir.basic_blocks.dominators().dominates(head.block,q.block) &&
+                                c.repeats_test(*head,q))),
+                        }
                 }){
                     let head=*head;
                     let dom=c.mir.basic_blocks.dominators();
@@ -2212,6 +2288,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 self.field_at_gap(c,p,lo,hi,rows,&cuts);
                 self.field_group(c,p,lo,hi,rows,&cuts);
                 if trunk {
+                    self.closing_move(c, p, lo, hi, rows);
                     if let Some((mut run,_))=Self::sampling_points(c,&p.domain.witness){
                         // A stroke may have an earlier MIR start
                         // before the conditional. Require every
@@ -2589,18 +2666,28 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // the loan was taken on every visit. In addition to rustc's
     // Borrows fixed point require an actual uninterrupted path
     // from this issue in the NLL region, stopping at every kill.
-    pub(super) fn conflicts(&mut self,c:&Compiler<'_, 'tcx>,requests:&[Request],
+    pub(super) fn conflicts(&mut self,c:&mut Compiler<'_, 'tcx>,requests:&[Request],
         proofs:&mut Vec<Proven>,nodes:&[roxmltree::Node<'_, '_>],rows:&marks::Rows){
         use crate::row_space::RowOf;
         // A true description of the stored type can still omit a
         // live restriction. Prefer a stronger certificate, retaining
         // the original only if that independent proof fails.
         let mut weaker=BTreeSet::new();
+        let mut reference_slots=BTreeSet::new();
         let mut covered=BTreeSet::new();
         for p in proofs.iter(){
             let Fact::Access{place,access,gap,..}=&p.fact else{continue};
             let state=nodes.get(p.node).and_then(|n|n.attribute("data-rv-state"));
-            if matches!(state,Some("revoked_privilege"|"partial_privilege")) &&
+            if state==Some("full_privilege") && matches!(access, Access::ReferenceSlot)
+                && place.ty==Category::MutRef && place.id.projection.is_empty()
+                && p.execution.shared_target.is_none() && p.execution.reborrow_entry.is_none()
+                && gap.is_none(){
+                // A still initialized parameter can be unavailable via
+                // a field borrowed through it. Keep this proof unless
+                // the same interval proves the stronger restriction.
+                reference_slots.insert(p.node);
+                weaker.insert(p.node);
+            }else if matches!(state,Some("revoked_privilege"|"partial_privilege")) &&
                 matches!(access,Access::StoredValue|Access::ReferenceSlot|Access::Read|Access::SharedDuring) &&
                 p.execution.shared_target.is_none() && p.execution.reborrow_entry.is_none() && gap.is_none() &&
                 !(state==Some("partial_privilege") && place.ty==Category::SharedRef){
@@ -2730,6 +2817,33 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             });
             let Some((run,span))=samples else{continue};
             if run.is_empty(){continue}
+            // Source rows can straddle two lanes. Remove a cut only
+            // when the witness explicitly rejects that edge and the
+            // opposite normal successor dominates the cut. Every point
+            // of this marked interval must be on the selected arm.
+            let sites = if reference_slots.contains(&r.node) {
+                let mut visible = sites.clone();
+                if let MarkWitness::DrawnSpan{arms,..} = &domain.witness {
+                    let dom = c.mir.basic_blocks.dominators();
+                    for alternatives in arms {
+                        for &(test, other, on) in alternatives {
+                            if !on && Self::rejected_successor(c, &run, alternatives, test, other) {
+                                visible.retain(|p| !other.dominates(*p,dom));
+                            }
+                        }
+                    }
+                }
+                if !(a..z).all(|row|cuts.get(&row).is_some_and(|set|
+                    set.iter().any(|q|visible.contains(q) && run.contains(q)))) { continue; }
+                visible
+            } else if a < z && !sites.is_subset(&run)
+                && (a..z).all(|row| cuts.get(&row).is_some_and(|s| !s.is_disjoint(&run)))
+                && sites.difference(&run).all(|&gap| c.returned_before_drop(gap, a, rows))
+            {
+                // Each source gap is witnessed on this continuation.
+                // The only other cuts are drops after a proved return.
+                sites.intersection(&run).copied().collect()
+            } else { sites };
             let mut place=place;
             if shadowed {
                 let Some(name)=c.names.get(&subject.local) else{continue};
@@ -2751,12 +2865,31 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 self.loans.seek_before_primary_effect(at);
                 candidates.extend(self.loans.get().iter().map(|id|id.index()));
             }
+            let mut candidates = candidates.into_iter().collect::<Vec<_>>();
+            if place.ty == Category::MutRef {
+                // A read can fail because of a reborrow on one incoming
+                // arm even if a shared loan also reaches the merge.
+                candidates.sort_by_key(|&k| !c.bwf.borrow_set.location_map().get_index(k)
+                    .is_some_and(|(_, d)| matches!(d.kind(), BorrowKind::Mut { .. })
+                        && matches!(d.activation_location(), TwoPhaseActivation::NotTwoPhase)));
+            }
             for k in candidates{
                 let Some((&issue,bd))=c.bwf.borrow_set.location_map().get_index(k) else{continue};
                 let q=bd.borrowed_place();
                 let through=subject.projection.is_empty() && place.ty==Category::MutRef &&
-                    q.projection.as_slice()==[ProjectionElem::Deref];
+                    matches!(q.projection.first(), Some(ProjectionElem::Deref)) &&
+                    q.iter_projections().all(|(base, component)| match component {
+                        ProjectionElem::Deref => {
+                            let ty = base.ty(c.mir, c.tcx).ty;
+                            ty.is_box() || matches!(ty.kind(), ty::Ref(_, _, Mutability::Mut))
+                        }
+                        ProjectionElem::Field(..) | ProjectionElem::Index(..) |
+                        ProjectionElem::ConstantIndex{..} | ProjectionElem::Subslice{..} => true,
+                        _ => false,
+                    });
                 if q.local!=subject.local{continue}
+                if reference_slots.contains(&r.node) && (!through || q.projection.len()<2
+                    || !matches!(bd.kind(), BorrowKind::Mut { .. }) || a>=z){continue}
                 if !through && !q.iter_projections().all(|(base,s)|match s {
                     ProjectionElem::Field(..)|ProjectionElem::ConstantIndex{..}|ProjectionElem::Index(..)|
                     ProjectionElem::Downcast(..)|ProjectionElem::Subslice{..}=>true,
@@ -2783,6 +2916,14 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 let Some(&(line,_))=rows.get(&c.tcx.row_of(src).0) else{continue};
                 if line>z{continue}
                 let Some(region)=c.raw.regions.get(&bd.region().as_u32()) else{continue};
+                let on_lane=Self::lane_origin(c,&r.domain.witness,k).is_some();
+                // The join can contain a sibling arm's loan. It cannot
+                // deny access here, but may let us identify a join and
+                // sample this arm strictly before it.
+                if !on_lane && !(mutable && !through && target==place &&
+                    matches!(bd.activation_location(),TwoPhaseActivation::NotTwoPhase) &&
+                    n.attribute("data-rv-kind")==Some("branch_line") &&
+                    n.attribute("data-rv-state")==Some("full_privilege")){continue}
                 let reach=ranges.entry(k).or_insert_with(||{
                     let mut seen=BTreeSet::new();
                     let mut todo=vec![issue.successor_within_block()];
@@ -2803,7 +2944,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         c.tcx.end_row_of(c.mir.source_info(active).span).0>=c.tcx.row_of(src).0 {
                         let dom=c.mir.basic_blocks.dominators();
                         let pending=|at:Location|reach.contains(&at) && issue.dominates(at,dom) &&
-                            !active.dominates(at,dom) && c.continuous(k,at);
+                            c.phase_at(k,at)==Some(Phase::Reserved) && c.continuous(k,at);
                         let all=run.iter().chain(&sites).all(|&at|pending(at) && self.in_scope(k,at,false));
                         let reserved=run.iter().filter(|&&at|pending(at) && self.in_scope(k,at,false)).copied().collect::<BTreeSet<_>>();
                         let end=rows.get(&c.tcx.end_row_of(c.mir.source_info(active).span).0);
@@ -2814,7 +2955,8 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             let mut span=span.clone();
                             span.samples=reserved.len();
                             domain.witness=MarkWitness::Union(reserved.iter().map(|&q|MarkWitness::Point(Cut::Before(q))).collect());
-                            let access=Access::Pending{method:method.method,line,loan:k};
+                            let callback=c.active_callback(active,exact,rows,(a,z));
+                            let access=Access::Pending{method:method.method,line,loan:k,callback};
                             let ty=exact.ty(c.mir,c.tcx).ty;
                             let copy=c.tcx.type_is_copy_modulo_regions(c.mir.typing_env(c.tcx),c.tcx.erase_and_anonymize_regions(ty));
                             let fact=Fact::Access{place,access,span,copy,owned_type:None,holder:None,readable_fields:vec![],
@@ -2829,13 +2971,10 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     }
                 }
                 let mut conflicts=|&at:&Location|reach.contains(&at) && self.in_scope(k,at,false) &&
-                    match bd.activation_location(){
-                        TwoPhaseActivation::NotTwoPhase=>true,
-                        TwoPhaseActivation::ActivatedAt(active)=>active.dominates(at,c.mir.basic_blocks.dominators()),
-                        _=>false,
-                    };
+                    c.phase_at(k,at).is_some_and(|p| !p.reserved());
                 let entire=run.iter().all(&mut conflicts);
                 let guarded=!sites.iter().all(&mut conflicts);
+                if reference_slots.contains(&r.node) && (!entire || guarded) {continue}
                 // In a nested diamond one entry may lose the loan
                 // before the join. Rust still rejects the edit in a
                 // gap before the diamond and after the joined flow.
@@ -2864,14 +3003,79 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 Self::loan_entries(&domain.witness,&mut entries);
                 if !entries.is_empty() && !entries.iter().any(|&x|x==issue || reach.contains(&x)){continue}
                 let specific=Self::specific_restriction(c,k,&entries,&run,a..z,&cuts);
+                let lent_through_slot=reference_slots.contains(&r.node);
+                if lent_through_slot && (!specific || !on_lane || c.named(q).as_ref()!=Some(&target)){
+                    continue
+                }
+                // A receiver may only have been borrowed on one arm.
+                // A conditional proof can identify the call even when
+                // a definite restriction cannot name a unique issuer
+                // on every arrival. Keep the activated phase throughout.
+                if mutable && !specific && matches!(bd.activation_location(),TwoPhaseActivation::ActivatedAt(_)){
+                    let candidate=self.crossing(c,r,place.clone(),a..z,rows,&cuts)
+                        .or_else(||self.contact(c,r,place.clone(),a..z,rows,&cuts));
+                    if let Some(proof)=candidate.filter(|p| matches!(&p.fact,Fact::Access{
+                        access:Access::Contact{loan,reserved:false,..}|Access::Crossing{loan,reserved:false,..},..
+                    } if *loan==k)){
+                        proofs.push(proof);
+                        covered.insert(r.node);
+                        break
+                    }
+                }
                 let holder=holder.filter(|_|specific);
                 let capture_loan=if mutable && specific{c.captured_borrow(k,&target)}else{None};
-                let fact=Fact::Access{place,access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
+                let pattern_loan = if mutable && entire && !specific && !guarded && !through && !shadowed {
+                    self.pattern_loan(c, exact, k, &run, &sites)
+                } else { None };
+                // The connector reader also asks for this proof. Require
+                // two distinct parts of this same owner, both loans
+                // active on all represented cuts, and both issuers on
+                // every entry. Never pair mutually exclusive arm loans.
+                // A point immediately before a test describes the test
+                // itself. It cannot promise a duration on either arm.
+                let simultaneous_loan = if a < z && !matches!(domain.witness, MarkWitness::Point(_))
+                    && !mutable && specific && entire && !guarded
+                    && !through && !shadowed && place.ty == Category::Value
+                    && target.id != place.id && place.id.contains(&target.id)
+                    && self.active_at_all(c,k,&run)
+                {
+                    self.other_exclusive(c, subject, &run).and_then(|other| {
+                        let shared = c.kind(k)?;
+                        let exclusive = c.kind(other)?;
+                        let field = &exclusive.source;
+                        let (_, loan) = c.bwf.borrow_set.location_map().get_index(other)?;
+                        (shared.kind == LoanKind::Shared && shared.source == target
+                            && exclusive.kind == LoanKind::Mutable
+                            && field.id == PlaceId::new(c.tcx, loan.borrowed_place())
+                            && loan.borrowed_place().iter_projections().all(|(base, step)| match step {
+                                ProjectionElem::Deref => base.ty(c.mir, c.tcx).ty.is_box(),
+                                ProjectionElem::Field(..) | ProjectionElem::Index(..) |
+                                ProjectionElem::ConstantIndex{..} | ProjectionElem::Subslice{..} |
+                                ProjectionElem::Downcast(..) => true,
+                                _ => false,
+                            })
+                            && field.name != target.name && !field.id.contains(&target.id)
+                            && !target.id.contains(&field.id)
+                            && Self::specific_restriction(c,other,&entries,&run,a..z,&cuts)
+                            && Self::lane_origin(c,&domain.witness,other).is_some()
+                            && sites.iter().all(|&at| run.contains(&at)))
+                            .then(|| Box::new([shared, exclusive]))
+                    })
+                } else { None };
+                let fact=Fact::Access{place:place.clone(),access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
                     span,copy,owned_type:None,holder,readable_fields:vec![],gap:None,iterator:false,cleanup_holder:None};
-                proofs.push(Proven{execution:Execution{capture_loan,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
+                let mut proof=Proven{execution:Execution{capture_loan,pattern_loan,simultaneous_loan,lent_through_slot,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
                     node:r.node,domain,departure:None,route:vec![],arm:None,cue:None,expansion:None,capture:None,
                     fact,evidence:format!("bw{k} at {issue:?}, {:?}, checked borrow on every row cut = {}, every interval point = {entire}, corridor {run:?}, row cuts {sites:?}",bd.activation_location(),!guarded),
-                    order:(0,0,0),context:r.folded.clone()});
+                    order:(0,0,0),context:r.folded.clone()};
+                if !on_lane {
+                    let Some((w,fact,evidence))=self.on_match_arm(c,&proof,proofs,nodes,rows) else{continue};
+                    proof.domain.witness=w;
+                    proof.fact=fact;
+                    proof.evidence=evidence;
+                    proof.execution=Execution::default();
+                }
+                proofs.push(proof);
                 covered.insert(r.node);
                 break
             }
@@ -2979,7 +3183,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             if loan.index!=Some(k) || loan.source.id!=PlaceId::new(c.tcx,q) ||
                 !place.id.contains(&loan.source.id) && !loan.source.id.contains(&place.id){continue}
             let target=loan.source;
-            let reserved=matches!(b.activation_location(),TwoPhaseActivation::ActivatedAt(_));
+            if Self::lane_origin(c,&r.domain.witness,k).is_none(){continue}
+            let Some(phase)=c.phase_at(k,issue) else{continue};
+            let reserved=phase.reserved();
             let pattern=!c.reachable.contains(&issue);
             let mut domain=r.domain.clone();
             let mut route=vec![issue];
@@ -3138,11 +3344,8 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             p.execution.exclusive.as_ref().is_none_or(|n|n.id==target) &&
                             target.projection.iter().all(|e|matches!(e,crate::facts::EndProjection::Field(_))) &&
                             exact.projection.iter().all(|e|matches!(e,ProjectionElem::Field(..))) &&
-                            (match bd.activation_location(){
-                                TwoPhaseActivation::NotTwoPhase=>true,
-                                TwoPhaseActivation::ActivatedAt(a)=>a.dominates(at,c.mir.basic_blocks.dominators()),
-                                _=>false,
-                            }) && absent.entry(k.index()).or_insert_with(||c.may_lack(k.index()))
+                            Self::replay_active(c,k.index(),at)==Some(true) &&
+                            absent.entry(k.index()).or_insert_with(||c.may_lack(k.index()))
                                 .as_ref().is_some_and(|s|!s.contains(&at))
                     }){return deny(gaps,"no active exclusion on all incoming edges",at)}
                 }
@@ -3510,6 +3713,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         return None;
                     }
                 }
+            }
+        }
+        if access == (Access::Moved { possible:false }) && p.projection.is_empty()
+            && run.iter().any(|&at| !self.last_move(c, paths[0], at, true, false)) {
+            if let Some(history) = self.late_move(c, paths[0], &run.iter().copied().collect::<Vec<_>>()) {
+                access = history;
             }
         }
         let mut readable_fields=Vec::new();
@@ -4058,7 +4267,26 @@ impl<'tcx> State<'_, 'tcx> {
         let link = Some(if storage_ended {
             EndLink::StorageKilled{base:replacement?,conditional,states}
         } else {
-            EndLink::Tracked { replacement, conditional, states }
+            // The kill is a write to a specific reference slot. Name the
+            // issuing reborrow only when it dereferences that exact slot
+            // and there is a single unexpanded source row for the loan.
+            let through_line = replacement.as_ref().and_then(|base| {
+                use crate::row_space::RowOf;
+                let (_, Rvalue::Ref(_, BorrowKind::Mut { kind: MutBorrowKind::Default }, q)) =
+                    c.assignment(issue)? else { return None };
+                let span = c.mir.source_info(issue).span;
+                if conditional || base.id.projection.is_empty()
+                    || c.shadowed.contains(&base.id.local)
+                    || loan.kind != LoanKind::Mutable
+                    || q.projection.len() != base.id.projection.len() + 1
+                    || loan.source.id != PlaceId::new(c.tcx, *q)
+                    || span.is_dummy() || span.from_expansion() || c.tcx.row_of(span) != c.tcx.end_row_of(span)
+                {
+                    return None;
+                }
+                Some(c.rows.get(&c.tcx.row_of(span).0)?.0)
+            });
+            EndLink::Tracked { replacement, conditional, states, through_line }
         });
         Some((
             Fact::End {
@@ -4464,6 +4692,9 @@ impl<'tcx> State<'_, 'tcx>{
             let start=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
             let stop=n.attribute("data-rv-line-end").and_then(|s|s.parse().ok()).unwrap_or(start);
             if stop<start || n.attribute("data-rv-prep").is_some(){return None}
+            // The slope from an arm's own mark to the join: a move there
+            // has already emptied the place.
+            if n.attribute("data-rv-state")==Some("full_privilege_uninit"){return None}
             let (b,ids)=extra.columns.get(&hash)?;
             if *b!=body{return None}
             let place=ids.iter().find_map(|id|match c.column_label(n,hash,id,false)?{

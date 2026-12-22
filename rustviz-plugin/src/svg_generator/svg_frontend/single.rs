@@ -41,6 +41,8 @@ mod arrows;
 mod render;
 #[path = "single/dot.rs"]
 mod dot;
+#[path = "single/joins.rs"]
+mod joins;
 use super::*;
 use crate::svg_generator::data::BreakAlt;
 use crate::svg_generator::data::ApproxNote;
@@ -87,9 +89,11 @@ pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
     flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
     pub(crate) selection: crate::facts::selection::Selection,
+    binding_mutability: BTreeMap<rustc_middle::mir::Local, bool>,
     variants: BTreeSet<rustc_middle::mir::Local>,
     closures: BTreeSet<rustc_middle::mir::Local>,
     named_shared_returns:BTreeSet<Location>,
+    fallback_bounds: BTreeMap<Location, Location>,
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     // A signature can keep a container borrowed while the receiving
     // reference has an entirely different referent type.
@@ -102,6 +106,7 @@ pub(crate) struct SingleBody {
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
+    pub closing_line: usize,
     pub function: FunctionStart,
     pub model: BodyModel,
     pub branches: BTreeMap<BranchId, (Option<usize>, Option<usize>)>,
@@ -144,6 +149,8 @@ pub(crate) struct SingleBody {
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
     /// Exclusive arm entries, for identifying which arm executed a call folded onto a join.
     pub committed: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
+    /// Every switch edge into an arm: `"a" | "b"` has one for each part.
+    pub arm_entries: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
     /// Calls to the compiler's Try::branch lang item.
     pub try_calls: BTreeSet<Location>,
     /// Standard Result::Err payloads, by MIR place. A user enum can
@@ -282,6 +289,11 @@ pub(crate) struct SingleBody {
     /// without ever running that guard (e.g. `_ => ()` in `0 | 1 if { ... } => ..., _ => ()`
     /// when `n = 2`, but NOT `Some(c)` in `Some(c) if ... => ..., Some(c) => ..., None => {}`).
     pub guard_arm: BTreeMap<Location, (BranchId, usize)>,
+    pub forced_guard_calls: BTreeSet<Location>,
+    /// The tests of an `if` or `while` condition after its first (`a && b`,
+    /// a let chain), each with an arm it decides for: a path on another arm's
+    /// lane goes over to that arm there.
+    pub later_tests: Vec<(BranchId, usize, Location)>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
     /// blocks its guard's code leaves to) that run only once the guard has
@@ -550,7 +562,7 @@ pub(crate) fn array_copies<'tcx>(
         if installed.next().is_some() || !loan.holder_stores.iter().any(|st| stored(st) && st.complete) { continue; }
         let Some(lender_local) = loan.lender_local else { continue };
         let read_only = if column(loan) {
-            body.local_decls[lender_local].ty.is_freeze(tcx, typing_env)
+            tcx.erase_and_anonymize_regions(body.local_decls[lender_local].ty).is_freeze(tcx, typing_env)
         } else if bare_deref(loan) && loan.through.is_some() { false } else { continue };
         let active = &bindings[&location];
         let restrictions: BTreeSet<String> = facts.loans.iter().filter(|l| l.runs && l.source == LoanSource::Borrow
@@ -1941,7 +1953,7 @@ fn guard_arm_info<'tcx>(
     body: &rustc_middle::mir::Body<'tcx>,
     facts: &crate::facts::BodyFacts,
 ) -> (BTreeMap<Location, (BranchId, usize)>, BTreeMap<(BranchId, usize), BTreeSet<usize>>,
-      BTreeMap<(BranchId, usize), (BTreeSet<rustc_middle::mir::BasicBlock>, Option<String>)>) {
+      BTreeMap<(BranchId, usize), (BTreeSet<rustc_middle::mir::BasicBlock>, Option<String>)>, BTreeSet<Location>) {
     use rustc_middle::mir::{BasicBlock, TerminatorKind};
     use rustc_utils::BodyExt;
     let in_guard_expr = |id: rustc_hir::HirId, span: rustc_span::Span| -> bool {
@@ -2133,7 +2145,46 @@ fn guard_arm_info<'tcx>(
             false_blocks.insert(key.clone(), (falses, words));
         }
     }
-    (guard_arm, bypassed_arms, false_blocks)
+    // A guard in an or-pattern can compile to several copies of one
+    // call. The wildcard does not bypass a call if every normal route
+    // from entry reaches one such copy. Least fixed point: successors
+    // in cycles without a proven cut give no positive evidence.
+    let mut forced = BTreeSet::new();
+    if crate::text_oracle::v2::enabled() {
+        let mut calls = BTreeMap::<_, BTreeSet<Location>>::new();
+        for (&loc, arm) in &guard_arm {
+            let block = &body.basic_blocks[loc.block];
+            if loc.statement_index != block.statements.len()
+                || !matches!(block.terminator().kind, TerminatorKind::Call { .. })
+            {
+                continue;
+            }
+            let span = body.source_info(loc).span;
+            if !span.is_dummy() && !span.from_expansion() {
+                calls.entry((*arm, span.lo(), span.hi())).or_default().insert(loc);
+            }
+        }
+        for sites in calls.values().filter(|s| s.len() > 1) {
+            let mut covers: BTreeSet<_> = sites.iter().map(|s| s.block).collect();
+            loop {
+                let prior = covers.len();
+                for bb in body.basic_blocks.indices().rev() {
+                    if covers.contains(&bb) || body.basic_blocks[bb].is_cleanup {
+                        continue;
+                    }
+                    let next = real_succs(bb);
+                    if !next.is_empty() && next.iter().all(|b| covers.contains(b)) {
+                        covers.insert(bb);
+                    }
+                }
+                if covers.len() == prior { break; }
+            }
+            if covers.contains(&rustc_middle::mir::START_BLOCK) {
+                forced.extend(sites.iter().copied());
+            }
+        }
+    }
+    (guard_arm, bypassed_arms, false_blocks, forced)
 }
 
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
@@ -2445,6 +2496,8 @@ fn best_stroke_across_with(strokes: &[PendingStroke], hash: u64, row: usize, pat
             PendingStroke::Arm(arm) => {
                 if arm.hash != hash || !paths.allows(arm.branch, arm.arm) { continue; }
                 for (si, ps) in arm.segments.iter().enumerate() {
+                    // A connector has no statement home of its own.
+                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
                     if ps.is_jump || state_is_gray(&ps.seg.state) { continue; }
                     if (ps.seg.p2.0 - ps.seg.p1.0).abs() < 1e-6 && (ps.seg.p2.1 - ps.seg.p1.1).abs() < 1e-6 { continue; }
                     let (a, b) = ps.seg.rows;
@@ -2583,6 +2636,8 @@ fn add_stroke_note(
             }
             PendingStroke::Arm(a) if a.owner_key == owner_key && a.is_member == is_member && a.hash == hash && kind == rv_attrs::BRANCH_LINE && !a.decorative => {
                 for ps in &mut a.segments {
+                    // A connector has no statement home of its own.
+                    if ps.seg.paint_only && ps.seg.provenance.is_empty() { continue; }
                     if ps.seg.rows == rows && ps.sites == sites && rv_attrs::state_name(&ps.seg.state) == state_key {
                         append(&mut ps.seg.title);
                         rv_attrs::add_stmt_segs(&mut ps.seg.provenance, &segs, contract_enabled);
@@ -2601,19 +2656,48 @@ fn flush_pending_strokes(
     registry: &Handlebars,
     svg_rows: &SvgRows,
     column_ids: &BTreeMap<u64, String>,
+    dots: &[(u64, i64, i64, usize)],
+    plain_ends: &BTreeMap<usize, String>,
 ) {
-    for stroke in strokes {
+    let mut trunk = joins::trunk(&strokes, dots);
+    let bridges = joins::bridges(&strokes, &mut trunk, dots);
+    for (index, stroke) in strokes.into_iter().enumerate() {
         match stroke {
             PendingStroke::Line(mut l) => {
-                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry);
+                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default());
             }
             PendingStroke::Arm(arm) => {
+                let mut ends = joins::arm(&arm, dots);
+                if let Some(links) = bridges.get(&index) {
+                    ends.resize(arm.segments.len(), layout::HollowEnds::default());
+                    for &(part, offset) in links { ends[part] = offset; }
+                }
+                // A live branch around an exit can change brush at a
+                // free corner. Both edges still form a single hollow
+                // rail. Match its sides even at the start of a dash.
+                if arm.decorative {
+                    if let [p,q]=arm.segments.as_slice() {
+                        let (a,b)=(&p.seg,&q.seg);
+                        if a.paint_only && b.paint_only && a.p2==b.p1 &&
+                            matches!(a.state,State::FullPrivilege{s:LineState::Full}) &&
+                            matches!(b.state,State::FullPrivilege{s:LineState::Uninit}) &&
+                            matches!(determine_owner_line_styles(&arm.rap,&a.state),OwnerLine::Hollow) &&
+                            matches!(determine_owner_line_styles(&arm.rap,&b.state),OwnerLine::Hollow) {
+                            if let Some(offset)=layout::hollow_turn(a.p1,a.p2,b.p2) {
+                                ends.resize(2,layout::HollowEnds::default());
+                                ends[0].end=Some(offset);
+                                ends[1].start=Some(offset);
+                            }
+                        }
+                    }
+                }
                 let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
                 let paint = layout::ArmPaint {
                     rap: &arm.rap, hash: arm.hash, branch: arm.branch, arm: arm.arm, own_y: arm.own_y,
                     split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids,
                 };
-                let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, "");
+                let cap = plain_ends.get(&index).map_or("", String::as_str);
+                let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, cap, &ends);
                 let entry = ensure_owner_entry(output, arm.owner_key);
                 let panel = if arm.is_member { &mut entry.1 } else { &mut entry.0 };
                 panel.timelines.push_str(&svg);
@@ -2903,6 +2987,31 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
     out
 }
 
+/// The two comparisons for a remaining range can fall on different
+/// model legs. A false edge to the lower test does not execute. Group
+/// the reads only when both misses go straight to the same unreachable
+/// block and the upper comparison is the lower one's success edge.
+fn fallback_bounds(body: &rustc_middle::mir::Body<'_>, switch: Location) -> Option<(Location, Location)> {
+    use rustc_middle::mir::{BinOp, Operand, Rvalue, StatementKind, TerminatorKind};
+    let lower = Location { statement_index: switch.statement_index.checked_sub(1)?, ..switch };
+    let StatementKind::Assign(first) = &body[lower.block].statements.get(lower.statement_index)?.kind else { return None };
+    let Rvalue::BinaryOp(BinOp::Le | BinOp::Lt, args) = &first.1 else { return None };
+    let (Operand::Constant(_), Operand::Copy(place)) = &**args else { return None };
+    let TerminatorKind::SwitchInt { discr, targets } = &body[lower.block].terminator().kind else { return None };
+    let miss = targets.target_for_value(0);
+    if discr.place()? != first.0 || !matches!(body[miss].terminator().kind, TerminatorKind::Unreachable) {
+        return None;
+    }
+    let upper = targets.target_for_value(1).start_location();
+    let [test] = body[upper.block].statements.as_slice() else { return None };
+    if test.source_info.span != body.source_info(lower).span { return None; }
+    let StatementKind::Assign(second) = &test.kind else { return None };
+    let Rvalue::BinaryOp(BinOp::Le | BinOp::Lt, args) = &second.1 else { return None };
+    let (Operand::Copy(other), Operand::Constant(_)) = &**args else { return None };
+    let TerminatorKind::SwitchInt { discr, targets } = &body[upper.block].terminator().kind else { return None };
+    (place == other && discr.place()? == second.0 && targets.target_for_value(0) == miss).then_some((lower, upper))
+}
+
 /// A body's model and the renderer's inputs beside it, built once the walk
 /// has registered the body's columns (`shared`: the columns that draw
 /// several MIR locals, which the model binds exactly).
@@ -2925,7 +3034,16 @@ pub(crate) fn single_body<'tcx>(
     );
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
-    let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
+    let (guard_arm, guard_bypassed_arms, guard_false_blocks, forced_guard_calls) = guard_arm_info(tcx, body, facts);
+    let later_tests = facts.switches.iter().filter_map(|s| {
+        let (branch, arm) = (s.branch?, s.arm?);
+        // (A `while`'s condition belongs to its loop.)
+        let is_if = matches!(tcx.hir_node(branch), rustc_hir::Node::Expr(e) if matches!(e.kind,
+            rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _)));
+        let first = !facts.switches.iter().any(|o| o.branch == Some(branch) && o.edge.switch != s.edge.switch
+            && body.basic_blocks.dominators().dominates(o.edge.switch.block, s.edge.switch.block));
+        (is_if && !first).then_some((crate::facts::draw_model::branch_key(branch), arm, s.edge.switch))
+    }).collect();
     let required = facts.required_arms(body);
     let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
     let mut metadata_copies = BTreeMap::new();
@@ -2952,11 +3070,16 @@ pub(crate) fn single_body<'tcx>(
     }
     let mut out = SingleBody {
         selection: crate::facts::selection::Selection::collect(tcx, body),
+        binding_mutability: body.local_decls.iter_enumerated()
+            .filter(|(_, d)| d.is_user_variable())
+            .map(|(l, d)| (l, d.mutability.is_mut())).collect(),
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
         named_shared_returns:if crate::text_oracle::v2::enabled(){
             crate::facts::semantics::named_shared_returns(tcx,body)
         }else{BTreeSet::new()},
+        fallback_bounds: facts.switches.iter().filter(|s| s.arm.is_some())
+            .filter_map(|s| fallback_bounds(body, s.edge.switch)).collect(),
         metadata_copies,
         shared_ref_slots: {
             use crate::facts::EndProjection;
@@ -3128,6 +3251,7 @@ pub(crate) fn single_body<'tcx>(
         flow,
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
+        closing_line: tcx.end_row_of(tcx.hir_body_owned_by(def_id).value.span).0,
         function,
         // (The model's branch rows: the fork is the first test's row, the
         // join where the arms meet, never above the arms' rows.)
@@ -3171,6 +3295,9 @@ pub(crate) fn single_body<'tcx>(
             let preds = crate::facts::graph::incoming(body, target);
             (preds.len() == 1 && preds[0] == s.edge.switch.block)
                 .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
+        }).collect(),
+        arm_entries: facts.switches.iter().filter_map(|s| {
+            Some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, s.edge.successor))
         }).collect(),
         try_calls: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
             let rustc_middle::mir::TerminatorKind::Call { func, .. } = &data.terminator().kind else { return None };
@@ -3269,6 +3396,8 @@ pub(crate) fn single_body<'tcx>(
         },
         unbound_loan_ends: unbound_loan_ends(body, facts, &model.ends),
         guard_arm,
+        forced_guard_calls,
+        later_tests,
         guard_bypassed_arms,
         guard_false_blocks,
         arg_stores: {
@@ -5859,7 +5988,7 @@ fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i
 #[allow(clippy::too_many_arguments)]
 fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_model::ArrowRecord],
     from: Option<(&str, &crate::facts::draw_model::PlaceModel)>, to: Option<(&str, &crate::facts::draw_model::PlaceModel)>,
-    lends: bool, table: &StateTable, function: FunctionStart) -> (String, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
+    lends: bool, table: &StateTable, function: FunctionStart, receipt: Option<SiteId>) -> (String, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
     let mut id = MarkIdentity::default();
     let mut occurrences = Vec::new();
     // Attribute tokens historically follow the records' diagnostic-location
@@ -5932,7 +6061,8 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
         };
         [own, same, at, lent, held].into_iter().filter(|t| !t.is_empty()).collect()
     };
-    let (from_sites, to_sites) = (sites_at(from, &source_at, true), sites_at(to, &destination_at, false));
+    let from_sites = sites_at(from, &source_at, true);
+    let to_sites = receipt.map_or_else(|| sites_at(to, &destination_at, false), |id| vec![vec![id]]);
     let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
     let mut attrs = id.attrs(body);
     if crate::text_oracle::v2::enabled() {
@@ -11003,6 +11133,13 @@ fn exit_end_clause(body: &SingleBody, table: &StateTable, name: &str, ends: &BTr
 /// Pending dot collected across all columns so `titles::apply_approx_notes`
 /// attaches loop one-pass notes and other `ApproxNote`s before SVG emission.
 struct SingleDot {
+    /// The unchanged axis and brush of the pending let receiving this input.
+    staged_stem: Option<(i64,bool)>,
+    // An exit can be drawn beside a continuing lane even when both
+    // paths share a leg in the model. This describes layout only.
+    exit_spur: bool,
+    // The separate terminal within the same pointer target.
+    exit_junction: Option<(i64, i64)>,
     /// The body and the place (its MIR locals) the dot is of: the
     /// model's identity, not a first line or a name.
     body: rustc_hir::def_id::DefIndex,

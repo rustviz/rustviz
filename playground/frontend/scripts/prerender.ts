@@ -20,7 +20,7 @@
 // the plugin, the build aborts. Catches plugin regressions in CI;
 // also forces local devs to keep the curated set healthy.
 
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -142,17 +142,17 @@ function renderOne(code: string, label: string): Pair {
   try {
     const srcPath = join(dir, 'snippet.rs');
     writeFileSync(srcPath, code);
-    try {
-      // Capture both streams so we can suppress the CLI's normal
-      // "wrote foo.code.svg" chatter (it prints to stderr) but still
-      // surface real plugin panics by replaying the captured stderr
-      // when the exit code is non-zero.
-      execFileSync('rustviz', ['svg', srcPath, '-o', dir], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (e) {
-      const stderr = (e as { stderr?: Buffer }).stderr?.toString('utf-8') ?? '';
-      const stdout = (e as { stdout?: Buffer }).stdout?.toString('utf-8') ?? '';
+    // Capture both streams so we can suppress the CLI's normal
+    // "wrote foo.code.svg" chatter (it prints to stderr) but still
+    // surface real plugin panics by replaying the captured stderr
+    // when the exit code is non-zero. A warning means a panel has no
+    // tooltips; that is as fatal here as a failed render.
+    const { status, error, stdout, stderr } = spawnSync('rustviz', ['svg', srcPath, '-o', dir], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf-8',
+    });
+    if (status !== 0 || /^warning: /m.test(stderr)) {
+      if (error) console.error(error);
       console.error(`\nrustviz CLI failed on example "${label}":`);
       if (stdout) console.error(stdout);
       if (stderr) console.error(stderr);

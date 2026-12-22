@@ -139,7 +139,7 @@ def unused(b,i):
             continue
         name = quote(label)
         receipt = t.match("[Tt]his function returns without using the caller’s reference in "+name+r"\.",
-                          "[Ll]eave "+name+r" unused\.",context=qualifier(b,i))
+                          name+r" isn’t used\.",context=qualifier(b,i))
         if receipt:
             b.record([i],[receipt],"unused entry value at return")
             return

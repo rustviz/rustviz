@@ -53,6 +53,8 @@ def rows(d):
     for (owner, _), leg in d.legs.items():
         arms[owner, leg[1]].append((leg[8], leg[9], leg[3]))
 
+    physical_ends=set()
+
     def proof(key):
         owner, local = key.body, key.local
         decl = key.start, key.stop
@@ -74,7 +76,16 @@ def rows(d):
             # Match this one HIR pattern and the whole identifier.
             x, y = source["span"]
             pat = info.get("pattern")
-            if (not info["user"] or info["arg"] or source["lowering"] or not pat
+            # A destructured ref or mutable for-pattern can include
+            # the modifier in the MIR span. Require one exact HIR
+            # identifier inside this pattern and a store to its slot.
+            contained=(info["user"] and not info["arg"] and pat and not pat["macros"]
+                       and not source["lowering"] and pat["span"][0]<=x<key.start<key.stop==y<=pat["span"][1]
+                       and d.source[key.start:key.stop].decode()==name
+                       and [(v[0],v[1]) for v in d.hir["binding"] if x<=v[0]<v[1]<=y]==[decl]
+                       and sum(e["k"]=="Assignment" and not e["place"]["projection"]
+                               and site["span"]==[x,y] for e,site in loci[owner,local])==1)
+            if not contained and (not info["user"] or info["arg"] or source["lowering"] or not pat
                     or pat["lowering"] or pat["macros"] or pat["span"] != pat["callsite"]
                     or pat["span"] != [x, y] or y != key.stop or d.source[x:key.start] != b"mut "
                     or d.hir["editable"].count((*decl, key.line, key.line, 1)) != 1
@@ -106,6 +117,7 @@ def rows(d):
             x, y = span
             for a, last in blocks[y] + cycles[owner, y]:
                 if a <= key.start < key.stop <= x:
+                    physical_ends.add((key,h,last))
                     yield h, last
             for a, z, last in arms[owner, y]:
                 if a <= key.start < key.stop <= z:
@@ -124,7 +136,22 @@ def rows(d):
     for (h, row), keys in supported.items():
         if len(keys) == 1:
             key, = keys
-            if occupants[key.name, row] == {(key.body, key.start, key.stop)}:
+            ident = key.body, key.start, key.stop
+            others = occupants[key.name, row] - {ident}
+            # Several shadowed locals can die on the same brace. In
+            # addition to the exact scope proof, require a unique
+            # declaration token on another axis for *every* competitor.
+            def elsewhere(other):
+                owner,x,y=other
+                handles=by_token[x,y]
+                if h in handles or len(handles)!=1:
+                    return False
+                other_h,=handles
+                return (len(d.equivalent[other])==1 and all(h not in by_token[u,v]
+                            for u,v,*_ in refs[other]) and
+                        any((b.body,b.start,b.stop)==other for b in d.declared[other_h]))
+            if ident in occupants[key.name,row] and (not others or
+                    (key,h,row) in physical_ends and all(elsewhere(q) for q in others)):
                 result[h, row] = key
     return result
 
@@ -178,6 +205,7 @@ def apply(d):
             d.flag(m, "overlapping receiver mismatch", d.conflicting_receivers[m.id])
     proven = rows(d)
     d.dot_definitions = {}
+    d.method_overlays = {}
     if not proven:
         return
     dots = defaultdict(list)
@@ -243,3 +271,7 @@ def apply(d):
             d.stats["bound targets"] += 1
             m.binding = key
             d.dot_definitions[h, m.line, m.lane] = key
+            if len(calls.get(centre, ())) == 1:
+                q = observed[calls[centre][0][0].get("data-rv-id")]
+                if q.hit:
+                    d.method_overlays[q.id] = m

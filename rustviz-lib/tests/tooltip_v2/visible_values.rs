@@ -123,8 +123,8 @@ fn only_the_as_bytes_reborrow_ends_before_returning_the_slice() {
     let case = "c4_09_first_word_str";
     let dot = "s@L5:dot:static_lend+hold_end+exit_path_scope_end";
     let rows = mark(d.path(), case, dot,
-        "When item == b' ', the reborrow of *s made for as_bytes ends here. This is the last direct use of the caller’s reference in s.",
-        "When item == b' ', the as_bytes reborrow of *s ends. Last direct use of parameter s.");
+        "When item == b' ', the reborrow of *s made for as_bytes ends here. When item == b' ', this is the last direct use of the caller’s reference in s.",
+        "When item == b' ', the as_bytes reborrow of *s ends. When item == b' ', last direct use of parameter s.");
     let fresh = mark(
         d.path(),
         case,

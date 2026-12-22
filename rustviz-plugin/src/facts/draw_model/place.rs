@@ -4,6 +4,7 @@
 use crate::facts::availability::EmptyCause;
 use super::*;
 use crate::facts::table::ObservedCell;
+mod break_loans;
 
 /// Shared read-only inputs and precomputed row-mapping tables for building
 /// one `PlaceModel` across the stages of `build_place`.
@@ -233,6 +234,10 @@ impl<'a> PlaceCtx<'a> {
             let at = point_locations(sample.input).first().copied();
             let arm = match sample.boundary {
                 LegBoundary::ArmExit(arm) => Some(arm),
+                // (An arm that ends in a call leaves by the call's own
+                // return edge. What the call does to the place is on the
+                // call's row; only the edge is on the arm's last.)
+                LegBoundary::Row(_) if sample.effect && crate::text_oracle::v2::enabled() => None,
                 _ => self.arm_exit_at.iter().find(|(l, _)| Some(*l) == at).map(|(_, a)| *a),
             };
             arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end)
@@ -390,6 +395,18 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         if input.is_none() && output.is_none()
             && !point_locations(sample.input).iter().chain(point_locations(sample.output).iter()).all(|l| routes.runs.contains(&l.block)) { continue; }
         let label = p.with_exit_arm(leg_label(&sample_leg), Some(index));
+        // (A point that only looks at the place, written on this row but
+        // run before the leg's points on the rows above: the storage of a
+        // tail expression's temporary, allocated where the body starts.
+        // Where the place's state there is not the one the rows above
+        // leave, it is an older one, not the state the row begins in.
+        // In a loop those rows can also run before it, one pass earlier.)
+        let looks_only = !sample.effect && effects.is_empty() && sample.input == sample.output;
+        if looks_only && crate::text_oracle::v2::enabled() && point_locations(sample.output).first().is_some_and(|&at| per_leg.get(&label)
+            .and_then(|points| points.iter().rfind(|o| o.row < row))
+            .is_some_and(|o| o.state != output.map(|o| Drawn::of(o.cell).permission())
+                && !routes.loops.iter().any(|l| l.goes_round && l.head <= o.row && row <= l.end)
+                && o.at.is_some_and(|above| if at.block == above.block { at.statement_index < above.statement_index } else { dominates(at.block, above.block) }))) { continue; }
         // Task A: the sample's input and output are sites of their own
         // (whatever their permissions), joined by the instruction.
         let route = arena.route(sample.leg.iter().map(arm_id).collect(), &label);
@@ -1096,9 +1113,15 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
     // break target, the code after the initializer). The boundary there
     // (a join's) states it, else a dot of its own.
     if let Some(done) = completion.filter(|_| boundaries.iter().any(|b| b.staged.is_some())) {
-        let first = per_leg.iter().filter_map(|(label, points)| points.iter()
-            .find(|o| o.row >= done.row && o.state.as_ref().is_some_and(Permission::has_value))
+        // (Not an arm's edge into the completed read, while a point after
+        // it exists: several ways out can meet at the `let`'s end, and the
+        // binding goes on on the leg of the code they meet in.)
+        let arrives = |o: &Observation| done.reads.first().is_some_and(|read|
+            matches!(arena.point(o.site), Some(SegmentPoint::Edge { to, .. }) if to == *read));
+        let first_point = |arrivals: bool| per_leg.iter().filter_map(|(label, points)| points.iter()
+            .find(|o| o.row >= done.row && o.state.as_ref().is_some_and(Permission::has_value) && (arrivals || !arrives(o)))
             .map(|o| (o.row, label.len(), label.clone()))).min();
+        let first = Some(false).filter(|_| crate::text_oracle::v2::enabled()).and_then(first_point).or_else(|| first_point(true));
         // (A store on the `let`'s last row already gives the binding its
         // value where it comes into existence.)
         let stored_there = boundaries.iter().any(|b| b.row == done.row && b.staged.is_none() && b.effects.contains(&EffectKind::Init));
@@ -1517,6 +1540,13 @@ fn build_cells_and_plan_branches(
     let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &one_pass_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells,
         table.place_value_type(function, column.places).is_some_and(|t| t.copy || t.reference.is_some()), &p.exit_arms,
         &|at| i.ctx.writes.get(&at).is_some_and(|w| w.contains(&rustc_middle::mir::RETURN_PLACE)));
+    if crate::text_oracle::v2::enabled() {
+        for (key, branch) in &mut plan_branches {
+            if let Some(site) = break_loans::divide(i, *key, branch, lane_points, boundaries) {
+                join_sites.insert(*key, BTreeSet::from([site]));
+            }
+        }
+    }
     // intG2 (D37.2): a loop test's own join on the loop's closing row
     // (a `while` whose test divides the place, joined at the compiler's
     // join row) is where the loop's exits meet: the test's false edge
@@ -1621,6 +1651,11 @@ fn build_cells_and_plan_branches(
             // (The arms that leave the loop, by their rows: an arm whose
             // code is above one of theirs can't reach the join but past
             // that arm's code, which its path skips.)
+            // Two arms that go on meet at the branch's join, where their path
+            // is observed once more in the body before the pass goes round.
+            // Without that, each jumps to the loop's head by itself.
+            if crate::text_oracle::v2::enabled() && pb.arms.iter().filter(|a| !a.leaves_branch()).count() > 1
+                && lane_points.get(&pb.parent).is_some_and(|ps| ps.iter().any(|o| last < o.row && o.row <= lp.end)) { continue; }
             let leaving: Vec<(usize, usize)> = pb.arms.iter().filter(|a| a.returns || a.breaks_to.is_some_and(|t| t >= lp.end)).filter_map(|a| a.rows).collect();
             if let Some(pb) = plan_branches.get_mut(&key) {
                 for a in pb.arms.iter_mut().filter(|a| a.observed && a.exits.is_empty() && a.leaves.is_empty() && !a.rejoins && a.latch_row.is_none()
@@ -1830,7 +1865,15 @@ fn plan_and_adjust_lanes(
             }
         }
     }
-    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans);
+    // (A place declared inside what the `break` leaves, or a `for` loop's
+    // own iterator, is dropped there: nothing of it goes on.)
+    let past = |o: &Observation, end: usize, only_way: bool| {
+        let inside = |span: rustc_span::Span| i.locals.iter().all(|l| routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
+        !routes.loops.iter().any(|lp| lp.end == end && lp.head <= o.row && inside(lp.span))
+            && !routes.left_by_break.iter().any(|(span, row)| *row == end && inside(*span))
+            && (only_way || o.at.and_then(|at| routes.used_past.get(&at)).is_none_or(|used| i.locals.iter().any(|&l| used.contains(l))))
+    };
+    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past);
     // The final join or break target *inside* a match arm can be
     // the very same MIR location as the join of the entire match.
     // The parent lane uses the joined snapshot. An incoming lane
@@ -1972,6 +2015,20 @@ fn synthesize_lane_boundaries(
                 let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied().filter(|_| sp.sites.rules == ["loop_exit"] || sp.sites.rules == ["break_port"]);
                 boundaries.push(ModelBoundary { row: sp.from, leg: sp.leg.clone(), structure: "break_jump", changed: true,
                     jumps_to: Some(sp.to), looped, sites: vec![site], ..Default::default() });
+            }
+            // (A `break` that arrives on another lane, at a loop's or
+            // block's end with no mark of its own there: the join's mark,
+            // in the state the paths merge to.)
+            let onto = lane_of(&plan_branches, &sp.leg, sp.to, true);
+            // (Not into the join of a loop's own test, which has its mark.)
+            let tested = leg_arm_list(lane).iter().any(|(k, _)| plan_branches.get(k).is_some_and(|b| b.divides() && b.join == Some(sp.to)));
+            if crate::text_oracle::v2::enabled() && sp.sites.rules == ["break_port"] && onto != *lane && !tested
+                && !boundaries.iter().any(|b| b.row == sp.to && painted(b, &plan_branches) && lane_of(&plan_branches, &b.leg, b.row, true) == onto) {
+                let site = arena.derived(place_ix, "break_join", sp.sites.to, route, sp.to);
+                let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied();
+                let point = sp.sites.to.and_then(|s| arena.point(s));
+                boundaries.push(ModelBoundary { row: sp.to, leg: onto, structure: "join", changed: true, merge: true,
+                    looped_exit: looped, point, sites: vec![site], ..Default::default() });
             }
             // (A loop's exit row: the join where its exits meet.)
             // (Not where every exit keeps the whole value: the loop's

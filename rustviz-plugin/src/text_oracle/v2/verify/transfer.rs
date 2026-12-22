@@ -588,6 +588,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         };
         let [arg, _] = &args[..] else { return None };
         let ty = arg.node.ty(self.mir, self.tcx);
+        // An `async` closure is called through the AsyncFn traits.
+        let async_closure = |ty: ty::Ty<'tcx>| ty.is_coroutine_closure()
+            && [lang.async_fn_trait(), lang.async_fn_mut_trait(), lang.async_fn_once_trait()].contains(&tr);
+        if async_closure(ty) || matches!(ty.kind(), ty::Ref(_, inner, _) if async_closure(*inner)) {
+            return Some(InvocationKind::Closure);
+        }
         let (kind, concrete) = if tr == lang.fn_once_trait() {
             (InvocationKind::FnOnce, ty.is_closure())
         } else {
@@ -873,6 +879,41 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // The first operand must be the reference created at reservation.
     // A small scalar literal can distinguish repeated calls.
+    // An inline predicate runs after activation. Reading its receiver
+    // inside the closure would extend a capture through the call. The
+    // usual reservation text is appropriate while evaluating arguments,
+    // but fails to explain the predicate's stricter permission.
+    pub(super) fn active_callback(
+        &self,
+        at: Location,
+        exact: Place<'tcx>,
+        rows: &marks::Rows,
+        interval: (usize, usize),
+    ) -> Option<Callback> {
+        use crate::row_space::RowOf;
+        let TerminatorKind::Call { func, args, .. } = self.term(at)? else { return None; };
+        let [_, predicate] = &args[..] else { return None; };
+        let (id, _) = func.const_fn_def()?;
+        let adt = exact.ty(self.mir, self.tcx).ty.ty_adt_def()?;
+        if !self.tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
+            || id.krate != adt.did().krate || self.tcx.opt_item_name(id)?.as_str() != "retain"
+            || self.tcx.trait_of_assoc(id).is_some() {
+            return None;
+        }
+        let ty::Closure(def, _) = *predicate.node.ty(self.mir,self.tcx).kind() else {return None};
+        let def = def.as_local()?;
+        let body = self.tcx.hir_maybe_body_owned_by(def)?.value.span;
+        if body.from_expansion() || body.is_dummy()
+            || !self.mir.source_info(at).span.contains(body) || !predicate.span.contains(body) {
+            return None;
+        }
+        let first = rows.get(&self.tcx.row_of(body).0)?.0;
+        let last = rows.get(&self.tcx.end_row_of(body).0)?.0;
+        (first < last && (first,last) == interval).then_some(Callback {
+            body:def.local_def_index.as_u32(), first, last, activation:at,
+        })
+    }
+
     pub(super) fn activation_method(&self, issue: Location, at: Location) -> Option<ReceiverUse> {
         let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
             return None;

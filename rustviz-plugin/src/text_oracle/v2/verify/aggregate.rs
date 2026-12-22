@@ -216,6 +216,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // Describe the state change here, leaving direction to the arrow.
     pub(super) fn member_store(
         &self,
+        at: Location,
         p: &PlaceId,
         root: Place<'tcx>,
         rv: &Rvalue<'tcx>,
@@ -248,14 +249,20 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let string = ty
             .ty_adt_def()
             .is_some_and(|d| self.tcx.is_lang_item(d.did(), rustc_hir::LangItem::String));
-        let copy = self
+        let copy_type = self
             .tcx
             .type_is_copy_modulo_regions(self.mir.typing_env(self.tcx), ty);
-        let constant = copy && self.primitive_constant(input);
+        let constant = copy_type && self.primitive_constant(input);
+        let copied_from = if copy_type {
+            self.member_copy(input, at)
+        } else {
+            None
+        };
         let origin = Some(StoreOrigin::Member {
             operand: *i,
             string,
-            copy,
+            copy_type,
+            copied_from,
             constant,
         });
         Some(Fact::Store {
@@ -264,6 +271,32 @@ impl<'tcx> Compiler<'_, 'tcx> {
             origin,
             iterator: false,
         })
+    }
+
+    // Being Copy only describes the type. A field can receive a fresh
+    // Some(30), a call result or a literal of that type. Trace the exact
+    // operand through plain temporary forwarding to an actual read.
+    fn member_copy(&self, input: &Operand<'tcx>, at: Location) -> Option<Named> {
+        let mut op = input;
+        let mut cut = at;
+        let mut seen = BTreeSet::new();
+        loop {
+            let place = op.place()?;
+            if let Some(src) = self.named(place) {
+                return matches!(op, Operand::Copy(_)).then_some(src);
+            }
+            if !seen.insert(place.as_local()?) {
+                return None;
+            }
+            cut = self.prior(place, cut)?;
+            let (dest, Rvalue::Use(value)) = self.assignment(cut)? else {
+                return None;
+            };
+            if *dest != place {
+                return None;
+            }
+            op = value;
+        }
     }
 
     // Describe construction, never evaluate a constant. MIR can
@@ -375,7 +408,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             && ops.iter().all(|op| self.primitive_constant(op));
         // Only report a negative Copy query for a concrete, non-generic
         // record. An abstract T without a Copy bound could still be Copy.
-        let ty = rv.ty(self.mir, self.tcx);
+        let ty = self.tcx.erase_and_anonymize_regions(rv.ty(self.mir, self.tcx));
         let record_copy = match ty.kind() {
             ty::Adt(def, args)
                 if def.is_struct()
@@ -567,7 +600,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     || c.check_static_ptr(self.tcx) != Some(def_id)
                     || !self.tcx.type_is_copy_modulo_regions(
                         self.mir.typing_env(self.tcx),
-                        p.ty(self.mir, self.tcx).ty,
+                        self.tcx.erase_and_anonymize_regions(p.ty(self.mir, self.tcx).ty),
                     )
                 {
                     return None;

@@ -287,8 +287,10 @@ fn moved_reference_before_the_conditional_payload() {
             )),
             "{evidence}"
         );
-        for s in transfer["standalone"].as_array().unwrap() {
-            let line = s.as_str().unwrap();
+        assert!(transfer["scope_anchor"].is_null());
+        assert!(transfer["standalone"].is_null());
+        for style in ["explain","brief"] {
+            let line = transfer[style].as_str().unwrap();
             assert!(line.starts_with("In the else branch, "), "{line}");
             assert!(
                 line.contains("moved from") && line.contains("Some payload"),

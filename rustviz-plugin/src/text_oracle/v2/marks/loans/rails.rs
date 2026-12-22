@@ -1,0 +1,202 @@
+//! The same paths must remain selectable after changing the brush.
+//! Keep each bevel and side target in its original position and order.
+use super::*;
+
+// The two visible rails can continue to a jump bar. The hit
+// polygon ends one round cap short so the bar remains reachable.
+fn meets_stop(
+    ribbon: &Ribbon,
+    n: Node<'_, '_>,
+    sides: &[Node<'_, '_>],
+    nodes: &[Node<'_, '_>],
+) -> Option<()> {
+    let MarkHandle::Stroke { body, hash, .. } = MarkHandle::parse(n.attribute("data-rv-mark")?)?
+    else {
+        return None;
+    };
+    let ((x, _), (u, v)) = ribbon.center;
+    let end = n.attribute("data-rv-line-end")?;
+    let y = v + 2.5;
+    let [(a, b), (c, d)] = ribbon.sides;
+    if x != u
+        || b.1 != v
+        || d.1 != v
+        || line(sides[0])? != (a, (b.0, y))
+        || line(sides[1])? != (c, (d.0, y))
+    {
+        return None;
+    }
+    let expected = MarkHandle::Stop { body, hash }.token();
+    let mut bars = nodes.iter().filter(|z| {
+        z.has_tag_name("line")
+            && z.attribute("data-rv-kind") == Some("stop_bar")
+            && z.attribute("data-rv-mark") == Some(&expected)
+            && !z.has_attribute("data-rv-part")
+            && z.attribute("data-rv-line") == Some(end)
+            && !z.has_attribute("transform")
+    });
+    let coord = |bar: Node<'_, '_>, key| bar.attribute(key)?.parse::<f64>().ok();
+    bars.find(|&&bar| {
+        coord(bar, "x1") == Some(x - 6.)
+            && coord(bar, "x2") == Some(x + 6.)
+            && coord(bar, "y1") == Some(y)
+            && coord(bar, "y2") == Some(y)
+    })
+    .map(|_| ())
+}
+
+pub(in super::super) fn exclusive_rail(
+    index: usize,
+    nodes: &[Node<'_, '_>],
+    by_id: &BTreeMap<&str, usize>,
+    restored: Option<i64>,
+    ended: Option<i64>,
+) -> Option<Change> {
+    let n = *nodes.get(index)?;
+    let token = n.attribute("data-rv-mark")?;
+    let MarkHandle::Stroke { hash, .. } = MarkHandle::parse(token)? else {
+        return None;
+    };
+    if n.has_tag_name("g") {
+        if restored.is_some() { return None; }
+        let [a, b] = joined_sides(n, hash)?;
+        let (_, _, ribbon) = ribbon_nodes(n, hash)?;
+        return solid_group(index, hash, a, b, &ribbon, ended);
+    }
+    let ribbon = Ribbon::from_polygon(n)?;
+    let id = n.attribute("data-rv-id")?;
+    if n.attribute("data-hash")?.parse::<u64>().ok()? != hash {
+        return None;
+    }
+    let mut edits = Vec::new();
+    let mut joints = 0;
+    let mut sides = Vec::new();
+    for part in ["side1", "side2", "bevel1", "bevel2"] {
+        let joint = part.starts_with("bevel");
+        let Some(&i) = by_id.get(format!("{id}/{part}").as_str()) else {
+            if joint {
+                continue;
+            }
+            return None;
+        };
+        let piece = nodes[i];
+        line(piece)?;
+        if !joint {
+            sides.push(piece);
+        }
+        if piece.attribute("data-rv-part")? != part
+            || !joint && piece.attribute("data-rv-mark")? != token
+            || !joint && piece.attribute("data-rv-leg") != n.attribute("data-rv-leg")
+            || [
+                "data-hash",
+                "data-rv-kind",
+                "data-rv-state",
+                "data-rv-var",
+                "data-rv-line",
+                "data-rv-line-end",
+            ]
+            .iter()
+            .any(|&k| piece.attribute(k) != n.attribute(k))
+        {
+            return None;
+        }
+        let class = piece.attribute_node("class")?;
+        let style = piece.attribute_node("style")?;
+        if class.value() != "hollow tooltip-trigger" || style.value() != "stroke-dasharray: none;" {
+            return None;
+        }
+        joints += usize::from(joint);
+        edits.push((class.range(), r#"class="tooltip-trigger""#.to_owned()));
+        edits.push((style.range(),r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:1.5px;pointer-events:stroke""#.to_owned()));
+    }
+    if joints == 1 || sides.len() != 2 {
+        return None;
+    }
+    if !ribbon.aligned(sides[0], sides[1]) {
+        meets_stop(&ribbon, n, &sides, nodes)?;
+    }
+    let ((x, y), (u, v)) = ribbon.center;
+    let mut brush = String::new();
+    let mut children = 1;
+    let start = if let Some(cut) = restored {
+        let cut = cut as f64;
+        if x != u || !(y < cut && cut < v) {
+            return None;
+        }
+        for ((a, b), (c, _)) in ribbon.sides {
+            write!(brush,r#"<line data-hash="{hash}" class="hollow" x1="{a}" y1="{b}" x2="{c}" y2="{cut}" style="stroke-dasharray: none;pointer-events:none"/>"#).ok()?;
+            children += 1;
+        }
+        cut
+    } else {
+        y
+    };
+    if restored.is_some() && ended.is_some() {
+        return None;
+    }
+    let dash = ending(&ribbon, ended)?;
+    write!(brush,r#"<line data-hash="{hash}" class="solid" x1="{x}" y1="{start}" x2="{u}" y2="{v}" style="stroke-dasharray: {dash};stroke-linecap:round;pointer-events:none"/>"#).ok()?;
+    let end = n.range().end;
+    edits.push((end..end, brush));
+    Some(Change {
+        edits,
+        children: vec![(index, children)],
+    })
+}
+
+/// A way out of this rail, painted beside it with two bare lines. Up to the
+/// exit's move the value is as writable there as on the rail: `break rc;`
+/// could follow `rc.push('x')`. Give the edits, and the line that goes.
+pub(in super::super) fn way_out(
+    index: usize,
+    nodes: &[Node<'_, '_>],
+    restored: Option<i64>,
+) -> Option<(Vec<Edit>, usize)> {
+    let n = *nodes.get(index)?;
+    let hash = n.attribute("data-hash").or_else(|| {
+        n.children().find(|t| t.is_element())?.attribute("data-hash")
+    })?;
+    let ribbon = if n.has_tag_name("g") {
+        ribbon_nodes(n, hash.parse().ok()?)?.2
+    } else {
+        Ribbon::from_polygon(n)?
+    };
+    let ((x, top), (u, bottom)) = ribbon.center;
+    if x != u {
+        return None;
+    }
+    let top = restored.map_or(top, |cut| cut as f64);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.11;
+    let bare = |t: Node<'_, '_>| {
+        t.has_tag_name("line")
+            && t.attribute("data-rv-exit-stub") == Some("true")
+            && t.attribute("data-hash") == Some(hash)
+            && t.attribute("class") == Some("hollow")
+            && !t.has_attribute("data-rv-id")
+            && t.attribute("style").is_some_and(|s| s.contains("stroke-dasharray: none;"))
+    };
+    (0..nodes.len().saturating_sub(1)).find_map(|i| {
+        let (a, b) = (nodes[i], nodes[i + 1]);
+        if !bare(a) || !bare(b) || a.parent() != b.parent() {
+            return None;
+        }
+        let ((p, q), (r, s)) = (line(a)?, line(b)?);
+        if !near(q.0 - p.0, s.0 - r.0)
+            || !near(q.1 - p.1, s.1 - r.1)
+            || !near((r.0 - p.0).hypot(r.1 - p.1), 3.5)
+        {
+            return None;
+        }
+        let middle = |a: Point, b: Point| ((a.0 + b.0) / 2., (a.1 + b.1) / 2.);
+        let (from, to) = (middle(p, r), middle(q, s));
+        if !near(from.0, x) || from.1 <= top || from.1 > bottom {
+            return None;
+        }
+        let mut edits = vec![(a.attribute_node("class")?.range(), r#"class="solid""#.to_owned())];
+        for (key, value) in [("x1", from.0), ("y1", from.1), ("x2", to.0), ("y2", to.1)] {
+            edits.push((a.attribute_node(key)?.range(), format!(r#"{key}="{value}""#)));
+        }
+        edits.push((b.range(), String::new()));
+        Some((edits, i + 1))
+    })
+}

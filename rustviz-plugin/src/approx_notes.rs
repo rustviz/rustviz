@@ -549,7 +549,9 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
   fn moved_source_var(&self, e: &'tcx Expr<'tcx>) -> Option<String> {
     let typeck = self.tcx.typeck(e.hir_id.owner);
     let ty = typeck.node_type(e.hir_id);
-    if ty.is_ref() || self.tcx.type_is_copy_modulo_regions(self.mir_body.typing_env(self.tcx), ty) {
+        if ty.is_ref() || self.tcx.type_is_copy_modulo_regions(
+            self.mir_body.typing_env(self.tcx), self.tcx.erase_and_anonymize_regions(ty),
+        ) {
       return None;
     }
     match e.kind {

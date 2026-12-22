@@ -1075,3 +1075,309 @@ mod indirect_controls {
         }
     }
 }
+
+mod moved_input {
+    use super::*;
+
+    const PAIR: &str = "fn pair(x: &mut (String, String)) -> &mut (String, String) { x }\n";
+
+    #[test]
+    fn the_saved_argument_replaces_only_the_old_sibling() {
+        // _3 = move _2 precedes _4 = pair(...). bb1 drops (*_4).1.
+        // bb2 stores _3. bb3 is cleanup and does not supply a second write.
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: String) {{\n    pair(c).1 = next;\n}}\n"
+        ));
+        let [full, brief] = words(&svg, "next@L3:dot:");
+        assert!(full.contains("Rust drops the old String in the second field through pair’s returned reference, then stores the value moved from next."), "{full}");
+        assert!(brief.contains("Old String dropped in the second field through pair’s returned reference, then the value from next moved there."), "{brief}");
+        for key in [replay::TEXT, replay::BRIEF] {
+            let doc = Document::parse(&svg).unwrap();
+            let count = doc
+                .descendants()
+                .filter_map(|n| n.attribute(key))
+                .map(|s| s.matches("through pair’s returned reference").count())
+                .sum::<usize>();
+            assert_eq!(count, 1);
+        }
+    }
+
+    #[test]
+    fn the_input_projection_does_not_name_the_old_field() {
+        // bb0 stages only next.1. The old first field is dropped in bb1,
+        // then replaced in bb2. next.0 has its own drop in bb13.
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: (String, String)) {{\n    pair(c).0 = next.1;\n}}\n"
+        ));
+        for key in [replay::TEXT, replay::BRIEF] {
+            let doc = Document::parse(&svg).unwrap();
+            let mut receipts = doc
+                .descendants()
+                .filter_map(|n| n.attribute(key))
+                .filter(|s| s.contains("through pair’s returned reference"));
+            let text = receipts.next().expect("no receipt for the old field");
+            let (before, after) = text.split_once(", then ").unwrap();
+            assert!(
+                before.contains("drop") && before.contains("first field through pair"),
+                "{text}"
+            );
+            assert!(
+                after.contains("next.1") && after.contains("move") && !after.contains("next.0"),
+                "{text}"
+            );
+            assert!(receipts.next().is_none());
+        }
+    }
+
+    #[test]
+    fn a_returned_reference_does_not_identify_either_argument() {
+        let svg = timeline(
+            "fn choose<'a>(one: &'a mut (String, String), two: &'a mut (String, String), c: bool) -> &'a mut (String, String) { if c { one } else { two } }\nfn f(c: &mut (String, String), next: String, d: &mut (String, String), yes: bool) {\n    choose(c, d, yes).1 = next;\n}\n",
+        );
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(
+                text.contains("second field through choose’s returned reference")
+                    && text.contains("drop")
+                    && text.contains("move"),
+                "{text}"
+            );
+            assert!(!text.contains("c.1") && !text.contains("d.1"), "{text}");
+        }
+    }
+
+    #[test]
+    fn mutually_exclusive_stores_keep_their_own_field_and_cue() {
+        // The same named source supplies _5 or _8. The first normal
+        // store is to (*_6).1 in bb3, the other to (*_9).0 in bb8.
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: String, yes: bool) {{\n    if yes {{\n        pair(c).1 = next;\n    }} else {{\n        pair(c).0 = next;\n    }}\n}}\n"
+        ));
+        for (id, guard, field, other) in [
+            ("next@L4:dot:", "When yes is true, ", "second", "first"),
+            ("next@L6:dot:", "In the else branch, ", "first", "second"),
+        ] {
+            for text in words(&svg, id) {
+                assert!(
+                    text.starts_with(guard)
+                        && text
+                            .contains(&format!("{field} field through pair’s returned reference"))
+                        && !text.contains(&format!("{other} field"))
+                        && text.matches("drop").count() == 1
+                        && text.contains("next"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_type_parameter_can_be_instantiated_without_drop_glue() {
+        // Generic MIR keeps a drop of (*_4).1 before storing _3. For
+        // get::<u32> there is no destructor to run at this site.
+        let svg = timeline(
+            "fn get<T>(x: &mut (i32, T)) -> &mut (i32, T) { x }\nfn f<T>(c: &mut (i32, T), next: T) {\n    get(c).1 = next;\n}\n",
+        );
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(
+                text.contains("type T")
+                    && text.contains("if needed")
+                    && text.contains("second field through get’s returned reference")
+                    && text.contains("from next"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_replacements_on_one_dot_are_not_one_unconditional_store() {
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: String, yes: bool) {{\n    if yes {{ pair(c).0 = next; }} else {{ pair(c).1 = next; }}\n}}\n"
+        ));
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(!text.contains("through pair’s returned reference"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_lhs_can_exit_instead_of_replacing_the_old_field() {
+        // The staged input can be destroyed on the early return. Its
+        // unconditional move dot cannot carry the later replacement.
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: String, skip: bool) {{\n    pair({{ if skip {{return}} c }}).1 = next;\n}}\n"
+        ));
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(
+                !text.contains("through pair’s returned reference"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_erased_drop_cannot_witness_a_replacement() {
+        // M is not Copy, but it needs no drop glue. The input moves.
+        let svg = timeline(
+            "struct M(u8);\nfn pair(x: &mut (M, M)) -> &mut (M, M) { x }\nfn f(c: &mut (M, M), next: M) {\n    pair(c).1 = next;\n}\n",
+        );
+        for text in words(&svg, "next@L4:dot:") {
+            assert!(
+                !text.to_lowercase().contains("old ")
+                    && !text.contains("through pair’s returned reference"),
+                "{text}"
+            );
+        }
+    }
+}
+
+mod nested_payload {
+    use super::*;
+
+    #[test]
+    fn a_hidden_sibling_precedes_the_inner_box() {
+        // ElaborateDrops leaves the private second field in bb14, the
+        // inner Box in bb8 and the outer Box in bb4. Cleanup is separate.
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, b: String } }\nfn f(packet: Box<Box<m::R>>) -> String {\n    packet.a\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "packet@L4:dot:"),
+            [
+                "Rust drops packet.b. Rust runs the Box destructor for *packet here. Rust runs the Box destructor for packet here.",
+                "packet.b dropped. Box destructor for *packet runs. Box destructor for packet runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_half_open_remainder_precedes_both_boxes() {
+        // Index zero leaves. [1..3] in bb17 runs before both Drop calls.
+        let svg = timeline(
+            "fn f(b: Box<Box<[String;3]>>) -> String {\n    let [x, _, _] = **b;\n    x\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b[1..3]. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b[1..3] dropped. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_single_live_index_inside_three_boxes() {
+        let svg = timeline(
+            "fn ends(b: Box<Box<Box<[String;3]>>>) -> (String,String) {\n    let [x, _, z] = ***b;\n    (x,z)\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b[1]. Rust runs the Box destructor for **b here. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b[1] dropped. Box destructor for **b runs. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn private_fields_on_either_side_keep_declaration_order() {
+        let svg = timeline(
+            "mod m { pub struct R { z: String, pub a: String, b: String } }\nfn f(packet: Box<Box<m::R>>) -> String {\n    packet.a\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "packet@L4:dot:"),
+            [
+                "Rust drops packet.z. Rust drops packet.b. Rust runs the Box destructor for *packet here. Rust runs the Box destructor for packet here.",
+                "packet.z dropped. packet.b dropped. Box destructor for *packet runs. Box destructor for packet runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn array_fragments_follow_the_drop_edges_instead_of_index_order() {
+        // On the normal edge, the half-open suffix reaches the
+        // one-element prefix. The two Box calls follow both drops.
+        let svg = timeline(
+            "fn f(b: Box<Box<[String;4]>>) -> String {\n    let [_, x, _, _] = **b;\n    x\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b[2..4]. Rust drops b[0]. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b[2..4] dropped. b[0] dropped. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_visible_field_stays_before_the_hidden_remainder() {
+        // bb0 drops visible, then bb8 drops hidden. The visible
+        // field has its own receipt before both Box calls.
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, pub visible: String, hidden: String } }\nfn f(b: Box<Box<m::R>>) -> String {\n    b.a\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b.visible here. Rust drops b.hidden. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b.visible dropped. b.hidden dropped. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_keyword_field_keeps_its_rust_spelling() {
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, r#type: String } }\nfn f(b: Box<Box<m::R>>) -> String {\n    b.a\n}\n",
+        );
+        for text in words(&svg, "b@L4:dot:") {
+            assert!(text.contains("b.r#type") && !text.contains("b.type"), "{text}");
+        }
+    }
+
+    #[test]
+    fn replacing_the_boxes_drops_only_the_old_remainder() {
+        // The suffix of the old payload is destroyed before the
+        // replacement. The final drop of b has a new, complete value.
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, b: String } }\nfn f(mut b: Box<Box<m::R>>, other: Box<Box<m::R>>) -> String {\n    let old = b.a;\n    b = other;\n    old\n}\n",
+        );
+        let [explain, brief] = words(&svg, "b@L4:dot:");
+        assert!(explain.starts_with("Rust drops the old value in b.b. Rust runs the Box destructor for the old value in *b. Rust runs the Box destructor for the old value in b."), "{explain}");
+        assert!(brief.starts_with("Old value in b.b dropped. Box destructor for the old value in *b runs. Box destructor for the old value in b runs."), "{brief}");
+        for text in words(&svg, "b@L6:dot:") {
+            assert!(!text.contains("b.b") && !text.contains("old value"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_shadowed_owner_cannot_name_a_distinct_payload() {
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, b: String } }\nfn f(b: Box<Box<m::R>>, other: Box<Box<m::R>>) -> String {\n    let x = b.a;\n    let b = other;\n    drop(b);\n    x\n}\n",
+        );
+        for text in words(&svg, "b@L7:dot:") {
+            assert!(!text.contains("b.b") && !text.contains("b₂.b"), "{text}");
+        }
+    }
+
+    #[test]
+    fn moving_the_entire_array_leaves_no_index_to_drop() {
+        let svg = timeline(
+            "fn f(b: Box<Box<[String;2]>>) -> (String,String) {\n    let [x, y] = **b;\n    (x,y)\n}\n",
+        );
+        for text in words(&svg, "b@L4:dot:") {
+            assert!(!text.contains("b[") && !text.contains("drops b."), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_conditional_move_does_not_warrant_an_unconditional_array_drop() {
+        let svg = timeline(
+            "fn f(b: Box<Box<[String;2]>>, c: bool) -> Option<String> {\n    if c { let [x, _] = **b; Some(x) } else { None }\n}\n",
+        );
+        for text in words(&svg, "b@L3:dot:") {
+            assert!(
+                !text.contains("Rust drops b[0].") && !text.contains("b[0] dropped."),
+                "{text}"
+            );
+        }
+    }
+}

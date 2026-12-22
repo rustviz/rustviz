@@ -152,6 +152,24 @@ function bindSharedDotTooltips(svg) {
         const group = groups.get(key);
         (call ? group.calls : group.dots).push(mark);
     }
+    // An indexed replacement puts the call beside the notch.
+    // Keep both hover targets and the proven position of the call
+    // within the write. Never join on proximity to a dot alone.
+    for (const group of groups.values()) {
+        if (group.dots.length || group.calls.length !== 1) continue;
+        const call = group.calls[0];
+        if (!call.matches('use[data-rv-before]') || !/^\d+$/.test(call.getAttribute('data-rv-loan'))) continue;
+        const anchor = new DOMPoint(call.x.baseVal.value - 12, call.y.baseVal.value)
+            .matrixTransform(local.multiply(call.getScreenCTM()));
+        const pair = groups.get(anchor.x.toFixed(3) + ',' + anchor.y.toFixed(3));
+        if (!pair || pair.calls.length || pair.dots.length !== 1) continue;
+        const dot = pair.dots[0];
+        if (dot.parentNode !== call.parentNode || !dot.matches('g[data-rv-event~="write_through_ref"]') ||
+            !dot.querySelector('polygon') ||
+            !['data-hash','data-rv-var','data-rv-leg','data-rv-line','data-rv-loan'].every(k =>
+                dot.getAttribute(k) === call.getAttribute(k))) continue;
+        pair.calls.push(group.calls.pop());
+    }
     // A raised glyph can also cover a dot on the preceding
     // row. Keep their facts separate. Give the visible dot the
     // foreground at the intersection, leaving both centres in place.

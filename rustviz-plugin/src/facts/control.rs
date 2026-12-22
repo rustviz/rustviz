@@ -101,7 +101,10 @@ pub(crate) fn guarded_arm_attempt(tcx: TyCtxt<'_>, id: HirId, span: rustc_span::
         match node {
             Node::Arm(a) if a.guard.is_some_and(|guard| guard.hir_id == child) || a.guard.is_some() && child == a.pat.hir_id => attempt = Some(parent),
             Node::Arm(_) => attempt = None,
-            Node::Expr(e) => if let ExprKind::Match(_, arms, _) = e.kind {
+            // (`Some(s) if gate? => ..`: the match a `?` stands for is
+            // itself in the guard. Look on for the arm the guard is of.)
+            Node::Expr(e) => if matches!(e.kind, ExprKind::Match(..)) && attempt.is_none() && crate::text_oracle::v2::enabled() {
+            } else if let ExprKind::Match(_, arms, _) = e.kind {
                 return attempt.and_then(|arm| arms.iter().position(|a| a.hir_id == arm))
                     .map(|index| SourceArm { branch: enclosing_while(tcx, parent).unwrap_or(parent), index });
             } else if matches!(e.kind, ExprKind::Closure(..)) { return None; },
@@ -1055,6 +1058,22 @@ pub(super) fn completion_joins<'hir>(
         }
         if entries.is_empty() { continue; }
         let above_test = |bb: BasicBlock| tests.iter().any(|&test| dominators.dominates(bb, test));
+        // Code that the entries of two arms reach is on neither: the arms
+        // have met there. An `if` ends its condition's storage on its
+        // closing brace, which is written inside its last arm's block. (An
+        // entry that commits to no arm, a guard's test, reaches several.)
+        let mut met = BTreeSet::new();
+        let mut reached = BTreeSet::new();
+        for starts in entries.iter().filter(|(arm, _)| arm.is_some() && crate::text_oracle::v2::enabled()).map(|(_, starts)| starts) {
+            let mut seen = BTreeSet::new();
+            let mut work: Vec<BasicBlock> = starts.iter().copied().collect();
+            while let Some(bb) = work.pop() {
+                if !checked.contains(&bb) || body.basic_blocks[bb].is_cleanup || above_test(bb) || !seen.insert(bb) { continue; }
+                work.extend(super::rows::real_successor_blocks(body, bb));
+            }
+            met.extend(seen.intersection(&reached).copied().collect::<Vec<_>>());
+            reached.extend(seen);
+        }
         let mut completions: Vec<BTreeSet<Location>> = Vec::new();
         let mut ran = BTreeSet::new();
         for (&arm, starts) in &entries {
@@ -1079,7 +1098,7 @@ pub(super) fn completion_joins<'hir>(
                 for statement_index in 0..=data.statements.len() {
                     let at = Location { block: bb, statement_index };
                     if exits(at) { ended = true; break; }
-                    if in_arm(at) {
+                    if in_arm(at) && !met.contains(&bb) {
                         entered = true;
                     } else if entered {
                         // A completion jump carries no effect: the edge

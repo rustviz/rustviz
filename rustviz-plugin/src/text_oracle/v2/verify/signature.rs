@@ -333,12 +333,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         // different regions instantiated with the same lifetime are not
         // a tie. Neither an outlives bound nor a signature tie by itself
         // establishes a returned referent or an NLL endpoint.
-        let sig = self
+        let declared = self
             .tcx
             .fn_sig(id)
             .instantiate_identity()
-            .skip_norm_wip()
-            .skip_binder();
+            .skip_norm_wip();
+        let sig = declared.skip_binder();
         let mut checks = vec![];
         let mut ties = vec![];
         let method = self
@@ -382,7 +382,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
         };
         for (i, actual, input) in ties {
             let evidence = format!(
-                "{at:?} {id:?} {sig:?} argument {} = {actual:?}, second={second:?}",
+                "{at:?} {} {} argument {} = {actual:?}, second={second:?}",
+                self.tcx.def_path_str(id),
+                Ty::new_fn_ptr(self.tcx, declared),
                 i + 1
             );
             answer(

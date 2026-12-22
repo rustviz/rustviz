@@ -62,8 +62,8 @@ pub struct Rv {
 /// sites, the source of a clause with no site, a stroke's planner rules,
 /// and the decision that folds an arrow's transfers. The default renderer
 /// writes none.
-pub const IDENTITY_ATTRS: [&str; 21] =
-    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim", "jump", "v2", "shape", "v2-local", "v2-capture", "v2-temp", "v2-call", "v2-return", "v2-static"];
+pub const IDENTITY_ATTRS: [&str; 24] =
+    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim", "jump", "v2", "shape", "v2-local", "v2-capture", "v2-temp", "v2-call", "v2-return", "v2-static", "v2-stem", "v2-exit-spur", "v2-exit-junction"];
 
 /// S5 (`RV3_CONTRACT=1` only): adds statement segments (`statement::Seg`)
 /// to an element's `data-rv-stmt` in a ready attribute string (a stroke's),
@@ -410,7 +410,7 @@ pub fn finalize(svg: &str, rows: Option<&SvgRows>) -> String {
         };
         // Ids are tokens: no whitespace, and at most 128 characters with
         // the suffixes below (a dot with many events, a long name).
-        let mut base: String = base.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
+        let mut base = id_token(&base);
         if base.chars().count() > BASE_MAX {
             base = base.chars().take(BASE_MAX).collect();
             // Not in the middle of an entity (`&lt;`).
@@ -463,6 +463,12 @@ pub fn finalize(svg: &str, rows: Option<&SvgRows>) -> String {
 /// Longer ones are cut; making ids unique comes after, so a cut id is
 /// still unique.
 const BASE_MAX: usize = 112;
+
+/// Occurrences added after `finalize` use the same token spelling as
+/// the original drawing. Display names keep their spaces.
+pub(crate) fn id_token(name: &str) -> String {
+    name.replace(char::is_whitespace, "_")
+}
 
 #[cfg(test)]
 mod tests {
