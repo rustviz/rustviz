@@ -1,0 +1,397 @@
+"""What rustc knows of one function, asked in the words of the texts.
+
+Reads the dump of `facts.rs` and answers, for a gap between two source lines:
+which values are there on each path (`status`), which loans rustc counts as in
+force (`Body.loans_at`), and who holds them on each path (`holders`).
+
+A point is (block, index of the step it stands before); (block, number of
+steps) is the way out of the block, before it joins another.
+
+Paths are kept apart: a state is one path's facts, never a union. `real` edges
+are those a program can take. `never` edges exist for the borrow checker only
+(imaginary match edges): they decide what may be used, never who holds what.
+"""
+import collections, re
+
+CAP = 400   # states kept per point; beyond it an answer is "not decidable"
+
+
+def prefix(a, b):
+    """Place a contains place b (or is it)."""
+    return a[0] == b[0] and tuple(b[1][:len(a[1])]) == tuple(a[1])
+
+
+def index_free(p):
+    return (p[0], tuple("[]" if s.startswith("[") else s for s in p[1]))
+
+
+def overlap(a, b):
+    if a[0] != b[0]: return False
+    for x, y in zip(a[1], b[1]):
+        if x == y: continue
+        # A constant index apart from another constant index is another element.
+        if not (x.startswith("[") and y.startswith("[")) or re.fullmatch(r"\[-?\d+\]", x) and re.fullmatch(r"\[-?\d+\]", y): return False
+    return True
+
+
+def tup(p):
+    return (p[0], tuple(p[1]))
+
+
+class Body:
+    def __init__(self, d, crate):
+        self.d, self.crate = d, crate
+        self.name, self.args = d["name"], d["args"]
+        self.lo, self.hi = d["span"][0], d["span"][2]
+        self.blocks, self.locals = d["blocks"], d["locals"]
+        self.names = [(n["name"], tup(n["place"]), n["decl"][0], (n["scope"][0], n["scope"][2]), n["decl"][1]) for n in d["names"] if n["place"] and not n["decl"][4]]    # (`iter`, `args`: names inside macros)
+        self.loans = d["loans"]
+        for l in self.loans:
+            l["of"], l["to"], l["at"] = tup(l["of"]), tup(l["to"]), tuple(l["at"])
+        self.loan_at = {l["at"]: i for i, l in enumerate(self.loans)}
+        self.ends = {tuple(p): v for p, v in d["loan_ends"]}
+        self.preds = collections.defaultdict(list)
+        for b, bl in enumerate(self.blocks):
+            for n in bl["t"]["next"]: self.preds[n].append(b)
+        self.back = self._back()
+        self.real = self._reach(False)
+        self.counted = self._reach(True)
+        self.sub_all, self.sub_at = collections.defaultdict(set), collections.defaultdict(lambda: collections.defaultdict(set))
+        everywhere = collections.defaultdict(set)
+        for a, c, at in d["subset"]:
+            self.sub_all[a].add(c)
+            if at is None: everywhere[a].add(c)
+            else:
+                for p in at: self.sub_at[tuple(p)][a].add(c)
+        self.everywhere = everywhere
+        self._flow = {}
+        self.loose, self.tail = set(), set()      # gaps without a step of their own; behind a block's result
+        self._live = {}
+        self._hold = None
+
+    # -- the graph ---------------------------------------------------------
+    def _reach(self, never):
+        seen, todo = {0}, [0]
+        while todo:
+            t = self.blocks[todo.pop()]["t"]
+            for n in t["next"] + (t["never"] if never else []):
+                if n not in seen: seen.add(n); todo.append(n)
+        return seen
+
+    def _back(self):
+        """Edges that start the next pass of a loop."""
+        out, state, todo = set(), {}, [(0, iter(self.blocks[0]["t"]["next"]))]
+        state[0] = 1
+        while todo:
+            b, it = todo[-1]
+            n = next(it, None)
+            if n is None: state[b] = 2; todo.pop()
+            elif state.get(n) == 1: out.add((b, n))
+            elif n not in state: state[n] = 1; todo.append((n, iter(self.blocks[n]["t"]["next"])))
+        return out
+
+    def edges(self, b, never=False):
+        t = self.blocks[b]["t"]
+        return t["next"] + (t["never"] if never else [])
+
+    def steps(self, b):
+        """Statements and the terminator, by index."""
+        bl = self.blocks[b]
+        return bl["st"] + [bl["t"]]
+
+    def flows(self, r):
+        """Regions a loan in r may flow into."""
+        if r not in self._flow:
+            seen, todo = {r}, [r]
+            while todo:
+                for n in self.sub_all.get(todo.pop(), ()):
+                    if n not in seen: seen.add(n); todo.append(n)
+            self._flow[r] = seen
+        return self._flow[r]
+
+    def flows_at(self, r, p):
+        seen, todo, here = {r}, [r], self.sub_at.get(p, {})
+        while todo:
+            x = todo.pop()
+            for n in list(here.get(x, ())) + list(self.everywhere.get(x, ())):
+                if n not in seen: seen.add(n); todo.append(n)
+        return seen
+
+    # -- loans in force, as rustc counts them ------------------------------
+    def loans_before(self, never=True):
+        """(block, index) -> loans in force before that step."""
+        key = ("loans", never)
+        if key in self._flow: return self._flow[key]
+        entry, out = {0: frozenset()}, {}
+        todo = [0]
+        while todo:
+            b = todo.pop()
+            s = set(entry[b])
+            for i, st in enumerate(self.steps(b)):
+                s -= set(self.ends.get((b, i), ()))
+                out[b, i] = frozenset(s)
+                s = self._after_loans(s, st, (b, i))
+            on = self.edges(b, never)
+            out[b, len(self.steps(b))] = frozenset(l for l in s if not on or any(l not in self.ends.get((n, 0), ()) for n in on))
+            for n in on:
+                x = frozenset(s) | entry.get(n, frozenset())
+                if x != entry.get(n): entry[n] = x; todo.append(n)
+        self._flow[key] = out
+        return out
+
+    def _after_loans(self, s, st, at):
+        s = set(s)
+        k = st["k"]
+        if k == "dead": s = {l for l in s if self.loans[l]["of"][0] != st["l"]}
+        to = tup(st["to"]) if st.get("to") else None
+        if to is not None:
+            s = {l for l in s if not (prefix(to, self.loans[l]["of"]) and not any(x.startswith("[") for x in to[1]))}
+        if at in self.loan_at: s.add(self.loan_at[at])
+        return s
+
+    # -- liveness ----------------------------------------------------------
+    def _uses(self, st):
+        """(locals read or borrowed, locals wholly written)"""
+        u, w = set(), set()
+        def op(o):
+            if o[0] != "const": u.add(o[1][0]); u.update(int(x[2:-1]) for x in o[1][1] if x.startswith("[_"))
+        k = st["k"]
+        v = st.get("v")
+        if v:
+            for o in v.get("ops", ()): op(o)
+            if v.get("p"): u.add(v["p"][0])
+        for o in st.get("ops", ()): op(o)
+        for f in ("on", "fop"):
+            if st.get(f): op(st[f])
+        if k in ("drop", "fake"): u.add(st["p"][0])
+        if k == "return": u.add(0)
+        if st.get("to"):
+            if st["to"][1]: u.add(st["to"][0]) if "*" in st["to"][1] else None
+            else: w.add(st["to"][0])
+        if k in ("dead", "live"): w.add(st["l"])
+        return u, w
+
+    def live_before(self, never=False):
+        """(block, index) -> locals that are read later on some path."""
+        if never in self._live: return self._live[never]
+        entry, out = collections.defaultdict(frozenset), {}
+        back = collections.defaultdict(list)
+        blocks = self.counted if never else self.real
+        for b in blocks:
+            for n in self.edges(b, never): back[n].append(b)
+        todo = sorted(blocks)
+        while todo:
+            b = todo.pop()
+            s = set()
+            for n in self.edges(b, never): s |= entry[n]
+            steps = self.steps(b)
+            out[b, len(steps)] = frozenset(s)
+            for i in range(len(steps) - 1, -1, -1):
+                u, w = self._uses(steps[i])
+                s = (s - w) | u
+                out[b, i] = frozenset(s)
+            if frozenset(s) != entry[b] or b not in entry:
+                entry[b] = frozenset(s); todo += back[b]
+        self._live[never] = out
+        return out
+
+    # -- who holds which loan, path by path --------------------------------
+    def _allowed(self, loan, local):
+        """rustc's region constraints let this loan sit in this variable."""
+        rs = self.locals[local]["regions"]
+        return bool(rs) and not self.flows(self.loans[loan]["region"]).isdisjoint(rs)
+
+    def _read(self, s, place):
+        """Loans that come with the value of `place`: {(rest of path, loan)}."""
+        p = index_free(place)
+        cut = p[1].index("*") if "*" in p[1] else None
+        out = set()
+        for (h, l) in s:
+            if h[0] != p[0]: continue
+            q = h[1]
+            if cut is not None:
+                if q[:cut] == p[1][:cut] or p[1][:len(q)] == q: out.add(((), l))
+            elif q[:len(p[1])] == p[1]: out.add((q[len(p[1]):], l))
+            elif p[1][:len(q)] == q: out.add(((), l))
+        return out
+
+    def _write(self, s, to, parts):
+        """Store `parts` into `to`, on this path."""
+        p = index_free(to)
+        s = set(s)
+        if "*" in p[1]:
+            # Through a reference: what it points to gets the loans too.
+            cut = p[1].index("*")
+            ref = (p[0], p[1][:cut])
+            for (h, l) in list(s):
+                if h == ref or prefix(ref, h) or prefix(h, ref):
+                    of = index_free(self.loans[l]["of"])
+                    if "*" not in of[1]: s |= {((of[0], of[1] + p[1][cut + 1:] + r), x) for r, x in parts if self._allowed(x, of[0])}
+            s |= {(ref, x) for r, x in parts if self._allowed(x, ref[0])}
+            return s
+        if "[]" not in p[1]: s = {(h, l) for h, l in s if not prefix(p, h)}
+        s |= {((p[0], p[1] + r), x) for r, x in parts if self._allowed(x, p[0])}
+        return s
+
+    def _step(self, s, st, at):
+        k = st["k"]
+        if k in ("dead", "live"): return {(h, l) for h, l in s if h[0] != st["l"]}
+        if k == "assign":
+            v, to = st["v"], tup(st["to"])
+            r = v["r"]
+            parts = set()
+            if r in ("use", "cast"):
+                for o in v["ops"]:
+                    if o[0] != "const": parts |= self._read(s, tup(o[1]))
+            elif r == "repeat":
+                for o in v["ops"]:
+                    if o[0] != "const": parts |= {(("[]",) + q, l) for q, l in self._read(s, tup(o[1]))}
+            elif r == "agg":
+                head = (v["what"],) if v["what"].startswith("@") else ()
+                for f, o in zip(v["fields"], v["ops"]):
+                    if o[0] != "const":
+                        f = "[]" if f.startswith("[") else f
+                        parts |= {(head + (f,) + q, l) for q, l in self._read(s, tup(o[1]))}
+            elif r in ("ref", "raw"):
+                p = tup(v["p"])
+                if at in self.loan_at: parts.add(((), self.loan_at[at]))
+                if "*" in p[1]: parts |= {((), l) for _, l in self._read(s, p)}
+                else: parts |= {((), l) for _, l in self._read(s, p)}
+            s = self._moved_out(s, v.get("ops", ()))
+            return self._write(s, to, parts)
+        if k == "call":
+            got, extra = set(), set()
+            ops = [o for o in st["ops"] if o[0] != "const"]
+            dest = set(self.locals[st["to"][0]]["regions"])
+            held = [(o, {l for _, l in self._read(s, tup(o[1]))}) for o in ops]
+            if st["fop"][0] != "const": held.append((st["fop"], {l for _, l in self._read(s, tup(st["fop"][1]))}))
+            for o, ls in held:
+                for l in ls:
+                    mine = [r for r in o[2] if r in self.flows(self.loans[l]["region"])]
+                    reach = set().union(*[self.flows_at(r, at) for r in mine]) if mine else set()
+                    if reach & dest: got.add(((), l))
+                    # `v.push(r)`: what a `&mut` argument points to may keep it.
+                    for o2, ls2 in held:
+                        if o2 is o or not self.locals[o2[1][0]]["ref"] == "mut": continue
+                        if reach & set(o2[2]) and l not in ls2:
+                            for l2 in ls2:
+                                of = index_free(self.loans[l2]["of"])
+                                if self.loans[l2]["kind"] == "mut":
+                                    if "*" not in of[1]:
+                                        if self._allowed(l, of[0]): extra.add((of, l))
+                                    elif self._allowed(l, of[0]): extra.add(((of[0], of[1][:of[1].index("*")]), l))
+            s = self._moved_out(s, st["ops"])
+            s = self._write(s, tup(st["to"]), got)
+            return s | extra
+        return s
+
+    def _moved_out(self, s, ops):
+        for o in ops:
+            if o[0] == "move":
+                p = index_free(tup(o[1]))
+                if "*" not in p[1] and "[]" not in p[1]: s = {(h, l) for h, l in s if not prefix(p, h)}
+        return s
+
+    def holders(self):
+        """(block, index) -> set of states, one per kind of path; None: too many.
+        A state is a frozenset of ((local, path), loan), loans in force only."""
+        if self._hold is not None: return self._hold
+        live, loans = self.live_before(True), self.loans_before()
+        keep = lambda s, p: frozenset((h, l) for h, l in s if l in loans.get(p, ()) and h[0] in live.get(p, ()))
+        entry = collections.defaultdict(set)
+        entry[0] = {frozenset()}
+        out, todo, full = collections.defaultdict(set), [(0, frozenset())], False
+        while todo:
+            b, s = todo.pop()
+            steps = self.steps(b)
+            for i, st in enumerate(steps):
+                s = keep(s, (b, i))
+                if s in out[b, i] and i: pass
+                out[b, i].add(s)
+                s = frozenset(self._step(s, st, (b, i)))
+            out[b, len(steps)].add(keep(s, (b, len(steps))))
+            for n in self.edges(b):
+                x = keep(s, (n, 0))
+                if x not in entry[n]:
+                    entry[n].add(x); todo.append((n, x))
+                    if len(entry[n]) > CAP: self._hold = {}; self.too_many = True; return self._hold
+        self.too_many = False
+        self._hold = out
+        return out
+
+    # -- does the place have its value -------------------------------------
+    def status(self, x, never=False):
+        """(block, index) -> set of (base, parts moved out): base is "none"
+        (no value yet), "init", "moved" or "gone"; each with the move's step."""
+        x = tup(x)
+        key = ("status", x, never)
+        if key in self._flow: return self._flow[key]
+        start = ("init", frozenset()) if 1 <= x[0] <= self.args or (x[0] in self.captured()) else ("none", frozenset())
+        entry, out, todo = collections.defaultdict(set), collections.defaultdict(set), [(0, start)]
+        entry[0].add(start)
+        def moves(s, ops, at):
+            for o in ops:
+                if o[0] != "move": continue
+                p = tup(o[1])
+                if prefix(p, x): s = (("moved", at), frozenset())
+                elif prefix(x, p) and s[0] == "init": s = (s[0], s[1] | {(p, at)})
+            return s
+        def assign(s, to):
+            if prefix(to, x): return ("init", frozenset())
+            if prefix(x, to): return (s[0], frozenset(m for m in s[1] if not prefix(to, m[0])))
+            return s
+        while todo:
+            b, s = todo.pop()
+            for i, st in enumerate(self.steps(b)):
+                out[b, i].add(s)
+                k = st["k"]
+                if k == "assign": s = assign(moves(s, st["v"].get("ops", ()), (b, i)), tup(st["to"]))
+                elif k == "call": s = assign(moves(s, st["ops"] + [st["fop"]], (b, i)), tup(st["to"]))
+                elif k == "drop":
+                    p = tup(st["p"])
+                    if prefix(p, x) and s[0] == "init": s = ("gone", frozenset())
+                elif k in ("dead", "live") and st["l"] == x[0]: s = ("none", frozenset())
+            out[b, len(self.steps(b))].add(s)
+            for n in self.edges(b, never):
+                if s not in entry[n]: entry[n].add(s); todo.append((n, s))
+        self._flow[key] = out
+        return out
+
+    def captured(self):
+        return {1} if self.d["kind"].startswith(("Closure", "Coroutine")) else set()
+
+    # -- names -------------------------------------------------------------
+    def shown(self, p):
+        """The place as the source writes it, or None for a hidden value."""
+        p = tup(p)
+        best = None
+        for n, q, *_ in self.names:
+            if prefix(q, p) and (best is None or len(q[1]) > len(best[1][1])): best = (n, q)
+        if best is None: return None
+        s, star = best[0], ""
+        for x in p[1][len(best[1][1]):]:
+            if x == "*": star += "*"
+            elif x.startswith("@"): continue
+            elif x.startswith("["): s += "[]" if x.startswith(("[_", "[-")) or x == "[]" else x; star = ""
+            else: s += x; star = ""
+        return star + s
+
+    def row(self, st):
+        """(first, last) line of a step; None if its span says nothing."""
+        s = st["s"]
+        if st["k"] == "drop" and st["replace"]: return None     # (told at the target, done after the new value)
+        if st["k"] == "call":
+            f = st["fs"]
+            return (f[0], max(f[2], f[0]))
+        if s[0] == s[2]: return (s[0], s[0])
+        if st["k"] == "assign" and st["v"]["r"] in ("agg", "ref", "use", "cast") and st["v"].get("ops", [1]) and not (st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const"):
+            return (s[0], s[2])
+        return None
+
+
+def norm(name):
+    """One spelling for `(*r).x`, `r.x` and `v[i]`."""
+    n = name.replace("(", "").replace(")", "")
+    m = re.match(r"(\**)(.*)", n)
+    body = re.sub(r"\[[^\]]*\]", "[]", m[2])
+    return m[1] + body
