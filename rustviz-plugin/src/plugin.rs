@@ -517,6 +517,9 @@ pub(crate) fn render_crate(
           let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
             &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &ctx.v2_rows,&v2_columns);
           if export { facts["tooltip_v2"] = audit; }
+          if crate::account::enabled() {
+            crate::account::write(tcx, &rv.timeline_panel, &ctx.bodies, &crate_facts, &ctx.v2_rows, &v2_columns);
+          }
           if let Some(warning) = warning {
             // The driver runs with `--allow warnings`, which drops a plain `warn`.
             rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::ForceWarning, warning.clone()).emit();

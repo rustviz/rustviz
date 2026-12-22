@@ -50,6 +50,7 @@ pub(crate) mod svg_generator;
 pub(crate) mod portable;
 mod holders;
 mod text_oracle;
+mod account;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
 
