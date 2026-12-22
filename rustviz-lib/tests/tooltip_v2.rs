@@ -108,6 +108,8 @@ mod iterator_cardinality;
 mod reference_payload;
 #[path = "tooltip_v2/contrast.rs"]
 mod contrast;
+#[path = "tooltip_v2/two_borrows.rs"]
+mod two_borrows;
 #[path = "tooltip_v2/historical_claims.rs"]
 mod historical_claims;
 #[path = "tooltip_v2/conditional_exits.rs"]

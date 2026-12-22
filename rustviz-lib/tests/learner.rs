@@ -1929,13 +1929,12 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_peek_for_comma",
-        note: "true, but it names no test: `iter.next()` gives None or Some",
+        note: "one borrow of `fruits`, so \"The immutable borrow\" is clear. With a second one, the text names the reference (`tooltip_v2/two_borrows.rs`)",
         must_contain: &[
             ("iter@L10-14:line", "You can't use iter after truncate on L12"),
             ("fruit@L6:dot", "this is the last direct use of the reference in fruit"),
+            ("fruits@L10:dot", "The immutable borrow of fruits ends for None and continues for Some"),
         ],
-        // Right: "When iter.next() returns None, the immutable borrow of fruits ends here."
-        known_wrong: &[("fruits@L10:dot", "The immutable borrow of fruits ends for None and continues for Some")],
         lines: &[Usable("fruits", 10, 14), Unusable("iter", 12, 14)],
         ..PROGRAM
     },

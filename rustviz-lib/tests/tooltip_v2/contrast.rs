@@ -61,8 +61,31 @@ fn reference_test_before_a_later_check() {
 #[test]
 fn reference_test_before_two_later_checks() {
     let dir = tempfile::tempdir().unwrap();
+    let src = r#"fn run(o: Option<String>, flag: bool) -> Option<usize> {
+    if let Some(x) = &o && x.len() > 1 && flag {
+        let Some(x2) = o else { return None; };
+    } else {
+        println!("no");
+    }
+    Some(0)
+}
+"#;
+    let (svg, _) = render_source(dir.path(), "two_later_checks", src, false);
+    split(&svg, "o@L4:dot:static_reacquire", 2, "immutable", "o");
+}
+
+#[test]
+fn an_unnamed_borrow_that_ends_beside_another_is_not_told() {
+    // r borrows o until the else branch. The borrow that ends for None
+    // is the one the pattern takes, and has no name.
+    let dir = tempfile::tempdir().unwrap();
     let (svg, _) = render(dir.path(), "geometry_1907/rv3_1907_2711_07_arrow_along_leg");
-    split(&svg, "o@L6:dot:static_reacquire", 4, "immutable", "o");
+    let doc = Document::parse(&svg).unwrap();
+    for n in doc.descendants().filter(|n| n.attribute("data-rv-id")
+        .is_some_and(|s| s.starts_with("o@L6:dot"))) {
+        let text = n.attribute(replay::TEXT).unwrap_or_default();
+        assert!(!text.contains("borrow of o ends"), "{text}");
+    }
 }
 
 #[test]

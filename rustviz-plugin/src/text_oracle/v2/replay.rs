@@ -1747,7 +1747,13 @@ fn guard_loan_release(r: &Value, all: &[Value]) -> Option<()> {
         {return None}
         format!("When {a} is {x} and {b} is {y}, ")
     };
-    let expected=format!("{head}the {kind} borrow of {name} ends here.");
+    let which = match (c["beside"]["through"].as_bool(), holder["name"].as_str()) {
+        (None,_) => String::new(),
+        (Some(true),Some(h)) => format!(" through {h}"),
+        (Some(false),Some(h)) => format!(" created for {h}"),
+        _ => return None,
+    };
+    let expected=format!("{head}the {kind} borrow of {name}{which} ends here.");
     (r["explain"]==expected && r["brief"]==expected).then_some(())
 }
 

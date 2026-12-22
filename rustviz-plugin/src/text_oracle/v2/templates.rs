@@ -1912,6 +1912,31 @@ fn slice_condition(size: &SliceLength, value: bool) -> String {
     }
 }
 
+// Two borrows of one place: name the reference whose borrow ends, and
+// what the place is still borrowed through on that side.
+fn beside_words(c:&verify::Contrast,two:&verify::Beside,loan:&Loan,kind:&str,ended:&str)->(String,String){
+    let p=&loan.source.name;
+    let which=two.which(loan);
+    let head=match (&c.ended,c.chain_test_line) {
+        (_,Some(line))=>format!("When the test on L{line} finds None"),
+        (Cue::Enum{choice:Choice::Variant(v),..},_)=>format!("When Rust matches {v}"),
+        (Cue::Boolean{..}|Cue::Comparison{..},_)=>
+            format!("In the branch where {}",ended.strip_prefix("when ").unwrap_or(ended)),
+        (Cue::Enum{choice:Choice::Continue,..},_)=>"When ? succeeds".into(),
+        (Cue::Enum{choice:Choice::Residual,..},_)=>"When ? takes the early exit".into(),
+        _=>format!("W{}",&ended[1..]),
+    };
+    let first=format!("{head}, the {kind} borrow of {p} {which} ends.");
+    let rest=match &two.remains {
+        Some((q,Some(r)))=>format!(" {} stays borrowed through {}.",q.name,r.name),
+        Some((q,None))=>format!(" {} stays borrowed.",q.name),
+        None=>String::new(),
+    };
+    let both=format!("{first}{rest}");
+    let text=if both.split_whitespace().count()<=25 {both} else {first};
+    (text.clone(),text)
+}
+
 // Both outcomes are part of one proposition, without an arm
 // qualifier that would restrict the mark to one of the outcomes.
 fn outcome(cue: &Cue) -> String {
@@ -3071,13 +3096,18 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let c=proof.contrast.as_ref().unwrap();
             let (a,b)=(outcome(&c.ended),outcome(&c.continues));
             let (k,p)=(noun(loan.kind),&loan.source.name);
+            if let Some(two)=c.beside.as_ref().filter(|_|c.guard.is_none()) {
+                return beside_words(c,two,loan,k,&a);
+            }
             let text=if let Some(guard)=&c.guard {
                 let condition=if let Some([(l,x),(r,y)])=&guard.operands {
                     format!("When {} is {x} and {} is {y}, ",l.name,r.name)
                 } else {
                     guard_failed(guard.line)
                 };
-                format!("{condition}the {k} borrow of {p} ends here.")
+                // The caption after this sentence starts with "It".
+                let which=c.beside.as_ref().map_or(String::new(),|two|format!(" {}",two.which(loan)));
+                format!("{condition}the {k} borrow of {p}{which} ends here.")
             }else if let Some(line)=c.chain_test_line {
                 format!("At the test on L{line}, the {k} borrow of {p} ends for None. For Some it lasts past that test.")
             }else{

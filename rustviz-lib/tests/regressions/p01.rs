@@ -146,14 +146,10 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[
             ("s@L10:dot", "the immutable borrow of s created for r2 ends when len returns."),
             ("s@L12:dot", "The immutable borrow of s created for r ends"),
+            ("s@L7:dot", "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."),
+            ("s@L8:dot", "In the branch where b is true, the immutable borrow of s through r2 ends. s stays borrowed through r."),
         ],
         lines: &[ReadOnly("s", 5, 12), Usable("s", 12, 13), Usable("r", 15, 16)],
-        known_wrong: &[
-            // Right: "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
-            ("s@L7:dot", "The immutable borrow of s ends when a is true and continues when a is false."),
-            // Right: "In the branch where b is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
-            ("s@L8:dot", "The immutable borrow of s ends when b is true and continues when b is false."),
-        ],
         ..PROGRAM
     },
     // x may or may not hold a value at each of these rows: a write or an exit
@@ -314,14 +310,10 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[
             ("s@L7:dot", "the immutable borrow of s created for r2 ends when len returns."),
             ("s@L9:dot", "The immutable borrow of s created for r ends"),
+            ("s@L5:dot", "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."),
+            ("s@L8:dot", "When Rust matches None, the immutable borrow of s through r2 ends. s stays borrowed through r."),
         ],
         lines: &[ReadOnly("s", 3, 9), Usable("s", 9, 10), Dashed("o", 8, 10)],
-        known_wrong: &[
-            // Right: "In the branch where a is true, the immutable borrow of s through r2 ends. s stays borrowed through r."
-            ("s@L5:dot", "The immutable borrow of s ends when a is true and continues when a is false."),
-            // Right: "In the None branch, the immutable borrow of s through r2 ends. s stays borrowed through r."
-            ("s@L8:dot", "The immutable borrow of s ends for None and continues for Some."),
-        ],
         ..PROGRAM
     },
     // h.r may come from s or t, and is written with &t: all three borrows end there.
@@ -960,12 +952,8 @@ pub const PROGRAMS: &[Program] = &[
             ("v17@L26:dot", "The immutable borrow of v17 ends when len returns."),
         ],
         lines: &[ReadOnly("v17", 19, 26), Usable("v17", 26, 27), Dashed("s17", 25, 27)],
-        known_wrong: &[
-            // Right: "In the branch where c is false, the immutable borrow of mixed_v through mixed_x ends." (maybe may hold another.)
-            ("mixed_v@L35:dot", "The immutable borrow of mixed_v ends when c is false and continues when c is true."),
-            // Right: nothing about an end, unless the holder can be proven.
-            ("mixed_v@L36:dot", "The immutable borrow of mixed_v ends for None and continues for Some."),
-        ],
+        // get's result carries the borrow into mixed_x. No name is proven for it here, so no end is told.
+        must_not_contain: &[("mixed_v@L35:dot", "borrow of mixed_v ends"), ("mixed_v@L36:dot", "borrow of mixed_v ends")],
         ..PROGRAM
     },
 ];
