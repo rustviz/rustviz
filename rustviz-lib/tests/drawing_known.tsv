@@ -64,7 +64,7 @@ cells	temporary_scrutinee_partly_moved	exit-end-off-lane	(temporary 4) in main l
 cells	try_block_drops_1656	exit-end-off-lane	(temporary) in loops line 50 path [196.1/156.0]x1 lane  cause C	temporary-lane-missing
 cells	try_no_drop_glue_1137	cell-without-stroke	x in pick line 59 path [34.0]x0 lane  cause A	exit-end-missing
 invariants	aggregate_hold_end_1941	heads-or-logos-overlap	↩@L166:fn:output#occ-23-2774	output-logo-on-arrow
-invariants	aggregate_operand_loans_1657	heads-or-logos-overlap	↩@L92:fn:output#occ-26-1315	output-logo-on-arrow
+invariants	aggregate_operand_loans_1657	heads-or-logos-overlap	↩@L92:fn:output#occ-26-1327	output-logo-on-arrow
 invariants	alias_d_copy	shaft-through-mark	d8>s@L12:arrow:static_die	arrow-through-added-dot
 invariants	basic_if12	arrow-along-leg	z>c@L11:arrow:static_borrow	fork-without-dot
 invariants	basic_if12	fork-without-dot	c legs fork at (645.0, 335.0), where c has no dot	fork-without-dot
@@ -123,7 +123,7 @@ invariants	edition2024/progen_1906_1127_52_oracle_usable	line-ends-nowhere	bare 
 invariants	edition2024/progen_1906_2711_01_event_on_dead_column	heads-or-logos-overlap	↩@L8:fn:output#occ-3-261	output-logo-on-arrow
 invariants	edition2024/progen_1906_2711_12_oracle_usable	line-ends-nowhere	bare stroke of s4 at (541.8, 736.7): no dot or other segment there	break-lane-ends-in-line
 invariants	edition2024/progen_1906_2711_45_oracle_usable	arrow-near-dot	r>p.b@L22:arrow:static_die	arrow-through-added-dot
-invariants	edition2024/progen_1906_2711_remaining_01	heads-or-logos-overlap	↩@L33:fn:output#occ-12-762	output-logo-on-arrow
+invariants	edition2024/progen_1906_2711_remaining_01	heads-or-logos-overlap	↩@L33:fn:output#occ-12-763	output-logo-on-arrow
 invariants	edition2024/progen_1906_2711_remaining_05	heads-or-logos-overlap	↩@L14:fn:output#occ-5-165	output-logo-on-arrow
 invariants	edition2024/rv3_1969_00002	line-ends-nowhere	bare stroke of s3 at (348.2, 526.7): no dot or other segment there	break-lane-ends-in-line
 invariants	edition2024/rv3_1969_00016	line-ends-nowhere	bare stroke of s4 at (798.2, 1696.7): no dot or other segment there	break-lane-ends-in-line
@@ -199,7 +199,7 @@ invariants	known_bugs/1660_try_after_diverging_assignment	heads-or-logos-overlap
 invariants	known_bugs/1680_nested_holder_copy	shaft-through-mark	g2>t@L10:arrow:static_die	arrow-through-added-dot
 invariants	known_bugs/1682_mixed_vec_elements	heads-or-logos-overlap	↩@L23:fn:output#occ-7-437	output-logo-on-arrow
 invariants	known_bugs/1682_mixed_vec_elements	heads-or-logos-overlap	↩@L25:fn:output#occ-7-438	output-logo-on-arrow
-invariants	known_bugs/1689_kept_field_loans	heads-or-logos-overlap	↩@L159:fn:output#occ-75-1753	output-logo-on-arrow
+invariants	known_bugs/1689_kept_field_loans	heads-or-logos-overlap	↩@L159:fn:output#occ-75-1757	output-logo-on-arrow
 invariants	known_bugs/1689_kept_field_loans	shaft-through-mark	same>both@L153:arrow:static_die	arrow-through-added-dot
 invariants	known_bugs/1699_try_projected_place	heads-or-logos-overlap	↩@L20:fn:output#occ-6-867	output-logo-on-arrow
 invariants	known_bugs/1699_try_projected_place	heads-or-logos-overlap	↩@L29:fn:output#occ-7-868	output-logo-on-arrow
@@ -207,8 +207,8 @@ invariants	known_bugs/1715_nested_downgrade	heads-or-logos-overlap	push>@L18:fn:
 invariants	known_bugs/1732_stored_loan_kinds	heads-or-logos-overlap	↩@L8:fn:output#occ-6-829	output-logo-on-arrow
 invariants	known_bugs/1823_shared_ref_of_mut_hedge	heads-or-logos-overlap	↩@L11:fn:output#occ-5-907	output-logo-on-arrow
 invariants	known_bugs/1823_shared_ref_of_mut_kinds	heads-or-logos-overlap	↩@L9:fn:output#occ-3-597	output-logo-on-arrow
-invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	vec!>@L23:fn:call#occ-11-1608	call-logo-on-arrow
-invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	↩@L19:fn:output#occ-9-1607	output-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	vec!>@L23:fn:call#occ-11-1612	call-logo-on-arrow
+invariants	known_bugs/1823_shared_ref_of_mut_siblings	heads-or-logos-overlap	↩@L19:fn:output#occ-9-1611	output-logo-on-arrow
 invariants	known_bugs/1823_shared_ref_of_mut_siblings	shaft-through-mark	v16>a16@L148:arrow:mutable_die	arrow-through-added-dot
 invariants	labeled_block_pattern_1226	line-ends-nowhere	bare stroke of a at (303.2, 946.7): no dot or other segment there	break-lane-ends-in-line
 invariants	labeled_block_pattern_1226	line-ends-nowhere	bare stroke of x at (303.2, 586.7): no dot or other segment there	break-lane-ends-in-line
@@ -227,7 +227,7 @@ invariants	learner/drops_timer_early_return	heads-or-logos-overlap	format!>@L12:
 invariants	learner/enums_shape_area	arrow-along-leg	h>self@L10:arrow:static_die	arrows-on-one-shaft
 invariants	learner/enums_shape_area	heads-or-logos-overlap	h>self@L10:arrow:static_die	arrows-on-one-shaft
 invariants	learner/enums_shape_area	heads-or-logos-overlap	w>self@L10:arrow:static_die	arrows-on-one-shaft
-invariants	learner/generics_stack_limit	heads-or-logos-overlap	unwrap>@L12:fn:call#occ-9-385	call-logo-on-arrow
+invariants	learner/generics_stack_limit	heads-or-logos-overlap	unwrap>@L12:fn:call#occ-9-389	call-logo-on-arrow
 invariants	learner/iter_first_error_wins	heads-or-logos-overlap	format!>@L4:fn:call#occ-5-167	call-logo-on-arrow
 invariants	learner/iter_fold_string_in_loop	event-on-dead-column	part@L5:dot:static_lend+hold_end+static_reacquire	dot-without-line
 invariants	learner/iter_fold_string_in_loop	event-on-dead-column	text@L5:dot:mutable_lend+mutable_reacquire	dot-without-line
@@ -236,6 +236,7 @@ invariants	learner/jumps_break_block_value	line-ends-nowhere	bare stroke of show
 invariants	learner/jumps_break_with_value	line-ends-nowhere	bare stroke of long at (211.8, 346.7): no dot or other segment there	break-lane-ends-in-line
 invariants	learner/jumps_label_block_moves	line-ends-nowhere	bare stroke of color at (304.2, 376.7): no dot or other segment there	break-lane-ends-in-line
 invariants	learner/jumps_label_block_moves	line-ends-nowhere	bare stroke of color at (307.8, 316.7): no dot or other segment there	break-lane-ends-in-line
+invariants	learner/jumps_label_block_moves_in_loop	line-ends-nowhere	bare stroke of value at (491.2, 406.7): no dot or other segment there	break-lane-ends-in-line
 invariants	learner/jumps_label_loop_gives_owned	line-ends-nowhere	bare stroke of found at (258.2, 436.7): no dot or other segment there	break-lane-ends-in-line
 invariants	learner/jumps_label_value_in_if_let	line-ends-nowhere	bare stroke of color at (188.2, 256.7): no dot or other segment there	break-lane-ends-in-line
 invariants	learner/jumps_labeled_block_literal	line-ends-nowhere	bare stroke of found at (68.2, 286.7): no dot or other segment there	break-lane-ends-in-line
@@ -253,7 +254,7 @@ invariants	learner/lets_else_return_error	heads-or-logos-overlap	format!>@L10:fn
 invariants	learner/lets_else_return_error	heads-or-logos-overlap	format!>@L7:fn:call#occ-6-256	call-logo-on-arrow
 invariants	learner/lifetimes_nearest_or_error	heads-or-logos-overlap	format!>@L11:fn:call#occ-5-220	call-logo-on-arrow
 invariants	learner/loops_copy_str_out	shaft-through-mark	bids>name@L4:arrow:static_borrow	arrow-through-added-dot
-invariants	learner/maps_get_mut_question	heads-or-logos-overlap	format!>@L6:fn:call#occ-4-225	call-logo-on-arrow
+invariants	learner/maps_get_mut_question	heads-or-logos-overlap	format!>@L6:fn:call#occ-4-232	call-logo-on-arrow
 invariants	learner/match_at_ranges	event-on-dead-column	age@L5:dot:duplicate	failed-test-without-line
 invariants	learner/match_chars_break_at_comma	event-on-dead-column	c@L8:dot:duplicate	dot-without-line
 invariants	learner/match_field_ref_returns_early	heads-or-logos-overlap	format!>@L12:fn:call#occ-6-345	call-logo-on-arrow
@@ -264,15 +265,15 @@ invariants	learner/match_step_writes_one_field	marks-on-one-spot	action@b7_p0@L1
 invariants	learner/match_two_guards_after_none	line-starts-nowhere	root@L5-6:branch_line:full_privilege#5	fork-without-dot
 invariants	learner/match_two_guards_after_none	line-starts-nowhere	root@L5-6:branch_line:full_privilege#7	fork-without-dot
 invariants	learner/mem_take_queue_and_print	heads-or-logos-overlap	format!>@L12:fn:call#occ-4-277	call-logo-on-arrow
-invariants	learner/methods_get_mut_question	heads-or-logos-overlap	format!>@L13:fn:call#occ-10-493	call-logo-on-arrow
+invariants	learner/methods_get_mut_question	heads-or-logos-overlap	format!>@L13:fn:call#occ-10-500	call-logo-on-arrow
 invariants	learner/moves_field_on_early_return	heads-or-logos-overlap	format!>@L14:fn:call#occ-7-457	call-logo-on-arrow
 invariants	learner/moves_give_guests_back	heads-or-logos-overlap	↩@L4:fn:output#occ-3-181	output-logo-on-arrow
 invariants	learner/moves_give_guests_back	heads-or-logos-overlap	↩@L7:fn:output#occ-3-182	output-logo-on-arrow
 invariants	learner/moves_struct_update_default	heads-or-logos-overlap	vec!>@L9:fn:call#occ-4-292	call-logo-on-arrow
 invariants	learner/moves_struct_update_part	line-after-column-ends	bo₂@L17:dot:move	owns-after-part-moved
 invariants	learner/mutex_try_lock	column-ends-without-scope-end	(temporary)@L7:dot:branch_join	temporary-ends-unsaid
-invariants	learner/option_lend_or_refuse	heads-or-logos-overlap	format!>@L11:fn:call#occ-6-385	call-logo-on-arrow
-invariants	learner/option_lend_or_refuse	heads-or-logos-overlap	format!>@L8:fn:call#occ-6-384	call-logo-on-arrow
+invariants	learner/option_lend_or_refuse	heads-or-logos-overlap	format!>@L11:fn:call#occ-6-399	call-logo-on-arrow
+invariants	learner/option_lend_or_refuse	heads-or-logos-overlap	format!>@L8:fn:call#occ-6-398	call-logo-on-arrow
 invariants	learner/option_lend_or_refuse	line-starts-nowhere	book@L10:branch_line:full_privilege	fork-without-dot
 invariants	learner/question_from_str	heads-or-logos-overlap	to_string>@L13:fn:call#occ-9-357	call-logo-on-arrow
 invariants	learner/question_from_str	heads-or-logos-overlap	to_string>@L13:fn:call#occ-9-358	call-logo-on-arrow
@@ -433,7 +434,7 @@ invariants	shapes/str8_match_arm_after_continuation	line-ends-nowhere	b@b4_p0@L9
 invariants	shapes/str8_match_arm_after_continuation	line-ends-nowhere	r@b4_p0@L16-18:line:full_privilege	floating-line
 invariants	shapes/str8_match_arm_after_continuation	return-without-lend	r@b4_p0>b@b4_p0@L13:arrow:mutable_die	loan-of-an-earlier-pass
 invariants	shapes/v13_s07_labeled_break_value	line-ends-nowhere	bare stroke of found at (333.2, 436.7): no dot or other segment there	break-lane-ends-in-line
-invariants	shapes/v13_s39_big150	heads-or-logos-overlap	map>@L112:fn:call#occ-18-2360	call-logo-on-arrow
+invariants	shapes/v13_s39_big150	heads-or-logos-overlap	map>@L112:fn:call#occ-18-2367	call-logo-on-arrow
 invariants	staged_residual_drop_1911	heads-or-logos-overlap	vec!>@L90:fn:call#occ-22-1256	call-logo-on-arrow
 invariants	straight_display_windows_1966	shaft-through-mark	copy@b16_p0>value@b16_p4@L75:arrow:static_die	arrow-through-added-dot
 invariants	straight_display_windows_1966	shaft-through-mark	h>value@b15_p3@L67:arrow:static_die	arrow-through-added-dot
@@ -454,8 +455,8 @@ invariants	typed_loan_holders	shaft-through-mark	pair>owner@b16_p0@L25:arrow:sta
 invariants	wt1_destructuring_lets	line-ends-nowhere	bare stroke of x at (858.2, 736.7): no dot or other segment there	break-lane-ends-in-line
 invariants	wt1_destructuring_lets	shaft-through-mark	h>k@L40:arrow:move	arrow-through-added-dot
 lone-dots	advanced_deref3	dot-without-line	d@L12:dot:loan_end#occ-3-149	after-the-line-ended
-lone-dots	aggregate_operand_loans_1657	dot-without-line	multiple@L74:dot:delivery#occ-23-1312	value-on-its-way
-lone-dots	aggregate_operand_loans_1657	dot-without-line	pair@L85:dot:delivery#occ-24-1314	value-on-its-way
+lone-dots	aggregate_operand_loans_1657	dot-without-line	multiple@L74:dot:delivery#occ-23-1324	value-on-its-way
+lone-dots	aggregate_operand_loans_1657	dot-without-line	pair@L85:dot:delivery#occ-24-1326	value-on-its-way
 lone-dots	aggregate_operand_loans_1657	dot-without-line	refs@b28_p1@L110:dot:static_borrow	value-on-its-way
 lone-dots	aggregate_operand_loans_1657	dot-without-line-or-words	refs@b28_p1@L109:dot:static_borrow	value-on-its-way
 lone-dots	aggregate_reborrow_1657	dot-without-line	later@L61:dot:delivery#occ-13-553	value-on-its-way
@@ -476,10 +477,10 @@ lone-dots	array_elem_mut_ref_1319	dot-without-line	r@b8_p4@L39:dot:hold_end#occ-
 lone-dots	array_elem_mut_ref_1319	dot-without-line	r@b9_p5@L46:dot:hold_end#occ-9-369	after-the-line-ended
 lone-dots	array_elem_mut_ref_1319	dot-without-line	r@b9_p5@L47:dot:hold_end#occ-9-370	after-the-line-ended
 lone-dots	array_elem_mut_ref_1319	dot-without-line	s@b11_p1@L60:dot:hold_end#occ-11-372	after-the-line-ended
-lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b3_p0@L8:dot:hold_end#occ-3-391	after-the-line-ended
-lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b4_p1@L12:dot:hold_end#occ-4-392	after-the-line-ended
-lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b5_p2@L16:dot:hold_end#occ-5-393	after-the-line-ended
-lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b5_p2@L17:dot:hold_end#occ-5-394	after-the-line-ended
+lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b3_p0@L8:dot:hold_end#occ-3-405	after-the-line-ended
+lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b4_p1@L12:dot:hold_end#occ-4-406	after-the-line-ended
+lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b5_p2@L16:dot:hold_end#occ-5-407	after-the-line-ended
+lone-dots	array_moved_mut_params_one_end_1337	dot-without-line	a@b5_p2@L17:dot:hold_end#occ-5-408	after-the-line-ended
 lone-dots	array_of_mut_refs_1330	dot-without-line	a@b10_p6@L63:dot:hold_end#occ-10-627	after-the-line-ended
 lone-dots	array_of_mut_refs_1330	dot-without-line	a@b3_p0@L12:dot:hold_end#occ-3-625	after-the-line-ended
 lone-dots	array_of_mut_refs_1330	dot-without-line	a@b5_p2@L31:dot:hold_end#occ-5-626	after-the-line-ended
@@ -531,22 +532,22 @@ lone-dots	coerced_reborrow_end_1369	dot-without-line	gx3@L29:dot:loan_end#occ-8-
 lone-dots	coerced_reborrow_end_1369	dot-without-line	gx5@L43:dot:loan_end#occ-10-615	after-the-line-ended
 lone-dots	coerced_reborrow_end_1369	dot-without-line	gx7@L60:dot:loan_end#occ-12-616	after-the-line-ended
 lone-dots	collection_drop_holds_exit	dot-without-line	xs@L22:dot:hold_end#occ-6-432	after-the-line-ended
-lone-dots	cond_holder_local_ref_1475	dot-without-line	y2@L22:dot:delivery#occ-3-1515	value-on-its-way
-lone-dots	cond_holder_moved_1464	dot-without-line	kc@L19:dot:delivery#occ-3-891	value-on-its-way
+lone-dots	cond_holder_local_ref_1475	dot-without-line	y2@L22:dot:delivery#occ-3-1523	value-on-its-way
+lone-dots	cond_holder_moved_1464	dot-without-line	kc@L19:dot:delivery#occ-3-897	value-on-its-way
 lone-dots	cons_walks_2026	dot-without-line	list@b10_p0@L10:dot:hold_end#occ-10-200	after-the-line-ended
 lone-dots	cons_walks_2026	dot-without-line	list@b11_p1@L20:dot:hold_end#occ-11-201	after-the-line-ended
-lone-dots	ctor_cond_holder_1457	dot-without-line	km@L16:dot:delivery#occ-3-502	value-on-its-way
-lone-dots	ctor_cond_ref_value_1472	dot-without-line	y@L14:dot:delivery#occ-3-1190	value-on-its-way
-lone-dots	ctor_cond_ref_value_1472	dot-without-line	ym@L37:dot:delivery#occ-5-1192	value-on-its-way
-lone-dots	ctor_cond_ref_value_1472	dot-without-line	yu@L54:dot:delivery#occ-6-1193	value-on-its-way
+lone-dots	ctor_cond_holder_1457	dot-without-line	km@L16:dot:delivery#occ-3-504	value-on-its-way
+lone-dots	ctor_cond_ref_value_1472	dot-without-line	y@L14:dot:delivery#occ-3-1192	value-on-its-way
+lone-dots	ctor_cond_ref_value_1472	dot-without-line	ym@L37:dot:delivery#occ-5-1194	value-on-its-way
+lone-dots	ctor_cond_ref_value_1472	dot-without-line	yu@L54:dot:delivery#occ-6-1195	value-on-its-way
 lone-dots	ctor_ref_assign_875	dot-without-line	r@L8:dot:change#occ-3-149	after-the-line-ended
 lone-dots	ctor_scrutinee_807	dot-without-line	c@L34:dot:delivery#occ-10-371	value-on-its-way
 lone-dots	ctor_scrutinee_807	dot-without-line	r@L48:dot:delivery#occ-12-372	value-on-its-way
-lone-dots	cursor_as_deref_mut_2023	dot-without-line	head@L5:dot:hold_end#occ-6-136	after-the-line-ended
+lone-dots	cursor_as_deref_mut_2023	dot-without-line	head@L5:dot:hold_end#occ-6-138	after-the-line-ended
 lone-dots	cursor_as_mut_2023	dot-without-line	head@L10:dot:hold_end#occ-5-65	after-the-line-ended
 lone-dots	cursor_cons_ref_2023	dot-without-line	list@L7:dot:hold_end#occ-10-97	after-the-line-ended
-lone-dots	cursor_loop_match_2023	dot-without-line	head@L8:dot:hold_end#occ-6-133	after-the-line-ended
-lone-dots	cursor_nested_option_box_2023	dot-without-line	head@L7:dot:hold_end#occ-8-154	after-the-line-ended
+lone-dots	cursor_loop_match_2023	dot-without-line	head@L8:dot:hold_end#occ-6-135	after-the-line-ended
+lone-dots	cursor_nested_option_box_2023	dot-without-line	head@L7:dot:hold_end#occ-8-156	after-the-line-ended
 lone-dots	destructure_assign_literal_temp_1387	dot-without-line	a@b11_p4@L44:dot:delivery#occ-11-252	value-on-its-way
 lone-dots	destructure_assign_literal_temp_1387	dot-without-line	a@b11_p4@L45:dot:branch_result	value-on-its-way
 lone-dots	destructure_assign_literal_temp_1387	dot-without-line	a@b11_p4@L47:dot:branch_result	value-on-its-way
@@ -570,13 +571,13 @@ lone-dots	edition2024/progen_1906_1127_53_oracle_usable	dot-without-line-or-word
 lone-dots	edition2024/progen_1906_1127_53_oracle_usable	dot-without-line-or-words	s@b5_p1@L15:dot:branch	empty-fork-dot
 lone-dots	edition2024/progen_1906_2711_37_event_on_dead_column	dot-without-line	r@L8:dot:hold_end#occ-4-196	after-the-line-ended
 lone-dots	edition2024/progen_1906_2711_37_event_on_dead_column	dot-without-line	r@L9:dot:hold_end#occ-4-197	after-the-line-ended
-lone-dots	edition2024/progen_1906_2711_remaining_01	dot-without-line	x2@L28:dot:last_use#occ-12-760	after-the-line-ended
+lone-dots	edition2024/progen_1906_2711_remaining_01	dot-without-line	x2@L28:dot:last_use#occ-12-761	after-the-line-ended
 lone-dots	edition2024/progen_1906_2711_remaining_04	dot-without-line-or-words	p.a@L10:dot:branch	empty-fork-dot
 lone-dots	edition2024/progen_1906_2711_remaining_04	dot-without-line-or-words	p.b@L10:dot:branch	empty-fork-dot
 lone-dots	edition2024/progen_1906_2711_remaining_04	dot-without-line-or-words	p@L10:dot:branch	empty-fork-dot
-lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L10:dot:hold_end#occ-4-399	after-the-line-ended
-lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L6:dot:hold_end#occ-4-397	after-the-line-ended
-lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L8:dot:hold_end#occ-4-398	after-the-line-ended
+lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L10:dot:hold_end#occ-4-403	after-the-line-ended
+lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L6:dot:hold_end#occ-4-401	after-the-line-ended
+lone-dots	edition2024/progen_1906_edge_holders	dot-without-line	a@L8:dot:hold_end#occ-4-402	after-the-line-ended
 lone-dots	edition2024/progen_1906_edge_holders	dot-without-line-or-words	r@L6:dot:branch	empty-fork-dot
 lone-dots	edition2024/progen_1968_6607_repointed_copy_hold_end	dot-without-line-or-words	r@L19:dot:branch	empty-fork-dot
 lone-dots	edition2024/progen_1968_6607_stored_borrow_before_closure_move	dot-without-line-or-words	(temporary)@L6:dot:acquire	value-on-its-way
@@ -668,17 +669,17 @@ lone-dots	known_bugs/1584_maybe_held_second_returning_if	dot-without-line-or-wor
 lone-dots	known_bugs/1587_maybe_held_reassign_after_loop	dot-without-line-or-words	w@L59:dot:branch	empty-fork-dot
 lone-dots	known_bugs/1622_closure_arg_taken_by_call	dot-without-line	u@L24:dot:closure_body_move	captured-name-without-line
 lone-dots	known_bugs/1622_closure_arg_taken_by_call	dot-without-line	u@L26:dot:capture_drop#occ-10-186	captured-name-without-line
-lone-dots	known_bugs/1637_drop_holder_return	dot-without-line	value@L38:dot:scope_end#occ-11-396	scope-end-without-line
+lone-dots	known_bugs/1637_drop_holder_return	dot-without-line	value@L38:dot:scope_end#occ-11-398	scope-end-without-line
 lone-dots	known_bugs/1638_borrow_ref_scrutinee	dot-without-line-or-words	field@L30:dot:mutable_borrow	value-on-its-way
 lone-dots	known_bugs/1638_borrow_ref_scrutinee	dot-without-line-or-words	s@L7:dot:mutable_borrow	value-on-its-way
 lone-dots	known_bugs/1638_borrow_ref_scrutinee	dot-without-line-or-words	shared@L11:dot:static_borrow	value-on-its-way
-lone-dots	known_bugs/1662_arm_loan_kinds	dot-without-line	late@L48:dot:delivery#occ-8-825	value-on-its-way
-lone-dots	known_bugs/1662_arm_loan_kinds	dot-without-line	o@L29:dot:delivery#occ-6-824	value-on-its-way
+lone-dots	known_bugs/1662_arm_loan_kinds	dot-without-line	late@L48:dot:delivery#occ-8-831	value-on-its-way
+lone-dots	known_bugs/1662_arm_loan_kinds	dot-without-line	o@L29:dot:delivery#occ-6-830	value-on-its-way
 lone-dots	known_bugs/1677_drop_holder_rhs	dot-without-line-or-words	g.0@L26:dot:branch	empty-fork-dot
 lone-dots	known_bugs/1677_drop_holder_rhs	dot-without-line-or-words	g.0@L29:dot:static_borrow	value-on-its-way
 lone-dots	known_bugs/1677_drop_holder_rhs	dot-without-line-or-words	g.0@L31:dot:static_borrow	value-on-its-way
 lone-dots	known_bugs/1686_let_else_unused_ref	dot-without-line	x@L5:dot:last_use#occ-3-98	after-the-line-ended
-lone-dots	known_bugs/1689_kept_field_loans	dot-without-line	borrowed@L153:dot:change#occ-69-1752	after-the-line-ended
+lone-dots	known_bugs/1689_kept_field_loans	dot-without-line	borrowed@L153:dot:change#occ-69-1756	after-the-line-ended
 lone-dots	known_bugs/1699_try_projected_place	dot-without-line	maybe_nested@L52:dot:read#occ-10-869	value-on-its-way
 lone-dots	known_bugs/1710_conditional_borrow_before_join	dot-without-line	r@L9:dot:branch	empty-fork-dot
 lone-dots	known_bugs/1710_conditional_borrow_before_join	dot-without-line-or-words	r@L10:dot:branch	empty-fork-dot
@@ -687,7 +688,7 @@ lone-dots	known_bugs/1710_conditional_borrow_before_join	dot-without-line-or-wor
 lone-dots	known_bugs/1753_initialized_reference_join	dot-without-line-or-words	q@L12:dot:branch	empty-fork-dot
 lone-dots	known_bugs/1753_initialized_reference_join	dot-without-line-or-words	q@L14:dot:branch	empty-fork-dot
 lone-dots	known_bugs/1796_dead_loan_maybe_repoint	dot-without-line-or-words	r@L7:dot:branch	empty-fork-dot
-lone-dots	known_bugs/1823_shared_ref_of_mut_siblings	dot-without-line	r16@L148:dot:loan_end#occ-20-1612	after-the-line-ended
+lone-dots	known_bugs/1823_shared_ref_of_mut_siblings	dot-without-line	r16@L148:dot:loan_end#occ-20-1616	after-the-line-ended
 lone-dots	known_bugs/call_slot_transfers_1898	dot-without-line	second@b8_p1@L28:dot:last_use#occ-8-705	after-the-line-ended
 lone-dots	labeled_block_pattern_1226	dot-without-line	a@L26:dot:read#occ-7-325	value-on-its-way
 lone-dots	labeled_block_pattern_1226	dot-without-line	x@L14:dot:read#occ-6-324	value-on-its-way
@@ -710,8 +711,8 @@ lone-dots	learner/closures_consumed_in_match	dot-without-line	letter@L7:dot:capt
 lone-dots	learner/closures_end_inside_if	dot-without-line	notes@L4:dot:closure_body_move	captured-name-without-line
 lone-dots	learner/closures_end_inside_if	dot-without-line	notes@L7:dot:capture_drop#occ-4-149	captured-name-without-line
 lone-dots	learner/closures_fallback_moves_name	dot-without-line	full_name@L7:dot:closure_body_move	captured-name-without-line
-lone-dots	learner/closures_field_behind_mut_ref	dot-without-line	options@L9:dot:hold_end#occ-6-362	after-the-line-ended
-lone-dots	learner/closures_field_behind_mut_ref_break	dot-without-line	options@L8:dot:hold_end#occ-5-312	after-the-line-ended
+lone-dots	learner/closures_field_behind_mut_ref	dot-without-line	options@L9:dot:hold_end#occ-6-369	after-the-line-ended
+lone-dots	learner/closures_field_behind_mut_ref_break	dot-without-line	options@L8:dot:hold_end#occ-5-319	after-the-line-ended
 lone-dots	learner/closures_fnonce_in_branch	dot-without-line	names@L5:dot:closure_body_borrow	captured-name-without-line
 lone-dots	learner/closures_fnonce_in_branch	dot-without-line	names@L6:dot:closure_body_move	captured-name-without-line
 lone-dots	learner/closures_fnonce_in_branch	dot-without-line	names@L8:dot:capture_drop#occ-4-153	captured-name-without-line
@@ -777,8 +778,8 @@ lone-dots	learner/shadow_parse_guess	dot-without-line	guess₃@L9:dot:scope_end#
 lone-dots	learner/slices_array_of_strings	dot-without-line	names@L3:dot:note	value-on-its-way
 lone-dots	learner/slices_array_of_strings	dot-without-line	names@L4:dot:note	value-on-its-way
 lone-dots	learner/slices_array_of_strings	dot-without-line	names@L5:dot:note	value-on-its-way
-lone-dots	learner/slices_get_disjoint_swap	dot-without-line	left@L3:dot:delivery#occ-3-195	value-on-its-way
-lone-dots	learner/slices_sort_rest_behind_first	dot-without-line	leader@L4:dot:delivery#occ-4-229	value-on-its-way
+lone-dots	learner/slices_get_disjoint_swap	dot-without-line	left@L3:dot:delivery#occ-3-202	value-on-its-way
+lone-dots	learner/slices_sort_rest_behind_first	dot-without-line	leader@L4:dot:delivery#occ-4-243	value-on-its-way
 lone-dots	learner/slices_split_first_let_else	dot-without-line	arguments@L3:dot:delivery#occ-3-139	value-on-its-way
 lone-dots	learner/slices_split_first_let_else	dot-without-line	command@L3:dot:delivery#occ-3-138	value-on-its-way
 lone-dots	learner/threads_arc_clone_loop	dot-without-line	copy@L10:dot:closure_body_borrow	captured-name-without-line
@@ -885,7 +886,7 @@ lone-dots	maybe_held_if_1034	dot-without-line-or-words	w@L66:dot:branch	empty-fo
 lone-dots	maybe_held_then_exit_1533	dot-without-line-or-words	s@L7:dot:branch	empty-fork-dot
 lone-dots	maybe_held_then_exit_1533	dot-without-line-or-words	u@L33:dot:branch	empty-fork-dot
 lone-dots	move_evaluation_review	dot-without-line-or-words	s@b21_p7@L60:dot:mutable_borrow	value-on-its-way
-lone-dots	mut_ref_moved_in_arm_1416	dot-without-line	m@b8_p3@L45:dot:last_use#occ-8-806	after-the-line-ended
+lone-dots	mut_ref_moved_in_arm_1416	dot-without-line	m@b8_p3@L45:dot:last_use#occ-8-811	after-the-line-ended
 lone-dots	mut_ref_param_into_holder_1289	dot-without-line	r@b5_p0@L10:dot:hold_end#occ-5-228	after-the-line-ended
 lone-dots	mut_ref_param_into_holder_1289	dot-without-line	r@b6_p1@L14:dot:hold_end#occ-6-229	after-the-line-ended
 lone-dots	mut_ref_param_into_holder_1289	dot-without-line	r@b7_p2@L19:dot:hold_end#occ-7-230	after-the-line-ended
@@ -921,8 +922,8 @@ lone-dots	pattern_columns_lenders_1201_1222	dot-without-line	x@b8_p0@L30:dot:sco
 lone-dots	proof_reborrow_issues	dot-without-line	x@L11:dot:change#occ-9-156	after-the-line-ended
 lone-dots	proof_slot_alias	dot-without-line	second@b5_p1@L16:dot:last_use#occ-5-282	after-the-line-ended
 lone-dots	reassign_branch_value_1010	dot-without-line-or-words	u@L29:dot:branch_result	value-on-its-way
-lone-dots	reborrow_copy_in_match_arm_1527	dot-without-line	m@b4_p1@L31:dot:change#occ-4-1079	after-the-line-ended
-lone-dots	reborrow_copy_in_match_arm_1527	dot-without-line	m@b4_p1@L34:dot:change#occ-4-1080	after-the-line-ended
+lone-dots	reborrow_copy_in_match_arm_1527	dot-without-line	m@b4_p1@L31:dot:change#occ-4-1085	after-the-line-ended
+lone-dots	reborrow_copy_in_match_arm_1527	dot-without-line	m@b4_p1@L34:dot:change#occ-4-1086	after-the-line-ended
 lone-dots	reborrow_kinds	dot-without-line	rc@L22:dot:change#occ-3-284	after-the-line-ended
 lone-dots	ref_column_styles_1860	dot-without-line-or-words	q@L9:dot:static_borrow	value-on-its-way
 lone-dots	ref_copy_into_holder_1384	dot-without-line	tr@b3_p0@L12:dot:change#occ-3-615	after-the-line-ended
@@ -985,12 +986,12 @@ lone-dots	rv3_facts_review_1833	dot-without-line	x@b48_p7@L228:dot:capture_drop#
 lone-dots	rv3_facts_review_1833	dot-without-line-or-words	h@b13_p0.r@L50:dot:mutable_borrow	value-on-its-way
 lone-dots	rv3_facts_review_1833	dot-without-line-or-words	p@b27_p0.a@L125:dot:branch	empty-fork-dot
 lone-dots	rv3_facts_review_1833	dot-without-line-or-words	t@b34_p2.1@L168:dot:branch	empty-fork-dot
-lone-dots	rv3_facts_review_1854	dot-without-line	a@b23_p1@L78:dot:hold_end#occ-23-1377	after-the-line-ended
-lone-dots	rv3_facts_review_1854	dot-without-line	a@b3_p0@L9:dot:hold_end#occ-3-1375	after-the-line-ended
-lone-dots	rv3_facts_review_1854	dot-without-line	b@b3_p0@L9:dot:hold_end#occ-3-1376	after-the-line-ended
-lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L181:dot:change#occ-41-1374	after-the-line-ended
-lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L182:dot:hold_end#occ-41-1380	after-the-line-ended
-lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L183:dot:hold_end#occ-41-1381	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	a@b23_p1@L78:dot:hold_end#occ-23-1379	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	a@b3_p0@L9:dot:hold_end#occ-3-1377	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	b@b3_p0@L9:dot:hold_end#occ-3-1378	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L181:dot:change#occ-41-1376	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L182:dot:hold_end#occ-41-1382	after-the-line-ended
+lone-dots	rv3_facts_review_1854	dot-without-line	s@b41_p7@L183:dot:hold_end#occ-41-1383	after-the-line-ended
 lone-dots	rv3_facts_review_1854	dot-without-line-or-words	h@b16_p0.r@L51:dot:acquire	value-on-its-way
 lone-dots	rv3_facts_untracked_loans	dot-without-line	m@L61:dot:change#occ-13-568	after-the-line-ended
 lone-dots	rv3_facts_untracked_loans	dot-without-line	p@b3_p0@L9:dot:hold_end#occ-3-569	after-the-line-ended
@@ -1020,7 +1021,7 @@ lone-dots	rv3_issues/1801_else_if_no_final_else_join	dot-without-line-or-words	r
 lone-dots	rv3_issues/1801_else_if_no_final_else_join_b	dot-without-line-or-words	r@L7:dot:branch	empty-fork-dot
 lone-dots	rv3_m0_value_identity	dot-without-line	next@L27:dot:hold_end#occ-8-470	after-the-line-ended
 lone-dots	rv3_m0_value_identity	dot-without-line	r@b11_p2@L41:dot:delivery#occ-11-471	value-on-its-way
-lone-dots	rv3_part_loan_arms	dot-without-line	h.shared@L27:dot:loan_end#occ-13-996	after-the-line-ended
+lone-dots	rv3_part_loan_arms	dot-without-line	h.shared@L27:dot:loan_end#occ-13-1000	after-the-line-ended
 lone-dots	rv3_release_occurrences	dot-without-line	x@L39:dot:change#occ-7-315	after-the-line-ended
 lone-dots	rv3_transfer_destinations_tr1	dot-without-line	result@L40:dot:acquire	value-on-its-way
 lone-dots	rv3_transfer_destinations_tr1	dot-without-line	result@L41:dot:last_use#occ-14-582	after-the-line-ended
@@ -1056,7 +1057,7 @@ lone-dots	straight_display_windows_1966	dot-without-line	r@b15_p3@L67:dot:change
 lone-dots	struct_impl	dot-without-line	r@L20:dot:delivery#occ-9-102	value-on-its-way
 lone-dots	struct_literal_ref_unused_1310	dot-without-line	first2@L28:dot:change#occ-12-599	after-the-line-ended
 lone-dots	struct_literal_ref_unused_1310	dot-without-line	i5.p@L48:dot:static_borrow+acquire	value-on-its-way
-lone-dots	struct_update_after_return_1530	dot-without-line	r@L46:dot:change#occ-14-1509	after-the-line-ended
+lone-dots	struct_update_after_return_1530	dot-without-line	r@L46:dot:change#occ-14-1513	after-the-line-ended
 lone-dots	try_block_drops_1656	dot-without-line	element@L50:dot:branch_join+owner_go_out_of_scope	scope-end-without-line
 lone-dots	try_block_drops_1656	dot-without-line	in_loop@L41:dot:branch_join+owner_go_out_of_scope	scope-end-without-line
 lone-dots	try_in_loop_two_on_a_line	dot-without-line	items@L13:dot:ref_go_out_of_scope+conditional_release	scope-end-without-line
@@ -1085,7 +1086,7 @@ lone-dots	vfix14c_nc12_thread_spawn_move	dot-without-line	name@L8:dot:closure_bo
 lone-dots	vfix14c_nc12_thread_spawn_move	dot-without-line	name@L9:dot:capture_drop#occ-5-123	captured-name-without-line
 lone-dots	vfix2_list_append_cursor	dot-without-line	head@b6_p0@L13:dot:hold_end#occ-6-153	after-the-line-ended
 lone-dots	vfix2_loop_cursor_insert	dot-without-line	root@b7_p0@L19:dot:hold_end#occ-7-200	after-the-line-ended
-lone-dots	vfix2_tree_insert_cursor	dot-without-line	root@b7_p0@L18:dot:hold_end#occ-7-276	after-the-line-ended
+lone-dots	vfix2_tree_insert_cursor	dot-without-line	root@b7_p0@L18:dot:hold_end#occ-7-278	after-the-line-ended
 lone-dots	vfix6_exit_drop_after_short_circuit	dot-without-line	a@L35:dot:owner_go_out_of_scope	scope-end-without-line
 lone-dots	vfix6_exit_drop_after_short_circuit	dot-without-line	b@L35:dot:owner_go_out_of_scope	scope-end-without-line
 lone-dots	vfix6_exit_drop_after_short_circuit	dot-without-line	c@b10_p0@L20:dot:owner_go_out_of_scope	scope-end-without-line
