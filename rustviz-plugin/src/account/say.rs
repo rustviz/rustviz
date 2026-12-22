@@ -1302,10 +1302,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     // ---- states ------------------------------------------------------
 
     /// What a place holds, where it isn't simply its value.
-    fn contents_line(&self, st: &State, p: &PlaceId, col: &str, row: usize, spot: Spot) -> Option<Option<String>> {
+    fn contents_line(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Spot) -> Option<Option<String>> {
         let x = self.told_as(p.local, col);
-        let init = st.state.get(col)?;
-        if *init == Init::Departed { return None; }
+        let init = st.and_then(|st| st.state.get(col)).copied().unwrap_or(Init::Own);
+        if init == Init::Departed { return None; }
         let told = self.content(p, spot, row)?;
         // Words for one path's value, if it can't be used as it is.
         let words = |c: &Content| match c {
@@ -1328,7 +1328,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             Told::One(Content::Parts(q)) => {
                 let left: Vec<String> = self.facts.columns.iter().filter(|c| p.contains(&c.place) && c.place.projection.len() == p.projection.len() + 1)
-                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.lent.get(&c.name).is_none_or(Vec::is_empty)).map(|c| self.shown(&c.name)).collect();
+                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.is_none_or(|st| st.lent.get(&c.name).is_none_or(Vec::is_empty))).map(|c| self.shown(&c.name)).collect();
                 let rest = if left.is_empty() { String::new() } else { format!(" You can still use {}.", list(&left, "and")) };
                 Some(format!("{} moved out, so you can’t use {x} as a whole.{rest}", up(&list(&self.parts(q, spot.0), "and"))))
             }
@@ -1350,9 +1350,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// Who borrows a place, on every path here. `None`: nobody.
-    fn borrowed_line(&self, st: &State, p: &PlaceId, col: &str, row: usize, spot: Spot, end: usize) -> Option<Option<String>> {
+    fn borrowed_line(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Spot, end: usize) -> Option<Option<String>> {
         let x = self.told_as(p.local, col);
-        let lent: Vec<_> = st.lent.get(col).into_iter().flatten().filter(|l| self.loan(l.loan).is_some()).collect();
+        // (Without a sample here: every loan that restricts it somewhere. Which
+        // of them are there, the paths say.)
+        let mut lent: Vec<&crate::facts::Lent> = match st.filter(|st| st.state.contains_key(col)) {
+            Some(st) => st.lent.get(col).into_iter().flatten().collect(),
+            None => self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten()).filter(|l| l.kind != LentKind::Reserved).collect(),
+        };
+        let mut seen = BTreeSet::new();
+        lent.retain(|l| seen.insert(l.loan) && self.loan(l.loan).is_some());
         let reference = self.is_ref(p);
         let strong: Vec<_> = lent.iter().filter(|l| l.kind.is_exclusive()).copied().collect();
         let mut use_ = if strong.is_empty() { lent } else { strong.clone() };
@@ -1494,7 +1501,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.is_ref(p).then(|| self.noun(p)).flatten().map(|n| format!("{} is {}.", self.place(Some(p), "", rustc_middle::mir::START_BLOCK.start_location()), article(&n)))
     }
 
-    pub fn state(&self, st: &State, p: &PlaceId, col: &str, row: usize, spot: Option<Spot>, end: usize) -> Option<String> {
+    pub fn state(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Option<Spot>, end: usize) -> Option<String> {
         let x = self.told_as(p.local, col);
         let t = self.thing(p);
         let mutable = self.body.local_decls[p.local].mutability.is_mut();
@@ -1502,6 +1509,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             return self.line(end).map(|l| format!("{x} isn’t in scope until its let ends on L{l}."));
         }
         let spot = spot?;
+        if !self.facts.bindings.locals.contains_key(&p.local) && self.facts.kind != crate::facts::BodyKind::Closure {
+            if self.facts.iterators.iter().any(|i| i.storage == p.local) { return Some("The loop takes its items from this iterator.".into()); }
+            return p.projection.is_empty().then(|| up(&format!("{} holds {}.", super::place::name(&self.exact_place(p, spot.0)).replacen("the ", "this ", 1), article(&t)))).filter(|_| t != "value").map(|s| s.replacen("this ", "This ", 1));
+        }
         if let Some(s) = self.contents_line(st, p, col, row, spot)? { return Some(s); }
         if let Some(s) = self.borrowed_line(st, p, col, row, spot, end)? { return Some(s); }
         let reference = self.is_ref(p);

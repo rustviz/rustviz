@@ -144,11 +144,15 @@ impl Account<'_, '_> {
     }
 }
 
-fn cut_point(c: SegmentPoint) -> super::paths::Point {
-    match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to.block)) }
-}
 
 impl<'a> Account<'a, '_> {
+    fn cut_point(&self, c: SegmentPoint) -> super::paths::Point {
+        match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => { let (l, n) = self.edge(from, to); if n.is_some() { (l, n) } else { (from, None) } } }
+    }
+    /// (An edge can also lead to the next statement of the same block.)
+    fn edge(&self, from: Location, to: Location) -> Spot {
+        if from.statement_index < self.body[from.block].statements.len() { (to, None) } else { (from, Some(to.block)) }
+    }
     /// Several variables of one name can share a column: the one declared last.
     fn on_the_line<'p>(&self, places: &'p [PlaceId], line: usize) -> Option<&'p PlaceId> {
         let row = |p: &PlaceId| self.facts.bindings.declarations.iter().find(|(_, l)| **l == p.local).map(|(id, _)| { use crate::row_space::RowOf; self.tcx.row_of(self.tcx.hir_span(*id)).0 });
@@ -253,7 +257,7 @@ impl<'a> Account<'a, '_> {
             // The later one on the way: what the graph says, not the row.
             let later = best.as_ref().is_none_or(|b| {
                 if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
-                match (self.goes_on(cut_point(b.3), at, &[]), self.goes_on(cut_point(c), b.1, &[])) {
+                match (self.goes_on(self.cut_point(b.3), at, &[]), self.goes_on(self.cut_point(c), b.1, &[])) {
                     (true, false) => true,
                     // (In a loop: the line's own start comes first in the list.)
                     (true, true) => key.0 > b.0,
@@ -267,13 +271,16 @@ impl<'a> Account<'a, '_> {
         let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
         let first = rustc_middle::mir::START_BLOCK.start_location();
         // (No observation of its own: only a parameter's first line is sure.)
-        if best.is_none() && !(line == self.facts.first_line && column.iter().any(|c| (1..=self.body.arg_count).contains(&c.local.as_usize()))) {
+        let enters = line == self.facts.first_line && column.iter().any(|c| (1..=self.body.arg_count).contains(&c.local.as_usize()));
+        let start = m.path.to.first().map(|c| c.at).filter(|_| best.is_none() && !enters);
+        if best.is_none() && start.is_none() && !enters {
             return (None, None);
         }
-        let cut = best.map(|b| b.3).unwrap_or(SegmentPoint::Before(first));
+        // (A piece without a point of its own ends where the next begins.)
+        let cut = best.map(|b| b.3).or(start).unwrap_or(SegmentPoint::Before(first));
         let near: Spot = match cut {
             SegmentPoint::Before(l) => (l, None),
-            SegmentPoint::Edge { from, to } => (from, Some(to.block)),
+            SegmentPoint::Edge { from, to } => self.edge(from, to),
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
@@ -350,7 +357,7 @@ impl Account<'_, '_> {
 
     /// A piece of a line: what can be done with the value along it.
     fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> String {
-        if m.state.is_some_and(|s| s.waits) { return self.waiting(m, line, end).unwrap_or_default(); }
+        if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return w; } }
         let Some(p) = self.on_the_line(&column.places, line) else { return String::new() };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
         let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
@@ -358,13 +365,15 @@ impl Account<'_, '_> {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return "This line never runs.".into(); }
-        let (Some(st), Some(c)) = (state, known) else { return String::new() };
-        let text = self.state(st, p, &c.name, line, at, end).unwrap_or_default();
+        let name = known.map_or(self.told(column), |c| c.name.as_str());
+        let text = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if text.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
+        if text.is_empty() && m.kind == MarkKind::Bracket { return self.plainly(p).unwrap_or_default(); }
         // A bracket stands beside several rows: what it says has to hold on each.
         if m.kind == MarkKind::Bracket && end > line + 1 && !text.is_empty() {
             let same = self.points.range(line + 1..end).all(|(r, l)| {
                 let Some(at) = l.last().and_then(|l| self.next_of((*l, None)).first().copied()) else { return true };
-                self.state(st, p, &c.name, *r, Some((at, None)), end).is_none_or(|t| t == text)
+                self.state(state, p, name, *r, Some((at, None)), end).is_none_or(|t| t == text)
             });
             if !same { return self.plainly(p).unwrap_or_default(); }
         }
@@ -412,7 +421,7 @@ impl Account<'_, '_> {
         let text = self.tell(items, line);
         if !text.is_empty() { return text; }
         let from_call = !self.is_var(label);
-        if m.kind == MarkKind::Arrow && from_call && m.on != Some(End::Returned) {
+        if matches!(m.kind, MarkKind::Arrow | MarkKind::Function) && from_call && m.on != Some(End::Returned) {
             if m.to == Some(End::Caller) {
                 use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
                 let whole = self.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }

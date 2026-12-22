@@ -102,6 +102,33 @@ impl<'tcx> Account<'_, 'tcx> {
             _ => vec![],
         }
     }
+    /// `if let P = x && …`: one `let` of the chain, by its own outcome.
+    fn let_in_chain(&self, b: BasicBlock, to: BasicBlock, here: bool, on: &str) -> Option<String> {
+        let at = self.body.location_to_hir_id(self.body.terminator_loc(b));
+        let (l, chain) = std::iter::once((at, self.tcx.hir_node(at))).chain(self.tcx.hir_parent_iter(at)).take(8).find_map(|(id, n)| match n {
+            Node::Expr(e) => match e.kind { ExprKind::Let(l) => Some((l, id)), _ => None }, _ => None })?;
+        // Where the chain goes on: the rest of the condition, or the body.
+        let (_, whole) = self.tcx.hir_parent_iter(chain).find(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::If(..))))?;
+        let Node::Expr(e) = whole else { return None };
+        let ExprKind::If(cond, then, _) = e.kind else { return None };
+        let goes_on = |l: Location| { let s = self.body.source_info(l).span.source_callsite(); then.span.contains(s) || cond.span.contains(s) && s.lo() > l_end(self.tcx, chain) };
+        fn l_end(tcx: TyCtxt<'_>, id: HirId) -> rustc_span::BytePos { tcx.hir_span(id).hi() }
+        let mut at = to;
+        let mut matched = false;
+        for _ in 0..8 {
+            let end = self.body.terminator_loc(at);
+            // (The bindings are part of the match.)
+            if (0..=end.statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { matched = true; break; }
+            let [one] = graph::executable(self.body, at)[..] else { break };
+            at = one;
+        }
+        let verb = if matched { "matches" } else { "doesn’t match" };
+        Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
+            (Some(init), Some(pat)) if here => format!("When {init} {verb} {pat}, "),
+            (_, Some(pat)) => format!("When {pat} {verb}{on}, "),
+            _ => format!("When the let{on} {verb}, "),
+        })
+    }
     /// The rows of each arm of a branch, by its index.
     pub(super) fn arm_rows(&self, branch: HirId) -> Vec<(usize, std::ops::RangeInclusive<usize>)> {
         use crate::row_space::RowOf;
@@ -532,6 +559,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 // The way on from a `for` loop's hidden test that has an element.
                 if self.facts.switches.iter().any(|s| s.edge.switch.block == b && s.edge.successor != to
                     && s.branch.zip(s.arm).is_some_and(|(branch, index)| self.no_more(SourceArm { branch, index }))) { return Some("On each pass, ".into()); }
+                if let Some(s) = self.let_in_chain(b, to, here, &on) { return Some(s); }
                 // (A pattern's test isn't a condition: `(x, false)` says nothing by itself.)
                 let test = tcx.hir_node(self.body.location_to_hir_id(self.body.terminator_loc(b)));
                 if !matches!(test, Node::Expr(x) if x.span == self.body[b].terminator().source_info.span && tcx.typeck(x.hir_id.owner.def_id).expr_ty_opt(x).is_some_and(|t| t.is_bool())) { return None; }
