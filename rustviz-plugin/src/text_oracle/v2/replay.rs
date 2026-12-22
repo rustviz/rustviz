@@ -3839,6 +3839,25 @@ pub(super) fn audit(
             || lines[1..].iter().any(|r| !r["before_dot"].is_null()) {
             return Err("wrong position in shared tooltip");
         }
+        if lines.iter().any(|r|r["shared_frontier"]==true) {
+            let label=&head["cue"]["Frontier"]["label"];
+            let lead=head["label"].as_str().ok_or("missing frontier heading")?;
+            if head["shared_frontier"]==true || !head["arm"].is_null()
+                || !(label["ShortCircuit"].is_array() || label["Inner"].is_object() || label=="Wildcard")
+                || lead.is_empty() || !head["explain"].as_str().is_some_and(|s|s.starts_with(lead))
+                || !head["brief"].as_str().is_some_and(|s|s.starts_with(lead))
+                || lines.iter().skip(1).any(|q|!q["scope_anchor"].is_null()
+                    || ["body","arm","cue","node","panel"].iter().any(|&k|q[k]!=head[k])
+                    || if q["fact"]["kind"]=="CopyBehavior" {
+                        !q["label"].is_null() || !q["shared_frontier"].is_null()
+                    } else {
+                        q["shared_frontier"]!=true || !q["standalone"].is_array()
+                            || ["label","qualifier","brief_qualifier"].iter().any(|&k|q[k]!=head[k])
+                    })
+            {
+                return Err("different frontier on shared dot");
+            }
+        }
         if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
             // A later scope end on a conditional departure needs its
             // own visible qualifier, even on the identical MIR edge.

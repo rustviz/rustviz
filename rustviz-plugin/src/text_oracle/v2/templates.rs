@@ -616,6 +616,13 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             label: Some(ArmLabel::Pass(pass)),
             ..
         }) => return displayed_path(proof,Some(pass)),
+        Some(Cue::Frontier {
+            label: Some(ArmLabel::ShortCircuit(tests)), ..
+        }) => format!("When {} or {}, ", alternative(&tests[0])?, alternative(&tests[1])?),
+        Some(Cue::Frontier { label: Some(ArmLabel::Inner{yes:true,..}),.. }) =>
+            "In the inner if branch, ".into(),
+        Some(Cue::Frontier { label: Some(ArmLabel::Inner{yes:false,..}),.. }) =>
+            "In the inner else branch, ".into(),
         Some(Cue::Frontier { label: None, .. }) => unnamed(),
         Some(Cue::LiteralTest { value, .. }) => {
             format!("When the Boolean constant tests {value}, ")
@@ -783,6 +790,13 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
     })
 }
 fn conjunction(proof: &verify::Proven, terms: &[(String, String, Cue)], compact:bool, exhausted:Option<verify::NestedLoop>) -> Option<String> {
+    // The successful '?' prerequisites remain in the checked path.
+    // Explain the local reason the right operand is evaluated.
+    if proof.execution.lazy_rhs {
+        if let Some((_,_,Cue::Boolean{tested,value:false}))=terms.last(){
+            return Some(format!("When {} is false, ",tested.name))
+        }
+    }
     // The same central dot can carry both short-circuit exits.
     // Keep the earlier pattern test and *both* operand outcomes.
     if let [(_,_,Cue::Enum{choice,..}),
@@ -1128,6 +1142,9 @@ fn partial_temporary(proof: &verify::Proven, part: &str, dot: bool) -> (String, 
 }
 
 pub(super) fn sentence(proof:&verify::Proven, under_arm:bool) -> (String, String) {
+    // Sharing applies only on the primary dot. A related call,
+    // arrow or terminal needs the whole condition on its own.
+    let under_arm=under_arm || proof.execution.shared_frontier;
     if let Some(phrase)=&proof.execution.phrase{
         return phrase.words(proof,under_arm);
     }
@@ -2003,6 +2020,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (format!("{name} moves to the callable returned by {maker}. You can’t use {name}{until}."),
              format!("{name} moved to the callable returned by {maker}. Unusable{short}."))
         }
+        Consumed{source,recipient:None,replaced:false,macro_name:None,..}
+            if proof.execution.joined_payload && proof.execution.shared_frontier=>{
+                let text=format!("You can’t use {}.",source.name);
+                (text.clone(),text)
+            }
         Consumed{source,recipient,resource,mutable,replaced,macro_name,..}=>{
             let name=&source.name;
             let value=if *resource{"resource"}else{"value"};
@@ -3314,6 +3336,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             if proof.execution.before_reassignment.is_some()=>(
             format!("This is the last direct use of the current reference in {} before reassignment.",holder.name),
             format!("Last direct use of the current reference in {} before reassignment.",holder.name)),
+        DirectLimit{holder,limit:ReferenceLimitKind::Current,..}
+            if matches!(proof.cue(),Some(Cue::Frontier{label:Some(ArmLabel::ShortCircuit(_)),..}))=>(
+            format!("{}’s current reference is last used directly here.",holder.name),
+            format!("Last direct use of {}’s current reference.",holder.name)),
         DirectLimit{holder,limit:ReferenceLimitKind::Current,..}=>(
             format!("This is the last direct use of the current reference in {}.",holder.name),
             format!("Last direct use of the current reference in {}.",holder.name)),
@@ -4902,6 +4928,10 @@ fn handoff(d: &Delivery, proof:&verify::Proven) -> (String, String) {
                     format!("Reborrow the value moved from {name} for {target}."))
             }
             if matches!(d.parcel,Some(Parcel::Pending{..})){
+                if proof.execution.joined_payload {
+                    let text=format!("{name} moves into {target}.");
+                    return (text.clone(),text)
+                }
                 return (format!("Rust moves {name}. If the assignment completes, its value goes to {target}."),
                     format!("Move {name} for a possible assignment to {target}."))
             }
@@ -5914,6 +5944,51 @@ fn introduced_reference(start: &verify::Proven, handoff: &verify::Proven) -> boo
         && (delivery.components.is_empty()
             || matches!(delivery.components.as_slice(), [Component::Field { field, .. }]
                 if field.parse::<usize>().is_err()))
+}
+
+pub(super) fn shared_lazy_heading(lines:&mut [verify::Proven]) {
+    let mut marks=BTreeMap::<usize,Vec<usize>>::new();
+    for p in lines.iter() {
+        if matches!(p.cue(),Some(Cue::Frontier{label:Some(ArmLabel::ShortCircuit(_)
+            |ArmLabel::Inner{..}|ArmLabel::Wildcard),..})) {
+            marks.entry(p.node()).or_default();
+        }
+    }
+    if marks.is_empty(){return}
+    for (i,p) in lines.iter().enumerate(){
+        if let Some(ids)=marks.get_mut(&p.node()){ids.push(i)}
+    }
+    // A receiver's last direct use can precede the call on the same
+    // dot. A store and its destination can also share a dot. State
+    // the common heading once, only with the identical two entrances
+    // proved for every constituent, including the call's return.
+    for ids in marks.values() {
+        let [head, rest @ ..] = ids.as_slice() else {continue};
+        let first=&lines[*head];
+        if matches!(first.fact(), Fact::DirectLimit{..} | Fact::Store{..} | Fact::Consumed{..} | Fact::Handoff{..} | Fact::Borrow{..})
+            && first.arm().is_none() && !first.execution.continuation
+            && prefix(first).is_some()
+            && rest.iter().all(|&j| lines[j].cue()==first.cue()
+                 && lines[j].domain().body==first.domain().body
+                 && (matches!(lines[j].fact(),Fact::CopyBehavior{..}) || prefix(&lines[j])==prefix(first))
+                 && lines[j].arm()==first.arm()) {
+            let paired=if let Fact::Handoff{delivery:d}=first.fact(){
+                first.execution.joined_payload && rest.iter().all(|&j| {
+                    lines[j].domain().witness==first.domain().witness
+                        && matches!(lines[j].fact(),Fact::Consumed{source,..}
+                            |Fact::CopyBehavior{subject:source,copy:false,..}
+                            if matches!(&d.origin,ItemOrigin::Binding{place,..} if place.id==source.id))
+                })
+            }else{false};
+            for &j in rest {
+                if matches!(lines[j].fact(),Fact::CopyBehavior{..}){continue}
+                lines[j].execution.shared_frontier=true;
+                if paired && matches!(lines[j].fact(), Fact::Consumed{..}){
+                    lines[j].execution.joined_payload=true;
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn combine(lines:&mut [verify::Proven]){

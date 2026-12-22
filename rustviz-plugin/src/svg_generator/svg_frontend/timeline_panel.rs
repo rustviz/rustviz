@@ -909,8 +909,18 @@ fn compute_column_layout<'a>(
             }
         }
     }
-    for (_fn_line, hashes) in by_fn.iter() {
-        let mut x: i64 = 0; // reset per fn
+    // If two functions share a source row, the next header is
+    // already visible at the end of the first function's timeline.
+    // Reserve disjoint column intervals on that boundary. In every
+    // other case the new function can start at the left as usual.
+    let mut boundary = BTreeMap::<usize, i64>::new();
+    let starts = &visualization_data.fn_source_lines;
+    for hashes in by_fn.values() {
+        // Panel rows can be shifted by arrow lanes. Compare source
+        // lines on both sides, before the panel's inserted rows.
+        let mut x = hashes.iter()
+            .filter_map(|h| boundary.get(&starts.get(h)?.line))
+            .copied().max().unwrap_or(0);
         let mut owner: i64 = -1;
         let mut owner_x: i64 = 0;
         let mut last_x: i64 = 0;
@@ -1037,6 +1047,14 @@ fn compute_column_layout<'a>(
             structs_info.structs.push((owner, owner_x, last_x, owner_half, last_half));
         }
         max_x = cmp::max(max_x, x);
+        if crate::text_oracle::v2::enabled() {
+            for body in bodies.iter().filter(|b| b.closing_line > b.fn_line &&
+                hashes.iter().any(|h| starts.get(h).is_some_and(|start| start.body == b.function.body))) {
+                let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
+                let prior = boundary.entry(body.closing_line).or_default();
+                *prior = (*prior).max(edge + LABEL_GAP);
+            }
+        }
     }
 
     (resource_owners_layout, (max_x as i32) + 100)

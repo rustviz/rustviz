@@ -120,6 +120,12 @@ enum ArmLabel {
     Else,
     Wildcard,
     Pass(Box<Cue>),
+    ShortCircuit(Box<[Cue; 2]>),
+    Inner {
+        expression: u32,
+        yes: bool,
+        tests: Box<[Cue; 2]>,
+    },
 }
 
 struct Demand {

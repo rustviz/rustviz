@@ -239,6 +239,9 @@ pub(super) struct LoopJoin {
 #[derive(Default)]
 pub(super) struct Execution {
     pub copy_again: Option<Location>,
+    pub lazy_rhs: bool,
+    pub joined_payload: bool,
+    pub shared_frontier: bool,
     break_plan: Option<Box<break_inputs::Branch>>,
     pub pattern_loan: Option<Box<PatternLoan>>,
     book_scope: Option<Box<book_scope::Candidate>>,
@@ -654,6 +657,7 @@ struct Compiler<'a, 'tcx> {
     // key includes all lane stops, exclusions and paths. It contains
     // only traversal results, never a permission or a loan conclusion.
     samples: std::cell::RefCell<BTreeMap<MarkWitness,Option<(BTreeSet<Location>,SpanProof)>>>,
+    phases: std::cell::RefCell<BTreeMap<usize, BTreeMap<Location, state::Phase>>>,
     uses: binding::Uses<'tcx>,
     tcx: TyCtxt<'tcx>,
     mir: &'tcx Body<'tcx>,
@@ -1063,6 +1067,7 @@ pub(super) fn prove<'tcx>(
         rows: extra.rows,
         extents: if extra.timeline {attachment::Extents::read(tcx.hir_body_owned_by(body))} else {Default::default()},
         samples: Default::default(),
+        phases: Default::default(),
         uses:binding::Uses::read(tcx,mir),
         input_scope: Default::default(),
         capture_inputs,
@@ -1942,7 +1947,7 @@ pub(super) fn prove<'tcx>(
             *usage=Some(BorrowUse::Guard{slot,binding});
         }
     }
-    state.conflicts(&c,requests,&mut out,nodes,extra.rows);
+    state.conflicts(&mut c,requests,&mut out,nodes,extra.rows);
     state.occupancy(&mut c,requests,&mut out,nodes,extra);
     // Include the incoming restrictions, initialization and scope
     // drops before separating strokes on opposite sides of a dot.
@@ -1977,7 +1982,7 @@ pub(super) fn prove<'tcx>(
     c.continuations(&mut out,extra.rows);
     c.byte_view_ends(&mut out);
     state.loop_carriers(&c, &mut out, nodes);
-    state.check_restrictions(&c,&mut out,gaps,extra.rows,nodes);
+    state.check_restrictions(&c,&mut out,gaps,extra.rows,nodes,requests);
     // A borrow whose only consumer is a call can identify the actual
     // recipient even in a closure or coroutine body, where there need
     // not be a separately drawn argument arrow.

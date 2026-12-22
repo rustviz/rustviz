@@ -211,24 +211,34 @@ fn continuation_success_path_and_delayed_receipt() {
     for row in ["6", "10"] {
         let staged = point("result", row);
         let key = format!("result@L{row}:dot:staged_init");
-        let receipt = tree.descendants().find(|n| {
-            n.attribute("data-rv-id") == Some(key.as_str())
-        }).unwrap();
+        let receipt = tree
+            .descendants()
+            .find(|n| n.attribute("data-rv-id") == Some(key.as_str()))
+            .unwrap();
         assert_eq!((stem.0 - staged.0).abs(), 18.);
-        let joins = tree.descendants().filter(|n| {
-            if !n.has_tag_name("line")
-                || n.attribute("data-hash") != receipt.attribute("data-hash")
-                || n.attribute("class") != Some("hollow")
-                || n.has_attribute("data-rv-id")
-                || !n.attribute("style").is_some_and(|s| {
-                    s.contains("pointer-events: none") && s.contains("stroke-dasharray: 4 4")
-                }) { return false }
-            let (x, y) = (coord(*n, "x1"), coord(*n, "y1"));
-            let (u, v) = (coord(*n, "x2"), coord(*n, "y2"));
-            (4.0..5.4).contains(&(x - staged.0).hypot(y - staged.1))
-                && staged.1 < y && y < v && v < staged.1 + 19.
-                && (u - stem.0).abs() == 1.75 && (u - stem.0) * (staged.0 - stem.0) > 0.
-        }).count();
+        let joins = tree
+            .descendants()
+            .filter(|n| {
+                if !n.has_tag_name("line")
+                    || n.attribute("data-hash") != receipt.attribute("data-hash")
+                    || n.attribute("class") != Some("hollow")
+                    || n.has_attribute("data-rv-id")
+                    || !n.attribute("style").is_some_and(|s| {
+                        s.contains("pointer-events: none") && s.contains("stroke-dasharray: 4 4")
+                    })
+                {
+                    return false;
+                }
+                let (x, y) = (coord(*n, "x1"), coord(*n, "y1"));
+                let (u, v) = (coord(*n, "x2"), coord(*n, "y2"));
+                (4.0..5.4).contains(&(x - staged.0).hypot(y - staged.1))
+                    && staged.1 < y
+                    && y < v
+                    && v < staged.1 + 19.
+                    && (u - stem.0).abs() == 1.75
+                    && (u - stem.0) * (staged.0 - stem.0) > 0.
+            })
+            .count();
         assert_eq!(joins, 2);
     }
     // A miter extends one side of the bend and shortens the other.
@@ -5608,3 +5618,167 @@ fn terminal_path_staged_operand() {
         },
     );
 }
+
+fn decision_point(d: &Document<'_>, key: &str) -> (f64, f64) {
+    let n = port_id(d, key)
+        .descendants()
+        .find(|n| n.has_tag_name("circle"))
+        .unwrap();
+    (coord(n, "cx"), coord(n, "cy"))
+}
+fn decision_bridge(d: &Document<'_>, a: (f64, f64), b: (f64, f64)) {
+    assert!(
+        d.descendants().any(|n| n.has_tag_name("line")
+            && n.has_attribute("x1")
+            && (coord(n, "x1") - a.0).hypot(coord(n, "y1") - a.1) < 3.
+            && (coord(n, "x2") - b.0).hypot(coord(n, "y2") - b.1) < 3.
+            && !n.has_attribute("data-rv-id")),
+        "no connector from {a:?} to {b:?}"
+    );
+}
+#[test]
+fn decision_path_body_end_before_next() {
+    inspect_turn(
+        "body_end",
+        include_str!(
+            "../../../rustviz-plugin/tests/rv3_issues/1773_fn_starts_on_previous_fn_end.rs"
+        ),
+        |d| {
+            for (suffix, enter) in [
+                ("", "init_ref_param"),
+                (".a", "acquire"),
+                (".b", "move+acquire"),
+            ] {
+                let end =
+                    decision_point(d, &format!("ff@b6_p0{suffix}@L7:dot:owner_go_out_of_scope"));
+                let start = decision_point(d, &format!("ff@b7_p1{suffix}@L7:dot:{enter}"));
+                assert_eq!(end.1, start.1);
+                assert!(end.0 + 32. <= start.0);
+                let first = decision_point(d, "ff@b7_p1@L7:dot:init_ref_param");
+                assert!(end.0 + 42. <= first.0);
+                if suffix != ".a" {
+                    let prior = port_id(d, &format!("ff@b6_p0{suffix}@L6-7:line:full_privilege"));
+                    assert!(prior
+                        .descendants()
+                        .filter(|n| n.has_attribute("y2"))
+                        .any(|n| (coord(n, "y2") - end.1).abs() < 1.));
+                }
+            }
+        },
+    );
+}
+#[test]
+fn decision_path_moved_payload() {
+    inspect_turn(
+        "moved_payload",
+        include_str!(
+            "../../../rustviz-plugin/tests/edition2024/scrutinee_temp_split_chain_1386.rs"
+        ),
+        |d| {
+            let origin = decision_point(d, "(temporary)@b5_p1@L17:dot:move");
+            let arrow = port_id(d, "(temporary)@b5_p1>s@b5_p1@L17:arrow:move");
+            let edge = arrow
+                .descendants()
+                .find(|n| n.has_tag_name("polyline"))
+                .unwrap();
+            let mut points = edge
+                .attribute("points")
+                .unwrap()
+                .split_whitespace()
+                .map(|x| x.parse::<f64>().unwrap());
+            let p = (points.next().unwrap(), points.next().unwrap());
+            assert!((p.0 - origin.0).hypot(p.1 - origin.1) < 8.);
+        },
+    );
+}
+#[test]
+fn decision_path_skipped_after_call() {
+    inspect_turn(
+        "skipped_after_call",
+        include_str!("../../../rustviz-plugin/tests/edition2024/chain_multiline_split_1291.rs"),
+        |d| {
+            let from = decision_point(d, "c@b6_p1@L30:dot:mutable_reacquire");
+            let to = decision_point(d, "c@b6_p1@L30:dot:conditional_release");
+            decision_bridge(d, from, (to.0, to.1 + 16.));
+        },
+    );
+}
+#[test]
+fn decision_path_guard_keeps_store() {
+    inspect_turn(
+        "guard_keeps_store",
+        include_str!("../../../rustviz-plugin/tests/guard_stores_borrow_1769.rs"),
+        |d| {
+            let from = decision_point(d, "guard_t@L13:dot:static_lend");
+            let to = decision_point(d, "guard_t@L14:dot:branch_join");
+            decision_bridge(d, (from.0, to.1 - 16.), to);
+        },
+    );
+}
+#[test]
+fn decision_path_either_guard() {
+    inspect_turn(
+        "either_guard",
+        include_str!("../../../rustviz-plugin/tests/rv3_1954_inline_calls.rs"),
+        |d| {
+            let from = decision_point(
+                d,
+                "f@b22_p1@L54:dot:static_lend+static_die+static_reacquire",
+            );
+            let to = decision_point(d, "f@b22_p1@L55:dot:guard_fail");
+            decision_bridge(d, (from.0, to.1 - 16.), to);
+        },
+    );
+}
+#[test]
+fn decision_path_or_match_exit() {
+    inspect_turn(
+        "or_match_exit",
+        include_str!(
+            "../../../rustviz-plugin/tests/or_pattern_let_else_struct_different_places.rs"
+        ),
+        |d| {
+            let end = decision_point(d, "t@L4:dot:exit_path_scope_end");
+            let join = decision_point(d, "t@L5:dot:branch_join");
+            decision_bridge(d, (end.0 + 18., end.1), join);
+        },
+    );
+}
+#[test]
+fn decision_path_both_patterns_call() {
+    inspect_turn(
+        "both_patterns_call",
+        include_str!("../../../rustviz-plugin/tests/rv3_1957_shared_payload_swap.rs"),
+        |d| {
+            for label in ["left@b16_p4", "right@b16_p3"] {
+                let call = decision_point(
+                    d,
+                    &format!("{label}@L86:dot:mutable_lend+mutable_reacquire"),
+                );
+                let path = port_id(
+                    d,
+                    &format!("{label}@L85-88:branch_line:partial_privilege_gray"),
+                );
+                let poly = path
+                    .descendants()
+                    .find(|n| n.has_tag_name("polygon"))
+                    .unwrap();
+                let (x, y) = poly
+                    .attribute("points")
+                    .unwrap()
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .split_once(',')
+                    .unwrap();
+                assert!(
+                    (x.parse::<f64>().unwrap() - call.0).hypot(y.parse::<f64>().unwrap() - call.1)
+                        < 3.
+                );
+            }
+        },
+    );
+}
+
+#[path = "geometry_routes/guard_attempt.rs"]
+mod guard_attempt;

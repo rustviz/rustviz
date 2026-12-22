@@ -585,6 +585,8 @@ pub(super) fn emit<'tcx>(
         marks::consecutive_calls(&nodes, &mut log.printed[first..]);
         verify::receiver_order::shared_calls(&nodes, &mut log.printed, first);
         verify::short_guard::continuations(&mut log.printed, first)?;
+        // Receiver order decides which proof introduces the heading.
+        templates::shared_lazy_heading(&mut log.printed[first..]);
     }
     // One arm heading can scope an entire mark. Never infer shared
     // scope from identical prose, or across an intervening other
@@ -709,9 +711,10 @@ fn record<'a>(
     let witness = encoded.entry((d.body.def_index(), &d.witness))
         .or_insert_with(|| format!("{:?}", d.witness)).as_str();
     let label = templates::prefix(p);
+    let shared=anchor.is_some() || p.execution.shared_frontier;
     let short_label=label.as_deref().map(|s|templates::brief_prefix(p,s));
     let (explain, short) = templates::sentence(p,anchor.is_some());
-    let start=if anchor.is_some(){0}else{range[0]};
+    let start=if shared{0}else{range[0]};
     let mut row=json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":witness,
@@ -728,8 +731,11 @@ fn record<'a>(
             "completion":p.execution.completion.as_ref().map(|q|json!({
                 "fact":q.fact(),"witness":format!("{:?}",q.domain().witness),"body":q.domain().body.def_index(),
                 "evidence":q.evidence()})),
-            "phrase":p.execution.phrase,"brief_qualifier":short_label.map(|s|if anchor.is_some(){[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
-    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
+            "phrase":p.execution.phrase,"brief_qualifier":short_label.map(|s|if shared{[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
+    if p.execution.shared_frontier {row["shared_frontier"]=json!(true)}
+    if p.execution.joined_payload {row["joined_payload"]=json!(true)}
+    if p.execution.shared_frontier ||
+        matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
         (p.execution.phrase.is_some() && matches!(p.fact(),Fact::Activate{..}|Fact::End{..})) || anchor.is_some(){
         row["standalone"]=json!(templates::hover(p));
     }

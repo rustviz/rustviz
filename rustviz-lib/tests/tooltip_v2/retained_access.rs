@@ -1472,3 +1472,313 @@ fn new_receiver_conflicts_before_the_later_print() {
         },
     );
 }
+
+#[test]
+fn closure_construction_conflicts_before_the_later_call() {
+    // A read of c2 compiles after L17 but gives E0499 after L18,
+    // even though c3 is never called. c3 is still usable after L18.
+    draw(
+        "conflicting_capture",
+        include_str!("../../../rustviz-plugin/tests/edition2024/rv3_1969_00101.rs"),
+        |doc| {
+            for (holder, span, conflict, trigger) in [
+                ("c2", "17-23", 18, "c3@L18:dot:mutable_borrow+acquire+mutable_die"),
+                ("c3", "18-23", 19, "s3@L19:dot:mutable_lend+mutable_reacquire"),
+            ] {
+                let id = format!("{holder}@L{span}:line:full_privilege");
+                let rail = mark(doc, &id);
+                let statement = format!("{holder} stays initialized. You can’t use {holder} after the mutable borrow of s3 on L{conflict}. That would keep s3 mutably borrowed");
+                assert_eq!(rail.attribute(TEXT).unwrap(), format!("{statement} across that mutable borrow."));
+                assert_eq!(rail.attribute(BRIEF).unwrap(), format!("{statement}."));
+                let y = |node: Node<'_, '_>, key| node.attribute(key).unwrap().parse::<u32>().unwrap();
+                let length = y(rail, "y2") - y(rail, "y1");
+                let before = y(mark(doc, trigger), "cy") - y(rail, "y1");
+                let style = rail.attribute("style").unwrap();
+                let pattern: Vec<u32> = style.split_once("stroke-dasharray: ").unwrap().1
+                    .trim_end_matches(';').split_whitespace().map(|v| v.parse().unwrap()).collect();
+                assert_eq!(pattern[0], before);
+                assert!(pattern[1..].iter().all(|&v| v == 4));
+                assert_eq!(pattern.len() % 2, 0);
+                assert!(pattern.iter().sum::<u32>() >= length);
+            }
+        },
+    );
+}
+
+fn active_loan(source: &str, fixture: &str, strokes: &[(&str, &str, &str)]) {
+    draw(fixture, source, |doc| {
+        for &(id, origin, exclusion) in strokes {
+            words(doc, id, |s| {
+                s.contains(origin)
+                    && s.contains(exclusion)
+                    && !s.contains("planned")
+                    && !s.contains("reserved")
+            })
+        }
+    });
+}
+
+// The first call returns on another arm. Its loan can reach the MIR
+// return block but never the second call on this lane.
+#[test]
+fn joined_loan_get_or_insert() {
+    active_loan(
+        include_str!("joined/s01.rs"),
+        "joined_loan_get_or_insert",
+        &[("m@b4_p0@L5-6:line:revoked_privilege", "L5", "can’t access")],
+    );
+}
+
+#[test]
+fn joined_loan_return_field() {
+    active_loan(
+        include_str!("joined/s02.rs"),
+        "joined_loan_return_field",
+        &[("s@b6_p0.a@L5-6:line:revoked_privilege", "L5", "can’t access")],
+    );
+}
+
+// In these cases the branch where no borrow was issued does not
+// restore the permission to read on the joined continuation.
+#[test]
+fn joined_loan_optional_receiver() {
+    active_loan(
+        include_str!("joined/t01.rs"),
+        "joined_loan_optional_receiver",
+        &[("m@L6-9:line:revoked_privilege", "L6", "can’t use it directly")],
+    );
+}
+
+#[test]
+fn joined_loan_on_break_and_exit() {
+    active_loan(
+        include_str!("joined/t05.rs"),
+        "joined_loan_on_break_and_exit",
+        &[
+            ("s@L7-9:branch_line:revoked_privilege", "L7", "can’t use s directly"),
+            ("s@L7-9:branch_line:revoked_privilege#2", "L7", "can’t use s directly"),
+            ("s@L7-9:branch_line:revoked_privilege#3", "L7", "can’t use s directly"),
+            ("s@L7-9:branch_line:revoked_privilege/line", "L7", "can’t use s directly"),
+            ("s@L7-9:branch_line:revoked_privilege#2/line", "L7", "can’t use s directly"),
+            ("s@L7-9:branch_line:revoked_privilege#3/line", "L7", "can’t use s directly"),
+            ("s@L9-12:line:revoked_privilege", "L7", "can’t use it directly"),
+        ],
+    );
+}
+
+#[test]
+fn joined_loan_conditional_assignment() {
+    active_loan(
+        include_str!("joined/u02.rs"),
+        "joined_loan_conditional_assignment",
+        &[("name@L5-8:line:revoked_privilege", "L5", "can’t use it directly")],
+    );
+}
+
+#[test]
+fn joined_loan_branch_activation() {
+    // x.slot() has run on the branch borrowing x. The other arm
+    // borrows y and cannot make this a reservation of x.
+    active_loan(
+        include_str!("../../../rustviz-plugin/tests/rv3_facts_review_1833.rs"),
+        "joined_loan_branch_activation",
+        &[("x@b44_p5@L208-209:line:revoked_privilege", "L208", "can’t use it directly")],
+    );
+}
+
+#[test]
+fn joined_loan_later_store() {
+    // The unconditional replacement has already dropped whichever
+    // H arrived. A move here conflicts with the L12 reference.
+    draw(
+        "joined_loan_later_store",
+        include_str!("../../../rustviz-plugin/tests/rv3_1916_drop_holder_merge.rs"),
+        |doc| {
+            words(doc, "a@L12-14:line:partial_privilege", |s| {
+                s.contains("L12’s immutable borrow of a")
+                    && s.contains("can’t move it")
+                    && !s.contains("L10")
+            });
+        },
+    );
+}
+
+#[test]
+fn joined_loan_static_arms() {
+    // E0505 at these cuts even though the guard or pattern cannot
+    // take the ordinary execution path from the borrow to the move.
+    for (name, source, id, loan) in [
+        (
+            "guarded_shared",
+            include_str!("../../../rustviz-plugin/tests/match_guard_assigns_ref_603.rs"),
+            "s@L13-14:branch_line:partial_privilege",
+            "L7’s immutable borrow of s",
+        ),
+        (
+            "guarded_call",
+            include_str!("../../../rustviz-plugin/tests/match_guard_assigns_call_ref_1068.rs"),
+            "v@b4_p1@L17-18:branch_line:partial_privilege",
+            "L11’s immutable borrow of v",
+        ),
+    ] {
+        draw(name, source, |doc| {
+            words(doc, id, |s| {
+                s.contains(loan) && s.contains("can’t move it")
+                    && (s.contains("even here") || s.contains("still counts"))
+            });
+        });
+    }
+    draw(
+        "static_field_loan",
+        include_str!("../../../rustviz-plugin/tests/rv3_part_loan_titles.rs"),
+        |doc| {
+            for id in ["p@b20_p2.0@L27-28:line:partial_privilege", "p@b20_p2@L27-28:line:partial_privilege"] {
+                words(doc, id, |s| {
+                    s.contains("L27’s") && s.contains("unreachable")
+                        && s.contains("immutable borrow of p.0") && s.contains("can’t move it")
+                });
+            }
+        },
+    );
+}
+
+#[test]
+fn lazy_condition_reborrow_and_repoint() {
+    draw("lazy_condition_reborrow", include_str!("joined/disjunction.rs"), |doc| {
+        for id in [
+            "r@L4:dot:mutable_lend+mutable_die+mutable_reacquire",
+            "r@L5:dot:mutable_borrow+acquire",
+            "r@L4:call:pass_by_mutable_reference",
+            "x.0@L4:dot:mutable_reacquire",
+            "y.0>r@L5:arrow:mutable_borrow",
+            "y.0@L5:dot:mutable_lend",
+        ] {
+            words(doc, id, |s| {
+                s.starts_with("When b is true or a is true, ")
+                    && s.matches("When ").count() == 1
+                    && s.split_whitespace().count() <= 25
+            });
+        }
+        words(doc, "r@L4:dot:mutable_lend+mutable_die+mutable_reacquire", |s| {
+            s.contains("current reference") && s.contains("push_str") && s.contains("return")
+        });
+    });
+}
+
+#[test]
+fn lazy_condition_negated_right_switch() {
+    draw("lazy_condition_negated", include_str!("joined/negated_disjunction.rs"), |doc| {
+        for id in [
+            "r@L7:dot:mutable_lend+conditional_release",
+            "r@L7:call:pass_by_mutable_reference",
+        ] {
+            words(doc, id, |s| {
+                s.starts_with("When a is true or b is false, ") && s.contains("push")
+            });
+        }
+        words(doc, "b@L7:dot:duplicate", |s| s.starts_with("When a is false, "));
+        words(doc, "a@L7:dot:duplicate", |s| !s.contains("When "));
+    });
+}
+
+fn lazy_operand(fixture: &str, src: &str) {
+    draw(fixture, src, |doc| {
+        let a = mark(doc, "a@L4:dot:duplicate");
+        assert_eq!(a.attribute(TEXT), Some("When b is false, this copies the value in a."));
+        assert_eq!(a.attribute(BRIEF), Some("When b is false, copy from a."));
+        words(doc, "b@L4:dot:duplicate", |s| s.contains("two ? operations succeed"));
+    });
+}
+
+#[test]
+fn lazy_condition_box_right_operand() {
+    lazy_operand("lazy_condition_box", include_str!("joined/box_right_operand.rs"));
+}
+
+#[test]
+fn lazy_condition_vector_right_operand() {
+    lazy_operand("lazy_condition_vector", include_str!("joined/vector_right_operand.rs"));
+}
+
+#[test]
+fn lazy_condition_nested_if_move() {
+    draw("inner_if", include_str!("joined/inner_if.rs"), |doc| {
+        words(doc, "x@L2:dot:move+branch_join", |s| {
+            s.starts_with("In the inner if branch, x moves into the Some payload of z. You can’t use x.")
+                && s.contains("Copy")
+                && s.matches("branch, ").count() == 1
+                && s.split_whitespace().count() <= 25
+        });
+    });
+}
+
+#[test]
+fn lazy_condition_nested_else_move() {
+    draw("inner_else", include_str!("joined/inner_else.rs"), |doc| {
+        words(doc, "y@L2:dot:move+branch_join", |s| {
+            s.starts_with("In the inner else branch, y moves into the Some payload of z. You can’t use y.")
+                && s.contains("Copy")
+                && s.matches("branch, ").count() == 1
+                && s.split_whitespace().count() <= 25
+        });
+    });
+}
+
+#[test]
+fn lazy_condition_false_move() {
+    draw("lazy_drop", include_str!("../../../rustviz-plugin/tests/p4_arm_review.rs"), |doc| {
+        words(doc, "y@b5_p0@L8:dot:move+branch_join", |s| {
+            s.starts_with("When a is false or b is false, y")
+                && s.contains("drop") && s.contains("Copy") && s.matches("When ").count() == 1
+        });
+    });
+}
+
+#[test]
+fn lazy_condition_guarded_move() {
+    draw("guarded_drop", include_str!("../../../rustviz-plugin/tests/p4_arm_review.rs"), |doc| {
+        words(doc, "other@L45:dot:move+branch_join", |s| {
+            s.starts_with("In the _ arm, other")
+                && s.contains("drop") && s.contains("Copy") && s.matches("_ arm, ").count() == 1
+        });
+    });
+}
+
+// The L9 arm makes &*p an E0502 after the join. The other arm's
+// shared borrow cannot establish the strongest restriction there.
+#[test]
+fn joined_loan_different_kinds() {
+    active_loan(
+        include_str!("../../../rustviz-plugin/tests/aggregate_operand_loans_1657.rs"),
+        "joined_loan_different_kinds",
+        &[("p@b17_p0@L12-13:line:revoked_privilege", "mutable borrow", "can’t use *p through p")],
+    );
+}
+
+// The receiver is already activated on success before the ? switch.
+#[test]
+fn joined_loan_lookup_try() {
+    active_loan(
+        include_str!("joined/lookup_try.rs"),
+        "joined_loan_lookup_try",
+        &[
+            ("m@b4_p0@L3-4:line:revoked_privilege", "L3", "can’t access"),
+            ("m@b4_p0@L4-5:line:revoked_privilege", "L3", "can’t access"),
+        ],
+    );
+}
+
+// u.age is still readable. Both u and u.name must identify u.name
+// as the source of the exclusive borrow.
+#[test]
+fn joined_loan_field_and_owner() {
+    active_loan(
+        include_str!("joined/field_and_owner.rs"),
+        "joined_loan_field_and_owner",
+        &[
+            ("u@L8-9:line:revoked_privilege", "L8’s mutable borrow of u.name", "can’t use it directly"),
+            ("u@L9-10:line:revoked_privilege", "L8’s mutable borrow of u.name", "can’t use it directly"),
+            ("u.name@L8-10:line:revoked_privilege", "L8’s mutable borrow of u.name", "can’t use it directly"),
+        ],
+    );
+}

@@ -3734,6 +3734,10 @@ fn after_let_else(
 mod continuations;
 mod break_routes;
 mod fork_paths;
+#[path = "decision_paths.rs"]
+mod decision_paths;
+#[path = "skipped_moves.rs"]
+mod skipped_moves;
 
 /// Stage 2j: draws fork/join geometry (slanted arms, inactive arm segments,
 /// branch-join connectors, and stop bars) for every forked branch of the column.
@@ -7091,7 +7095,7 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
 /// contract censuses, and renders all `GivenArrow`s.
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
-    arrows: ModelArrows,
+    mut arrows: ModelArrows,
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
 ) -> (i64, i32) {
     let RenderState {
@@ -7197,9 +7201,11 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
+    decision_paths::connect(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &mut arrows);
     let plain_ends = fork_paths::terminals(&pending_dots, &mut pending_strokes, &mut strokes, width, bodies);
     fork_paths::separate(&mut pending_dots, &mut pending_strokes, &mut strokes, width);
     fork_paths::junctions(&mut pending_dots, &mut pending_strokes, &mut strokes, width, bodies, &arrows, vd);
+    skipped_moves::separate(&pending_dots, &mut pending_strokes, &mut strokes, bodies);
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags

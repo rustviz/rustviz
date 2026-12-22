@@ -16,6 +16,9 @@ mod condition;
 mod empty;
 mod bypass;
 mod crossing;
+mod origin;
+mod phase;
+pub(super) use phase::Phase;
 mod denied;
 pub(super) mod iterators;
 mod loop_exits;
@@ -964,9 +967,8 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
         found
     }
-    // A reservation permits reads. Only a *dominating activation*
-    // (which can be an unsizing cast, not just a call) establishes
-    // exclusion. A borrow of a field excludes using the whole, and
+    // A reservation permits reads until a path carrying that loan
+    // reaches activation. A borrow of a field excludes using the whole, and
     // a borrow of the whole excludes using that field. Siblings and
     // dereferences are deliberately outside this rule.
     fn exclusive(c:&Compiler<'_, 'tcx>, k:usize, at:Location, place:Place<'tcx>)->bool {
@@ -977,11 +979,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             !(target.projection.starts_with(&place.projection) || place.projection.starts_with(&target.projection)){
             return false
         }
-        c.continuous(k,at) && match b.activation_location(){
-            TwoPhaseActivation::NotTwoPhase=>true,
-            TwoPhaseActivation::ActivatedAt(active)=>active.dominates(at,c.mir.basic_blocks.dominators()),
-            TwoPhaseActivation::NotActivated=>false,
-        }
+        c.continuous(k,at) && c.phase_at(k,at).is_some_and(|p| !p.reserved())
     }
 
     // A Copy operand alone does not show that the student can still
@@ -2625,7 +2623,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // the loan was taken on every visit. In addition to rustc's
     // Borrows fixed point require an actual uninterrupted path
     // from this issue in the NLL region, stopping at every kill.
-    pub(super) fn conflicts(&mut self,c:&Compiler<'_, 'tcx>,requests:&[Request],
+    pub(super) fn conflicts(&mut self,c:&mut Compiler<'_, 'tcx>,requests:&[Request],
         proofs:&mut Vec<Proven>,nodes:&[roxmltree::Node<'_, '_>],rows:&marks::Rows){
         use crate::row_space::RowOf;
         // A true description of the stored type can still omit a
@@ -2819,6 +2817,14 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 let Some(&(line,_))=rows.get(&c.tcx.row_of(src).0) else{continue};
                 if line>z{continue}
                 let Some(region)=c.raw.regions.get(&bd.region().as_u32()) else{continue};
+                let on_lane=Self::lane_origin(c,&r.domain.witness,k).is_some();
+                // The join can contain a sibling arm's loan. It cannot
+                // deny access here, but may let us identify a join and
+                // sample this arm strictly before it.
+                if !on_lane && !(mutable && !through && target==place &&
+                    matches!(bd.activation_location(),TwoPhaseActivation::NotTwoPhase) &&
+                    n.attribute("data-rv-kind")==Some("branch_line") &&
+                    n.attribute("data-rv-state")==Some("full_privilege")){continue}
                 let reach=ranges.entry(k).or_insert_with(||{
                     let mut seen=BTreeSet::new();
                     let mut todo=vec![issue.successor_within_block()];
@@ -2839,7 +2845,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         c.tcx.end_row_of(c.mir.source_info(active).span).0>=c.tcx.row_of(src).0 {
                         let dom=c.mir.basic_blocks.dominators();
                         let pending=|at:Location|reach.contains(&at) && issue.dominates(at,dom) &&
-                            !active.dominates(at,dom) && c.continuous(k,at);
+                            c.phase_at(k,at)==Some(Phase::Reserved) && c.continuous(k,at);
                         let all=run.iter().chain(&sites).all(|&at|pending(at) && self.in_scope(k,at,false));
                         let reserved=run.iter().filter(|&&at|pending(at) && self.in_scope(k,at,false)).copied().collect::<BTreeSet<_>>();
                         let end=rows.get(&c.tcx.end_row_of(c.mir.source_info(active).span).0);
@@ -2865,11 +2871,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     }
                 }
                 let mut conflicts=|&at:&Location|reach.contains(&at) && self.in_scope(k,at,false) &&
-                    match bd.activation_location(){
-                        TwoPhaseActivation::NotTwoPhase=>true,
-                        TwoPhaseActivation::ActivatedAt(active)=>active.dominates(at,c.mir.basic_blocks.dominators()),
-                        _=>false,
-                    };
+                    c.phase_at(k,at).is_some_and(|p| !p.reserved());
                 let entire=run.iter().all(&mut conflicts);
                 let guarded=!sites.iter().all(&mut conflicts);
                 // In a nested diamond one entry may lose the loan
@@ -2900,17 +2902,40 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 Self::loan_entries(&domain.witness,&mut entries);
                 if !entries.is_empty() && !entries.iter().any(|&x|x==issue || reach.contains(&x)){continue}
                 let specific=Self::specific_restriction(c,k,&entries,&run,a..z,&cuts);
+                // A receiver may only have been borrowed on one arm.
+                // A conditional proof can identify the call even when
+                // a definite restriction cannot name a unique issuer
+                // on every arrival. Keep the activated phase throughout.
+                if mutable && !specific && matches!(bd.activation_location(),TwoPhaseActivation::ActivatedAt(_)){
+                    let candidate=self.crossing(c,r,place.clone(),a..z,rows,&cuts)
+                        .or_else(||self.contact(c,r,place.clone(),a..z,rows,&cuts));
+                    if let Some(proof)=candidate.filter(|p| matches!(&p.fact,Fact::Access{
+                        access:Access::Contact{loan,reserved:false,..}|Access::Crossing{loan,reserved:false,..},..
+                    } if *loan==k)){
+                        proofs.push(proof);
+                        covered.insert(r.node);
+                        break
+                    }
+                }
                 let holder=holder.filter(|_|specific);
                 let capture_loan=if mutable && specific{c.captured_borrow(k,&target)}else{None};
                 let pattern_loan = if mutable && entire && !specific && !guarded && !through && !shadowed {
                     self.pattern_loan(c, exact, k, &run, &sites)
                 } else { None };
-                let fact=Fact::Access{place,access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
+                let fact=Fact::Access{place:place.clone(),access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
                     span,copy,owned_type:None,holder,readable_fields:vec![],gap:None,iterator:false,cleanup_holder:None};
-                proofs.push(Proven{execution:Execution{capture_loan,pattern_loan,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
+                let mut proof=Proven{execution:Execution{capture_loan,pattern_loan,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
                     node:r.node,domain,departure:None,route:vec![],arm:None,cue:None,expansion:None,capture:None,
                     fact,evidence:format!("bw{k} at {issue:?}, {:?}, checked borrow on every row cut = {}, every interval point = {entire}, corridor {run:?}, row cuts {sites:?}",bd.activation_location(),!guarded),
-                    order:(0,0,0),context:r.folded.clone()});
+                    order:(0,0,0),context:r.folded.clone()};
+                if !on_lane {
+                    let Some((w,fact,evidence))=self.on_match_arm(c,&proof,proofs,nodes,rows) else{continue};
+                    proof.domain.witness=w;
+                    proof.fact=fact;
+                    proof.evidence=evidence;
+                    proof.execution=Execution::default();
+                }
+                proofs.push(proof);
                 covered.insert(r.node);
                 break
             }
@@ -3018,7 +3043,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             if loan.index!=Some(k) || loan.source.id!=PlaceId::new(c.tcx,q) ||
                 !place.id.contains(&loan.source.id) && !loan.source.id.contains(&place.id){continue}
             let target=loan.source;
-            let reserved=matches!(b.activation_location(),TwoPhaseActivation::ActivatedAt(_));
+            if Self::lane_origin(c,&r.domain.witness,k).is_none(){continue}
+            let Some(phase)=c.phase_at(k,issue) else{continue};
+            let reserved=phase.reserved();
             let pattern=!c.reachable.contains(&issue);
             let mut domain=r.domain.clone();
             let mut route=vec![issue];
@@ -3177,11 +3204,8 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             p.execution.exclusive.as_ref().is_none_or(|n|n.id==target) &&
                             target.projection.iter().all(|e|matches!(e,crate::facts::EndProjection::Field(_))) &&
                             exact.projection.iter().all(|e|matches!(e,ProjectionElem::Field(..))) &&
-                            (match bd.activation_location(){
-                                TwoPhaseActivation::NotTwoPhase=>true,
-                                TwoPhaseActivation::ActivatedAt(a)=>a.dominates(at,c.mir.basic_blocks.dominators()),
-                                _=>false,
-                            }) && absent.entry(k.index()).or_insert_with(||c.may_lack(k.index()))
+                            Self::replay_active(c,k.index(),at)==Some(true) &&
+                            absent.entry(k.index()).or_insert_with(||c.may_lack(k.index()))
                                 .as_ref().is_some_and(|s|!s.contains(&at))
                     }){return deny(gaps,"no active exclusion on all incoming edges",at)}
                 }

@@ -330,6 +330,26 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
         }
         let mut pass = other.assigned_place();
+        // Creating a closure borrows its captures even if it is never
+        // called. The reference temporary itself has no user binding.
+        // Match its unique aggregate operand and the compiler's upvar
+        // mode, then replay a use of the old holder past construction.
+        let capture = match other.kind() {
+            BorrowKind::Shared => Some(LoanKind::Shared),
+            BorrowKind::Mut { kind: MutBorrowKind::Default } => Some(LoanKind::Mutable),
+            _ => None,
+        };
+        if let Some(mode) = capture {
+            if let Some((_, aggregate)) =
+                self.capture_slot(at, &PlaceId::new(self.tcx, borrowed), mode)
+            {
+                return Some((
+                    aggregate,
+                    aggregate.successor_within_block(),
+                    Action::Borrow { mutable: mode == LoanKind::Mutable },
+                ));
+            }
+        }
         // A written mutable borrow can itself be the receiver of a
         // method. MIR reserves a second borrow through the temporary
         // before the call. The first loan already conflicts here.

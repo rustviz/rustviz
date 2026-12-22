@@ -1208,7 +1208,7 @@ impl<'tcx> State<'_, 'tcx> {
                 add.push(answer.prove(i, r.domain.clone()));
             }
         }
-        self.check_restrictions(c, &mut add, gaps, extra.rows, nodes);
+        self.check_restrictions(c, &mut add, gaps, extra.rows, nodes, requests);
         self.check_permissions(c, &mut add, gaps);
         out.extend(add);
         for p in out {
@@ -1224,7 +1224,7 @@ impl<'tcx> State<'_, 'tcx> {
                 domain.mark = r.domain.mark.clone()
             }
             let mut checked = vec![restriction.prove(p.node, domain)];
-            self.check_restrictions(c, &mut checked, gaps, extra.rows, nodes);
+            self.check_restrictions(c, &mut checked, gaps, extra.rows, nodes, requests);
             self.check_permissions(c, &mut checked, gaps);
             if let Some(q) = checked.pop() {
                 *p = q

@@ -10,6 +10,7 @@ use rustc_hir::{
 };
 type Edge = (Location, Location);
 mod distinct;
+mod lazy;
 
 // A return written by itself can never be mistaken for another action
 // on its row. Require the written if, a single straight run through the
@@ -461,7 +462,31 @@ impl Compiler<'_, '_> {
         };
         let joint = scope_exit::joint_ends(self.mir,out);
         for (i,p) in out.iter_mut().enumerate() {
+            if p.arm.is_none() && p.cue.is_none() && p.contrast.is_none() && p.both.is_none()
+                && matches!(p.fact, Fact::DirectLimit { .. } | Fact::Reserve { .. }
+                    | Fact::Activate { .. } | Fact::Store { .. } | Fact::End { .. }
+                    | Fact::Borrow { .. } | Fact::Handoff { .. } | Fact::Caption { .. }
+                    | Fact::Consumed { .. } | Fact::Move { .. })
+            {
+                p.cue = self.lazy_arm(p,matches.get_or_insert_with(index));
+                if matches!(p.cue,Some(Cue::Frontier{label:Some(ArmLabel::Inner{..}),..}))
+                    && self.joined_payload(p).is_some()
+                {
+                    p.execution.joined_payload=true;
+                    p.evidence.push_str("; the only exit is a goto to the matching aggregate, with the moved temporary intact");
+                }
+                if p.cue.is_none() && matches!(p.fact, Fact::Consumed { .. }|Fact::Move{..}) {
+                    if let MarkWitness::Point(Cut::At(at))=p.domain.witness {
+                        p.cue=self.path_union(at).filter(|cue|
+                            matches!(cue, Cue::Frontier{label:Some(ArmLabel::Wildcard),..}));
+                    }
+                }
+            }
             let Some(edge) = p.arm else { continue };
+            if matches!(p.fact, Fact::Copy { to:Destination::Unspecified, .. })
+                && matches!(p.cue,Some(Cue::All(..))) {
+                p.execution.lazy_rhs=self.lazy_rhs(p,edge,matches.get_or_insert_with(index));
+            }
             let choice = match p.cue.as_ref() {
                 Some(Cue::All(terms)) => terms.last().map(|(_,_,last)| last),
                 direct => direct,

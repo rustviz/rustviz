@@ -106,6 +106,7 @@ pub(crate) struct SingleBody {
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
+    pub closing_line: usize,
     pub function: FunctionStart,
     pub model: BodyModel,
     pub branches: BTreeMap<BranchId, (Option<usize>, Option<usize>)>,
@@ -286,6 +287,7 @@ pub(crate) struct SingleBody {
     /// without ever running that guard (e.g. `_ => ()` in `0 | 1 if { ... } => ..., _ => ()`
     /// when `n = 2`, but NOT `Some(c)` in `Some(c) if ... => ..., Some(c) => ..., None => {}`).
     pub guard_arm: BTreeMap<Location, (BranchId, usize)>,
+    pub forced_guard_calls: BTreeSet<Location>,
     pub guard_bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>>,
     /// txfix2: for each guarded arm, the MIR blocks of its guard (and the
     /// blocks its guard's code leaves to) that run only once the guard has
@@ -1945,7 +1947,7 @@ fn guard_arm_info<'tcx>(
     body: &rustc_middle::mir::Body<'tcx>,
     facts: &crate::facts::BodyFacts,
 ) -> (BTreeMap<Location, (BranchId, usize)>, BTreeMap<(BranchId, usize), BTreeSet<usize>>,
-      BTreeMap<(BranchId, usize), (BTreeSet<rustc_middle::mir::BasicBlock>, Option<String>)>) {
+      BTreeMap<(BranchId, usize), (BTreeSet<rustc_middle::mir::BasicBlock>, Option<String>)>, BTreeSet<Location>) {
     use rustc_middle::mir::{BasicBlock, TerminatorKind};
     use rustc_utils::BodyExt;
     let in_guard_expr = |id: rustc_hir::HirId, span: rustc_span::Span| -> bool {
@@ -2137,7 +2139,46 @@ fn guard_arm_info<'tcx>(
             false_blocks.insert(key.clone(), (falses, words));
         }
     }
-    (guard_arm, bypassed_arms, false_blocks)
+    // A guard in an or-pattern can compile to several copies of one
+    // call. The wildcard does not bypass a call if every normal route
+    // from entry reaches one such copy. Least fixed point: successors
+    // in cycles without a proven cut give no positive evidence.
+    let mut forced = BTreeSet::new();
+    if crate::text_oracle::v2::enabled() {
+        let mut calls = BTreeMap::<_, BTreeSet<Location>>::new();
+        for (&loc, arm) in &guard_arm {
+            let block = &body.basic_blocks[loc.block];
+            if loc.statement_index != block.statements.len()
+                || !matches!(block.terminator().kind, TerminatorKind::Call { .. })
+            {
+                continue;
+            }
+            let span = body.source_info(loc).span;
+            if !span.is_dummy() && !span.from_expansion() {
+                calls.entry((*arm, span.lo(), span.hi())).or_default().insert(loc);
+            }
+        }
+        for sites in calls.values().filter(|s| s.len() > 1) {
+            let mut covers: BTreeSet<_> = sites.iter().map(|s| s.block).collect();
+            loop {
+                let prior = covers.len();
+                for bb in body.basic_blocks.indices().rev() {
+                    if covers.contains(&bb) || body.basic_blocks[bb].is_cleanup {
+                        continue;
+                    }
+                    let next = real_succs(bb);
+                    if !next.is_empty() && next.iter().all(|b| covers.contains(b)) {
+                        covers.insert(bb);
+                    }
+                }
+                if covers.len() == prior { break; }
+            }
+            if covers.contains(&rustc_middle::mir::START_BLOCK) {
+                forced.extend(sites.iter().copied());
+            }
+        }
+    }
+    (guard_arm, bypassed_arms, false_blocks, forced)
 }
 
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
@@ -2613,7 +2654,7 @@ fn flush_pending_strokes(
     plain_ends: &BTreeMap<usize, String>,
 ) {
     let mut trunk = joins::trunk(&strokes, dots);
-    let bridges = joins::bridges(&strokes, &mut trunk);
+    let bridges = joins::bridges(&strokes, &mut trunk, dots);
     for (index, stroke) in strokes.into_iter().enumerate() {
         match stroke {
             PendingStroke::Line(mut l) => {
@@ -2624,6 +2665,25 @@ fn flush_pending_strokes(
                 if let Some(links) = bridges.get(&index) {
                     ends.resize(arm.segments.len(), layout::HollowEnds::default());
                     for &(part, offset) in links { ends[part] = offset; }
+                }
+                // A live branch around an exit can change brush at a
+                // free corner. Both edges still form a single hollow
+                // rail. Match its sides even at the start of a dash.
+                if arm.decorative {
+                    if let [p,q]=arm.segments.as_slice() {
+                        let (a,b)=(&p.seg,&q.seg);
+                        if a.paint_only && b.paint_only && a.p2==b.p1 &&
+                            matches!(a.state,State::FullPrivilege{s:LineState::Full}) &&
+                            matches!(b.state,State::FullPrivilege{s:LineState::Uninit}) &&
+                            matches!(determine_owner_line_styles(&arm.rap,&a.state),OwnerLine::Hollow) &&
+                            matches!(determine_owner_line_styles(&arm.rap,&b.state),OwnerLine::Hollow) {
+                            if let Some(offset)=layout::hollow_turn(a.p1,a.p2,b.p2) {
+                                ends.resize(2,layout::HollowEnds::default());
+                                ends[0].end=Some(offset);
+                                ends[1].start=Some(offset);
+                            }
+                        }
+                    }
                 }
                 let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
                 let paint = layout::ArmPaint {
@@ -2968,7 +3028,7 @@ pub(crate) fn single_body<'tcx>(
     );
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
-    let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
+    let (guard_arm, guard_bypassed_arms, guard_false_blocks, forced_guard_calls) = guard_arm_info(tcx, body, facts);
     let required = facts.required_arms(body);
     let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
     let mut metadata_copies = BTreeMap::new();
@@ -3176,6 +3236,7 @@ pub(crate) fn single_body<'tcx>(
         flow,
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
+        closing_line: tcx.end_row_of(tcx.hir_body_owned_by(def_id).value.span).0,
         function,
         // (The model's branch rows: the fork is the first test's row, the
         // join where the arms meet, never above the arms' rows.)
@@ -3317,6 +3378,7 @@ pub(crate) fn single_body<'tcx>(
         },
         unbound_loan_ends: unbound_loan_ends(body, facts, &model.ends),
         guard_arm,
+        forced_guard_calls,
         guard_bypassed_arms,
         guard_false_blocks,
         arg_stores: {

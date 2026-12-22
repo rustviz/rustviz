@@ -24,13 +24,7 @@ impl<'tcx> State<'_, 'tcx> {
             && run.iter().all(|&at| {
                 region.contains(&loc(at))
                     && self.in_scope(k, at, false)
-                    && match bd.activation_location() {
-                        TwoPhaseActivation::NotTwoPhase => true,
-                        TwoPhaseActivation::ActivatedAt(active) => {
-                            active.dominates(at, c.mir.basic_blocks.dominators())
-                        }
-                        _ => false,
-                    }
+                    && c.phase_at(k, at).is_some_and(|p| !p.reserved())
             })
     }
 

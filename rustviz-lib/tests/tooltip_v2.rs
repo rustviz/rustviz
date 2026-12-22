@@ -17362,3 +17362,5 @@ mod scope_glyphs;
 mod drop_glyphs;
 #[path = "tooltip_v2/edge_clauses.rs"]
 mod edge_clauses;
+#[path = "tooltip_v2/skipped_moves.rs"]
+mod skipped_moves;

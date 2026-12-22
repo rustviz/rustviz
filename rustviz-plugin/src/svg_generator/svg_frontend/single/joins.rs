@@ -149,6 +149,7 @@ pub(super) fn arm(arm: &PendingArm, dots: &[(u64, i64, i64, usize)]) -> Vec<Holl
 pub(super) fn bridges(
     strokes: &[PendingStroke],
     trunk: &mut Vec<HollowEnds>,
+    dots: &[(u64, i64, i64, usize)],
 ) -> BTreeMap<usize, Vec<(usize, HollowEnds)>> {
     let mut out = BTreeMap::new();
     if !crate::text_oracle::v2::enabled() {
@@ -247,6 +248,42 @@ pub(super) fn bridges(
                 trunk[idx].end = Some(m);
             }
             out.entry(i).or_insert_with(Vec::new).push((part, end));
+        }
+        // An exit's stub can lead to the exit's own lane
+        // (`skipped_moves`). The two meet at a corner with no dot.
+        let [s] = arm.segments.as_slice() else {
+            continue;
+        };
+        let corner = s.seg.p2;
+        if !arm.decorative
+            || s.seg.paint_only
+            || s.is_jump
+            || !hollow(&arm.rap, &s.seg.state)
+            || dots.iter().any(|&(h, x, y, _)| h == arm.hash && (x as f64, y as f64) == corner)
+        {
+            continue;
+        }
+        let mut lanes = strokes.iter().enumerate().filter_map(|(idx, x)| match x {
+            PendingStroke::Line(l)
+                if l.hash == arm.hash
+                    && !l.is_jump
+                    && l.state == s.seg.state
+                    && (l.line.x1, l.line.y1 as f64) == corner =>
+            {
+                Some((idx, layout::hollow_turn(s.seg.p1, corner, (l.line.x2, l.line.y2 as f64))?))
+            }
+            _ => None,
+        });
+        if let (Some((idx, m)), None) = (lanes.next(), lanes.next()) {
+            trunk.resize(strokes.len(), HollowEnds::default());
+            trunk[idx].start = Some(m);
+            out.entry(i).or_insert_with(Vec::new).push((
+                0,
+                HollowEnds {
+                    start: None,
+                    end: Some(m),
+                },
+            ));
         }
     }
     out
