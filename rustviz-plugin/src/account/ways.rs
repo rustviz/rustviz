@@ -143,7 +143,7 @@ impl Question for Held<'_, '_, '_> {
             let hits = |t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(p) || p.contains(q) || means.iter().any(|m| matches!(m, To::At(m) if q.contains(m) || m.contains(q))));
             let to = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(hits))).collect();
             // (A value nobody can look into: its lifetime alone names the place.)
-            let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.contains(&To::Unknown))).collect();
+            let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.contains(&To::Unknown) || s.contains(&To::Tied))).collect();
             (p.clone(), to, tied)
         }).collect()
     }

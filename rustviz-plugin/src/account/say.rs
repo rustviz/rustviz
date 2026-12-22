@@ -259,8 +259,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn span(&self, l: &LoanInfo) -> Option<Span> { Some(Span { made: self.issue_point(l)?, ends: self.end_points(l.loan) }) }
     /// The loans of the same place and kind that end with this one.
     fn ending(&self, l: &LoanInfo, e: &Event<'_>) -> Vec<Span> {
+        let by = |e: &Event<'_>| match &e.ev.fact { Fact::BorrowEnd { holder, .. } => holder.split('.').next().unwrap_or(holder).to_owned(), _ => String::new() };
+        // (Another borrow of this very line is another end.)
+        let with = |id: usize| self.events.iter().any(|o| matches!(o.ev.fact, Fact::BorrowEnd { loan, .. } if loan == id) && self.point(o.ev) == self.point(e.ev) && by(o) == by(e));
         self.facts.loans.iter().filter(|o| o.loan == l.loan || o.source == l.source && o.kind == l.kind && o.lender_place.is_some() && o.lender_place == l.lender_place)
-            .filter_map(|o| self.span(o).filter(|s| o.loan == l.loan || s.ends.contains(&self.point(e.ev)))).collect()
+            .filter_map(|o| self.span(o).filter(|_| o.loan == l.loan || with(o.loan))).collect()
     }
     /// All loans of a place.
     fn lender_spans(&self, q: &PlaceId) -> Vec<Span> {
@@ -280,18 +283,22 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let one = of.len() > 1 && self.ty(holder).is_some_and(|t| self.single(t));
         let hit = |i: usize, t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(&of[i].0) || of[i].0.contains(q));
         // Per path: what it surely borrows, and sets of which it borrows one.
-        let ways: Vec<(BTreeSet<usize>, BTreeSet<BTreeSet<usize>>)> = told.any().into_iter().map(|(lent, sets)| {
-            let (mut sure, mut open) = (BTreeSet::new(), BTreeSet::new());
+        let ways: Vec<(BTreeSet<usize>, BTreeSet<BTreeSet<usize>>, BTreeSet<usize>)> = told.any().into_iter().map(|(lent, sets)| {
+            let (mut sure, mut open, mut perhaps) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
             for s in sets {
-                if s.contains(&To::Unknown) { if one && lent.len() > 1 { open.insert(lent.clone()); } else { sure.extend(lent); } continue; }
+                // A result of a call: one of what its signature names.
+                if s.iter().all(|t| *t == To::Tied) && lent.len() > 1 { if one { open.insert(lent.clone()); } else { perhaps.extend(lent.iter().copied()); } continue; }
+                if s.contains(&To::Tied) && s.len() > 1 { perhaps.extend(lent.iter().copied().filter(|i| s.iter().any(|t| hit(*i, t)))); continue; }
+                if s.contains(&To::Unknown) || s.contains(&To::Tied) { if one && lent.len() > 1 { open.insert(lent.clone()); } else { sure.extend(lent); } continue; }
                 let hits: BTreeSet<usize> = lent.iter().copied().filter(|i| s.iter().any(|t| hit(*i, t))).collect();
                 if hits.len() == 1 { sure.extend(hits); } else if !hits.is_empty() { open.insert(hits); }
             }
-            (sure, open)
+            perhaps.retain(|i| !sure.contains(i));
+            (sure, open, perhaps)
         }).collect();
         let all: BTreeSet<usize> = (0..of.len()).filter(|i| ways.iter().all(|w| w.0.contains(i))).collect();
-        let some: BTreeSet<usize> = ways.iter().flat_map(|w| w.0.iter().chain(w.1.iter().flatten())).copied().filter(|i| !all.contains(i)).collect();
-        let either = some.len() > 1 && ways.iter().all(|(s, o)| match (s.difference(&all).count(), o.len()) { (1, 0) => true, (0, 1) => o.iter().all(|x| x.is_disjoint(&all)), _ => false });
+        let some: BTreeSet<usize> = ways.iter().flat_map(|w| w.0.iter().chain(w.1.iter().flatten()).chain(&w.2)).copied().filter(|i| !all.contains(i)).collect();
+        let either = some.len() > 1 && ways.iter().all(|(s, o, p)| p.is_empty() && match (s.difference(&all).count(), o.len()) { (1, 0) => true, (0, 1) => o.iter().all(|x| x.is_disjoint(&all)), _ => false });
         let names = |v: &BTreeSet<usize>| v.iter().map(|i| of[*i].1.clone()).collect::<Vec<_>>();
         let rest = if either { format!("either {}", list(&names(&some), "or")) } else { list(&names(&some), "or") };
         Some((match (all.is_empty(), some.is_empty()) {
@@ -311,7 +318,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut inside = false;
         let own = { let mut q = p.clone(); q.projection.push(EndProjection::Deref); q };
         for t in told.any().into_iter().flatten().flatten() {
-            let (q, within) = match t { To::At(q) => (q.clone(), false), To::In(q) => (q.clone(), true), To::Unknown => return None };
+            let (q, within) = match t { To::At(q) => (q.clone(), false), To::In(q) => (q.clone(), true), To::Unknown | To::Tied => return None };
             if q == own { return None; }
             // (What a library call hands out: only what its lifetime names.)
             if within && !lenders.iter().any(|(l, _)| l.local == q.local) { return None; }

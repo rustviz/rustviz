@@ -14,6 +14,9 @@ pub(crate) enum To {
     At(PlaceId),
     /// Somewhere inside: what a library call hands out (`v.first()`, `&v[0]`).
     In(PlaceId),
+    /// Something its lifetime allows: a result only the signature describes,
+    /// or a collection that may have given this reference away.
+    Tied,
     Unknown,
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -109,6 +112,13 @@ impl<'tcx> Account<'_, 'tcx> {
         let places = self.resolve(m, to);
         let sure = places.len() == 1;
         for t in places {
+            // (Somewhere inside a collection: one more thing it can hold.)
+            if let To::In(q) = &t {
+                let (l, mut k) = key(q);
+                k.push(K::Any);
+                for (_, s) in &value { m.entry((l, k.clone())).or_default().extend(s.iter().cloned()); }
+                continue;
+            }
             let To::At(q) = t else { continue };
             let (l, k) = key(&q);
             if sure && !k.contains(&K::Any) { m.retain(|(o, e), _| !(*o == l && covers(&k, e))); }
@@ -137,8 +147,9 @@ impl<'tcx> Account<'_, 'tcx> {
                 let q = self.fixed(*p);
                 let to = self.resolve(m, &q);
                 // From here on others can give what lies there a new value.
-                if matches!(kind, BorrowKind::Mut { .. }) && refers(p.ty(&self.body.local_decls, self.tcx).ty) {
-                    for t in &to { if let To::At(t) = t { m.entry(key(t)).or_default().insert(To::Unknown); } }
+                // (If a call gets it at once, `called` knows more.)
+                if matches!(kind, BorrowKind::Mut { .. }) && refers(p.ty(&self.body.local_decls, self.tcx).ty) && !self.only_for_a_call(a.0.local) {
+                    for t in &to { if let To::At(t) | To::In(t) = t { m.entry(key(t)).or_default().insert(To::Unknown); } }
                 }
                 vec![(vec![], to)]
             }
@@ -159,6 +170,56 @@ impl<'tcx> Account<'_, 'tcx> {
         };
         self.put(m, &dest, value);
     }
+    /// This temporary is only an argument.
+    fn only_for_a_call(&self, l: Local) -> bool {
+        if self.facts.bindings.locals.contains_key(&l) { return false; }
+        !self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).any(|s| match &s.kind {
+            StatementKind::Assign(a) => match &a.1 {
+                Rvalue::Use(op, ..) | Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => op.place().is_some_and(|p| p.local == l),
+                Rvalue::Aggregate(_, ops) => ops.iter().any(|o| o.place().is_some_and(|p| p.local == l)),
+                // (`&mut *tmp`: where that one goes counts.)
+                Rvalue::Ref(_, _, p) => p.local == l && !self.only_for_a_call(a.0.local),
+                Rvalue::RawPtr(_, p) => p.local == l,
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+    fn library(&self, func: &Operand<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>]) -> Option<rustc_hir::def_id::DefId> {
+        let (def, _) = func.const_fn_def()?;
+        if def.is_local() || !matches!(self.tcx.crate_name(def.krate).as_str(), "core" | "alloc" | "std") { return None; }
+        // (A trait's method can be the program's own.)
+        let own = args.first().map(|a| a.node.ty(&self.body.local_decls, self.tcx).peel_refs());
+        if self.tcx.trait_of_assoc(def).is_some() && own.is_some_and(|t| t.ty_adt_def().is_some_and(|d| d.did().is_local())) { return None; }
+        Some(def)
+    }
+    /// What a call can put into the places it gets mutably.
+    fn called_with(&self, m: &mut Map, b: BasicBlock) {
+        let TerminatorKind::Call { func, args, .. } = &self.body[b].terminator().kind else { return };
+        let library = self.library(func, args);
+        for (i, a) in args.iter().enumerate() {
+            let t = a.node.ty(&self.body.local_decls, self.tcx);
+            if t.ref_mutability().is_none_or(|x| x.is_not()) || !t.builtin_deref(true).is_some_and(refers) { continue; }
+            let to: Vec<To> = self.value(m, &a.node).into_iter().flat_map(|v| v.1).collect();
+            let brings: BTreeSet<To> = match library {
+                Some(_) => args.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| self.value(m, &o.node)).flat_map(|v| v.1).collect(),
+                None => BTreeSet::from([To::Unknown]),
+            };
+            let gives = library.is_some_and(|d| ["pop", "clear", "truncate", "remove", "retain", "drain", "take", "split", "replace", "swap", "dedup"].iter().any(|n| self.tcx.item_name(d).as_str().contains(n)));
+            for t in to {
+                let (To::At(q) | To::In(q)) = t else { continue };
+                let (l, k) = key(&q);
+                if gives { for ((o, e), s) in m.iter_mut() { if *o == l && covers(&k, e) && !s.is_empty() { s.insert(To::Tied); } } }
+                // Each thing it brings is one more thing to hold.
+                for x in &brings {
+                    let n = (0..).map(K::Element).find(|n| { let mut e = k.clone(); e.push(*n); m.get(&(l, e)).is_none_or(|s| s.contains(x)) });
+                    let mut e = k.clone();
+                    e.extend(n);
+                    m.entry((l, e)).or_default().insert(x.clone());
+                }
+            }
+        }
+    }
     /// A library function hands out only what its arguments reach. (Which
     /// one, its signature says: `aims` asks the loans.)
     fn returned_from(&self, m: &Map, b: BasicBlock) -> Option<(PlaceId, Vec<(Vec<K>, BTreeSet<To>)>)> {
@@ -166,13 +227,8 @@ impl<'tcx> Account<'_, 'tcx> {
         let dest = self.fixed(*destination);
         let ty = destination.ty(&self.body.local_decls, self.tcx).ty;
         if !refers(ty) { return Some((dest, vec![])); }
-        let unknown = Some((dest.clone(), vec![(vec![], BTreeSet::from([To::Unknown]))]));
-        let Some((def, _)) = func.const_fn_def() else { return unknown };
-        if def.is_local() || !matches!(self.tcx.crate_name(def.krate).as_str(), "core" | "alloc" | "std") { return unknown; }
-        // (A trait's method can be the program's own.)
-        if let Some(own) = args.first().map(|a| a.node.ty(&self.body.local_decls, self.tcx).peel_refs()) {
-            if self.tcx.trait_of_assoc(def).is_some() && own.ty_adt_def().is_some_and(|d| d.did().is_local()) { return unknown; }
-        }
+        let unknown = Some((dest.clone(), vec![(vec![], BTreeSet::from([To::Tied]))]));
+        if self.library(func, args).is_none() { return unknown; }
         let mut out = BTreeSet::new();
         for a in args {
             let t = a.node.ty(&self.body.local_decls, self.tcx);
@@ -186,7 +242,8 @@ impl<'tcx> Account<'_, 'tcx> {
                 }));
             }
         }
-        if out.is_empty() { return unknown; }
+        // (`Vec::new()`: nothing came in, so nothing is in it.)
+        if out.is_empty() { return Some((dest, vec![])); }
         Some((dest, vec![(vec![], out)]))
     }
 
@@ -198,6 +255,8 @@ impl<'tcx> Account<'_, 'tcx> {
             for b in self.body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
                 for st in &b.statements {
                     let StatementKind::Assign(a) = &st.kind else { continue };
+                    // (What goes in through a mutable reference comes this way.)
+                    if matches!(&a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if s.contains(&p.local) && refers(p.ty(&self.body.local_decls, self.tcx).ty)) { s.insert(a.0.local); }
                     if !s.contains(&a.0.local) { continue; }
                     let mut take = |op: &Operand<'tcx>| if let Some(p) = op.place() { if refers(op.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } };
                     match &a.1 {
@@ -210,7 +269,7 @@ impl<'tcx> Account<'_, 'tcx> {
                     }
                 }
                 if let TerminatorKind::Call { args, destination, .. } = &b.terminator().kind {
-                    if s.contains(&destination.local) { for a in args { if let Some(p) = a.node.place() { if refers(a.node.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } } } }
+                    if s.contains(&destination.local) || args.iter().any(|a| a.node.place().is_some_and(|p| a.node.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut()) && s.contains(&p.local))) { for a in args { if let Some(p) = a.node.place() { if refers(a.node.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } } } }
                 }
             }
             if s.len() == n { return s; }
@@ -229,7 +288,12 @@ impl<'tcx> Account<'_, 'tcx> {
                 };
                 if mine { self.step(m, &st.kind); m.retain(|(o, _), _| slice.contains(o)); }
             }
-            None => if let Some((d, v)) = self.returned_from(m, l.block).filter(|(d, _)| slice.contains(&d.local)) { self.put(m, &d, v); },
+            None => {
+                let back = self.returned_from(m, l.block).filter(|(d, _)| slice.contains(&d.local));
+                self.called_with(m, l.block);
+                m.retain(|(o, _), _| slice.contains(o));
+                if let Some((d, v)) = back { self.put(m, &d, v); }
+            }
         }
     }
     /// Every reference inside `p`, each with its own set.
@@ -237,11 +301,13 @@ impl<'tcx> Account<'_, 'tcx> {
         let unknown = || vec![BTreeSet::from([To::Unknown])];
         self.resolve(m, p).into_iter().flat_map(|t| {
             let To::At(q) = t else { return unknown() };
+            // (A reference points to one place; what lies there isn't its own.)
+            if self.ty(&q).is_some_and(|t| t.is_ref()) { return vec![self.read(m, &q)]; }
             let (l, k) = key(&q);
             let out: Vec<_> = m.iter().filter(|((o, e), _)| *o == l && (covers(e, &k) || covers(&k, e))).map(|(_, s)| s.clone()).collect();
             if !out.is_empty() { return out; }
             // (A parameter, or a value without a reference in it.)
-            if self.ty(&q).is_some_and(|t| t.is_ref()) { vec![self.read(m, &q)] } else if (1..=self.body.arg_count).contains(&l.as_usize()) { unknown() } else { vec![] }
+            if (1..=self.body.arg_count).contains(&l.as_usize()) { unknown() } else { vec![] }
         }).collect()
     }
     /// The type has room for one reference at most.
