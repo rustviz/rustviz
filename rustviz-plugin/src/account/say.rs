@@ -694,6 +694,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 return Some(format!("{x}’s value moved out{}. You can’t use {x}{}.", self.on(at.and_then(|at| self.moved_on(p, at))),
                     if later { " until it gets a new value" } else { "" }));
             }
+            // (Only code that never runs moves it: borrow checking counts that too.)
+            Init::Maybe if st.cause.get(col) == Some(&crate::facts::availability::EmptyCause::Imaginary) || st.borrowck_maybe.contains(col) || st.always_assigned.contains(col) =>
+                return Some(format!("You can’t use {x} here, because Rust also counts code that never runs.")),
             Init::Maybe => return Some(format!("{x} has a value on only some of the ways here, so you can’t use it.")),
             Init::Partly => {
                 let gone = st.parts.get(col).map(|q| q.moved.iter().chain(&q.maybe).map(|s| if s.contains(" as ") { format!("the value inside {x}") } else { self.shown(s) }).collect::<BTreeSet<_>>());
