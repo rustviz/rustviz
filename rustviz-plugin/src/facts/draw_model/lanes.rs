@@ -335,7 +335,8 @@ fn collect_leg_step_runs<'a>(
         // (The reference ends on another way out of the row, `!r.is_empty()
         // || { s.push('x'); true }`: this way goes on with it. One nothing
         // uses has no such end.)
-        let goes_on_live = live_again && crate::text_oracle::v2::enabled() && boundaries.iter().any(|x| !x.last_uses.is_empty());
+        let goes_on_live = live_again && crate::text_oracle::v2::enabled() && boundaries.iter().any(|x| x.effects.iter()
+            .any(|e| matches!(e, EffectKind::Borrow | EffectKind::Copy | EffectKind::Move | EffectKind::ValueTransfer)));
         let state = if ended_here || merges || joined_here || checked_loan || goes_on_live { arrives } else { state };
         // (Across a branch the leg's path enters from here: one whose
         // fork is at or after this site's row and whose arms the leg's
