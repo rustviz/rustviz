@@ -235,6 +235,14 @@ pub(super) fn emit<'tcx>(
     }
     let mut proofs = vec![];
     let mut extra = marks::Extra::new(rows, nodes.len(), panel,tokens,columns);
+    for body in &facts.bodies {
+        for exit in &body.switches {
+            if let (Some(branch), Some(arm)) = (exit.branch, exit.arm) {
+                extra.entries.entry((body.def_id.index.as_u32(), branch.local_id.as_u32(), arm)).or_default()
+                    .insert((exit.edge.switch, exit.edge.successor.start_location()));
+            }
+        }
+    }
     if extra.timeline{
         for (index,n) in nodes.iter().enumerate(){
             if n.attribute("data-rv-kind")==Some("note") && n.has_attribute(TEXT) {

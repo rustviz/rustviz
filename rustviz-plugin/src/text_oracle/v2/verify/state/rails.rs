@@ -588,8 +588,11 @@ impl<'tcx> State<'_, 'tcx> {
                 .flatten()
                 .map(|p| p.0);
             for row in s.lo..s.hi {
-                if let std::collections::btree_map::Entry::Vacant(v) = cuts.entry(row) {
-                    v.insert(Self::closing_cuts(c, extra.rows, &c.reachable, row));
+                let gap = cuts.entry(row).or_insert_with(|| Self::closing_cuts(c, extra.rows, &c.reachable, row));
+                // (`let x = loop {`: the next row starts inside this statement.
+                // A jump's rows are not its own.)
+                if gap.is_empty() && !n.has_attribute("data-rv-jump") {
+                    *gap = Self::spanning(c, row);
                 }
             }
             // A mutable reference can be shared only in the guard,
@@ -600,6 +603,19 @@ impl<'tcx> State<'_, 'tcx> {
             let mut proven = BTreeSet::new();
             for (&row, points) in cuts.range(s.lo..s.hi) {
                 let mut found = false;
+                // Beside its arm the lane passes the points of others. Ask
+                // on its own way into the arm, or out of it.
+                let own = s.selected.filter(|_| !points.iter().any(|&at| {
+                    span.as_ref().is_none_or(|run| run.contains(&at)) && s.on_arm(c, at)
+                })).and_then(|arm| Self::of_arm(c, extra.rows, arm, row, false, points));
+                if let Some(own) = own {
+                    if own.iter().any(|&at| self.restricted_at(c, s.id, at, s.hi)) {
+                        last_restricted = last_restricted.max(Some(row + 1));
+                    } else {
+                        proven.insert(row);
+                    }
+                    continue;
+                }
                 let blocked = points.iter().any(|&at| {
                     if span.as_ref().is_some_and(|run| !run.contains(&at)) || !s.on_arm(c, at)
                         || !s.arm && c.returned_before_retirement(at, row + 1, extra.rows)
@@ -631,5 +647,77 @@ impl<'tcx> State<'_, 'tcx> {
             certified.insert(s.index, split);
         }
         extra.alternatives.mutable.extend(certified);
+        self.grey_lanes(c, nodes, extra, &cuts);
+    }
+
+    /// A grey lane is a path beside rows it does not run. What rustc accepts
+    /// on it is known all the same: what the test sends into its arm, or
+    /// what the arm leaves behind. Dashes of a reference or field that can
+    /// be changed there are those of a full line.
+    fn grey_lanes(
+        &mut self,
+        c: &Compiler<'_, 'tcx>,
+        nodes: &[Node<'_, '_>],
+        extra: &mut marks::Extra<'_>,
+        cuts: &BTreeMap<usize, BTreeSet<Location>>,
+    ) {
+        use crate::facts::table::Init;
+        let def = c.mir.source.def_id().index.as_u32();
+        let none = BTreeSet::new();
+        let mut free = Vec::new();
+        for (index, &n) in nodes.iter().enumerate() {
+            if !n.has_tag_name("polygon") || n.attribute("data-rv-state") != Some("full_privilege_gray") {
+                continue;
+            }
+            let Some(MarkHandle::Stroke { body, hash, row, end, leg, state: Some(s), .. }) =
+                n.attribute("data-rv-mark").and_then(MarkHandle::parse)
+            else {
+                continue;
+            };
+            let Some((owner, ids)) = extra.columns.get(&hash) else { continue };
+            let ([id], Some(&(branch, i))) = (ids.as_slice(), leg.0.last()) else { continue };
+            // (The handle's loans are those at the test. An arm can end them.)
+            if body != def || *owner != def || s.init != Init::Own || s.partial
+                || c.shadowed.contains(&id.local) || c.exposed.contains(&id.local)
+            {
+                continue;
+            }
+            let (Some(&(lo, _)), Some(&(hi, _))) = (extra.rows.get(&row), extra.rows.get(&end)) else {
+                continue;
+            };
+            let points = if let Some((arm, _)) = selection(c, branch.0, i) {
+                let rows = (lo..hi).map(|row| Self::of_arm(c, extra.rows, arm, row, false, cuts.get(&row).unwrap_or(&none)));
+                rows.collect::<Option<Vec<_>>>().into_iter().flatten().flatten().collect::<BTreeSet<_>>()
+            } else {
+                // No code of its own (an `if` without `else`, the way past
+                // a loop): from the test on, nothing happens on it.
+                let tests = extra.entries.get(&(def, branch.0, i)).into_iter().flatten();
+                tests.map(|&(test, to)| {
+                    let only = c.prev.get(&to).is_some_and(|from| from.iter().all(|&p| p == test || !c.real_edge(p, to)));
+                    if only { to } else { test }
+                }).collect()
+            };
+            if !points.is_empty() && points.iter().all(|&at| self.changes_at(c, id, at, hi)) {
+                free.push(index);
+            }
+        }
+        extra.alternatives.grey.extend(free);
+    }
+
+    /// Whether rustc accepts a change at `at` through the `&mut` reference
+    /// `id`, or of the field `id` behind one.
+    fn changes_at(&mut self, c: &Compiler<'_, 'tcx>, id: &PlaceId, at: Location, stop: usize) -> bool {
+        let Some(q) = Self::typed_fields(c, Place::from(id.local), &id.projection, true) else {
+            return false;
+        };
+        let Some(paths) = self.paths(id.local) else { return false };
+        if matches!(id.projection.first(), Some(crate::facts::EndProjection::Deref)) {
+            return Self::assignable(c, q).is_some() && self.permits_field_assignment(c, id, &paths, at).is_some();
+        }
+        id.projection.is_empty()
+            && matches!(q.ty(c.mir, c.tcx).ty.kind(), ty::Ref(_, _, m) if m.is_mut())
+            && self.reference_slot(c, q, &paths, at).is_some()
+            && !self.restricted_at(c, id, at, stop)
+            && self.outlives_its_loans(c, id.local, at) != Some(false)
     }
 }

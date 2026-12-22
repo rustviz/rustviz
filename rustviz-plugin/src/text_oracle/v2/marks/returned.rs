@@ -238,6 +238,7 @@ pub(super) fn owners(
     // Sort all edits together and reject overlaps before reindexing.
     let fields = std::mem::take(&mut alternatives.fields);
     let mutable = std::mem::take(&mut alternatives.mutable);
+    let grey = std::mem::take(&mut alternatives.grey);
     let parents = std::mem::take(&mut alternatives.parents);
     let side_hits = std::mem::take(&mut alternatives.side_hits);
     let mut resources = std::mem::take(&mut alternatives.unwind_owners);
@@ -326,6 +327,7 @@ pub(super) fn owners(
     }
     if edits.is_empty()
         && mutable.is_empty()
+        && grey.is_empty()
         && parents.is_empty()
         && fields.is_empty()
         && removed.is_empty()
@@ -436,6 +438,14 @@ pub(super) fn owners(
         if !removed.contains(&index) && done.insert(index) {
             if let Some(change) = loans::exclusive_rail(index, nodes, &by_id, restored, None, None) {
                 solid.push((index, restored));
+                children.extend(change.children);
+                edits.extend(change.edits);
+            }
+        }
+    }
+    for index in grey {
+        if !removed.contains(&index) && done.insert(index) {
+            if let Some(change) = loans::grey_rail(index, nodes, &by_id) {
                 children.extend(change.children);
                 edits.extend(change.edits);
             }

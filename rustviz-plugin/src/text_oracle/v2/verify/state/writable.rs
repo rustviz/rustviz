@@ -126,7 +126,7 @@ impl<'tcx> State<'_, 'tcx> {
     // Walk only built-in mutable dereferences followed by real fields.
     // Struct and tuple projections can nest. Check visibility at each
     // level, even when rustc only saw access to the enclosing object.
-    fn assignable(c: &Compiler<'_, 'tcx>, q: Place<'tcx>) -> Option<()> {
+    pub(super) fn assignable(c: &Compiler<'_, 'tcx>, q: Place<'tcx>) -> Option<()> {
         let mut field = false;
         for (base, step) in q.iter_projections() {
             match (base.ty(c.mir, c.tcx).ty.kind(), step) {
@@ -379,7 +379,7 @@ impl<'tcx> State<'_, 'tcx> {
     // a reborrow with several definitions, or a reference from a pattern.
     // A new field write must still be disjoint from *each* outstanding
     // loan, including two-phase reservations.
-    fn permits_field_assignment(
+    pub(super) fn permits_field_assignment(
         &mut self,
         c: &Compiler<'_, 'tcx>,
         place: &PlaceId,

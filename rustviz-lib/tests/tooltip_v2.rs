@@ -17378,6 +17378,8 @@ mod held_loans;
 mod arm_lanes;
 #[path = "tooltip_v2/loop_lanes.rs"]
 mod loop_lanes;
+#[path = "tooltip_v2/grey_lanes.rs"]
+mod grey_lanes;
 #[path = "tooltip_v2/exit_spurs.rs"]
 mod exit_spurs;
 #[path = "tooltip_v2/leaving_arms.rs"]

@@ -33,6 +33,8 @@ pub(super) struct Related {
 pub(super) struct Extra<'a> {
     pub exit_dots: Vec<ExitDot>,
     pub exits:BTreeMap<(u32,PlaceId,usize),usize>,
+    /// The tests that send control into an arm, by body, branch and arm.
+    pub entries: BTreeMap<(u32, u32, usize), BTreeSet<(Location, Location)>>,
     pub scope_sites: BTreeMap<(u32, PlaceId), BTreeSet<(usize, crate::facts::Occurrence)>>,
     pub static_notes:BTreeMap<(u32,u32,usize),usize>,
     pub related:BTreeMap<(usize,String),Related>,
@@ -67,6 +69,7 @@ impl<'a> Extra<'a> {
             tokens,columns,
             rows,
             exits:BTreeMap::new(),
+            entries: BTreeMap::new(),
             scope_sites:BTreeMap::new(),
             exit_dots: Vec::new(),
             static_notes:BTreeMap::new(),

@@ -151,6 +151,48 @@ pub(in super::super) fn exclusive_rail(
     })
 }
 
+/// The dashes of a lane whose place can be changed: down its middle, as an
+/// owner's. The two sides stay as targets.
+pub(in super::super) fn grey_rail(index: usize, nodes: &[Node<'_, '_>], by_id: &BTreeMap<&str, usize>) -> Option<Change> {
+    let n = *nodes.get(index)?;
+    let token = n.attribute("data-rv-mark")?;
+    let MarkHandle::Stroke { hash, .. } = MarkHandle::parse(token)? else {
+        return None;
+    };
+    let ribbon = Ribbon::from_polygon(n)?;
+    let id = n.attribute("data-rv-id")?;
+    let mut edits = Vec::new();
+    for part in ["side1", "side2", "bevel1", "bevel2"] {
+        let Some(&i) = by_id.get(format!("{id}/{part}").as_str()) else {
+            if part.starts_with("bevel") {
+                continue;
+            }
+            return None;
+        };
+        let piece = nodes[i];
+        let class = piece.attribute_node("class")?;
+        let style = piece.attribute_node("style")?;
+        if !piece.has_tag_name("line") || piece.attribute("data-rv-state") != n.attribute("data-rv-state")
+            || style.value() != "stroke-dasharray: 4 4;"
+        {
+            return None;
+        }
+        let (listens, hits) = match class.value() {
+            "hollow tooltip-trigger" => ("tooltip-trigger", "stroke"),
+            "hollow" => ("", "none"),
+            _ => return None,
+        };
+        edits.push((class.range(), format!(r#"class="{listens}""#)));
+        edits.push((style.range(), format!(r#"style="stroke-dasharray: none;stroke:transparent;stroke-width:1.5px;pointer-events:{hits}""#)));
+    }
+    let ((x, y), (u, v)) = ribbon.center;
+    let end = n.range().end;
+    edits.push((end..end, format!(
+        r#"<line data-hash="{hash}" class="solid" x1="{x}" y1="{y}" x2="{u}" y2="{v}" style="stroke-dasharray: 4 4;pointer-events:none"/>"#
+    )));
+    Some(Change { edits, children: vec![(index, 1)] })
+}
+
 /// A way out of this rail, painted beside it with two bare lines. Up to the
 /// exit's move the value is as writable there as on the rail: `break rc;`
 /// could follow `rc.push('x')`. Give the edits, and the line that goes.
