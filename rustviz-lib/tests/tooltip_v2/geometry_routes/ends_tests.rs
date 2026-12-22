@@ -1,7 +1,7 @@
 //! `if let Some(x) = a && c { drop(x) } ..`: where `c` is false, x goes out
 //! of scope on the way out of the condition. That end has a lane of its own;
 //! the dot on the main lane speaks for the body only.
-use super::*;
+use super::{break_track::pieces, *};
 
 /// A straight stroke of the drawing from `a` to `b`, in one or more pieces end
 /// to end, each dashed or not. (A hollow piece is drawn as its two sides.)
@@ -200,10 +200,20 @@ fn main() {
 "#,
         |d| {
             let from = decision_point(d, "queue@L5:dot:branch");
-            let to = decision_point(d, "queue@L6:dot:static_reacquire+temporary_drop");
+            let to = decision_point(d, "queue@L6:dot:static_reacquire+break_jump+temporary_drop");
             let turn = (to.0, from.1 + 10.);
             stroke(d, from, turn, false);
             stroke(d, turn, to, false);
+            // Then down beside the code it skips, to the pass that goes on.
+            let end = decision_point(d, "queue@L9:dot:conditional_release");
+            let row = decision_point(d, "queue@L7:dot:branch_join");
+            assert_eq!(row.0, end.0);
+            stroke(d, row, end, false);
+            let down = pieces(d, "queue").into_iter().any(|(p, q, _)| {
+                p.0 == q.0 && to.0 <= p.0 && p.0 < end.0 && p.1 < row.1 && row.1 < q.1 && q.1 < end.1
+            });
+            assert!(down);
+            stroke(d, (to.0, end.1 - 10.), end, false);
         },
     );
 }

@@ -1116,8 +1116,15 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         // (Not an arm's edge into the completed read, while a point after
         // it exists: several ways out can meet at the `let`'s end, and the
         // binding goes on on the leg of the code they meet in.)
-        let arrives = |o: &Observation| done.reads.first().is_some_and(|read|
-            matches!(arena.point(o.site), Some(SegmentPoint::Edge { to, .. }) if to == *read));
+        // (Nor the arm's code before that edge, on the `let`'s last row: a
+        // block-local's storage, cleaned up as the `break` leaves. Such code
+        // is on one of the ways to the read, neither before it on every
+        // path nor after it.)
+        let arrives = |o: &Observation| done.reads.first().is_some_and(|read| match arena.point(o.site) {
+            Some(SegmentPoint::Edge { to, .. }) if to == *read => true,
+            Some(point) => point_locations(point).iter().all(|l| !dominates(l.block, read.block) && !dominates(read.block, l.block)),
+            None => false,
+        });
         let first_point = |arrivals: bool| per_leg.iter().filter_map(|(label, points)| points.iter()
             .find(|o| o.row >= done.row && o.state.as_ref().is_some_and(Permission::has_value) && (arrivals || !arrives(o)))
             .map(|o| (o.row, label.len(), label.clone()))).min();
@@ -1877,13 +1884,19 @@ fn plan_and_adjust_lanes(
     }
     // (A place declared inside what the `break` leaves, or a `for` loop's
     // own iterator, is dropped there: nothing of it goes on.)
-    let past = |o: &Observation, end: usize, only_way: bool| {
+    let past = |o: &Observation, end: usize| {
         let inside = |span: rustc_span::Span| i.locals.iter().all(|l| routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
         !routes.loops.iter().any(|lp| lp.end == end && lp.head <= o.row && inside(lp.span))
             && !routes.left_by_break.iter().any(|(span, row)| *row == end && inside(*span))
-            && (only_way || o.at.and_then(|at| routes.used_past.get(&at)).is_none_or(|used| i.locals.iter().any(|&l| used.contains(l))))
     };
-    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past);
+    // (Its drop there may be one that several paths share, drawn once. So may
+    // the end of a value with nothing to drop.)
+    let dropped_at = |o: &Observation, end: usize| boundaries.iter()
+        .find(|b| b.row == end && (b.effects.contains(&EffectKind::Drop) && b.drops.iter().any(|d| d.route != DropRoute::Unwind)
+            || b.drops.is_empty() && b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead)))
+            && o.at.zip(b.at).is_some_and(|(from, to)| if from.block == to.block { from.statement_index <= to.statement_index } else { dominates(from.block, to.block) }))
+        .and_then(|b| b.sites.first().copied());
+    let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans, &past, &dropped_at);
     // The final join or break target *inside* a match arm can be
     // the very same MIR location as the join of the entire match.
     // The parent lane uses the joined snapshot. An incoming lane
@@ -1931,13 +1944,18 @@ fn plan_and_adjust_lanes(
         let ends_something = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
             || b.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::TempDrop))
                 && b.drops.iter().any(|d| d.how != DropHow::NothingToDrop && d.route != DropRoute::Unwind)));
+        // (One with a field left, `(word, size)` with only `word` moved, has.)
+        let emptied = |pb: &PlaceBranch, r: usize, state: &Permission| !crate::text_oracle::v2::enabled() || !lane_points.iter()
+            .filter(|(leg, _)| leg.starts_with(&pb.parent)).flat_map(|(_, ps)| ps)
+            .filter(|o| o.row >= r && o.state.as_ref() == Some(state)).filter_map(|o| table.row_plan_cell(function, i.column, SegmentPoint::Before(o.at?)))
+            .any(|seen| seen.cell.is_ok_and(|cell| !crate::svg_generator::svg_frontend::titles::trunk_ends_at_fields(table, function, &cell.place, &|p| seen.related(p))));
         let goes_on = |lanes: &BTreeMap<Leg, PlaceLane>, pb: &PlaceBranch, r: usize| pb.lane.as_ref().and_then(|lane| lanes.get(lane)).is_some_and(|l| l.spans.iter()
             .any(|sp| !sp.jump && sp.from <= r && r < sp.to && live_value(&sp.state)
                 // (Nor a stub from a line in a partly moved state
                 // that the exit ends with nothing dropped: a struct
                 // whose fields have all been moved out has no line
                 // drawn there.)
-                && !(sp.state.partial && !ends_something(r))));
+                && !(sp.state.partial && !ends_something(r) && emptied(pb, r, &sp.state))));
         // (geo9: per stub, on its own row, `PlaceArm::stub_row`: a stub with
         // no line to leave there is dropped, its exit's marks on the lane
         // its path is drawn on; a branch left with no stub is no fork.)
@@ -2502,6 +2520,57 @@ fn trim_loop_exit_lanes_and_finalize(
 
 }
 
+/// An arm that is nothing but its exit (`let Some(x) = o else { continue; };`)
+/// has no code of its own to observe a place at. Its path still arrives at the
+/// exit with what the place holds there, and leaves by it: observed where the
+/// exit's edge departs.
+fn observe_bare_exits(p: &PlaceCtx<'_>, lane_points: &mut BTreeMap<Leg, Vec<Observation>>,
+    plan_branches: &BTreeMap<BranchId, PlaceBranch>, arena: &mut SiteArena) {
+    let i = p.input;
+    for (key, branch) in plan_branches.iter().filter(|(_, b)| b.divides()) {
+        for arm in branch.arms.iter().filter(|a| !a.observed && a.leaves_branch()) {
+            let [row] = arm.exits[..] else { continue };
+            let leg = branch.parent.child(*key, arm.index);
+            if branch.fork.is_none_or(|f| row <= f) || lane_points.keys().any(|l| l.starts_with(&leg)) { continue; }
+            let departs = i.routes.exit_points.iter().filter(|e| matches!(e.kind, ExitKind::Break | ExitKind::Continue)
+                && e.route.last().is_some_and(|a| branch_key(a.branch) == *key && a.index == arm.index)).flat_map(|e| &e.departure).next();
+            let Some(&(from, at)) = departs else { continue };
+            // (Several exits can share the scope ends that follow: the state
+            // on this arm's own way into them.)
+            let ways = [SegmentPoint::Edge { from, to: at }, SegmentPoint::Before(from), SegmentPoint::Before(at)];
+            let Some((point, state)) = ways.into_iter().find_map(|w| i.table.row_plan_cell(i.function, i.column, w).map(|c| (w, Drawn::of(c.cell).permission()))) else { continue };
+            let cref = Some(CellRef::Point(point));
+            let route = arena.route(leg_arm_list(&leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &leg);
+            let site = arena.site(p.place_ix, SiteOrigin::Point { point, why: "bare_exit" }, route, row, cref, cref, Vec::new());
+            lane_points.insert(leg, vec![Observation { row, state: Some(state), at: Some(at), site }]);
+        }
+    }
+}
+
+/// The last arm of a `match` is reached from every test that failed, so MIR
+/// binds its pattern (and moves a part out) on no arm's path yet. What the
+/// binding leaves is the arm's from there on.
+fn bind_on_the_arm(p: &PlaceCtx<'_>, lane_points: &mut BTreeMap<Leg, Vec<Observation>>, plan_branches: &BTreeMap<BranchId, PlaceBranch>) {
+    let mut bound: Vec<(Leg, Observation)> = Vec::new();
+    for (leg, points) in lane_points.iter() {
+        for pair in points.windows(2) {
+            let (before, after) = (&pair[0], &pair[1]);
+            let Some((key, index)) = after.at.and_then(|at| p.input.routes.committed_arms.get(&at)) else { continue };
+            if before.at != after.at || before.state == after.state || leg_arm_list(leg).iter().any(|(k, _)| k == key)
+                || !after.state.as_ref().is_some_and(Permission::has_value) { continue; }
+            let Some(branch) = plan_branches.get(key).filter(|b| b.divides()) else { continue };
+            let on_arm = branch.arms.iter().find(|a| a.index == *index).and_then(|a| a.rows).is_some_and(|(lo, hi)| lo <= after.row && after.row <= hi);
+            let arm = leg.child(*key, *index);
+            if on_arm && lane_points.get(&arm).is_some_and(|ps| ps.iter().any(|o| o.row > after.row)) { bound.push((arm, after.clone())); }
+        }
+    }
+    for (arm, point) in bound {
+        let points = lane_points.get_mut(&arm).expect("an observed arm");
+        let at = points.iter().position(|o| o.row > point.row).unwrap_or(points.len());
+        points.insert(at, point);
+    }
+}
+
 /// Entry point for building a single `PlaceModel` through its nine named stages.
 pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> PlaceModel {
     let mut p = PlaceCtx::new(&input, arena);
@@ -2519,6 +2588,10 @@ pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> Place
     apply_targets_completions_loops_and_dead(&p, &mut st, arena);
     let mut li = build_leg_intervals_and_terminals(&p, &mut st, arena);
     let mut bpo = build_cells_and_plan_branches(&p, &mut st, &passing, &bf, &mut li, cells, arena);
+    if crate::text_oracle::v2::enabled() {
+        observe_bare_exits(&p, &mut li.lane_points, &bpo.plan_branches, arena);
+        bind_on_the_arm(&p, &mut li.lane_points, &bpo.plan_branches);
+    }
     let (lanes, never_rows) = plan_and_adjust_lanes(&p, &mut st, &mut li.lane_points, &mut bpo.plan_branches);
     synthesize_lane_boundaries(&p, &mut st, bf.tracked, &li.lane_points, &bpo.plan_branches, &lanes, arena);
     trim_loop_exit_lanes_and_finalize(&p, st, bf, li, bpo, lanes, &never_rows, arena)

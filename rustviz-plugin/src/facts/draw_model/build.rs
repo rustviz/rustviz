@@ -61,10 +61,6 @@ pub(super) fn build<'tcx>(
     let mut route_setup = collect_params_and_continuations(&bctx, &mut st);
     collect_leaving_arms_and_targets(&bctx, &mut route_setup);
     let (mut routes, loop_heads) = populate_route_exits_and_loops(&bctx, &route_setup);
-    if crate::text_oracle::v2::enabled() && route_setup.exits.iter().any(|e| matches!(e.kind, ExitKind::Break)) {
-        routes.used_past = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup)
-            .flat_map(|(block, _)| st.end_liveness.used_past(block)).collect();
-    }
     populate_route_cond_falls_and_departures(&bctx, &st, &route_setup, &mut routes);
 
     let mut geom = collect_rpo_merges_dead_and_regions(&bctx, &route_setup, &mut routes);
@@ -3620,7 +3616,10 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
             },
             _ => false,
         } && !is_macro_expansion(tcx.hir_span(arm.branch));
-        let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm) && enclosing.contains(arm)).collect();
+        // (And what ends on the way into it, a loan only the other path goes
+        // on using: the edge from the test is the arm's own path already.)
+        let enters = |arm: &SourceArm| crate::text_oracle::v2::enabled() && matches!(sample.boundary, LegBoundary::ArmEntry(a) if a == *arm);
+        let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm) && (enclosing.contains(arm) || enters(arm))).collect();
         // (A guarded arm's attempt: its pattern's bindings and its guard,
         // on a path the scrutinee's test sent there and no other arm of
         // the branch has taken; in a `match` written in the code, not a
@@ -3940,17 +3939,20 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
     // whose written exits are all `break`s: its path goes on past the
     // loop it leaves too, where the loop's exits meet.
     {
-        let mut arms: Vec<SourceArm> = exits.iter().filter_map(|e| e.arm).filter(|a| !leaving_arms.contains(a)).collect();
+        let mut arms: Vec<SourceArm> = exits.iter().filter_map(|e| e.arm).collect();
         arms.sort_by_key(|a| (a.branch.local_id.as_usize(), a.index));
         arms.dedup();
         for arm in arms {
             let written: Vec<&HirExit> = exits.iter().filter(|e| e.arm == Some(arm)).collect();
-            if written.is_empty() || !written.iter().all(|e| matches!(e.kind, ExitKind::Break)) { continue; }
+            // (And one whose written exits are all `continue`s: its pass is
+            // over where the loop it goes round ends.)
+            let round = written.iter().all(|e| matches!(e.kind, ExitKind::Continue));
+            if written.is_empty() || !round && (leaving_arms.contains(&arm) || !written.iter().all(|e| matches!(e.kind, ExitKind::Break))) { continue; }
             let Some(targets) = written.iter().map(|e| e.target.map(|t| tcx.hir_span(t).source_callsite())).collect::<Option<Vec<_>>>() else { continue };
             // (Only `break`s out of loops: a labelled block's are above.)
             if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t)) { continue; }
             if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() {
-                routes.break_ends.entry(leg_label(&[arm])).or_insert(end);
+                if round { routes.round_ends.insert(leg_label(&[arm]), end); } else { routes.break_ends.entry(leg_label(&[arm])).or_insert(end); }
             }
         }
     }
@@ -4300,6 +4302,10 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
                 nesting.push((arm.branch, tcx.hir_parent_iter(arm.branch).count()));
             }
         }
+    }
+    if crate::text_oracle::v2::enabled() {
+        nesting.sort_by_cached_key(|(b, _)| exits::branch_order(tcx, *b));
+        for (rank, (_, depth)) in nesting.iter_mut().enumerate() { *depth = rank; }
     }
     // Each arm's entry row (`arm_entry_row`).
     let mut arm_rows: Vec<(SourceArm, usize)> = Vec::new();

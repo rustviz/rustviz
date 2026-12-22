@@ -74,6 +74,7 @@ struct Segment<'a> {
     arm: bool,
     selected: Option<rustc_span::Span>,
     guarded: bool,
+    jump: bool,
 }
 
 // A span witness can include the join, the split and every
@@ -110,7 +111,14 @@ impl<'a> Segment<'a> {
         let Some(selected) = self.selected else {
             return true;
         };
-        let on = |at| selected.contains(c.mir.source_info(at).span.source_callsite());
+        // (A `continue`'s jump goes round the loop, so its witness can hold
+        // the other arm too: the unit an `if` without `else` gives there,
+        // an empty span at the end of this body.)
+        let on = |at| {
+            let span = c.mir.source_info(at).span.source_callsite();
+            selected.contains(span)
+                && !(self.jump && span.is_empty() && span.hi() == selected.hi())
+        };
         if !on(at) {
             return false;
         }
@@ -276,6 +284,7 @@ impl<'a> Segment<'a> {
             arm: !leg.0.is_empty(),
             selected: selected.map(|(span, _)| span),
             guarded: selected.is_some_and(|(_, guarded)| guarded),
+            jump: node.attribute("data-rv-jump") == Some("true"),
         })
     }
 }

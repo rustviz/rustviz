@@ -18,7 +18,8 @@ pub(super) fn bypass<'a>(
     let (&(inner, 0), parent) = span.leg.0.split_last()? else {
         return None;
     };
-    if parent != lane.0 {
+    // (A loop around them has no lane of its own.)
+    if parent.last() != Some(&(outer, 1)) || !lane.0.iter().all(|arm| parent.contains(arm)) {
         return None;
     }
     for key in [outer, inner] {
@@ -35,8 +36,8 @@ pub(super) fn bypass<'a>(
     // Use the planner's selected leg for the entire stretch. A return
     // inside an arm which also falls through does not make it a bypass.
     if nested.forks
-        || nested.parent != *lane
-        || !no.returns
+        || nested.parent.0 != parent
+        || !(no.returns || no.goes_to.is_some() || no.breaks_to.is_some())
         || !no.leaves_branch()
         || yes.entry.as_ref()?.init != Init::Unassigned
         || yes.exit.as_ref()?.init != Init::Own

@@ -2087,10 +2087,6 @@ pub(crate) struct Routes {
     /// What each `break` of a conditional's arm leaves, a loop or a
     /// labelled block: its span and its last row (`break_targets`).
     pub left_by_break: Vec<(rustc_span::Span, usize)>,
-    /// Per location of a body with a `break`, the locals whose value
-    /// something past it still uses (`Liveness::used_past`): a read, a
-    /// move, a drop, or a loan of it still in scope.
-    pub used_past: BTreeMap<rustc_middle::mir::Location, rustc_index::bit_set::DenseBitSet<Local>>,
     /// geo9b: each of the body's `continuations` (a loop's arm that goes
     /// on after the loop to the function's end) with the span of each loop
     /// a `break` written in that arm leaves, and the span of the arm's
@@ -2125,6 +2121,9 @@ pub(crate) struct Routes {
     /// the last row of the loops and blocks they leave: its path goes on
     /// past there.
     pub break_ends: BTreeMap<Leg, usize>,
+    /// The same for an arm whose written exits are all `continue`s: the
+    /// last row of the loop it goes round.
+    pub round_ends: BTreeMap<Leg, usize>,
     /// Each terminal's written exit (an index into `exits`), if it is one.
     pub terminal_exits: Vec<Option<usize>>,
     /// The written exits, each with the branches (keys) it leaves.
@@ -4401,6 +4400,9 @@ pub(crate) struct PlaceArm {
     /// Every exit written in the arm is a `break`: its path goes on past
     /// the last row of the loop or block it leaves (`Routes::break_ends`).
     pub breaks_to: Option<usize>,
+    /// Every exit written in the arm is a `continue`: the last row of the
+    /// loop it goes round, where its pass ends (`Routes::round_ends`).
+    pub goes_to: Option<usize>,
     /// The arm's own source rows, first to last (`Routes::arm_rows`), when
     /// HIR gives them: outside them, between the fork and the join, a
     /// sibling arm's code runs.
@@ -4599,7 +4601,10 @@ pub(crate) fn plan_branches(
                     let left_by = boundaries.iter().filter(|b| b.structure == "fn_exit")
                         .map(|b| (&b.leg, b.row)).chain(passing.iter().map(|(leg, row, _)| (leg, *row)))
                         .filter(|(leg, _)| leg_arm_list(leg).iter().any(|(br, i)| *br == key && *i != on)).map(|(_, row)| row).max().unwrap_or(0);
-                    arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b)) && !structural(b))
+                    // (A field's borrow that ends inside the leaving arm changes
+                    // the whole value there too, as a plain variable's does.)
+                    let field_end = |b: &ModelBoundary| crate::text_oracle::v2::enabled() && attached(b);
+                    arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b) || field_end(b)) && !structural(b))
                         .all(|b| leg_arm_list(&b.leg).iter().find(|(br, _)| *br == key).is_none_or(|(_, i)| *i == on && b.row >= left_by
                             // (a leaving arm's exit path, stated on its exit dot:
                             // a written exit's. geo12: where the exit leaves with
@@ -4779,7 +4784,8 @@ pub(crate) fn plan_branches(
                     && routes.route_of(e).leaves(&key)).map(|e| routes.exits[e].0.kind).collect();
                 !written.is_empty() && written.iter().all(|k| matches!(k, ExitKind::Return))
             },
-            breaks_to: routes.break_ends.get(&Leg(vec![(key, i)])).copied(),
+            breaks_to: routes.break_ends.get(&Leg(vec![(key.clone(), i)])).copied(),
+            goes_to: routes.round_ends.get(&Leg(vec![(key, i)])).copied(),
             rows: routes.arm_rows.get(&(key.clone(), i)).copied(),
             entry: arm_cells.get(&(key.clone(), i)).and_then(|(entry, _)| entry.clone()),
             exit: arm_cells.get(&(key.clone(), i)).and_then(|(_, exit)| exit.clone()),
@@ -4816,7 +4822,7 @@ pub(crate) fn plan_branches(
         let arm_legs: Vec<Leg> = legs.keys().filter(|l| leg_arm_list(l).contains(&(key.clone(), 0))).cloned().collect();
         let parent = arm_legs.first().map(|l| Leg(l.0.iter().take_while(|(b, _)| b != key).cloned().collect())).unwrap_or_default();
         let arm = PlaceArm { index: 0, observed: true, nested: Vec::new(), legs: arm_legs, leaves: vec![*row], exits: vec![*row],
-            goes_round: kind == Some(ExitKind::Continue), returns: kind == Some(ExitKind::Return), breaks_to: None, rows: Some((*row, *row)),
+            goes_round: kind == Some(ExitKind::Continue), returns: kind == Some(ExitKind::Return), breaks_to: None, goes_to: None, rows: Some((*row, *row)),
             entry: fork_cell.clone(), exit: None, rejoins: false, latch_row: None, exit_stub: departs, stub_row: departs.then_some(*row), entries: Vec::new(), cut: false };
         let why = if departs { cells::EXIT_FORK } else { cells::EXIT_ARM };
         out.insert(key.clone(), PlaceBranch { forks: departs, why, base_why: cells::EXIT_ARM, parent, fork: Some(*row), join: None, split: Some(*row),
@@ -4870,8 +4876,9 @@ fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
     for (key, index, ways) in found {
         let kinds = |k: ExitKind| ways.iter().all(|&e| routes.exits[e].0.kind == k);
         let (goes_round, returns) = (kinds(ExitKind::Continue), kinds(ExitKind::Return));
-        let ends: BTreeSet<usize> = ways.iter().filter_map(|&e| routes.break_ends.get(&Leg(vec![(
-            branch_key(routes.exits[e].0.arm?.branch), routes.exits[e].0.arm?.index)])).copied()).collect();
+        let ends_of = |of: &BTreeMap<Leg, usize>| ways.iter().filter_map(|&e| of.get(&Leg(vec![(
+            branch_key(routes.exits[e].0.arm?.branch), routes.exits[e].0.arm?.index)])).copied()).collect::<BTreeSet<usize>>();
+        let (ends, rounds) = (ends_of(&routes.break_ends), ends_of(&routes.round_ends));
         if std::env::var_os("RV3_NESTED_EXITS").is_some() {
             eprintln!("RV3_NESTED_EXITS {key} {index} forks {} rows {:?} ends {ends:?} round {goes_round} returns {returns}",
                 out[&key].forks, ways.iter().map(|&e| routes.exits[e].0.row).collect::<Vec<_>>());
@@ -4883,6 +4890,7 @@ fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
         arm.goes_round = goes_round;
         arm.returns = returns;
         arm.breaks_to = ends.first().copied().filter(|_| ends.len() == 1 && kinds(ExitKind::Break));
+        arm.goes_to = rounds.first().copied().filter(|_| rounds.len() == 1 && goes_round);
         // (`exit`: read at the arm's last observed points, its nested exits.)
         arm.exit = None;
     }
@@ -8046,7 +8054,7 @@ mod tests {
     }
 
     fn arm(index: usize, rows: Option<(usize, usize)>, exits: Vec<usize>, exit: Option<Permission>) -> PlaceArm {
-        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, rows, entry: None, exit, rejoins: false, latch_row: None, exit_stub: false, stub_row: None, entries: Vec::new(), cut: false }
+        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, goes_to: None, rows, entry: None, exit, rejoins: false, latch_row: None, exit_stub: false, stub_row: None, entries: Vec::new(), cut: false }
     }
 
     #[test]
@@ -8087,13 +8095,13 @@ mod tests {
         let own = perm(Init::Own, false, None);
         let moved = Permission { init: Init::Moved, ..own.clone() };
         let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(moved)), (5, Some(own.clone())), (6, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         let spans: Vec<(usize, usize, bool)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect();
         assert_eq!(spans, vec![(1, 2, false), (2, 5, true), (5, 6, false)]);
         // Without the dead site the move is the leg's own: its line stops
         // at its last observation in its value.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(Permission { init: Init::Moved, ..own.clone() })), (5, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         assert_eq!(lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect::<Vec<_>>(), vec![(1, 2, false)]);
     }
 
@@ -8106,7 +8114,7 @@ mod tests {
         // arriving at L5 with nothing between: the state changed on an edge
         // the leg doesn't observe, so L3-L5 isn't stroked.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(lent.clone())), (6, Some(lent.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         let rows: Vec<(usize, usize, bool)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.shared)).collect();
         assert_eq!(rows, vec![(2, 3, false), (5, 6, true)]);
         // Task B: maybe arriving at L5 from own with nothing between is a
@@ -8114,7 +8122,7 @@ mod tests {
         // leg's run goes on from L3 in the merged state, its first site the
         // merge (`merge`), not stopped in empty space.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(maybe.clone())), (6, Some(maybe.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         let rows: Vec<(usize, usize, Init)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
         assert_eq!(rows, vec![(2, 3, Init::Own), (3, 6, Init::Maybe)]);
         assert!(lanes[&Leg::default()].spans[1].sites.rules.contains(&"merge"));
@@ -8135,7 +8143,7 @@ mod tests {
         // (Task B2: the trunk's row-6 observation, the third site, is the
         // branch's join.)
         let joins = BTreeMap::from([(BranchId(7), BTreeSet::from([SiteId(3)]))]);
-        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         assert_eq!(branches[&BranchId(7)].lane.as_ref(), Some(&Leg::default()));
         assert_eq!(lanes.keys().cloned().collect::<Vec<_>>(), vec![Leg::default(), Leg(vec![(BranchId(7), 0)]), Leg(vec![(BranchId(7), 1)])]);
         // The trunk isn't stroked inside the branch; the arm is, from the
@@ -8153,7 +8161,7 @@ mod tests {
             (Leg::default(), vec![(1, Some(own.clone())), (3, Some(own.clone())), (6, Some(own.clone())), (8, Some(own.clone()))]),
             (Leg(vec![(BranchId(7), 0)]), vec![(3, Some(own.clone())), (4, Some(own.clone()))]),
         ]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _, _| true);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new(), &|_, _| true, &|_, _| None);
         assert_eq!(lanes[&Leg(vec![(BranchId(7), 0)])].spans.iter().map(|s| (s.from, s.to)).collect::<Vec<_>>(), vec![(3, 4)]);
     }
 

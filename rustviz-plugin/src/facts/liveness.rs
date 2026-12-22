@@ -119,29 +119,6 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         }
     }
 
-    /// Per location of `block`, the locals whose value is used past it:
-    /// read, moved or dropped later, or lent by a loan still in scope
-    /// there. (An end of storage alone uses nothing.)
-    pub(crate) fn used_past(&mut self, block: rustc_middle::mir::BasicBlock) -> Vec<(Location, rustc_index::bit_set::DenseBitSet<Local>)> {
-        let locals = self.body.local_decls.len();
-        // (Backward analysis: before a statement's effect is the state
-        // past it, and the walk goes from the block's end.)
-        let mut out: Vec<_> = (0..=self.body.terminator_loc(block).statement_index).rev().map(|statement_index| {
-            let at = Location { block, statement_index };
-            self.live.seek_before_primary_effect(at);
-            let mut used = rustc_index::bit_set::DenseBitSet::new_empty(locals);
-            for local in self.live.get().iter() { used.insert(local); }
-            (at, used)
-        }).collect();
-        for (at, used) in out.iter_mut().rev() {
-            self.loans.seek_after_primary_effect(*at);
-            for loan in self.loans.get().iter() {
-                if let Some(&local) = self.lenders.get(loan.index()) { used.insert(local); }
-            }
-        }
-        out
-    }
-
     /// A loan of the local or of a place under it (`&slot`, `&*slot`,
     /// `&(*slot).f`) is in scope at the boundary.
     pub(crate) fn lent_under(&mut self, local: Local, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {

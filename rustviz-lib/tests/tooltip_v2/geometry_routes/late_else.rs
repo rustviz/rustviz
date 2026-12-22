@@ -134,3 +134,27 @@ fn main() { pick(None, None); }
         },
     );
 }
+
+#[test]
+fn late_else_if_value_bypasses_a_continue() {
+    inspect_turn(
+        "late_else_if_value_bypasses_a_continue",
+        r#"fn main() {
+    let kinds = ["car", "bike", "boat"];
+    for kind in kinds {
+        let engine: String;
+        if kind == "car" {
+            engine = String::from("diesel");
+        } else if kind == "bike" {
+            engine = String::from("legs");
+        } else {
+            println!("unknown");
+            continue;
+        }
+        println!("{engine}");
+    }
+}
+"#,
+        |d| pauses(d, 9, 12),
+    );
+}

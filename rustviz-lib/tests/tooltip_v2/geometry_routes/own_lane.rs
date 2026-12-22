@@ -286,3 +286,272 @@ fn own_lane_leaves_above_the_other_paths_end() {
         },
     );
 }
+
+// Two `break`s give the loop's value. Before the second one leaves, the
+// storage of `part` ends on the `let`'s last row: code of that way out, not
+// of the code after the loop.
+#[test]
+fn own_lane_starts_where_the_lets_ways_meet() {
+    for (name, last) in [("computed", "part + 1"), ("constant", "5")] {
+        let src = format!(
+            r#"fn next(n: &mut u32) -> Option<u32> {{ *n += 1; Some(*n) }}
+fn main() {{
+    let mut n = 0;
+    let total = loop {{
+        let Some(part) = next(&mut n) else {{
+            break 0;
+        }};
+        if part == 1 {{
+            continue;
+        }}
+        break {last};
+    }};
+    println!("{{total}}");
+}}
+"#
+        );
+        inspect_turn(name, &src, |d| {
+            assert!(leads(d, &id_on(d, "total", 12), &id_on(d, "total", 13), &[]));
+        });
+    }
+}
+
+// The arm of `.await` that stores what the future gave has no rows.
+#[test]
+fn own_lane_goes_on_after_an_await() {
+    for (name, call) in [("awaited", "take(s).await"), ("called", "s.len()")] {
+        let src = format!(
+            r#"async fn take(s: String) -> usize {{ s.len() }}
+
+async fn run() -> usize {{
+    let s = String::from("a");
+    let n = {call};
+    println!("got it");
+    n
+}}
+"#
+        );
+        inspect_turn(name, &src, |d| {
+            assert!(leads(d, &id_on(d, "n", 5), &id_on(d, "n", 7), &[]));
+        });
+    }
+}
+
+// A `match` on strings compares one pattern after the other. The reference
+// is still read by the second test, so its line reaches that test.
+#[test]
+fn own_lane_between_two_tests_of_a_match() {
+    inspect_turn(
+        "two_tests",
+        r#"fn plain(weather: &str, note: String) {
+    match weather {
+        "storm" => println!("stay"),
+        "rain" => drop(note),
+        "snow" => println!("ski"),
+        _ => println!("walk"),
+    }
+}
+"#,
+        |d| {
+            for (a, b) in [(3, 4), (4, 5)] {
+                let [from, to] = [a, b].map(|row| {
+                    let all = dots(d, "weather", row);
+                    let trunk = dots(d, "weather", 1)[0].0;
+                    *all.iter().find(|p| p.0 == trunk).unwrap()
+                });
+                assert!(
+                    pieces(d, "weather")
+                        .iter()
+                        .any(|(p, q, _)| p.0 == from.0 && q.0 == to.0 && p.1 <= from.1 && q.1 >= to.1),
+                    "weather L{a} to L{b}"
+                );
+            }
+            // (No test reads the note: each way with it has a lane.)
+            let fork = dots(d, "note", 3)[0];
+            assert!(
+                !pieces(d, "note")
+                    .iter()
+                    .any(|(p, q, _)| p.0 == fork.0 && q.0 == fork.0 && p.1 >= fork.1 && q.1 < dots(d, "note", 7)[0].1)
+            );
+        },
+    );
+    inspect_turn(
+        "in_a_loop",
+        r#"fn main() {
+    let commands = ["add", "send"];
+    for command in commands {
+        match command {
+            "add" => {
+                println!("add");
+                continue;
+            }
+            "send" => println!("send"),
+            _ => println!("other"),
+        }
+        println!("done");
+    }
+}
+"#,
+        |d| {
+            assert!(leads(d, &id_on(d, "command", 5), &id_on(d, "command", 9), &[]));
+        },
+    );
+}
+
+// One `break` gives the password away, the other doesn't. After the loop it
+// is there or gone, from the loop's last row on.
+#[test]
+fn own_lane_from_the_end_of_a_loop() {
+    inspect_turn(
+        "after_the_loop",
+        r#"fn main() {
+    let password = String::from("open");
+    let mut tries = 0;
+    let opened = loop {
+        if tries == 1 {
+            break password;
+        }
+        tries += 1;
+        if tries == 3 {
+            break String::from("locked out");
+        }
+    };
+    println!("{opened} after {tries}");
+}
+"#,
+        |d| {
+            assert!(leads(d, &id_on(d, "password", 12), &id_on(d, "password", 14), &[]));
+        },
+    );
+}
+
+// Every test that fails leads to the last arm. The part its pattern moves
+// out leaves the rest on that arm's lane.
+#[test]
+fn own_lane_from_the_pattern_of_the_last_arm() {
+    inspect_turn(
+        "last_arm",
+        r#"struct Order {
+    item: String,
+    note: Option<String>,
+}
+
+fn main() {
+    let order = Order { item: String::from("soup"), note: Some(String::from("no salt")) };
+    let line = match order {
+        Order { item, note: Some(note) } if note.len() < 5 => format!("{item} ({note})"),
+        Order { item, note: None } => item,
+        Order { note, .. } => {
+            println!("long note: {note:?}");
+            String::from("ask the cook")
+        }
+    };
+    println!("{line}");
+}
+"#,
+        |d| {
+            let pattern = dots(d, "order", 11)[0];
+            assert!(pieces(d, "order").iter().any(|(p, q, state)| {
+                *state == "full_privilege"
+                    && (p.0 - pattern.0).abs() < 1.
+                    && (p.1 - pattern.1).abs() < 5.
+                    && q.0 == p.0
+                    && q.1 > p.1 + 20.
+            }));
+        },
+    );
+}
+
+// The `break` ends what is left of the pair. The other way still has it, on
+// the same line.
+#[test]
+fn own_lane_goes_on_past_the_exit_of_a_partly_moved_pair() {
+    inspect_turn(
+        "partly_moved",
+        r#"fn main() {
+    let pairs = vec![(Some(String::from("sun")), 3), (None, 5)];
+    let mut kept = Vec::new();
+    for pair in pairs {
+        let (Some(word), size) = pair else {
+            println!("no word");
+            continue;
+        };
+        if size == 0 {
+            println!("drop {word}");
+            break;
+        }
+        kept.push(word);
+    }
+    println!("{kept:?}");
+}
+"#,
+        |d| {
+            let exit = id_on(d, "pair", 11);
+            assert!(leads(d, &id_on(d, "pair", 8), &id_on(d, "pair", 14), &[&exit]));
+            assert!(leads(d, &id_on(d, "pair", 8), &exit, &[]));
+        },
+    );
+}
+
+// One line for every arm. Each test whose first arm is done with `r` gets a
+// way around that arm to where the other one uses it.
+#[test]
+fn own_lane_around_each_arm_that_is_done_with_the_reference() {
+    inspect_turn(
+        "nested_ways",
+        r#"fn read(_: &String) {}
+fn run(m: &mut String, a: bool, b: bool) {
+    let r = &*m;
+    if a {
+        if b {
+            m.push('x');
+        } else if a {
+            let other = &mut *m;
+        } else {
+            read(r);
+        }
+    } else {
+        let next = &*m;
+    }
+}
+fn main() {}
+"#,
+        |d| {
+            let pairs = pieces(d, "r");
+            let (test, next, read) = (dots(d, "r", 5)[0], dots(d, "r", 7)[0], dots(d, "r", 10)[0]);
+            for (from, to) in [(test, next), (next, read)] {
+                // (Down beside the line from a dot of the first test.)
+                assert!(
+                    pairs.iter().any(|(p, q, _)| {
+                        p.0 == q.0
+                            && p.0 < from.0 - 5.
+                            && p.1 >= from.1 - 15.
+                            && p.1 <= from.1 + 25.
+                            && q.1 <= to.1 + 1.
+                            && q.1 > (from.1 + to.1) / 2.
+                    }),
+                    "{from:?} to {to:?}"
+                );
+            }
+        },
+    );
+}
+
+// Both arms leave on the test's own line: no path runs straight down.
+#[test]
+fn own_lane_has_no_line_past_two_breaks_on_one_row() {
+    inspect_turn(
+        "two_breaks",
+        include_str!("../../../../rustviz-plugin/tests/loop_break_call_arg.rs"),
+        |d| {
+            for var in ["e", "f"] {
+                let (test, end) = (dots(d, var, 31), dots(d, var, 32)[0]);
+                assert!(!pieces(d, var).iter().any(|(p, q, _)| {
+                    p.0 == end.0 && q.0 == end.0 && p.1 < end.1 - 2. && q.1 > end.1 - 2.
+                }));
+                // (Each way has its lane.)
+                assert_eq!(test.len(), 3, "{var}");
+            }
+        },
+    );
+}

@@ -1,6 +1,7 @@
-//! A `break` ends an arm, not the value: what is still used past the loop
-//! or block needs a line from the `break` to the row where that ends. The
-//! stop bar is for a value nothing after the exit uses.
+//! A `break` or `continue` ends an arm, not the value: what the arm still
+//! holds, and what exists past the loop or block, needs a line from there to
+//! the row where that ends. The stop bar is for a path that stops, and for a
+//! place with no whole value to take on.
 use super::*;
 
 pub(super) type Pos = (f64, f64);
@@ -324,14 +325,11 @@ fn break_track_from_a_guarded_arm() {
     );
 }
 
-// The same two loops, but for the last line: nothing after the first one
-// reads k.
+// The same two loops, but for the last line. Nothing after the first one
+// reads k, but k still holds its value there, as its line past the loop says.
 #[test]
-fn break_track_only_for_a_value_used_later() {
-    for (name, last, used) in [
-        ("k_unused", "\"done\"", false),
-        ("k_read", "\"{}\", k", true),
-    ] {
+fn break_track_for_a_value_used_later_or_not() {
+    for (name, last) in [("k_unused", "\"done\""), ("k_read", "\"{}\", k")] {
         let src = format!(
             r#"fn count(n: i32) {{
     let k = 3;
@@ -346,14 +344,100 @@ fn break_track_only_for_a_value_used_later() {
 }}
 "#
         );
-        inspect_turn(name, &src, |d| {
-            if used {
-                routed(d, "k", 6, 9, "full_privilege");
-            } else {
-                assert!(bar(d, "k", 6), "nothing uses k after the loop");
-            }
-        });
+        inspect_turn(name, &src, |d| routed(d, "k", 6, 9, "full_privilege"));
     }
+}
+
+// Out of two loops: the array is held until the end of the function.
+#[test]
+fn break_track_of_an_array_only_the_loop_reads() {
+    inspect_turn(
+        "grid",
+        r#"fn main() {
+    let grid = [["a", "b"], ["c", "x"]];
+    let mut found = None;
+    'search: for (r, row) in grid.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if *cell == "x" {
+                found = Some((r, c));
+                break 'search;
+            }
+        }
+        println!("row {r} done");
+    }
+    if let Some((r, c)) = found {
+        println!("{r} {c}");
+    }
+}
+"#,
+        |d| routed(d, "grid", 8, 12, "full_privilege"),
+    );
+}
+
+// The pass a `continue` ends goes round where the others do.
+#[test]
+fn continue_track_goes_to_the_end_of_the_pass() {
+    inspect_turn(
+        "taken",
+        r#"use std::mem;
+
+fn collect_steps(mut buf: String) -> Vec<String> {
+    let mut out = Vec::new();
+    for i in 0..3 {
+        buf.push('x');
+        if i == 1 {
+            out.push(mem::take(&mut buf));
+            continue;
+        }
+        buf.push('y');
+    }
+    out.push(buf);
+    out
+}
+"#,
+        |d| routed(d, "buf", 9, 12, "full_privilege"),
+    );
+}
+
+// It goes round the loop it names, not the one it is written in.
+#[test]
+fn continue_track_goes_round_the_loop_it_names() {
+    inspect_turn(
+        "outer_round",
+        r#"fn rows(mut v: Vec<String>, rows: &[Vec<u8>]) {
+    'rows: for row in rows {
+        for n in row {
+            if *n == 0 {
+                v.push(String::from("zero"));
+                continue 'rows;
+            }
+            println!("{}", n);
+        }
+        println!("row done");
+    }
+    println!("{}", v.len());
+}
+"#,
+        |d| routed(d, "v", 6, 11, "full_privilege"),
+    );
+}
+
+// A path that stops keeps its bar: nothing takes the value on.
+#[test]
+fn break_track_not_where_the_path_stops() {
+    inspect_turn(
+        "stops",
+        r#"fn demo(n: u8) -> String {
+    let value = match n {
+        0 => String::from("even"),
+        1 => String::from("odd"),
+        _ => panic!("no value"),
+    };
+    value
+}
+"#,
+        |d| assert!(bar(d, "value", 5)),
+    );
 }
 
 // The payload goes on as the block's value. What it left of opt doesn't.
@@ -497,6 +581,125 @@ fn break_track_joins_below_the_end_of_the_loops_own_borrow() {
                 .collect();
             assert_eq!(onto.len(), 1, "{onto:?}");
             assert!(end.1 + 6. < onto[0] && onto[0] < next.1 - 6., "{onto:?}");
+        },
+    );
+}
+
+// Past the `continue`, a is as writable as before it: no loan of `*a` is
+// left on this arm. On the arm that skips it `cur` still borrows it.
+#[test]
+fn continue_track_keeps_the_stroke_of_a_mutable_reference() {
+    inspect_turn(
+        "writable_round",
+        r#"fn scan(a: &mut String, b: &String) -> usize {
+    let mut cur: &str = a.as_str();
+    let mut total = 0;
+    for i in 0..3 {
+        total += cur.len();
+        if i == 0 {
+            cur = b.as_str();
+            continue;
+        }
+    }
+    a.push('!');
+    total
+}
+"#,
+        |d| {
+            routed(d, "a", 8, 10, "full_privilege");
+            let solid = |id: &str| {
+                let side = d.descendants().find(|n| {
+                    n.attribute("data-rv-id") == Some(&format!("a@{id}:branch_line:full_privilege/side1"))
+                });
+                side.unwrap().attribute("style").unwrap().contains("stroke:transparent")
+            };
+            assert!(solid("L6-8") && solid("L8-10"));
+        },
+    );
+}
+
+// Such an `else` runs no code of its own. Its way still leaves at the
+// `continue`: the code after the `let` is another way's.
+#[test]
+fn continue_track_of_an_else_that_only_continues() {
+    for (name, before) in [("bare", ""), ("prints", "println!(\"none\"); ")] {
+        let src = format!(
+            r#"fn moves(words: &[&str]) {{
+    let mut kept = Vec::new();
+    for word in words {{
+        let name = word.to_string();
+        let Some(letter) = word.chars().next() else {{
+            {before}continue;
+        }};
+        kept.push((name, letter));
+    }}
+    println!("{{}}", kept.len());
+}}
+"#
+        );
+        inspect_turn(name, &src, |d| {
+            routed(d, "kept", 6, 9, "full_privilege");
+            assert!(!bar(d, "name", 6));
+        });
+    }
+}
+
+// The lane of the way that goes on reaches the brace itself.
+#[test]
+fn continue_track_where_the_arms_meet_on_the_brace() {
+    inspect_turn(
+        "brace_join",
+        r#"fn main() {
+    let pairs = vec![(Some(String::from("sun")), 3), (None, 5)];
+    let mut kept = Vec::new();
+    for pair in pairs {
+        let (Some(word), size) = pair else {
+            println!("no word");
+            continue;
+        };
+        if size == 0 {
+            println!("drop {word}");
+            break;
+        }
+        kept.push(word);
+    }
+    println!("{kept:?}");
+}
+"#,
+        |d| {
+            routed(d, "kept", 7, 14, "full_privilege");
+        },
+    );
+}
+
+// Both `continue`s end `item` on the same way back. On the way from `None`
+// it still has its value.
+#[test]
+fn continue_track_of_an_arm_that_shares_its_way_back() {
+    inspect_turn(
+        "shared_way_back",
+        r#"fn long(items: Vec<Option<String>>) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in items {
+        let s = match item {
+            Some(s) if s.len() < 3 => continue,
+            Some(s) => s,
+            None => continue,
+        };
+        out.push(s);
+    }
+    out
+}
+fn main() {
+    println!("{:?}", long(vec![Some(String::from("abcd")), None]));
+}
+"#,
+        |d| {
+            routed(d, "out", 7, 10, "full_privilege");
+            let exit = dots(d, "item", 7)[0];
+            assert!(pieces(d, "item").iter().any(|(p, q, state)| {
+                *state == "full_privilege" && p.0 == q.0 && p.1 > exit.1 && q.1 > p.1 + 40.
+            }));
         },
     );
 }

@@ -153,9 +153,10 @@ pub(super) fn inactive(
     if gaps.is_empty() {
         return Inactive::default();
     }
-    passed.sort_unstable();
+    // (One inside the other are two paths: each has its own way around.)
+    passed.sort_unstable_by_key(|&(from, to)| (from, std::cmp::Reverse(to)));
     passed.dedup_by(|b, a| {
-        let same = b.0 <= a.1;
+        let same = b == a || a.0 < b.0 && b.0 < a.1 && a.1 < b.1;
         if same {
             a.1 = a.1.max(b.1);
         }
@@ -185,4 +186,15 @@ pub(super) fn inactive(
         }
     }
     Inactive { rows: gaps, passed }
+}
+
+/// How far out the way around `(from, to)` runs: past those inside it.
+pub(super) fn level(spans: &[LaneSpan], from: usize, to: usize) -> usize {
+    spans
+        .iter()
+        .filter(|s| s.sites.rules == ["other_arm"] && (s.from, s.to) != (from, to))
+        .filter(|s| from <= s.from && s.to <= to)
+        .map(|s| 1 + level(spans, s.from, s.to))
+        .max()
+        .unwrap_or(0)
 }

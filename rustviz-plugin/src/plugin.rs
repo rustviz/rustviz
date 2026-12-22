@@ -311,7 +311,11 @@ pub(crate) fn render_crate(
     body_lines.insert(def_id, fn_start_line);
     if closure {
       if let Some(&parent_line) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).and_then(|p| body_lines.get(&p)) {
-        drawing_columns.inline_parents.insert(def_id.to_def_id(), parent_line);
+        // (A closure in a closure: the columns of both follow those of the
+        // function around them, whose lines run on past their code.)
+        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied())
+          .filter(|_| crate::text_oracle::v2::enabled());
+        drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
       }
     }
     let bwf = portable::get_body_with_borrowck_facts(tcx, def_id);

@@ -243,6 +243,58 @@ fn target(
     choice
 }
 
+// What a closure's code does to a variable it captured is told on that
+// variable's column, on rows where the variable's own line may have ended.
+// The closure is written in one arm of the body around it: its dots stand on
+// the lane that arm's other marks are drawn on.
+fn captured(
+    tcx: TyCtxt<'_>,
+    facts: &CrateFacts,
+    nodes: &[roxmltree::Node<'_, '_>],
+    p: &verify::Proven,
+    dot: &Dot<'_>,
+    occupied: &BTreeSet<Point>,
+) -> Option<(Point, Leg)> {
+    use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
+    if p.capture()?.outer != dot.body {
+        return None;
+    }
+    let find = |index: u32| facts.bodies.iter().find(|b| b.def_id.index.as_u32() == index);
+    let outer = find(dot.body)?;
+    let mut closure = find(p.domain().body.def_index())?.def_id.expect_local();
+    while tcx.opt_local_parent(closure)? != outer.def_id.expect_local() {
+        closure = tcx.local_parent(closure);
+    }
+    let mir = &crate::portable::get_body_with_borrowck_facts(tcx, outer.def_id.expect_local()).body;
+    let at = mir.basic_blocks.iter_enumerated().find_map(|(block, data)| {
+        let statement_index = data.statements.iter().position(|s| {
+            matches!(&s.kind, StatementKind::Assign(a) if matches!(&a.1, Rvalue::Aggregate(kind, _)
+                if matches!(**kind, AggregateKind::Closure(id, _) if id == closure.to_def_id())))
+        })?;
+        Some(Location { block, statement_index })
+    })?;
+    let scope = crate::facts::location_arms(tcx, mir, outer, at);
+    let within = |leg: &Leg| leg.0.iter().all(|&(key, which)| scope.iter().any(|arm| {
+        arm.branch.owner.def_id.local_def_index.as_u32() == dot.body
+            && arm.branch.local_id.as_u32() == key.0
+            && arm.index == which
+    }));
+    let h = dot.hash?;
+    let lanes: BTreeSet<(usize, i64, Leg)> = nodes.iter()
+        .filter(|n| n.attribute("data-hash") == Some(h) && n.attribute("data-rv-kind") == Some("dot"))
+        .filter_map(|n| {
+            let Some(MarkHandle::Dot { leg, .. }) = n.attribute("data-rv-mark").and_then(MarkHandle::parse) else {
+                return None;
+            };
+            (!leg.0.is_empty() && within(&leg)).then_some(())?;
+            Some((leg.0.len(), n.attribute("cx")?.parse().ok()?, leg))
+        }).collect();
+    let (depth, x, leg) = lanes.last()?.clone();
+    let alone = lanes.iter().filter(|(d, ..)| *d == depth).count() == 1;
+    let free = occupied.iter().all(|&(u, v)| (u - x).abs() >= 12 || (v - dot.y).abs() >= 12);
+    (alone && free).then_some(((x, dot.y), leg))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     dots: &[Dot<'_>],
@@ -290,6 +342,11 @@ pub(super) fn place(
             let (point, leg, rails) = staged::exit(d, tcx, body, nodes, proofs, &occupied)?;
             new.push_str(&rails);
             Some((point, leg))
+        });
+        let choice = choice.or_else(|| {
+            let mut ps = proofs.iter().filter(|p| p.node() == d.node);
+            let point = captured(tcx, facts, nodes, ps.next()?, d, &occupied)?;
+            ps.all(|p| captured(tcx, facts, nodes, p, d, &occupied).as_ref() == Some(&point)).then_some(point)
         });
         let attributes = if let Some(((x, y), leg)) = choice {
             moved.push((x, y));

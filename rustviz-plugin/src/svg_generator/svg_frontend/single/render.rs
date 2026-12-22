@@ -2787,6 +2787,14 @@ fn emit_lane_span_segments(
             // ends, on the lane drawn there.)
             let onto = (port.is_none() && span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled())
                 .then(|| cc.lane_at(&span.leg, to)).filter(|l| l != lane);
+            // (A `continue` joins the pass that goes on, where that one still
+            // has a mark of its own on the closing brace.)
+            let round = (span.sites.rules == ["break_port"] && crate::text_oracle::v2::enabled()
+                && arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && pa.goes_to == Some(to))))
+                .then(|| std::iter::successors(Some(lane.parent()), |l| (!l.is_empty()).then(|| l.parent()))
+                    .find(|l| !l.is_empty() && anchors.dots.contains_key(&(l.clone(), to)))).flatten();
+            let goes_round = round.is_some();
+            let (port, onto) = if goes_round { (None, round) } else { (port, onto) };
             let port = port.or_else(|| onto.as_ref().map(|l| (anchors.dots.get(&(l.clone(), to)).copied().unwrap_or(row_y2), anchors.x_of(l))));
             // (A mark there that states only what the loop's own end does, as
             // the end of its borrow: the `break` has that behind it, and
@@ -2795,13 +2803,14 @@ fn emit_lane_span_segments(
                 let past = |e: &DotEntry| !e.identity.effects.is_empty() && !e.events.contains(&"branch_join")
                     && span.sites.from.and_then(|s| site_location(&body.model, s)).is_some_and(|b| e.identity.effects.iter()
                         .all(|t| t.occurrence.successor.is_some() && !body.model.exec_order.acyclic_reaches(b, t.occurrence.at)));
-                let below = onto.as_ref().and_then(|l| at.get(&(l.clone(), to))).is_some_and(past);
+                let below = !goes_round && onto.as_ref().and_then(|l| at.get(&(l.clone(), to))).is_some_and(past);
                 (if below { y + 12 } else { y }, px)
             });
             let y1 = if from_fork { key.and_then(|key| anchors.fork_y(lane, &key)).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
             // (A mark that only ends the reference on the way into the other
-            // arm isn't on this path: it parts just above.)
-            let ends_there = span.sites.rules == ["other_arm"] && at.get(&(lane.clone(), from)).is_some_and(|e| !e.identity.effects.is_empty()
+            // arm isn't on this path: it parts just above. But where another
+            // way around ends on that mark, this one goes on from it.)
+            let ends_there = span.sites.rules == ["other_arm"] && !spans.iter().any(|s| s.sites.rules == ["other_arm"] && s.to == from) && at.get(&(lane.clone(), from)).is_some_and(|e| !e.identity.effects.is_empty()
                 && e.identity.effects.iter().all(|t| matches!(t.role, Fx::BorrowEnd | Fx::HoldEnd) && t.occurrence.successor.is_some()));
             let y1 = if ends_there { y1 - 12 } else { y1 };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
@@ -2885,7 +2894,7 @@ fn emit_lane_span_segments(
                 && jx == x + JUMP_DX && group.len() == 1 && x_in == x && x_out == x
                 && spans.iter().any(|other| !other.jump && other.state.reference_live == Some(true)
                     && (other.state.mutable || state.mutable) && other.from < to && from < other.to)
-            { x - JUMP_DX } else if span.sites.rules == ["other_arm"] { x - JUMP_DX } else { jx };
+            { x - JUMP_DX } else if span.sites.rules == ["other_arm"] { x - JUMP_DX - 10. * reference_ends::level(&spans, span.from, span.to) as f64 } else { jx };
             // A break that goes on in another lane, past a loop or block
             // the place doesn't divide at, takes the clearest way down.
             let jx = if let Some((_, px)) = port.filter(|_| onto.is_some() && !from_fork) {
@@ -3946,6 +3955,11 @@ fn draw_column_fork_and_join_geometry(
             if let Some(&exit_row) = exits_at.get(&lane) {
                 if let Some(done) = drawn.iter().map(|&(_, q)| q).filter(|&q| q > fork).max().or(Some(exit_row)) {
                     gaps.retain(|&(from, _)| from < done);
+                    // (Nor from above it on to the join: a `let … else { continue; }`
+                    // the reference isn't used in.)
+                    if crate::text_oracle::v2::enabled() && drawn.is_empty() {
+                        gaps.iter_mut().filter(|(_, to)| *to > exit_row).for_each(|(_, to)| *to = exit_row);
+                    }
                 }
             }
             // Where the arm's own rows are: HIR's, else its strokes'.

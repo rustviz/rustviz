@@ -2963,18 +2963,20 @@ fn approach_piece<'a, 'b>(
     );
     hit
 }
-fn late_continue(d: &Document<'_>, var: &str, leg: &str, jump: u32) {
+fn late_arm(d: &Document<'_>, var: &str, leg: &str, jump: u32) {
     let a = approach_piece(d, var, leg, 5, jump - 1, true);
     let b = approach_piece(d, var, leg, jump - 1, jump, false);
-    let c = approach_piece(d, var, leg, jump, jump + 3, true);
-    for (p, q) in [(a, b), (b, c)] {
-        assert_eq!(coord(p, "x2"), coord(q, "x1"));
-        assert_eq!(coord(p, "y2"), coord(q, "y1"));
-    }
-    assert_eq!(
-        a.attribute("data-tooltip-brief"),
-        c.attribute("data-tooltip-brief")
-    );
+    assert_eq!(coord(a, "x2"), coord(b, "x1"));
+    assert_eq!(coord(a, "y2"), coord(b, "y1"));
+}
+fn late_continue(d: &Document<'_>, var: &str, leg: &str, jump: u32) {
+    late_arm(d, var, leg, jump);
+    let b = approach_piece(d, var, leg, jump - 1, jump, false);
+    // From the `continue` on, the pass that ends has a way of its own down
+    // to the closing brace.
+    let c = approach_piece(d, var, leg, jump, jump + 3, false);
+    assert_eq!(c.attribute("data-rv-jump"), Some("true"));
+    assert_ne!(coord(c, "x1"), coord(b, "x1"));
 }
 
 #[test]
@@ -3030,7 +3032,8 @@ fn main() {
 "#,
         |d| {
             late_continue(d, "out", "25.3", 9);
-            late_continue(d, "item", "25.3", 9);
+            // (A copy with nothing to drop: its line ends at the `continue`.)
+            late_arm(d, "item", "25.3", 9);
         },
     );
 }
@@ -3086,9 +3089,10 @@ fn main() {
 "#,
         |d| {
             late_continue(d, "item", "25.3", 9);
+            // (Nothing uses the borrow in this arm: `drop(item)` compiles.)
             assert_eq!(
                 approach_piece(d, "item", "25.3", 8, 9, false).attribute("data-rv-state"),
-                Some("partial_privilege")
+                Some("full_privilege")
             );
         },
     );
@@ -4402,7 +4406,7 @@ fn carry_path_nested_break_return() {
         "mixed_loop",
         include_str!("../../../rustviz-plugin/tests/loop_break_join_1296.rs"),
         |d| {
-            let after = "s@L52-53:line:full_privilege_uninit";
+            let after = "s@L51-52:line:full_privilege_uninit";
             after_mixed_break(d, "s@L51:dot:branch_join", after);
             // The join says nothing itself, the line out of it says why.
             let words = port_id(d, after).attribute("data-tooltip-text").unwrap();
@@ -5648,7 +5652,7 @@ fn main() {
     let _ = collect_long(vec![Some(String::from("a")), Some(String::from("abcd"))]);
 }
 "#.trim_start(),|doc|{
-     separate_empty_end(doc,"item@L9-12:branch_line:full_privilege_gray#2");
+     separate_empty_end(doc,"item@L9-12:branch_line:full_privilege#3");
     });
 }
 #[test]
@@ -5673,7 +5677,7 @@ fn main() {
     let _ = collect_long(vec![Some(String::from("a")), Some(String::from("abcd"))]);
 }
 "#.trim_start(),|doc|{
-     separate_empty_end(doc,"item@L9-12:branch_line:partial_privilege_gray#2");
+     separate_empty_end(doc,"item@L9-12:branch_line:full_privilege#3");
     });
 }
 #[test]
@@ -5919,3 +5923,7 @@ mod break_moves;
 mod zero_pass;
 #[path = "geometry_routes/own_lane.rs"]
 mod own_lane;
+#[path = "geometry_routes/closure_place.rs"]
+mod closure_place;
+#[path = "geometry_routes/leaving_sides.rs"]
+mod leaving_sides;
