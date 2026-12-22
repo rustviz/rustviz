@@ -47,3 +47,18 @@ A-learner	today	queues_rotate_until	12	player	misleading	copy-as-borrow	the immu
 A-learner	today	shadow_in_loop_value	3-15	line	misleading	no-holder	While L3's immutable borrow of line from L2 lasts	
 A-learner	today	y56	2	v	false	condition-lost	By the end of this reborrow, the function has finished using parameter v directly	
 A-learner	today	lets_late_init_else_returns	13	engine	misleading	condition-lost	Execution returns at L10 without initializing engine	
+A-old	trial	aggregate_iterator_controls_agg7	25-26	unrelated	false	result-may-point-elsewhere	unrelated is an immutable reference to second	
+A-old	trial	1594_let_else_one_line_binds_at_join	23,29	v,o,x	misleading	match-borrow-by-arm-variable	When Some(x) doesn't match, x isn't used after this, so the borrow of v ends	
+A-old	trial	1736_try_call_arguments	33	item	misleading	until-new-value-in-loop	You can't use item after this until it gets a new value	
+A-old	trial	1566_arm_ref_copy_end	12-13,37-38	v	misleading	match-borrow-by-arm-variable	v is borrowed immutably by x2 / x2 isn't used after this (in the [] arm)	
+A-old	trial	1582_maybe_held_assign_move_join	49	_r	misleading	match-borrow-by-arm-variable	_r isn't used after this ... When ? returns early, _r never gets a value	
+A-old	trial	1627_closure_unique_capture	15-16,20-21	r	misleading	inside-the-closure	you can't use r (beside the closure's own use)	
+A-old	trial	1627_closure_captures_review	26-27	s.r	misleading	inside-the-closure	you can't use s.r	
+A-old	trial	1732_receiver_store_two_args	6-8	self,x,y	false	parameter-points-to-parameter	y is an immutable reference to *x	
+A-old	trial	1732_receiver_store_two_args	20-21	w	false	holder-after-last-use	w owns a Vec that borrows a and b	
+A-old	trial	1794_break_value_if_drops	6-7	n	false	state-at-join	n has no value yet (behind its let)	
+A-old	trial	1794_break_value_if_drops	6	a,b	misleading	told-twice-at-brace	When the condition on L5 is false, a ... is dropped. Either way, ... If it still has its value	
+A-old	trial	1804_imaginary_else_assigns	6-7	s	false	no-value-on-any-way	s has a value on only some of the ways here	
+A-old	trial	1706_reborrow_stored_in_holder	8-9	holder	false	holder-after-last-use	holder holds a Holder that borrows s	
+A-old	trial	1632_extend_field_loan	23-25,14,32,41,52	v,w,x,y,z	false	holder-after-last-use	w owns a Vec that borrows q.a	
+A-old	trial	1689_kept_field_loans	9-10,16,90	y,shelf,replacement	false	holder-after-last-use	y owns a Vec that borrows e.0 and e.1	
