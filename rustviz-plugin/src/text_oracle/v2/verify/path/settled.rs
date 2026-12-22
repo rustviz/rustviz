@@ -45,8 +45,7 @@ impl Compiler<'_, '_> {
 
     /// "?" without a line means the one on the reader's own line. Leave
     /// out an earlier one that this line is behind anyway, and number any
-    /// other. The end of a scope can share its brace with the early return:
-    /// then both outcomes stay in its text.
+    /// other.
     pub(super) fn settled_questions(&self, proofs: &mut [Proven],
         nodes: &[roxmltree::Node<'_, '_>], rows: &marks::Rows) {
         use crate::row_space::RowOf;
@@ -60,13 +59,7 @@ impl Compiler<'_, '_> {
                     terms.iter().position(|t| question(&t.2)).unwrap(),
                 _ => continue,
             };
-            // "This reborrow is the last direct use of parameter b": a Book
-            // figure (x15_question_in_main_style) has this sentence, and its
-            // text waits for the coordinator's word.
-            if p.last_read.is_some()
-                && matches!(p.fact, Fact::CallerBoundary { boundary: Boundary::Reborrow { .. }, .. }) { continue }
             if p.contrast.is_some() { continue }
-            let scope_end = matches!(p.fact, Fact::StorageEnd { .. } | Fact::NoPayload { .. } | Fact::Drop { .. });
             let Some(edge) = self.chain(p).map(|c| c[index]) else { continue };
             if !matches!(self.cue(edge.0, edge.1), Some(Cue::Enum { choice: Choice::Continue, .. })) {
                 continue;
@@ -102,8 +95,6 @@ impl Compiler<'_, '_> {
                 } else {
                     p.execution.continuation = true;
                 }
-            } else if scope_end && busy.contains(&row) {
-                // The early return ends its scopes on this brace too.
             } else if let Some(&(line, _)) = rows.get(&asked.0) {
                 p.execution.question_line = Some(line);
             }
