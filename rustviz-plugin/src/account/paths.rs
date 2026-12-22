@@ -9,7 +9,7 @@ use rustc_utils::BodyExt;
 use crate::facts::graph;
 
 /// An instruction, or one way out of its block.
-pub(crate) type Point = (Location, Option<BasicBlock>);
+pub(crate) type Point = super::ways::Spot;
 
 /// A decision an event depends on: an arm of the source, or a bare test
 /// (one side of `&&`, a pattern before its guard).
@@ -437,46 +437,21 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn goes_on(&self, from: Point, to: Location, avoid: &[Point]) -> bool {
         self.next_of(from).into_iter().any(|s| self.slips(s, to, avoid))
     }
-    /// Over all real ways to this point: can one of these loans be active
-    /// there, and can none be? `made` and `ends` are per loan.
-    pub(super) fn active(&self, loans: &[(Point, Vec<Point>)], at: Location) -> (bool, bool) {
-        if loans.is_empty() || loans.len() > 16 { return (true, false); }
-        let turn = |p: Point, mask: u32| {
-            let mut m = mask;
-            for (i, (_, ends)) in loans.iter().enumerate() { if ends.contains(&p) { m &= !(1 << i); } }
-            for (i, (made, _)) in loans.iter().enumerate() { if *made == p { m |= 1 << i; } }
-            m
-        };
-        let (mut some, mut none) = (false, false);
-        let mut seen = std::collections::BTreeSet::new();
-        let mut work = vec![(rustc_middle::mir::START_BLOCK, 0u32)];
-        while let Some((b, mut mask)) = work.pop() {
-            if !seen.insert((b, mask)) { continue; }
-            let last = self.body[b].statements.len();
-            for i in 0..=last {
-                let l = Location { block: b, statement_index: i };
-                if l == at { if mask == 0 { none = true } else { some = true } }
-                mask = turn((l, None), mask);
-            }
-            let l = Location { block: b, statement_index: last };
-            for n in graph::executable(self.body, b) { work.push((n, turn((l, Some(n)), mask))); }
-        }
-        (some, none)
+    /// A guard can still refuse an arm whose pattern fits: the last test
+    /// doesn't tell which arm ran.
+    pub(super) fn guarded(&self, branch: HirId) -> bool {
+        matches!(self.tcx.hir_node(branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, _) if arms.iter().any(|a| a.guard.is_some())))
     }
-    /// Which passes of a loop an end belongs to: a loan made before the
-    /// loop ends once, one made at the end of a pass not on the first.
-    /// `group`: all loans of the same place that end here.
-    pub(super) fn turn(&self, e: &Event<'_>, issue: Point, ends: &[Point], group: &[(Point, Vec<Point>)]) -> Turn {
-        let me = self.point(e.ev);
-        let at = me.0;
-        if !self.active(group, at).1 { return Turn::Every; }
-        let again = self.goes_on(me, at, &[issue]);
-        let fresh = self.slips(rustc_middle::mir::START_BLOCK.start_location(), at, &[issue]);
-        let other = ends.iter().any(|x| *x != me && x.0 != at && self.goes_on(*x, at, &[issue]));
-        if other || again && fresh { return Turn::Some; }
-        if again { return Turn::First; }
-        if fresh { return if self.goes_on(me, issue.0, &[]) { Turn::Later } else { Turn::Some }; }
-        Turn::Every
+    /// These outcomes of one test, in words.
+    pub(super) fn arms_name(&self, branch: HirId, arms: &std::collections::BTreeSet<usize>, row: usize, at: Location) -> Option<String> {
+        let one = |index: usize| SourceArm { branch, index };
+        if let [i] = arms.iter().copied().collect::<Vec<_>>()[..] { return self.name(Step::Arm(one(i)), row, at); }
+        if arms.len() > 3 { return None; }
+        let names = arms.iter().map(|i| self.arm_pattern(one(*i))).collect::<Option<Vec<_>>>()?;
+        let (end, front) = names.split_last()?;
+        // (The rule for a loop this place isn't in is the one of `name`.)
+        self.name(Step::Arm(one(*arms.iter().next()?)), row, at)?;
+        Some(format!("In the {} and {end} arms, ", front.join(", ")))
     }
 
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
@@ -590,10 +565,6 @@ impl<'tcx> Account<'_, 'tcx> {
         }
     }
 }
-
-/// How often an event's sentence is true where the event stands.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Turn { Every, First, Later, Some }
 
 /// A `break` or `continue` somewhere in this code: the way goes on below.
 struct Jumps(bool);

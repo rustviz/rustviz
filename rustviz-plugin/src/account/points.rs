@@ -1,10 +1,10 @@
 //! What a reference points to, read from the MIR alone. A loan in a
 //! reference's lifetime only says what stays borrowed: `longest(&s, &t)`
-//! keeps both. "x is a reference to a" needs more, and is said only if
-//! every way to this point gave `x` one of the named places.
+//! keeps both. "x is a reference to a" needs more: `ways` walks each path
+//! with this map of what the references on it point to.
 use super::*;
-use crate::facts::{graph, EndProjection as P};
-use rustc_middle::mir::{AggregateKind, BasicBlock, BorrowKind, Local, Operand, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
+use crate::facts::EndProjection as P;
+use rustc_middle::mir::{AggregateKind, BasicBlock, BorrowKind, Local, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{GenericArgKind, Ty, TyKind};
 use std::collections::BTreeSet;
 
@@ -190,35 +190,58 @@ impl<'tcx> Account<'_, 'tcx> {
         Some((dest, vec![(vec![], out)]))
     }
 
-    fn solve(&self) -> Vec<Option<Map>> {
-        let mut entry: Vec<Option<Map>> = vec![None; self.body.basic_blocks.len()];
-        entry[START_BLOCK.as_usize()] = Some(Map::new());
-        let mut work = vec![START_BLOCK];
-        // (Bounded: a body this large isn't on a learner's page.)
-        for _ in 0..20_000 {
-            let Some(b) = work.pop() else { return entry };
-            let mut m = entry[b.as_usize()].clone().unwrap_or_default();
-            for st in &self.body[b].statements { self.step(&mut m, &st.kind); }
-            if let Some((d, v)) = self.returned_from(&m, b) { self.put(&mut m, &d, v); }
-            for n in graph::executable(self.body, b) {
-                let old = &mut entry[n.as_usize()];
-                let mut new = old.clone().unwrap_or_default();
-                for (k, s) in &m { new.entry(k.clone()).or_default().extend(s.iter().cloned()); }
-                if old.as_ref() != Some(&new) { *old = Some(new); if !work.contains(&n) { work.push(n); } }
+    /// The locals whose references can come into these.
+    pub(super) fn slice_of(&self, of: impl IntoIterator<Item = Local>) -> BTreeSet<Local> {
+        let mut s: BTreeSet<Local> = of.into_iter().collect();
+        loop {
+            let n = s.len();
+            for b in self.body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
+                for st in &b.statements {
+                    let StatementKind::Assign(a) = &st.kind else { continue };
+                    if !s.contains(&a.0.local) { continue; }
+                    let mut take = |op: &Operand<'tcx>| if let Some(p) = op.place() { if refers(op.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } };
+                    match &a.1 {
+                        Rvalue::Use(op, ..) | Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => take(op),
+                        Rvalue::Aggregate(_, ops) => ops.iter().for_each(take),
+                        Rvalue::CopyForDeref(p) => { s.insert(p.local); }
+                        // (Only a reborrow asks what another reference points to.)
+                        Rvalue::Ref(_, _, p) if p.projection.iter().any(|x| matches!(x, rustc_middle::mir::ProjectionElem::Deref)) => { s.insert(p.local); }
+                        _ => {}
+                    }
+                }
+                if let TerminatorKind::Call { args, destination, .. } = &b.terminator().kind {
+                    if s.contains(&destination.local) { for a in args { if let Some(p) = a.node.place() { if refers(a.node.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } } } }
+                }
             }
+            if s.len() == n { return s; }
         }
-        vec![None; self.body.basic_blocks.len()]
     }
-    /// Every reference inside `p` just before `at`, each with its own set.
-    pub(super) fn contents(&self, p: &PlaceId, at: Location) -> Vec<BTreeSet<To>> {
+    /// One point of the graph.
+    pub(super) fn trace(&self, at: super::paths::Point, m: &mut Map, slice: &BTreeSet<Local>) {
+        let (l, None) = at else { return };
+        let d = &self.body[l.block];
+        match d.statements.get(l.statement_index) {
+            Some(st) => {
+                let mine = match &st.kind {
+                    StatementKind::StorageDead(x) | StatementKind::StorageLive(x) => slice.contains(x),
+                    StatementKind::Assign(a) => slice.contains(&a.0.local) || matches!(&a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if slice.contains(&p.local)),
+                    _ => false,
+                };
+                if mine { self.step(m, &st.kind); m.retain(|(o, _), _| slice.contains(o)); }
+            }
+            None => if let Some((d, v)) = self.returned_from(m, l.block).filter(|(d, _)| slice.contains(&d.local)) { self.put(m, &d, v); },
+        }
+    }
+    /// Every reference inside `p`, each with its own set.
+    pub(super) fn contents(&self, m: &Map, p: &PlaceId) -> BTreeSet<BTreeSet<To>> {
         let unknown = || vec![BTreeSet::from([To::Unknown])];
-        let Some(mut m) = self.targets.get_or_init(|| self.solve())[at.block.as_usize()].clone() else { return unknown() };
-        for st in self.body[at.block].statements.iter().take(at.statement_index) { self.step(&mut m, &st.kind); }
-        self.resolve(&m, p).into_iter().flat_map(|t| {
+        self.resolve(m, p).into_iter().flat_map(|t| {
             let To::At(q) = t else { return unknown() };
             let (l, k) = key(&q);
             let out: Vec<_> = m.iter().filter(|((o, e), _)| *o == l && (covers(e, &k) || covers(&k, e))).map(|(_, s)| s.clone()).collect();
-            if out.is_empty() { unknown() } else { out }
+            if !out.is_empty() { return out; }
+            // (A parameter, or a value without a reference in it.)
+            if self.ty(&q).is_some_and(|t| t.is_ref()) { vec![self.read(m, &q)] } else if (1..=self.body.arg_count).contains(&l.as_usize()) { unknown() } else { vec![] }
         }).collect()
     }
     /// The type has room for one reference at most.
@@ -240,14 +263,4 @@ impl<'tcx> Account<'_, 'tcx> {
         }
         room(self.tcx, ty, 0) <= 1
     }
-    /// What the reference in `p` points to just before `at`.
-    pub(super) fn points_to(&self, p: &PlaceId, at: Location) -> BTreeSet<To> {
-        let unknown = BTreeSet::from([To::Unknown]);
-        let Some(mut m) = self.targets.get_or_init(|| self.solve())[at.block.as_usize()].clone() else { return unknown };
-        for st in self.body[at.block].statements.iter().take(at.statement_index) { self.step(&mut m, &st.kind); }
-        self.resolve(&m, p).into_iter().flat_map(|t| match t { To::At(q) => self.read(&m, &q), _ => unknown.clone() }).collect()
-    }
 }
-
-/// The part of the solution an `Account` keeps.
-pub(crate) type Targets = std::cell::OnceCell<Vec<Option<Map>>>;

@@ -4,8 +4,8 @@
 use super::*;
 use crate::facts::draw_model::sites::{place_token, SiteOrigin};
 use crate::facts::draw_model::BodyModel;
-use super::paths::Turn;
-use super::say::{Rel, Said};
+use super::say::{Rel, Said, When};
+use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
 use std::fmt::Write;
@@ -59,19 +59,19 @@ impl Account<'_, '_> {
             let Some(mut head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
-            if let Said::End { turn, .. } = &mut s {
-                match *turn {
-                    Turn::First if head.is_empty() || head == "On each pass, " => { head = "On the first pass, ".into(); *turn = Turn::Every; }
-                    Turn::First if head.starts_with("When ") => { head = format!("{} for the first time, ", head.trim_end_matches(", ")); *turn = Turn::Every; }
-                    Turn::Later if head.is_empty() || head == "On each pass, " => { head = "On each later pass, ".into(); *turn = Turn::Every; }
-                    Turn::First | Turn::Later => *turn = Turn::Some,
-                    _ => {}
+            if let Said::End { when, .. } = &mut s {
+                if let When::Case(c) = when.clone() {
+                    *when = When::Every;
+                    let pass = c.0.contains(" pass, ");
+                    if head.is_empty() || head == "On each pass, " && pass { head = c.0; }
+                    else if head.starts_with("When ") && c.0 == "On the first pass, " { head = format!("{} for the first time, ", head.trim_end_matches(", ")); }
+                    else { *when = When::Some; }
                 }
             }
             // Loans that end for one reason end in one sentence.
-            if let Said::End { because, kind, of, still, turn } = &s {
-                if let Some((h, Said::End { because: b, kind: k, of: o, still: t, turn: u })) = told.last_mut() {
-                    if *h == head && b == because && k == kind && u == turn { o.extend(of.clone()); t.push_str(still); continue; }
+            if let Said::End { because, kind, of, still, when } = &s {
+                if let Some((h, Said::End { because: b, kind: k, of: o, still: t, when: u })) = told.last_mut() {
+                    if *h == head && b == because && k == kind && u == when { o.extend(of.clone()); t.push_str(still); continue; }
                 }
             }
             told.push((head, s));
@@ -185,9 +185,37 @@ fn cut_point(c: SegmentPoint) -> super::paths::Point {
 fn c_places(col: Option<&(u32, Vec<PlaceId>)>) -> Vec<PlaceId> { col.map(|c| c.1.clone()).unwrap_or_default() }
 
 impl<'a> Account<'a, '_> {
+    /// A line from a row on starts behind all the row still does, as long
+    /// as there is one way on and no later row begins.
+    fn behind_row(&self, from: Spot, line: usize) -> Spot {
+        let mut best = from;
+        let mut now = from;
+        for _ in 0..400 {
+            let at = match now {
+                (_, Some(b)) => {
+                    // (Where ways meet, the line would stand for the others too.)
+                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| crate::facts::graph::executable(self.body, **p).contains(&b)).count();
+                    if ways > 1 { return best; }
+                    b.start_location()
+                }
+                (l, None) => l,
+            };
+            let mut here = false;
+            for e in self.events.iter().filter(|e| Self::site(e.ev) == at) {
+                if e.row > line { return best; }
+                here |= e.row == line;
+            }
+            now = if at.statement_index < self.body[at.block].statements.len() { (at.successor_within_block(), None) } else {
+                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return best };
+                (at, Some(one))
+            };
+            if here { best = now; }
+        }
+        best
+    }
     /// The state along a line: read at the last observation of its run that
     /// is not below the line's first row.
-    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], name: &str) -> (Option<rustc_middle::mir::Location>, Option<&'a State>) {
+    fn along(&self, model: &BodyModel, n: roxmltree::Node<'_, '_>, line: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut ids = sites(n, "data-rv-from-site");
         ids.extend(sites(n, "data-rv-site"));
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
@@ -214,25 +242,32 @@ impl<'a> Account<'a, '_> {
             return (None, None);
         }
         let cut = best.map(|b| b.3).unwrap_or(SegmentPoint::Before(first));
+        let near: Spot = match cut {
+            SegmentPoint::Before(l) => (l, None),
+            SegmentPoint::Edge { from, to } => (from, Some(to.block)),
+            SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
+            SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
+        };
+        let spot = self.behind_row(near, line);
         // Walk on to the next sampled point, as long as nothing happens to the column.
-        let mut at = match cut {
-            SegmentPoint::Before(l) => l,
-            SegmentPoint::After(l) => { if let Some(s) = sampled(cut) { return (Some(l.successor_within_block()), Some(s)); } l.successor_within_block() }
-            SegmentPoint::Edge { to, .. } => { if let Some(s) = sampled(cut) { return (Some(to), Some(s)); } to }
+        if spot == near { if let Some(s) = sampled(cut) { return (Some(spot), Some(s)); } }
+        let mut at = match spot {
+            (from, Some(to)) => { if let Some(s) = sampled(SegmentPoint::Edge { from, to: to.start_location() }) { return (Some(spot), Some(s)); } to.start_location() }
+            (l, None) => l,
         };
         for _ in 0..200 {
-            if let Some(s) = sampled(SegmentPoint::Before(at)) { return (Some(at), Some(s)); }
+            if let Some(s) = sampled(SegmentPoint::Before(at)) { return (Some(spot), Some(s)); }
             let touched = self.events.iter().any(|e| e.ev.occurrence.at == at && e.ev.place.as_ref().is_some_and(|p| self.rel(column, p).is_some())
                 && !matches!(e.ev.fact, Fact::Copy { .. }));
             if touched { break; }
-            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(at.successor_within_block()), Some(s)); }
+            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(spot), Some(s)); }
             if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
             let next = crate::facts::graph::executable(self.body, at.block);
             let [one] = next[..] else { break };
             at = one.start_location();
         }
         let row = self.facts.rows.iter().find(|r| r.line == line).filter(|r| r.arms.is_empty() && r.after.state.contains_key(name));
-        (Some(at), row.map(|r| &r.after))
+        (Some(spot), row.map(|r| &r.after))
     }
 }
 
