@@ -277,10 +277,16 @@ impl Account<'_, '_> {
         text
     }
 
-    /// A piece of a line: what can be done with the value along it.
+    /// A piece of a line. (Which rows its way leaves out says nothing about the
+    /// variable: only where nothing else can be said.)
     fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> Text {
+        let text = self.state_along(m, column, line, end);
+        if text.is_empty() && m.state.is_some_and(|s| s.waits) { return self.waiting(m, line, end).map(Sentence::from).into_iter().collect(); }
+        text
+    }
+    /// What can be done with the value along it.
+    fn state_along(&self, m: &Mark, column: &Column, line: usize, end: usize) -> Text {
         let text = |claims: Option<Vec<Claim>>| claims.into_iter().flatten().map(Sentence::from).collect::<Text>();
-        if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return vec![w.into()]; } }
         let Some(p) = self.on_the_line(&column.places, line) else { return vec![] };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
         let (at, state) = self.along(m, line, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
