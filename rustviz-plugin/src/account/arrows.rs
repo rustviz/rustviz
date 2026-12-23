@@ -4,7 +4,7 @@
 use super::claim::{By, Claim, How, Name, Text, Then};
 use super::*;
 use crate::facts::marks::{End, Mark, MarkKind};
-use crate::facts::effects::{EffectId, EffectKind};
+use crate::facts::effects::EffectKind;
 use crate::facts::{Fact, LoanInfo};
 use rustc_middle::mir::RETURN_PLACE;
 

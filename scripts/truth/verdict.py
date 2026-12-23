@@ -79,10 +79,10 @@ class Program:
         """The places a label means there: (places, reason if none)."""
         at = getattr(label, "place", None)
         deep = at and re.match(r"\(([A-Za-z_][\w.]*(?: from L\d+)?) as \w+\)[\w.]*$", label)
-        if at and at[1] and (deep or re.match(r"(?:what|the (?:value|field)) ", label)):
+        if at and at[1] and (deep or re.match(r"(?:what|the (?:value|field)|one of the values) ", label)):
             # ("the value inside o", "what r points to": the page's own steps, if its root has the name the words say)
             want = [e for e in at[1] if e]
-            root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|value|field \w+|of|inside|points? to|from L\d+)\b", " ", deep[1] if deep else label))
+            root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|one|values?|field \w+|of|inside|points? to|from L\d+)\b", " ", deep[1] if deep else label))
             got = [q for qs in body.by_name.values() for q in qs if q[0] == at[0] and fits([e for e in q[1] if not e.startswith("@")], want)]
             held = deep or re.match(r"the value inside ([A-Za-z_][\w.]*(?: from L\d+)?)$", label)
             if held and "." in held[1]:
@@ -90,6 +90,8 @@ class Program:
                 base = self.find(body, held[1], line, decl)[0]
                 got = [q for q in got if any(prefix(p, q) for p in base)]
             if got and root and any(n[0] == root[0] and n[1][0] == at[0] for n in body.names): return sorted(set(got)), None
+            # ("the value inside Some": the words name the variant, not a variable: only the page's place says whose)
+            if got and root and not any(n[0] == root[0] for n in body.names) and re.match(r"(?:the value|the field \w+|one of the values) inside [A-Z]", label): return sorted(set(got)), None
         inner = re.match(r"the field (\w+) (?:inside|of) (.+)$", label.strip())
         lent = re.match(r"what (.+) points? to$", label.strip())
         if lent:
@@ -847,6 +849,10 @@ class Judge:
             return Answer(NO, f"{x} " + ("has a value" if bare else off(s for s in never if s[0] != "none") or "has a value") + " on a path here", cause="paths")
         if f in ("gone", "gonewhole") and mut: return Answer(OK)      # (someone else holds it: no use of it passes)
         if f == "gonewhole": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if not any(has(s) for s in real) else Answer(NO, f"{x} still has its value on a path here", cause="paths")
+        if f == "mayhave" and "certain" in c.k and not bare:
+            ls = {q for s in never if s[0] == "moved" for m in s[1] for q in self.lines(body, m[1])}
+            if not any(has(s) for s in never): return Answer(NO, f"{x} {off(never)} on every way: no \"may\"", cause="paths")
+            if c.k["ls"] and ls and not set(c.k["ls"]) & ls: return Answer(NO, "the move is on another line", cause="place")
         if f == "mayhave": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if any(s[0] == "moved" or s[1] or has(s) for s in never) else Answer(NO, f"{x} {off(never)}", cause="paths")
         if f in ("moved", "gone"):
             if all(s[0] in ("moved", "gone") for s in never) or f == "gone" and all(not has(s) for s in never):
@@ -863,6 +869,7 @@ class Judge:
             if all(s[0] == "init" and not s[1] for s in never): return Answer(NO, f"nothing of {x} moved out", cause="state")
             if any(s[0] != "init" for s in never): return Answer(NO, f"{x} {off(s for s in never if s[0] != 'init')} on a path here", cause="paths")
             some = c.k.get("some")
+            if some and "certain" in c.k and all(s[1] for s in never) and len({frozenset(m[0] for m in s[1]) for s in never}) == 1: return Answer(NO, f"on every way here the same of {x} moved out: no \"may\"", cause="paths")
             if not some and any(not s[1] for s in never): return Answer(NO, f"on a path here nothing of {x} moved out", cause="paths")
             if c.k.get("parts"):
                 for part in names(c.k["parts"]):
@@ -1133,6 +1140,12 @@ class Judge:
         return a
 
     def event(self, c, body, line):
+        a = self.event_(c, body, line)
+        # ("may": the same step, but only on some of the ways here.)
+        if c.may and a.v == NO and (a.cause == "paths" or re.search(r"on a path|without the condition|still in force|still borrowed|not on every|goes on behind", a.why)): return Answer(OK)
+        return a
+
+    def event_(self, c, body, line):
         A = (Answer, OK, NO, OPEN)
         if c.line: return self.at_gap(c, body, c.line)      # ("From L7 on: …")
         if c.kind == "path": return paths.tell(self, A, c, body, line)
@@ -1291,6 +1304,16 @@ class Judge:
                 if k.get("here"):
                     if points and right <= self.force(body, points):
                         return Answer(NO, f"the borrow of {x} goes on behind L{line}", cause="stretch")
+                    # ("until it returns": nothing of it is left behind the call, in what the call gives back.)
+                    if k.get("returns") and not k["h"].endswith("!"):
+                        name = k["h"].split("::")[-1].lower()
+                        for b, bl in enumerate(body.blocks):
+                            t = bl["t"]
+                            if b not in body.real or t["k"] != "call" or not t["s"][0] <= line <= t["s"][2] or re.sub(r"::<.*?>", "", t["f"]).split("::")[-1].lower() != name: continue
+                            to = t.get("dest") or t.get("to")
+                            if not to or not body.locals[to[0]]["regions"]: continue
+                            for s in t["next"]:
+                                if right & body.loans_before().get((s, 0), frozenset()): return Answer(NO, f"what {k['h']} gives back keeps the borrow of {x}", cause="stretch")
                     continue
                 if not k.get("end") and not k.get("keep"): continue
                 a = until.lasts(self, (Answer, OK, NO, OPEN), c, body, line, right)

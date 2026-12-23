@@ -58,8 +58,6 @@ struct Memo {
     backs: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock)>>,
     /// The blocks that can come behind each; and before a loop's next pass.
     reach: std::cell::OnceCell<[Vec<DenseBitSet<BasicBlock>>; 2]>,
-    /// The code of every arm.
-    bodies: std::cell::OnceCell<Vec<(rustc_span::Span, SourceArm)>>,
     steps: std::cell::RefCell<BTreeMap<(Location, Option<Location>), Vec<paths::Step>>>,
     keepers: std::cell::RefCell<BTreeMap<(usize, ways::Spot, bool), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
     content: std::cell::RefCell<BTreeMap<(PlaceId, ways::Spot, usize), Option<ways::Told<ways::Content>>>>,
@@ -81,8 +79,6 @@ pub(crate) struct Account<'a, 'tcx> {
     pub unnamed: std::cell::Cell<usize>,
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
-    /// Ways without a short name are told as "some paths" (a mark would be silent else).
-    pub loose: std::cell::Cell<bool>,
     /// What is left of each value, as the drawing asks it.
     left: crate::facts::left::Left<'a, 'tcx>,
     moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
@@ -100,7 +96,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), loose: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

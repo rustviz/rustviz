@@ -9,7 +9,7 @@ use super::ways::Case;
 /// run, that something is read, or a guess beyond the fact beside it.
 fn beside_the_point(c: &Claim) -> bool {
     match c {
-        Claim::When { claim, .. } | Claim::FromLine { claim, .. } => beside_the_point(claim),
+        Claim::FromLine { claim, .. } => beside_the_point(claim),
         Claim::Next { does, .. } => *does == Next::Read,
         Claim::Holds { owns, .. } | Claim::HoldsNow { owns, .. } => !owns,
         Claim::Reads { .. } | Claim::Tested { .. } | Claim::Is { .. } | Claim::ThisIs { .. } | Claim::LoopItems | Claim::Indexes { .. } | Claim::RunsWhenCalled { .. }
@@ -25,7 +25,7 @@ fn unnamed(when: &Case) -> bool { ["On some of the paths here, ", "On one of the
 /// then one sentence of it: a mark raises a question.
 pub(super) fn keep(texts: &mut [Text]) {
     for text in texts {
-        text.retain(|s| !s.when.as_ref().is_some_and(unnamed) && !matches!(&s.claim, Claim::When { when, .. } if unnamed(when)));
+        text.retain(|s| !s.when.as_ref().is_some_and(unnamed));
         if text.iter().any(|s| !beside_the_point(&s.claim)) { text.retain(|s| !beside_the_point(&s.claim)); } else { text.truncate(1); }
     }
 }

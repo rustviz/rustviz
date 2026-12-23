@@ -387,7 +387,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     /// The event is in an arm's body, and the arm's guard stands on this row.
-    fn guard_before(&self, ev: &Ev, row: usize) -> Option<String> {
+    pub(super) fn guard_before(&self, ev: &Ev, row: usize) -> Option<String> {
         use crate::row_space::RowOf;
         let span = self.body.source_info(Self::site(ev)).span.source_callsite();
         self.steps_of(ev).into_iter().rev().find_map(|s| {
@@ -589,6 +589,34 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     pub(super) fn exists_at(&self, local: rustc_middle::mir::Local, ev: &Ev) -> bool {
         self.exists(local, Self::site(ev), ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()))
+    }
+    /// It is what a guard on this row does itself: done whenever its pattern fits.
+    pub(super) fn in_a_guard(&self, ev: &Ev, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        let at = Self::site(ev);
+        if self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.body.local_decls[a.0.local].is_ref_for_guard())) { return true; }
+        let span = self.body.source_info(at).span.source_callsite();
+        matches!(ev.fact, crate::facts::Fact::Borrow { .. } | crate::facts::Fact::Copy { .. }) && self.facts.switches.iter().filter_map(|s| s.branch).any(|b| match self.tcx.hir_node(b) {
+            Node::Expr(e) => matches!(e.kind, ExprKind::Match(_, arms, MatchSource::Normal) if arms.iter().filter_map(|a| a.guard).any(|g| self.tcx.row_of(g.span.source_callsite()).0 == row && g.span.source_callsite().contains(span) && !matches!(g.kind, ExprKind::Binary(op, ..) if op.node.is_lazy()))),
+            _ => false,
+        })
+    }
+    /// The variants whose `match` arms these variables belong to, as written: `Some`, `Shape::Circle`.
+    pub(super) fn arms_of(&self, locals: &[rustc_middle::mir::Local]) -> Vec<String> {
+        let mut out: Vec<(usize, String)> = vec![];
+        for l in locals {
+            let name = self.home(*l).first().and_then(|s| {
+                let Step::Arm(a) = s else { return None };
+                let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+                let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind else { return None };
+                let text = self.tcx.sess.source_map().span_to_snippet(arms.get(a.index)?.pat.span).ok()?;
+                let head = text.split(['(', '{']).next()?.trim().to_owned();
+                (!text.contains('|') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then_some((a.index, head))
+            });
+            let Some(name) = name else { return vec![] };
+            if !out.contains(&name) { out.push(name); }
+        }
+        out.into_iter().map(|x| x.1).collect()
     }
     /// The test whose pattern binds this variable, in words.
     pub(super) fn tested_by(&self, local: rustc_middle::mir::Local) -> &'static str {

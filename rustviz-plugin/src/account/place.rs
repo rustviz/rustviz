@@ -6,7 +6,8 @@ use crate::facts::EndProjection as P;
 use rustc_middle::mir::{VarDebugInfoContents, RETURN_PLACE};
 use rustc_middle::ty::TyKind;
 
-pub(crate) struct Site { pub base: Base, pub path: Vec<Part> }
+/// `noun`: its type, where the source has a name for it.
+pub(crate) struct Site { pub base: Base, pub path: Vec<Part>, pub noun: Option<String> }
 pub(crate) enum Base {
     /// Written in the source, or a field that has its own column.
     Variable(String),
@@ -29,8 +30,8 @@ pub(crate) enum Part {
     Indexed(Option<String>),
     Last,
     Slice,
-    /// What an enum's variant holds.
-    Payload(Payload),
+    /// What an enum's variant holds, and the variant as the source writes it.
+    Payload(Payload, String),
 }
 pub(crate) enum Payload { Whole, Only, Named(String), OneOf }
 
@@ -66,7 +67,7 @@ impl Account<'_, '_> {
                 P::ConstantIndex { .. } => Part::Indexed(None),
                 P::Index(_) => Part::Indexed(self.index_text(at)),
                 P::Subslice { .. } => Part::Slice,
-                P::Downcast(v) => Part::Payload({
+                P::Downcast(v) => { let variant = self.variant(ty, *v); Part::Payload({
                     let fields = ty.and_then(|t| t.ty_adt_def()).and_then(|d| d.variants().get(rustc_abi::VariantIdx::from_usize(*v))).map(|v| v.fields.iter().map(|f| f.name.to_string()).collect::<Vec<_>>()).unwrap_or_default();
                     match p.projection.get(i + 1) {
                         Some(P::Field(f)) => {
@@ -79,12 +80,22 @@ impl Account<'_, '_> {
                         }
                         _ => Payload::Whole,
                     }
-                }),
+                }, variant) }
                 P::OpaqueCast(_) | P::UnwrapUnsafeBinder(_) => { i += 1; continue; }
             });
             i += 1;
         }
-        Site { base, path }
+        Site { base, path, noun: self.noun(p).filter(|n| n != "value") }
+    }
+
+    /// `Action::Finish`, `Some`: a variant in the words of this function.
+    fn variant(&self, ty: Option<rustc_middle::ty::Ty<'_>>, v: usize) -> String {
+        let Some(d) = ty.and_then(|t| t.ty_adt_def()) else { return "it".into() };
+        let Some(name) = d.variants().get(rustc_abi::VariantIdx::from_usize(v)).map(|v| v.name.to_string()) else { return "it".into() };
+        if !d.did().is_local() { return name; }
+        let of = self.tcx.item_name(d.did());
+        let source = self.tcx.sess.source_map().span_to_snippet(self.body.span.source_callsite()).unwrap_or_default();
+        ["Self".to_owned(), of.to_string()].iter().map(|o| format!("{o}::{name}")).find(|n| source.contains(n.as_str())).unwrap_or(if source.contains(&name) { name } else { format!("{of}::{name}") })
     }
 
     /// `i` of the only `x[i]` at this place in the source.
@@ -108,21 +119,23 @@ pub(super) fn name(site: &Site) -> String {
         Base::Temporary(None) => ("a temporary value".to_owned(), false),
     };
     // (`x.f` and `x[i]` reach through a reference or a Box by themselves.)
-    let mut stars = 0;
+    let (mut stars, mut boxed) = (0, false);
     for part in &site.path {
         match part {
-            Part::Behind | Part::Boxed => { if code { stars += 1; } else { text = format!("what {text} points to"); } continue; }
+            Part::Behind | Part::Boxed => { if code { stars += 1; boxed = matches!(part, Part::Boxed); } else { text = format!("what {text} points to"); } continue; }
             Part::Field(f) => text = if code { format!("{text}.{f}") } else { format!("the field {f} of {text}") },
             Part::Element(i) => if code { text = format!("{text}[{i}]") } else { text = format!("an element of {text}") },
             Part::Indexed(Some(i)) if code => text = format!("{text}[{i}]"),
             Part::Indexed(_) => { text = format!("an element of {text}"); code = false; }
             Part::Last => { text = format!("the last element of {text}"); code = false; }
             Part::Slice => { text = format!("a slice of {text}"); code = false; }
-            Part::Payload(Payload::Whole | Payload::Only) => { text = format!("the value inside {text}"); code = false; }
-            Part::Payload(Payload::Named(f)) => { text = format!("the field {f} inside {text}"); code = false; }
-            Part::Payload(Payload::OneOf) => { text = format!("one of the values inside {text}"); code = false; }
+            Part::Payload(Payload::Whole | Payload::Only, v) => { text = format!("the value inside {v}"); code = false; }
+            Part::Payload(Payload::Named(f), v) => { text = format!("the field {f} inside {v}"); code = false; }
+            Part::Payload(Payload::OneOf, v) => { text = format!("one of the values inside {v}"); code = false; }
         }
         stars = 0;
     }
-    format!("{}{text}", "*".repeat(stars))
+    if stars == 0 { return text; }
+    // (A word for it, not the stars of the source: "the List behind rest".)
+    match &site.noun { Some(n) => format!("the {n} {} {text}", if boxed && stars == 1 { "in" } else { "behind" }), None => format!("what {text} {}", if boxed && stars == 1 { "holds" } else { "points to" }) }
 }
