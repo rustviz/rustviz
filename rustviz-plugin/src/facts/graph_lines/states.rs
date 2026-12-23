@@ -384,7 +384,8 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
             let begun = match loan.activation_location() {
                 TwoPhaseActivation::NotTwoPhase => true,
                 TwoPhaseActivation::NotActivated => false,
-                TwoPhaseActivation::ActivatedAt(_) => begun.is_some_and(|f| !waiting[l].contains(&f)),
+                // (Where paths meet: unless the call it is made for is still to come.)
+                TwoPhaseActivation::ActivatedAt(done) => begun.map_or(!waiting[l].contains(&to) && to != done, |f| !waiting[l].contains(&f)),
             };
             Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
         }).collect()
