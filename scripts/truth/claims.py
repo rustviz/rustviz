@@ -193,7 +193,7 @@ def one(t, v, ctx):
     if t == "OneMore": return q("move", "clone", y=n("what"), t=v["noun"])
     if t == "NotCloned": return q("move", "noclone")
     if t == "GetsResult": return q("move", "result", y=n("what"), t=v["noun"], f=v["of"], why="to")
-    if t == "ResultMovesInto": return q("move", "result", y=n("to"), t=v["noun"], f=v["of"], why="to", into=True)
+    if t == "ResultMovesInto": return q("move", "result", y="the caller" if n("to").startswith("what ") else n("to"), t=v["noun"], f=v["of"], why="to", into=True)
     if t == "GetsFromResult": return q("move", "result", y=n("what"), f=v["of"], why="to")
     if t == "GetsValueOf": return q("move", "newvalue", y=n("what"))
     if t in ("ItCatches", "HoldsClosure"):

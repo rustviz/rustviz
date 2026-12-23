@@ -1288,16 +1288,25 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
             }
             (Some(f), None) if self.one_line(l) => std::iter::once(made(By::Call(f), self.the_calls_own(l))).chain(self.still(e, l)).collect(),
             (Some(f), None) => vec![self.nobody_named(l, e.row, By::Call(f))],
-            (None, None) if self.one_line(l) => std::iter::once(made(By::ThisLine, Then::Made)).chain(self.still(e, l)).collect(),
+            (None, None) if matches!(e.ev.dest, Some(FactDest::ClosureCall(_) | FactDest::ClosurePlace(_))) => vec![made(By::Call("the closure".into()), Then::Made)],
+            (None, None) if self.one_line(l) => std::iter::once(match self.macro_at(at) { Some(f) => made(By::Call(f), Then::OnlyHere), None => made(By::ThisLine, Then::Made) }).chain(self.still(e, l)).collect(),
             (None, None) => vec![self.nobody_named(l, e.row, By::ThisLine)],
         })
     }
 
+    /// The macro of the source this is in: to the reader one call.
+    fn macro_at(&self, at: Location) -> Option<String> {
+        let span = self.body.source_info(at).span;
+        if !span.from_expansion() { return None; }
+        let text = self.tcx.sess.source_map().span_to_snippet(span.source_callsite()).ok()?;
+        let name = text.split_once('!').map(|x| x.0).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':'))?;
+        Some(format!("{name}!"))
+    }
     /// 13 or 14, where no variable of rustc's holds it: the call's own, whoever gets it
     /// from the call, until which line, else that something has it.
     fn nobody_named(&self, l: &LoanInfo, row: usize, by: By) -> Claim {
         let (calls, holder) = self.passes_through(l);
-        let shown = calls.iter().find_map(|c| self.written_call(c.0));
+        let shown = calls.iter().find_map(|c| self.written_call(c.0)).or_else(|| self.macro_at(l.issue?).filter(|_| holder.is_none()));
         let by = match (by, shown) { (By::ThisLine, Some(f)) => By::Call(f), (by, _) => by };
         let then = match (holder, self.end_row(l.loan).filter(|r| *r > row).and_then(|r| self.line(r))) {
             (Some(rustc_middle::mir::RETURN_PLACE), _) => Then::CallerGets(self.caller()),

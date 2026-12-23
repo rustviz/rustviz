@@ -124,7 +124,9 @@ impl<'a> Account<'a, '_> {
         let given = |e: &&Event<'_>| p.local.as_usize() <= self.body.arg_count || self.events_of(p.local).any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.before_next_pass(i.ev.occurrence.at, Self::site(e.ev)));
         let hits: Vec<&Event<'_>> = hits.into_iter().filter(given).collect();
         if hits.is_empty() { return vec![]; }
-        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::All => (None, false), Ways::On(c) => (Some(c), false),
+        // (Whoever comes to the closing brace of its scope leaves it there.)
+        let closes = self.scope_rows(p.local).is_some_and(|r| r.1 == line && r.0 < line);
+        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::May if closes => (None, false), Ways::All => (None, false), Ways::On(c) => (Some(c), false),
             // (Whoever ends its scope here leaves: the exit on this line, by its name.)
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
         // (Who still has its value is dropped on every way that comes to this dot.)
@@ -173,7 +175,7 @@ impl<'a> Account<'a, '_> {
     fn part_over(&self, c: &PlaceId, name: &Name, whole: Name, hits: &[&Event<'_>], line: usize, triangle: Option<Falls>) -> Text {
         let (when, may) = match self.ways_of(hits, line) { Ways::Never => return vec![], Ways::All => (None, false), Ways::On(c) => (Some(c), false), Ways::May => (None, true) };
         // (What lies behind a reference stays.)
-        let behind = (0..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }));
+        let behind = self.lies_behind(c, 0);
         let may = may && triangle != Some(Falls::Always);
         let triangle = triangle.filter(|_| when.is_none());
         match self.falls(c, hits, may, triangle).filter(|_| !behind) {
@@ -192,7 +194,9 @@ impl<'a> Account<'a, '_> {
         // 20: written through a reference.
         if let Some((through, to, how)) = self.written_through(e) {
             let bare = p.projection.last() == Some(&EndProjection::Deref) && p.projection.len() == 1;
-            let first = if to.is_empty() && !bare { Claim::ChangesThrough { what: Names::One(vec![self.place(Some(p), "", at)]), inside: false, through } } else if how != "borrowed" && !to.is_empty() { Claim::ChangesThrough { what: Names::One(to.into_iter().map(|t| t.1).collect()), inside: how == "inside", through } } else { Claim::ChangesBehind { through } };
+            // (Where it can point to several, or into something: the place as the source has it.)
+            let part = p.projection.last() != Some(&EndProjection::Deref);
+            let first = if (to.is_empty() || how == "borrowed") && !bare && (to.is_empty() || part) { Claim::ChangesThrough { what: Names::One(vec![self.place(Some(p), "", at)]), inside: false, through } } else if how != "borrowed" && !to.is_empty() { Claim::ChangesThrough { what: Names::One(to.into_iter().map(|t| t.1).collect()), inside: how == "inside", through } } else { Claim::ChangesBehind { through } };
             return std::iter::once(first).chain(self.old_value(e, p)).collect();
         }
         let noun = self.noun(p).filter(|n| n != "value");
@@ -305,13 +309,19 @@ impl<'a> Account<'a, '_> {
 
     // ---- a mark ---------------------------------------------------------
 
+    fn column_of(&self, p: &PlaceId) -> Name { self.column_as(p, self.facts.column(p).map_or_else(|| self.column_name(p.local).unwrap_or(""), |c| c.name.as_str())) }
+    /// It lies behind a reference, one that comes from this step of its place on.
+    fn lies_behind(&self, c: &PlaceId, from: usize) -> bool {
+        (from..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }))
+    }
+
     /// What an event says on the column of `c`.
     fn says(&self, e: &Event<'_>, c: &PlaceId, rel: Rel, me: &Name) -> Vec<Claim> {
         let Some(p) = e.ev.place.as_ref() else { return if let Fact::Borrow { .. } | Fact::BorrowEnd { .. } = e.ev.fact { self.lends(e) } else { vec![] } };
         if rel == Rel::Whole {
-            let whole = self.column_as(p, self.facts.column(p).map_or_else(|| self.column_name(p.local).unwrap_or(""), |c| c.name.as_str()));
+            let whole = self.column_of(p);
             // (Behind a reference: only the reference gets a value, or goes.)
-            let behind = (p.projection.len()..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }));
+            let behind = self.lies_behind(c, p.projection.len());
             return match &e.ev.fact {
                 Fact::Init { .. } if behind => self.arrives(e, p, &whole, false),
                 Fact::Move { .. } if behind => self.goes_out(e, p),
@@ -362,7 +372,10 @@ impl<'a> Account<'a, '_> {
         let mut out: Text = vec![];
         // 9, 25
         if given && m.without.contains(&Without::ParameterArrives) {
-            out.push(if p.projection.is_empty() { Claim::Passed { caller: self.caller(), moves: !self.is_ref(p) && self.needs_drop(p), noun: self.noun(p).unwrap_or_else(|| "value".into()), to: me.clone() } }
+            // (Behind a reference: the caller passes only that one.)
+            let own = PlaceId::local(p.local);
+            let whole = if p.projection.is_empty() { Some((p, me.clone())) } else if self.lies_behind(p, 0) { Some((&own, self.root(p))) } else { None };
+            out.push(if let Some((p, to)) = whole { Claim::Passed { caller: self.caller(), moves: !self.is_ref(p) && self.needs_drop(p), noun: self.noun(p).unwrap_or_else(|| "value".into()), to } }
                 else { Claim::GetsAsPart { what: me.clone(), new: false, whole: self.root(p) } }.into());
         }
         // (Who left further up isn't asked at the closing brace.)
@@ -372,7 +385,7 @@ impl<'a> Account<'a, '_> {
         let rest: Vec<_> = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).collect();
         let found = rest.iter().map(|(event, rel)| Found { event, claims: self.says(event, p, *rel, &me) }).collect();
         let mut told = self.own_side(self.compose(found, line), m, column, line);
-        if told.is_empty() { told = self.compose(rest.iter().filter_map(|(event, _)| Some(Found { event, claims: self.arrives(event, event.ev.place.as_ref().filter(|q| self.is_ref(q))?, &me, true) })).collect(), line); }
+        if told.is_empty() { told = self.compose(rest.iter().filter_map(|(event, _)| Some(Found { event, claims: { let q = event.ev.place.as_ref().filter(|q| self.is_ref(q))?; self.arrives(event, q, &self.column_of(q), true) } })).collect(), line); }
         out.extend(told);
         // 23 says what the triangle says.
         if ends.is_empty() { for s in out.iter_mut().filter(|s| s.when.is_none()) { if let (Claim::Old(o @ (OldOne::Dropped | OldOne::Rest)), Some(Falls::Sometimes)) = (&mut s.claim, m.falls) { *o = OldOne::IfAny; } } }
@@ -530,7 +543,7 @@ impl<'a> Account<'a, '_> {
             self.written_call(l).is_some_and(|w| w == of || w.rsplit("::").next() == of.rsplit("::").next()).then(|| PlaceId::new(self.tcx, *destination))
         });
         match m.to.as_ref()? {
-            End::Caller => Some(match made() { Some(p) if p.local != RETURN_PLACE => Claim::ResultIsTemporary { of: self.function(of), noun: self.noun(&p).filter(|n| n != "value") }, _ => gets(PlaceId::local(RETURN_PLACE)) }),
+            End::Caller => Some(match made() { Some(p) if p.local != RETURN_PLACE && self.needs_drop(&p) => Claim::ResultMovesInto { noun: self.noun(&p).unwrap_or_else(|| "value".into()), of: self.function(of), to: format!("what {caller} gets").into() }, _ => gets(PlaceId::local(RETURN_PLACE)) }),
             End::Column(c) if c.label.starts_with('(') => Some(Claim::ResultIsTemporary { of: self.function(of), noun: made().and_then(|p| self.noun(&p)).filter(|n| n != "value") }),
             End::Column(c) => { let p = self.which(m, c)?; made().or(matches!(m.on, Some(End::Function(_))).then(|| p.clone()))?; Some(Claim::GetsNew { what: self.column_as(p, self.told(c)), noun: self.noun(p).filter(|n| n != "value") }) }
             _ => None,

@@ -303,7 +303,8 @@ impl<'tcx> Account<'_, 'tcx> {
         use rustc_middle::mir::StatementKind as S;
         match self.body[l.block].statements.get(l.statement_index) {
             Some(s) => !matches!(s.kind, S::StorageLive(_) | S::StorageDead(_) | S::FakeRead(..) | S::PlaceMention(_) | S::Nop | S::AscribeUserType(..) | S::Coverage(_)),
-            None => !matches!(self.body[l.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }),
+            // (The drops and the end of the function stand on the row of one `return`, for all of them.)
+            None => !matches!(self.body[l.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. } | TerminatorKind::Drop { .. } | TerminatorKind::Return),
         }
     }
     pub(super) fn can_reach(&self, from: Location, to: Location) -> bool { self.slips(from, to, &[]) }
