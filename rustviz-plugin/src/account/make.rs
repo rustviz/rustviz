@@ -45,6 +45,8 @@ impl<'a> Account<'a, '_> {
             // (Their condition lies further up: only if nobody else comes to this line.)
             Some(h) if super::meets::past(&h) => if self.whoever_comes(line, &sites) { Ways::All } else { if super::why() { eprintln!("ACCOUNT met {line} {h} {sites:?} points {:?}", self.points.get(&line)); } Ways::May },
             Some(h) if self.guard_before(hits[0].ev, line).is_some_and(|g| h.to_lowercase().ends_with(&g.to_lowercase())) || self.guards_on(line).contains(&h) => Ways::On(Case("In this arm, ".into())),
+            // (The guard refused: which arm runs instead isn't what this line shows.)
+            Some(h) if h.contains(" arm on L") && hits.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { .. })) => Ways::May,
             Some(h) => Ways::On(Case(h)),
             None if hits.iter().all(|e| self.point(e.ev).1.is_none()) && self.whoever_comes(line, &sites) => Ways::All,
             None => { if super::why() { eprintln!("ACCOUNT may {line} {sites:?} points {:?}", self.points.get(&line)); } Ways::May }
@@ -122,6 +124,9 @@ impl<'a> Account<'a, '_> {
         let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::All => (None, false), Ways::On(c) => (Some(c), false),
             // (Whoever ends its scope here leaves: the exit on this line, by its name.)
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
+        // (Who still has its value is dropped on every way that comes to this dot.)
+        let may = may && triangle != Some(Falls::Always);
+        let triangle = triangle.filter(|_| when.is_none());
         let end = Claim::OutOfScope { what, drops: Drops::Nothing };
         let mut out: Text = vec![Sentence { when: when.clone(), claim: if may { Claim::May(Box::new(end)) } else { end } }];
         if let Some(rest) = self.falls(p, &hits, may, triangle) { out.push(Sentence { when, claim: rest }); }
@@ -166,6 +171,8 @@ impl<'a> Account<'a, '_> {
         let (when, may) = match self.ways_of(hits, line) { Ways::Never => return vec![], Ways::All => (None, false), Ways::On(c) => (Some(c), false), Ways::May => (None, true) };
         // (What lies behind a reference stays.)
         let behind = (0..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }));
+        let may = may && triangle != Some(Falls::Always);
+        let triangle = triangle.filter(|_| when.is_none());
         match self.falls(c, hits, may, triangle).filter(|_| !behind) {
             Some(Claim::ItsDropped { .. }) => vec![Sentence { when, claim: Claim::PartDropped { what: name.clone(), whole } }],
             Some(claim @ (Claim::ItMovedOut { .. } | Claim::DroppedIfThere | Claim::LeftDropped | Claim::LeftDroppedIfAny)) => vec![Sentence { when, claim }],
@@ -370,7 +377,7 @@ impl<'a> Account<'a, '_> {
         if p.projection.is_empty() {
             if !ends.is_empty() { out.extend(self.over(p, &ends, line, m.falls)); }
             // (No statement ends the scope of a parameter without a destructor, or of a way that leaves.)
-            else if (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && !out.iter().any(|s| matches!(s.claim, Claim::Moves { .. } | Claim::CopiedToCaller { .. })) { out.extend(self.leaves_here(m, p, &me, line)); }
+            else if !self.needs_drop(p) && (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && !out.iter().any(|s| matches!(s.claim, Claim::Moves { .. } | Claim::CopiedToCaller { .. })) { out.extend(self.leaves_here(m, p, &me, line)); }
         } else if !ends.is_empty() { out.extend(self.part_over(p, &me, self.root(p), &ends, line, m.falls)); }
         // 28
         if m.without.contains(&Without::NeverReturns) { out.push(Claim::PathEnds.into()); }
@@ -458,7 +465,9 @@ impl<'a> Account<'a, '_> {
             let c = ends.iter().find(|c| e.ev.place.as_ref().is_some_and(|p| p.local == c.local)).copied();
             let claims = match (&e.ev.fact, c) {
                 (Fact::Borrow { loan, .. }, _) if e.row < line && m.kind == MarkKind::Arrow => self.borrow_for(e, *loan, line, to.and_then(|c| self.which(m, c)).map(|p| p.local)).unwrap_or_default(),
-                (Fact::Borrow { .. } | Fact::BorrowEnd { .. }, _) => self.lends(e),
+                (Fact::Borrow { .. }, _) => self.lends(e),
+                // (Also of a borrow that is told with its call: the arrow shows its end.)
+                (Fact::BorrowEnd { loan, .. }, _) => { let said = self.lends(e); if !said.is_empty() { said } else { self.loan(*loan).filter(|l| self.is_tracked(l.loan) && l.lender_place.is_some()).map(|l| Claim::BorrowEnds { why: None, how: if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }, of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(e.ev.occurrence.at))], line: None }).into_iter().collect() } }
                 (_, Some(c)) => { let c = c.clone(); let me = self.column_as(&c, ends_label(self, m, &c)); let rel = self.rel(std::slice::from_ref(&c), e.ev.place.as_ref().unwrap_or(&c)).unwrap_or(Rel::Is); self.says(e, &c, rel, &me) }
                 (_, None) => e.ev.place.as_ref().map(|p| { let me = self.place(Some(p), "", e.ev.occurrence.at); self.says(e, p, Rel::Is, &me) }).unwrap_or_default(),
             };
@@ -551,6 +560,7 @@ fn may(c: Claim) -> Option<Claim> {
     Some(match c {
         Claim::BorrowEnds { how, of, .. } | Claim::MayEnd { how, of } => Claim::MayEnd { how, of },
         Claim::Old(OldOne::MovedOut { .. }) => return None,
+        Claim::Old(OldOne::Dropped) => Claim::Old(OldOne::Then),
         Claim::Old(_) => Claim::Old(OldOne::IfAny),
         c @ (Claim::Reads { .. } | Claim::May(_)) => c,
         c @ (Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedToCaller { .. } | Claim::CopiedIntoNew { .. } | Claim::CopiedIntoClosure { .. } | Claim::GetsNew { .. } | Claim::Gets { .. } | Claim::GetsResult { .. } | Claim::GetsAsPart { .. } | Claim::HoldsClosure { .. }
