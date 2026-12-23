@@ -16,7 +16,7 @@ use crate::facts::BodyFacts;
 use crate::row_space::RowOf;
 use crate::svg_generator::data::ResourceAccessPoint;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
-use rustc_middle::mir::{AggregateKind, BasicBlock, Body, Local, Location, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, Local, Location, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +99,51 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
         }
         if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
             if let Some(l) = destination.as_local() { out.entry(l).or_default().push(body.terminator_loc(block)); }
+        }
+    }
+    out
+}
+
+/// The value of a `let` with branches in its branches, which rustc gathers in a
+/// place of its own first: each branch gives it to the variable, as the outer
+/// ones do.
+#[derive(Default)]
+pub(super) struct Gathered {
+    /// Where a branch stores it: the variable, and where that gets it in MIR.
+    pub at: BTreeMap<Location, (PlaceId, Location)>,
+    pub done: BTreeSet<Location>,
+}
+
+fn gathered(body: &Body<'_>, stores: &BTreeMap<Local, Vec<Location>>, row: &dyn Fn(Location) -> usize) -> Gathered {
+    let exists = super::states::existence(body);
+    // (`&*t`: a reference that is passed on.)
+    let from = |l: Location| -> Option<(Local, Local)> {
+        let StatementKind::Assign(a) = &body[l.block].statements.get(l.statement_index)?.kind else { return None };
+        let of = match &a.1 {
+            Rvalue::Use(Operand::Move(p) | Operand::Copy(p), ..) | Rvalue::Cast(_, Operand::Move(p) | Operand::Copy(p), _) => p.as_local()?,
+            Rvalue::Ref(_, BorrowKind::Shared, p) if matches!(p.projection[..], [ProjectionElem::Deref]) => p.local,
+            _ => return None,
+        };
+        (!body.local_decls[of].is_user_variable() && of.index() > body.arg_count).then_some((a.0.as_local()?, of))
+    };
+    let branches = |of: Local| -> Vec<Location> {
+        let (mut all, mut met, mut open) = (Vec::new(), BTreeSet::new(), vec![of]);
+        while let Some(t) = open.pop() {
+            if !met.insert(t) { continue; }
+            for &l in stores.get(&t).into_iter().flatten() {
+                match from(l).filter(|(_, of)| stores.get(of).is_some_and(|s| s.len() > 1)) { Some((_, of)) => open.push(of), None => all.push(l) }
+            }
+        }
+        all
+    };
+    let mut out = Gathered::default();
+    for (&v, all) in stores.iter().filter(|(v, _)| body.local_decls[**v].is_user_variable()) {
+        for &done in all.iter().filter(|l| !body[l.block].is_cleanup).filter(|l| exists.get(&v).is_some_and(|there| !there.contains(l))) {
+            let Some((_, of)) = from(done) else { continue };
+            let each = branches(of);
+            if each.len() < 2 || each.iter().any(|&l| row(l) >= row(done)) { continue; }
+            out.done.insert(done);
+            out.at.extend(each.into_iter().map(|l| (l, (PlaceId::local(v), done))));
         }
     }
     out
@@ -219,11 +264,12 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
     }
 
+    let stores = stores(body);
+    let gathered = gathered(body, &stores, &|l| places.of(l).0);
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     let shown: BTreeSet<&PlaceId> = hashes.iter().flat_map(|h| drawing.column_places.get(h).into_iter().flatten()).collect();
-    let stores = stores(body);
-    let mut made: Vec<Made> = Vec::new();
+    let mut made: Vec<Made> = gathered.at.iter().map(|(&l, (place, done))| Made { place: place.clone(), at: Some(l), node: None, after: until(body, l, *done) }).collect();
     for (done, parts) in wholes(tcx, body, &stores) {
         // Its first point: back through what runs on every way to it. (The
         // other parts can have calls and branches of their own.)
@@ -293,12 +339,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
-    let flows = super::through::flows(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn, &all, &guards);
+    let flows = super::through::flows(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn, &all, &guards, &gathered);
     let ways = super::through::ways(body, &flows);
     // A loan that a column holds as a part of its value ends with that value.
     let column_of = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(&drawn);
     let loans = super::carried::Loans::new(tcx, bwf);
-    let held = super::ends::held(bwf.borrow_set.location_map().len(), &loans, &column_of);
+    let mut held = super::ends::held(bwf.borrow_set.location_map().len(), &loans, &column_of);
+    for h in &mut held {
+        let made = h.made;
+        let each = |l: Location| -> Vec<Location> { if gathered.done.contains(&l) { gathered.at.iter().filter(|(b, (_, done))| *done == l && onward.leads(made, **b)).map(|(b, _)| *b).collect() } else { vec![l] } };
+        h.puts = h.puts.iter().flat_map(|(p, l)| each(*l).into_iter().map(move |l| (p.clone(), l))).collect();
+        h.on = h.on.iter().flat_map(|(a, b, l)| each(*l).into_iter().map(move |l| (a.clone(), b.clone(), l))).collect();
+    }
     let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
             .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
@@ -365,7 +417,9 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // An event belongs to its place, to all that place is a part of, and
         // to each of its parts. (Not to what a reference points to: that
         // stays where it is.)
+        for (l, (p, _)) in &gathered.at { if let (true, Some(&node)) = (column.iter().any(|c| is_part(c, p)), at.get(l)) { mark(node, "init"); } }
         for a in &accesses {
+            if a.act == Act::Store && gathered.done.contains(&a.at) { continue; }
             let Some(&node) = at.get(&a.at) else { continue };
             for c in &column {
                 let inside = is_part(&a.place, c) && a.place != *c;
@@ -434,6 +488,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             if asserts { if !g.fails.contains(&node) { g.fails.push(node); } continue; }
             marks.push(Mark { node, what: "never".to_owned(), exit: None });
         }
+        // (A field that gives a loan back where its scope ends.)
+        for n in back.iter().filter(|e| column.contains(&e.holder)).filter_map(|e| at.get(&e.by)).copied().collect::<BTreeSet<_>>() {
+            if marks.iter().any(|m| m.node == n && m.what == "scope") { marks.push(Mark { node: n, what: "gives".to_owned(), exit: None }); }
+        }
         // Which event each mark is, by the compiler's identity: what the facts
         // have at its point, on its place or a part of one of them.
         let mut events: Vec<Option<EffectId>> = vec![None; marks.len()];
@@ -448,6 +506,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             };
             let own = EffectId::of(tcx, body, facts, ev, &id);
             if events.iter().flatten().any(|e| *e == own) { continue; }
+            if matches!(ev.fact, Fact::Init { .. }) && gathered.done.contains(&ev.occurrence.at) {
+                for i in 0..marks.len() { if marks[i].what == "init" && gathered.at.iter().any(|(l, (_, done))| *done == ev.occurrence.at && at.get(l) == Some(&marks[i].node)) { events[i] = Some(own.clone()); } }
+                continue;
+            }
             if let Some(i) = (0..marks.len()).find(|&i| marks[i].node == node && events[i].is_none() && what.contains(&marks[i].what.as_str())) { events[i] = Some(own.clone()); }
             for i in 0..marks.len() { if marks[i].node == node && marks[i].exit.is_some() && events[i].is_none() && what.contains(&marks[i].what.as_str()) { events[i] = Some(own.clone()); } }
         }

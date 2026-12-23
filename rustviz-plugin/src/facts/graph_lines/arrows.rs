@@ -144,7 +144,7 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
                 if arrives(list, lender, tail, head) { continue; }
                 // (Not one that got it together with it.)
                 let before = e.by.iter().filter(|_| !own_row).filter_map(|p| list.column(p)).filter(|&c| c != to && c != lender)
-                    .filter(|&c| e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && lines.onward.leads(e.made, *l) && lines.onward.leads(*l, into)))
+                    .filter(|&c| e.on.iter().any(|(h, by, l)| *l == into && list.column(h) == Some(c) && list.column(by) == Some(to)) && e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && lines.onward.leads(e.made, *l) && lines.onward.leads(*l, into)))
                     .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && lines.onward.leads(l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
                 // (Or it had it itself.)
                 if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && lines.onward.leads(e.made, l) && lines.onward.leads(l, into)) { continue; }

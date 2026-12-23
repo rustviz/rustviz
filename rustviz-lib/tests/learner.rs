@@ -3423,7 +3423,6 @@ const LEARNER: &[Program] = &[
             ("self@L10-11:line", NoUse("self")),
             ("cache@L15-16:line", NoUse("cache")),
             ("self@L10-11:line", Lent("self.value", Mutable)),
-            ("String::from>caller@L10:arrow", Anything),
         ],
         lines: &[Unusable("self", 10, 11)],
         ..PROGRAM

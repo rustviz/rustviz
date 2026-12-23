@@ -356,7 +356,12 @@ impl<'a> Account<'a, '_> {
         let is_end = |e: &Event<'_>| matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
         let stays = events.iter().any(|(e, _)| is_end(e) && e.row == line && !self.jumped_out(e));
         let (ends, rest): (Vec<_>, Vec<_>) = events.into_iter().partition(|(e, _)| is_end(e));
-        let rest: Vec<_> = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).collect();
+        let mut rest: Vec<_> = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).collect();
+        // 8: one branch of a `let`'s value. (What the value of all of them borrows is told where the `let` ends.)
+        if rest.iter().any(|(e, _)| e.row > line && matches!(e.ev.fact, Fact::Init { .. })) {
+            rest.retain(|(e, _)| e.row <= line);
+            if rest.is_empty() { out.push(Claim::GetsNew { what: me.clone(), noun: self.noun(p).filter(|n| n != "value") }.into()); }
+        }
         let found = rest.iter().map(|(event, rel)| Found { event, claims: self.says(event, p, *rel, &me) }).collect();
         let mut told = self.own_side(self.compose(found, line), m, column, line);
         if told.is_empty() { told = self.compose(rest.iter().filter_map(|(event, _)| Some(Found { event, claims: { let q = event.ev.place.as_ref().filter(|q| self.is_ref(q))?; self.arrives(event, q, &self.column_of(q), true) } })).collect(), line); }

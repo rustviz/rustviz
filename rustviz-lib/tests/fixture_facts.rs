@@ -290,7 +290,6 @@ const FIXTURES: &[Program] = &[
         says: &[
             ("", Gets("x")), ("", Gets("y")), ("", Borrows("x", Shared)), ("", Gets("z")),
             ("", Ends("x", Shared)), ("", Gets("c")), ("", Borrows("c", Shared)),
-            
         ],
         ..PROGRAM
     },
@@ -299,7 +298,6 @@ const FIXTURES: &[Program] = &[
         says: &[
             ("", Gets("x")), ("", Gets("y")), ("", Borrows("x", Shared)), ("", Gets("z")),
             ("", Gets("c")), ("", Borrows("c", Shared)), ("", Ends("x", Shared)),
-            
         ],
         ..PROGRAM
     },
@@ -1766,7 +1764,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_field_move",
-        says: &[("", Drops("p.id")), ],
+        says: &[("", Drops("p.id"))],
         ..PROGRAM
     },
     Program {
@@ -2913,7 +2911,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "issue_1909_review_drop",
-        says: &[("", Drops("b")), ],
+        says: &[("", Drops("b"))],
         ..PROGRAM
     },
     Program {
@@ -4130,7 +4128,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_let_else_struct_different_places",
-        says: &[("", Drops("x.n")), ],
+        says: &[("", Drops("x.n"))],
         ..PROGRAM
     },
     Program {
@@ -4431,7 +4429,6 @@ const FIXTURES: &[Program] = &[
         id: "pattern_struct_fields_scope",
         says: &[
             ("", Drops("x.name")), ("", Gets("z.part")),
-            
         ],
         denies: &[
             ("", Moves("Some", "m")), ("", Moves("Some", "o")), ("", NoUse("y.n")),
@@ -5309,7 +5306,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "shared_column_scope_end",
-        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name")), ],
+        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name"))],
         ..PROGRAM
     },
     Program {
@@ -5687,7 +5684,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "take_and_return",
-        says: &[("", Moves("s", "take_and_return")), ],
+        says: &[("", Moves("s", "take_and_return"))],
         ..PROGRAM
     },
     Program {

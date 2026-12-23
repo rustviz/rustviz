@@ -65,9 +65,21 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
     let next = vd.timelines.keys().copied().chain(known).max().unwrap_or(0) + 1;
     let mut calls = Calls { vd, next, made: BTreeMap::new() };
     let mut out = ModelArrows::default();
+    let given_back = |body: &SingleBody, l: Location| body.graph.rows.get(&l).map(|&r| place(r));
+    // (A closure's number comes after that of the function around it.)
+    let outer: BTreeSet<(usize, DefIndex)> = bodies.iter().flat_map(|b| b.graph.arrows.iter().filter_map(move |a| if let (Tip::Call(l), Tip::Caller) = (a.from, a.to) { Some((given_back(b, l)?, b.function.body.index)) } else { None })).collect();
     for body in bodies {
         let ix = body.function.body.index;
-        for a in &body.graph.arrows { arrow(&mut out, body, ix, a, &mut calls, tips, place); }
+        for a in &body.graph.arrows {
+            // (On the edge of a row stands what one function hands back. What a
+            // closure written there gives goes to who calls the closure.)
+            if let (Tip::Call(l), Tip::Caller) = (a.from, a.to) { if let Some(row) = given_back(body, l).filter(|&row| outer.iter().any(|&(at, o)| at == row && o < ix)) {
+                out.to_caller.extend(a.at.iter().map(|at| (ix, at.1)));
+                out.caller_rows.insert((ix, row));
+                continue;
+            } }
+            arrow(&mut out, body, ix, a, &mut calls, tips, place);
+        }
     }
     out
 }

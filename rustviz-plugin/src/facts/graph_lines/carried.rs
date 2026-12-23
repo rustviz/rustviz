@@ -249,6 +249,20 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
     /// Where each of them gets it.
     pub(super) fn puts(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> { self.into(&self.goes(loan), &self.holders(loan, column), column) }
 
+    /// From one holder to another, and where: the reference of the one went
+    /// into the other, not only both have one.
+    pub(super) fn passes_on(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, PlaceId, Location)> {
+        self.on(&self.goes(loan), &self.holders(loan, column), column)
+    }
+
+    fn on(&self, goes: &Goes, by: &BTreeSet<PlaceId>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, PlaceId, Location)> {
+        if by.len() < 2 { return Vec::new(); }
+        goes.places.iter().filter_map(|(p, l)| Some((p, column(&self.part(goes, p)?).filter(|c| by.contains(c))?, l))).flat_map(|(p, c, l)| l.iter().map(move |&l| (p, c.clone(), l))).flat_map(|(p, from, l)| {
+            let next = Goes { places: self.carried.from(p.clone(), l, &goes.into, None), into: goes.into.clone() };
+            self.into(&next, by, column).into_iter().filter(|(to, at)| *to != from && *at != l).map(|(to, at)| (from.clone(), to, at)).collect::<Vec<_>>()
+        }).collect()
+    }
+
     fn into(&self, goes: &Goes, by: &BTreeSet<PlaceId>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> {
         goes.places.iter().filter_map(|(p, l)| Some((column(&self.part(goes, p)?).filter(|c| by.contains(c))?, l))).flat_map(|(c, l)| l.iter().map(move |&l| (c.clone(), l))).collect()
     }
@@ -268,9 +282,15 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
             };
             let into = reached(&self.flows, region.is_var().then(|| region.as_var().as_usize())?);
             if !self.carried.can_hold(&s.to, &into) { return None; }
-            let goes = Goes { places: self.carried.from(s.to.clone(), made, &into, Some(&lender)), into };
+            let mut goes = Goes { places: self.carried.from(s.to.clone(), made, &into, Some(&lender)), into };
+            // (Lent to a call as `&q`: that this puts what `q` has into something
+            // else it was given, only its lifetimes allow.)
+            if s.whole && s.from == lender && new.is_some() && type_of(tcx, body, &lender).is_some_and(|t| t.is_ref()) {
+                for (p, puts) in &mut goes.places { puts.retain(|l| *l == made || l.statement_index < body[l.block].statements.len() || matches!(&body[l.block].terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == p.local)); }
+                goes.places.retain(|_, puts| !puts.is_empty());
+            }
             let by = self.of(&goes, &lender, column);
-            Some(Held { loan: None, made, mutable: false, puts: self.into(&goes, &by, column), by, lender })
+            Some(Held { loan: None, made, mutable: false, puts: self.into(&goes, &by, column), on: self.on(&goes, &by, column), by, lender })
         }).collect()
     }
 

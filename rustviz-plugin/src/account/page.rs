@@ -112,6 +112,12 @@ impl Account<'_, '_> {
             };
             if let Some(r) = said { out.push((e, r)); }
         }
+        // (One branch of a `let`'s value, which rustc gives the variable further down.)
+        for t in named.iter().filter(|t| t.role == EffectKind::Init) {
+            for e in self.events_at(t.occurrence.at).filter(|e| e.row > row && matches(e, t, false)) {
+                if e.ev.place.as_ref().and_then(|p| self.rel(column, p)) == Some(Rel::Is) { out.push((e, Rel::Is)); }
+            }
+        }
         // The end of a whole value speaks for its parts.
         let ends = |e: &Event<'_>| matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
         let whole = out.iter().any(|(e, r)| ends(e) && *r == Rel::Is);

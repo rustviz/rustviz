@@ -162,6 +162,7 @@ impl DotLayer {
         use super::arrow_layout::{lay, Between, Scene, Side};
         let at = |p: (i64, i64)| (p.0 as f64, p.1 as f64);
         self.lanes.recording = false;
+        self.place_signs();
         let items = std::mem::take(&mut self.lanes.items);
         let mut between: Vec<Between> = self.lanes.ends.iter().filter(|(_, (head, tail, _))| head != tail)
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
@@ -220,13 +221,27 @@ impl ArrowPass {
 }
 
 impl DotLayer {
-    /// Puts a call's ƒ on its own row, beside the column its value goes to
-    /// further down: on the first place no line or dot is on.
-    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) {
-        let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
-            || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
-        let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).find(|&x| !taken(x)).unwrap_or(dot.0 - 40);
-        self.lanes.ends.insert(key, (dot, (x, y), y));
+    /// A call's ƒ on its own row, beside the column its value goes to further
+    /// down. (Where exactly, `place_signs` says once all arrows are known.)
+    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) { self.lanes.ends.insert(key, (dot, (dot.0 - 40, y), y)); self.lanes.apart.insert(key); }
+
+    /// Each of them goes to the first place no line or dot is on, and no other
+    /// arrow has to pass: not between a dot of its row and where that one's
+    /// value goes.
+    fn place_signs(&mut self) {
+        for key in std::mem::take(&mut self.lanes.apart) {
+            let Some(&(dot, (_, y), row)) = self.lanes.ends.get(&key) else { continue };
+            let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
+                || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
+            let passed = |x: i64| self.lanes.ends.iter().filter(|(k, (head, tail, _))| **k != key && head != tail && self.positions.contains(tail) && (tail.1 == y || head.1 == y)
+                && head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0 } else { 8 }).count();
+            // (On the right of a dot whose value goes on to the caller is that arrow's place.)
+            let turns = self.lanes.corner_dots.values().any(|&(x, y)| (x as i64, y as i64) == dot);
+            // (Beyond another column's dots it seems to belong there.)
+            let beyond = |x: i64| self.positions.iter().any(|p| (p.0 > dot.0 + 30 && p.0 < x + 16 || p.0 < dot.0 - 30 && p.0 > x - 16) && p.1 >= y - LINE_SPACE && p.1 <= dot.1 + LINE_SPACE);
+            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).filter(|&x| !taken(x)).min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
+            self.lanes.ends.insert(key, (dot, (x, y), row));
+        }
     }
 }
 
@@ -1522,6 +1537,8 @@ struct ArrowLanes {
     /// The ones at the edge that only show their ƒ: the last one of their row
     /// has the arrow to the caller.
     gutter_signs: BTreeSet<ArrowKey>,
+    /// The arrows from a ƒ on another row than their dot, to be placed.
+    apart: BTreeSet<ArrowKey>,
     /// The ƒ drawn on another row than their value's dot.
     signs_apart: BTreeSet<(i64, i64, u64)>,
     corners: HashMap<ArrowKey, (f64, i64)>,

@@ -285,7 +285,7 @@ pub const PROGRAMS: &[Program] = &[
     // f() calls f and moves it. The value it gives back is a String, not f.
     Program {
         id: "rv3_issues/1623_call_fnonce_param_tail",
-        says: &[("closure_f>caller@L2:arrow", Anything), ("f@L2:dot", NoUse("f"))],
+        says: &[("closure f>caller@L2:arrow", Anything), ("f@L2:dot", NoUse("f"))],
         lines: &[Unusable("f", 2, 3), NoNotch("f", 3)],
         ..PROGRAM
     },
@@ -319,7 +319,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1627_closure_captures_review",
         note: "g changes n through s.r. `unique borrow` is the compiler's name for that access",
-        says: &[("f>closure_f@L32:arrow", Copies("f", "")), ("f>closure_f@L33:arrow", Copies("f", ""))],
+        says: &[("f>closure f@L32:arrow", Copies("f", "")), ("f>closure f@L33:arrow", Copies("f", ""))],
         lines: &[Unusable("s.r", 25, 29), Unusable("n", 24, 29), Usable("n", 29, 34), Usable("f", 31, 34)],
         // Right: "g takes mutable access through s.r, so nothing else can use s.r until g's last use."
         ..PROGRAM

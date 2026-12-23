@@ -32,6 +32,14 @@ fn spot(p: Xy) -> (i64, i64) { ((p.0 * 2.0).round() as i64, (p.1 * 2.0).round() 
 
 fn unknown_shape(p: &Program) -> Vec<Found> { p.page.unknown.iter().map(|s| found(s.clone(), "unknown")).collect() }
 
+/// A field's line ends where the whole's does: with a dot only if something of
+/// it is dropped there, else beside the whole's dot.
+fn ends_with_whole(p: &Program, hash: u64, at: Xy) -> bool {
+    let (me, Some(own)) = (super::arrows::variable(p, hash), p.list.columns.get(&hash)) else { return false };
+    let field = own.places.iter().any(|x| !x.path.is_empty() && !x.behind_pointer());
+    field && p.page.dots.iter().any(|d| (d.at.1 - at.1).abs() < 1.0 && d.said.hash != hash && super::arrows::variable(p, d.said.hash) == me)
+}
+
 fn line_loose(p: &Program) -> Vec<Found> {
     let page = &p.page;
     let mut out = Vec::new();
@@ -39,7 +47,7 @@ fn line_loose(p: &Program) -> Vec<Found> {
         // A line goes on in the next stretch of itself.
         let goes_on = |at: Xy, end: fn(&Stroke) -> Xy| page.strokes.iter().any(|o| o.said.hash == s.said.hash && near(end(o), at));
         for (at, which, on) in [(s.first(), "starts", goes_on(s.first(), Stroke::last)), (s.last(), "ends", goes_on(s.last(), Stroke::first))] {
-            if !on && dot_at(page, s.said.hash, at).is_none() { out.push(found(&s.said.id, format!("{which} at {at:?}"))); }
+            if !on && dot_at(page, s.said.hash, at).is_none() && !(which == "ends" && ends_with_whole(p, s.said.hash, at)) { out.push(found(&s.said.id, format!("{which} at {at:?}"))); }
         }
     }
     out
@@ -108,7 +116,7 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
     let mut out = Vec::new();
     for b in &page.brackets {
         for end in [b.points[0], b.points[b.points.len() - 1]] {
-            if dot_at(page, b.said.hash, end).is_none() { out.push(found(&b.said.id, format!("an end at {end:?}, where no dot is"))); }
+            if dot_at(page, b.said.hash, end).is_none() && !ends_with_whole(p, b.said.hash, end) { out.push(found(&b.said.id, format!("an end at {end:?}, where no dot is"))); }
         }
         // Its upright part, beside all of its column's lanes.
         let upright = pieces(&b.points).filter(|(p, q)| (p.0 - q.0).abs() < NEAR && (p.1 - q.1).abs() > DOT);

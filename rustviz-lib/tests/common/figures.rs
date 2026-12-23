@@ -324,8 +324,10 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             && m.line <= row && row < m.line_end
             && m.state.as_deref().is_some_and(|s| !s.ends_with("_gray"))).collect()
     };
-    // The same with its lines beside the other arm's code, which are pale.
+    // Where only its lines beside the other arm's code are, which are pale, those.
     let with_pale = |var: &str, row: usize| -> Vec<&Mark> {
+        let own = strokes(var, row);
+        if !own.is_empty() { return own; }
         marks.iter().filter(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.label == var && m.line <= row && row < m.line_end).collect()
     };
     let state = |m: &Mark, state: &str| m.state.as_deref() == Some(state);

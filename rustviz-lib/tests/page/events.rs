@@ -139,6 +139,7 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
             let rows = body.may_stand_on(l);
             // Its own dots; or any on a row it can stand on.
             let its: Vec<_> = dots.iter().filter(|d| d.2.contains(&l)).collect();
+            if its.iter().any(|d| d.1 == Triangle::Hollow && ends_empty_beside(p, body, l, &left, d.0.said.line)) { continue }
             if its.is_empty() && dots.iter().any(|d| d.1 == Triangle::Filled && rows.contains(&d.0.said.line)) { continue }
             let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| d.1 < Triangle::Filled).map(|d| d.0.said.line).collect() };
             // (A dot of several ways has a triangle only if all of them drop.)
@@ -149,6 +150,15 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
         }
     }
     out
+}
+
+/// Whether the variable's scope ends on this row too on a way that doesn't come
+/// by the drop, with nothing left. (Of a way that jumps off further up, only the
+/// drawing knows that it doesn't come here: a hollow triangle can be right.)
+fn ends_empty_beside(p: &Program, body: &Body, l: At, left: &Place, row: usize) -> bool {
+    let (ways, held) = (Ways::of(body), p.follow(body, left));
+    body.instructions().filter(|&z| z != l && body.may_stand_on(z).contains(&row) && body.does(z).any(|d| d.act == Act::Dead && d.place.local == left.local))
+        .any(|z| !(z.0 == l.0 && z.1 > l.1) && !ways.leads(l.0, z.0, &BTreeSet::new()) && held.before.get(&z).is_some_and(|w| w.iter().any(|h| has(h) == Has::Nothing)))
 }
 
 /// The drops of a dot of which some way brings something and some nothing, and
@@ -165,7 +175,9 @@ fn doubtful(p: &Program) -> Vec<(&super::read::Dot, Triangle, Drop)> {
             for (d, t, at) in drop_dots(p, hash) {
                 let row = d.said.line;
                 let one = |has: &[Has]| body.always(row, x.at, |a, b| { let w = track.at(Point::Edge(a, b)); !w.is_empty() && w.iter().all(|h| has.contains(h)) }, &ends);
-                if at.contains(&x.at) && body.line(x.at) == Some(row) && !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
+                // (A brace alone on its row: what the drop finds, if no way there jumped.)
+                let split = if body.has_code(row) { !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) } else { !body.ran(x.at).into_iter().any(|r| body.leaves(r)) };
+                if at.contains(&x.at) && body.line(x.at) == Some(row) && split { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
             }
         }
     }
@@ -189,13 +201,15 @@ fn arms_on_one_line(p: &Program) -> Vec<Found> {
     let same_lane = |a: &super::read::Dot, b: &super::read::Dot| (a.at.0 - b.at.0).abs() < 1.0;
     let mut out: BTreeMap<String, Found> = BTreeMap::new();
     for (up, low) in excluding(p) {
+        // (Its way ends there with a tick: the line that goes on is the others'.)
+        if p.page.ticks.iter().any(|t| t.hash == up.said.hash && near(t.from, up.at)) { continue }
         if same_lane(up, low) && joined(p, up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }
     }
     out.into_values().collect()
 }
 
 /// Whether the column's line runs on this lane all the way from one to the other.
-fn joined(p: &Program, up: &super::read::Dot, low: &super::read::Dot) -> bool {
+pub fn joined(p: &Program, up: &super::read::Dot, low: &super::read::Dot) -> bool {
     let mut y = up.at.1;
     let on: Vec<(f64, f64)> = p.lines(up.said.hash).iter().flat_map(|(s, _)| s.points.windows(2)).map(|w| (w[0], w[1])).filter(|(a, b)| (a.0 - up.at.0).abs() < 3.0 && (b.0 - up.at.0).abs() < 3.0).map(|(a, b)| (a.1.min(b.1), a.1.max(b.1))).collect();
     while y < low.at.1 - 1.0 {
@@ -220,7 +234,11 @@ pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
         dots.sort_by(|a, b| a.0.at.1.total_cmp(&b.0.at.1));
         for (i, (low, l)) in dots.iter().enumerate() {
             let above = dots[..i].iter().filter(|u| u.0.said.line != low.said.line && u.1.iter().any(|a| l.iter().any(|b| a.1 == b.1)));
-            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| l.iter().any(|&b| ways.in_order(a.0, b.0)))).map(|(up, _)| (*up, *low)));
+            // (Where the upper one's way comes to the lower one's row too, the ways
+            // meet there: `if c { a } ⏎ else { b };`.)
+            let rows: BTreeSet<usize> = body.instructions().filter(|&x| body.line(x) == Some(low.said.line)).map(|x| x.0).collect();
+            let meets = |a: usize| { let heads: BTreeSet<usize> = ways.loops.iter().filter(|(_, all)| all.contains(&a)).map(|x| x.0).collect(); rows.iter().any(|&b| ways.leads(a, b, &heads)) };
+            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| meets(a.0) || l.iter().any(|&b| ways.in_order(a.0, b.0)))).map(|(up, _)| (*up, *low)));
         }
     }
     out
@@ -299,19 +317,29 @@ fn comes_from(p: &Program, body: &Body, l: At, part: Option<usize>, seen: &mut B
     }
 }
 
-/// Where the value goes that is moved or lent at `l`, also through the
-/// compiler's own variables: in a word, and each variable with where it
-/// comes there.
-pub fn goes_to(p: &Program, body: &Body, l: At) -> (Option<&'static str>, Vec<(u64, At)>) {
-    let (mut seen, mut work) = (BTreeSet::from([l]), vec![l]);
+/// Where the value of `local` goes that is moved or lent at `l`, also through
+/// the compiler's own variables: in a word, and each variable with where it
+/// comes there. (A call the source doesn't have, the `deref` of `*guard`, the
+/// `into_iter` of a `for`, is no end: what it gives goes on.)
+pub fn goes_to(p: &Program, body: &Body, l: At, local: usize) -> (Option<&'static str>, Vec<(u64, At)>) {
+    // (Which part of a new value it becomes: the others go their own ways.)
+    let within = |l: At, takes: &dyn Fn(&Place) -> bool| -> BTreeSet<Vec<Step>> {
+        body.does(l).filter(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow) && takes(&d.place)).map(|d| d.part.map(Step::Field).into_iter().collect()).collect()
+    };
+    let bare = |path: &[Step]| path.iter().filter(|s| !matches!(s, Step::Variant(_))).cloned().collect::<Vec<_>>();
+    let written = |l: At| body.callee(l).is_none_or(|c| !["::deref", "::deref_mut", "::into_iter"].iter().any(|n| c.ends_with(n)));
+    let mut work: Vec<(At, BTreeSet<Vec<Step>>)> = vec![(l, within(l, &|x| x.local == local))];
+    let mut seen = BTreeSet::from([l]);
     let (mut out, mut into) = (None, Vec::new());
-    while let Some(l) = work.pop() {
+    while let Some((l, parts)) = work.pop() {
         for w in body.does(l).filter(|d| d.act == Act::Write) {
-            let on: Vec<_> = p.columns().filter(|(_, c, b)| b.id == body.id && c.places.iter().any(|x| x.meets(&w.place)) && b.is_named(w.place.local)).map(|(h, ..)| (h, l)).collect();
+            let goes: Vec<Place> = if parts.is_empty() { vec![w.place.clone()] } else { parts.iter().map(|x| Place { local: w.place.local, path: [&w.place.path[..], x].concat() }).collect() };
+            let on: Vec<_> = p.columns().filter(|(_, c, b)| b.id == body.id && c.places.iter().any(|x| goes.iter().any(|g| x.meets(g) || Place { local: g.local, path: bare(&g.path) }.meets(&Place { local: x.local, path: bare(&x.path) }))) && b.is_named(w.place.local)).map(|(h, ..)| (h, l)).collect();
             if !on.is_empty() { into.extend(on); continue }
-            if body.is_call(l) { out = Some("into a call"); continue }
+            if body.is_call(l) && written(l) { out = Some("into a call"); continue }
             if w.place.local == 0 { out = Some("to the caller"); continue }
-            work.extend(body.instructions().filter(|x| body.does(*x).any(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow) && d.place.local == w.place.local)).filter(|x| seen.insert(*x)));
+            let takes = |x: &Place| x.local == w.place.local && goes.iter().any(|g| { let (a, b) = (bare(&g.path), bare(&x.path)); a.starts_with(&b) || b.starts_with(&a) });
+            for x in body.instructions() { let of = within(x, &takes); if !of.is_empty() && seen.insert(x) { work.push((x, of)); } }
         }
     }
     (if into.is_empty() { out } else { Some("into a variable") }, into)

@@ -548,7 +548,7 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
 
 /// Where each `let` variable exists: from rustc's read of the finished
 /// binding on, until its storage ends.
-fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
+pub(super) fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
     let mut out: BTreeMap<Local, BTreeSet<Location>> = BTreeMap::new();
     for (block, data) in body.basic_blocks.iter_enumerated() {
         for (statement_index, st) in data.statements.iter().enumerate() {
