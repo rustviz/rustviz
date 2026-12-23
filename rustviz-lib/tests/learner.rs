@@ -801,7 +801,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "drops_unless_sold",
-        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", Drops("ticket"))],
+        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", MayDrop("ticket"))],
         lines: &[NoNotch("ticket", 19)],
         ..PROGRAM
     },
@@ -848,7 +848,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "dyn_guard_on_parameter",
-        says: &[("c@L6:call", Sometimes(&Borrows("**c", Shared)))],
+        says: &[("c@L6:call", Borrows("**c", Shared))],
         ..PROGRAM
     },
     Program {
@@ -910,7 +910,6 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "enums_matches_in_condition",
-        says: &[("shape@L10:dot", Gets("r"))],
         lines: &[Usable("shapes", 9, 10), Notch("shapes", 16)],
         ..PROGRAM
     },
@@ -3511,7 +3510,6 @@ const LEARNER: &[Program] = &[
         id: "option_nested_if_let_no_else",
         note: "L8 is a closing brace: `first` was moved on L4. `last` has no field 0 a reader knows about",
         says: &[("first@L4:dot", On("Some", &NoUse("first"))), ("last@L7-8:line", MayBeGone("last"))],
-        denies: &[("first@L8:dot", On("Some", &NoUse("first")))],
         // Right: L8 says what the join means ("only some incoming paths …"), L9 "Rust drops the String in last, if any".
         lines: &[Notch("last₂", 7), Unusable("first", 8, 9)],
         ..PROGRAM

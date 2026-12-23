@@ -100,13 +100,15 @@ fn said<'a>(sentences: &'a Value) -> Vec<Said<'a>> {
 }
 
 /// Every name in a part of a claim.
-fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+fn names(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(o) if o.contains_key("text") => {
             let text = o["text"].as_str().unwrap_or("");
-            out.push(text);
-            // ("the value inside Some", "the String behind s": the words don't say whose, the data does.)
-            if text.contains(' ') && !text.contains(" from L") { out.extend(o.get("var").and_then(Value::as_str)); }
+            // ("the value inside Some": the words don't say whose, the data does: some part of it.)
+            match o.get("var").and_then(Value::as_str) {
+                Some(var) if text.contains(" inside ") => if !text.contains(" points to") && !text.contains(" behind ") { out.push(format!("{var}.?")) },
+                _ => out.push(text.to_owned()),
+            }
         }
         Value::Object(o) => o.values().for_each(|v| names(v, out)),
         Value::Array(a) => a.iter().for_each(|v| names(v, out)),
@@ -119,14 +121,15 @@ fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 fn is(name: &str, place: &str) -> bool {
     let bare = |n: &str| {
         // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
-        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
         // (`the Vec behind v`, `what v points to`, `the String in b`: `*v`, `*b`.)
         let n = [" behind ", " in "].iter().find_map(|w| n.strip_prefix("the ").and_then(|n| n.split_once(w)).map(|x| x.1)).unwrap_or(n);
         let n = n.strip_prefix("what ").and_then(|n| n.strip_suffix(" points to").or(n.strip_suffix(" holds"))).unwrap_or(n);
+        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
     };
     let (name, place) = (bare(&name.replace('’', "'")), bare(place));
+    if let Some(root) = name.strip_suffix(".?") { return place.trim_start_matches('*').split(['.', '[']).next() == Some(root); }
     place.is_empty() || name == place || name.trim_start_matches('*') == place.trim_start_matches('*')
 }
 
@@ -146,7 +149,15 @@ impl Said<'_> {
     }
     /// Where something goes: a place, a function, or the caller.
     fn goes(&self, to: &str) -> bool {
-        let text = self.of["to"].to_string();
+        // (Without the variable the data adds to a name.)
+        fn plain(v: &Value) -> Value {
+            match v {
+                Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| *k != "var").map(|(k, v)| (k.clone(), plain(v))).collect()),
+                Value::Array(a) => a.iter().map(plain).collect(),
+                v => v.clone(),
+            }
+        }
+        let text = plain(&self.of["to"]).to_string();
         to.is_empty() || self.has("to", to) || to == "drop" && matches!(self.variant("to"), "Drop" | "DropHere") || text.contains(&format!("\"{to}\"")) || to == "caller" && (self.variant("to").ends_with("Caller") || self.kind.contains("ToCaller"))
     }
 }

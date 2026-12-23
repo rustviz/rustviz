@@ -177,7 +177,10 @@ impl Account<'_, '_> {
                     let all = |x: ToDrop| !left.is_empty() && left.iter().all(|l| *l == Some(x));
                     // (Nothing of it can have moved out before: then it is dropped, whichever way came here.)
                     let here: Vec<rustc_middle::mir::Location> = self.points.get(&e.row).into_iter().flatten().copied().chain(drops.iter().map(|d| d.ev.occurrence.at)).collect();
-                    let moved = self.events.iter().any(|m| matches!(m.ev.fact, Fact::Move { .. }) && m.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q)) && here.iter().any(|h| self.can_reach(m.ev.occurrence.at, *h)));
+                    // (Not in a loop's last pass, nor before it got a new value.)
+                    let anew: Vec<super::paths::Point> = self.events.iter().filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.contains(p))).map(|i| self.point(i.ev))
+                        .chain(self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h)))).collect();
+                    let moved = self.events.iter().any(|m| matches!(m.ev.fact, Fact::Move { .. }) && m.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q)) && here.iter().any(|h| self.goes_on(self.point(m.ev), *h, &anew)));
                     let noun = || self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure"));
                     if all(ToDrop::Whole) && met && !moved { return vec![Claim::OutOfScope { what, drops: noun().map_or(Drops::Value, Drops::Noun) }]; }
                     if all(ToDrop::Whole) && !met { return vec![Claim::IfScopeEnds { what, noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) }]; }
