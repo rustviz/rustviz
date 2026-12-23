@@ -308,6 +308,19 @@ pub fn xml_chars(panel: String) -> String {
   }).collect()
 }
 
+/// Asks something of the source at `span`, without a copy of it: calls in calls
+/// have as much text as levels (a program of rustc's has 8 MB in one), and
+/// most questions are about the first word.
+pub(crate) fn written_at<T>(tcx: TyCtxt<'_>, span: rustc_span::Span, ask: impl Fn(&str) -> T) -> Option<T> {
+  let mut answer = None;
+  let slot = std::cell::RefCell::new(&mut answer);
+  let _ = tcx.sess.source_map().span_to_source(span, |source, from, to| {
+    if let Some(text) = source.get(from..to) { **slot.borrow_mut() = Some(ask(text)); }
+    Ok(())
+  });
+  answer
+}
+
 /// Written code (a snippet of the student's source) on one line, as a
 /// sentence quotes it: each run of whitespace becomes one space, and a run
 /// that breaks a line next to a bracket or a dot goes (`&v\n    [0]` is

@@ -1856,11 +1856,12 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
         }
         return Some(item);
     }
-    let snippet = tcx.sess.source_map().span_to_snippet(fn_span).ok()?;
-    if let Some(symbol) = operator_symbol(&item).filter(|_| !snippet.contains(&format!("{item}("))) {
-        return Some(symbol.to_owned());
-    }
-    Some(written_callee(&snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or(item))
+    crate::utils::written_at(tcx, fn_span, |snippet| {
+        if let Some(symbol) = operator_symbol(&item).filter(|_| !snippet.contains(&format!("{item}("))) {
+            return symbol.to_owned();
+        }
+        written_callee(snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or_else(|| item.clone())
+    })
 }
 
 /// D17: the name a clause gives a call's result: its callee as the source
@@ -1883,11 +1884,12 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     if fn_span.from_expansion() {
         return callee_name(tcx, func, *fn_span).filter(|name| name.ends_with('!'));
     }
-    let snippet = sm.span_to_snippet(*fn_span).ok()?;
     // (A parenthesized call's span can include its parentheses,
     // `(String::from("ab"))`.)
-    let snippet = snippet.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
-    let head = without_generic_args(snippet.split('(').next()?.trim());
+    let head = crate::utils::written_at(tcx, *fn_span, |snippet| {
+        let snippet = snippet.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+        without_generic_args(snippet.split('(').next().unwrap_or_default().trim())
+    })?;
     let plain = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
     if head.is_empty() || !head.chars().all(plain) { return None; }
     // The written name must be the callee's own (`consume((a, b)) == p`
@@ -2025,7 +2027,7 @@ pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at:
         // trait but writes no operator: the comparison the pattern makes.)
         let pattern = matches!(method.as_str(), "eq" | "ne") && !fn_span.from_expansion()
             && tcx.trait_of_assoc(def).is_some_and(|t| tcx.def_path_str(t).ends_with("PartialEq"))
-            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| !s.contains(&format!("{method}(")) && !s.contains("=="));
+            && crate::utils::written_at(tcx, *fn_span, |s| !s.contains(&format!("{method}(")) && !s.contains("==")) == Some(true);
         return pattern.then(|| "the pattern comparison".to_owned());
     };
     Some(operator_phrase(&method, &expression))
@@ -2126,7 +2128,7 @@ pub(crate) fn written_call<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
         if let rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, name) = data.kind { written = Some(format!("{name}!")); }
         span = data.call_site;
     }
-    written.or_else(|| tcx.sess.source_map().span_to_snippet(fn_span).ok().and_then(|s| written_callee(&s)))
+    written.or_else(|| crate::utils::written_at(tcx, fn_span, written_callee).flatten())
         .or_else(|| callee_name(tcx, func, fn_span)).unwrap_or_else(|| "this call".to_owned())
 }
 

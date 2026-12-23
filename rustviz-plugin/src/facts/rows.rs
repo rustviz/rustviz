@@ -623,15 +623,16 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         if sp.from_expansion() {
             return None;
         }
-        let text = self.tcx.sess.source_map().span_to_snippet(sp).unwrap_or_default();
-        let kw = |k: &str| text.strip_prefix(k).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-        if kw("return") {
-            Some(true)
-        } else if kw("break") || kw("continue") {
-            Some(false)
-        } else {
-            None
-        }
+        crate::utils::written_at(self.tcx, sp, |text| {
+            let kw = |k: &str| text.strip_prefix(k).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if kw("return") {
+                Some(true)
+            } else if kw("break") || kw("continue") {
+                Some(false)
+            } else {
+                None
+            }
+        }).flatten()
     }
 
     pub fn exit_span(&self, loc: Location) -> Span {

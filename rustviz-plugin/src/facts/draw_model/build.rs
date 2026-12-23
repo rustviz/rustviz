@@ -600,7 +600,7 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                         }
                     }
                 }
-                sm.span_to_snippet(*fn_span).ok().map(|t| {
+                crate::utils::written_at(tcx, *fn_span, |t| {
                     let head = t.split('(').next().unwrap_or("").trim();
                     let head = head.rsplit('.').next().unwrap_or(head).trim();
                     without_generic_args(head)
