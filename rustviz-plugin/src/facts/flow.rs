@@ -1611,11 +1611,12 @@ fn overlaps<'tcx>(tcx: TyCtxt<'tcx>, written: rustc_middle::ty::Ty<'tcx>, place:
         match *part.kind() {
             TyKind::Param(_) | TyKind::Alias(..) | TyKind::Infer(_) | TyKind::Dynamic(..) | TyKind::Foreign(_) => return Some(true),
             TyKind::RawPtr(..) if mutable_refs => return Some(true),
+            // (What a type owns through a raw pointer it declares with this:
+            // `Vec<T>` has a `PhantomData<T>` in it, as `Box` and `Rc` do,
+            // `IterMut<'a, T>` a `PhantomData<&'a mut T>`.)
+            TyKind::Adt(def, args) if def.is_phantom_data() => parts.push(args.type_at(0)),
             TyKind::Adt(def, args) => {
                 parts.extend(def.all_fields().map(|f| super::type_parts::field_ty(tcx, env, f, args)));
-                // (A library type reaches what it holds through raw pointers
-                // of its own, a `Vec` its elements: count its type arguments.)
-                if !def.did().is_local() { parts.extend(args.types()); }
             }
             TyKind::Tuple(fields) => parts.extend(fields.iter()),
             TyKind::Array(elem, _) | TyKind::Slice(elem) => parts.push(elem),

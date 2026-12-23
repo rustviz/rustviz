@@ -277,6 +277,8 @@ struct Reads<'a, 'b, 'tcx> {
 }
 
 impl Identity {
+    // (The tests' own MIR reader compiles this file by itself, without the crate.)
+    #[expect(clippy::disallowed_methods, reason = "no crate::facts::type_parts here")]
     pub(crate) fn collect<'tcx>(
         tcx: TyCtxt<'tcx>,
         b: &Body<'tcx>,
@@ -318,7 +320,9 @@ impl Identity {
                         }
                         if let Rvalue::Ref(_, BorrowKind::Shared, p) = a.1 {
                             if !p.is_indirect()
-                                && !crate::facts::type_parts::is_freeze(tcx, b.typing_env(tcx), tcx.erase_and_anonymize_regions(p.ty(b, tcx).ty))
+                                && !tcx
+                                    .erase_and_anonymize_regions(p.ty(b, tcx).ty)
+                                    .is_freeze(tcx, b.typing_env(tcx))
                             {
                                 defs.blocked.insert(p.local);
                             }

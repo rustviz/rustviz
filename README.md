@@ -324,7 +324,8 @@ handles a subset of Rust. The main gaps:
 - **Macros:** what a macro does with your variables, `println!` or your own
   `macro_rules!`, is drawn on the line that calls it. Variables that your
   macro declares aren't drawn, and a macro that uses your variable in a
-  closure or `async` block of its own is refused.
+  closure or `async` block of its own isn't drawn: the page leaves that
+  function out and says so.
 - **Raw pointers and `async` code** aren't modelled: an `async fn`'s body
   and parameters, and the inside of an `async` block or closure, aren't
   drawn (a note with the figure says so).
