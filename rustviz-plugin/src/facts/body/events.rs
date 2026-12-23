@@ -1,6 +1,7 @@
 //! Stage 6 of `body_facts`: staging definitions, storage/scope-end setup,
 //! temporary collection, and per-location statement + terminator event scanning.
 
+use crate::facts::type_parts::SamePart as _;
 use super::*;
 use super::holder_ends::DropCtx;
 use super::holders::HoldersData;
@@ -92,7 +93,7 @@ impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
         let Some(def) = definitions.get(&p.local).copied().flatten() else { continue };
         let mut follow = |op: &Operand<'tcx>, suffix, staging| {
             if let Operand::Move(source) = op {
-                work.push((source.project_deeper(suffix, tcx), staging));
+                work.push((source.same_part(suffix, body, tcx), staging));
             }
         };
         match def {

@@ -1,6 +1,7 @@
 //! Copy receipts and returned operands, retaining their MIR occurrence and
 //! aggregate component. These are explanations on existing model boundaries;
 //! they do not introduce a second set of drawing events.
+use crate::facts::type_parts::SamePart as _;
 use crate::facts::draw_model::Leg;
 use crate::row_space::RowOf;
 use super::*;
@@ -326,7 +327,7 @@ impl<'tcx> Labels<'_, 'tcx> {
         match origin {
             crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => Some(*p),
             crate::facts::flow::Origin::CallResult { call, projection } => match &self.body[call.block].terminator().kind {
-                TerminatorKind::Call { destination, .. } => Some(destination.project_deeper(projection, self.tcx)),
+                TerminatorKind::Call { destination, .. } => Some(destination.same_part(projection, self.body, self.tcx)),
                 _ => None,
             },
             _ => None,
@@ -1041,7 +1042,7 @@ fn collect_store_receipts<'a, 'tcx>(
                         let behind_reference = target.iter_projections().skip(dest.projection.len())
                             .any(|(base, step)| step == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box());
                         if behind_reference { continue; }
-                        let from = source.project_deeper(suffix, tcx);
+                        let from = source.same_part(suffix, body, tcx);
                         let mut proof = labels.proof(&Operand::Move(*source), at);
                         proof.selected = Some(PlaceId::new(tcx, from));
                         proof.store = Some(p.clone());

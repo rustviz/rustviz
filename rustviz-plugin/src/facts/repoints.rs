@@ -1,4 +1,5 @@
 //! Incoming reference stores in one borrowck body.
+use crate::facts::type_parts::SamePart as _;
 use super::Occurrence;
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
@@ -141,10 +142,10 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
         let write = self.write_of(at, slot)?;
         let rest = &slot.projection[write.slot.projection.len()..];
         match write.from {
-            WriteFrom::Slot(other) => Some(Some(other.project_deeper(rest, self.tcx))),
+            WriteFrom::Slot(other) => Some(Some(other.same_part(rest, self.body, self.tcx))),
             WriteFrom::Argument(i) => {
                 let TerminatorKind::Call { args, .. } = &self.body[at.block].terminator().kind else { return Some(None) };
-                Some(args.get(i).and_then(|a| a.node.place()).map(|p| p.project_deeper(rest, self.tcx)))
+                Some(args.get(i).and_then(|a| a.node.place()).map(|p| p.same_part(rest, self.body, self.tcx)))
             }
             WriteFrom::Rvalue => None,
         }

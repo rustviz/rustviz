@@ -1,6 +1,7 @@
 //! One inventory of the operations that survived ElaborateDrops.
 //! The original Drop is an NLL use. Its destructor, deallocation,
 //! flag test and projected destructors need not coincide.
+use crate::facts::type_parts::SamePart as _;
 use super::*;
 
 #[derive(Debug, Clone)]
@@ -192,7 +193,7 @@ pub(super) fn elaborate<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Elabo
             {
                 break;
             }
-            p = owner.project_deeper(p.projection, tcx);
+            p = owner.same_part(p.projection, &body, tcx);
         }
         p
     };

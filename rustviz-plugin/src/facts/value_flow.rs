@@ -2,6 +2,7 @@
 //! Source spans anchor occurrences to the source visitor. They do not identify
 //! an operand: the MIR location and operand index do.
 
+use crate::facts::type_parts::SamePart as _;
 use crate::row_space::RowOf;
 use super::places::Names;
 use super::PlaceId;
@@ -430,7 +431,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                 }
                 _ => break,
             };
-            place = base.project_deeper(rest, self.tcx);
+            place = base.same_part(rest, self.body, self.tcx);
             projection_at = *defined;
         }
         (place, indexed, through_element, string_data)
@@ -742,12 +743,12 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                         let path = if rest.is_empty() { Some(Vec::new()) } else if through_call && !matches!(self.body[at.block].terminator().kind,
                             TerminatorKind::Call{ref func,..} if func.const_fn_def().and_then(|(id,_)| self.tcx.trait_of_assoc(id))
                                 .is_some_and(|tr| [self.tcx.lang_items().fn_trait(),self.tcx.lang_items().fn_mut_trait(),self.tcx.lang_items().fn_once_trait()].contains(&Some(tr)))) { None } else {
-                            aggregate_path(self.body, usage.from.project_deeper(rest, self.tcx))
+                            aggregate_path(self.body, usage.from.same_part(rest, self.body, self.tcx))
                         };
                         (Target::End(Destination::Argument(*at, *i, field, path)), None)
                     }
                     Target::End(dest) => (Target::End(dest.clone()), None),
-                    Target::Store(to) => (Target::Store(to.project_deeper(rest, self.tcx)), None),
+                    Target::Store(to) => (Target::Store(to.same_part(rest, self.body, self.tcx)), None),
                     Target::BorrowResult(place, next) if borrow => (Target::Store(*place), Some(*next)),
                     Target::BorrowResult(..) => continue,
                 };

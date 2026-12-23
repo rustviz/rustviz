@@ -13,6 +13,7 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use crate::facts::type_parts::SamePart as _;
 use super::{exec, exits, loops::{body_loops, LoopSpan}, exits::{hir_exits, ExitKind, HirExit}, permission::{Drawn, Permission}, effects::{effect_slot, fact_transfer, BodyId, EffectId, EffectKind, EffectSlot}, schema::point_locations};
 use crate::facts::availability::EmptyCause;
 use crate::row_space::RowOf;
@@ -4996,7 +4997,7 @@ fn traced_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         at: call, callee: callee_name(tcx, func, *fn_span)?, protocol: occurrence_protocol(tcx, body, call),
         target: *target, from_expansion: fn_span.from_expansion(),
         origin: CallResultOrigin { at: call, row: facts.call_relationships.call(call)?.row,
-            place: PlaceId::new(tcx, destination.project_deeper(&projection, tcx)),
+            place: PlaceId::new(tcx, destination.same_part(&projection, body, tcx)),
             projection: result_projection(tcx, body, call, &projection)?, borrow,
             part: describe_call_part(tcx, body, call, &projection) },
     })
@@ -5120,7 +5121,7 @@ fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &Model
         // The summary names the borrowed place itself, not a reference load.
         let reference = tcx.mk_place_deref(argument);
         let suffix = source.projection.strip_prefix(reference.projection.as_slice())?;
-        argument_referent(tcx, body, flow, argument, at).map(|p| p.project_deeper(suffix, tcx))
+        argument_referent(tcx, body, flow, argument, at).map(|p| p.same_part(suffix, body, tcx))
     } else { None }
 }
 
@@ -5310,7 +5311,7 @@ fn returned_from<'tcx>(
         let Some(source) = args.get(*index).and_then(|a| a.node.place())
             .and_then(|p| super::call_relationships::project(tcx, body, p, input)) else { continue };
         let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
-        let result_ty = tcx.erase_and_anonymize_regions(destination.project_deeper(projection, tcx).ty(body, tcx).ty);
+        let result_ty = tcx.erase_and_anonymize_regions(destination.same_part(projection, body, tcx).ty(body, tcx).ty);
         let next = if source_ty == result_ty { how }
             else if result_ty.builtin_deref(true) == Some(source_ty) {
                 if result_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" }

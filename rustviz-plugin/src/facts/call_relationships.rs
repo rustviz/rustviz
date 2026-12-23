@@ -1,5 +1,6 @@
 //! Calls, closure environments, and returned values, identified by MIR
 //! occurrence. Signature-based restrictions are separate from value flow.
+use crate::facts::type_parts::SamePart as _;
 use crate::row_space::RowOf;
 use super::BodyBindings;
 use super::call_wording::operand_borrow;
@@ -505,11 +506,11 @@ fn writable_arguments<'tcx>(
             if starts_with(place, assign.0) {
                 let suffix = &place.projection[assign.0.projection.len()..];
                 let source = match &assign.1 {
-                    Rvalue::Use(operand) => operand.place().map(|p| p.project_deeper(suffix, tcx)),
+                    Rvalue::Use(operand) => operand.place().map(|p| p.same_part(suffix, body, tcx)),
                     Rvalue::Aggregate(kind, fields) if matches!(**kind, AggregateKind::Tuple) => {
                         match suffix {
                             [ProjectionElem::Field(field, _), rest @ ..] =>
-                                fields[*field].place().map(|p| p.project_deeper(rest, tcx)),
+                                fields[*field].place().map(|p| p.same_part(rest, body, tcx)),
                             _ => None,
                         }
                     }
@@ -610,7 +611,7 @@ fn return_sources<'tcx>(
             }
             selected |= span.is_some_and(|s| st.source_info.span.source_equal(s));
             place = match a.1 {
-                Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => p.project_deeper(suffix, tcx),
+                Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => p.same_part(suffix, body, tcx),
                 Rvalue::Aggregate(ref kind, ref operands) if !suffix.is_empty() => {
                     let fields = match (&**kind, suffix) {
                         (AggregateKind::Adt(def, actual, ..), [ProjectionElem::Downcast(_, variant), rest @ ..])
@@ -631,7 +632,7 @@ fn return_sources<'tcx>(
                         _ => None,
                     };
                     match operand {
-                        Some((op, rest)) if op.place().is_some() => op.place().unwrap().project_deeper(rest, tcx),
+                        Some((op, rest)) if op.place().is_some() => op.place().unwrap().same_part(rest, body, tcx),
                         Some((Operand::Constant(_), [])) => {
                             sources.insert(ReturnSource::Constant);
                             continue 'trace;
@@ -647,7 +648,7 @@ fn return_sources<'tcx>(
                     p
                 }
                 Rvalue::Ref(_, _, p) if suffix.first() == Some(&ProjectionElem::Deref) => {
-                    p.project_deeper(&suffix[1..], tcx)
+                    p.same_part(&suffix[1..], body, tcx)
                 }
                 Rvalue::Use(Operand::Constant(ref c))
                     if suffix.is_empty() || address && suffix == [ProjectionElem::Deref] && c.ty().is_ref() =>
@@ -732,7 +733,7 @@ fn return_sources<'tcx>(
                         sources.insert(ReturnSource::Unknown);
                         continue;
                     };
-                    source = arg.project_deeper(&place.projection[destination.projection.len()..], tcx);
+                    source = arg.same_part(&place.projection[destination.projection.len()..], body, tcx);
                     selected |= span.is_some_and(|s| term.source_info.span.source_equal(s));
                     string_contents |= string_view;
                     within |= index_view;

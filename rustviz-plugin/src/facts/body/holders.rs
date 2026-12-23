@@ -2,6 +2,7 @@
 //! call write sources and strong stores, via-call holder chains and reborrow provenance,
 //! `end_provenance`, and drop/region holder attachment onto `BorrowEnd` events.
 
+use crate::facts::type_parts::SamePart as _;
 use super::*;
 use super::loans::LoansData;
 use super::polonius::PoloniusData;
@@ -593,7 +594,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
             let slots = columns.iter().chain(synth).filter_map(|(_, place, name)| {
                 if place.local != holder.local { return None; }
                 let fields = place.projection.strip_prefix(holder.projection.as_slice())?;
-                let source = destination.project_deeper(fields, tcx);
+                let source = destination.same_part(fields, body, tcx);
                 let loans = held_in(&regions_of(decl_place_ty(tcx, body, source)), after)
                     .intersection(&published).copied().collect();
                 Some(CallHolderSlot { place: EndPlace::new(tcx, *place, name.clone()), loans })

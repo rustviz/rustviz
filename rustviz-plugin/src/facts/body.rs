@@ -4,6 +4,7 @@
 //! the CFG without its imaginary edges for what runs (drop kinds, which
 //! events happen). Then read at the row model's locations.
 
+use crate::facts::type_parts::SamePart as _;
 use crate::row_space::RowOf;
 use super::direct_holders::{self, DirectHolders, Installation};
 mod elaboration;
@@ -159,7 +160,7 @@ fn conditional_result_stores<'tcx>(
                         consumed.insert(source.local);
                     }
                     for part in result_parts(*source) {
-                        writes.push(dest.project_deeper(&part.projection[source.projection.len()..], tcx));
+                        writes.push(dest.same_part(&part.projection[source.projection.len()..], body, tcx));
                     }
                 }
                 Rvalue::Aggregate(kind, operands) => {
@@ -183,7 +184,7 @@ fn conditional_result_stores<'tcx>(
                             _ => continue,
                         };
                         writes.extend(parts.iter().map(|part|
-                            field.project_deeper(&part.projection[source.projection.len()..], tcx)));
+                            field.same_part(&part.projection[source.projection.len()..], body, tcx)));
                     }
                 }
                 Rvalue::Ref(_, _, place) if place.projection.as_slice() == [ProjectionElem::Deref] => {
@@ -1999,7 +2000,7 @@ fn call_result_store<'tcx>(cx: &Cx<'_, 'tcx>, mut value: Place<'tcx>, mut at: Lo
                         (src.local == value.local).then(|| value.projection.strip_prefix(src.projection.as_slice())).flatten()
                     };
                     let next = match &asg.1 {
-                        Rvalue::Use(op) => op.place().and_then(suffix).map(|rest| asg.0.project_deeper(rest, cx.tcx)),
+                        Rvalue::Use(op) => op.place().and_then(suffix).map(|rest| asg.0.same_part(rest, cx.body, cx.tcx)),
                         Rvalue::Aggregate(kind, ops) => {
                             let ty = decl_place_ty(cx.tcx, cx.body, asg.0);
                             let mut targets = ops.iter_enumerated().filter_map(|(field, op)| {
@@ -2013,7 +2014,7 @@ fn call_result_store<'tcx>(cx: &Cx<'_, 'tcx>, mut value: Place<'tcx>, mut at: Lo
                                         dest = dest.project_deeper(&[ProjectionElem::Downcast(Some(def.variant(variant).name), variant)], cx.tcx);
                                     }
                                 }
-                                Some(dest.project_deeper(&[ProjectionElem::Field(field, fty)], cx.tcx).project_deeper(rest, cx.tcx))
+                                Some(dest.project_deeper(&[ProjectionElem::Field(field, fty)], cx.tcx).same_part(rest, cx.body, cx.tcx))
                             });
                             let first = targets.next();
                             if targets.next().is_some() { return None; }
