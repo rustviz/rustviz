@@ -114,8 +114,8 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "arm_ref_handoff_1333",
         says: &[
-            ("", Moves("x", "r")), ("", Scope("x")), ("", Moves("x2", "r2")),
-            ("", Ends("s2", Mutable)), ("", Moves("y3", "r3")), ("", Scope("y3")),
+            ("", Moves("x", "r")), ("", Moves("x2", "r2")),
+            ("", Ends("s2", Mutable)), ("", Moves("y3", "r3")), 
         ],
         ..PROGRAM
     },
@@ -198,17 +198,17 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "assign_branch_reborrow_arm_1431",
-        says: &[("", Gets("m")), ("", Gets("n")), ("", Scope("w"))],
+        says: &[("", Gets("m")), ("", Gets("n")), ],
         ..PROGRAM
     },
     Program {
         id: "assign_branch_reborrow_holder_1482",
-        says: &[("", Gets("v")), ("", Gets("w")), ("", Gets("v2")), ("", Scope("r2")), ("", Scope("r"))],
+        says: &[("", Gets("v")), ("", Gets("w")), ("", Gets("v2")), ],
         ..PROGRAM
     },
     Program {
         id: "assign_branch_ref_1335",
-        says: &[("", Scope("y")), ("", Ends("b", Shared))],
+        says: &[("", Ends("b", Shared))],
         ..PROGRAM
     },
     Program {
@@ -387,16 +387,6 @@ const FIXTURES: &[Program] = &[
         ..PROGRAM
     },
     Program {
-        id: "basic_match",
-        says: &[("", Scope("z")), ("", Scope("y")), ("", Scope("x"))],
-        ..PROGRAM
-    },
-    Program {
-        id: "basic_match3",
-        says: &[("", Scope("z")), ("", Scope("y")), ("", Scope("x"))],
-        ..PROGRAM
-    },
-    Program {
         id: "basic_match4",
         says: &[("", Copies("c", ""))],
         ..PROGRAM
@@ -486,7 +476,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "block_tail_copy_order",
-        says: &[("", Gets("t")), ("", Scope("t")), ("", Gets("u")), ("", Scope("u"))],
+        says: &[("", Gets("t")), ("", Gets("u")), ],
         ..PROGRAM
     },
     Program {
@@ -549,7 +539,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "borrow_end_two_lenders",
-        says: &[("", Ends("a", Shared)), ("", Ends("b", Shared)), ("", Gets("r")), ("", Scope("b"))],
+        says: &[("", Ends("a", Shared)), ("", Ends("b", Shared)), ("", Gets("r")), ],
         ..PROGRAM
     },
     Program {
@@ -967,19 +957,19 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "closure_borrow_imm",
-        says: &[("", Ends("s", Shared)), ("", Scope("f")), ("", Gets("f"))],
+        says: &[("", Ends("s", Shared)), ("", Gets("f"))],
         denies: &[("", Moves("s", "f")), ("", Drops("f"))],
         ..PROGRAM
     },
     Program {
         id: "closure_borrow_mut",
-        says: &[("", Ends("s", Mutable)), ("", Scope("f")), ("", Gets("f"))],
+        says: &[("", Ends("s", Mutable)), ("", Gets("f"))],
         denies: &[("", Moves("s", "f")), ("", Drops("f"))],
         ..PROGRAM
     },
     Program {
         id: "closure_call_move_arg",
-        says: &[("", Gets("consume")), ("", Scope("consume"))],
+        says: &[("", Gets("consume")), ],
         denies: &[("", Drops("s")), ("", Drops("consume"))],
         ..PROGRAM
     },
@@ -1002,7 +992,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "closure_capture_drops_1148",
         says: &[
-            ("", Gets("f")), ("", Drops("g")), ("", Drops("h")), ("", Gets("k")), ("", Scope("k")),
+            ("", Gets("f")), ("", Drops("g")), ("", Drops("h")), ("", Gets("k")), 
             ("", Moves("m", "n")), ("", Drops("n")),
         ],
         denies: &[("", Drops("f")), ("", Drops("k"))],
@@ -1042,7 +1032,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "closure_kept_by_callee",
-        says: &[("", Gets("h")), ("", Scope("h")), ("", Drops("m"))],
+        says: &[("", Gets("h")), ("", Drops("m"))],
         denies: &[("", Drops("h"))],
         ..PROGRAM
     },
@@ -1244,7 +1234,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "copy_scope_end_uniform",
-        says: &[("", Scope("x")), ("", Drops("d.data"))],
+        says: &[("", Drops("d.data"))],
         ..PROGRAM
     },
     Program {
@@ -1289,11 +1279,6 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "crfix3_index_borrow_two_lines",
         says: &[("", Gets("first"))],
-        ..PROGRAM
-    },
-    Program {
-        id: "crfix3_labeled_continue_break",
-        says: &[("", Scope("j")), ("", Scope("i"))],
         ..PROGRAM
     },
     Program {
@@ -1367,7 +1352,7 @@ const FIXTURES: &[Program] = &[
         id: "ctor_not_actor_873",
         says: &[
             ("", Gets("o")), ("", Drops("t.0")), ("", Gets("pt.0")), ("", Copies("pt.0", "")),
-            ("", Scope("pt")),
+            
         ],
         denies: &[
             ("", Moves("Some", "o")), ("", Moves("Some", "o2")), ("", Moves("None", "n")),
@@ -1431,7 +1416,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "cursor_take_2023",
-        says: &[("", Gets("cur")), ("", Scope("cur"))],
+        says: &[("", Gets("cur")), ],
         ..PROGRAM
     },
     Program {
@@ -1705,7 +1690,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain",
-        says: &[("", Copies("b", "")), ("", Scope("b")), ("", Drops("x"))],
+        says: &[("", Copies("b", "")), ("", Drops("x"))],
         ..PROGRAM
     },
     Program {
@@ -1758,7 +1743,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_else_move",
-        says: &[("", NoDrop("x"))],
         denies: &[("", Drops("x"))],
         ..PROGRAM
     },
@@ -1795,7 +1779,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_no_else_move",
-        says: &[("", NoDrop("x"))],
         denies: &[("", Drops("x"))],
         ..PROGRAM
     },
@@ -1806,7 +1789,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_reused_name",
-        says: &[("", NoDrop("p"))],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -1899,7 +1881,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "else_if_let_binding",
-        says: &[("", Scope("y")), ("", Scope("x"))],
         denies: &[("", NoUse("y"))],
         ..PROGRAM
     },
@@ -1913,7 +1894,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "else_if_let_same_name",
-        says: &[("", Scope("z"))],
         denies: &[("", NoUse("z"))],
         ..PROGRAM
     },
@@ -2165,7 +2145,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "fn_item_local",
-        says: &[("", Gets("f")), ("", Scope("f")), ("", Copies("a", ""))],
+        says: &[("", Gets("f")), ("", Copies("a", ""))],
         ..PROGRAM
     },
     Program {
@@ -2439,7 +2419,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "for_var_range",
-        says: &[("", Gets("i")), ("", Scope("n"))],
+        says: &[("", Gets("i")), ],
         ..PROGRAM
     },
     Program {
@@ -2724,7 +2704,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "if_let_no_else_move",
-        says: &[("", Moves("s", "take")), ("", NoDrop("opt"))],
+        says: &[("", Moves("s", "take")), ],
         denies: &[("", Drops("x"))],
         ..PROGRAM
     },
@@ -2747,7 +2727,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "if_let_with_macro",
-        says: &[("", Borrows("x", Shared)), ("", Scope("x"))],
+        says: &[("", Borrows("x", Shared)), ],
         ..PROGRAM
     },
     Program {
@@ -2811,7 +2791,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "inherent_method_one_field",
-        says: &[("", Borrows("h", Shared)), ("", Scope("h"))],
+        says: &[("", Borrows("h", Shared)), ],
         denies: &[("", Drops("h"))],
         ..PROGRAM
     },
@@ -2827,7 +2807,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "inherent_method_rectangle",
-        says: &[("", Borrows("r", Shared)), ("", Scope("r"))],
+        says: &[("", Borrows("r", Shared)), ],
         denies: &[("", Drops("r"))],
         ..PROGRAM
     },
@@ -3231,7 +3211,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "loop_break_several_receivers",
-        says: &[("", Drops("r")), ("", Moves("p", "take")), ("", Copies("k", "")), ("", Scope("m"))],
+        says: &[("", Drops("r")), ("", Moves("p", "take")), ("", Copies("k", "")), ],
         ..PROGRAM
     },
     Program {
@@ -3394,7 +3374,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "match_arm_macro_body",
-        says: &[("", Drops("s")), ("", Scope("n")), ("", Drops("e"))],
+        says: &[("", Drops("s")), ("", Drops("e"))],
         denies: &[("", Moves("Ok", "res"))],
         ..PROGRAM
     },
@@ -3405,7 +3385,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "match_arm_nested_if_let",
-        says: &[("", Gets("y")), ("", Scope("x"))],
+        says: &[("", Gets("y")), ],
         denies: &[("", NoUse("y"))],
         ..PROGRAM
     },
@@ -3496,7 +3476,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "match_if_let_guard",
-        says: &[("", Scope("m")), ("", Borrows("s", Shared)), ("", Drops("s"))],
+        says: &[("", Borrows("s", Shared)), ("", Drops("s"))],
         ..PROGRAM
     },
     Program {
@@ -3681,7 +3661,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "method_chain_ref_copy_result",
-        says: &[("", Scope("k")), ("", Scope("w")), ("", Drops("v"))],
+        says: &[("", Drops("v"))],
         ..PROGRAM
     },
     Program {
@@ -3698,7 +3678,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "move_closure_copy_capture",
-        says: &[("", Drops("f")), ("", Drops("p.name")), ("", Gets("g")), ("", Scope("g"))],
+        says: &[("", Drops("f")), ("", Drops("p.name")), ("", Gets("g")), ],
         denies: &[("", Drops("g"))],
         ..PROGRAM
     },
@@ -3913,7 +3893,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "nfix1_neon_p07_opened_drop",
-        says: &[],
         denies: &[("", Drops("self"))],
         ..PROGRAM
     },
@@ -3956,13 +3935,12 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "no_drop_iter",
-        says: &[("", Scope("it2")), ("", Borrows("it2", Shared)), ("", Drops("w"))],
+        says: &[("", Borrows("it2", Shared)), ("", Drops("w"))],
         denies: &[("", Drops("it2"))],
         ..PROGRAM
     },
     Program {
         id: "no_drop_reassign_branch",
-        says: &[("", Scope("p"))],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -3977,7 +3955,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "non_copy_struct_move",
-        says: &[("", Gets("p")), ("", Scope("p"))],
+        says: &[("", Gets("p")), ],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -4191,7 +4169,6 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_nested_two",
         says: &[("", Moves("t.0.0", "x")), ("", Drops("t.0.1")), ("", Gone("t.0.0"))],
-        denies: &[],
         ..PROGRAM
     },
     Program {
@@ -4329,7 +4306,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "param_patterns",
         says: &[
-            ("", Borrows("a", Shared)), ("", Scope("b")), ("", Scope("y")),
+            ("", Borrows("a", Shared)), 
             ("", Borrows("name", Shared)), ("", Drops("name")),
         ],
         denies: &[("", Drops("s"))],
@@ -4796,7 +4773,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "refcell_deref_assign_op",
-        says: &[("", Borrows("c", Shared)), ("", Scope("c"))],
+        says: &[("", Borrows("c", Shared)), ],
         denies: &[("", Drops("c"))],
         ..PROGRAM
     },
@@ -4910,7 +4887,7 @@ const FIXTURES: &[Program] = &[
         id: "return_explicit_last",
         says: &[
             ("", Moves("s", "caller")), ("", Copies("n", "")), ("", Moves("name", "caller")),
-            ("", Scope("age")), ("", Scope("n")),
+            
         ],
         denies: &[("", Drops("s")), ("", Drops("name"))],
         ..PROGRAM
@@ -5196,7 +5173,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "shadow_in_block",
-        says: &[("", Gets("x₂")), ("", Scope("x₂"))],
+        says: &[("", Gets("x₂")), ],
         denies: &[("", Copies("len", ""))],
         ..PROGRAM
     },
@@ -5209,7 +5186,7 @@ const FIXTURES: &[Program] = &[
         id: "shadow_matrix_closures",
         says: &[
             ("", Drops("s")), ("", Drops("c")), ("", Ends("m", Shared)), ("", Drops("m")),
-            ("", Ends("b", Shared)), ("", Drops("b₂")), ("", NoDrop("f")),
+            ("", Ends("b", Shared)), ("", Drops("b₂")), 
         ],
         denies: &[
             ("", Drops("h₂")), ("", Copies("len", "")), ("", Moves("g", "t")), ("", Moves("g₂", "t")),
@@ -5240,7 +5217,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "shadow_matrix_scopes",
         says: &[
-            ("", Scope("a₂")), ("", NoDrop("a")), ("", Drops("b₂")), ("", Drops("b")),
+            ("", Drops("b₂")), ("", Drops("b")),
             ("", Drops("l")), ("", Moves("s₂", "caller")), ("", Drops("v₂")),
             ("", Drops("s₂")),
         ],
@@ -5498,7 +5475,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "struct_in_branch_field_scope_end",
-        says: &[("", Scope("moved")), ("", Drops("fresh")), ("", Drops("fresh.s"))],
+        says: &[("", Drops("fresh")), ("", Drops("fresh.s"))],
         ..PROGRAM
     },
     Program {
@@ -5574,7 +5551,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "struct_partial_move_all",
-        says: &[],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -5795,11 +5771,6 @@ const FIXTURES: &[Program] = &[
         ..PROGRAM
     },
     Program {
-        id: "try_no_drop_glue_1137",
-        says: &[("", Scope("y"))],
-        ..PROGRAM
-    },
-    Program {
         id: "tuple_create_copy",
         says: &[("", Copies("t.1", "")), ("", Drops("t.0")), ("", Drops("t"))],
         ..PROGRAM
@@ -6016,12 +5987,12 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "var_named_like_fn",
-        says: &[("", Gets("area")), ("", Scope("area"))],
+        says: &[("", Gets("area")), ],
         ..PROGRAM
     },
     Program {
         id: "var_named_like_method",
-        says: &[("", Gets("len")), ("", Scope("len")), ("", Borrows("s", Shared))],
+        says: &[("", Gets("len")), ("", Borrows("s", Shared))],
         ..PROGRAM
     },
     Program {
@@ -6071,11 +6042,6 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "vfix1_closure_early_return",
         says: &[("", Drops("short"))],
-        ..PROGRAM
-    },
-    Program {
-        id: "vfix2_block_reborrow_base_dies",
-        says: &[("", Scope("q"))],
         ..PROGRAM
     },
     Program {

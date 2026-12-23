@@ -552,7 +552,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // (Only the function's part of it ends: the caller has it.)
         if self.in_the_caller(*loan) && self.gives_back() { return None; }
         if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
-        let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
+        let x = self.place(self.lent_place(l).as_ref(), &l.lender, l.issue?);
         if self.outlived(e, l) || self.into_a_panic(e) { return None; }
         // (Its variable takes the same borrow again on this row: nothing has ended.)
         let holder = self.keeper(l).map(|k| k.local);
@@ -1185,7 +1185,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             // (What it calls on it has its own borrow. The reference itself nobody wrote.)
             return looks.then(|| vec![Claim::Reads { what: self.place(Some(p), &l.lender, at), only: false, also: false }]);
         }
-        let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
+        let x = self.place(self.lent_place(l).as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = how(l.kind);
         let lender = || l.lender_place.as_ref().map_or(x.clone(), |p| {
             // (Behind a shared reference in it, only what that one points to: `&self.labels[0]`.)
@@ -1308,8 +1308,17 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
         })
     }
 
+    /// The place that is lent: what lies behind a reference, where the statement borrows
+    /// through it (`child.insert(x)` with a `child: &mut Box<Tree>`), though its column is the reference's.
+    fn lent_place(&self, l: &LoanInfo) -> Option<PlaceId> {
+        use rustc_middle::mir::{Rvalue, StatementKind};
+        let p = l.lender_place.clone()?;
+        let at = l.issue?;
+        let real = self.body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind { StatementKind::Assign(a) => match &a.1 { Rvalue::Ref(_, _, q) => Some(PlaceId::new(self.tcx, *q)), _ => None }, _ => None });
+        Some(real.filter(|q| self.is_ref(&p) && p.contains(q) && q.projection.len() > p.projection.len() && q.projection[p.projection.len()..].iter().all(|s| *s == EndProjection::Deref)).unwrap_or(p))
+    }
     /// The macro of the source this is in: to the reader one call.
-    fn macro_at(&self, at: Location) -> Option<String> {
+    pub(super) fn macro_at(&self, at: Location) -> Option<String> {
         let span = self.body.source_info(at).span;
         if !span.from_expansion() { return None; }
         let text = self.tcx.sess.source_map().span_to_snippet(span.source_callsite()).ok()?;
@@ -1331,7 +1340,7 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
             (None, None) if !calls.is_empty() => self.the_calls_own(l),
             _ => Then::For(Names::All(vec!["something else".into()])),
         };
-        Claim::BorrowMade { by, what: self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(rustc_middle::mir::START_BLOCK.start_location())), how: how(l.kind), then }
+        Claim::BorrowMade { by, what: self.place(self.lent_place(l).as_ref(), &l.lender, l.issue.unwrap_or(rustc_middle::mir::START_BLOCK.start_location())), how: how(l.kind), then }
     }
 
     /// What a closure takes with it.
@@ -1531,7 +1540,7 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
             if self.loop_has(&ids, spot) { by.push("the loop".into()); }
             let parts = (!what.contains(&x)).then(|| Names::One(what.clone()));
             let limits = if strong { Limits::NoUse { what: parts } } else if self.has_cell(p) { Limits::NoMove } else { Limits::Read { what: parts, copy: self.is_copy(p) } };
-            return Some(Some(vec![Claim::Borrowed { what, how, sure: Sure::Is, by: Names::All(by), more: vec![], reads: false },
+            return Some(Some(vec![Claim::Borrowed { what, either: false, how, sure: Sure::Is, by: Names::All(by), more: vec![], reads: false },
                 Claim::Restricted { what: x, during: While::Open, limits }]));
         }
         let live: Vec<usize> = (0..infos.len()).filter(|i| there.contains(&lenders[*i])).collect();
@@ -1654,7 +1663,11 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
         let one = matches!(told, Told::One(_)) || !always.is_empty();
         if !always.is_empty() { names = always; }
         let every = told.any().iter().all(|v| !v.is_empty());
-        let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
+        // (On each way one of its parts: either is lent, not both.)
+        let parts_of = |v: &Ways| v.iter().map(|x| x.0.clone()).collect::<BTreeSet<_>>();
+        let each: Vec<BTreeSet<PlaceId>> = told.any().into_iter().filter(|v| !v.is_empty()).map(|v| parts_of(v)).collect();
+        let either = subject.len() > 1 && each.iter().any(|a| each.iter().any(|b| !a.is_superset(b)));
+        let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), either, how, sure, by, more, reads };
         let mut longer: Vec<Name> = vec![];
         let mut first: Vec<Claim> = match &told {
             _ if every => {

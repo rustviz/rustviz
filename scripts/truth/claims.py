@@ -157,6 +157,7 @@ def one(t, v, ctx):
     if t in ("CopiedTo", "CopiedToCaller", "CopiedToCallerBorrowed", "CopiedIntoClosure"):
         ctx["moved"] = n("what")
         y = "the caller" if "Caller" in t else "the closure" if t == "CopiedIntoClosure" else n("to")
+        if y == "the indexing": y = "indexing"
         return q("move", "moves", x=n("what"), y=y, how="copied")
     if t == "Indexes": ctx["moved"] = n("what"); return q("move", "moves", x=n("what"), y="indexing", how="copied")
     if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied", anywhere=not v.get("noun"))

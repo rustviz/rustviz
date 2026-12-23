@@ -305,7 +305,7 @@ pub const PROGRAMS: &[Program] = &[
         says: &[
             ("value@L15:dot", Ends("value", Mutable)),
             ("value@L23:dot", MayDrop("value")),
-            ("input@L53:dot", Scope("input")),
+            
             ("input>saved@L81:arrow", Moves("input", "saved")),
         ],
         denies: &[("input@L53:dot", Drops("input")), ("value@L18:dot", Drops("value"))],
@@ -317,7 +317,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "arm_local_lender_outer_holder_1498",
         note: "o had no String before; and a condition should name the pattern, not a line",
-        says: &[("vr@L12-13:line", NoUse("vr")), ("vr@L46-47:line", NoUse("vr")), ("x2@L10:dot", Drops("x2")), ("o@L13:dot", NoDrop("o"))],
+        says: &[("vr@L12-13:line", NoUse("vr")), ("vr@L46-47:line", NoUse("vr")), ("x2@L10:dot", Drops("x2")), ],
         denies: &[("tp@L37:dot", Drops("tp")), ],
         absent_marks: &["x2@L9", "x2@L11", "x2@L18", "x2@L23", "s4@L42", "s4@L47"],
         lines: &[Unusable("vr", 12, 13), Unusable("vr", 46, 47), Unusable("vr", 71, 72), Notch("x2", 21), Notch("vr", 13), NoNotch("o", 13)],
@@ -482,7 +482,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "nothing is assigned: 1 stands in the source",
         says: &[
             ("s>Box::new@L11:arrow", Moves("s", "Box::new")),
-            ("o@L29:dot", NoDrop("o")),
+            
             ("a>w@L34:arrow", Sometimes(&Moves("a", "w"))),
             ("(temporary)@L40:dot", Drops("(temporary)")),
         ],
@@ -915,7 +915,7 @@ pub const PROGRAMS: &[Program] = &[
     // i is a new i32 on each pass, and println! only borrows it.
     Program {
         id: "basic_for",
-        says: &[("i@L2:dot", Gets("i")), ("i@L3:call", Borrows("i", Shared)), ("i@L4:dot", Scope("i"))],
+        says: &[("i@L2:dot", Gets("i")), ("i@L3:call", Borrows("i", Shared)), ],
         denies: &[("i@L4:dot", Drops("i"))],
         absent_marks: &["i@L5"],
         lines: &[Usable("i", 2, 4), NoNotch("i", 4)],

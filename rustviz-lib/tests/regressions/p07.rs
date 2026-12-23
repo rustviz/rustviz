@@ -412,10 +412,10 @@ pub const PROGRAMS: &[Program] = &[
         id: "copy_local_exit_scope_1348",
         says: &[
             ("x>m@L39:arrow", Anything),
-            ("n@L9:dot", Scope("n")),
+            
             ("s@L9:dot", Drops("s")),
-            ("n@L17:dot", Scope("n")),
-            ("k@L28:dot", Scope("k")),
+            
+            
             ("x>n@L35:arrow", Anything),
         ],
         denies: &[("x@L42:dot", Drops("x")), ("n@L9:dot", Drops("n")), ("v@L43:dot", Drops("v"))],
@@ -481,7 +481,7 @@ pub const PROGRAMS: &[Program] = &[
     // is left to drop.
     Program {
         id: "copy_scope_end_uniform",
-        says: &[("pair@L17:dot", Anything), ("x@L19:dot", Scope("x"))],
+        says: &[("pair@L17:dot", Anything), ],
         denies: &[("x@L19:dot", Drops("x")), ("d.n@L19:dot", Drops("d.n")), ("c@L19:dot", Drops("c"))],
         lines: &[Unusable("c", 15, 19), Unusable("pair", 17, 19), Usable("d.data", 15, 19), Notch("d.data", 19), Notch("pair.0", 10), NoNotch("x", 19), NoNotch("d.n", 19)],
         ..PROGRAM

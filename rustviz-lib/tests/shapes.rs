@@ -170,7 +170,7 @@ const SHAPES: &[Program] = &[
     },
     Program {
         id: "v13_s08_labeled_continue_local",
-        says: &[("", Scope("x")), ("", Drops("label"))],
+        says: &[("", Drops("label"))],
         ..PROGRAM
     },
     Program {

@@ -71,7 +71,7 @@ impl Account<'_, '_> {
     /// What the piece itself shows.
     fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Text {
         let what = self.column_as(p, name);
-        let lent = |how| Claim::Borrowed { what: vec![what.clone()], how, sure: Sure::Is, by: Names::All(vec![]), more: vec![], reads: false };
+        let lent = |how| Claim::Borrowed { what: vec![what.clone()], either: false, how, sure: Sure::Is, by: Names::All(vec![]), more: vec![], reads: false };
         let claims = match shows {
             Shows::All => {
                 let holds = Claim::Holds { what: what.clone(), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") };

@@ -93,7 +93,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c4_11_array_slice",
-        says: &[("a:name", CopyType("a")), ("a:name", NotMut("a")), ("a>slice@L3:arrow", Gets("slice")), ("a@L5:dot", Scope("a"))],
+        says: &[("a:name", CopyType("a")), ("a:name", NotMut("a")), ("a>slice@L3:arrow", Gets("slice")), ],
         ..PROGRAM
     },
     Program {
@@ -173,12 +173,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c5_05_tuple_struct",
-        says: &[("r:name", CopyType("r")), ("r:name", NotMut("r")), ("black:name", MoveType("black")), ("black.0>r@L5:arrow", Copies("black.0", "")), ("black.2@L6:dot", Borrows("black.2", Shared)), ("black@L7:dot", Scope("black"))],
+        says: &[("r:name", CopyType("r")), ("r:name", NotMut("r")), ("black:name", MoveType("black")), ("black.0>r@L5:arrow", Copies("black.0", "")), ("black.2@L6:dot", Borrows("black.2", Shared)), ],
         ..PROGRAM
     },
     Program {
         id: "c5_06_method_mut_self",
-        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.n:name", CopyType("self.n")), ("c:name", MoveType("c")), ("c:name", MustBeMut("c", 13)), ("self.n@L7:dot", Gets("self.n")), ("self@L6:dot", Gets("self")), ("c@L13:dot", Borrows("c", Mutable)), ("c@L16:dot", Scope("c"))],
+        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.n:name", CopyType("self.n")), ("c:name", MoveType("c")), ("c:name", MustBeMut("c", 13)), ("self.n@L7:dot", Gets("self.n")), ("self@L6:dot", Gets("self")), ("c@L13:dot", Borrows("c", Mutable)), ],
         ..PROGRAM
     },
     Program {
@@ -189,7 +189,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c5_08_assoc_fn_square",
-        says: &[("size:name", CopyType("size")), ("size:name", NotMut("size")), ("sq:name", MoveType("sq")), ("Rectangle::square>sq@L13:arrow", Gets("sq")), ("sq@L15:dot", Scope("sq"))],
+        says: &[("size:name", CopyType("size")), ("size:name", NotMut("size")), ("sq:name", MoveType("sq")), ("Rectangle::square>sq@L13:arrow", Gets("sq")), ],
         ..PROGRAM
     },
     Program {
@@ -212,12 +212,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c5_11_derive_debug",
-        says: &[("rect1:name", MoveType("rect1")), ("rect1:name", NotMut("rect1")), ("rect1@L9:call", Borrows("rect1", Shared)), ("rect1@L11:dot", Scope("rect1"))],
+        says: &[("rect1:name", MoveType("rect1")), ("rect1:name", NotMut("rect1")), ("rect1@L9:call", Borrows("rect1", Shared)), ],
         ..PROGRAM
     },
     Program {
         id: "c5_12_dbg_macro",
-        says: &[("scale:name", CopyType("scale")), ("scale:name", NotMut("scale")), ("rect1:name", MoveType("rect1")), ("scale@L8:dot", Gets("scale")), ("rect1@L14:dot", Scope("rect1"))],
+        says: &[("scale:name", CopyType("scale")), ("scale:name", NotMut("scale")), ("rect1:name", MoveType("rect1")), ("scale@L8:dot", Gets("scale")), ],
         ..PROGRAM
     },
     // Chapter 6: enums and matching
@@ -234,7 +234,7 @@ const BOOK: &[Program] = &[
             ("coin:name", NotMut("coin")),
             ("v:name", CopyType("v")),
             ("c>value_in_cents@L19:arrow", Moves("c", "value_in_cents")),
-            ("coin@L15:dot", Scope("coin")),
+            
             ("value_in_cents>v@L19:arrow", Gets("v")),
         ],
         ..PROGRAM
@@ -330,7 +330,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c8_07_vec_index_copy",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 4)), ("first:name", CopyType("first")), ("first:name", NotMut("first")), ("v@L4:dot", Borrows("v", Mutable)), ("first@L6:dot", Scope("first"))],
+        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 4)), ("first:name", CopyType("first")), ("first:name", NotMut("first")), ("v@L4:dot", Borrows("v", Mutable)), ],
         ..PROGRAM
     },
     Program {
@@ -432,7 +432,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c9_07_question_result_string",
-        says: &[("s:name", CopyType("s")), ("s:name", NotMut("s")), ("r:name", MoveType("r")), ("s@L1:dot", Gets("s")), ("double>r@L7:arrow", Gets("r")), ("r@L9:dot", Scope("r"))],
+        says: &[("s:name", CopyType("s")), ("s:name", NotMut("s")), ("r:name", MoveType("r")), ("s@L1:dot", Gets("s")), ("double>r@L7:arrow", Gets("r")), ],
         ..PROGRAM
     },
     Program {
@@ -571,7 +571,7 @@ const BOOK: &[Program] = &[
             ("r:name", NotMut("r")),
             ("num_sort_operations@L4:dot", Borrows("num_sort_operations", Mutable)),
             ("list@L4:dot", Borrows("list", Mutable)),
-            ("list@L9:dot", Scope("list")),
+            
         ],
         ..PROGRAM
     },
@@ -644,7 +644,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "m_01_shadow_type_change",
-        says: &[("spaces:name", CopyType("spaces")), ("spaces₂:name", CopyType("spaces₂")), ("spaces₂:name", NotMut("spaces₂")), ("spaces₂@L5:dot", Scope("spaces₂")), ("spaces@L2:dot", Gets("spaces"))],
+        says: &[("spaces:name", CopyType("spaces")), ("spaces₂:name", CopyType("spaces₂")), ("spaces₂:name", NotMut("spaces₂")), ("spaces@L2:dot", Gets("spaces"))],
         ..PROGRAM
     },
     Program {
@@ -808,7 +808,7 @@ const BOOK: &[Program] = &[
             ("c@L5:call", Borrows("c", Shared)),
             ("RefCell::new>c@L4:arrow", Gets("c")),
             ("c@L6:call", Borrows("c", Shared)),
-            ("c@L7:dot", Scope("c")),
+            
         ],
         ..PROGRAM
     },

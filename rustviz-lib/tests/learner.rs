@@ -414,7 +414,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_counter",
         note: "n belongs to the closure; nothing is shadowed",
-        says: &[("count:name", CopyType("count")), ("count:name", MustBeMut("count", 3)), ("add:name", MoveType("add")), ("add:name", MustBeMut("add", 9)), ("n:name", NotMut("n")), ("add@L10-14:line", NoUse("add")), ("n@L8:dot", Scope("n"))],
+        says: &[("count:name", CopyType("count")), ("count:name", MustBeMut("count", 3)), ("add:name", MoveType("add")), ("add:name", MustBeMut("add", 9)), ("n:name", NotMut("n")), ("add@L10-14:line", NoUse("add")), ],
         lines: &[Usable("count", 12, 13)],
         ..PROGRAM
     },
@@ -470,7 +470,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_fnmut_parameter",
         note: "this i belongs to the closure",
-        says: &[("times:name", CopyType("times")), ("times:name", NotMut("times")), ("action:name", MoveType("action")), ("action:name", MustBeMut("action", 3)), ("squares:name", MustBeMut("squares", 10)), ("action@L3:dot", Ends("action", Mutable)), ("squares@L14:dot", Ends("squares", Mutable)), ("i@L14:dot", Scope("i"))],
+        says: &[("times:name", CopyType("times")), ("times:name", NotMut("times")), ("action:name", MoveType("action")), ("action:name", MustBeMut("action", 3)), ("squares:name", MustBeMut("squares", 10)), ("action@L3:dot", Ends("action", Mutable)), ("squares@L14:dot", Ends("squares", Mutable)), ],
         lines: &[Usable("squares", 15, 16)],
         ..PROGRAM
     },
@@ -826,7 +826,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "dyn_boxed_result",
-        says: &[("name@L21:dot", NoDrop("name")), ("pet@L26:dot", NoUse("pet"))],
+        says: &[("pet@L26:dot", NoUse("pet"))],
         lines: &[NoNotch("name", 21)],
         ..PROGRAM
     },

@@ -484,6 +484,17 @@ impl Account<'_, '_> {
         if !self.guards_on(row).is_empty() { return Some(Case("In this arm, ".into())); }
         named.map(Case)
     }
+    /// On this row only a `?` gives the caller a result: on the way that returns early.
+    pub(super) fn only_fails(&self, row: usize) -> Option<Case> {
+        use rustc_middle::mir::{StatementKind, TerminatorKind, RETURN_PLACE};
+        let on = |at: Location| self.row_at(at) == row || self.tcx_end_row(at) == row;
+        let own = self.body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup).any(|(bb, b)| {
+            b.statements.iter().enumerate().any(|(i, s)| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == RETURN_PLACE) && on(Location { block: bb, statement_index: i }))
+                || matches!(&b.terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == RETURN_PLACE) && on(self.body.terminator_loc(bb)) && !b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark)
+        });
+        (self.tries_on(row) && !own).then(|| Case("When ? returns early, ".into()))
+    }
+    fn tcx_end_row(&self, at: Location) -> usize { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.source_info(at).span.source_callsite()).0 }
     /// The arm of a `match` whose line this is, if the borrow goes on past it in another one.
     pub(super) fn only_this_arm(&self, loan: usize, e: &Event<'_>) -> Option<Case> {
         let at = self.point(e.ev).0;

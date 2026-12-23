@@ -240,7 +240,7 @@ impl Account<'_, '_> {
                 if let Some(rel) = e.ev.place.as_ref().and_then(|p| self.rel(places, p)) { if !items.iter().any(|(o, _)| std::ptr::eq(*o, e)) { items.push((e, rel)); } }
             } }
         }
-        if label.starts_with("(temporary") { return self.temporary_text(&items.iter().map(|x| x.0).chain(self.events_in(line).iter().filter(|e| names(n, e, false))).collect::<Vec<_>>(), line); }
+        if label.starts_with("(temporary") { return self.temporary_text(&items.iter().map(|x| x.0).chain(self.events_in(line).iter().filter(|e| names(n, e, false))).collect::<Vec<_>>(), column, line, m.falls); }
         self.dot_text(m, items, column, line)
     }
 
@@ -337,7 +337,12 @@ impl Account<'_, '_> {
         if !text.is_empty() || !matches!(m.kind, MarkKind::Arrow | MarkKind::Function) { return text; }
         let text = self.arrow_text(m, self.between_ends(m), line);
         if !text.is_empty() { return text; }
-        self.result_text(m, line).map(Sentence::from).into_iter().collect()
+        let Some(claim) = self.result_text(m, line) else { return vec![] };
+        if m.on != Some(End::Returned) { return vec![claim.into()]; }
+        // (`return Err(format!(…))`: what is made for it on this line; and a `?` gives it only where it returns early.)
+        let into = self.unnamed_into_result(line);
+        let when = self.only_fails(line);
+        std::iter::once(super::claim::Sentence { when, claim }).chain(into.into_iter().map(Sentence::from)).collect()
     }
 
     /// The rows of a variable's scope, from its declaration on.

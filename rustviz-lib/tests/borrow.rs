@@ -74,7 +74,7 @@ fn main() {
     let r = Rect { w: 30, h: 50 };
     println!(\"{} {}\", r.w, r.h);
 }
-", &[("r@L6:dot", Scope("r"))],
+", &[],
         &[Line::ReadOnly("r", 4, 6), Line::NoNotch("r", 6), Line::NoNotch("r.w", 6), Line::NoNotch("r.h", 6)]);
     for name in ["r", "r.w", "r.h"] { assert!(!states(&page, "", &Drops(name)), "{name} has nothing to drop"); }
 }
@@ -87,7 +87,7 @@ fn main() {
     let s = String::from(\"hi\");
     println!(\"{} {}\", n, s);
 }
-", &[("n@L5:dot", Scope("n")), ("s@L5:dot", Drops("s"))], &[Line::NoNotch("n", 5), Line::Notch("s", 5)]);
+", &[("s@L5:dot", Drops("s"))], &[Line::NoNotch("n", 5), Line::Notch("s", 5)]);
     assert!(!states(&page, "", &Drops("n")));
 }
 

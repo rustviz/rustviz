@@ -125,7 +125,7 @@ pub const PROGRAMS: &[Program] = &[
     // a is never read: s is free again before the nested if.
     Program {
         id: "rv3_issues/1585_unused_ref_binding_nested_return",
-        says: &[("o@L9:dot", NoDrop("o"))],
+        says: &[],
         lines: &[Usable("s", 4, 9), NoNotch("o", 5), NoNotch("o", 9)],
         ..PROGRAM
     },
