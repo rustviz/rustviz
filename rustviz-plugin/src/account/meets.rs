@@ -7,7 +7,7 @@ use super::ways::{Case, Spot};
 use super::*;
 use crate::facts::marks::{Cut, Mark, MarkKind, Shows, Without};
 use crate::facts::{graph, EndProjection, Fact, FactBorrowKind, SegmentPoint};
-use rustc_middle::mir::{BasicBlock, FakeReadCause, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, FakeReadCause, Rvalue, StatementKind, TerminatorKind};
 use std::collections::BTreeSet;
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
@@ -28,7 +28,8 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
         let Some(a) = m.body.and_then(|b| accounts.get(&b)) else { continue };
         let mut at = m.path.from.iter().chain(&m.path.on).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
-        if at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
+        let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
+        if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
     let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
@@ -104,9 +105,9 @@ impl Account<'_, '_> {
         }
         // (Another path's line may go on past this row.)
         let ends = below.is_empty() || !m.path.on.is_empty() && !m.path.on.iter().any(|c| c.row == row);
-        if ends && self.never_goes_on(m, row) { return Some(vec![Claim::PathEnds.into()]); }
+        if ends && (m.without.contains(&Without::NeverReturns) || self.never_goes_on(m, row)) { return Some(vec![Claim::PathEnds.into()]); }
         // (The storage of a parameter ends with the function, not at a statement.)
-        if ends && given {
+        if ends && given || m.without.contains(&Without::PathEnds) && !self.needs_drop(p) {
             let what = self.column_as(p, self.told(column));
             let whole = self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?);
             return Some(if p.projection.is_empty() { vec![Claim::OutOfScope { what, drops: Drops::Nothing }.into()] }
@@ -115,7 +116,7 @@ impl Account<'_, '_> {
         }
         let junction = self.junction(m).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
-        if self.tested(p, row) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
+        if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
         if above.is_empty() { return Some(now.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect()); }
@@ -150,9 +151,34 @@ impl Account<'_, '_> {
             a
         })?;
         let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).map_or(vec![], |claims| std::iter::once(Claim::PathsMeet).chain(claims).map(Sentence::from).collect());
-        let parts = self.where_paths_part(&on, p, row);
+        let parts = self.where_paths_part(p, row);
         if !parts.is_empty() { text.push(Claim::PathsPart.into()); text.extend(parts); }
         Some(text)
+    }
+
+    /// The tests on this row, in the order they run.
+    fn tests_on(&self, row: usize) -> Vec<BasicBlock> {
+        let dom = self.body.basic_blocks.dominators();
+        let mut all: Vec<BasicBlock> = self.facts.switches.iter().filter(|s| self.test_row(Step::Test(s.edge.switch.block, s.edge.successor)) == Some(row)).map(|s| s.edge.switch.block)
+            .filter(|b| !self.facts.dead_blocks.contains(b) && graph::executable(self.body, *b).len() > 1).collect();
+        all.sort_by(|a, b| if a == b { std::cmp::Ordering::Equal } else if dom.dominates(*a, *b) { std::cmp::Ordering::Less } else if dom.dominates(*b, *a) { std::cmp::Ordering::Greater } else { a.cmp(b) });
+        all.dedup();
+        all
+    }
+
+    /// Where the ways go on behind all tests of the row (`a && b` are two).
+    fn ways_behind(&self, tests: &[BasicBlock]) -> Vec<Location> {
+        let dom = self.body.basic_blocks.dominators();
+        let mut out: Vec<Location> = tests.iter().flat_map(|t| graph::executable(self.body, *t)).filter(|n| !tests.iter().any(|t| dom.dominates(*n, *t))).map(|n| n.start_location()).collect();
+        out.sort(); out.dedup();
+        out
+    }
+
+    /// One of these tests looks at the place.
+    fn looks_at(&self, tests: &[BasicBlock], p: &PlaceId) -> bool {
+        let of = |q: rustc_middle::mir::Place<'_>| PlaceId::new(self.tcx, rustc_middle::mir::Place { local: q.local, projection: rustc_middle::ty::List::empty() }).local == p.local;
+        tests.iter().any(|b| self.body[*b].statements.iter().any(|s| matches!(&s.kind, StatementKind::Assign(a) if matches!(&a.1, Rvalue::Discriminant(q) if of(*q))))
+            || matches!(&self.body[*b].terminator().kind, TerminatorKind::SwitchInt { discr, .. } if discr.place().is_some_and(of)))
     }
 
     /// Where the paths that end at a dot come together, if none goes on.
@@ -185,32 +211,42 @@ impl Account<'_, '_> {
         }
     }
 
-    /// What happens to the variable next on each of the ways from here, until
-    /// they are together again.
-    fn where_paths_part(&self, on: &[Location], p: &PlaceId, row: usize) -> Text {
+    /// What happens to the variable next on each of the ways behind this
+    /// row's tests, until they are together again: one thing for each way.
+    fn where_paths_part(&self, p: &PlaceId, row: usize) -> Text {
+        let tests = self.tests_on(row);
+        let Some(first) = tests.first() else { return vec![] };
+        let on = self.ways_behind(&tests);
+        let given = self.steps(self.body.terminator_loc(*first), None);
         let reached: Vec<BTreeSet<Location>> = on.iter().map(|l| self.reached(*l, &[])).collect();
         let shared: BTreeSet<Location> = reached.iter().skip(1).fold(reached.first().cloned().unwrap_or_default(), |a, b| a.intersection(b).copied().collect());
-        let given = on.iter().map(|l| self.steps(*l, None)).reduce(|a, b| a.into_iter().filter(|s| b.contains(s)).collect()).unwrap_or_default();
+        // (A row above comes only on the next pass of a loop.)
+        let touches: Vec<(&Event<'_>, Next)> = self.events.iter().filter(|e| e.row > row || tests.iter().any(|t| self.body.basic_blocks.dominators().dominates(*t, e.ev.occurrence.at.block)))
+            .filter_map(|e| Some((e, self.next(e, p)?))).collect();
+        let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
         let mut found: BTreeMap<(usize, Next), (Location, Vec<&Event<'_>>)> = BTreeMap::new();
         for from in on.iter().filter(|l| !shared.contains(*l)) {
-            let touches: Vec<(&Event<'_>, Next)> = self.events.iter().filter_map(|e| Some((e, self.next(e, p)?))).collect();
-            let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
             let near = self.reached(*from, &stops);
-            for (e, next) in touches.into_iter().filter(|(e, _)| near.contains(&e.ev.occurrence.at) && !shared.contains(&e.ev.occurrence.at)) {
-                found.entry((e.row, next)).or_insert((*from, vec![])).1.push(e);
+            for &(e, next) in touches.iter().filter(|(e, _)| near.contains(&e.ev.occurrence.at) && !shared.contains(&e.ev.occurrence.at)) {
+                let all = &mut found.entry((e.row, next)).or_insert((*from, vec![])).1;
+                if !all.iter().any(|x| std::ptr::eq(*x, e)) { all.push(e); }
             }
         }
-        found.into_iter().filter_map(|((r, does), (from, events))| {
+        let mut out: Vec<(bool, Next, Sentence)> = vec![];
+        for ((r, does), (from, events)) in found {
             let (when, sure) = self.on_which_ways(&[from], &given, &events, row);
             // (On this way for sure: then the way itself is the condition.)
-            let when = when.or_else(|| self.way_name(from, &given, row));
-            let e = events[0];
-            let q = e.ev.place.as_ref()?;
+            let Some(when) = when.or_else(|| self.way_name(from, &given, row)) else { continue };
+            let (e, Some(l)) = (events[0], self.line(r)) else { continue };
+            let Some(q) = e.ev.place.as_ref() else { continue };
             // (Of the whole value only what the column shows of it.)
-            let what = if q.contains(p) { p } else { q };
-            let line = Some(self.line(r)?).filter(|l| !when.as_ref().is_some_and(|c| c.clause().ends_with(&format!(" on L{l}"))));
-            Some(Sentence { when, claim: Claim::Next { what: self.named(what, e.ev.occurrence.at), does, line, sure } })
-        }).collect()
+            let what = self.named(if q.contains(p) { p } else { q }, e.ev.occurrence.at);
+            let line = Some(l).filter(|l| !when.clause().ends_with(&format!(" on L{l}")));
+            let new = (!sure, does, Sentence { when: Some(when), claim: Claim::Next { what, does, line, sure } });
+            // The surest, and of these what matters most to the value.
+            match out.iter_mut().find(|o| o.2.when == new.2.when) { Some(o) => if (new.0, new.1) < (o.0, o.1) { *o = new; }, None => out.push(new) }
+        }
+        out.into_iter().map(|o| o.2).collect()
     }
 
     fn way_name(&self, from: Location, given: &[Step], row: usize) -> Option<Case> {

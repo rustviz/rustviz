@@ -103,7 +103,8 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
             // It stands where the lines below it start, else where those above end.
             let below: Vec<Cut> = d.pieces.iter().filter(|p| p.from == dot.node).flat_map(cuts).filter(|c| c.row == dot.row).collect();
             let on = if below.is_empty() { d.pieces.iter().filter(|p| p.to == dot.node).filter_map(|p| cuts(p).into_iter().max_by_key(|c| c.row)).collect() } else { below };
-            let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope"), (Without::GuardReads, "guard")].into_iter()
+            let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope"), (Without::GuardReads, "guard"),
+                (Without::Tested, "test"), (Without::PathEnds, "end"), (Without::NeverReturns, "never")].into_iter()
                 .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
             let at = |n: usize| meaning.at.get(n).copied().flatten();
             Dot { on: dot.nodes.iter().filter_map(|&n| at(n)).collect(), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),

@@ -111,7 +111,7 @@ impl<'tcx> Account<'_, 'tcx> {
             },
         })
     }
-    fn test_row(&self, s: Step) -> Option<usize> {
+    pub(super) fn test_row(&self, s: Step) -> Option<usize> {
         use crate::row_space::RowOf;
         Some(self.tcx.row_of(self.test_span(s)?.source_callsite()).0)
     }

@@ -200,9 +200,10 @@ pub(crate) enum Runs { Each(Name), Once(Name), Closure, ThisCall }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Catches { Owns(Name), Borrows(Name, How) }
 
-/// What happens to a variable next, on one of several paths.
+/// What happens to a variable next, on one of several paths. (In the order of
+/// how much it matters to the value.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum Next { Moves, Gets, Borrowed { mutably: bool }, Read, Dropped }
+pub(crate) enum Next { Moves, Dropped, Gets, Borrowed { mutably: bool }, Read }
 
 /// One sentence. (`noun`: a type in the words of the source, `None` if it has
 /// no name a reader would know.)
