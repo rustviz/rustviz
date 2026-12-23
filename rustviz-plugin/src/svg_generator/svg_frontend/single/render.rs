@@ -7434,8 +7434,11 @@ fn finalize_dots_and_render_arrows(
                 }
             }
         }
+        let pale = dot.dead && dot.mark.is_some();
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
             .identity(&identity).stmts(&stmt_lines, rctx.contract.enabled()).standing_for(dot.mark));
+        // (On a way that never runs it is as pale as its line.)
+        let rv = if pale { format!("{rv} opacity=\"0.4\"") } else { rv };
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
