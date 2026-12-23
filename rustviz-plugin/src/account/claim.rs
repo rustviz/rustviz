@@ -22,6 +22,8 @@ impl Name {
     pub fn of(place: &PlaceId, text: impl Into<String>) -> Self { Name { text: text.into(), place: Some(place.clone()) } }
     /// As code has it: `s`, not `s from L4`.
     pub fn bare(&self) -> &str { self.text.split(" from L").next().unwrap_or(&self.text).trim_start_matches("the first ").trim_start_matches("the second ") }
+    /// A name for a second variable.
+    pub fn another(&self) -> &'static str { if self.bare() == "other" { "another" } else { "other" } }
     /// `*r`: what is borrowed through `r`, told by the name of `r`.
     pub fn front(&self) -> Self { Name { text: self.text.trim_start_matches('*').to_owned(), place: self.place.clone() } }
 }
@@ -241,6 +243,8 @@ pub(crate) enum Needed {
     /// A reference gets a new value: "changes" could mean what it points to.
     Assigns,
     Borrows,
+    /// `&raw mut x`
+    RawPointer,
     Method(String),
     /// It is a closure, and is called.
     Call,
@@ -256,6 +260,7 @@ impl Needed {
             Needed::Changes => format!("L{line} changes it"),
             Needed::Assigns => format!("L{line} assigns to it"),
             Needed::Borrows => format!("L{line} borrows it mutably"),
+            Needed::RawPointer => format!("L{line} takes a mutable raw pointer"),
             Needed::Method(m) => format!("{m} on L{line} borrows it mutably"),
             Needed::Call => format!("the call on L{line} borrows it mutably"),
             Needed::ClosureBorrows => format!("the closure on L{line} borrows it mutably"),
@@ -462,7 +467,7 @@ pub(super) fn list<T: std::fmt::Display>(items: &[T], word: &str) -> String {
     }
 }
 pub(super) fn article(noun: &str) -> String {
-    let an = noun.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || noun == "H" || noun.starts_with("Rc") || noun.starts_with("Rw") || noun.starts_with("Rng");
+    let an = noun.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || matches!(noun, "F" | "H" | "L" | "M" | "N" | "R" | "S" | "X") || noun.starts_with("Rc") || noun.starts_with("Rw") || noun.starts_with("Rng");
     format!("{} {noun}", if an { "an" } else { "a" })
 }
 /// "v is a Vec<i32>, which isn't Copy"
@@ -738,7 +743,7 @@ impl Claim {
             Claim::CanChange { through } => format!("You can read and change it{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
             Claim::Assigning { what, noun, copies } => format!("{}: assigning it to another variable or passing it by value {} it", is_copy(what, noun, *copies), if *copies { "copies" } else { "moves" }),
-            Claim::LetMoves { what, told } => format!("{} Copy: let other = {} moves it", if *told { "That isn’t".to_owned() } else { format!("{what} is a mutable reference, which isn’t") }, what.bare()),
+            Claim::LetMoves { what, told } => format!("{} Copy: let {} = {} moves it", if *told { "That isn’t".to_owned() } else { format!("{what} is a mutable reference, which isn’t") }, what.another(), what.bare()),
             Claim::StaysIn { what, noun, because } => format!("{}: it can’t move out of {}", is_copy(what, noun, false), match because {
                 Keeps::Reference(r) => format!("{r}, which is a reference"),
                 Keeps::Drop { noun } => format!("{}, which implements Drop", article(noun)),

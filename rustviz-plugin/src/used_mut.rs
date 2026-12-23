@@ -50,15 +50,24 @@ pub(crate) fn catching<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>) {
 
 /// `shallow_lint_levels_on` with `unused_mut` on everywhere, whatever an
 /// attribute or `-A warnings` says.
+///
+/// "On" is `Deny` with the source of a `--force-warn`: rustc lowers it neither
+/// for `allow(warnings)` nor for a lint cap. The level `ForceWarn` itself would
+/// also hide the levels of the attributes further in (rustc's `insert_spec`),
+/// and `give_back` needs those. A `forbid` stays: it is on, and rustc
+/// complains about an `allow` inside it.
 pub(crate) fn levels(owner: rustc_hir::OwnerId, mut map: ShallowLintLevelMap) -> ShallowLintLevelMap {
   let lint = LintId::of(UNUSED_MUT);
-  let on = LevelAndSource { level: Level::ForceWarn, lint_id: None, src: LintLevelSource::CommandLine(rustc_span::Symbol::intern("unused_mut"), Level::ForceWarn) };
+  let on = LevelAndSource { level: Level::Deny, lint_id: None, src: LintLevelSource::CommandLine(rustc_span::Symbol::intern("unused_mut"), Level::ForceWarn) };
   let mut own = vec![];
   let given: Vec<_> = map.specs.iter().filter(|(_, s)| s.contains_key(&lint)).map(|(id, _)| *id).collect();
   for id in given {
-    if let Some(level) = map.specs.get_mut(&id).and_then(|s| s.get_mut(&lint)) { own.push((id.as_u32(), std::mem::replace(level, on))); }
+    if let Some(level) = map.specs.get_mut(&id).and_then(|s| s.get_mut(&lint)) {
+      own.push((id.as_u32(), *level));
+      if level.level != Level::Forbid { *level = on; }
+    }
   }
-  if owner == CRATE_OWNER_ID { map.specs.get_mut_or_insert_default(CRATE_HIR_ID.local_id).insert(lint, on); }
+  if owner == CRATE_OWNER_ID { map.specs.get_mut_or_insert_default(CRATE_HIR_ID.local_id).entry(lint).or_insert(on); }
   OWN.with(|o| o.borrow_mut().extend(own.into_iter().map(|(id, l)| ((owner.def_id.local_def_index.as_u32(), id), l))));
   map
 }

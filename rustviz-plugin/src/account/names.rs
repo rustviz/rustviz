@@ -14,6 +14,9 @@ use std::collections::BTreeSet;
 
 /// A longer type is told by its name alone.
 const LONGEST: usize = 24;
+/// Words one text may have.
+const MOST: usize = 30;
+fn words(claims: &[Claim]) -> usize { claims.iter().map(|c| c.long().split_whitespace().count()).sum() }
 
 /// Whose `mut` a write or a mutable borrow needs.
 #[derive(Clone, Copy, PartialEq)]
@@ -25,30 +28,45 @@ struct Need { root: Root, at: Location, by: Needed }
 impl<'tcx> Account<'_, 'tcx> {
     /// What the name at the head of a column says.
     pub(super) fn head(&self, column: &Column) -> Vec<Claim> {
-        // (Two places in one column: only what holds for both.)
-        let mut all = column.places.iter().map(|p| self.head_of(p, self.facts.column(p).map_or(column.label.as_str(), |c| c.name.as_str())));
-        let Some(first) = all.next() else { return vec![] };
-        if all.all(|c| c == first) { first } else { vec![] }
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for p in &column.places { self.where_declared(column.hash, p); } }
+        // The name with its line and the type with what is in it, if there is room.
+        [(true, true), (false, true), (false, false)].into_iter().map(|(line, inside)| self.heads(column, line, inside))
+            .reduce(|best, next| if words(&best) > MOST { next } else { best }).unwrap_or_default()
     }
 
-    fn head_of(&self, p: &PlaceId, label: &str) -> Vec<Claim> {
+    /// (`n` of two loops can share a column: only what holds for both.)
+    fn heads(&self, column: &Column, line: bool, inside: bool) -> Vec<Claim> {
+        let line = line && column.places.len() == 1;
+        let mut each = column.places.iter().map(|p| self.head_of(p, self.facts.column(p).map_or(column.label.as_str(), |c| c.name.as_str()), line, inside));
+        let mut all = each.next().unwrap_or_default();
+        for other in each {
+            all.retain_mut(|c| other.iter().any(|o| match (&mut *c, o) {
+                // (Each needs it: the first line that does.)
+                (Claim::MustBeMut { by, line, .. }, Claim::MustBeMut { by: b, line: l, .. }) => { if l < line { (*by, *line) = (b.clone(), *l); } true }
+                (c, o) => c == o,
+            }));
+        }
+        all
+    }
+
+    fn head_of(&self, p: &PlaceId, label: &str, line: bool, inside: bool) -> Vec<Claim> {
+        // (A static's initial value has its own sentence.)
+        if matches!(self.tcx.def_kind(self.body.source.def_id()), rustc_hir::def::DefKind::Static { .. }) { return vec![]; }
         // (What a closure caught belongs to the function around it.)
         if self.tcx.is_closure_like(self.body.source.def_id()) && p.local == ty::CAPTURE_STRUCT_LOCAL { return vec![]; }
-        // (Nor can one write the name of a temporary.)
-        if !self.body.local_decls[p.local].is_user_variable() { return vec![]; }
         let Some(ty) = self.ty(p) else { return vec![] };
-        let what = self.column_as(p, label);
-        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
-            let span = self.body.local_decls[p.local].source_info.span;
-            let start = self.tcx.sess.source_map().lookup_byte_offset(span.lo());
-            eprintln!("ACCOUNT name\t{what}\t{}\t{}\t{ty}\t{:?}", start.pos.0, start.pos.0 + (span.hi() - span.lo()).0, crate::portable::uses_its_mut(self.body, p.local));
-        }
+        let mut what = self.column_as(p, label);
+        let bare = super::claim::Name { text: what.bare().to_owned(), place: what.place.clone() };
+        if !line { what = bare.clone(); }
+        let noun = || self.type_name(ty).filter(|_| inside).or_else(|| self.noun(p).filter(|n| n != "value"));
+        // (Nor can one write the name of a temporary, or of a `for` loop's iterator.)
+        let decl = &self.body.local_decls[p.local];
+        if !decl.is_user_variable() || decl.source_info.span.desugaring_kind().is_some() { return noun().map(|noun| Claim::Is { what, noun }).into_iter().collect(); }
         let variable = p.projection.is_empty();
         let to_change = ty.ref_mutability().is_some_and(|m| m.is_mut());
         let not_mut = variable && self.body.local_decls[p.local].mutability.is_not();
         let mut out = vec![];
         if not_mut && to_change { out.push(Claim::OnlyHoldsMut { what: what.clone() }); }
-        let noun = || self.type_name(ty).or_else(|| self.noun(p).filter(|n| n != "value"));
         match self.stays_in(p) {
             Some(None) if to_change => out.push(Claim::LetMoves { what: what.clone(), told: not_mut }),
             Some(None) => out.push(Claim::Assigning { what: what.clone(), noun: noun(), copies: self.is_copy(p) }),
@@ -56,17 +74,24 @@ impl<'tcx> Account<'_, 'tcx> {
             None => {}
         }
         if !variable { return out; }
-        if not_mut && !to_change { out.push(Claim::IsntMut { what }); }
+        if not_mut && !to_change { out.push(Claim::IsntMut { what: bare }); }
         else if crate::portable::uses_its_mut(self.body, p.local) == Some(true) {
             let first = self.needs(self.body).into_iter().filter(|n| n.root == Root::Local(p.local)).filter_map(|n| Some((self.line(self.row_in(self.body, n.at))?, n.by)))
                 .min_by_key(|(line, _)| *line);
             match first {
-                Some((line, by)) => out.push(Claim::MustBeMut { what, by, line }),
-                None if std::env::var_os("RV3_ACCOUNT_WHY").is_some() => eprintln!("ACCOUNT no line needs the mut of {what}"),
+                Some((line, by)) => out.push(Claim::MustBeMut { what: bare, by, line }),
+                None if std::env::var_os("RV3_ACCOUNT_WHY").is_some() => eprintln!("ACCOUNT no line needs the mut of {bare}"),
                 None => {}
             }
         }
         out
+    }
+
+    /// Where the variable is declared, for whoever asks rustc about the texts.
+    fn where_declared(&self, column: u64, p: &PlaceId) {
+        let span = self.body.local_decls[p.local].source_info.span;
+        let start = self.tcx.sess.source_map().lookup_byte_offset(span.lo()).pos.0;
+        eprintln!("ACCOUNT name\t{column}\t{start}\t{}\t{}\t{:?}", start + (span.hi() - span.lo()).0, self.ty(p).map_or("?".into(), |t| t.to_string()), crate::portable::uses_its_mut(self.body, p.local));
     }
 
     /// What `let other = p;` does is a matter of `Copy` alone (`Some(None)`),
@@ -84,6 +109,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 (P::Field(_), TyKind::Adt(d, _)) if !d.is_union() && !d.is_enum() =>
                     if !copy && self.tcx.adt_destructor(d.did()).is_some() { keeps.get_or_insert(Keeps::Drop { noun: self.adt_name(*d) }); },
                 (P::Field(_), TyKind::Tuple(_)) => {}
+                (P::Deref, _) if of.is_box() => {}
                 // (Of a reference in a field the name would be a guess.)
                 (P::Deref, TyKind::Ref(..)) => if !copy { if i > 0 { return None; } keeps = Some(Keeps::Reference(self.root(p))); },
                 _ => return None,
@@ -148,7 +174,7 @@ impl<'tcx> Account<'_, 'tcx> {
                     Rvalue::Ref(_, BorrowKind::Mut { kind: MutBorrowKind::Default | MutBorrowKind::TwoPhaseBorrow }, q) =>
                         if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: a.0.as_local().map_or(Needed::Borrows, |t| self.for_whom(body, t, at)) }); },
                     Rvalue::RawPtr(k, q) if k.to_mutbl_lossy().is_mut() =>
-                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: Needed::Borrows }); },
+                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: Needed::RawPointer }); },
                     Rvalue::Aggregate(kind, operands) => {
                         let AggregateKind::Closure(id, _) = **kind else { continue };
                         let Some(id) = id.as_local() else { continue };
