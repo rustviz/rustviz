@@ -26,6 +26,8 @@ mod history;
 pub(crate) use history::*;
 mod limits;
 pub(crate) use limits::*;
+mod signature;
+pub(crate) use signature::*;
 mod loans;
 pub(crate) use loans::*;
 
@@ -34,6 +36,7 @@ pub(crate) use loans::*;
 pub(crate) struct Table {
     pub def: DefId,
     pub name: String,
+    pub signature: Vec<Tie>,
     pub graph: Graph,
     pub vars: Vec<Variable>,
     pub steps: Vec<Step>,
@@ -60,7 +63,8 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction);
-    Table { limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+    let signature = signature::read(tcx,def.to_def_id());
+    Table { signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
 }
 
 #[cfg(test)]

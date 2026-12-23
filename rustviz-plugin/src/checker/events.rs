@@ -49,6 +49,7 @@ impl Step {
 pub(crate) struct Call {
     pub name: String,
     pub written: String,
+    pub signature: Vec<Tie>,
     #[serde(skip)] pub callee: Option<DefId>,
     #[serde(skip)] pub macro_def: Option<DefId>,
     #[serde(skip)] pub span: Span,
@@ -84,7 +85,8 @@ fn call<'tcx>(tcx: TyCtxt<'tcx>, f: &mir::Operand<'tcx>, span: Span, operator: b
         None if path => stem.to_string(),
         None => "the call".into(),
     };
-    Call { written: invoked.unwrap_or_else(|| name.clone()), name, callee, macro_def, span,
+    let signature = callee.map_or_else(Vec::new, |d| signature::read(tcx,d));
+    Call { signature, written: invoked.unwrap_or_else(|| name.clone()), name, callee, macro_def, span,
            generated: span.from_expansion(), operator }
 }
 

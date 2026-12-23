@@ -308,3 +308,35 @@ fn the_last_binding_before_a_closure_call_keeps_the_capture() {
         assert!(t.limits.ends[i].unused_after);
     });
 }
+
+#[test]
+fn a_signature_is_not_a_direct_address() {
+    with("fn_ret_ref_longest",|t| {
+        let result = var(t,"result");
+        let n = stores(t,result).next().unwrap();
+        let call = t.steps[n].call.as_ref().unwrap();
+        assert_eq!(call.signature.len(),1);
+        assert_eq!(call.signature[0].inputs,[1,2]);
+        assert_eq!(call.signature[0].lifetime.as_deref(),Some("'a"));
+        let held = t.state(result, At::Along(t.graph.nodes[n].after[0]));
+        assert!(held.target.is_none());
+        let owners: BTreeSet<_> = held.carries.iter().map(|&l| &*t.vars[t.borrows[l].place].label).collect();
+        assert!(owners.contains("string1") && owners.contains("string2"),"{owners:?}");
+    });
+    debate("method",|t| {
+        assert_eq!(t.signature.len(),1);
+        assert_eq!(t.signature[0].inputs,[1]);
+    });
+}
+
+#[test]
+fn each_live_origin_has_a_region_path_on_the_debate_pages() {
+    for f in ["change","closure","elements","ends","method","receiver","suspend"] {
+        debate(f,|t| {
+            for chain in &t.relations.chains {
+                assert_eq!(chain.via.first(),Some(&t.borrows[chain.loan].region));
+                assert_eq!(chain.via.last(),Some(&chain.region));
+            }
+        });
+    }
+}

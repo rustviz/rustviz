@@ -134,7 +134,7 @@ impl<'tcx> Places<'tcx> {
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
             let (storage, label) = if local == mir::RETURN_PLACE {
-                (Storage::Return, "result".to_string())
+                (Storage::Return, "the return value".to_string())
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
                 (Storage::Static, tcx.item_name(def_id).to_string())
             } else if let Some(id) = names.get(&local).filter(|_| decl.is_user_variable() || arg) {

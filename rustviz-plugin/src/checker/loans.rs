@@ -10,6 +10,7 @@ pub(crate) struct Kept {
     pub loan: usize,
     pub by: Slot,
     pub for_drop: bool,
+    pub chain: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -23,10 +24,22 @@ pub(crate) struct Release {
     pub last: Vec<Slot>,
 }
 
+/// The start origin belongs to the loan. The end origin is live because
+/// of a use or a drop. Every adjacent pair is a subset_base fact. The
+/// point-sensitive evidence is membership in origin_contains_loan_at at
+/// the precise point of each Kept, never graph reachability by itself.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Chain {
+    pub loan: usize,
+    pub region: usize,
+    pub via: Vec<usize>,
+}
+
 #[derive(Default)]
 pub(crate) struct Relations {
     /// A live, possibly temporary local whose type contains the origin.
     pub kept: Vec<Vec<Kept>>,
+    pub chains: Vec<Chain>,
     pub invalidates: Vec<Vec<usize>>,
     pub ends: Vec<Release>,
     pub returned: BTreeSet<usize>,
@@ -45,21 +58,37 @@ impl Relations {
 /// for a dead store where the variable isn't live on any outgoing edge.
 struct Subsets {
     edges: BTreeMap<usize, Vec<usize>>,
-    rows: BTreeMap<usize, BTreeSet<usize>>,
+    rows: BTreeMap<usize, BTreeMap<usize,usize>>,
 }
 impl Subsets {
-    fn from(&mut self, start: usize) -> &BTreeSet<usize> {
+    fn from(&mut self, start: usize) -> &BTreeMap<usize,usize> {
         self.rows.entry(start).or_insert_with(|| {
-            let mut seen = BTreeSet::new();
-            let mut work = vec![start];
-            while let Some(r) = work.pop() {
-                if seen.insert(r) {
-                    crate::work::work(crate::work::Work::Holds, 1);
-                    if let Some(out) = self.edges.get(&r) { work.extend(out); }
+            let mut seen = BTreeMap::from([(start,start)]);
+            let mut work = std::collections::VecDeque::from([start]);
+            while let Some(r) = work.pop_front() {
+                crate::work::work(crate::work::Work::Holds, 1);
+                for &s in self.edges.get(&r).into_iter().flatten() {
+                    if let std::collections::btree_map::Entry::Vacant(e) = seen.entry(s) {
+                        e.insert(r);
+                        work.push_back(s);
+                    }
                 }
             }
             seen
         })
+    }
+
+    fn chain(&mut self, l: &Borrow, region: usize) -> Chain {
+        let parents = self.from(l.region);
+        let mut via = vec![region];
+        let mut v = region;
+        while v != l.region {
+            let Some(&parent) = parents.get(&v) else { via.clear(); break };
+            v = parent;
+            via.push(v);
+        }
+        via.reverse();
+        Chain { loan: l.id, region, via }
     }
 }
 
@@ -94,6 +123,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         constraints.edges.entry(a.index()).or_default().push(b.index());
     }
 
+    let mut ids = BTreeMap::new();
     for (n, step) in steps.iter().enumerate() {
         let point = table.start_index(g.at(n));
         let contents = full.origin_contains_loan_at.get(&point);
@@ -110,14 +140,21 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                         for id in ids {
                             let loan = id.index();
                             if loans[loan].how.is_some() && (!loans[loan].tracked || flow.borrows[n].iter().any(|b| b.id == loan)) {
-                                kept.insert((loan, local.index()), for_drop);
+                                kept.insert((loan, local.index()), (for_drop,region.index()));
                             }
                         }
                     }
                 }
             }
         }
-        rel.kept[n] = kept.into_iter().map(|((loan, by), for_drop)| Kept { loan, by, for_drop }).collect();
+        rel.kept[n] = kept.into_iter().map(|((loan, by), (for_drop,region))| {
+            let chain = *ids.entry((loan,region)).or_insert_with(|| {
+                let id = rel.chains.len();
+                rel.chains.push(constraints.chain(&loans[loan],region));
+                id
+            });
+            Kept { loan, by, for_drop, chain }
+        }).collect();
         if let Some(dst) = step.dest() {
             let var = &places.vars[dst];
             // Ask only about the inputs to this instruction. Constraints
@@ -127,7 +164,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
             for k in &rel.kept[n] {
                 if step.inputs().any(|u| places.vars[u.slot].root() == k.by) {
                     let reaches = constraints.from(loans[k.loan].region);
-                    if var.ty.regions.iter().any(|r| reaches.contains(r)) { incoming.insert(k.loan); }
+                    if var.ty.regions.iter().any(|r| reaches.contains_key(r)) { incoming.insert(k.loan); }
                 }
             }
             incoming.extend(step.constant);

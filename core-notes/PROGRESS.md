@@ -16,3 +16,5 @@
 2026-12-23T22:52:37Z Inventory detached instructions and recover saved locals from coroutine layout
 2026-12-23T22:52:37Z ba35051e7608bfe7c59a241647dc1df3de1f085e Inventory detached instructions and recover saved locals from coroutine layout
 2026-12-23T22:55:01Z Index common borrow ends, last named carriers and limits per incoming edge
+2026-12-23T22:55:02Z 9900f602ffd23d659c8816d4ee170114302ab91e Index common borrow ends, last named carriers and limits per incoming edge
+2026-12-23T22:58:41Z Record region chains and signature ties separately from addresses
