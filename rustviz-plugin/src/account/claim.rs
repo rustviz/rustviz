@@ -41,8 +41,11 @@ impl std::fmt::Display for Name {
         let code = self.place.is_some() && self.text.split_once(' ').is_none_or(|(_, rest)| rest.starts_with("from L"));
         if code && WORDING.get() { write!(f, "{}", crate::expr_visitor_utils::SCOPE_MARK)?; }
         let plain = self.place.as_ref().is_some_and(|p| PLAIN.with_borrow(|v| v.contains(&p.local)));
-        match self.text.rsplit_once(" from L").filter(|(n, l)| plain && l.bytes().all(|b| b.is_ascii_digit()) && !n.contains(" from L")) {
-            Some((name, _)) => f.write_str(["the first ", "the second ", "the third ", "the fourth ", "the last "].iter().find_map(|w| name.strip_prefix(w)).filter(|_| code).unwrap_or(name)),
+        // (Also inside our own words: "what shape from L19 points to".)
+        let line = self.text.find(" from L").filter(|_| plain).map(|i| (i, self.text[i + 7..].bytes().take_while(u8::is_ascii_digit).count())).filter(|(i, n)| *n > 0 && !self.text[i + 7 + n..].contains(" from L"));
+        match line.map(|(i, n)| (&self.text[..i], &self.text[i + 7 + n..])) {
+            Some((name, "")) => f.write_str(["the first ", "the second ", "the third ", "the fourth ", "the last "].iter().find_map(|w| name.strip_prefix(w)).filter(|_| code).unwrap_or(name)),
+            Some((name, rest)) => write!(f, "{name}{rest}"),
             None => f.write_str(&self.text),
         }
     }

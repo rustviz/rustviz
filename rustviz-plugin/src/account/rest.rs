@@ -160,13 +160,13 @@ impl Account<'_, '_> {
         let ends = m.events.iter().any(|id| matches!(id.role, EffectKind::BorrowEnd | EffectKind::HoldEnd));
         for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id)) && (ends || m.kind != MarkKind::Arrow || !matches!(e.ev.fact, Fact::BorrowEnd { .. }))) {
             let Some(claims) = self.one_event(m, e) else { continue };
-            let when = self.heading(&[e], row).or_else(|| self.whoever_comes(row, &[(e.ev.occurrence.at, None)]).then(String::new));
+            let when = self.heading(&[e], row).filter(|h| !super::meets::past(h)).or_else(|| self.whoever_comes(row, &[(e.ev.occurrence.at, None)]).then(String::new));
             for claim in claims {
                 // (On ways without a name: it may happen here.)
                 let claim = match (&when, claim) {
                     (Some(_), c) => c,
                     (None, Claim::BorrowEnds { how, of, .. }) => Claim::MayEnd { how, of },
-                    (None, c @ (Claim::Reads { .. } | Claim::Indexes { .. } | Claim::Tested { .. })) => c,
+                    (None, c @ (Claim::WaitsForLet { .. } | Claim::Reads { .. } | Claim::Indexes { .. } | Claim::Tested { .. })) => c,
                     (None, c) if super::page::can_be(&c) => Claim::May(Box::new(c)),
                     _ => continue,
                 };
@@ -213,6 +213,8 @@ return match &e.ev.fact { Fact::Borrow { loan, .. } => borrow(*loan), _ => None 
         }
         if matches!(e.ev.fact, Fact::Drop { .. }) && self.gone_before(e) { return Some(vec![Claim::OutOfScope { what, drops: Drops::Nothing }, Claim::NothingLeft]); }
         if let Fact::Borrow { loan, .. } = &e.ev.fact { return borrow(*loan); }
+        // (Its value comes only where a long `let` ends.)
+        if let (Fact::Init { .. }, Some((arm, line))) = (&e.ev.fact, self.waits(e, place.local)) { return Some(vec![Claim::WaitsForLet { arm, to: self.named(&PlaceId::local(place.local), e.ev.occurrence.at), line }]); }
         let own = m.column().and_then(|c| self.which(m, c));
         let does = self.next(e, own.filter(|p| p.contains(place) || place.contains(p)).unwrap_or(place))?;
         Some(vec![match does {

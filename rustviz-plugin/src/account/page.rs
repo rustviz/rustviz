@@ -70,9 +70,12 @@ impl Account<'_, '_> {
             // Its ways have no name: what one of them does must not stand there alone.
             // (Ways that have met since: "may", not their old condition.)
             let met = named.as_ref().is_some_and(|n| super::meets::past(n));
+            // (Unless only this way has code on this line.)
+            let own = met && self.whoever_comes(line, &es.iter().map(|e| (Self::site(e.ev), None)).collect::<Vec<_>>());
+            let (named, met) = if own { (Some(String::new()), false) } else { (named, met) };
             let Some(head) = named.filter(|_| !met) else { nameless = true; let c = self.perhaps(&es, &drops, met, s); perhaps.extend(c.iter().cloned()); if !c.is_empty() { told.push((String::new(), c.into())); } continue };
             // (A guard decides: it can happen, and what follows from it is the arm's.)
-            let guard = self.guard_before(es[0].ev, line).is_some_and(|g| head.to_lowercase().ends_with(&g.to_lowercase()));
+            let guard = self.guard_before(es[0].ev, line).is_some_and(|g| head.to_lowercase().ends_with(&g.to_lowercase())) || self.guards_on(line).contains(&head);
             if guard {
                 if let Said::Claims(c) = &mut s { if let [first, ..] = &mut c[..] { if binds(first) { let f = Claim::May(Box::new(first.clone())); told.push((String::new(), f.into())); c.remove(0); } } }
                 if s != Said::Claims(vec![]) { told.push(("In this arm, ".into(), s)); }
@@ -139,9 +142,15 @@ impl Account<'_, '_> {
         let goes_on = |c: &Claim| matches!(c, Claim::IfMatches { .. } | Claim::CanKeep { .. } | Claim::MayComeFrom { .. } | Claim::BorrowLasts(_));
         let mut kept: Text = vec![];
         let mut out = false;
+        let mut lent: Option<&Claim> = None;
         for s in &text {
-            out = foreign(&s.claim) || out && goes_on(&s.claim) && !matches!(&s.claim, Claim::IfMatches { who, .. } if matches!(who, Names::All(v) | Names::One(v) if v.iter().any(is)));
-            if !out { kept.push(s.clone()); }
+            let inner = if let Claim::May(c) = &s.claim { &**c } else { &s.claim };
+            if foreign(&s.claim) { (out, lent) = (true, Some(inner)); continue; }
+            if !(out && goes_on(&s.claim)) { out = false; kept.push(s.clone()); continue; }
+            // (The variable that gets it by a pattern says so itself: "x borrows o".)
+            if let (Claim::IfMatches { who: Names::All(v) | Names::One(v), .. }, Some(Claim::BorrowMade { what, how, .. })) = (&s.claim, lent) {
+                if let Some(me) = v.iter().find(|n| is(n)) { kept.push(Claim::BorrowMade { by: By::Holder(me.clone()), what: what.clone(), how: *how, then: Then::Made }.into()); }
+            }
         }
         let mut text = if kept.is_empty() { text } else { kept };
         // Several variables that borrow from it on this line.

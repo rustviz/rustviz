@@ -1793,7 +1793,7 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
     }
 
     /// In an arm of a `let`'s own value: the variable doesn't exist yet.
-    fn waits(&self, e: &Event<'_>, local: rustc_middle::mir::Local) -> Option<(bool, usize)> {
+    pub(super) fn waits(&self, e: &Event<'_>, local: rustc_middle::mir::Local) -> Option<(bool, usize)> {
         let end = self.let_ends(local).filter(|r| *r > e.row)?;
         let id = self.declared.get(&local)?;
         let span = self.tcx.hir_parent_iter(*id).find_map(|(_, n)| match n { rustc_hir::Node::LetStmt(l) => Some(l.span), _ => None })?;

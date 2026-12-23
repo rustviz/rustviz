@@ -596,6 +596,14 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn exists_at(&self, local: rustc_middle::mir::Local, ev: &Ev) -> bool {
         self.exists(local, Self::site(ev), ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()))
     }
+    /// The conditions of the guards that end on this row, as a way's name says them.
+    pub(super) fn guards_on(&self, row: usize) -> Vec<String> {
+        use crate::row_space::RowOf;
+        self.facts.switches.iter().filter_map(|s| s.branch).flat_map(|b| match self.tcx.hir_node(b) {
+            Node::Expr(e) => match e.kind { ExprKind::Match(_, arms, MatchSource::Normal) => arms.iter().filter_map(|a| a.guard).filter(|g| self.tcx.end_row_of(g.span.source_callsite()).0 == row).filter_map(|g| Some(format!("When {} is true, ", self.quote(g.span)?))).collect(), _ => vec![] },
+            _ => vec![],
+        }).collect()
+    }
     /// It is what a guard on this row does itself: done whenever its pattern fits.
     pub(super) fn in_a_guard(&self, ev: &Ev, row: usize) -> bool {
         use crate::row_space::RowOf;
