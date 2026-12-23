@@ -710,7 +710,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The lines on which a part of it can have moved out before this point.
     pub(super) fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
-        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.can_reach(e.ev.occurrence.at, at)).filter_map(|e| self.line(e.row)).collect::<BTreeSet<_>>().into_iter().collect()
+        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.slips(e.ev.occurrence.at, at, &self.events_of(p.local).filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.occurrence.at != e.ev.occurrence.at && i.ev.place.as_ref().is_some_and(|q| q.contains(e.ev.place.as_ref().unwrap_or(p)))).map(|i| self.point(i.ev)).collect::<Vec<_>>())).filter_map(|e| self.line(self.row_at(e.ev.occurrence.at))).collect::<BTreeSet<_>>().into_iter().collect()
     }
     pub(super) fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<Name> {
         let mut out: Vec<(Name, usize)> = vec![];
@@ -1180,7 +1180,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let p = l.lender_place.as_ref()?;
             // (rustc makes this reference for every variable of the pattern: only one the guard reads is told.)
             let looks = self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.guard_uses(a.0.local)));
-            return (looks && !self.is_copy(p)).then(|| vec![Claim::BorrowMade { by: By::Call("the guard".into()), what: self.place(Some(p), &l.lender, at), how: how(l.kind), then: Then::Made }]);
+            // (What it calls on it has its own borrow. The reference itself nobody wrote.)
+            return looks.then(|| vec![Claim::Reads { what: self.place(Some(p), &l.lender, at), only: false, also: false }]);
         }
         let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = how(l.kind);

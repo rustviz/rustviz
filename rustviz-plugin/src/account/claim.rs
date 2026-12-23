@@ -737,7 +737,7 @@ impl Claim {
     pub(super) fn is_done(&self) -> bool {
         match self {
             Claim::May(c) => c.is_done(),
-            c => matches!(c, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::GetsNew { .. } | Claim::Changes { .. }),
+            c => matches!(c, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::GetsNew { .. } | Claim::Gets { .. } | Claim::GetsResult { .. } | Claim::PointsTo { .. } | Claim::Changes { .. } | Claim::ChangesThrough { .. }),
         }
     }
     /// Both say what one call borrows, each something else.
@@ -749,6 +749,8 @@ impl Claim {
         match self {
             Claim::May(c) => c.unpointed(),
             Claim::BorrowMade { by: By::ThisLine | By::ThisCall, what, how, then } => Claim::BorrowMade { by: By::Nobody, what, how, then },
+            Claim::Changes { what, .. } => Claim::GetsNew { what, noun: None },
+            Claim::ChangesThrough { what: Names::One(w), inside: false, .. } if w.len() == 1 => Claim::GetsNew { what: w.into_iter().next().unwrap(), noun: None },
             c => c,
         }
     }

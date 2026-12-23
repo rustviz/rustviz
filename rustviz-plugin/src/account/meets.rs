@@ -53,6 +53,13 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         }
         if texts[n].is_empty() || below.iter().any(|&i| shows(&marks[i]) == Some(Shows::CountedGone)) { texts[n] = said; }
     }
+    // An arrow that names no event of rustc's: what the dot at one of its ends says of it.
+    for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Arrow && texts[n].is_empty()).collect::<Vec<_>>() {
+        let m = &marks[n];
+        let ends = [m.to.as_ref(), m.on.as_ref()].map(|e| e.and_then(crate::facts::marks::End::column));
+        let dot = |c: &crate::facts::marks::Column| (0..marks.len()).filter(|&i| marks[i].kind == MarkKind::Dot && marks[i].body == m.body && marks[i].column() == Some(c) && marks[i].rows.zip(m.rows).is_some_and(|(d, r)| d.0 == r.0 || d.0 == r.1)).map(|i| texts[i].clone()).find(|t| !t.is_empty());
+        if let Some(t) = ends.into_iter().flatten().find_map(dot) { texts[n] = t; }
+    }
 }
 
 /// It names a test further up whose ways have met again: no name for a way here.

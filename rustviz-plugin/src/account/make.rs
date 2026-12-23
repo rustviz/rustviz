@@ -86,12 +86,14 @@ impl<'a> Account<'a, '_> {
         // (`exit(0)` ends no scope.)
         let hits: Vec<&Event<'_>> = hits.iter().copied().filter(|e| !matches!(self.body[e.ev.occurrence.at.block].terminator().kind, rustc_middle::mir::TerminatorKind::Call { target: None, .. }) || !matches!(e.ev.fact, Fact::ScopeEnd { .. })).collect();
         // (An early way out before it had a value: for the reader there is no such variable yet.)
-        let given = |e: &&Event<'_>| p.local.as_usize() <= self.body.arg_count || self.events_of(p.local).any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.before_next_pass(i.ev.occurrence.at, Self::site(e.ev)));
+        let given = |e: &&Event<'_>| p.local.as_usize() <= self.body.arg_count || self.declared_on(p.local).is_some_and(|r| r < line) || self.events_of(p.local).any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.before_next_pass(i.ev.occurrence.at, Self::site(e.ev)));
         let hits: Vec<&Event<'_>> = hits.into_iter().filter(given).collect();
         if hits.is_empty() { return vec![]; }
+        // (A way over this line that stays in the scope: then only some leave, by a `?`, an arm's `break`.)
+        let stays = self.scope_rows(p.local).is_some_and(|r| r.1 > line) && !self.all_leave(p, line);
         // (Whoever comes to the closing brace of its scope leaves it there.)
         let closes = self.scope_rows(p.local).is_some_and(|r| r.1 == line && r.0 < line);
-        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::May if closes => (None, false), Ways::All => (None, false), Ways::On(c) => (Some(c), false),
+        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::May if closes => (None, false), Ways::All if stays => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) }, Ways::All => (None, false), Ways::On(c) => (Some(c), false),
             // (Whoever ends its scope here leaves: the exit on this line, by its name.)
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
         // (Who still has its value is dropped on every way that comes to this dot.)
@@ -249,8 +251,9 @@ impl<'a> Account<'a, '_> {
                 std::iter::once(Claim::Moves { what: x, to }).chain(after).collect()
             }
             Fact::Copy { path, to, .. } => {
+                let elsewhere = matches!(&e.ev.dest, Some(FactDest::Place(q)) if q.local != p.local);
                 // (`x += 1` reads and writes x: the write tells it.)
-                if !matches!(e.ev.dest, Some(FactDest::Call(_) | FactDest::ClosureCall(_))) && self.events_in(e.row).iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return vec![]; }
+                if !elsewhere && !matches!(e.ev.dest, Some(FactDest::Call(_) | FactDest::ClosureCall(_))) && self.events_in(e.row).iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return vec![]; }
                 let what = self.place(Some(p), path, at);
                 let caller = self.caller();
                 vec![match self.where_to(e, to, &what) {
@@ -340,7 +343,11 @@ impl<'a> Account<'a, '_> {
 
     /// A dot: what happens to its variable on its row.
     pub(super) fn dot_text(&self, m: &Mark, events: Vec<(&Event<'_>, Rel)>, column: &Column, line: usize) -> Text {
-        let Some(p) = self.which(m, column) else { return vec![] };
+        let Some(p) = self.which(m, column) else {
+            // (A private field: no place of this function is about it alone.)
+            let whole = column.label.rsplit_once('.').map(|x| Name::from(x.0)).filter(|_| m.without.contains(&Without::ParameterArrives));
+            return whole.map(|whole| Claim::GetsAsPart { what: column.label.as_str().into(), new: false, whole }.into()).into_iter().collect();
+        };
         let me = self.column_as(p, self.told(column));
         let given = (1..=self.body.arg_count).contains(&p.local.as_usize());
         let mut out: Text = vec![];
@@ -545,13 +552,17 @@ impl<'a> Account<'a, '_> {
         // (Lent so far, and free on one of the ways on: that is what the fork changes.)
         let was = above.iter().find_map(|(l, _)| match shown(l) { Some(Shows::Lent) => Some(How::Mutable), Some(Shows::ReadOnly) => Some(How::Shared), _ => None });
         if let (true, Some(how), true) = (below.len() > 1, was, below.iter().any(|(l, _)| shown(l) == Some(Shows::All))) { return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()]; }
-        if parts && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
+        let hidden = self.told(column).starts_with('(');
+        if hidden && below.is_empty() && (m.without.contains(&Without::PathEnds) || m.without.contains(&Without::NeverReturns)) { return vec![Claim::PathEnds.into()]; }
+        let apart = below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).count() > 1;
+        if (parts || apart || hidden && below.len() > 1) && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
         let below: Vec<_> = if below.len() > 1 { below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).copied().collect() } else { below.to_vec() };
         let [(line, now)] = &below[..] else {
             if self.points.get(&row).is_some_and(|l| !l.is_empty() && l.iter().all(|l| self.no_way_back(*l))) { return vec![Claim::PathEnds.into()]; }
             // (A parameter stays until the function ends, though nothing needs it any more.)
             let last = { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 };
             let given = (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
+            if hidden { return above.first().map(|(_, t)| t.iter().filter(|s| s.claim != Claim::OtherPathBeside).cloned().collect()).unwrap_or_default(); }
             return if given && row == last { vec![Claim::OutOfScope { what: self.column_as(p, self.told(column)) }.into()] } else { vec![] };
         };
         // (Only what limits it, or takes it away: that it is there says its line.)
