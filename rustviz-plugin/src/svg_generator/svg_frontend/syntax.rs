@@ -96,6 +96,13 @@ fn piece(line: &str) -> &str {
 /// `annotated` as the student wrote it: no markup, `&lt;` as `<`.
 fn push_plain(out: &mut String, mut annotated: &str) {
     while !annotated.is_empty() {
+        // (Up to the next markup it is the text itself.)
+        let plain = annotated.find(['<', '&']).unwrap_or(annotated.len());
+        if plain > 0 {
+            out.push_str(&annotated[..plain]);
+            annotated = &annotated[plain..];
+            continue;
+        }
         let p = piece(annotated);
         match p {
             "&amp;" => out.push('&'),
@@ -112,6 +119,7 @@ fn push_plain(out: &mut String, mut annotated: &str) {
 }
 
 fn plain_len(annotated: &str) -> usize {
+    if !annotated.contains(['<', '&']) { return annotated.len(); }
     let mut plain = String::new();
     push_plain(&mut plain, annotated);
     plain.len()
