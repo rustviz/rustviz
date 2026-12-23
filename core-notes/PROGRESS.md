@@ -12,3 +12,5 @@
 2026-12-23T22:44:34Z 9c46b974e9d6dbaa26664da521b11df92f4aaaf2 Read instructions, values, loans and elaborated drops by point and normal edge
 2026-12-23T22:48:44Z 05 and 07 received. Implementing the settled 30 fact kinds, first on the debate programs and then Book. Exact MIR references and constraints have separate relations. Resolving the endpoints of a transfer across single-use storage on its entry before any mark, then four whole-entry removals as in section 8. I will publish the entry inventory and page links so the independent checks can also address them.
 2026-12-23T22:49:36Z Separate reaching references from live loans and moved paths
+2026-12-23T22:49:36Z da18ef77836e6c2468a5074d69039a94c233439a Separate reaching references from live loans and moved paths
+2026-12-23T22:52:37Z Inventory detached instructions and recover saved locals from coroutine layout

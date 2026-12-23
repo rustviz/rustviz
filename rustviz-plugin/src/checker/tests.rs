@@ -198,3 +198,56 @@ fn reaching_moves_are_killed_by_the_next_store() {
         assert_eq!(after.moves(&t.vars,&t.vars[s].key).count(),0);
     });
 }
+
+fn debate(fixture: &str, test: impl Fn(&Table) + Send) {
+    let path = format!("{}/../core.artifacts/debate/programs/{fixture}.rs",env!("CARGO_MANIFEST_DIR"));
+    crate::body_failure_tests::with_tcx_as(&path,"lib", move |tcx| {
+        let mut count = 0;
+        for def in tcx.hir_body_owners() {
+            if !crate::portable::has_body(tcx, def) { continue; }
+            let b = &crate::portable::get_body_with_borrowck_facts(tcx,def).body;
+            let t = read(tcx,def);
+            if std::env::var_os("RV_DEBUG_TABLE").is_some() { dump(&t); eprintln!("saved {:?}",t.saved); }
+            let mut all: BTreeSet<_> = t.graph.nodes.iter().map(|q| q.at).collect();
+            for q in &t.detached { assert!(all.insert(q.at)); }
+            assert_eq!(all.len(), b.basic_blocks.iter().map(|b| b.statements.len()+1).sum::<usize>());
+            test(&t);
+            count += 1;
+        }
+        assert!(count > 0);
+    });
+}
+
+#[test]
+fn all_locations_are_accounted_for_including_compiler_and_cleanup_blocks() {
+    for f in ["arrows","change","closure","demand","elements","ends","join","method","receiver","use_site"] {
+        debate(f,|t| assert_eq!(t.steps.len(), t.graph.nodes.len()));
+    }
+}
+
+#[test]
+fn saved_locals_belong_to_the_right_suspension_point() {
+    let rows = std::sync::Mutex::new(Vec::new());
+    debate("suspend", |t| {
+        for s in &t.saved {
+            let n = s.at.expect("suspension point in the original graph");
+            assert_eq!(t.steps[n].form,Form::Yield);
+            let v = &t.vars[s.place.expect("saved local")];
+            if ["p","r","k"].contains(&v.label.as_str()) {
+                rows.lock().unwrap().push((s.row,v.label.clone()));
+            }
+        }
+    });
+    let mut rows = rows.into_inner().unwrap();
+    rows.sort();
+    assert_eq!(rows, [(4,"k".into()),(4,"p".into()),(6,"k".into()),(6,"p".into()),(6,"r".into())]);
+}
+
+#[test]
+fn reading_a_shared_reference_does_not_invent_a_conflict() {
+    debate("method", |t| {
+        assert!(t.borrows.iter().all(|b| !b.tracked));
+        assert_eq!(t.borrows.iter().filter(|b| b.source == Source::Reference).count(),2);
+        assert!(t.flow.borrows.iter().all(|set| set.is_empty()));
+    });
+}

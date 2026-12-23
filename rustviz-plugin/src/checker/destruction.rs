@@ -18,8 +18,19 @@ pub(crate) struct Destruction {
     pub blocks: Vec<usize>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Saved {
+    pub variant: usize,
+    pub field: usize,
+    pub at: Option<Point>,
+    pub row: usize,
+    /// A post-analysis temporary may have no pre-lowering local.
+    pub place: Option<Slot>,
+    pub name: Option<String>,
+}
+
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
-                         p: &mut Places<'tcx>) -> BTreeMap<Point, Destruction> {
+                         p: &mut Places<'tcx>) -> (BTreeMap<Point, Destruction>, Vec<Saved>) {
     let mut result = BTreeMap::new();
     for (n, node) in g.nodes.iter().enumerate() {
         if node.at == b.terminator_loc(node.at.block) {
@@ -29,7 +40,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
             }
         }
     }
-    if result.is_empty() { return result; }
+    let mut saved = Vec::new();
+    if result.is_empty() && b.coroutine.is_none() { return (result,saved); }
     let mut lowered = b.clone();
     let mut tag = BTreeMap::new();
     for &n in result.keys() {
@@ -41,7 +53,42 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         lowered.basic_blocks.as_mut_preserves_cfg()[bb].terminator_mut().source_info.scope = id;
         tag.insert(id.index(), n);
     }
+    let mut locals = BTreeMap::new();
+    let mut suspends = BTreeMap::new();
+    if lowered.coroutine.is_some() {
+        // Preserve the original local number through state transformation.
+        // A coroutine layout contains field types and source scopes, but no
+        // longer the local numbers in the borrow-checked MIR.
+        for (local, decl) in lowered.local_decls.iter_enumerated_mut() {
+            let parent = decl.source_info.scope;
+            let mut scope = lowered.source_scopes[parent].clone();
+            scope.parent_scope = Some(parent);
+            decl.source_info.scope = lowered.source_scopes.push(scope);
+            locals.insert(decl.source_info.scope.index(),local.index());
+        }
+        for (bb,block) in lowered.basic_blocks.as_mut_preserves_cfg().iter_enumerated_mut() {
+            let term = block.terminator_mut();
+            if matches!(term.kind, Term::Yield { .. }) {
+                let parent = term.source_info.scope;
+                let mut scope = lowered.source_scopes[parent].clone();
+                scope.parent_scope = Some(parent);
+                term.source_info.scope = lowered.source_scopes.push(scope);
+                suspends.insert(term.source_info.scope.index(), b.terminator_loc(bb));
+            }
+        }
+    }
     rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut lowered);
+    if let Some(layout) = lowered.coroutine_layout_raw() {
+        for (variant,fields) in layout.variant_fields.iter_enumerated() {
+            let info = layout.variant_source_info[variant];
+            for &field in fields {
+                let place = locals.get(&layout.field_tys[field].source_info.scope.index()).copied();
+                let at = suspends.get(&info.scope.index()).and_then(|&loc| g.id(loc));
+                saved.push(Saved { variant: variant.index(), field: field.index(), at, place,
+                    name: layout.field_names[field].map(|n| n.to_string()), row: tcx.row_of(info.span.source_callsite()).0 });
+            }
+        }
+    }
     let mut levels: BTreeMap<Point, Vec<BasicBlock>> = BTreeMap::new();
     // Even unreachable landing pads may contain drops. A triangle is
     // evidence of destruction only on a normal path.
@@ -86,5 +133,5 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
             Frequency::Sometimes
         } else { Frequency::Always };
     }
-    result
+    (result,saved)
 }

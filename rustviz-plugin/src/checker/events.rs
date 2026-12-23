@@ -9,7 +9,7 @@ use rustc_borrowck::consumers::TwoPhaseActivation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Operation {
-    Store, Move, Copy, Read, Borrow, Address, Inspect, Begin, Close, Drop, Mention,
+    Store, Move, Copy, Read, Borrow, Address, Inspect, Begin, Close, Drop, Mention, Check,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Use {
@@ -20,7 +20,7 @@ pub(crate) struct Use {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) enum Form {
     #[default] Other,
-    Assign, Aggregate, Call, Test, Check, Replace, Destroy, Branch, Return, Diverge,
+    Assign, Aggregate, Call, Test, Check, Replace, Destroy, Branch, Return, Diverge, Raw, Yield, Assert,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -93,6 +93,10 @@ pub(crate) enum Source { Reference, Parameter, Constant }
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Borrow {
+    /// Guard borrows and unique closure captures are different operations
+    /// even when the corresponding reference type would print identically.
+    pub guard: Option<Guard>,
+    pub unique: bool,
     pub id: usize,
     pub source: Source,
     pub place: Slot,
@@ -104,6 +108,21 @@ pub(crate) struct Borrow {
     pub tracked: bool,
     pub two_phase: bool,
     #[serde(serialize_with = "optional_location")] pub activation: Option<Location>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Guard { Shallow, Deep }
+
+fn guard(kind: mir::BorrowKind) -> Option<Guard> {
+    match kind {
+        mir::BorrowKind::Fake(mir::FakeBorrowKind::Shallow) => Some(Guard::Shallow),
+        mir::BorrowKind::Fake(mir::FakeBorrowKind::Deep) => Some(Guard::Deep),
+        mir::BorrowKind::Shared | mir::BorrowKind::Mut { .. } => None,
+    }
+}
+
+fn unique(kind: mir::BorrowKind) -> bool {
+    matches!(kind, mir::BorrowKind::Mut { kind: mir::MutBorrowKind::ClosureCapture })
 }
 
 impl Borrow {
@@ -128,8 +147,16 @@ fn how(kind: mir::BorrowKind) -> Option<How> {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Detached {
+    #[serde(serialize_with = "location")] pub at: Location,
+    pub cleanup: bool,
+    pub row: usize,
+    pub step: Step,
+}
+
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-                          p: &mut Places<'tcx>) -> (Vec<Step>, Vec<Borrow>) {
+                          p: &mut Places<'tcx>) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
     let b = &raw.body;
     let set = raw.borrow_set.location_map();
     let mut loans = Vec::new();
@@ -139,13 +166,13 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
             TwoPhaseActivation::NotActivated => (true, None),
             TwoPhaseActivation::ActivatedAt(a) => (true, Some(a)),
         };
-        loans.push(Borrow { id, source: Source::Reference, made, how: how(data.kind()), place: p.intern(data.borrowed_place()),
+        loans.push(Borrow { id, source: Source::Reference, made, guard: guard(data.kind()), unique: unique(data.kind()), how: how(data.kind()), place: p.intern(data.borrowed_place()),
             into: p.intern(data.assigned_place()), region: data.region().index(), tracked: true,
             two_phase, activation });
     }
     let label = |loans: &mut Vec<Borrow>, into: Slot, var: &Variable, source, made| {
         let id = loans.len();
-        loans.push(Borrow { id, source, made, into, place: into, how: Some(var.ty.reference?),
+        loans.push(Borrow { id, source, made, into, guard: None, unique: false, place: into, how: Some(var.ty.reference?),
             region: var.ty.outer?, tracked: false, two_phase: false, activation: None });
         Some(id)
     };
@@ -153,8 +180,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
         label(&mut loans, arg.index(), &p.vars[arg.index()], Source::Parameter, g.at(0));
     }
     let mut steps = Vec::with_capacity(g.nodes.len());
-    for node in &g.nodes {
-        let at = node.at;
+    let mut detached = Vec::new();
+    let off_graph = b.basic_blocks.iter_enumerated().filter(|(bb,_)| g.id(bb.start_location()).is_none())
+            .flat_map(|(block, data)| (0..=data.statements.len()).map(move |statement_index| Location { block, statement_index }));
+    for at in g.nodes.iter().map(|q| q.at).chain(off_graph) {
         let mut step = Step { loan: set.get_index_of(&at), ..Default::default() };
         let mut visits = Vec::new();
         let mut visitor = VisitPlacesWith(|place, ctxt| visits.push((place, ctxt)));
@@ -170,7 +199,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                         if step.loan.is_none() {
                             if let ty::ReVar(v) = region.kind() {
                                 let id = loans.len();
-                                loans.push(Borrow { id, source: Source::Reference, made: at, how: how(*kind), place: p.intern(*q),
+                                loans.push(Borrow { id, source: Source::Reference, made: at, guard: guard(*kind), unique: unique(*kind), how: how(*kind), place: p.intern(*q),
                                     into: p.intern(a.0), region: v.index(), tracked: false, two_phase: false, activation: None });
                                 step.loan = Some(id);
                             }
@@ -198,10 +227,14 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                                mir::AggregateKind::CoroutineClosure(d, _) = **kind { step.closure = Some(d.index.as_u32()); }
                     }
                     Rvalue::Discriminant(_) => step.form = Form::Test,
-                    _ => {}
+                    Rvalue::RawPtr(mir::RawPtrKind::FakeForPtrMetadata, _) => step.form = Form::Check,
+                    Rvalue::RawPtr(mir::RawPtrKind::Mut | mir::RawPtrKind::Const, _) => step.form = Form::Raw,
+                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::Repeat(..) | Rvalue::ThreadLocalRef(..) => {}
                 },
-                Statement::FakeRead(_) => step.form = Form::Check,
-                _ => {}
+                Statement::FakeRead(_) | Statement::PlaceMention(_) | Statement::AscribeUserType(..) |
+                    Statement::Retag(..) | Statement::BackwardIncompatibleDropHint { .. } => step.form = Form::Check,
+                Statement::StorageLive(_) | Statement::StorageDead(_) | Statement::SetDiscriminant { .. } |
+                    Statement::Coverage(..) | Statement::Intrinsic(..) | Statement::ConstEvalCounter | Statement::Nop => {}
             }
         } else {
             let term = b[at.block].terminator();
@@ -219,8 +252,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 }
                 Term::Return => Form::Return,
                 Term::SwitchInt { .. } => Form::Branch,
-                Term::Unreachable => Form::Diverge,
-                _ => Form::Other,
+                Term::Unreachable | Term::UnwindResume | Term::UnwindTerminate(_) | Term::CoroutineDrop => Form::Diverge,
+                Term::Assert { .. } => Form::Assert,
+                Term::Yield { .. } => Form::Yield,
+                Term::Goto { .. } | Term::FalseEdge { .. } | Term::FalseUnwind { .. } | Term::InlineAsm { .. } => Form::Other,
             };
         }
         for (place, context) in visits {
@@ -237,11 +272,17 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Context::NonMutatingUse(Read::Inspect | Read::FakeBorrow) => Operation::Inspect,
                 Context::NonMutatingUse(Read::PlaceMention) => Operation::Mention,
                 Context::MutatingUse(Write::Projection) | Context::NonMutatingUse(Read::Projection) => Operation::Read,
-                _ => continue,
+                Context::NonUse(Marker::AscribeUserTy(_) | Marker::VarDebugInfo | Marker::BackwardIncompatibleDropHint) |
+                    Context::MutatingUse(Write::Retag) => Operation::Check,
             };
             step.uses.push(Use { op, slot });
         }
-        steps.push(step);
+        if steps.len() < g.nodes.len() {
+            steps.push(step);
+        } else {
+            let row = tcx.row_of(b.source_info(at).span.source_callsite()).0;
+            detached.push(Detached { at, cleanup: b[at.block].is_cleanup, row, step });
+        }
     }
-    (steps, loans)
+    (steps, loans, detached)
 }

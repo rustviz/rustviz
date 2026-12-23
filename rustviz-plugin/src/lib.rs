@@ -508,6 +508,10 @@ mod body_failure_tests {
   }
 
   pub(crate) fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+    with_tcx_as(path, "bin", f)
+  }
+
+  pub(crate) fn with_tcx_as<T: Send>(path: &str, kind: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
     struct Run<F, T>(Option<F>, Option<T>);
     impl<T: Send, F: FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send> rustc_driver::Callbacks for Run<F, T> {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
@@ -520,7 +524,7 @@ mod body_failure_tests {
       }
     }
     let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2024",
+    let args = ["rustc", path, "--crate-type", kind, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2024",
       "-Awarnings", "-Zidentify-regions", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
     // (The checked texts read rustc's region dump, as the driver asks for it.)
     let dump = tempfile::tempdir().unwrap();

@@ -145,7 +145,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         here.extend(steps[n].constant);
         if n == 0 { here.extend(loans.iter().filter(|l| l.source == Source::Parameter).map(|l| l.id)); }
         for id in here {
-            if loans[id].how.is_none() { continue; }
+            
             let over = |&e: &Way| if loans[id].tracked {
                 !flow.along[e].iter().any(|b| b.id == id)
             } else {

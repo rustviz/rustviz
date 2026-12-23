@@ -35,6 +35,8 @@ pub(crate) struct Table {
     pub graph: Graph,
     pub vars: Vec<Variable>,
     pub steps: Vec<Step>,
+    pub detached: Vec<Detached>,
+    pub saved: Vec<Saved>,
     pub borrows: Vec<Borrow>,
     pub flow: Flow,
     pub reaching: Reaching,
@@ -47,14 +49,14 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
     let mut p = Places::new(tcx, b);
-    let (steps, borrows) = events::read(tcx, raw, &graph, &mut p);
+    let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p);
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     for path in &moves.move_paths { p.intern(path.place); }
-    let destruction = destruction::read(tcx, b, &graph, &mut p);
+    let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
-    Table { reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+    Table { saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
 }
 
 #[cfg(test)]
