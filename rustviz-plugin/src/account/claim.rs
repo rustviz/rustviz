@@ -179,6 +179,8 @@ pub(crate) enum To {
     ClosureFor(String),
     Match,
     Building,
+    /// Its parts go to several variables (`let [s, t] = …`).
+    Out,
     Caller(Caller),
     ClosureForCaller(Caller),
     ValueForCaller(Caller),
@@ -553,7 +555,7 @@ impl Claim {
                 To::Building => format!("{what} moves into a new value"),
                 To::Caller(c) => format!("{what} moves to {c}"),
                 To::ClosureForCaller(c) => format!("{what} moves into the closure that {c} gets"),
-                To::ValueForCaller(_) => format!("{what} moves out"),
+                To::ValueForCaller(_) | To::Out => format!("{what} moves out"),
             },
             Claim::OnlyTheReference => "That ends only the reference, not the value it points to".into(),
             Claim::CantUseAfter { what, whole, until_new } => format!("You can’t use {what}{} after this{}", if *whole { " as a whole" } else { "" }, if *until_new { " until it gets a new value" } else { "" }),
@@ -633,6 +635,8 @@ impl Claim {
                 };
                 match then {
                     _ if many => format!("{by} borrow {what} {how}"),
+                    Then::Into(h) if by.is_empty() => format!("{what} is borrowed {how} for the value that goes into {h}"),
+                    Then::Made if by.is_empty() => format!("{what} is borrowed {how}"),
                     Then::FromHere => format!("{what} is borrowed {how} from here on"),
                     Then::Made => format!("{by} borrows {what} {how}"),
                     Then::OnlyHere => format!("{by} borrows {what} {how} until it returns"),
@@ -853,6 +857,25 @@ impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when:
 /// What a mark says, in the order it is told.
 pub(crate) type Text = Vec<Sentence>;
 
+impl Claim {
+    /// It tells of an event, not of what holds after it.
+    pub(super) fn is_done(&self) -> bool {
+        match self {
+            Claim::May(c) => c.is_done(),
+            c => matches!(c, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::GoesAlong { .. } | Claim::GetsNew { .. } | Claim::HoldsNow { .. } | Claim::Changes { .. }),
+        }
+    }
+    /// Without "this line", for a mark on another one.
+    pub(super) fn unpointed(self) -> Self {
+        match self {
+            Claim::May(c) => c.unpointed(),
+            Claim::BorrowMade { what, how, then: Then::FromHere, .. } => Claim::BorrowMade { by: By::Nobody, what, how, then: Then::Made },
+            Claim::BorrowMade { by: By::ThisLine | By::ThisCall, what, how, then } => Claim::BorrowMade { by: By::Nobody, what, how, then },
+            c => c,
+        }
+    }
+}
+
 /// A mark's text: what holds on the same ways is one sentence with them.
 pub(crate) fn print(text: &Text) -> String { join(text, Claim::long) }
 /// The same in fewer words: every claim, with its ways.
@@ -881,7 +904,7 @@ fn join(text: &Text, say: impl Fn(&Claim) -> String) -> String {
 
 /// Our own words lose their capital inside a sentence; code keeps its own.
 pub(super) fn low(s: &str) -> String {
-    let ours = ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value ", "A part ", "Until ", "While ", "One ", "Each call ", "When the closure ",
+    let ours = ["The ", "There is ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value ", "A part ", "Until ", "While ", "One ", "Each call ", "When the closure ",
         // (The short form's.)
         "Copy of ", "Copy from ", "Next ", "Immutable borrow", "Mutable borrow", "Borrows ", "Borrowed ", "Changes ", "Reads ", "Also reads ", "Last use of ", "Old one ", "Rest of ", "Temporary ", "No ", "Runs only ", "When run, ", "Dropped if ", "Can be ", "Read-only"];
     if ours.iter().any(|w| s.starts_with(w)) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() }

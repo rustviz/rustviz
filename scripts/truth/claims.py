@@ -71,7 +71,7 @@ class Claim:
     """One question. `k` holds its parts; `heads`: the conditions it is told under."""
     def __init__(self, kind, form, sentence, head=(), **k):
         self.kind, self.form, self.sentence, self.heads, self.k = kind, form, sentence, tuple(head), k
-    said, paired, either, told, later, line, may = "", False, None, False, (), None, False
+    said, paired, either, told, later, line, may, row = "", False, None, False, (), None, False, None
 
     @property
     def head(self): return ", ".join(self.heads) or None
@@ -117,7 +117,7 @@ def to(j):
     """Where a value goes, as a name `Moves.matches` knows."""
     t, v = tagged(j)
     return {"Place": lambda: name(v), "Call": lambda: v, "ArgumentFor": lambda: v, "ThisCall": lambda: "this call", "Drop": lambda: "drop", "DropHere": lambda: "drop",
-            "Closure": lambda: "the closure", "ClosureFor": lambda: "the closure", "Match": lambda: "the match", "Building": lambda: "?", "Caller": lambda: "the caller",
+            "Closure": lambda: "the closure", "ClosureFor": lambda: "the closure", "Match": lambda: "the match", "Building": lambda: "?", "Out": lambda: "?", "Caller": lambda: "the caller",
             "ClosureForCaller": lambda: "the closure", "ValueForCaller": lambda: "the caller"}[t]()
 
 
@@ -142,7 +142,7 @@ def one(t, v, ctx):
         where = tagged(v["to"])[0]
         ctx["into"] = to(v["to"]) if where == "Place" else None
         if where == "Match": return q("move", "taken", x=n("what"))
-        if where == "Building": return q("move", "building", x=n("what"), how="moves")
+        if where in ("Building", "Out"): return q("move", "building", x=n("what"), how="moves")
         if where == "DropHere": return q("move", "dropcall", x=n("what"))
         return q("move", "moves", x=n("what"), y=to(v["to"]), how="moves", inside=where in ("ArgumentFor", "ValueForCaller"))
     if t in ("CopiedTo", "CopiedToCaller", "CopiedToCallerBorrowed", "CopiedIntoClosure"):
@@ -401,6 +401,9 @@ def read(line, text=""):
             else: break
         if when: heads.insert(0, when)
         heads = [h for x in heads for h in cut(x)]
+        # ("On L13, a is borrowed …", on an arrow that lies further down: asked of that line.)
+        row = next((int(m[1]) for h in heads if (m := re.fullmatch(r"On L(\d+)", h))), None)
+        heads = [h for h in heads if not re.fullmatch(r"On L\d+", h)]
         arm = any(h.startswith("In this arm") for h in heads)      # (behind the guard on this row: some of its ways)
         heads = [h for h in heads if not h.startswith("In this arm")]
         either = tested if not when and tested else None      # ("Either way": with the condition named before it, and without it)
@@ -414,7 +417,7 @@ def read(line, text=""):
             q.said, q.either, q.line = {"WholeOnly": "GivenBack"}.get(t, t), either if kind not in ("path", "closure") and not q.heads else None, at
             q.may = may or k.get("may") is True and form in ("ends", "dropped") or arm
             if form in ("ends", "dropped"): q.k.pop("may", None)
-            q.n = len(out)
+            q.n, q.row = len(out), row
             out.append(q)
     for c in out:
         # ("When c is true, …. When c is false, …": both ways are told, so neither says "only then".)

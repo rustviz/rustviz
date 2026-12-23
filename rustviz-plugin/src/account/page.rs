@@ -188,7 +188,7 @@ impl Account<'_, '_> {
                     let all = |x: ToDrop| !left.is_empty() && left.iter().all(|l| *l == Some(x));
                     // (Does its scope end on this line on a way that has nothing left? One that ended
                     // further up says so there.)
-                    let moved = self.events.iter().filter(|d| d.row == e.row && matches!(d.ev.fact, Fact::Drop { at_reassign: false, .. }) && d.ev.place.as_ref() == Some(p))
+                    let moved = self.events.iter().filter(|d| d.row == e.row && !self.jumped_out(d) && matches!(d.ev.fact, Fact::Drop { at_reassign: false, .. }) && d.ev.place.as_ref() == Some(p))
                         .any(|d| self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row).is_none_or(|t| t.any().into_iter().any(|w| w.0 != ToDrop::Whole)));
                     let noun = || self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure"));
                     if all(ToDrop::Whole) && met && !moved { return vec![Claim::OutOfScope { what, drops: noun().map_or(Drops::Value, Drops::Noun) }]; }
@@ -379,6 +379,9 @@ impl Account<'_, '_> {
             if matches!(e.ev.fact, Fact::ScopeEnd { .. }) && e.row == line && self.loop_begins(line) && e.ev.place.as_ref().is_some_and(|p| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) && self.declared_on(p.local) == Some(line)) { return false; }
             twins.iter().position(|&i| names(i, e, true)).unwrap_or(0) == me.unwrap_or(0)
         });
+        // (Who left further up isn't asked at the closing brace.)
+        let ends = |e: &Event<'_>| e.row == line && matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
+        if items.iter().any(|(e, _)| ends(e) && !self.jumped_out(e)) { items.retain(|(e, _)| !ends(e) || !self.jumped_out(e)); }
         let text = self.own_side(self.tell(items, line), m, column, line);
         let is_argument = |p: &PlaceId| (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
         if let Some(p) = self.which(m, column).filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
@@ -388,10 +391,11 @@ impl Account<'_, '_> {
             // (Something happens here, and one way ends: the tick says that too.)
             let ends = m.without.contains(&Without::Tick) && places.first().is_some_and(|p| p.projection.is_empty() && !self.needs_drop(p))
                 && !m.events.iter().any(|e| e.role == EffectKind::Move) && !text.iter().any(|s| matches!(s.claim, Claim::OutOfScope { .. } | Claim::PathEnds));
-            // (By a `?` that fails, or with all of the row.)
-            let ends = ends.then(|| self.scope_ends(m)).flatten().map(|s| if self.tries_on(line) {
-                Sentence { when: Some(super::ways::Case("When ? returns early, ".into())), claim: if let Claim::May(c) = s.claim { *c } else { s.claim } }
-            } else { s });
+            // (Whose ways part on this row; where only this one has code there, it needs no name.)
+            let ends = ends.then(|| self.scope_ends(m)).flatten().map(|s| match places.first().and_then(|p| self.who_leaves(p, line)) {
+                Some(when) => Sentence { when: Some(when), claim: if let Claim::May(c) = s.claim { *c } else { s.claim } },
+                None => s,
+            });
             return text.into_iter().chain(ends).collect();
         }
         if m.without.contains(&Without::FieldReady) {
@@ -521,8 +525,17 @@ impl Account<'_, '_> {
                 .filter(|q| self.is_ref(q) && self.facts.column(&p).is_none()).and_then(|q| self.facts.column(&q)).map(|c| format!("*{}", c.name));
             self.event(e, &[p], behind.as_deref().unwrap_or(c), Rel::Is)
         };
+        // (An arrow lies where the value arrives: what happened on another row is told with its line.)
+        let elsewhere = found.first().map(|e| e.row).filter(|r| *r != line && found.iter().all(|e| e.row == *r && matches!(e.ev.fact, Fact::Borrow { .. } | Fact::Move { .. } | Fact::Copy { .. } | Fact::Init { .. })));
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
-        let text = self.tell(items, line);
+        let there = elsewhere.and_then(|r| Some((r, self.line(r)?))).filter(|_| items.iter().all(|i| matches!(&i.1, Said::Claims(c) if c.first().is_some_and(Claim::is_done))));
+        let text = self.tell(items, there.map_or(line, |t| t.0));
+        if let (Some((_, l)), false) = (there, text.is_empty()) {
+            return text.into_iter().filter(|s| !matches!(s.claim, Claim::CantUseAfter { .. })).map(|s| {
+                let which = s.when.filter(|w| !w.0.starts_with("In this arm")).map_or(String::new(), |w| format!("{}, ", w.clause()));
+                Sentence { when: Some(super::ways::Case(format!("On L{l}, {which}"))), claim: s.claim.unpointed() }
+            }).collect();
+        }
         if !text.is_empty() { return text; }
         let from_call = !self.is_var(label) && !label.starts_with('(');
         if matches!(m.kind, MarkKind::Arrow | MarkKind::Function) && from_call && m.on != Some(End::Returned) {
@@ -549,7 +562,7 @@ impl Account<'_, '_> {
     }
 
     /// The rows of a variable's scope, from its declaration on.
-    fn scope_rows(&self, l: rustc_middle::mir::Local) -> Option<(usize, usize)> {
+    pub(super) fn scope_rows(&self, l: rustc_middle::mir::Local) -> Option<(usize, usize)> {
         use crate::row_space::RowOf;
         let tree = self.tcx.region_scope_tree(self.facts.def_id.as_local()?);
         let start = self.declared_on(l)?;

@@ -14,6 +14,7 @@ impl Claim {
                 To::Place(t) => format!("{what} moves to {t}"),
                 To::Call(f) => format!("{what} moves into {f}"),
                 To::ArgumentFor(f) => format!("{what} moves into the argument for {f}"),
+                To::Out => format!("{what} moves out"),
                 To::ThisCall => format!("{what} moves into this call"),
                 To::Drop => format!("{what} moves into drop"),
                 To::DropHere => format!("{what} is dropped by drop"),

@@ -661,6 +661,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
                 let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
                 if self.outlived(e, l) || self.into_a_panic(e) { return None; }
+                // (Its variable takes the same borrow again on this row: nothing has ended.)
+                let holder = self.keeper(l).map(|k| k.local);
+                let anew = holder.is_some() && self.events.iter().any(|n| n.row == e.row && matches!(n.ev.fact, Fact::Borrow { loan, .. } if self.loan(loan).is_some_and(|o| o.kind == l.kind && o.lender_place == l.lender_place && self.keeper(o).map(|k| k.local) == holder)) && self.can_reach(self.point(e.ev).0, n.ev.occurrence.at));
+                if anew && self.ending_by(e, l).is_some_and(|(_, f)| matches!(f, Fate::NewValue(_) | Fate::LastUse { .. } | Fate::NewUnused)) && l.issue.is_some_and(|at| self.row_at(at) == e.row) { return None; }
                 // (The iterator of a `for` loop has it as well: only leaving the loop ends it.)
                 let left = self.loop_has(&[l.loan], (self.point(e.ev).0, None)) && !self.exhausted(e.ev);
                 let mut why = match self.ending_by(e, l) {
@@ -1024,7 +1028,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             // A way on can skip the place it is meant for.
             (Some(FactDest::Call(c)), None) if self.callee(to, *c).is_some() => Goal::ArgumentFor(self.callee(to, *c).unwrap_or_default()),
             _ if self.wrapped(e.ev.occurrence.at) || !matches!(e.ev.dest, Some(FactDest::Call(_) | FactDest::Operand(_) | FactDest::Temporary(_))) => Goal::Building,
-            _ => Goal::ThisCall,
+            (Some(FactDest::Call(_)), _) => Goal::ThisCall,
+            _ => Goal::Out,
         }
     }
     /// The value is an argument of a call the source names, on its way to

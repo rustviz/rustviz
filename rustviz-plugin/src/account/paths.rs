@@ -596,6 +596,31 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn exists_at(&self, local: rustc_middle::mir::Local, ev: &Ev) -> bool {
         self.exists(local, Self::site(ev), ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none()))
     }
+    /// This way out of a variable's scope left further up, by the `break`,
+    /// `continue` or `return` its arm ends with: rustc puts its end on the
+    /// closing row all the same.
+    pub(super) fn jumped_out(&self, e: &Event<'_>) -> bool {
+        use crate::row_space::RowOf;
+        let jumps = |x: &rustc_hir::Expr<'_>| matches!(x.kind, ExprKind::Break(..) | ExprKind::Continue(..) | ExprKind::Ret(..));
+        self.steps_of(e.ev).iter().any(|s| {
+            let Step::Arm(a) = s else { return false };
+            let body = match self.tcx.hir_node(a.branch) {
+                Node::Expr(x) => match x.kind {
+                    ExprKind::If(_, then, other) => if a.index == 0 { Some(then) } else { other },
+                    ExprKind::Match(_, arms, MatchSource::Normal) => arms.get(a.index).map(|a| a.body),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(body) = body.filter(|x| self.tcx.end_row_of(x.span.source_callsite()).0 < e.row) else { return false };
+            // (Not for what was made inside the arm.)
+            if e.ev.place.as_ref().and_then(|p| self.declared.get(&p.local)).is_some_and(|id| body.span.contains(self.tcx.hir_span(*id))) { return false; }
+            match body.peel_blocks().kind {
+                ExprKind::Block(b, _) => b.expr.or_else(|| match b.stmts.last()?.kind { rustc_hir::StmtKind::Semi(x) | rustc_hir::StmtKind::Expr(x) => Some(x), _ => None }).is_some_and(jumps),
+                _ => jumps(body.peel_blocks()),
+            }
+        })
+    }
     /// The conditions of the guards that end on this row, as a way's name says them.
     pub(super) fn guards_on(&self, row: usize) -> Vec<String> {
         use crate::row_space::RowOf;

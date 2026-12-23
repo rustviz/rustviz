@@ -233,7 +233,7 @@ def check(path, pages=None, asking=True, text=None, extra=None):
                 if line_mark and w[3] != "bracket": c.k["rows"] = (w[1], w[2])
                 if line_mark and i.endswith("_uninit"): c.k["uninit"] = 1
                 if line_mark and gray: c.k["gray"] = 1      # (the line of a way that passes by the rows between)
-                items.append((i, w, line_mark, c, n))
+                items.append((i, w if c.row is None else (w[0], c.row, c.row, w[3]), line_mark, c, n))
         if extra: items = extra(items)
         # ("When c is true, …" here, "When c is false, …" the same on another row, or in the
         # row's other mark of the same variable: both ways are told.)

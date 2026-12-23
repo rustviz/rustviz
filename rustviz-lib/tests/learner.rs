@@ -801,7 +801,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "drops_unless_sold",
-        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", MayDrop("ticket"))],
+        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", Drops("ticket"))],
         lines: &[NoNotch("ticket", 19)],
         ..PROGRAM
     },
