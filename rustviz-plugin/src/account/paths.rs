@@ -262,20 +262,24 @@ impl<'tcx> Account<'_, 'tcx> {
     /// two said that it has its answer.
     fn on_ways(&self, from: Location, avoid: &[Point], here: &mut dyn FnMut(usize, (usize, usize), Option<(usize, usize, u8)>) -> bool, end: &mut dyn FnMut(BasicBlock, &[BasicBlock]) -> bool) -> bool {
         // (An edge that is stopped at lies behind all of its block.)
-        let stops: Vec<(usize, (usize, usize, u8))> = avoid.iter().filter_map(|p| {
+        let mut stops: Vec<(usize, (usize, usize, u8))> = avoid.iter().filter_map(|p| {
             let (piece, i) = self.pieces().of[p.0.block]?;
             match p.1 { None => Some((piece, (i, p.0.statement_index, 0))), Some(n) => (self.pieces().blocks[piece].get(i + 1) == Some(&n)).then_some((piece, (i, usize::MAX, 1))) }
         }).collect();
+        stops.sort_unstable();
+        let mut edges: Vec<(BasicBlock, BasicBlock)> = avoid.iter().filter_map(|p| Some((p.0.block, p.1?))).collect();
+        edges.sort_unstable();
         let Some((first, begin)) = self.place_in(from) else { return false };
         let mut work = vec![(first, begin)];
-        let mut seen = std::collections::BTreeSet::new();
+        // (Only the first piece can begin in its middle.)
+        let mut seen = vec![false; self.pieces().blocks.len()];
         while let Some((piece, begin)) = work.pop() {
-            if !seen.insert((piece, begin)) { continue; }
-            let stop = stops.iter().filter(|s| s.0 == piece && (s.1.0, s.1.1) >= begin).map(|s| s.1).min();
+            if begin == (0, 0) && std::mem::replace(&mut seen[piece], true) { continue; }
+            let stop = stops.get(stops.partition_point(|s| *s < (piece, (begin.0, begin.1, 0)))).filter(|s| s.0 == piece).map(|s| s.1);
             if here(piece, begin, stop) { return true; }
             if stop.is_some() { continue; }
             let last = *self.pieces().blocks[piece].last().unwrap();
-            let on: Vec<BasicBlock> = self.ways_on(last).iter().copied().filter(|b| !avoid.iter().any(|p| p.0.block == last && p.1 == Some(*b))).collect();
+            let on: Vec<BasicBlock> = self.ways_on(last).iter().copied().filter(|b| edges.binary_search(&(last, *b)).is_err()).collect();
             if end(last, &on) { return true; }
             work.extend(on.into_iter().filter_map(|b| Some((self.pieces().of[b]?.0, (0, 0)))));
         }
