@@ -35,6 +35,21 @@ use common::facts::{Fact::*, How::*};
 use common::figures::{Corpus, Line::*, Program, PROGRAM};
 
 const LEARNER: &[Program] = &[
+    Program {
+        id: "holders_struct_lifetime",
+        note: "the result has the struct's lifetime: self is free again, what its field points to isn't",
+        says: &[("pair@L23:dot", Ends("pair", Shared)), ("self@L15:dot", Borrows("*self", Shared))],
+        must_contain: &[("self@L9:dot", "What the caller gets borrows what self.left points to immutably")],
+        must_not_contain: &[("self@L9:dot", "borrows what self points to"), ("self@L11:dot", "borrows what self points to")],
+        ..PROGRAM
+    },
+    Program {
+        id: "holders_two_fields",
+        note: "both fields have the lifetime: which one keeps the borrow no type says",
+        must_contain: &[("morning@L17:dot", "add_line borrows morning immutably for report.")],
+        must_not_contain: &[("morning@L17:dot", "report.title"), ("report.title@L17-18:line", "morning")],
+        ..PROGRAM
+    },
     // y01–y60: check the first owner in
     // main at its closing brace (nums in y19). In y30, drop(names)
     // has already taken the vector on the previous row.

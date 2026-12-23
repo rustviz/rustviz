@@ -785,3 +785,5 @@ rustviz-plugin/tests/learner/y57.rs
 rustviz-plugin/tests/learner/y58.rs
 rustviz-plugin/tests/learner/y59.rs
 rustviz-plugin/tests/learner/y60.rs
+rustviz-plugin/tests/learner/holders_struct_lifetime.rs
+rustviz-plugin/tests/learner/holders_two_fields.rs
