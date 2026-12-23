@@ -183,16 +183,22 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// The reference, or one made from it, becomes a raw pointer.
     fn becomes_raw(&self, l: Local) -> bool {
-        self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).any(|s| match &s.kind {
-            StatementKind::Assign(a) => match &a.1 {
-                Rvalue::RawPtr(_, p) => p.local == l,
-                Rvalue::Cast(_, op, t) => op.place().is_some_and(|p| p.local == l) && t.is_raw_ptr(),
-                Rvalue::Ref(_, _, p) => p.local == l && a.0.local != l && self.becomes_raw(a.0.local),
-                Rvalue::Use(op, ..) => op.place().is_some_and(|p| p.local == l) && a.0.local != l && a.0.projection.is_empty() && self.becomes_raw(a.0.local),
-                _ => false,
-            },
-            _ => false,
-        })
+        // (In a loop two references can be made from each other.)
+        let (mut met, mut open) = (BTreeSet::from([l]), vec![l]);
+        while let Some(l) = open.pop() {
+            for s in self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements) {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let goes_on = match &a.1 {
+                    Rvalue::RawPtr(_, p) if p.local == l => return true,
+                    Rvalue::Cast(_, op, t) if op.place().is_some_and(|p| p.local == l) && t.is_raw_ptr() => return true,
+                    Rvalue::Ref(_, _, p) => p.local == l,
+                    Rvalue::Use(op, ..) => op.place().is_some_and(|p| p.local == l) && a.0.projection.is_empty(),
+                    _ => false,
+                };
+                if goes_on && met.insert(a.0.local) { open.push(a.0.local); }
+            }
+        }
+        false
     }
     fn library(&self, func: &Operand<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>]) -> Option<rustc_hir::def_id::DefId> {
         let (def, _) = func.const_fn_def()?;

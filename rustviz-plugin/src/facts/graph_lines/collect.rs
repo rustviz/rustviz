@@ -92,6 +92,25 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
     out
 }
 
+/// The edges that lead back to a block the path came through: each loop's way
+/// round. (A `#[loop_match]` can go from any arm to any other. Such a loop has
+/// no one start that all ways in lead through.)
+fn rounds(blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> BTreeSet<(BasicBlock, BasicBlock)> {
+    let mut back = BTreeSet::new();
+    let mut met = BTreeSet::new();
+    for &from in blocks {
+        if !met.insert(from) { continue; }
+        // The path, and what each block on it has still to go to.
+        let mut path = vec![(from, next(from))];
+        while let Some((at, left)) = path.last_mut() {
+            let at = *at;
+            let Some(to) = left.pop() else { path.pop(); continue };
+            if path.iter().any(|p| p.0 == to) { back.insert((at, to)); } else if met.insert(to) { path.push((to, next(to))); }
+        }
+    }
+    back
+}
+
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
@@ -112,6 +131,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     };
     let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
+    let round = rounds(&seen, &next);
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);
@@ -125,8 +145,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let mut begin: BTreeMap<Location, usize> = BTreeMap::new();
     for &bb in &seen {
         let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
-        if incoming.len() > 1 || incoming.iter().any(|&p| doms.dominates(bb, p)) {
-            let from = |back: bool| incoming.iter().copied().filter(move |&p| doms.dominates(bb, p) == back);
+        if incoming.len() > 1 || incoming.iter().any(|&p| round.contains(&(p, bb))) {
+            let from = |back: bool| { let round = &round; incoming.iter().copied().filter(move |&p| round.contains(&(p, bb)) == back) };
             entry.insert(bb, g.nodes.len());
             g.nodes.push(Node { row: places.meet(from(false)).min(last), loop_end: places.round(from(true)).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
         }
@@ -162,7 +182,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             continue;
         }
         for bb in next(loc.block) {
-            edge(&mut g, n, start(bb), doms.dominates(bb, loc.block), SegmentPoint::Edge { from: loc, to: bb.start_location() }, None);
+            edge(&mut g, n, start(bb), round.contains(&(loc.block, bb)), SegmentPoint::Edge { from: loc, to: bb.start_location() }, None);
         }
     }
     for (&bb, &n) in &entry { edge(&mut g, n, into(bb.start_location()), false, SegmentPoint::Before(bb.start_location()), None); }

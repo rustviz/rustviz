@@ -1243,14 +1243,15 @@ fn render_labels_string(
             x_val: column_data.x_val,
             y_val,
             hash: hash.to_string(),
-            name: column_data.name.clone(),
+            // (A static in a trait's function: `<T as Tr>::f::X`.)
+            name: super::statement::escape_xml_attr(&column_data.name),
             title: super::statement::serialize_plain(&column_data.title),
             rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)
                 .stmts(header_segs.get(hash).map_or(&[][..], Vec::as_slice), contract_enabled)),
         };
 
         if column_data.is_ref {
-            let new_name = column_data.name.to_owned() + "<tspan stroke=\"none\">|</tspan>*" + &column_data.name;
+            let new_name = data.name.clone() + "<tspan stroke=\"none\">|</tspan>*" + &data.name;
             data.name = new_name;
         }
 
