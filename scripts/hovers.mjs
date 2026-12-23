@@ -93,6 +93,9 @@ const files = readdirSync(pages).filter(f => /\.(json|z)$/.test(f)).sort().filte
 let texts = 0;
 const all = [];
 await withViewer(helpers, inspect, async evaluate => {
+    // At the right edge the box goes to the left of the pointer, as far off.
+    const gap = await evaluate('(() => { const x = document.documentElement.clientWidth - 50; return x - 200 - placeTooltip({offsetWidth: 200, offsetHeight: 20}, {x, y: 100}).x; })()');
+    if (gap !== 12) all.push(['-', 'box beside the pointer', gap + 'px off'].join('\t'));
     for (const f of files) {
         const raw = readFileSync(join(pages, f));
         const page = JSON.parse(f.endsWith('.z') ? inflateSync(raw) : raw);

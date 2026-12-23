@@ -56,7 +56,7 @@ const ErrorCard: React.FC<ErrorCardProps> = ({ err_string, kind, code = '' }) =>
   if (kind === 'too-large') {
     return (
       <div id="err_card">
-        <p id="err_header">This figure is too large to show</p>
+        <p id="err_header">Too large to show</p>
         <p className="err_intro">{err_string}</p>
       </div>
     );

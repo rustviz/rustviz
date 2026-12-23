@@ -270,7 +270,9 @@ function mousePos(evt, obj) {
 // Gaps between the pointer and the tooltip box, like a native tooltip: by
 // default 12px right of and 16px below the pointer; flipped left its right
 // edge is 12px left of the pointer, flipped up its bottom edge 8px above it.
-const TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
+// (`var`: mdBook's print page has this script once for each chapter, and a
+// second `const` would be an error.)
+var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
 function placeTooltip(tooltip, mouse) {
     const margin = 8;

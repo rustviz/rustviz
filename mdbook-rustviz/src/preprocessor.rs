@@ -319,7 +319,7 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf, to_root: &str, ex_counter
       // `&str`), so escape it and keep its layout. (Its line ends as
       // entities: `process_code_blocks` puts the HTML on one line.)
       format!(
-        "<p><b>Error generating visualization</b></p>\n<pre>{}</pre>",
+        "<p><b>Error generating visualization</b></p>\n<pre style=\"overflow-x: auto\">{}</pre>",
         html_escape(&e.to_string()).replace('\n', "&#10;")
       )
     }
@@ -396,8 +396,10 @@ ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
 				let res = rustviz_handler(&code, assets_dir, &to_root, *ex_counter, &cfg.playground_url, fid.as_deref());
 				*ex_counter += 1;
 				// On one line: an empty one would end the block of HTML, and
-				// in a list each needs its indent.
-				vec![Event::Start(Tag::HtmlBlock), Event::Html(res.replace('\n', " ").into()), Event::End(TagEnd::HtmlBlock)]
+				// in a list each needs its indent. (As a paragraph: after an
+				// `HtmlBlock` no empty line is written, and the next paragraph
+				// would belong to it.)
+				vec![Event::Start(Tag::Paragraph), Event::Html(res.replace('\n', " ").into()), Event::End(TagEnd::Paragraph)]
 			}
 			_ => vec![e],
 		}
@@ -485,13 +487,13 @@ mod tests {
 	#[test]
 	fn a_program_in_a_list_or_a_quote_is_drawn_whole() {
 		for (name, first, then, inside) in [("plain", "", "", ""), ("list", "- ", "  ", "<li>"), ("quote", "> ", "> ", "<blockquote>"), ("both", "> 1. ", ">    ", "<li>")] {
-			let (html, timelines) = chapter(name, "a.md", &format!("{}\nAfter it.\n", block(first, then)));
+			let (html, timelines) = chapter(name, "a.md", &format!("{}\nAfter `it`.\n", block(first, then)));
 			assert_eq!(timelines.len(), 1, "{name}: {html}");
 			assert!(rustviz_lib::mark_text(&timelines[0], "s>t@L4:arrow:move").is_some(), "{name}: {html}");
 			assert!(html.contains(&format!("#code={}\"", base64url(MOVED.as_bytes()))), "{name}: the link has another program: {html}");
 			let figure = html.find("<object").unwrap();
 			assert!(html[..figure].contains(inside), "{name}: {html}");
-			assert!(!html.contains("let t") && html.contains("After it."), "{name}: loose text: {html}");
+			assert!(!html.contains("let t") && html.contains("After <code>it</code>."), "{name}: loose text: {html}");
 			assert!(!html.contains("&lt;div") && !html.contains("&lt;object"), "{name}: the figure is shown as text: {html}");
 		}
 	}
@@ -511,8 +513,9 @@ mod tests {
 	fn an_error_stays_in_its_box() {
 		for (first, then) in [("", ""), ("- ", "  ")] {
 			let block = block(first, then).replace("let t = s;", "let t = s; drop(s);");
-			let (html, _) = chapter("error", "a.md", &block);
-			let (_, rest) = html.split_once("<pre>").unwrap_or_else(|| panic!("{html}"));
+			let (html, _) = chapter("error", "a.md", &format!("{block}\nAfter `it`.\n"));
+			assert!(html.contains("After <code>it</code>."), "{html}");
+			let (_, rest) = html.split_once("<pre style=\"overflow-x: auto\">").unwrap_or_else(|| panic!("{html}"));
 			let (shown, _) = rest.split_once("</pre>").unwrap();
 			assert!(shown.contains("error[E0382]") && shown.contains("rustc --explain E0382"), "{html}");
 			assert!(!shown.contains("<p>") && !shown.contains("<code"), "{html}");
