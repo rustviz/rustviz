@@ -38,6 +38,7 @@ def held(J, body, at):
 def tell(J, A, c, body, line):
     Answer, OK, NO, OPEN = A
     here = [m for m in made(J, body) if m[1]["s"][0] <= line <= m[1]["s"][2]]
+    if c.kind == "holder": c = type(c)("closure", "borrows", c.sentence, (), x=c.k["x"], how=c.k["how"])      # ("The closure borrows s immutably", beside its body)
     if c.form == "does": return _does(J, A, c, body, line, here)
     if not here: return Answer(OPEN, "rustc's code makes no closure on this line")
     if c.form == "made": return Answer(OK)

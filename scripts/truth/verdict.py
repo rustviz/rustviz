@@ -108,11 +108,13 @@ class Program:
             here = [x for x in mine if x[2] <= line and x[3][0] <= line <= x[3][1]] or [x for x in mine if x[2] <= line] or mine
             last = max((x[2], x[4]) for x in here)
             mine = [x for x in here if (x[2], x[4]) == last]
+        # (Two variables of one name: the page says which it means, if its words fit it.)
+        meant = getattr(label, "place", None)
+        meant = meant and {(x[2], x[4]) for x in body.names if x[0] == root and x[1][0] == meant[0] and decl in (None, x[2])}
+        if meant: mine = [x for x in body.names if x[0] == root and (x[2], x[4]) in meant]
         if not mine: return [], f"no {label} found"
         # (An or-pattern or a guard gives one name several places.)
         roots = {x[1] for x in mine}
-        # (Two variables of one name: the page says which it means, if its words fit it.)
-        if getattr(label, "place", None) and len(roots) > 1: roots = {r for r in roots if r[0] == label.place[0]} or roots
         tail = want[len(stars) + len(root):]
         out = set()
         for q in body.by_name.get(want, ()):
@@ -192,14 +194,16 @@ class Program:
         body._flow["exits"] = out
         return out
 
-    def silent(self, body, at, m):
+    def silent(self, body, at, m): return self.jumps(body, at, m)[:2]
+
+    def jumps(self, body, at, m):
         """`if c { continue; }`: rustc writes no step for the block, its way goes
-        from the branch right to the ends of scopes. (line, end of the loop)"""
+        from the branch right to the ends of scopes. (line, end of the loop, the block)"""
         src, o = self.src, self.off(body, at)
         # `let … else`: hidden values are dropped before the `else` block, rustc writes this drop at the `;`.
         for x in fork.tests(src):
             if x.kind == "else" and x.at <= o < x.body[0] and x.body[0] <= self.first_off(body, m) < x.body[1]:
-                return src.clean.count("\n", 0, x.ops[0][1] - len(src.clean[x.ops[0][0]:x.ops[0][1]]) + len(src.clean[x.ops[0][0]:x.ops[0][1]].rstrip())) + 1, x.end
+                return src.clean.count("\n", 0, x.ops[0][1] - len(src.clean[x.ops[0][0]:x.ops[0][1]]) + len(src.clean[x.ops[0][0]:x.ops[0][1]].rstrip())) + 1, x.end, x.body
         if not hasattr(src, "_silent"):
             src._silent = [(x, w, leg) for x in fork.tests(src) if x.kind == "if" for leg in (x.body, x.other) if leg for w in [re.fullmatch(r"\{\s*(return|break|continue)\b[^;{}]*;?\s*\}", src.clean[leg[0]:leg[1]])] if w]
         beside = [self.first_off(body, e) for e in body.edges(at[0]) if e != m]
@@ -216,17 +220,22 @@ class Program:
                     if len(e) != 1: break
                     q = (e[0], 0); continue
                 s = body.steps(q[0])[q[1]]
-                if s["k"] == "assign" and s["s"][:2] == s["s"][2:4] and src.offset(*s["s"][:2]) == leg[1]: return None, None      # (the way past it)
-                if s["k"] not in ("dead", "drop", "nop", "live", "goto", "fake"): return None, None
+                if s["k"] == "assign" and s["s"][:2] == s["s"][2:4] and src.offset(*s["s"][:2]) == leg[1]: return None, None, None      # (the way past it)
+                if s["k"] not in ("dead", "drop", "nop", "live", "goto", "fake"): return None, None, None
                 if s["k"] in ("dead", "drop") and src.offset(*s["s"][2:4]) > x.end:
                     a = leg[0] + w.start(1)
                     row = src.clean.count("\n", 0, a) + 1
-                    if w[1] == "return": return row, -1
+                    if w[1] == "return": return row, -1, leg
                     name = re.match(r"\w+\s+('\w+)", src.clean[a:])
                     loop = next((b for b in reversed(src.blocks) if b[0] < a < b[1] and b[2] == "block" and re.search(rf"{name[1]}\s*:" if name else r"\b(for|while|loop)\b", re.split(r"[;{}]", src.clean[:b[0]])[-1])), None)
-                    return row, loop[1] if loop else -1
+                    return row, loop[1] if loop else -1, leg
                 q = (q[0], q[1] + 1)
-        return None, None
+        # (`let … else { continue; }`: no step at all is left of the block.)
+        for x in fork.tests(src):
+            if x.kind != "else" or not x.at <= o < x.body[0] or not re.fullmatch(r"\{\s*(return|break|continue)\b[^;{}]*;?\s*\}", src.clean[x.body[0]:x.body[1]]): continue
+            if any(x.at <= self.first_off(body, e) < x.body[1] for e in body.edges(at[0]) if e != m) and not x.at <= self.first_off(body, m) < x.body[1]:
+                return None, None, x.body
+        return None, None, None
 
     def first_off(self, body, b):
         """Where in the source the first step from block b on stands that isn't the end of a scope."""
@@ -282,6 +291,49 @@ class Program:
                     todo.append((m, 0, w and (*w[:2], (m, 0) if w[3] and one else (b, i + 1) if w[2] is None else w[2], w[3] and one, w[4], w[5] or (b, m) in body.back)))
         body._flow["pairs"] = out
         return out
+
+    def way(self, body, a, b, n):
+        """The points at the gap behind line n of the ways that go from row a to
+        row b (one lane, beside others). One point for each way that differs."""
+        key = ("way", a, b)
+        if key not in body._flow:
+            by, out, seen = collections.defaultdict(list), [], set()
+            def ends(x):
+                # (`let r = match … { … };`: r gets its value where the statement ends.)
+                s = body.steps(x[3][0])[x[3][1]]["s"]
+                k = max([k for lo, hi, k in body.lets if (lo[0], lo[1]) <= (s[0], s[1]) and (s[2], s[3]) <= (hi[0], hi[1])], default=0)
+                return (*x[:4], (x[4][0], max(x[4][1], k)), *x[5:])
+            pairs = [ends(x) for x in self.pairs(body)]
+            for x in pairs: by[x[0]].append(x)
+            # From a step on row a itself, if there is one; else what crosses it.
+            todo = [x for x in pairs if x[0] and x[1][0] <= a and (x[4][1] > a or x[6])]
+            todo = [x for x in todo if x[1][1] == a and x[1][0] == a] or [x for x in todo if x[1][1] == a] or [x for x in todo if x[1][1] <= a or x[1][0] == a] or todo
+            while todo:
+                x = todo.pop()
+                if x in seen: continue
+                seen.add(x); out.append(x)
+                if a <= x[4][1] < b and not x[6]: todo += by[x[3]]
+            # Only what gets to b (or behind it), not what turns off before.
+            good, more = {x for x in out if x[4][1] >= b or x[6]}, True
+            while more:
+                more = {x for x in out if x not in good and any(y in good for y in by[x[3]])}
+                good |= more
+            body._flow[key] = good
+        got = [x for x in body._flow[key] if x[1][1] <= n and (n < x[4][1] or x[6])] or [x for x in body._flow[key] if x[1][0] <= n < x[4][1]]
+        return sorted({x[2] or x[3] for x in got if body.sees(x[2] or x[3])})
+
+    def straight(self, body, a, b):
+        """A way goes from row a to row b without a step between."""
+        return any(x[0] and x[0][0] in moves.taken(body) and x[1][0] <= a <= x[1][1] and (x[4][1] >= b or x[6]) for x in self.pairs(body))
+
+    def onward(self, body, n):
+        """Where the ways stand right behind the steps of row n."""
+        got = [x for x in self.pairs(body) if x[0] and x[1][0] <= n <= x[1][1] and not x[4] == x[1]]
+        small = min((x[1][1] - x[1][0] for x in got), default=0)
+        got = sorted({x[2] or x[3] for x in got if x[1][1] - x[1][0] == small})
+        # (`let r = if c {`: r gets its value where the statement ends, not here.)
+        ahead = {q: until.after(body, [q], False) for q in got} if len(got) > 1 else {}
+        return [q for q in got if not any(o != q and q in ahead[o] for o in ahead)]
 
     def leg(self, body, n, leg, legs, head=None):
         """The points of one arm's lane at this gap: the lane runs beside the
@@ -360,7 +412,7 @@ class Program:
                 if not body.way.loop: on = {q for q in on if body.tags[q] in body.view and body.row(body.steps(q[0])[q[1]])[0] == n}
                 go = {q for b, i in on for q in ([(b, i + 1)] if i + 1 < len(body.steps(b)) else [(m, 0) for m in body.edges(b)])}
                 sure = fork.first_seen(body, {q for q in go if body.tags[q] in body.view and not (any(body.tags[p] == body.tags[q] for p in on) if body.way.loop else q in on)})
-            still = set() if sure else {p for p in {*pts, *until.on_line(body, n)} if body.tags[p] in (None, "T")}
+            still = set() if sure else {p for p in {*pts, *until.on_line(body, n)} if fork.still_open(body, p)}
             res = body._flow[key] = (sorted(sure | fork.first_seen(body, still)), split)
             return res
         return self.all_points(body, n)
@@ -629,10 +681,13 @@ class Judge:
     def usable(self, body, ps, at):
         """(set of statuses on real ways, on all ways rustc counts, loans)"""
         real, never = set(), set()
-        for p in ps:
-            for q in at:
-                real |= body.status(p).get(q, set())
-                never |= body.status(p, True).get(q, set())
+        # (A guard behind `a | b` is there once for each: its variables too.)
+        decl = {n[1][0]: (n[0], n[2], n[4]) for n in body.names}
+        twin = len({p[0] for p in ps}) > 1 and len({decl.get(p[0]) for p in ps}) == 1
+        for q in at:
+            got = [(body.status(p).get(q, set()), body.status(p, True).get(q, set())) for p in ps]
+            if twin: got = [g for g in got if any(s[0] not in ("none", "gone") for s in g[1])] or got
+            for r, n in got: real |= r; never |= n
         inforce = loans_of(body, ps) & self.force(body, at)
         return real, never, inforce
 
@@ -652,7 +707,7 @@ class Judge:
         if f in ("partly", "gone", "moved") and real: never = real
         bare = all(has(s) for s in never)
         if f == "value":
-            if not bare:
+            if not bare and not c.k.get("beside"):
                 return Answer(NO, f"{x} {off(never)}" + (" on a path here" if any(has(s) for s in never) else ""), cause="paths" if any(has(s) for s in never) else "state")
             if c.k.get("t") and self.moves.typed(body, ps, c.k["t"], line) is False:
                 return Answer(NO, f"{x} is a `{moves.kind_of(moves.part_type(body.locals[ps[0][0]]['ety'], ps[0][1]) or '')}`, not a {c.k['t']}", cause="type")
@@ -801,12 +856,14 @@ class Judge:
             if a.v == OK and w.without:
                 b, theirs = ask(fork.view(u, w.without), strict="1")
                 # (`if c { f(a) } else { f(b) }`: the other side's call is another call.)
-                a.both = b.v == OK and not (mine and theirs and not mine & theirs) and not self.own_ends(c, u, w, line)
+                # ("True without it too" is only said if the very same step, on ways with and without it, shows it.)
+                here = lambda side: {(u.orig[p[0]], p[1]) for p in self.p.points(fork.view(u, side), line)[0]}
+                a.both = b.v == OK and b.why != until.JUMP and bool(mine & theirs if mine or theirs else here(w.with_) & here(w.without)) and not self.own_ends(c, u, w, line)
                 if a.both and not c.paired and not getattr(c, "told", False) and not self.goes_on(c, w, line) and c.form not in ("back", "late"): a.also = True      # (see `only`)
             elif a.v == NO:
                 b = w.without and tell(c.bare(), fork.view(u, w.without))
                 a = Answer(NO, a.why + ("; it is true the other way round" if b and b.v == OK else ""), a.way, "condition" if b and b.v == OK else a.cause)
-            elif a.why.startswith("no way passes here") and any(u.tags[p] in ("Y", "N", "O") for p in self.p.all_points(u, line)[0]):
+            elif a.why.startswith("no way passes here") and any(u.tags[p] not in (None, "T") for p in self.p.all_points(u, line)[0]):
                 a = Answer(NO, "no way with this condition comes here", cause="condition")
                 if c.form == "scope" and w.loop and any(self.p.src.clean.count("\n", 0, z - 1) + 1 == line for _, z in w.yes): return tell(c.bare(), body)      # (every pass goes on before)
             elif w.without and not c.paired and c.form != "back" and tell(c.bare(strict="1"), fork.view(u, w.without)).v == OK:
@@ -1068,6 +1125,23 @@ class Judge:
     def at_gap(self, c, body, line):
         if c.kind == "path": return paths.tell(self, (Answer, OK, NO, OPEN), c, body, line)
         if c.kind == "closure": return closures.tell(self, (Answer, OK, NO, OPEN), c, body, line)
+        if c.form == "closure":
+            # (Beside a closure's body: the closures around this row, the innermost last.)
+            got = [closures.tell(self, (Answer, OK, NO, OPEN), c, b, line) for b in self.p.bodies for m in closures.made(self, b) if m[1]["s"][0] <= line <= m[1]["s"][2]]
+            if got: return next((a for a in got if a.v == OK), next((a for a in got if a.v == OPEN), got[0]))
+        lane = c.k.get("lane")
+        if lane and line in lane[2]:
+            # Beside other lines of the same variable: one of the ways from a to b.
+            got = []
+            for p in self.p.way(body, lane[0], lane[1], line):
+                c.k["way"] = [p]
+                got.append(self.at_points(c, body, line))
+                del c.k["way"]
+            if got and all(a.v == got[0].v for a in got): return got[0]
+            if got and {a.v for a in got} == {OK, OPEN}: return next(a for a in got if a.v == OPEN)
+            a = self.at_points(c, body, line) if c.k.get("leg") else None
+            if a and a.v == OK: return a
+            return Answer(OPEN, f"several ways lead from L{lane[0]} to L{lane[1]}, and it isn't true of all" if got else f"rustc's code has no way of its own from L{lane[0]} to L{lane[1]}")
         a = self.at_points(c, body, line)
         if a.v == NO and c.k.get("arm") and not (c.k.get("leg") and (self.p.leg(body, line, *c.k["leg"]) or c.k["leg"][1] and self.p.in_leg(line, c.k["leg"]))):
             # An arm's lane, and the page doesn't say whose: "no" only if no arm fits.
@@ -1083,6 +1157,7 @@ class Judge:
         points, split = self.p.points(body, line)
         mine = c.k.get("leg") and self.p.leg(body, line, *c.k["leg"])
         if mine and body.view is not None: mine = [p for p in mine if body.tags[p] in body.view]; points = mine
+        if c.k.get("way"): mine = c.k["way"]
         if mine: points = mine
         if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
         inner = self.p.bodies_at(line)

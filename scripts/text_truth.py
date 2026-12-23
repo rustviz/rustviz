@@ -186,6 +186,14 @@ def check(path, page=None, asking=True, text=None, extra=None):
             for spot, h in twin[test(c), w[1]]: marks_of[spot].add(h)
             c.told = c.told or any(len(hs) > 1 for hs in marks_of.values())
             c.later = plain[c.k.get("x"), c.k.get("how"), home(w)]
+        # A line beside other lines of the same variable: only one of the ways there.
+        drawn = collections.defaultdict(set)
+        for i, w, lm, *_ in items:
+            if lm and w[3] != "bracket": drawn[re.sub(r"@L\d.*", "", i)].add((i, w[1], w[2]))
+        for i, w, lm, c, n in items:
+            if lm and w[3] != "bracket":
+                beside = {g for g in range(w[1], w[2]) for j, a, b in drawn[re.sub(r"@L\d.*", "", i)] if j != i and a <= g < b}
+                if beside: c.k["lane"] = (w[1], w[2], beside)
         rows = collections.Counter((w[0], w[1], w[3]) for i, w in {(i, w) for i, w, lm, *_ in items if lm})
         answers = {}
         judge = verdict.Judge(prog, None)
@@ -258,7 +266,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                         if w[3] == "branch_line" and a.cause == "state": a.cause = "paths"      # (true before the arms part)
                         if ok and a.cause == "state": a.cause = "stretch"
                         twins = rows[w[0], w[1], w[3]] > 1 and not (c.k.get("leg") and prog.leg(body, g, *c.k["leg"]))
-                        if twins and (ok or a.cause == "paths"): a = verdict.Answer("undecided", "two lanes on one row: which way is meant isn't written on the page")
+                        if twins and "lane" not in c.k and (ok or a.cause == "paths"): a = verdict.Answer("undecided", "two lanes on one row: which way is meant isn't written on the page")
                     elif ok:
                         a = next((x for _, x in ok if not getattr(x, "also", False)), ok[0][1])
                         if any(x.way in ("asked", "both") for _, x in ok): a.way = "both" if any(x.way == "both" for _, x in ok) else "asked"

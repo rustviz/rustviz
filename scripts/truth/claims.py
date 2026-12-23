@@ -126,6 +126,7 @@ def one(t, v, ctx):
     if t == "Moves":
         ctx["moved"] = n("what")
         where = tagged(v["to"])[0]
+        ctx["into"] = to(v["to"]) if where == "Place" else None
         if where == "Match": return q("move", "taken", x=n("what"))
         if where == "Building": return q("move", "building", x=n("what"), how="moves")
         if where == "DropHere": return q("move", "dropcall", x=n("what"))
@@ -135,9 +136,9 @@ def one(t, v, ctx):
         y = "the caller" if "Caller" in t else "the closure" if t == "CopiedIntoClosure" else n("to")
         return q("move", "moves", x=n("what"), y=y, how="copied")
     if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied")
-    if t == "Goes": ctx["moved"] = n("what"); return q("move", "moves", x=n("what"), y=n("to"), how="copied" if v["copied"] else "moves")
-    if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"))
-    if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"))
+    if t == "Goes": ctx["moved"], ctx["into"] = n("what"), n("to"); return q("move", "moves", x=n("what"), y=n("to"), how="copied" if v["copied"] else "moves")
+    if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"), into=n("whole"))
+    if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"), into=ctx.get("into"))
     if t == "OnlyTheReference": return q("reason", "onlyref", x=ctx.get("moved"))
     if t == "CantUseAfter": return q("state", "gonewhole" if v["whole"] else "gone", x=n("what"))
     if t == "Reads": return q("reason", "reads", x=n("what"), only=v["only"])

@@ -124,6 +124,11 @@ def follow(body, at, depth=0, via=None):
     return out | onward(body, to, at, depth)
 
 
+def bare(p):
+    """A place without its steps through references and boxes."""
+    return (p[0], tuple(e for e in p[1] if e != "*" and not e.startswith("@")))
+
+
 def onward(body, to, at, depth=0):
     if to[0] == 0: return {("caller",)}
     if body.shown(to): return {("var", to)}
@@ -146,34 +151,39 @@ def onward(body, to, at, depth=0):
     return out
 
 
-def origin(body, at, depth=0):
-    """Where the value this step stores comes from."""
+def origin(body, at, depth=0, whole=False):
+    """Where the value this step stores comes from. whole: also what `?` hands on,
+    and the elements of an array or a tuple."""
     st = body.steps(at[0])[at[1]]
-    if st["k"] == "call": return {("call", st["f"], at)}
+    if st["k"] == "call":
+        out = {("call", st["f"], at)}
+        if whole and tail(st["f"]) == "branch" and depth < 12: out |= set().union(*[behind(body, tup(o[1]), at, depth, True) for o in st["ops"] if o[0] != "const"])
+        return out
     v = st["v"]
     if v["r"] == "agg":
         out = {("closure",) if v["what"] == "closure" else ("built", v["what"].lstrip("@"))}
+        if whole and v["what"] in ("", "array", "tuple") and depth < 12: out |= set().union(*[behind(body, tup(o[1]), at, depth, True) for o in v["ops"] if o[0] != "const" and not body.shown(tup(o[1]))])
     elif v["r"] in ("use", "cast"):
         if v["ops"][0][0] == "const": return {("const", v["ops"][0][1])}
         out = set()
         for o in v["ops"]:
             p = tup(o[1])
             if body.shown(p): out.add(("var", p, o[0]))
-            else: out |= behind(body, p, at, depth)
+            else: out |= behind(body, p, at, depth, whole)
     elif v["r"] == "ref":
         p = tup(v["p"])
         out = {("ref", p)}
-        if not body.shown(p): out |= behind(body, p, at, depth)
+        if not body.shown(p): out |= behind(body, p, at, depth, whole)
     else: out = {("op",)}
     return out
 
 
-def behind(body, p, at, depth):
+def behind(body, p, at, depth, whole=False):
     if depth > 12: return set()
     out = set()
     for b in body.real:
         for i, st in enumerate(body.steps(b)):
-            if st.get("to") and st["to"][0] == p[0] and st["k"] in ("assign", "call") and (b, i) != at: out |= origin(body, (b, i), depth + 1)
+            if st.get("to") and st["to"][0] == p[0] and st["k"] in ("assign", "call") and (b, i) != at: out |= origin(body, (b, i), depth + 1, whole)
     return out
 
 
@@ -193,7 +203,7 @@ class Moves:
         if not f: return self.open("no way to decide this yet")
         if body.view is not None:
             sure = {body.tags[at] for at, st in steps(body, line, False, True) if body.tags[at] not in (None, "T") and st["k"] not in (("nop", "goto") if c.kind == "drop" else ("dead", "drop", "nop", "goto", "fake"))}
-            if sure and not sure & body.view and not (body.way.loop and self.p.points(body, line)[0]) or not steps(body, line) and not self.p.points(body, line)[0]: return self.open("no way passes here")
+            if sure and not sure & body.view and not ((body.way.loop or c.kind == "reason") and self.p.points(body, line)[0]) or not steps(body, line) and not self.p.points(body, line)[0]: return self.open("no way passes here")
         if c.kind == "drop" and not steps(body, line, False): return self.open("no step of its own on this line")
         if body.view is None and c.kind == "drop" and c.k.get("x"):
             # At the brace that ends an `if let`: its names were never bound on the other way.
@@ -255,9 +265,10 @@ class Moves:
         if y == "the closure": return "closure" in kinds or any(re.search(r"::call(_mut|_once)?$", d[1]) for d in calls)
         if y in ("the for loop", "the loop"): return any("into_iter" in d[1] for d in calls) or ("var" in kinds and None)
         if y == "this call": return bool(calls)
+        if y == "the ?": return any(tail(d[1]) == "branch" for d in calls)
         if re.match(r"the \S+ operator$", y): return "op" in kinds or any(re.search(OPS, d[1]) for d in calls)
         ps = self.find(body, y, line) if re.match(r"[*(A-Za-z_]", y) and "::" not in y and not y.endswith("!") else []
-        if ps and same: ps = sorted({q for n, q, *_ in body.names if n == y})
+        if same: ps = sorted({q for n, q, *_ in body.names if n == re.sub("[₀-₉]+| from L.*", "", y)}) or ps
         if ps and any(d[0] == "var" and (prefix(p, d[1]) or prefix(d[1], p)) for d in dests for p in ps): return True
         # (`f(x)` where f is a variable: the closure is the first operand of the call.)
         for d in calls:
@@ -360,7 +371,7 @@ class Moves:
         if self.typed(body, ps, k.get("t"), line) is False: return self.no(f"{y} is a `{kind_of(self.local(body, ps)['ety'])}`, not a {k['t']}", "type")
         if f:
             seen = set()
-            for at, _ in ws: seen |= origin(body, at)
+            for at, _ in ws: seen |= origin(body, at, whole=True)
             calls = {tail(d[1]) for d in seen if d[0] == "call"}
             if self.find(body, f, line):
                 who = [self.callee(body, d[2], body.steps(d[2][0])[d[2][1]]) for d in seen if d[0] == "call"]
@@ -378,7 +389,8 @@ class Moves:
         if k["why"] == "to" and k["y"] != "the caller" and self.find(body, k["y"], line) and "::" not in k["y"]: 
             a = self.gets(c, body, line, k["f"])
             if a.v != self.NO: return a
-            if not k.get("into"): return a
+            # (`match parse(s) { Ok(n) => …`: n gets it on another row.)
+            if not k.get("into") and (a.cause != "act" or not any(st["k"] == "call" and tail(st["f"]) == tail(k["f"]) and self.matches(body, onward(body, tup(st["to"]), at), k["y"], line, True) for at, st in steps(body, line))): return a
         got = [(at, st) for at, st in steps(body, line) if st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or k["f"].endswith("!") and st["s"][4] or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"]) or st["fop"][0] != "const" or re.search(r"::call(_mut|_once)?$", st["f"]))]
         if not got: return self.open(f"no call of {k['f']} in rustc's code") if k["f"].endswith("!") or re.match(r"\W|the ", k["f"]) or self.elsewhere(body, "", line) else self.no(f"{k['f']} isn't called on L{line}", "act")
         if k["why"] == "temporary":
@@ -387,7 +399,7 @@ class Moves:
         seen = set()
         for at, st in got: seen |= onward(body, tup(st["to"]), at); self.hit.add(at)
         y = "the caller" if k["why"] == "caller" else k["y"]
-        fit = self.matches(body, seen, y, line)
+        fit = self.matches(body, seen, y, line, k["why"] == "to")
         if fit and k["why"] == "to" and k.get("t"):
             made = [is_type(self.p.src, body.locals[st["to"][0]]["ety"], k["t"]) for _, st in got if not st["to"][1]]
             if made and all(m is False for m in made): return self.no(f"{k['f']} returns a `{kind_of(body.locals[got[0][1]['to'][0]]['ety'])}`, not a {k['t']}", "type")
@@ -448,7 +460,8 @@ class Moves:
         x, ps = c.k.get("it"), self.find(body, c.k["y"], line)
         qs = x and self.find(body, x, line)
         if not ps or not qs: return self.open("what it goes with isn't clear")
-        if not any(prefix(q, p) for p in ps for q in qs): return self.no(f"{c.k['y']} is no part of {x}", "part")
+        if c.k.get("into"): qs = qs + self.find(body, c.k["into"], line)      # ("pair is copied to copy, and copy.1 with it")
+        if not any(prefix(bare(q), bare(p)) for p in ps for q in qs): return self.no(f"{c.k['y']} is no part of {x}", "part")
         return self.yes()
 
     def param(self, c, body, ps, line):
@@ -897,6 +910,7 @@ class Moves:
         again = [until.used_again(body, p, [at], anew) for at in pts for p in ps]
         again = [a for a in again if a]
         if not again: return self.yes()
+        if not any(until.used_again(body, p, [at], anew, None, False) for at in pts for p in ps): return self.open("only `let _ = …` names it again, which reads nothing")
         return self.no(f"{c.k['x']} is used again on L{again[0]}" + ("" if len(again) == len(pts) * len(ps) else ", on one of the ways"), "state" if len(again) == len(pts) * len(ps) else "paths")
 
     # -- a sentence that names no change -------------------------------------
@@ -936,8 +950,34 @@ class Moves:
         return self.yes() if ext == bool(c.k.get("outside")) else self.no(f"{c.k['x']} is {'' if ext else 'not '}from outside the program", "scope")
 
     def reason_never(self, c, body, line):
-        on = [at for at, st in steps(body.whole, line, False) if st["k"] not in ("nop", "goto", "live", "dead")]
+        b = body.whole
+        on = [at for at, st in steps(b, line, False) if st["k"] not in ("nop", "goto", "live", "dead", "return")]
+        if c.k.get("lane"):
+            # A lane: does any way of the program go from its first row to its last?
+            a, z, _ = c.k["lane"]
+            return self.open("some way of the program goes from its first row to its last: maybe another lane's") if self.p.straight(b, a, z) else self.yes()
+        if on and all(at[0] not in taken(b) for at in on): return self.yes("the test before it is a constant")
         return self.no("a program can come to this line", "act") if on else self.yes()
+
+
+def taken(body):
+    """The blocks a program can come to if a test of a constant (`if true`) goes
+    only the one way. (rustc's borrow check follows both.)"""
+    if "taken" not in body._flow:
+        seen, todo = set(), [0]
+        while todo:
+            b = todo.pop()
+            if b in seen: continue
+            seen.add(b)
+            t, go = body.blocks[b]["t"], body.edges(b)
+            if t["k"] == "switch":
+                v = t["on"][1] if t["on"][0] == "const" else next((st["v"]["ops"][0][1] for st in reversed(body.blocks[b]["st"]) if st["k"] == "assign" and st["to"] == t["on"][1] and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const"), None)
+                if v in ("const true", "const false"):
+                    to = next((n for x, n in t["vals"] if str(x) == ("1" if v == "const true" else "0")), t.get("otherwise"))
+                    if to in go: go = [to]
+            todo += go
+        body._flow["taken"] = seen
+    return body._flow["taken"]
 
 
 def index(p): return (p[0], tuple("[]" if s.startswith("[") else s for s in p[1]))

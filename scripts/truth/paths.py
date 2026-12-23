@@ -93,14 +93,22 @@ def _next(J, A, c, body, line):
     x, l, want = c.k["x"], c.k.get("l"), c.k["does"]
     ps, why = J.p.find(body, x, line)
     if not ps: return Answer(OPEN, why)
-    at = J.p.points(body, line)[0]
+    # (Right behind what this row does; "After the loop, …": told of a way further on.)
+    go = J.p.onward(body, line)
+    if body.view is not None: go = sorted({p for p in go if body.tags[p] in body.view} | fork.first_seen(body, [p for p in go if body.tags[p] in (None, "T")]))
+    at = go or J.p.points(body, line)[0] or J.p.onward(body, line) or J.p.all_points(body, line)[0]
     if not at: return Answer(OPEN, "no way passes here")
     rows = [l] if l else range(body.lo, body.hi + 1)
     on = {q for n in rows for q, st in moves.steps(body, n) if want in does(J, body, ps, st)}
     if not on:
         if J.moves.elsewhere(body, x, l or line) or any(J.p.src.closure_at(n) for n in rows): return Answer(OPEN, "inside a closure")
         return Answer(NO, f"{x} {DOES[want].replace('is ', 'isn’t ', 1) if want not in ('Moves', 'Gets') else {'Moves': 'doesn’t move', 'Gets': 'gets no new value'}[want]}" + (f" on L{l}" if l else ""), cause="act")
+    if l is None and any(q in on for q, _ in moves.steps(body, line, False)): return Answer(OK)
     ways = until.after(body, at)
+    if not on & ways and l in (None, line):
+        # ("s is dropped", told of this very row)
+        at = sorted(until.entering(J.p, body, line)) or at
+        ways = until.after(body, at)
     if not on & ways: return Answer(NO, f"no way from here comes to L{l}" if l else f"no way from here where {x} {DOES[want]}", cause="paths")
     if c.k.get("sure"):
         # Every way on from here has it, or goes round for ever.
@@ -111,6 +119,7 @@ def _next(J, A, c, body, line):
             seen.add(q)
             steps = body.steps(q[0])
             if q[1] < len(steps):
+                if body.view is not None and body.tags[q] not in body.view: continue      # (not a way with this condition)
                 if steps[q[1]]["k"] == "return" or steps[q[1]]["k"] in ("dead", "live") and any(steps[q[1]]["l"] == p[0] for p in ps):
                     return Answer(NO, f"on some of the ways from here only" + (f": not every one comes to L{l}" if l else ""), cause="paths")
                 todo.append((q[0], q[1] + 1))
