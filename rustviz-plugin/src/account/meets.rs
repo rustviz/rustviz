@@ -56,6 +56,20 @@ fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m 
 }
 
 impl Account<'_, '_> {
+    /// What broke the loans its value would need, as the mark has it: the last
+    /// thing done to what it borrows before this row's end.
+    pub(super) fn broken_by(&self, because: &[crate::facts::marks::Because], p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
+        let done = because.iter().filter_map(|b| {
+            let l = self.loan(b.loan)?;
+            let (of, by) = (l.lender_place.as_ref()?, b.against?);
+            let e = self.events.iter().find(|e| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of)))?;
+            Some((e.row, l, e, self.next(e, of)?))
+        });
+        let (at, l, e, does) = done.max_by_key(|d| d.0)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+    }
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
     fn barred(&self, p: &PlaceId, name: &str, row: usize, here: bool) -> Option<Claim> {
@@ -126,7 +140,8 @@ impl Account<'_, '_> {
                 else if p.projection.contains(&EndProjection::Deref) { vec![Claim::OnlyThisEnds { what: whole }.into(), Claim::BelongsTo { what, whole: None }.into()] }
                 else { vec![Claim::PartOutOfScope { what, whole }.into()] });
         }
-        let junction = self.junction(m).unwrap_or_default();
+        let one = if let [(_, t)] = below { Some(*t) } else { None };
+        let junction = self.junction(m, one).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
         if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // The value isn't needed on the way on, or its scope ends there.
@@ -153,10 +168,11 @@ impl Account<'_, '_> {
         let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
         if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
-        if above.iter().all(|(_, t)| t == now) { return None; }
+        if above.iter().all(|(_, t)| *t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
         let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
-        if above.len() > 1 && !back { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
+        if back { return Some(vec![Claim::NotBorrowedAfter { of: vec![self.in_words(p, self.told(column))] }.into()]); }
+        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         let line = self.line(row)?;
         let mut claims = plain(now).into_iter();
         let first = claims.next()?;
@@ -176,7 +192,9 @@ impl Account<'_, '_> {
         !self.reached(from, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block))
     }
 
-    fn junction(&self, m: &Mark) -> Option<Text> {
+    /// `below`: what the one line below the dot says. It holds from here on, so the
+    /// dot says it too and asks nothing again.
+    fn junction(&self, m: &Mark, below: Option<&Text>) -> Option<Text> {
         let p = m.column()?.places.first()?;
         let name = Name::of(p, self.told(m.column()?));
         let (row, end) = m.rows.map(|(a, b)| (a.0, b.0 + 1))?;
@@ -191,7 +209,7 @@ impl Account<'_, '_> {
             while !dom.dominates(a, b) { let Some(up) = dom.immediate_dominator(a) else { break }; a = up; }
             a
         })?;
-        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).map_or(vec![], |claims| std::iter::once(Claim::PathsMeet).chain(claims).map(Sentence::from).collect());
+        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).and(below).filter(|t| !t.is_empty()).map_or(vec![], |t| std::iter::once(Claim::PathsMeet.into()).chain(t.iter().cloned()).collect());
         let parts = self.where_paths_part(p, row);
         if !parts.is_empty() { text.push(Claim::PathsPart.into()); text.extend(parts); }
         Some(text)
@@ -250,7 +268,7 @@ impl Account<'_, '_> {
     /// What holds behind the dot, if the paths into it differ in that.
     fn where_paths_meet(&self, first: BasicBlock, on: &[Location], p: &PlaceId, name: &str, row: usize, end: usize) -> Option<Vec<Claim>> {
         let into = self.meeting(first, on, row)?;
-        let at = |spot: Spot| self.state(None, p, name, row, Some(spot), end);
+        let at = |spot: Spot| self.state(Default::default(), p, name, row, Some(spot), end);
         let mut ways = self.preds(into).into_iter().map(|b| at((self.body.terminator_loc(b), Some(into))));
         let one = ways.next()?;
         if ways.all(|w| w == one) { return None; }

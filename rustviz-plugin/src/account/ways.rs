@@ -257,7 +257,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn told_apart<Q: Question>(&self, q: &Q, spot: Spot, row: usize) -> Option<Vec<(Case, Q::Value)>> {
         let backs = self.backs();
         let dom = self.body.basic_blocks.dominators();
-        let within = |s: BasicBlock, (b, h): (BasicBlock, BasicBlock)| dom.dominates(h, s) && self.can_reach(s.start_location(), self.body.terminator_loc(b));
+        let within = |s: BasicBlock, (b, h): (BasicBlock, BasicBlock)| s == h || dom.dominates(h, s) && self.slips(s.start_location(), self.body.terminator_loc(b), &[(h.start_location(), None)]);
         let mut best: Option<(usize, Vec<(Case, Q::Value)>)> = None;
         // How often a loop went round.
         let heads: BTreeSet<BasicBlock> = backs.iter().map(|b| b.1).collect();

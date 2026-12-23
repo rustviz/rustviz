@@ -36,12 +36,12 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // the wrong point (behind the dot the piece ends at, or in another arm).
     for (n, (m, text)) in marks.iter().zip(&mut *texts).enumerate().filter(|(_, (m, _))| line(m)) {
         let (Some(a), Some(c), Some(state), Some((row, end))) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state, m.rows) else { continue };
-        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); }
+        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); if std::env::var_os("RV3_ACCOUNT_WHO").is_some() { eprintln!("REPAIRED {} {row:?} {:?} {}", c.label, state.shows, super::claim::print(text)); } }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
         let Some(p) = c.places.first() else { continue };
         let own = m.path.from.iter().chain(&m.path.on).chain(&m.path.to).filter_map(|cut| {
-            let claims = a.state(None, p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
+            let claims = a.state(Default::default(), p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
             Some(claims.into_iter().map(Sentence::from).collect::<Text>())
         }).find(|t| !t.is_empty() && says_state(t) && !contradicts(t, state.shows));
         if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows)).filter(|t| !t.is_empty())) { *text = t; }
@@ -200,6 +200,7 @@ impl Account<'_, '_> {
         Some(vec![match does {
             Next::Borrowed { mutably } => Claim::BorrowMade { by: By::ThisLine, what, how: if mutably { How::Mutable } else { How::Shared }, then: Then::Made },
             Next::Read => Claim::Reads { what, only: false, also: false },
+            Next::Gets if matches!(e.ev.fact, Fact::Init { reassign: false, .. }) => Claim::HoldsNow { what, owns: self.needs_drop(place), noun: self.noun(place).filter(|n| n != "value") },
             Next::Gets => Claim::Changes { what, needs_mut: None },
             does => Claim::Next { what, does, line: None, sure: true },
         }])
