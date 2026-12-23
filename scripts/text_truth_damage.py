@@ -5,8 +5,7 @@ Takes claims the check confirmed, makes each false by a hand-written rule and
 counts how many of them it contradicts, by rule. What is put in is taken from
 the page itself, from a claim that was confirmed too, so that the changed one is
 really false: a holder that holds nothing there, a row where the variable is
-free, a line where the ways don't part. What
-no rule covers is told in the report."""
+free, a line where the ways don't part."""
 import argparse, collections, os, random, re, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path

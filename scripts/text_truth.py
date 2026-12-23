@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """text_truth.py [options] PROGRAM.rs... : a second opinion on RustViz's texts.
 
-Every sentence of a finished page is confirmed, contradicted (with rustc's
-answer) or undecided (with the reason). Nothing is shared with the code that
-writes the texts: `scripts/truth/facts.rs` dumps rustc's own MIR and loans,
-`scripts/truth/` reasons about them and asks rustc about inserted uses.
+Every claim of a finished page (the `claims:` lines of the measuring file,
+RV3_ACCOUNT_OUT) is confirmed, contradicted (with rustc's answer) or undecided
+(with the reason). Nothing is shared with the code that makes the claims:
+`scripts/truth/facts.rs` dumps rustc's own MIR and loans, `scripts/truth/`
+reasons about them and asks rustc about inserted uses.
 
   --pages DIR   finished pages DIR/<program>.txt; without it they are drawn
   --out FILE    all verdicts as a table (tab separated)
@@ -12,7 +13,7 @@ writes the texts: `scripts/truth/facts.rs` dumps rustc's own MIR and loans,
   --no-ask      only read, insert nothing
   --jobs N      programs at the same time (default: STEVEDORE_THREADS or 4)
 
-The programs are compiled, never run. Exit 1 if a sentence is contradicted."""
+The programs are compiled, never run. Exit 1 if a claim is contradicted."""
 import argparse, collections, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path

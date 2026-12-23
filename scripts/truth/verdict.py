@@ -75,16 +75,6 @@ class Program:
         """Innermost first."""
         return sorted((b for b in self.bodies if b.lo <= line <= b.hi), key=lambda b: (b.hi - b.lo, b.name not in self.nested))
 
-    def twins(self, body, label):
-        """Of a label "t.0 from L8" that several variables of this name fit, declared
-        on one line: [(which of the name, the label for it alone)]."""
-        m = re.search(r"([A-Za-z_]\w*)([^₀-₉]*) from L(\d+)$", label)
-        if not m: return []
-        rows = sorted({(x[2], x[4]) for x in body.names if x[0] == m[1]})
-        fit = [n for n, r in enumerate(rows, 1) if r[0] == int(m[3])]
-        low = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
-        return [(n, f"{label[:m.end(1)]}{str(n).translate(low)}{label[m.end(1):]}") for n in fit] if len(fit) > 1 else []
-
     def find(self, body, label, line, decl=None):
         """The places a label means there: (places, reason if none)."""
         at = getattr(label, "place", None)
