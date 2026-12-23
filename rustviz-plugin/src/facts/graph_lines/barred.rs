@@ -32,7 +32,7 @@ pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
 
     // Which loans can flow into which variable's type.
     let mut flows: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for &(from, to, _) in &facts.subset_base { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
+    for (from, to) in crate::loan_flow::anywhere(&facts.subset_base) { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
     let mut origins: BTreeMap<Local, BTreeSet<usize>> = BTreeMap::new();
     for &(l, o) in &facts.use_of_var_derefs_origin { if variables.contains(&l) { origins.entry(l).or_default().insert(o.as_usize()); } }
     if origins.is_empty() { return out; }

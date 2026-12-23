@@ -43,7 +43,7 @@ impl<'a> Alive<'a> {
         let loans = raw.borrow_set.location_map();
         let caller = loans.iter().enumerate().filter(|(_, (_, b))| free.iter().any(|f| raw.region_inference_context.eval_outlives(b.region(), *f))).map(|(i, _)| i).collect();
         let mut under: BTreeMap<RegionVid, BTreeSet<RegionVid>> = BTreeMap::new();
-        for (a, b, _) in &input.subset_base { under.entry(RegionVid::from(*a)).or_default().insert(RegionVid::from(*b)); }
+        for (a, b) in crate::loan_flow::anywhere(&input.subset_base) { under.entry(RegionVid::from(a)).or_default().insert(RegionVid::from(b)); }
         let reach = loans.iter().map(|(_, b)| {
             let mut seen = BTreeSet::from([b.region()]);
             let mut work = vec![b.region()];

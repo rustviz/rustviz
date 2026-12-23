@@ -128,7 +128,13 @@ fn same<T: PartialEq>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
   match (a, b) { (None, None) => true, (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b, _ => false }
 }
 
-type Pair = (Origin, Origin);
+pub(crate) type Pair = (Origin, Origin);
+
+/// Each constraint between two lifetimes, wherever it holds. (rustc writes one
+/// that holds everywhere down again for every point: read once here.)
+pub(crate) fn anywhere(base: &[(Origin, Origin, Point)]) -> impl Iterator<Item = Pair> + '_ {
+  base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).map(|run| (run[0].0, run[0].1))
+}
 
 /// The pairs that are there at every one of the `n` points, and the others.
 /// (rustc writes a constraint that holds everywhere down for one point after

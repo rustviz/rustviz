@@ -39,7 +39,7 @@ impl NllUses {
         let t = bwf.location_table.as_ref()?;
         let loc = |p| t.to_location(p);
         let mut flows: BTreeMap<RegionVid, Vec<RegionVid>> = BTreeMap::new();
-        for (a, b, _) in &f.subset_base { flows.entry(*a).or_default().push(*b); }
+        for (a, b) in crate::loan_flow::anywhere(&f.subset_base) { flows.entry(a).or_default().push(b); }
         let universal = f.universal_region.iter().copied().collect();
         let issued = f.loan_issued_at.iter().map(|(o, l, p)| (*l, (*o, loc(*p)))).collect();
         let mut origins: BTreeMap<Local, BTreeSet<RegionVid>> = BTreeMap::new();
