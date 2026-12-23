@@ -846,7 +846,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     traced(Origin::CallResult { call: *call, projection })
                 }
                 // A source reference: its referent is named through it (`*r`).
-                Origin::Place(p) => traced(Origin::Place(p.project_deeper(&[ProjectionElem::Deref], self.tcx).same_part(rest, self.body, self.tcx))),
+                Origin::Place(p) => traced(Origin::Place(p.same_part(&[&[ProjectionElem::Deref], rest].concat(), self.body, self.tcx))),
                 // A constant reference (`"hi"`, a promoted `&5`): its data.
                 Origin::Constant { at: c } if place && rest.is_empty() => traced(Origin::Constant { at: *c }),
                 _ => Provenance::unknown(Unknown::Projection(at)),

@@ -409,7 +409,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                     if *selects_index && place.projection.get(1) == Some(&ProjectionElem::Deref) {
                         through_element = Some(self.span_at(projection_at));
                     }
-                    place = receiver.project_deeper(&[ProjectionElem::Deref], self.tcx);
+                    place = receiver.same_part(&[ProjectionElem::Deref], self.body, self.tcx);
                     indexed |= selects_index;
                     string_data |= !selects_index;
                     continue;
