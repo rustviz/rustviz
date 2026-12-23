@@ -801,7 +801,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "drops_unless_sold",
-        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", MayDrop("ticket"))],
+        says: &[("ticket@L19:dot", NoUse("ticket")), ("ticket@L23:dot", Drops("ticket"))],
         lines: &[NoNotch("ticket", 19)],
         ..PROGRAM
     },
@@ -1637,8 +1637,7 @@ const LEARNER: &[Program] = &[
         note: "after drop(w) nothing is left to drop at the brace, so the notch is not for every arrival",
         says: &[("w@L6:dot", Moves("w", "drop"))],
         owed: &[("w@L7:dot", Drops("w"))],
-        lines: &[NoNotch("word", 8)],
-        known_wrong_lines: &[NoNotch("w", 7)],
+        lines: &[NoNotch("word", 8), NoNotch("w", 7)],
         ..PROGRAM
     },
     Program {
@@ -1663,7 +1662,7 @@ const LEARNER: &[Program] = &[
         id: "lets_chain_moves_payload",
         note: "after push(task) nothing is left to drop on L13",
         says: &[("task@L12:dot", Moves("task", "push"))],
-        known_wrong_lines: &[NoNotch("task", 13)],
+        lines: &[NoNotch("task", 13)],
         ..PROGRAM
     },
     Program {
@@ -2446,8 +2445,8 @@ const LEARNER: &[Program] = &[
         note: "once the borrow in `list` is over the field can be changed (L15-16); in the None arm the match has \
             shown that the old value holds nothing to drop",
         says: &[("item@L9:dot", Moves("item", "push")), ("item@L13:dot", Moves("item", ""))],
-        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17)],
-        known_wrong_lines: &[Solid("self.items", 15, 16), NoNotch("self.items", 13)],
+        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17), NoNotch("self.items", 13)],
+        known_wrong_lines: &[Solid("self.items", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -2559,7 +2558,7 @@ const LEARNER: &[Program] = &[
         id: "match_ref_mut_guard",
         note: "slot is None in this arm, so nothing is dropped; no line for the failed guard",
         says: &[("slot@L10:dot", NoDrop("slot")), ("slot@L10:dot", Gets("slot"))],
-        known_wrong_lines: &[NoNotch("slot", 10)],
+        lines: &[NoNotch("slot", 10)],
         ..PROGRAM
     },
     Program {
@@ -3424,7 +3423,6 @@ const LEARNER: &[Program] = &[
             ("self@L10-11:line", NoUse("self")),
             ("cache@L15-16:line", NoUse("cache")),
             ("self@L10-11:line", Lent("self.value", Mutable)),
-            ("String::from>caller@L10:arrow", Anything),
         ],
         lines: &[Unusable("self", 10, 11)],
         ..PROGRAM

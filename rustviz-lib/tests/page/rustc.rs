@@ -442,6 +442,8 @@ impl Body {
     /// It makes a value of its own, as `a + b` does or a call.
     pub fn makes(&self, l: At) -> bool { self.computed.contains(&l) || self.is_call(l) }
 
+    pub fn callee(&self, l: At) -> Option<&str> { self.is_call(l).then(|| self.blocks()[l.0]["callee"].as_str())? }
+
     pub fn is_call(&self, l: At) -> bool { self.end(l.0) == l && !self.blocks()[l.0]["callee"].is_null() }
 
     /// The first instructions of each way that ends without `return`: a call

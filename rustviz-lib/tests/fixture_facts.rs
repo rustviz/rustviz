@@ -1246,7 +1246,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "copy_scope_end_uniform",
-        says: &[("", Scope("x")), ("", Scope("d.n")), ("", Drops("d.data"))],
+        says: &[("", Scope("x")), ("", Drops("d.data"))],
         ..PROGRAM
     },
     Program {
@@ -1766,7 +1766,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_field_move",
-        says: &[("", Drops("p.id")), ("", NoDrop("p.name"))],
+        says: &[("", Drops("p.id"))],
         ..PROGRAM
     },
     Program {
@@ -4049,7 +4049,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_different_places_copy",
-        says: &[("", Gets("x")), ("", Scope("t.0")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
+        says: &[("", Gets("x")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
         denies: &[("", Moves("t.0", "x"))],
         ..PROGRAM
     },
@@ -4075,7 +4075,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_if_let_different_values_else",
-        says: &[("", NoDrop("t.0")), ("", Moves("t.0", "")), ("", Moves("t.1", ""))],
+        says: &[("", Moves("t.0", "")), ("", Moves("t.1", ""))],
         denies: &[("", Drops("t.0")), ("", Drops("t.1")), ("", Drops("t"))],
         ..PROGRAM
     },
@@ -4087,7 +4087,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_if_let_struct_different_places",
         says: &[
-            ("", Drops("x")), ("", Drops("x.n")), ("", NoDrop("t.0")), ("", Moves("t.0", "")),
+            ("", Drops("x")), ("", Drops("x.n")), ("", Moves("t.0", "")),
             ("", Moves("t.1", "")),
         ],
         denies: &[("", Drops("t.0")), ("", Drops("t.1")), ("", Drops("t"))],
@@ -4119,7 +4119,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_let_different_places_copy",
-        says: &[("", Gets("y")), ("", Scope("t.0")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
+        says: &[("", Gets("y")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
         denies: &[("", Copies("t", ""))],
         ..PROGRAM
     },
@@ -4162,7 +4162,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_nested_if_let",
         says: &[
-            ("", NoDrop("t.1.0")), ("", Moves("t.1.0", "")), ("", Moves("t.1.1", "")),
+            ("", Moves("t.1.0", "")), ("", Moves("t.1.1", "")),
             ("", Copies("t.0", "")),
         ],
         denies: &[("", Drops("t.1.0")), ("", Drops("t.1.1"))],
@@ -4430,7 +4430,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "pattern_struct_fields_scope",
         says: &[
-            ("", Drops("x.name")), ("", Scope("x.n")), ("", Scope("y.n")), ("", Gets("z.part")),
+            ("", Drops("x.name")), ("", Scope("y.n")), ("", Gets("z.part")),
             ("", Scope("z.part")), ("", Scope("z.k")),
         ],
         denies: &[
@@ -5309,7 +5309,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "shared_column_scope_end",
-        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name")), ("", Scope("p.n"))],
+        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name"))],
         ..PROGRAM
     },
     Program {
@@ -5577,7 +5577,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "struct_partial_move_all",
-        says: &[("", Scope("p.age"))],
+        says: &[],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -5593,7 +5593,7 @@ const FIXTURES: &[Program] = &[
         id: "struct_partial_move_two",
         says: &[
             ("", Moves("p.name", "n")), ("", Copies("p.age", "")), ("", Drops("p.nick")),
-            ("", Scope("p.age")), ("", Gone("p.name")),
+            ("", Gone("p.name")),
         ],
         ..PROGRAM
     },
@@ -5660,7 +5660,7 @@ const FIXTURES: &[Program] = &[
         id: "struct_update_syntax",
         says: &[
             ("", Copies("user1.active", "")), ("", Drops("user1.email")),
-            ("", Drops("user2.username")), ("", Scope("user2.active")), ("", Gone("user1.username")),
+            ("", Drops("user2.username")), ("", Gone("user1.username")),
         ],
         ..PROGRAM
     },

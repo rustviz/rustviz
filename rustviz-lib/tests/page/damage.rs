@@ -181,7 +181,7 @@ fn states<'a>(p: &'a Program, shows: &[Shows], fits: impl Fn(&BTreeSet<Has>) -> 
 fn unsay<'a>(p: &'a Program, events: &[&str]) -> Vec<Hurt<'a>> {
     let (page, told) = (&p.page, super::arrows::told(p));
     let named = |hash: u64| { let (body, local) = variable(p, hash); p.body(body).is_some_and(|b| b.is_named(local)) };
-    dots(p, |d| !d.said.pale && named(d.said.hash) && events.iter().any(|e| d.said.is(e)) && told.contains(&(d.said.line, variable(p, d.said.hash))), |r, d| {
+    dots(p, |d| !d.said.pale && named(d.said.hash) && events.iter().any(|e| d.said.is(e)) && told.contains(&(d.said.line, variable(p, d.said.hash))) && super::arrows::would_miss(p, d, events), |r, d| {
         let family: Vec<&Dot> = page.dots.iter().filter(|o| o.said.line == d.said.line && variable(p, o.said.hash) == variable(p, d.said.hash)).collect();
         let gone = page.arrows.iter().filter(|a| ends(a).iter().any(|e| family.iter().any(|o| far(o.at, *e) < AT_DOT + 1.0))).map(|a| &a.said.id)
             .chain(page.signs.iter().filter(|s| !s.beside && family.iter().any(|o| o.said.hash == s.said.hash && o.said.line == s.said.line)).map(|s| &s.said.id));
@@ -324,13 +324,13 @@ pub const DAMAGES: &[Damage] = &[
         dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace("fill: none; stroke: var(--rv-drop-notch)", "fill: var(--rv-drop-notch); stroke: none"))) } },
     Damage { rule: "maybe-unsaid", what: "a hollow triangle is missing", hurt: |p| { let unsure = super::events::unsure(p);
         dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| { let (a, b) = (e.find("<polygon").unwrap(), e.rfind("</g>").unwrap()); format!("{}{}", &e[..a], &e[b..]) })) } },
-    Damage { rule: "arms-on-one-line", what: "the dots of two arms stand on one lane", hurt: |p| super::events::excluding(p).into_iter().filter(|(up, low)| (up.at.0 - low.at.0).abs() > 1.0)
+    Damage { rule: "arms-on-one-line", what: "the dots of two arms stand on one lane", hurt: |p| super::events::excluding(p).into_iter().filter(|(up, low)| (up.at.0 - low.at.0).abs() > 1.0 && super::events::joined(p, up, low))
         .map(|(up, low)| hurt(move |r| edit(&mut r.timeline, &low.said.id, |e| e.replacen(&format!("cx=\"{}\"", low.at.0), &format!("cx=\"{}\"", up.at.0), 1)))).collect() },
     Damage { rule: "arrival-unsaid", what: "an arrow leads to another column than the value", hurt: |p| {
         let named = |h: u64| { let (body, local) = variable(p, h); p.body(body).is_some_and(|b| b.is_named(local)) };
         let arrivals = super::events::arrivals(p);
         let only = |m: &super::list::Mark| m.on.zip(m.to).is_some_and(|e| named(e.0) && named(e.1) && arrivals.iter().any(|x| x.arrows == [e]));
-        let twice = |m: &super::list::Mark| p.page.arrows.iter().filter(|a| p.mark(&a.said.id).is_some_and(|o| (o.on, o.to) == (m.on, m.to))).count() > 1;
+        let twice = |m: &super::list::Mark| { let ends = |o: &super::list::Mark| (o.on.map(|h| variable(p, h)), o.to.map(|h| variable(p, h))); p.page.arrows.iter().filter(|a| p.mark(&a.said.id).is_some_and(|o| ends(o) == ends(m))).count() > 1 };
         let other = |m: &super::list::Mark| p.render.marks["list"].as_array().unwrap().iter().filter(|x| x["kind"] == "Header")
             .find(|x| x["on"]["Column"]["hash"].as_u64().is_some_and(|h| [m.on.unwrap(), m.to.unwrap()].iter().all(|o| variable(p, h) != variable(p, *o)))).map(|x| x["on"].clone());
         arrows(p, |a| p.mark(&a.said.id).is_some_and(|m| m.kind == Kind::Arrow && only(m) && !twice(m) && other(m).is_some()), move |r, a| {

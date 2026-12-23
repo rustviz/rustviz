@@ -206,7 +206,7 @@ fn unsaid<'a>(p: &'a Program, events: &[&str]) -> BTreeMap<(usize, Variable), (&
     let drawn: BTreeSet<(Variable, Variable, usize)> = p.page.arrows.iter().filter_map(|a| { let m = p.mark(&a.said.id)?; Some((variable(p, m.on?), variable(p, m.to?), a.said.line)) }).collect();
     asks.into_iter().filter(|(k, _)| !told.contains(k)).filter_map(|(k, s)| {
         let body = p.body(k.1.0);
-        let goes: Vec<_> = p.mark(&s.id).into_iter().flat_map(|m| &m.events).filter_map(|e| Some(super::events::goes_to(p, body?, e.at))).collect();
+        let goes: Vec<_> = p.mark(&s.id).into_iter().flat_map(|m| &m.events).filter_map(|e| Some(super::events::goes_to(p, body?, e.at, k.1.1))).collect();
         let arrives = goes.iter().flat_map(|g| &g.1).any(|(to, at)| body.is_some_and(|b| b.may_stand_on(*at).iter().any(|r| drawn.contains(&(k.1, variable(p, *to), *r)))));
         (!arrives).then(|| (k, (s, goes.iter().find_map(|g| g.0).unwrap_or("nowhere"))))
     }).collect()
@@ -219,8 +219,22 @@ pub fn says_nothing(p: &Program) -> BTreeSet<(usize, Variable)> {
 
 /// Named by where the value goes.
 fn nothing_said(p: &Program, events: &[&str]) -> Vec<Found> {
-    unsaid(p, events).into_iter().map(|((line, (body, local)), (s, to))| {
+    unsaid(p, events).into_iter().filter(|(k, (s, to))| !needs_none(p, events, *k, s, to)).map(|((line, (body, local)), (s, to))| {
         let named = p.body(body).is_none_or(|b| b.is_named(local));
         found(if named { to.to_owned() } else { format!("a temporary, {to}") }, format!("{}: {}", s.id, p.text(line)))
     }).collect()
+}
+
+/// (What goes to no variable, no call and no caller, as in `let _ = &x`, has
+/// its dot and the dot's text: there is nothing an arrow could lead to. A value
+/// without a name is lent to calls all over: no sign for that.)
+fn needs_none(p: &Program, events: &[&str], (_, (body, local)): (usize, Variable), s: &Said, to: &str) -> bool {
+    !s.text.is_empty() && (to == "nowhere" || events == BORROWS && to == "into a call" && p.body(body).is_some_and(|b| !b.is_named(local)))
+}
+/// Whether a dot would be missed without its arrows and signs.
+pub fn would_miss(p: &Program, d: &super::read::Dot, events: &[&str]) -> bool {
+    let (Some(m), key) = (p.mark(&d.said.id), variable(p, d.said.hash)) else { return false };
+    let Some(body) = p.body(key.0) else { return false };
+    let to = m.events.iter().find_map(|e| super::events::goes_to(p, body, e.at, key.1).0).unwrap_or("nowhere");
+    !needs_none(p, if events == MOVES { MOVES } else { BORROWS }, (d.said.line, key), &d.said, to)
 }

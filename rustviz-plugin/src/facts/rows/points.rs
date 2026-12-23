@@ -87,10 +87,10 @@ impl<'r, 'a, 'tcx> Points<'r, 'a, 'tcx> {
 
     /// The row on which the paths out of these blocks meet.
     pub(crate) fn meet(&self, from: impl Iterator<Item = BasicBlock> + Clone) -> usize {
-        // (A `break`'s way out has no span of its own: what ran before it has.)
+        // (A `break`'s way out has no span of its own: the value it gives has.)
         let spans = from.clone().filter_map(|b| {
             let data = &self.rows.body[b];
-            std::iter::once(data.terminator().source_info.span).chain(data.statements.iter().rev().map(|s| s.source_info.span)).map(|s| s.source_callsite()).find(|s| !s.is_dummy())
+            std::iter::once(data.terminator().source_info.span).chain(data.statements.iter().rev().filter(|s| matches!(s.kind, StatementKind::Assign(_))).map(|s| s.source_info.span)).map(|s| s.source_callsite()).find(|s| !s.is_dummy())
         });
         let all = spans.reduce(|a, b| a.with_lo(a.lo().min(b.lo())).with_hi(a.hi().max(b.hi())));
         let whole = all.and_then(|all| self.exprs.iter().filter(|e| e.contains(all)).min_by_key(|e| e.hi().0 - e.lo().0));

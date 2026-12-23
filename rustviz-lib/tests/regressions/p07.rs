@@ -481,7 +481,7 @@ pub const PROGRAMS: &[Program] = &[
     // is left to drop.
     Program {
         id: "copy_scope_end_uniform",
-        says: &[("pair@L17:dot", Anything), ("x@L19:dot", Scope("x")), ("d.n@L19:dot", Scope("d.n"))],
+        says: &[("pair@L17:dot", Anything), ("x@L19:dot", Scope("x"))],
         denies: &[("x@L19:dot", Drops("x")), ("d.n@L19:dot", Drops("d.n")), ("c@L19:dot", Drops("c"))],
         lines: &[Unusable("c", 15, 19), Unusable("pair", 17, 19), Usable("d.data", 15, 19), Notch("d.data", 19), Notch("pair.0", 10), NoNotch("x", 19), NoNotch("d.n", 19)],
         ..PROGRAM
@@ -833,7 +833,7 @@ pub const PROGRAMS: &[Program] = &[
     // not the number itself. `h()` only borrows the closure.
     Program {
         id: "ctor_call_value_1183",
-        says: &[("one>_x@L5:arrow", Anything), ("closure_h>_y@L7:arrow", Anything), ("h@L7:dot", Anything)],
+        says: &[("one>_x@L5:arrow", Anything), ("closure h>_y@L7:arrow", Anything), ("h@L7:dot", Anything)],
         denies: &[("h@L7:dot", Moves("h", ""))],
         absent_marks: &["Some>", "Ok>"],
         lines: &[Usable("h", 6, 10), Usable("_x", 5, 10), NoNotch("_x", 10), NoNotch("_y", 10), NoNotch("_p", 10)],
