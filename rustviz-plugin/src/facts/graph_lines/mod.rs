@@ -8,6 +8,7 @@
 //! - `rows`: the rows, carried down along the graph (with
 //!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
+//! - `ends`: where each loan ends, and the column that used it last.
 //! - `through`: a value's way through temporaries without a column.
 //! - `strokes`: pieces as strokes, in the page's own x and y.
 //! - `svg`: the trial's own picture, lines and dots alone.
@@ -18,6 +19,7 @@
 //! `NAME.svg` per body.
 mod barred;
 mod collect;
+pub(crate) mod ends;
 pub(crate) mod marks;
 pub(crate) mod states;
 pub(crate) mod lines;

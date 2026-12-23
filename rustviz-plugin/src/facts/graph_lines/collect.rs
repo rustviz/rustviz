@@ -2,7 +2,8 @@
 use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
 use crate::facts::left::{is_part, type_of, ToDrop};
-use super::states::{accesses, until, writable, Act, Guards, Made, Point, States};
+use super::ends::End;
+use super::states::{accesses, behind, unnamed, until, writable, Act, Guards, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
@@ -280,8 +281,11 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
     let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
     // A loan that a column holds as a part of its value ends with that value.
-    let back: Vec<(Location, PlaceId, PlaceId, usize)> = unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
-        .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some((*l, w.to.clone(), from.clone(), *loan)) } else { None })).collect();
+    let column_of = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(&drawn);
+    let names = unnamed(tcx, body);
+    let back: Vec<End> = super::ends::ends(tcx, bwf, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
+        .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
+            .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {
@@ -317,7 +321,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
         // A loan of it ends, whatever others still hold. (Where it has no
         // line any more, there is nothing to give back to.)
-        for l in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)).map(|x| x.0).chain(back.iter().filter(|x| column.contains(&x.2)).map(|x| x.0)) {
+        for l in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)).map(|x| x.0).chain(back.iter().filter(|x| column.contains(&x.lender)).map(|x| x.at)) {
             let Some(&node) = at.get(&l) else { continue };
             let has = |s: &String| s != "-" && s != "soon";
             if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }

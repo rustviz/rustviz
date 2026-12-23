@@ -1668,7 +1668,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
 
     let mut dots = DotLayer {
         positions: planned.dots.iter().map(|&(_, x, y, _)| (x, y)).collect(),
-        
+        cols: planned.strokes,
         lanes: ArrowLanes {
             recording: true,
             rows: Some(vd.svg_rows().clone()),

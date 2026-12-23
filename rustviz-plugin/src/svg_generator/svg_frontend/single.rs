@@ -5753,6 +5753,8 @@ pub(super) struct PlannedArrows {
     pub(super) arm_tracks: BTreeMap<usize, i64>,
     pub(super) instances: BTreeMap<usize, InstanceKey>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
+    /// The columns' own lines.
+    pub(super) strokes: Vec<((f64, f64), (f64, f64))>,
 }
 
 /// Plans the model's drawn arrows and dot positions on the current provisional
