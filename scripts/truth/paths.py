@@ -38,6 +38,12 @@ def _meet(J, A, c, body, line):
         by.setdefault(q, {})[p] = (r, (max(s[0], k), max(s[1], k)))
     for q, ps in by.items():
         if len(ps) > 1 and any(covers(s, line) or r and r[0] <= line <= s[0] or r and s[0] <= line <= r[1] for r, s in ps.values()): return Answer(OK)
+    # (`r = loop { if c { break a; } else { break b; } };`: rustc brings the ways out together above the loop's last row.)
+    for x in fork.tests(J.p.src) + J.p.src.labeled():
+        if x.kind not in ("loop", "label") or not x.body or J.p.src.clean.count("\n", 0, x.body[1] - 1) + 1 != line: continue
+        within = lambda at: x.at <= J.p.off(body, at) < x.body[1]
+        rounds = {b for b, m in body.back if within((m, 0)) or within((b, 0))}
+        if any(len(ps) > 1 and within(q) and all(p and within(p) for p in ps) and not rounds & {b for b, _ in until.after(body, [q])} for q, ps in by.items()): return Answer(OK)
     return Answer(OPEN, "a scope's end stands between") if line in body.loose else Answer(NO, f"no two ways of the program meet around L{line}", cause="act")
 
 

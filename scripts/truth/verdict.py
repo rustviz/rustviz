@@ -944,6 +944,11 @@ class Judge:
         for w in found:
             u = fork.unfold(self.p, body, w)
             a, mine = ask(fork.view(u, w.with_))
+            if a.v != OK and w.count and w.with_ in ({"L"}, {"F"}) and self.leaves(c, w, line):
+                # ("On a later pass", told of the way that leaves the loop: after at least one pass.)
+                for side in (("S", "RS")[w.count != "loop":] if w.with_ == {"L"} else ("Z", "R")[w.count == "loop":][:1]):
+                    b, theirs = ask(fork.view(u, side))
+                    if b.v == OK: a, mine = b, theirs; break
             if a.v == OK and w.without:
                 b, theirs = ask(fork.view(u, w.without), strict="1")
                 # (`if c { f(a) } else { f(b) }`: the other side's call is another call.)
@@ -955,7 +960,7 @@ class Judge:
             elif a.v == NO:
                 b = w.without and tell(c.bare(), fork.view(u, w.without))
                 a = Answer(NO, a.why + ("; it is true the other way round" if b and b.v == OK else ""), a.way, "condition" if b and b.v == OK else a.cause)
-            elif a.why.startswith("no way passes here") and any(u.tags[p] not in (None, "T") for p in self.p.all_points(u, line)[0]):
+            elif a.why.startswith("no way passes here") and any(u.tags[p] not in (None, "T", "-") for p in self.p.all_points(u, line)[0]):
                 a = Answer(NO, "no way with this condition comes here", cause="condition")
                 if c.said == "GivenBack": a.v = OPEN      # ("it has a value again only when c is true", told on the way without it)
                 if c.form == "scope" and w.loop and any(self.p.src.clean.count("\n", 0, z - 1) + 1 == line for _, z in w.yes): return tell(c.bare(), body)      # (every pass goes on before)
@@ -966,6 +971,12 @@ class Judge:
             # (Two tests on one line: the one the sentence fits is meant.)
             if best is None or best.v == OPEN and a.v == NO or best.v != OK and a.v == OK: best = a
         return best
+
+    def leaves(self, c, w, line):
+        """The head of this loop, its last row, or a line beside its whole body."""
+        row = lambda o: self.p.src.clean.count("\n", 0, o) + 1
+        head, end, lane = row(w.test[0]), row(w.yes[0][1] - 1), c.k.get("lane")
+        return line in (head, end) or bool(lane) and lane[0] <= row(w.yes[0][0]) and lane[1] >= end
 
     def own_ends(self, c, u, w, line):
         """`if c { see(r); return; } see(r);` on one row: with and without the
@@ -1224,7 +1235,8 @@ class Judge:
         for at, t in calls:
             for s in body.holders().get(at, ()):
                 if any(l in loans for o in t["ops"] if o[0] != "const" for _, l in body._read(s, tup(o[1]))): return True
-        return False
+        # (`h.r.push({ h.r = &mut f; … })`: h.r's new value ends rustc's record of the borrow; the reference made before still goes in.)
+        return any(d[0] == "call" and moves.tail(d[1]) == moves.tail(f) for l in loans for q in body.spots[l] if body.sees(q) for d in moves.follow(body, q))
 
     def spans(self, body, at, line):
         s = body.steps(at[0])[at[1]]["s"]

@@ -363,7 +363,7 @@ def read(line, text=""):
             w = k.pop("when", None)
             if kind == "closure" and w: k["when"], w = cut(w), None      # (a test in the closure's body)
             q = Claim(kind, form, words, heads + (cut(w) if w else []), **k)
-            q.said, q.either, q.line = t, either if kind not in ("path", "closure") else None, at
+            q.said, q.either, q.line = t, either if kind not in ("path", "closure") and not q.heads else None, at
             q.n = len(out)
             out.append(q)
     for c in out:

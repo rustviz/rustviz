@@ -80,7 +80,14 @@ def tests(src):
             g = re.compile(r"\bin\b").search(t, m.end())
             i = g.end() if g else None
             if not g or re.search(r"[;{]", re.sub(r"\{[^{}]*\}", "", t[m.end():g.start()])): continue       # (`impl T for U`, `for<'a>`)
-            while i < len(t) and not (t[i] == "{" and not re.search(r"\|\s*$", t[:i])): i = skip(i)
+            # (`for x in if c { a.iter() } else { b.iter() } {`: the braces of the list come first.)
+            own = re.match(r"\s*(if\b|match\b|unsafe\b|\{)", t[i:])
+            while i < len(t) and not (t[i] == "{" and not own and not re.search(r"\|\s*$", t[:i])):
+                if t[i] == "{" and own and i in close:
+                    n = re.match(r"\s*else\b(\s*if\b)?\s*", t[close[i] + 1:])
+                    i = close[i] + 1 + (n.end() if n else 0)
+                    if not n: own = None
+                else: i = skip(i)
             if i in close: out[a] = Test(k, a, [(g.end(), i, text[m.end():g.start()].strip(), text[g.end():i].strip())], (i, close[i] + 1), None, close[i] + 1)
         elif k == "match":
             i = m.end()
@@ -214,7 +221,7 @@ def ways(prog, body, head, line, own=None):
     if m:
         loops = [x for x in here if x.kind in ("for", "while", "loop") and (not m[1] or row(x.at) == int(m[1]))]
         loops.sort(key=lambda x: (not (row(x.at) <= line <= row(x.end - 1)), -x.at))
-        a, b = {"runs": ("FLUR", "Z"), "doesn’t run": ("Z", "FLUR"), "the first": ("F", "L"), "a later": ("L", "F")}[m[2] or m[3] or "the first"]
+        a, b = {"runs": ("FLURS", "Z"), "doesn’t run": ("Z", "FLURS"), "the first": ("F", "L"), "a later": ("L", "F")}[m[2] or m[3] or "the first"]
         out = [Way((x.at, x.body[0]), (x.body,), (), a, b, loop=True) for x in loops][:1]
         for w in out: w.count = loops[0].kind
         return out
@@ -241,7 +248,11 @@ def ways(prog, body, head, line, own=None):
         # ("When it.next() matches Some(a) and a > 2 is true": several parts of one condition.)
         for x in sorted(cond, key=near):
             said = " and ".join(f"{o[3]} matches {o[2]}" if o[2] else o[3] for o in x.ops)
+            # (Or its first parts only: told of what a later part does.)
+            if row(x.at) > line and row(x.at) > (own or line): continue
             if len(x.ops) > 1 and same(re.sub(r" is (true|false)$", "", h[5:]), said): return [whole(x, h.endswith("true"))]
+            for k in range(2, len(x.ops)):
+                if same(re.sub(r" is (true|false)$", "", h[5:]), " and ".join(f"{o[3]} matches {o[2]}" if o[2] else o[3] for o in x.ops[:k])): return [operand(x, k - 1, h.endswith("true"))]
     m = re.fullmatch(r"(?:when )?the (condition|if let|while let|let else|let) on L(\d+) (is true|is false|matches|doesn’t match)", h)
     if m:
         for x in cond + [x for x in here if x.kind == "else"]:
@@ -433,10 +444,12 @@ def unfold(prog, body, way):
         return out + [state]
     nodes, order, todo = {(0, None): 0}, [(0, None)], [(0, None)]
     ran, once = {}, run
-    rounds = {(b, n) for b, n in body.back if way.count and (lambda o: way.test[0] <= o < way.yes[0][1] and not any(t.kind in ("for", "while", "loop") and way.test[0] < t.at <= o < t.end for t in tests(prog.src)))(first_off(prog, body, n))}
+    label = re.search(r"'\w+\s*:\s*$", prog.src.clean[:way.test[0]])
+    start = label.start() if label else way.test[0]
+    rounds = {(b, n) for b, n in body.back if way.count and (lambda o: start <= o < way.yes[0][1] and not any(t.kind in ("for", "while", "loop") and way.test[0] < t.at <= o < t.end for t in tests(prog.src)))(first_off(prog, body, n))}
     if way.count:
         # The state is (outcome, passes begun: 0, 1 or more), told as one letter:
-        # F first pass, L later one, U between two passes, Z out without one, R out after some.
+        # F first pass, L later one, U between two passes, Z out without one, R out after one, S after more.
         def run(b, state):
             state, n = state or (None, 0)
             out, was = [], state
@@ -446,7 +459,7 @@ def unfold(prog, body, way):
                 was = s
                 out.append((s, n))
             return out
-        told = lambda x: x[0] if x[0] is None or x == ("T", 0) else "FL"[x[1] - 1] if x[0] == "Y" and x[1] else "U" if x[0] == "T" else "R" if x[1] else "Z"
+        told = lambda x: x[0] if x[0] is None or x == ("T", 0) else "FL"[x[1] - 1] if x[0] == "Y" and x[1] else "U" if x[0] == "T" else "ZRS"[x[1]]
     def out_of(x, n, never):
         """The outcome so far, on the way from node x to block n. (An imaginary
         edge says "this arm may not match after all": the test is open again.)"""
@@ -486,6 +499,15 @@ def unfold(prog, body, way):
     new.spots = [[(c, l["at"][1]) for c in copies[l["at"][0]]] for l in body.loans]
     for f in ("names", "made", "by_name", "lets", "prog"): setattr(new, f, getattr(body, f))
     new.tags = {(nodes[x], i): told(s) if way.count else s for x in order for i, s in enumerate(ran[x])}
+    # (A way that never came to the test, and never will: with its outcome it has nothing to do.)
+    if any(t not in (None, "T") for t in new.tags.values()):
+        ahead = {nodes[x] for x in order if any(new.tags[nodes[x], i] is not None for i in range(len(ran[x])))}
+        more = True
+        while more:
+            got = {i for i in range(len(order)) if i not in ahead and any(m in ahead for m in new.edges(i))}
+            ahead |= got; more = bool(got)
+        for (b, i), t in new.tags.items():
+            if t is None and b not in ahead: new.tags[b, i] = "-"
     new.back = {(nodes[x], m) for x in order for m in new.edges(nodes[x]) if (x[0], order[m][0]) in body.back}      # (the loops of the source, not of the copies)
     new.way, new.view, new.whole, new.orig = way, None, body, [x[0] for x in order]
     body._unfolded[key] = new
