@@ -8,6 +8,7 @@
 //! - `rows`: the rows, carried down along the graph (with
 //!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
+//! - `through`: a value's way through temporaries without a column.
 //! - `strokes`: pieces as strokes, in the page's own x and y.
 //! - `svg`: the trial's own picture, lines and dots alone.
 //! - `marks`: the same lines as the page's list of marks (`facts::marks`).
@@ -27,5 +28,6 @@ pub(crate) mod lines;
 pub(crate) mod rows;
 pub(crate) mod svg;
 pub(crate) mod strokes;
+pub(crate) mod through;
 pub(crate) use collect::columns;
 

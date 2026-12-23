@@ -489,12 +489,12 @@ fn falls(g: &Graph, u: &Unrolled, group: &[usize], states: &[String], c: &Column
     let here = |n: usize| -> Falls {
         if n == 0 { return Falls::Never; }
         let (orig, jump) = u.nodes[n];
-        let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what == "scope")).collect();
+        let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what.starts_with("old") || m.what == "scope")).collect();
         let row = jump.map(|j| g.nodes[j].row);
         let own: Vec<&&Mark> = if all.iter().any(|m| m.exit == row) { all.iter().filter(|m| m.exit == row).collect() } else { all.iter().collect() };
         let sure = into(n).all(|(_, s)| !s.starts_with("maybe"));
         if into(n).all(|(_, s)| s == NOTHING) && into(n).next().is_some() { return Falls::Never; }
-        own.iter().map(|m| match m.what.as_str() { "drop" if sure => Falls::Always, "drop" | "drop-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
+        own.iter().map(|m| match m.what.as_str() { "drop" | "old" if sure => Falls::Always, "drop" | "drop-if" | "old" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
     };
     // (What only a guard can read isn't here yet.)
     let has = |s: &str| value(s) && !seen(s).starts_with("read");

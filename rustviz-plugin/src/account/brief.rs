@@ -125,7 +125,7 @@ impl Claim {
                 match why { Some(Why::LastUse { of, anew: false }) => format!("Last use of {of}{}: {ends}", on(line)), Some(w) => format!("{w}: {ends}"), None => format!("{}{}", ends[..1].to_uppercase(), &ends[1..]) }
             }
             Claim::NotBorrowedAfter { of } => format!("{} no longer borrowed after this", list(of, "and")),
-            Claim::StaysBorrowed { what, through } => format!("{what} stays borrowed through {}", list(through, "and")),
+            Claim::StaysBorrowed { what, through, sure } => format!("{what} {} borrowed through {}", if *sure { "stays" } else { "may stay" }, list(through, if *sure { "and" } else { "or" })),
             Claim::Happens(why) => why.to_string(),
 
             Claim::OutOfScope { what, drops } => match drops {

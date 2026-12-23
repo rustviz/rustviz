@@ -3513,7 +3513,11 @@ struct UnhomedResult {
 struct DotColumn(PlaceIx, u64);
 
 /// The dots a point of the MIR does something at, per column.
-type Doers = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), Vec<(rustc_middle::mir::Location, i64, i64)>>;
+type Doers = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), Vec<(rustc_middle::mir::Location, i64, i64, Does)>>;
+
+/// What an instruction does to the column on whose dot it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Does { Something, Gets, GetsBack }
 
 type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>;
 

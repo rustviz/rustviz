@@ -176,6 +176,8 @@ impl DotLayer {
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
         let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), signs: self.call_spots.iter().map(|&p| at(p)).collect(), ..Default::default() };
+        // (A call's ƒ away from its value's dot.)
+        scene.signs.extend(between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)));
         let mut sides = Vec::new();
         for it in &items {
             let y = it.y as f64;
@@ -191,7 +193,7 @@ impl DotLayer {
                     let Some(&(x, dot_y)) = self.lanes.corner_dots.get(&it.key) else { continue };
                     sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
                 }
-                LaneKind::FnResult => {}
+                LaneKind::FnResult => scene.fixed.push((it.lo, y - 18.0, it.hi, y + 4.0)),
                 _ => {}
             }
         }
@@ -213,6 +215,24 @@ impl DotLayer {
         self.lanes.routes = laid.routes.into_iter().collect();
         self.lanes.lay_gutter(items, signs);
         (laid.extra, laid.taken)
+    }
+}
+
+impl ArrowPass {
+    /// Whether a call's ƒ is on another row than the dot its value goes to.
+    fn sign_apart(&self, id: usize, row: usize, dot: i64) -> bool {
+        crate::facts::graph_lines::enabled() && get_y_axis_pos(row) < dot && (dot - get_y_axis_pos(row)) % LINE_SPACE == 0 && self.end_ys.keys().any(|k| k.0 == id)
+    }
+}
+
+impl DotLayer {
+    /// Puts a call's ƒ on its own row, beside the column its value goes to
+    /// further down: on the first place no line or dot is on.
+    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) {
+        let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
+            || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
+        let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).find(|&x| !taken(x)).unwrap_or(dot.0 - 40);
+        self.lanes.ends.insert(key, (dot, (x, y), y));
     }
 }
 
@@ -2184,6 +2204,11 @@ struct ArrowLanes {
     gutter: HashMap<ArrowKey, (f64, i64)>,
     /// The dots of the arrows to the caller, and each one's side and track.
     corner_dots: HashMap<ArrowKey, (f64, f64)>,
+    /// The ones at the edge that only show their ƒ: the last one of their row
+    /// has the arrow to the caller.
+    gutter_signs: BTreeSet<ArrowKey>,
+    /// The ƒ drawn on another row than their value's dot.
+    signs_apart: BTreeSet<(i64, i64, u64)>,
     corners: HashMap<ArrowKey, (f64, i64)>,
     /// Their shafts, in the final pass.
     painted_shafts: Vec<Piece>,
@@ -2936,19 +2961,17 @@ impl ArrowLanes {
         let mut rows: BTreeMap<i64, Vec<ArrowKey>> = BTreeMap::new();
         for it in items.into_iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
         for (_, mut keys) in rows {
-            // (One with an arrow to the caller has it on its right: it is the
-            // last.)
+            // (Several results that go to the caller on one row: their ƒ side by
+            // side, and one arrow up, on the right of the last.)
             keys.sort_by_key(|k| (!signs.contains(&k.0), k.0));
-            let plain = keys.iter().filter(|k| signs.contains(&k.0)).count();
-            let up = keys.len() > plain;
-            let room = plain.min(3) as f64 + if up { 1.0 } else { 0.0 };
-            let first = if room > 1.0 { (FN_RESULT_LOGO_X - 8.0 * (room - 1.0) - if up { 6.0 } else { 0.0 }).max(0.0) } else { FN_RESULT_LOGO_X };
+            let room = keys.len().min(3) as f64;
+            let first = if room > 1.0 { (FN_RESULT_LOGO_X - 8.0 * (room - 1.0)).max(0.0) } else { FN_RESULT_LOGO_X };
+            let last = keys.len() - 1;
             for (i, key) in keys.into_iter().enumerate() {
-                // (Several to the caller: one below the other, each turning up
-                // further out.)
-                let below = i.saturating_sub(plain);
-                let at = if i < plain { (first + (i % 3) as f64 * 15.0, (i / 3) as i64) } else { (first + (room - 1.0) * 15.0 + below as f64 * FN_RESULT_SLOT_DX, below as i64) };
-                self.gutter.insert(key, (at.0, at.1 * LANE_STEP));
+                // (More than three: the first ones above.)
+                let (at, line) = if i + 3 > last { (room - 1.0 - (last - i) as f64, 0) } else { ((i % 3) as f64, ((last - i) / 3) as i64) };
+                self.gutter.insert(key, (first + at * 15.0, -line * LANE_STEP));
+                if i < last { self.gutter_signs.insert(key); }
             }
         }
     }
@@ -3898,6 +3921,25 @@ fn render_generic_arrow(
             let y1 = column_event_y(to_variable.hash(), id, *line_number, &ctx.arrows);
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
+            if ctx.arrows.sign_apart(id, *line_number, y1) {
+                let key = (id, *line_number);
+                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); }
+                let (Some(&(_, (x, y), _)), Some(route)) = (dots.lanes.ends.get(&key), dots.lanes.routes.get(&key).cloned()) else { return };
+                draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
+                let sign = FunctionLogoData {
+                    x: x - 5, y: y + 5, hash: from_function.hash.to_owned() as u64,
+                    title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(hover_messages::function_logo_title(from_function), id)),
+                    rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
+                        .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
+                        .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
+                };
+                // (Its value can go to several dots: one sign.)
+                if !dots.lanes.signs_apart.insert((x, y, sign.hash)) { return; }
+                let ink = registry.render("function_logo_template", &sign).unwrap();
+                let entry = ensure_owner_entry(output, if to_timeline.is_struct_group { to_timeline.owner as i64 } else { -1 });
+                if to_timeline.is_struct_group && to_timeline.is_member { &mut entry.1 } else { &mut entry.0 }.dots.push_str(&ink);
+                return;
+            }
             let clearance = if head_lands_on_call_icon(&(x1 as f64, y1 as f64), dots) {
                 CALL_ICON_CLEARANCE as i64
             } else {
@@ -4288,19 +4330,20 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
                 .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
         };
-        dots.lanes.capture(Drawn {
+        let alone = dots.lanes.gutter_signs.contains(&key);
+        if !alone { dots.lanes.capture(Drawn {
             key, tip: title.clone(), effect: String::new(), event: ev, var: f.name.clone(), to: "caller".into(),
             columns: (None, None),
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), track_hops: 0,
-        }, &ctx.arrows);
+        }, &ctx.arrows); }
         dots.lanes.capture(Drawn {
             key, tip: logo.title.clone(), event: ev, var: f.name.clone(), to: "caller".into(),
             logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
         }, &ctx.arrows);
         if !dots.lanes.probing {
             let out = &mut output.get_mut(&-1).unwrap().0;
-            out.arrows.push_str(&rendered);
+            if !alone { out.arrows.push_str(&rendered); }
             out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
         }
 }

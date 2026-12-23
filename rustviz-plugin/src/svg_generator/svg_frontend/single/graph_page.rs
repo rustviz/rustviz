@@ -4,6 +4,7 @@
 use super::*;
 use crate::facts::graph_lines::lines::{seen, Falls, NOTHING};
 use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
+use crate::svg_generator::svg_frontend::statement::LogoNote;
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
@@ -129,11 +130,12 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
-    for (dot, Dot { mark, does, .. }) in d.dots.iter().zip(&c.dots) {
+    for (dot, Dot { mark, does, gets, back, .. }) in d.dots.iter().zip(&c.dots) {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.bottom = rs.bottom.max(cy + 5);
         if let Some(p) = model { rs.col_dots.entry((index, DotColumn(p.place_ix, hash), cy)).or_default().push((cx, cy)); }
-        if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default().extend(does.iter().map(|&l| (l, cx, cy))); }
+        if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default()
+            .extend([(does, Does::Something), (gets, Does::Gets), (back, Does::GetsBack)].into_iter().flat_map(|(all, what)| all.iter().map(move |&l| (l, cx, cy, what)))); }
         let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
         rs.pending_dots.push(SingleDot {
             staged_stem: None, exit_spur: false, exit_junction: None, projected_access: false,
@@ -163,7 +165,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
 }
 
 /// An arrow is on the row its ends stand on, whatever row its event has.
-pub(super) fn settle(arrows: &mut ModelArrows) {
+/// Only a call's ƒ is on the row of its call, wherever its value goes.
+/// (`called`: the page's row of the call among some instructions.)
+pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id::DefIndex, &BTreeSet<Location>) -> Option<usize>) {
     // (Two of one kind between the same two dots, one of them with no event of
     // its own: that says again what the other says.)
     let ends = |(row, e): &(usize, GivenArrow)| arrows.ends.range((e.id(), 0)..=(e.id(), u64::MAX)).map(|(k, x)| (k.1, *x, arrows.end_ys.get(k).copied().unwrap_or(get_y_axis_pos(*row)))).collect::<Vec<_>>();
@@ -173,10 +177,52 @@ pub(super) fn settle(arrows: &mut ModelArrows) {
     };
     let bare = |e: &GivenArrow| arrows.identities.get(&e.id()).is_none_or(|i| i.effect_tokens().is_empty());
     let twice: BTreeSet<usize> = arrows.events.iter().filter(|a| bare(&a.1) && arrows.events.iter().any(|b| a.1.id() != b.1.id() && same(a, b) && (!bare(&b.1) || b.1.id() < a.1.id()))).map(|a| a.1.id()).collect();
-    arrows.events.retain(|e| !twice.contains(&e.1.id()));
+    // One lending is one arrow. A pattern can borrow twice for one name: the
+    // value it tests, and in the arm the part it names. The second says it;
+    // and what a part says at its end, its whole needn't.
+    let kind = |e: &GivenArrow| rv_attrs::given_arrow_event_name(e);
+    let names = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
+    let end = |e: &(usize, GivenArrow), of: &ResourceTy| of.extract_rap().and_then(|r| ends(e).into_iter().find(|x| x.0 == *r.hash())).map(|x| (x.1, x.2));
+    let part = |part: &str, whole: &str| part.strip_prefix(whole).is_some_and(|r| r.starts_with('.'));
+    let again: BTreeSet<usize> = arrows.events.iter().filter(|a| {
+        let (from, to) = a.1.endpoints();
+        let ((f, t), (tail, head)) = (names(&a.1), (end(a, from), end(a, to)));
+        if tail.is_none() || head.is_none() { return false; }
+        arrows.events.iter().filter(|b| b.1.id() != a.1.id() && kind(&b.1) == kind(&a.1)).any(|b| {
+            let (from, to) = b.1.endpoints();
+            let ((g, u), (tail2, head2)) = (names(&b.1), (end(b, from), end(b, to)));
+            match a.1 {
+                GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. } => t == u && head == head2 && (f == g || part(&g, &f)) && tail2.zip(tail).is_some_and(|(x, y)| x.1 > y.1),
+                GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => f == g && tail == tail2 && part(&u, &t) && head2.zip(head).is_some_and(|(x, y)| x.1 == y.1),
+                _ => false,
+            }
+        })
+    }).map(|a| a.1.id()).collect();
+    // Two ends of loans from one dot to one dot are one, and a reference that
+    // is copied is no borrow besides.
+    let over: BTreeSet<usize> = arrows.events.iter().filter(|a| {
+        let ends_a = ends(a);
+        !ends_a.is_empty() && arrows.events.iter().filter(|b| b.1.id() != a.1.id() && !twice.contains(&b.1.id()) && !again.contains(&b.1.id())).any(|b| names(&a.1) == names(&b.1) && match a.1 {
+            GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => kind(&a.1) == kind(&b.1) && b.1.id() < a.1.id(),
+            GivenArrow::StaticBorrow { .. } => matches!(b.1, GivenArrow::Copy { .. } | GivenArrow::Move { .. }),
+            _ => false,
+        } && ends_a == ends(b))
+    }).map(|a| a.1.id()).collect();
+    arrows.events.retain(|e| ![&twice, &again, &over].iter().any(|s| s.contains(&e.1.id())));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
+    let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();
     for (row, ev) in &mut arrows.events {
         let id = ev.id();
+        let gives = matches!(ev.endpoints(), (ResourceTy::Value(f), ResourceTy::Value(to)) if f.is_fn() && !to.is_fn());
+        if let (true, Some(&call), Some((&end, _))) = (gives, signs.get(&id), arrows.ends.range((id, 0)..=(id, u64::MAX)).next()) {
+            let y = arrows.end_ys.get(&end).copied().unwrap_or(get_y_axis_pos(*row));
+            if get_y_axis_pos(call) < y {
+                arrows.end_ys.insert(end, y);
+                *row = call;
+                moved.insert(id, call);
+                continue;
+            }
+        }
         let own = get_y_axis_pos(*row);
         let ys: BTreeSet<i64> = arrows.ends.range((id, 0)..=(id, u64::MAX)).map(|(k, _)| arrows.end_ys.get(k).copied().unwrap_or(own)).collect();
         let (Some(&y), 1) = (ys.first(), ys.len()) else { continue };
@@ -190,107 +236,33 @@ pub(super) fn settle(arrows: &mut ModelArrows) {
     for (_, row, id, ..) in &mut arrows.caller_arrows { if let Some(&r) = moved.get(id) { *row = r; } }
 }
 
-/// A value no column ever holds: the calls it comes from and goes into, or
-/// the caller it is returned to.
-struct Unseen { row: usize, at: Option<Location>, from: BTreeSet<Location>, into: BTreeSet<Location>, returned: bool, effects: Vec<EffectId> }
-
-fn unseen(body: &SingleBody, arrows: &ModelArrows, dots: &[SingleDot], page_row: &dyn Fn(usize) -> Option<usize>) -> Vec<Unseen> {
-    let ix = body.function.body.index;
-    // (A column that gets it on this row shows it.)
-    let received = |row: usize, first: Vec<rustc_middle::mir::Local>| {
-        let mut held = first;
-        let mut i = 0;
-        while i < held.len() {
-            for &(into, r) in body.moved_into.get(&held[i]).into_iter().flatten() { if r == row && !held.contains(&into) { held.push(into); } }
-            i += 1;
-        }
-        dots.iter().any(|d| d.body == ix && Some(d.row) == page_row(row) && held.iter().any(|l| d.locals.contains(l)))
-    };
-    let mut out = Vec::new();
-    for t in body.model.transfers.iter().filter(|t| t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
-        let from: BTreeSet<Location> = t.producer.into_iter().chain(t.made_by).collect();
-        let into: BTreeSet<Location> = (t.how == "argument").then_some(t.at).into_iter().collect();
-        // (What it goes into is no call: that has the value from here on.)
-        if into.is_empty() && !t.returned { continue; }
-        let store = t.proof.store.as_ref().map(|p| p.local).into_iter().chain(t.producer.and_then(|at| body.call_destinations.get(&at).copied())).collect();
-        if !t.returned && received(t.row, store) { continue; }
-        out.push(Unseen { row: t.row, at: Some(t.at), from, into, returned: t.returned, effects: t.proof.effects.clone() });
-    }
-    for u in arrows.unhomed.iter().filter(|u| u.body == ix) {
-        out.push(Unseen { row: u.row, at: None, from: u.producers.clone(), into: u.receivers.clone(), returned: false, effects: Vec::new() });
-    }
-    for (_, from, into) in arrows.handoffs.iter().filter(|(b, ..)| *b == ix) {
-        let Some(row) = into.iter().chain(from).find_map(|l| body.graph.rows.get(l)).copied() else { continue };
-        out.push(Unseen { row, at: None, from: from.clone(), into: into.clone(), returned: false, effects: Vec::new() });
-    }
-    // A call's result that is dropped where it was made.
-    for d in body.model.drop_records.iter().filter(|d| d.temporary && d.place.projection.is_empty() && d.route != crate::facts::DropRoute::Unwind) {
-        let from: BTreeSet<Location> = body.call_destinations.iter().filter(|(_, l)| **l == d.place.local).map(|(at, _)| *at).collect();
-        if !from.is_empty() { out.push(Unseen { row: d.row, at: None, from, into: BTreeSet::new(), returned: false, effects: vec![d.id.clone()] }); }
-    }
-    out
-}
-
-/// The ƒ of a call, by its name and colour elsewhere on the page.
-fn call_sign(vd: &VisualizationData, body: &SingleBody, at: Location) -> Option<crate::svg_generator::svg_frontend::statement::OwnMarkKind> {
-    use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
-    let c = body.model.calls.get(&at)?;
-    let key = |d: rustc_hir::def_id::DefId| (d.krate.as_u32(), d.index.as_u32());
-    let rc = body.model.rc_calls.get(&at).copied();
-    let rap = if c.is_macro { c.macro_def.and_then(|d| vd.macro_raps.get(&key(d))) } else {
-        vd.call_raps.get(&(key(body.function.body), at, c.operator)).or_else(|| c.callee.and_then(|d|
-            [false, true].iter().find_map(|m| vd.callee_raps.get(&(key(d), c.operator, rc, *m)))))
-    };
-    let (title, hash) = match rap {
-        Some(ResourceAccessPoint::Function(f)) => (crate::svg_generator::hover_messages::function_logo_title(f), f.hash),
-        _ => (styled_name_html(&c.name), vd.timelines.keys().chain(vd.call_raps.values().chain(vd.callee_raps.values()).chain(vd.macro_raps.values()).map(|f| f.hash())).copied().max().unwrap_or(0) + 1),
-    };
-    Some(OwnMarkKind::Call { name: c.name.clone(), title, hash })
-}
-
-/// A value that goes from one call straight into another, or to the caller,
-/// has no column to be shown on: the call's own sign shows it, at the edge of
-/// the row, unless the page has that call already.
-pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
+/// The ways out that no column shows: a value no column ever holds, or what a
+/// failing `?` hands on, goes to the caller. One sign at the edge of a row,
+/// unless an arrow of the row goes there. (A call that touches no variable has
+/// no sign.)
+pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &mut BTreeMap<usize, Vec<LogoNote>>) {
+    use crate::facts::exits::{ExitKind, ExitTarget};
     use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
     for body in rs.bodies {
         let ix = body.function.body.index;
-        let one = |at: &Location| *body.model.macro_sites.get(at).unwrap_or(at);
-        let shown = |at: &BTreeSet<Location>| arrows.logos.iter().any(|(b, _, _, l)| *b == ix && l.records.iter().chain(&l.endpoint).any(|r| at.contains(r) || at.contains(&one(r))));
-        let display = &rs.display;
-        let page_row = |row: usize| display.get(&ModelRow(row)).map(|&SvgRow(r)| r);
-        for u in unseen(body, arrows, &rs.pending_dots, &page_row) {
-            let Some(row) = page_row(u.row) else { continue };
-            let call = if u.returned { None } else {
-                // (The one that was written; receiving before giving, a macro last.)
-                let written = |at: &&Location| body.model.calls.get(*at).is_some_and(|c| c.protocol.is_none());
-                let calls = |at: &&Location| written(at) && !body.model.calls[*at].is_macro;
-                let (into, from): (Vec<_>, Vec<_>) = (u.into.iter().map(one).collect(), u.from.iter().map(one).collect());
-                let Some(at) = into.iter().find(calls).or_else(|| from.iter().find(calls)).or_else(|| into.iter().chain(&from).find(written)).or(into.first()).or(from.first()).copied() else { continue };
-                // (One that is shown says it already. That a call it gets a
-                // value from is shown is enough for a macro, which only looks
-                // at it.)
-                let has = |calls: &[Location]| shown(&calls.iter().flat_map(|l| [*l, one(l)]).collect());
-                if has(&[at]) || body.model.calls.get(&at).is_some_and(|c| c.is_macro) && has(&from) { continue; }
-                Some(at)
-            };
-            // (An arrow has it already: this very value, not one of its parts.)
-            if u.returned && (arrows.caller_arrows.iter().any(|(b, r, _, ats, _)| *b == ix && *r == u.row && u.at.is_some_and(|at| ats.contains(&at)))
-                || arrows.logos.iter().any(|(b, r, id, l)| *b == ix && *r == u.row && arrows.returns.contains(id) && !l.records.is_disjoint(&u.from))) { continue; }
-            let mut identity = MarkIdentity::default();
-            for e in &u.effects { identity.effect(e.clone()); }
-            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(b, at, _, m, _)| *b == ix && *at == call && (call.is_some() || m.row == row)) { have.extend(&identity); continue; }
-            let Some(kind) = (match call { Some(at) => call_sign(rs.vd, body, at), None => Some(OwnMarkKind::Return) }) else { continue };
-            let id = OWN_MARK_BASE + rs.own_marks.len();
-            rs.own_marks.push((ix, call, u.row, OwnMark { id, row, kind, identity: Identity::default() }, identity));
+        let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
+        for t in body.model.transfers.iter().filter(|t| t.returned && t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
+            let (identity, _) = out.entry(t.row).or_default();
+            for e in &t.proof.effects { identity.effect(e.clone()); }
         }
-        // (Every call that was written and runs has its sign somewhere.)
-        for (at, c) in &body.model.calls {
-            if c.protocol.is_some() || c.is_macro || body.model.macro_sites.contains_key(at) || shown(&BTreeSet::from([*at])) || rs.own_marks.iter().any(|(b, a, ..)| *b == ix && *a == Some(*at)) { continue; }
-            let Some((model_row, row)) = body.graph.rows.get(at).and_then(|&r| Some((r, page_row(r)?))) else { continue };
-            let Some(kind) = call_sign(rs.vd, body, *at) else { continue };
+        for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
+            out.entry(e.written.0).or_insert_with(|| (MarkIdentity::default(), true));
+        }
+        for (model_row, (identity, fails)) in out {
+            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
+            let there = |id: &usize| arrows.events.iter().any(|(r, e)| e.id() == *id && *r == row);
+            if arrows.caller_arrows.iter().any(|(b, _, id, ..)| *b == ix && there(id)) || arrows.logos.iter().any(|(b, _, id, _)| *b == ix && arrows.returns.contains(id) && there(id)) { continue; }
+            // (A closure's way out on the row of its function's: one sign.)
+            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, _, m, _)| m.row == row) { have.extend(&identity); continue; }
             let id = OWN_MARK_BASE + rs.own_marks.len();
-            rs.own_marks.push((ix, Some(*at), model_row, OwnMark { id, row, kind, identity: Identity::default() }, MarkIdentity::default()));
+            let text = if fails { "When ? fails, it returns to the caller" } else { "The value goes to the caller" };
+            notes.entry(id).or_default().push(LogoNote { text: text.to_owned(), off_row: false, tokens: Vec::new(), sentence: true });
+            rs.own_marks.push((ix, None, model_row, OwnMark { id, row, kind: OwnMarkKind::Return, identity: Identity::default() }, identity));
         }
     }
 }

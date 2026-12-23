@@ -67,9 +67,20 @@ impl<'r, 'a, 'tcx> Points<'r, 'a, 'tcx> {
             let looped = sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop);
             return (if looped { self.rows.tcx.end_row_of(sp).0 } else { self.rows.raw_row(l) }, Kind::ScopeEnd);
         }
-        let silent = self.exempt.contains(&l) || unit_value(body, l) || adjustment(body, l)
+        let silent = self.exempt.contains(&l) || unit_value(body, l) || adjustment(body, l) || self.adjusting_call(l)
             || statement.is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) && looked_at(body, l).is_none();
         (self.rows.raw_row(l), if silent { Kind::Silent } else { Kind::Code })
+    }
+
+    /// A `deref` rustc adds to reach a method (`words.sort_by(..)` on a `Vec`):
+    /// it is spanned as the whole call, and runs before the arguments.
+    fn adjusting_call(&self, l: Location) -> bool {
+        let data = &self.rows.body[l.block];
+        let TerminatorKind::Call { func, call_source, .. } = &data.terminator().kind else { return false };
+        let items = self.rows.tcx.lang_items();
+        l.statement_index == data.statements.len() && !matches!(call_source, rustc_middle::mir::CallSource::Normal)
+            && func.const_fn_def().and_then(|(d, _)| self.rows.tcx.trait_of_assoc(d)).is_some_and(|t| [items.deref_trait(), items.deref_mut_trait()].contains(&Some(t)))
+            && data.terminator().source_info.span.desugaring_kind().is_none()
     }
 
     /// The row on which the paths out of these blocks meet.

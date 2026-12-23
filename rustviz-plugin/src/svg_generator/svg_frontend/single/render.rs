@@ -40,7 +40,12 @@ pub(super) fn render_with(
         &rs.doers,
         &mut rs.rctx.contract,
     );
-    graph_page::settle(&mut arrows);
+    let (bodies, display) = (rs.bodies, &rs.display);
+    graph_page::settle(&mut arrows, &|ix, at| {
+        let body = bodies.iter().find(|b| b.function.body.index == ix)?;
+        let rows: BTreeSet<usize> = at.iter().filter(|l| body.model.calls.contains_key(l)).filter_map(|l| body.graph.rows.get(l)).filter_map(|&r| display.get(&ModelRow(r))).map(|r| r.0).collect();
+        rows.last().copied().filter(|_| rows.len() == 1)
+    });
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
@@ -52,8 +57,8 @@ pub(super) fn render_with(
         });
         return (0, rs.width);
     }
-    let logo_notes = std::mem::take(&mut arrows.logo_notes);
-    graph_page::calls_between_calls(&mut rs, &arrows);
+    let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
+    graph_page::ways_out(&mut rs, &arrows, &mut logo_notes);
     finalize_dots_and_render_arrows(rs, arrows, logo_notes)
 }
 
