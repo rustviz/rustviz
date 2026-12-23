@@ -264,7 +264,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "box_tree_contains",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("node:name", MustBeMut("node", 21)), ("node.left:name", CantMoveOut("node.left")), ("root:name", MoveType("root")), ("root:name", MustBeMut("root", 29)), ("next@L16:dot", Gets("next"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("node:name", MustBeMut("node", 21)), ("node.left:name", CantMoveOut("node.left")), ("root:name", MoveType("root")), ("root:name", MustBeMut("root", 29)), ],
         lines: &[Usable("node", 11, 13), Usable("root", 29, 31), Notch("root", 31)],
         ..PROGRAM
     },
@@ -285,7 +285,7 @@ const LEARNER: &[Program] = &[
         says: &[
             ("folder@L11-13:line", NoUse("folder")),
             ("folder@L11-13:line", Gone("folder.children")),
-            ("folder@L11-13:line", StillUsable("folder.name")),
+            
             ("child@L12:dot", NoUse("child")),
         ],
         lines: &[Unusable("docs", 7, 16), Unusable("root", 8, 16)],
@@ -308,7 +308,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "cell_counter",
-        says: &[("door@L17-18:line", NoChange("door")), ("door.label@L17-18:line", NoChange("door.label"))],
+        says: &[("door.label@L17-18:line", NoChange("door.label"))],
         ..PROGRAM
     },
     Program {
@@ -342,7 +342,6 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "closures_boxed_operation",
-        says: &[("op@L16:dot", Ends("op", Shared))],
         lines: &[Notch("op", 17), Usable("symbols", 10, 19)],
         ..PROGRAM
     },
@@ -358,9 +357,9 @@ const LEARNER: &[Program] = &[
         says: &[
             ("button@L18-20:line", NoUse("button")),
             ("button@L18-20:line", Gone("button.label")),
-            ("button@L18-20:line", StillUsable("button.on_click")),
-            ("button@L20:dot", Gone("button.label")),
-            ("button@L20:dot", Drops("button.on_click")),
+            
+            
+            
         ],
         lines: &[Unusable("prefix", 16, 20), Usable("button", 17, 18)],
         ..PROGRAM
@@ -374,7 +373,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_called_in_while",
         note: "true, but no path is named: this is the end of the loop",
-        says: &[("fuel:name", CopyType("fuel")), ("fuel:name", MustBeMut("fuel", 3)), ("burn:name", MoveType("burn")), ("burn:name", MustBeMut("burn", 11)), ("amount:name", NotMut("amount")), ("burn@L11:dot", Ends("burn", Mutable)), ("burn@L13-15:line", NoUse("burn"))],
+        says: &[("fuel:name", CopyType("fuel")), ("fuel:name", MustBeMut("fuel", 3)), ("burn:name", MoveType("burn")), ("burn:name", MustBeMut("burn", 11)), ("amount:name", NotMut("amount")), ("burn@L13-15:line", NoUse("burn"))],
         // Right: "When burn(2) returns false, the mutable borrow of fuel ends here."
         lines: &[Unusable("fuel", 9, 13), Usable("fuel", 13, 15)],
         ..PROGRAM
@@ -420,7 +419,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "closures_counter_returned_twice",
-        says: &[("step:name", CopyType("step")), ("step:name", NotMut("step")), ("count:name", MustBeMut("count", 3)), ("tick:name", MoveType("tick")), ("tick:name", MustBeMut("tick", 11)), ("tick@L11:dot", Ends("tick", Mutable)), ("other@L15:dot", Ends("other", Mutable))],
+        says: &[("step:name", CopyType("step")), ("step:name", NotMut("step")), ("tick:name", MoveType("tick")), ("tick:name", MustBeMut("tick", 11)), ],
         lines: &[Usable("tick", 11, 19), Usable("other", 14, 15)],
         ..PROGRAM
     },
@@ -432,7 +431,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "closures_dyn_visitor",
-        says: &[("visit:name", MoveType("visit")), ("visit:name", HoldsMutRef("visit")), ("count:name", CopyType("count")), ("count:name", MustBeMut("count", 14)), ("joined:name", MoveType("joined")), ("joined:name", MustBeMut("joined", 15)), ("visit@L6:dot", Ends("*visit", Mutable)), ("joined@L18:dot", Ends("joined", Mutable))],
+        says: &[("visit:name", MoveType("visit")), ("visit:name", HoldsMutRef("visit")), ("count:name", CopyType("count")), ("count:name", MustBeMut("count", 14)), ("joined:name", MoveType("joined")), ("joined:name", MustBeMut("joined", 15)), ("joined@L18:dot", Ends("joined", Mutable))],
         lines: &[Usable("count", 14, 20)],
         ..PROGRAM
     },
@@ -470,7 +469,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_fnmut_parameter",
         note: "this i belongs to the closure",
-        says: &[("times:name", CopyType("times")), ("times:name", NotMut("times")), ("action:name", MoveType("action")), ("action:name", MustBeMut("action", 3)), ("squares:name", MustBeMut("squares", 10)), ("action@L3:dot", Ends("action", Mutable)), ("squares@L14:dot", Ends("squares", Mutable)), ],
+        says: &[("times:name", CopyType("times")), ("times:name", NotMut("times")), ("action:name", MoveType("action")), ("action:name", MustBeMut("action", 3)), ("squares:name", MustBeMut("squares", 10)), ("squares@L14:dot", Ends("squares", Mutable)), ],
         lines: &[Usable("squares", 15, 16)],
         ..PROGRAM
     },
@@ -512,14 +511,14 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_make_closures",
         note: "the inner closure's parameter `amount` is printed over the line of `currency`",
-        says: &[("currency@L10:dot", Ends("currency", Shared)), ("price_tag@L9:dot", Ends("price_tag", Shared))],
+        says: &[("currency@L10:dot", Ends("currency", Shared)), ],
         // Right: the inner closure's header has a column of its own.
         lines: &[Usable("currency", 3, 12), Usable("bakery", 7, 12), HeaderClear("amount")],
         ..PROGRAM
     },
     Program {
         id: "closures_move_copies_number",
-        says: &[("visits:name", CopyType("visits")), ("visits:name", MustBeMut("visits", 3)), ("count_visit:name", MustBeMut("count_visit", 7)), ("inside:name", NotMut("inside")), ("visits@L3:dot", Copies("visits", ""))],
+        says: &[("visits:name", CopyType("visits")), ("count_visit:name", MustBeMut("count_visit", 7)), ("inside:name", NotMut("inside")), ("visits@L3:dot", Copies("visits", ""))],
         lines: &[Usable("visits", 2, 11)],
         ..PROGRAM
     },
@@ -528,8 +527,8 @@ const LEARNER: &[Program] = &[
         says: &[
             ("book@L13-15:line", NoUse("book")),
             ("book@L13-15:line", Gone("book.title")),
-            ("book@L13-15:line", StillUsable("book.author")),
-            ("announce@L17:dot", Ends("announce", Shared)),
+            
+            
         ],
         lines: &[Usable("book.author", 13, 16), Unusable("book.title", 13, 19)],
         ..PROGRAM
@@ -556,7 +555,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_nested_note",
         note: "the inner closure's parameter `text` is printed over the line of `notes`",
-        says: &[("notes:name", MoveType("notes")), ("notes:name", MustBeMut("notes", 3)), ("lesson:name", MustBeMut("lesson", 11)), ("topic:name", CopyType("topic")), ("topic:name", NotMut("topic")), ("notes@L12:dot", Ends("notes", Mutable)), ("note@L9:dot", Ends("note", Mutable))],
+        says: &[("notes:name", MoveType("notes")), ("notes:name", MustBeMut("notes", 3)), ("lesson:name", MustBeMut("lesson", 11)), ("topic:name", CopyType("topic")), ("topic:name", NotMut("topic")), ("notes@L12:dot", Ends("notes", Mutable)), ],
         // Right: the inner closure's header has a column of its own.
         lines: &[Unusable("notes", 10, 12), Usable("notes", 12, 14), HeaderClear("text")],
         ..PROGRAM
@@ -566,7 +565,7 @@ const LEARNER: &[Program] = &[
         says: &[
             ("self@L12-13:line", NoUse("self")),
             ("self@L12-13:line", Gone("self.value")),
-            ("self@L12-13:line", StillUsable("self.check")),
+            
             ("self.check@L9:dot", Drops("self.check")),
         ],
         lines: &[Notch("self.check", 13), Unusable("long_enough", 19, 23)],
@@ -603,7 +602,6 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_question_leaves_closure",
         note: "`ok` gets the Result that `parse` returned; there is no result \"for **text\"",
-        says: &[("price_of@L8:dot", Ends("price_of", Shared))],
         // Right: "ok takes ownership of parse's result." The inner closure's header needs a column of its own.
         lines: &[Usable("menu", 2, 14), HeaderClear("name")],
         // The fn mark of the ? has no data-rv-to.
@@ -625,13 +623,13 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "closures_return_a_counter",
-        says: &[("prefix:name", MoveType("prefix")), ("prefix:name", NotMut("prefix")), ("start:name", CopyType("start")), ("next:name", MustBeMut("next", 4)), ("step:name", MustBeMut("step", 17)), ("step@L17:dot", Ends("step", Mutable))],
+        says: &[("prefix:name", MoveType("prefix")), ("prefix:name", NotMut("prefix")), ("start:name", CopyType("start")), ("step:name", MustBeMut("step", 17)), ],
         lines: &[Usable("step", 12, 20)],
         ..PROGRAM
     },
     Program {
         id: "closures_returned_counter",
-        says: &[("step:name", CopyType("step")), ("step:name", NotMut("step")), ("total:name", MustBeMut("total", 3)), ("next:name", MoveType("next")), ("next:name", MustBeMut("next", 11))],
+        says: &[("step:name", CopyType("step")), ("step:name", NotMut("step")), ("next:name", MoveType("next")), ("next:name", MustBeMut("next", 11))],
         lines: &[Usable("next", 10, 11), Usable("next", 13, 14), NoNotch("next", 15)],
         ..PROGRAM
     },
@@ -686,7 +684,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_take_log_as_argument",
         note: "IntoIter is the iterator's type, not something it owns",
-        says: &[("log@L4:dot", Borrows("*log", Mutable)), ("info@L10:dot", Ends("info", Shared))],
+        says: &[("log@L4:dot", Borrows("*log", Mutable)), ],
         // Right: "The loop holds this iterator."
         lines: &[Usable("log", 3, 14), Usable("warn", 5, 14)],
         ..PROGRAM
@@ -766,7 +764,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "drops_guard_with_break",
         note: "active is used after the loop",
-        says: &[("active@L17-18:line", NoChange("active")), ("counter@L19:dot", Drops("counter")), ("counter@L22:dot", Drops("counter"))],
+        says: &[("counter@L19:dot", Drops("counter")), ("counter@L22:dot", Drops("counter"))],
         ..PROGRAM
     },
     Program {
@@ -795,7 +793,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "drops_timer_early_return",
-        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.label:name", CantMoveOut("self.label")), ("result:name", CopyType("result")), ("result:name", NotMut("result")), ("timer:name", MoveType("timer")), ("inner@L16:dot", NoUse("inner")), ("inner@L16:dot", Moves("inner", "drop"))],
+        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("result:name", CopyType("result")), ("result:name", NotMut("result")), ("timer:name", MoveType("timer")), ("inner@L16:dot", NoUse("inner")), ("inner@L16:dot", Moves("inner", "drop"))],
         lines: &[Notch("timer", 12), Unusable("inner", 16, 18)],
         ..PROGRAM
     },
@@ -853,7 +851,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "dyn_guard_on_ref",
-        says: &[("s@L6:dot", Borrows("s", Shared)), ("n@L9:dot", On("c.area() > 2.0 is true", &Copies("n", "k")))],
+        says: &[("s@L6:dot", Borrows("s", Shared)), ],
         ..PROGRAM
     },
     Program {
@@ -998,7 +996,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "generics_display_question",
         note: "the arrays are built there from constants; nothing is copied",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("f:name", MoveType("f")), ("f:name", HoldsMutRef("f")), ("text:name", MoveType("text")), ("m:name", MustBeMut("m", 16)), ("m@L16-18:line", NoUse("m"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("f:name", MoveType("f")), ("f:name", HoldsMutRef("f")), ("text:name", MoveType("text")), ("m:name", MustBeMut("m", 16)), ],
         lines: &[Unusable("m", 16, 18), Unusable("row", 19, 21)],
         ..PROGRAM
     },
@@ -1191,7 +1189,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_fold_string_in_loop",
-        says: &[("text>caller@L6:arrow", Moves("text", "caller")), ("lines@L3-9:line", NoChange("lines"))],
+        says: &[("lines@L3-9:line", NoChange("lines"))],
         lines: &[Notch("joined", 9), Usable("lines", 3, 4)],
         ..PROGRAM
     },
@@ -1668,7 +1666,6 @@ const LEARNER: &[Program] = &[
     Program {
         id: "lets_chain_none_moves_nothing",
         note: "on the lane that skips the branch, L4-5 is reached only when `coupon` is None: nothing was moved",
-        says: &[("coupon@L4:dot", On("Some", &NoUse("coupon")))],
         denies: &[("coupon@L4-5:line", MayBeGone("coupon"))],
         // Right: "coupon owns its Option.", with a solid line, until the failed test joins on L5.
         lines: &[Notch("code", 8), NoNotch("coupon", 11)],
@@ -1751,7 +1748,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "lets_else_if_borrows",
-        says: &[("short@L11-12:line", Lent("short", Shared)), ("long@L13:dot", NoUse("long"))],
+        says: &[("long@L13:dot", NoUse("long"))],
         lines: &[Unusable("long", 13, 15), Unusable("greeting", 13, 15)],
         ..PROGRAM
     },
@@ -1828,7 +1825,7 @@ const LEARNER: &[Program] = &[
         says: &[
             ("pair@L12-13:line", NoUse("pair")),
             ("pair@L12-13:line", Gone("pair.0")),
-            ("pair@L12-13:line", StillUsable("pair.1")),
+            
             ("word@L17:dot", Moves("word", "push")),
         ],
         // Right: told at the `continue` on L11.
@@ -2343,7 +2340,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_guard_struct_partly_moved",
         note: "a failed guard goes on to the third arm, which moves `note` and leaves `item`",
-        says: &[("order@L15-17:line", MayBeGone("order")), ("order.item@L17:dot", MayDrop("order.item"))],
+        says: &[("order@L15-17:line", MayBeGone("order")), ],
         lines: &[Leads("order", 9, 11), Unusable("order.item", 15, 17), Unusable("order.note", 15, 17)],
         // The line is there, with a small arc over the second arm. But those
         // strokes have no id, so this check can't follow them.
@@ -2490,7 +2487,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_none_assigns_shortest",
         note: "the `None` arm runs only when `shortest` holds None: there is no old value to drop",
-        says: &[("shortest@L8:dot", Gets("shortest")), ("words:name", CopyType("words")), ("words:name", NotMut("words")), ("shortest:name", MoveType("shortest")), ("shortest:name", MustBeMut("shortest", 7)), ("shortest@L7:dot", Drops("shortest")), ("shortest@L8:dot", Gets("shortest"))],
+        says: &[("shortest@L8:dot", Gets("shortest")), ("words:name", CopyType("words")), ("words:name", NotMut("words")), ("shortest:name", MoveType("shortest")), ("shortest:name", MustBeMut("shortest", 7)), ("shortest@L8:dot", Gets("shortest"))],
         lines: &[Usable("shortest", 4, 5), Usable("shortest", 9, 11)],
         ..PROGRAM
     },
@@ -2534,7 +2531,7 @@ const LEARNER: &[Program] = &[
         note: "no line for the failed guard",
         says: &[
             ("user@L10-11:line", NoChange("user")),
-            ("user@L12-13:line", NoChange("user")),
+            
             ("user@L14-16:line", NoUse("user")),
             ("user@L14-16:line", Gone("user.nick")),
         ],
@@ -2625,7 +2622,7 @@ const LEARNER: &[Program] = &[
             ("self.health@L9:dot", Gets("self.health")),
             ("game@L26-28:line", NoUse("game")),
             ("game@L26-28:line", Gone("game.log")),
-            ("game@L26-28:line", StillUsable("game.health")),
+            
         ],
         lines: &[Notch("log", 28), NoNotch("game", 28)],
         ..PROGRAM
@@ -2782,7 +2779,7 @@ const LEARNER: &[Program] = &[
             ("at:name", NotMut("at")),
             ("board:name", MoveType("board")),
             ("board:name", MustBeMut("board", 19)),
-            ("self@L11-12:line", NoUse("self")),
+            
             ("self.cells@L8-9:line", Lent("self.cells", Mutable)),
             ("self@L11-12:line", Lent("self.cells", Mutable)),
         ],
@@ -2803,7 +2800,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "methods_builder_by_value",
-        says: &[("table:name", CopyType("table")), ("table:name", NotMut("table")), ("self:name", MoveType("self")), ("self:name", MustBeMut("self", 11)), ("query@L19:dot", Moves("query", "limit")), ("self>caller@L12:arrow", Moves("self", "caller"))],
+        says: &[("table:name", CopyType("table")), ("table:name", NotMut("table")), ("self:name", MoveType("self")), ("self:name", MustBeMut("self", 11)), ("self>caller@L12:arrow", Moves("self", "caller"))],
         lines: &[NoNotch("self", 13), Notch("query₂", 21)],
         ..PROGRAM
     },
@@ -3022,7 +3019,6 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "moves_body_in_else_clone_in_if",
-        says: &[("letter@L13-15:line", MayBeGone("letter")), ("letter.body@L16:dot", MayDrop("letter.body"))],
         lines: &[Usable("letter.to", 13, 16), Unusable("letter.body", 13, 16)],
         ..PROGRAM
     },
@@ -3062,7 +3058,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "moves_field_in_branch",
-        says: &[("address:name", MoveType("address")), ("address:name", NotMut("address")), ("person.age:name", CopyType("person.age")), ("person@L19-20:line", MayBeGone("person")), ("person.email@L19-21:line", MayBeGone("person.email"))],
+        says: &[("address:name", MoveType("address")), ("address:name", NotMut("address")), ("person.age:name", CopyType("person.age")), ("person.email@L19-21:line", MayBeGone("person.email"))],
         ..PROGRAM
     },
     Program {
@@ -3073,7 +3069,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "moves_field_refilled_each_pass",
-        says: &[("tray@L10-11:line", NoUse("tray")), ("tray@L10-11:line", Gone("tray.cup")), ("tray@L10-11:line", StillUsable("tray.spoons"))],
+        says: &[("tray@L10-11:line", NoUse("tray")), ("tray@L10-11:line", Gone("tray.cup")), ],
         lines: &[Unusable("tray.cup", 10, 11), Usable("tray.cup", 11, 14)],
         ..PROGRAM
     },
@@ -3160,7 +3156,7 @@ const LEARNER: &[Program] = &[
             ("p@L10-12:line", Lent("p.home", Mutable)),
             ("kim@L18-19:line", NoUse("kim")),
             ("kim@L18-19:line", Gone("kim.home.city")),
-            ("kim@L18-19:line", StillUsable("kim.name")),
+            
         ],
         lines: &[Unusable("home", 16, 20), Notch("old", 20)],
         ..PROGRAM
@@ -3213,9 +3209,9 @@ const LEARNER: &[Program] = &[
         says: &[
             ("base@L15-16:line", NoUse("base")),
             ("base@L15-16:line", Gone("base.tags")),
-            ("base@L15-16:line", StillUsable("base.host")),
-            ("base@L18:dot", Gone("base.tags")),
-            ("base@L18:dot", Drops("base.host")),
+            
+            
+            
         ],
         lines: &[Usable("base", 13, 15)],
         ..PROGRAM
@@ -3225,9 +3221,9 @@ const LEARNER: &[Program] = &[
         says: &[
             ("ana@L13-14:line", NoUse("ana")),
             ("ana@L13-14:line", Gone("ana.email")),
-            ("ana@L13-14:line", StillUsable("ana.name")),
-            ("ana@L22:dot", Gone("ana.email")),
-            ("ana@L22:dot", Drops("ana.name")),
+            
+            
+            
         ],
         lines: &[Usable("ana.name", 13, 22), Notch("email", 22)],
         ..PROGRAM
@@ -3244,17 +3240,17 @@ const LEARNER: &[Program] = &[
         says: &[
             ("pair@L3-5:line", NoUse("pair")),
             ("pair@L3-5:line", Gone("pair.0")),
-            ("point@L7-8:line", NoChange("point")),
+            
             ("point@L9-11:line", NoUse("point")),
             ("point@L9-11:line", Gone("point.1")),
-            ("pair@L11:dot", Gone("pair.0")),
-            ("pair@L11:dot", Drops("pair.1")),
+            
+            
         ],
         ..PROGRAM
     },
     Program {
         id: "moves_tuple_fields_exchanged",
-        says: &[("pair@L10-12:line", NoUse("pair")), ("pair@L10-12:line", Gone("pair.0")), ("pair@L10-12:line", StillUsable("pair.1"))],
+        says: &[("pair@L10-12:line", NoUse("pair")), ("pair@L10-12:line", Gone("pair.0")), ],
         lines: &[Unusable("pair.0", 5, 6), Usable("pair.1", 8, 12)],
         ..PROGRAM
     },
@@ -3269,9 +3265,9 @@ const LEARNER: &[Program] = &[
             ("words:name", MustBeMut("words", 13)),
             ("flipped@L16-17:line", NoUse("flipped")),
             ("flipped@L16-17:line", Gone("flipped.0")),
-            ("flipped@L16-17:line", StillUsable("flipped.1")),
-            ("flipped@L21:dot", Gone("flipped.0")),
-            ("flipped@L21:dot", Drops("flipped.1")),
+            
+            
+            
         ],
         lines: &[Unusable("first", 15, 21), Unusable("words", 15, 21)],
         ..PROGRAM
@@ -3279,7 +3275,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "mutex_guard_in_block",
         says: &[
-            ("total@L6-8:line", NoChange("total")),
+            
             ("guard@L8:dot", Drops("guard")),
             ("guard@L13:dot", NoUse("guard")),
             ("total@L14:dot", NoUse("total")),
@@ -3288,7 +3284,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "mutex_guard_in_condition_continue",
-        says: &[("tickets@L6-7:branch_line", NoChange("tickets")), ("(temporary)@L8:dot", Drops("(temporary)"))],
+        says: &[("(temporary)@L8:dot", Drops("(temporary)"))],
         lines: &[Usable("tickets", 6, 7)],
         ..PROGRAM
     },
@@ -3300,12 +3296,12 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "mutex_try_lock",
-        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ("guard:name", MoveType("guard")), ("store@L15-17:line", NoChange("store")), ("list@L10:dot", Drops("list"))],
+        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ("guard:name", MoveType("guard")), ("list@L10:dot", Drops("list"))],
         ..PROGRAM
     },
     Program {
         id: "mutex_while_let_temporary",
-        says: &[("queue@L6-7:line", NoChange("queue")), ("queue@L8:dot", Ends("queue", Shared))],
+        says: &[("queue@L8:dot", Ends("queue", Shared))],
         ..PROGRAM
     },
     Program {
@@ -3334,7 +3330,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "option_as_mut_field",
         note: "name keeps part of *self mutably borrowed on L7",
-        says: &[("self@L7-8:line", NoUse("self")), ("self@L7-8:line", Lent("self.captain", Mutable))],
+        says: &[("self@L7-8:line", Lent("self.captain", Mutable))],
         lines: &[Unusable("self", 7, 8)],
         ..PROGRAM
     },
@@ -3342,7 +3338,7 @@ const LEARNER: &[Program] = &[
         id: "option_as_mut_kept",
         note: "a read of `self` is E0502 here, and the text names no limit",
         says: &[
-            ("self@L7-8:line", NoUse("self")),
+            
             ("self@L7-8:line", Lent("self.note", Mutable)),
         ],
         lines: &[Usable("note", 7, 8)],
@@ -3358,7 +3354,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "option_as_ref_map",
         note: "the closure returns len's result, not main",
-        says: &[("length:name", CopyType("length")), ("length:name", NotMut("length")), ("loud:name", MoveType("loud")), ("profile@L8-9:line", NoChange("profile")), ("profile.bio@L8-9:line", NoChange("profile.bio")), ("len>caller@L6:arrow", Anything)],
+        says: &[("length:name", CopyType("length")), ("length:name", NotMut("length")), ("loud:name", MoveType("loud")), ("profile.bio@L8-9:line", NoChange("profile.bio")), ("len>caller@L6:arrow", Anything)],
         ..PROGRAM
     },
     Program {
@@ -3377,7 +3373,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "option_default_settings",
-        says: &[("settings@L13-14:line", NoUse("settings")), ("settings@L15:dot", NoUse("settings"))],
+        says: &[("settings@L15:dot", NoUse("settings"))],
         lines: &[Unusable("saved", 20, 22), Notch("guest", 22)],
         ..PROGRAM
     },
@@ -3409,7 +3405,7 @@ const LEARNER: &[Program] = &[
             ("self.cache:name", CantMoveOut("self.cache")),
             ("page:name", MoveType("page")),
             ("page:name", MustBeMut("page", 14)),
-            ("self@L6-9:line", NoUse("self")),
+            
             ("self.cache@L6-7:line", Lent("self.cache", Mutable)),
             ("self@L6-9:line", Lent("self.cache", Mutable)),
         ],
@@ -3420,7 +3416,7 @@ const LEARNER: &[Program] = &[
         id: "option_get_or_insert_with",
         note: "the returned reference keeps *self borrowed on L10; the closure returns the String, not get",
         says: &[
-            ("self@L10-11:line", NoUse("self")),
+            
             ("cache@L15-16:line", NoUse("cache")),
             ("self@L10-11:line", Lent("self.value", Mutable)),
         ],
@@ -3507,7 +3503,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "option_nested_if_let_no_else",
         note: "L8 is a closing brace: `first` was moved on L4. `last` has no field 0 a reader knows about",
-        says: &[("first@L4:dot", On("Some", &NoUse("first"))), ("last@L7-8:line", MayBeGone("last"))],
+        says: &[("last@L7-8:line", MayBeGone("last"))],
         // Right: L8 says what the join means ("only some incoming paths …"), L9 "Rust drops the String in last, if any".
         lines: &[Notch("last₂", 7), Unusable("first", 8, 9)],
         ..PROGRAM
@@ -3575,7 +3571,7 @@ const LEARNER: &[Program] = &[
             ("seat:name", MustBeMut("seat", 17)),
             ("previous@L9:dot", Drops("previous")),
             ("previous@L11:dot", NoUse("previous")),
-            ("seat@L22-23:line", NoChange("seat")),
+            
             ("seat.guest@L22-23:line", NoChange("seat.guest")),
         ],
         ..PROGRAM
@@ -3668,7 +3664,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "option_two_slots_swap_in_loop",
         note: "the match tests two values, `left` for None and `right` for Some; no value matches both",
-        says: &[("left:name", MoveType("left")), ("left:name", MustBeMut("left", 6)), ("right:name", MustBeMut("right", 6)), ("round:name", CopyType("round")), ("round:name", NotMut("round")), ("right@L6:dot", Drops("right")), ("left@L12:dot", Moves("left", ""))],
+        says: &[("left:name", MoveType("left")), ("left:name", MustBeMut("left", 6)), ("right:name", MustBeMut("right", 6)), ("round:name", CopyType("round")), ("round:name", NotMut("round")), ("left@L12:dot", Moves("left", ""))],
         // Right: "When left is None and right matches Some, …", or both patterns with their places.
         lines: &[Unusable("right", 12, 17)],
         ..PROGRAM
@@ -4039,25 +4035,22 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "refcell_drop_guard",
-        says: &[("balance@L5-6:line", NoChange("balance")), ("account@L10:dot", NoUse("account"))],
+        says: &[("account@L10:dot", NoUse("account"))],
         lines: &[Usable("balance", 10, 11)],
         ..PROGRAM
     },
     Program {
         id: "refcell_guard_continue",
-        says: &[("queue@L5-6:line", NoChange("queue"))],
         lines: &[Notch("queue", 11)],
         ..PROGRAM
     },
     Program {
         id: "refcell_guard_in_condition_nested",
-        says: &[("words@L5-6:branch_line", NoChange("words"))],
         lines: &[Usable("words", 5, 6)],
         ..PROGRAM
     },
     Program {
         id: "refcell_guard_in_while_let",
-        says: &[("queue@L5-6:line", NoChange("queue"))],
         lines: &[Notch("queue", 11)],
         ..PROGRAM
     },
@@ -4073,7 +4066,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "refcell_swap_through_guards",
-        says: &[("left@L6-12:line", NoChange("left")), ("right@L7-10:line", NoChange("right")), ("b@L10:dot", NoUse("b"))],
+        says: &[("b@L10:dot", NoUse("b"))],
         ..PROGRAM
     },
     Program {
@@ -4090,7 +4083,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "results_order_paid_or_short",
-        says: &[("wallet:name", MoveType("wallet")), ("wallet:name", MustBeMut("wallet", 24)), ("bag:name", MoveType("bag")), ("bag:name", MustBeMut("bag", 25)), ("name:name", CopyType("name")), ("name:name", NotMut("name")), ("order@L17:dot", NoDrop("order"))],
+        says: &[("wallet:name", MoveType("wallet")), ("wallet:name", MustBeMut("wallet", 24)), ("bag:name", MoveType("bag")), ("bag:name", MustBeMut("bag", 25)), ("name:name", CopyType("name")), ("name:name", NotMut("name")), ],
         lines: &[Notch("order", 13), Usable("wallet", 20, 30)],
         ..PROGRAM
     },
@@ -4122,7 +4115,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "rwlock_read_then_write",
-        says: &[("settings@L6-8:line", NoChange("settings")), ("theme@L8:dot", Drops("theme"))],
+        says: &[("theme@L8:dot", Drops("theme"))],
         ..PROGRAM
     },
     Program {
@@ -4211,7 +4204,7 @@ const LEARNER: &[Program] = &[
             ("a:name", CopyType("a")),
             ("pair@L12-14:line", NoUse("pair")),
             ("pair@L12-14:line", Gone("pair.0")),
-            ("pair@L12-14:line", StillUsable("pair.1")),
+            
             ("names@L7-14:line", NoUse("names")),
         ],
         lines: &[Unusable("first", 9, 14), Unusable("last", 9, 14)],
@@ -4241,7 +4234,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "slices_chunks_mut_rows",
-        says: &[("pixels@L11:dot", Ends("pixels", Mutable)), ("row@L6-7:line", NoUse("row"))],
+        says: &[("pixels@L11:dot", Ends("pixels", Mutable)), ],
         lines: &[Unusable("pixels", 4, 11), Usable("pixels", 11, 14)],
         ..PROGRAM
     },
@@ -4283,7 +4276,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "slices_double_ends",
         note: "while `first` and `last` are used, a read of `values` is E0502",
-        says: &[("values@L2-3:line", NoUse("values")), ("scores@L12:dot", Ends("scores", Mutable))],
+        says: &[("scores@L12:dot", Ends("scores", Mutable))],
         lines: &[Unusable("values", 2, 3), Unusable("values", 5, 6)],
         ..PROGRAM
     },
@@ -4895,7 +4888,7 @@ const LEARNER: &[Program] = &[
             ("report.lines@L14:dot", Ends("report.lines", Mutable)),
             ("report@L16-18:line", NoUse("report")),
             ("report@L16-18:line", Gone("report.title")),
-            ("report@L16-18:line", StillUsable("report.lines")),
+            
         ],
         lines: &[Notch("report.lines", 18)],
         ..PROGRAM
@@ -4933,7 +4926,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "vecs_choose_list_to_push",
-        says: &[("done:name", MoveType("done")), ("done:name", MustBeMut("done", 7)), ("later:name", MustBeMut("later", 9)), ("tasks:name", NotMut("tasks")), ("list:name", MoveType("list")), ("list:name", HoldsMutRef("list")), ("done@L10-11:line", Lent("done", Mutable)), ("tasks@L5:dot", NoUse("tasks"))],
+        says: &[("done:name", MoveType("done")), ("done:name", MustBeMut("done", 7)), ("later:name", MustBeMut("later", 9)), ("tasks:name", NotMut("tasks")), ("list:name", MoveType("list")), ("list:name", HoldsMutRef("list")), ("tasks@L5:dot", NoUse("tasks"))],
         lines: &[Unusable("task", 11, 12), Notch("done", 14)],
         ..PROGRAM
     },

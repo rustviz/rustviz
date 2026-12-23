@@ -42,8 +42,6 @@ impl<'a> Account<'a, '_> {
                 let all: Vec<&Event<'_>> = self.ends_of(*loan).filter(|e| e.row == hits[0].row).collect();
                 if all.len() > hits.len() && self.ways_of(&all, line) == Ways::All { if !self.same_end(&all) { *last = None; } ways = Ways::All; }
             }
-            // (An arm's line: the others look at the next one, and have the borrow still.)
-            if let (Ways::All, Fact::BorrowEnd { loan, .. }) = (&ways, &hits[0].ev.fact) { if self.only_this_arm(*loan, hits[0]).is_some() { ways = Ways::May; } }
             let said: Vec<Sentence> = match ways {
                 Ways::Never if live => vec![],
                 Ways::Never | Ways::All => claims.into_iter().map(Sentence::from).collect(),
@@ -56,7 +54,7 @@ impl<'a> Account<'a, '_> {
                 if let (Claim::BorrowEnds { last, how, of }, Some(Sentence { when, claim: Claim::BorrowEnds { last: w, how: h, of: o } })) = (&s.claim, out.last_mut()) {
                     if *when == s.when && last == w && how == h { for n in of { if !o.contains(n) { o.push(n.clone()); } } continue; }
                 }
-                if let (Claim::NotBorrowedAfter { of }, Some(Sentence { when, claim: Claim::NotBorrowedAfter { of: o } })) = (&s.claim, out.last_mut()) {
+                if let (Claim::NotBorrowedAfter { of }, Some(Sentence { when, claim: Claim::NotBorrowedAfter { of: o } })) = (&s.claim, out.iter_mut().find(|o| matches!(o.claim, Claim::NotBorrowedAfter { .. }))) {
                     if *when == s.when { for n in of { if !o.contains(n) { o.push(n.clone()); } } continue; }
                 }
                 if !out.contains(&s) { out.push(s); }
@@ -127,8 +125,7 @@ impl<'a> Account<'a, '_> {
         // (Who still has its value is dropped on every way that comes to this dot.)
         let may = may && triangle != Some(Falls::Always);
         let triangle = triangle.filter(|_| when.is_none());
-        // (Words in front only for a `?`: any other way out has its own line.)
-        if may || when.as_ref().is_some_and(|w| !w.words().contains('?')) { refuse(hits[0], "a scope that ends on some ways, and no `?` decides it"); return vec![]; }
+        if may { refuse(hits[0], "a scope that ends on some ways, and nothing on this line names them"); return vec![]; }
         match self.falls(p, &hits, triangle) {
             // (A number, a reference, a `None`, or it moved before: that its scope ends changes nothing one could do.)
             Falling::Nothing => vec![],
@@ -160,7 +157,7 @@ impl<'a> Account<'a, '_> {
             (Ways::Never, _) | (_, Falling::Nothing) => { refuse(hits[0], "a field at the closing brace, nothing of it is dropped"); vec![] }
             (Ways::All, Falling::All) => vec![Claim::PartDropped { what: name.clone(), whole }.into()],
             (Ways::All, Falling::Part) => vec![Claim::OutOfScope { what: whole }.into()],
-            (Ways::On(c), _) if c.words().contains('?') => vec![Sentence { when: Some(c), claim: Claim::OutOfScope { what: whole } }],
+            (Ways::On(c), _) => vec![Sentence { when: Some(c), claim: Claim::OutOfScope { what: whole } }],
             _ => vec![],
         }
     }
@@ -401,7 +398,7 @@ impl<'a> Account<'a, '_> {
         // (Its line can end where nothing needs it any more: that ends no scope.)
         if !self.jumps_out(p, line) && !self.tries_on(line) { return None; }
         if self.always_jumps(p, line) { return Some(claim.into()); }
-        if let Some(when) = self.who_leaves(p, line) { return when.words().contains('?').then(|| Sentence { when: Some(when), claim }); }
+        if let Some(when) = self.who_leaves(p, line) { return Some(Sentence { when: Some(when), claim }); }
         // (All that comes to this line leaves; else nothing plain is true of it.)
         self.all_leave(p, line).then(|| claim.into())
     }
@@ -512,6 +509,8 @@ impl<'a> Account<'a, '_> {
         }
         // (It is borrowed, or holds a borrow.)
         if out.is_empty() { out = self.compose(events.iter().map(|event| Found { event, claims: match &event.ev.fact { Fact::Move { .. } | Fact::Copy { .. } => event.ev.place.as_ref().map(|p| self.goes_out(event, p).into_iter().take(1).collect()).unwrap_or_default(), _ => self.lends(event) } }).collect(), line); }
+        // (Dropped perhaps, or handed on by its arrow: what it is.)
+        if out.is_empty() && events.iter().any(|e| matches!(e.ev.fact, Fact::TempDrop { .. })) { if let Some(noun) = column.places.first().and_then(|p| self.noun(p)).filter(|n| n != "value") { out.push(Claim::Is { what: "this temporary value".into(), noun }.into()); } }
         out
     }
 

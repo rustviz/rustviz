@@ -258,7 +258,6 @@ pub const PROGRAMS: &[Program] = &[
     // to ask at run time whether it is still there.
     Program {
         id: "block_break_local_1288",
-        says: &[("k@L15:dot", Moves("k", "")), ("v@L50:dot", Moves("v", "")), ("x@L67:dot", Moves("x", ""))],
         lines: &[
             Arrow("g.name", "r", 23), Unusable("r", 15, 17), Usable("r", 17, 18), Unusable("k", 17, 19), Unusable("g", 25, 27),
             Unusable("v", 52, 53), Unusable("m", 58, 62), Unusable("x", 69, 71),

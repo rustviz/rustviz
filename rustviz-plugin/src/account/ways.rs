@@ -501,10 +501,4 @@ impl Account<'_, '_> {
         (self.tries_on(row) && !own).then(|| Case("When ? returns early, ".into()))
     }
     fn tcx_end_row(&self, at: Location) -> usize { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.source_info(at).span.source_callsite()).0 }
-    /// The arm of a `match` whose line this is, if the borrow goes on past it in another one.
-    pub(super) fn only_this_arm(&self, loan: usize, e: &Event<'_>) -> Option<Case> {
-        let at = self.point(e.ev).0;
-        if !self.ends_of(loan).any(|o| o.row > e.row && !self.can_reach(at, self.point(o.ev).0)) { return None; }
-        self.steps(at, None).into_iter().rev().find_map(|s| self.name(s, e.row, at).filter(|n| n.starts_with("In the ") && !n.contains(" on L"))).map(Case)
-    }
 }

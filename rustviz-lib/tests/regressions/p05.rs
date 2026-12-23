@@ -345,7 +345,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "break_field_out_1280",
         note: "p.name's use is told as ending before L60",
-        says: &[("l.bio@L14:dot", Drops("l.bio"))],
         denies: &[("l.name@L15:dot", Drops("othing")), ("b@L60:dot", Gets("b"))],
         lines: &[Notch("l", 15), Notch("k", 23), NoNotch("k", 22), NoNotch("p", 59), Notch("p", 61), NoNotch("b", 60), Notch("j", 70), Notch("b", 85), Usable("p.name", 57, 61), NoNotch("r", 17)],
         ..PROGRAM

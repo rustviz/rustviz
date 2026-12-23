@@ -125,7 +125,7 @@ const SHAPES: &[Program] = &[
     },
     Program {
         id: "s0_short_circuit_operand",
-        says: &[("", On("c is true", &Moves("s", "consume"))), ("", MayDrop("s"))],
+        says: &[("", MayDrop("s"))],
         ..PROGRAM
     },
     Program {

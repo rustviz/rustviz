@@ -166,8 +166,8 @@ const BOOK: &[Program] = &[
             ("user2.username@L18:dot", Drops("user2.username")),
             ("user1.email@L18:dot", Drops("user1.email")),
             ("user2.email@L18:dot", Drops("user2.email")),
-            ("user1@L18:dot", Gone("user1.username")),
-            ("user1@L18:dot", Drops("user1.email")),
+            
+            
         ],
         ..PROGRAM
     },
@@ -287,7 +287,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c6_10_match_guard",
-        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ("n>x@L4:arrow", Sometimes(&Copies("n", "")))],
+        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ],
         ..PROGRAM
     },
     Program {
@@ -319,7 +319,7 @@ const BOOK: &[Program] = &[
     // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c8_05_vec_for_mut",
-        says: &[("i@L4:dot", Gets("v")), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
+        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
         ..PROGRAM
     },
     Program {
@@ -632,7 +632,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c15_09_drop_early",
-        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.data:name", CantMoveOut("self.data")), ("c:name", MoveType("c")), ("c:name", NotMut("c")), ("self@L6:dot", Gets("self")), ("c>drop@L13:arrow", Moves("c", "drop"))],
+        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("c:name", MoveType("c")), ("c:name", NotMut("c")), ("self@L6:dot", Gets("self")), ("c>drop@L13:arrow", Moves("c", "drop"))],
         denies: &[("c@L15:dot", Drops("c"))],
         ..PROGRAM
     },

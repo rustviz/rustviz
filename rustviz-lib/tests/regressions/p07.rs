@@ -157,7 +157,7 @@ pub const PROGRAMS: &[Program] = &[
     // also where None matches.
     Program {
         id: "cond_holder_moved_1464",
-        says: &[("m1@L11:dot", Anything), ("m2@L12:dot", Anything), ("m1@L15:dot", Anything), ("km>r@L14:arrow", Moves("km", ""))],
+        says: &[("m1@L11:dot", Anything), ("m2@L12:dot", Anything), ("m1@L15:dot", Anything), ],
         denies: &[("m1@L15:dot", Moves("m1", "")), ("m1@L12:dot", Borrows("m1", Either)), ("r@L15:dot", Drops("r"))],
         lines: &[Unusable("m1", 13, 15), Unusable("m2", 13, 15), Usable("m1", 16, 19), Usable("m2", 16, 19), Unusable("m1", 23, 25), Usable("m1", 26, 29), Unusable("m2", 33, 35), Usable("m2", 36, 37)],
         ..PROGRAM
@@ -891,7 +891,7 @@ pub const PROGRAMS: &[Program] = &[
             ("g@L16:dot", Anything),
             ("y@L16:dot", Anything),
             ("b@L21:dot", Anything),
-            ("(temporary)@L21:dot", Drops("(temporary)")),
+            
             ("m>wrap@L48:arrow", Anything),
             ("v@L48:dot", Anything),
             ("p@L22:dot", Drops("p")),

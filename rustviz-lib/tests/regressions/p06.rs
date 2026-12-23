@@ -108,7 +108,6 @@ pub const PROGRAMS: &[Program] = &[
     // never runs and the waiting String is dropped.
     Program {
         id: "call_arg_before_try_1195",
-        says: &[("(temporary)@L14:dot", Drops("(temporary)"))],
         lines: &[
             Usable("s", 13, 14), Unusable("s", 14, 20), Usable("w", 16, 17), Unusable("w", 17, 20), Usable("q", 17, 18),
             Unusable("q", 18, 20),

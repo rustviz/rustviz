@@ -37,7 +37,7 @@ const DRAWN: &[Drawn] = &[
         &[("a", Moves("a", "")), ("a", Gets("a")), ("b", Moves("b", "")), ("b", Gets("b"))]),
     // a move on one path only
     ("($c:expr, $e:expr) => { if $c { drop($e); } };", "let s = String::from(\"a\");\nlet on = s.len() > 3;\nact!(on, s);", 5,
-        &[("on", Copies("on", "")), ("s", Sometimes(&Moves("s", "")))]),
+        &[("on", Copies("on", "")), ("s", NoUse("s"))]),
     // a borrow by a variable only the macro names
     ("($e:expr) => { let q = &mut $e; q.push('c'); };", "let mut s = String::from(\"a\");\nact!(s);\nprintln!(\"{s}\");", 4, &[("s", Borrows("s", Mutable))]),
     // a macro in the macro

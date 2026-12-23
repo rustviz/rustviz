@@ -236,7 +236,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// What a value surely borrows, whatever way was taken. Nothing if no lender is sure.
     pub(super) fn borrows(&self, holder: &PlaceId, of: &[(PlaceId, Name)], spot: Option<Spot>, row: usize) -> Option<Vec<Name>> {
-        if of.is_empty() { return None; }
+        // (A lender without a name of the source: that it borrows, its lines show.)
+        if of.is_empty() || of.iter().any(|(_, n)| n.contains('?')) { return None; }
         let spans: Vec<Vec<Span>> = of.iter().map(|(q, _)| self.lender_spans(q)).collect();
         let told = self.points_lent(holder, &spans, spot?, row)?;
         let hit = |i: usize, t: &To| matches!(t, To::At(q) | To::In(q) | To::Via(q) if q.contains(&of[i].0) || of[i].0.contains(q));

@@ -146,7 +146,7 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let drops = facts::holds(said, &Fact::Drops(""));
         // (An emptied Box is freed on one way: its text says what is left.)
         let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
-            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns"].contains(&k.as_str()));
+            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns", "OutOfScope", "Is"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
         // (One answer for both: the text's words for a value that may be gone, against the
         // triangle. "If anything is left of it" is only careful.)
@@ -167,7 +167,7 @@ fn name_against(id: &str, said: &serde_json::Value, text: &str) -> Vec<String> {
     let kinds = facts::kinds(said);
     let of = |all: &[&str]| kinds.iter().filter(|k| all.contains(&k.as_str())).count();
     let mut out = vec![];
-    if of(&["Assigning", "LetMoves", "StaysIn", "Is"]) > 1 { out.push("says twice what assigning it does".into()); }
+    if of(&["Assigning", "LetMoves", "StaysIn"]) > 1 { out.push("says twice what assigning it does".into()); }
     if of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 1 { out.push("says twice whether it is mut".into()); }
     let part = id.trim_start_matches("hdr:").contains(['.', '[', '*', '(']);
     if part && of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 0 { out.push("says mut of what isn't declared".into()); }

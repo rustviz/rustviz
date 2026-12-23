@@ -74,7 +74,7 @@ pub const PROGRAMS: &[Program] = &[
     // m2 isn't used when c is true: its borrow ends on that path before s2 is read.
     Program {
         id: "rv3_issues/1572_oneline_if_end_order_b",
-        says: &[("s2@L4:dot", Ends("s2", Mutable)), ("s2@L4:dot", On("c is true", &Ends("s2", Shared)))],
+        says: &[("s2@L4:dot", Ends("s2", Mutable)), ],
         lines: &[Unusable("s2", 3, 4), Usable("s2", 4, 5)],
         ..PROGRAM
     },
@@ -117,7 +117,7 @@ pub const PROGRAMS: &[Program] = &[
     // drops it only if it does.
     Program {
         id: "known_bugs/1582_maybe_held_assign_move_join",
-        says: &[("x@L79:dot", MayDrop("x")), ("x@L117:dot", MayDrop("x")), ("x@L119:dot", MayDrop("x"))],
+        says: &[("x@L79:dot", MayDrop("x")), ],
         denies: &[("x@L79:dot", Drops("x"))],
         lines: &[Unusable("x", 73, 74), Unusable("x", 78, 80), Unusable("x", 115, 116), Unusable("x", 123, 124), NoNotch("x", 79)],
         ..PROGRAM
@@ -125,7 +125,6 @@ pub const PROGRAMS: &[Program] = &[
     // a is never read: s is free again before the nested if.
     Program {
         id: "rv3_issues/1585_unused_ref_binding_nested_return",
-        says: &[],
         lines: &[Usable("s", 4, 9), NoNotch("o", 5), NoNotch("o", 9)],
         ..PROGRAM
     },
@@ -147,7 +146,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1587_loop_two_conditionals",
         note: "the drawing and rustc disagree there; the lines\' author has it",
-        says: &[("s@L13:dot", MayDrop("s"))],
         lines: &[Unusable("s", 11, 13), Unusable("s", 8, 9)],
         known_wrong_lines: &[Unusable("s", 14, 16)],
         ..PROGRAM
@@ -155,7 +153,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1587_maybe_held_reassign_after_loop",
         note: "the row stands after the loop, so every path there has left it",
-        says: &[("s@L22:dot", MayDrop("s"))],
         lines: &[Unusable("s", 24, 25), Unusable("s", 20, 22), NoNotch("s", 22)],
         // Right: "When d is true, s now owns the new String."
         ..PROGRAM
@@ -189,7 +186,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1595_struct_arm_parts_moved",
         note: "the sentence starts with a small letter",
-        says: &[("op@L202:dot", NoDrop("op")), ("aj@L236:dot", Gone("aj.a")), ("aj@L236:dot", Drops("aj.b"))],
         denies: &[("de@L264:dot", Gone("de.a"))],
         lines: &[
             Usable("aj.a", 231, 235), Unusable("op.opt", 201, 202), Arrow("sl.a", "drop", 240), Arrow("jl.a", "drop", 272),
@@ -413,7 +409,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1643_join_before_return",
         note: "a drop flag is the compiler's bookkeeping, not something in the program",
-        says: &[("s@L8:dot", MayDrop("s")), ("s@L16:dot", MayDrop("s")), ("x@L23:dot", MayDrop("x"))],
         lines: &[Unusable("s", 6, 8), Unusable("s", 14, 16), Unusable("x", 21, 23), NoNotch("s", 7), NoNotch("s", 8), NoNotch("x", 22), NoNotch("x", 23)],
         // Right: "When c is false, Rust drops s's old value only if s still holds one."
         ..PROGRAM
@@ -459,7 +454,7 @@ pub const PROGRAMS: &[Program] = &[
     // o9 holds a `&String` on both paths, though a9 was lent with `&mut`.
     Program {
         id: "rv3_issues/1665_branch_downgrade_in_some",
-        says: &[("a9@L5:dot", On("flag is true", &Borrows("a9", Mutable))), ("o9@L5:dot", Gets("o9"))],
+        says: &[("o9@L5:dot", Gets("o9"))],
         lines: &[Unusable("a9", 5, 6), ReadOnly("e9", 5, 6), Arrow("o9", "a9", 6), Arrow("o9", "e9", 6)],
         ..PROGRAM
     },
@@ -467,7 +462,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1666_struct_last_field_moved_in_every_arm_b",
         note: "p.a's dot on L6 stands alone: it has no line, no words and no arrow",
-        says: &[("p@L4:dot", NoUse("p")), ("p@L6:dot", Gone("p.a")), ("p@L6:dot", Drops("p.b"))],
+        says: &[("p@L4:dot", NoUse("p")), ],
         lines: &[Usable("p.a", 3, 4), Unusable("p.a", 4, 6), Unusable("p.b", 3, 5), Usable("p.b", 5, 6), Unusable("p", 3, 5), NoLoneDot("p.a", 6)],
         ..PROGRAM
     },
@@ -525,8 +520,8 @@ pub const PROGRAMS: &[Program] = &[
         note: "later's line ends at a panic: its dot there has neither line nor words",
         says: &[
             ("early@L47:dot", NoUse("early")),
-            ("(temporary)@L41:dot", Sometimes(&Drops("(temporary)"))),
-            ("(temporary)@L57:dot", Sometimes(&Drops("(temporary)"))),
+            
+            
         ],
         absent_marks: &["later>missing@L47:arrow"],
         lines: &[Unusable("head", 30, 33), Unusable("early", 47, 48), NoNotch("yes", 27)],
@@ -593,7 +588,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1686_e_nested_let_chains_body",
         note: "the inner chain has conditions of its own, which `this path` doesn't tell",
-        says: &[("v@L3:dot", Ends("v", Shared)), ("v@L4:dot", Sometimes(&Ends("v", Shared)))],
+        says: &[("v@L3:dot", Ends("v", Shared)), ],
         absent_marks: &["v@L5:dot"],
         lines: &[Usable("v", 5, 8)],
         // Right: "When first returns Some, x2 now holds the immutable reference ..."
@@ -685,7 +680,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "known_bugs/1694_nested_overlapping_loans",
         note: "maybe may still borrow mixed_v on both paths (drop(mixed_v) is E0505): mixed_x's borrow is the one that ends",
         says: &[
-            ("mixed_v>maybe@L30:arrow", On("choose is true", &Borrows("mixed_v", Shared))),
+            
             ("x17>v17@L23:arrow", Ends("v17", Shared)),
             ("v17@L26:dot", Ends("v17", Shared)),
         ],

@@ -187,6 +187,8 @@ fn perhaps(all: &[Said], fact: &Fact) -> bool {
 
 fn any(all: &[&Said], fact: &Fact) -> bool {
     // A sentence without a name goes on about the one before it.
+    // ("You can't use s here.", and nobody has borrowed it: it moved, or may have, or has no value yet.)
+    let gone = |s: &Said, x: &str| s.kind == "Restricted" && s.variant("limits") == "NoUse" && s.has("what", x) && !all.iter().any(|b| b.kind == "Borrowed");
     let about = |i: usize, x: &str| all[..=i].iter().rev().find_map(|s| ["what", "whole"].iter().find(|f| !s.of[**f].is_null()).map(|f| s.has(f, x))).unwrap_or(false);
     all.iter().enumerate().any(|(i, s)| match *fact {
         Ends(x, how) => match s.kind {
@@ -204,9 +206,11 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         },
         Borrows(x, how) => match s.kind {
             "BorrowMade" | "LoopKeeps" | "ForResult" | "ResultBorrows" | "ResultInto" | "ClosureBorrows" => s.has("what", x) && s.how(how),
+            "ArmGets" => s.has("what", x),
             "CallerGetsFrom" => s.has("from", x),
             "CallerGetsRef" => s.has("to", x),
-            "HolderBorrows" | "ItBorrows" | "StillBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
+            "ItBorrows" => s.has("borrows", x) || s.has("what", x),
+            "HolderBorrows" | "StillBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
             "HoldsClosure" => s.has("catches", x),
             "ItCatches" | "KeepsBorrowed" | "StaysBorrowed" => s.has("what", x),
             _ => false,
@@ -266,7 +270,9 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             _ => false,
         },
         Drops(x) => match s.kind {
-            "Moves" => s.has("what", x) && matches!(s.variant("to"), "Drop" | "DropHere"),
+            "Moves" => s.has("what", x) && (matches!(s.variant("to"), "Drop" | "DropHere") || s.of["to"]["Into"] == "drop"),
+            // (Behind a reference: that one isn't dropped.)
+            "OldDropped" => about(i, x) && !all[..i].iter().rev().find(|s| !s.of["what"].is_null()).is_some_and(|s| s.of["what"].to_string().contains(" behind ")),
             "Old" => matches!(s.of.as_str(), Some("Dropped" | "Then" | "Rest" | "Value")) && about(i, x),
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
@@ -274,12 +280,14 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             // ("p.a moved before, so only the rest of it is dropped here.": every other part of it.)
             "LeftDropped" => about(i, x) || about(i, x.split(['.', '[']).next().unwrap_or(x)) && !s.has("moved", x) && s.of["moved"].as_array().is_some_and(|m| !m.is_empty()),
             "ItsDropped" => about(i, x),
-            "PartDropped" => matches!(s.of["left"].as_str(), Some("All" | "Rest")) && s.has("what", x),
+            "PartDropped" => matches!(s.of["left"].as_str(), None | Some("All" | "Rest")) && s.has("what", x),
             "TemporaryDropped" => x.is_empty() || x.starts_with('('),
             "Happens" | "BorrowEnds" => s.of.to_string().contains("\"Dropped\"") && { let mut all = vec![]; names(s.of, &mut all); all.iter().any(|n| is(n, x)) },
             _ => false,
         },
         MayDrop(x) => match s.kind {
+            // (Its scope ends, and it isn't said that anything is dropped: the hollow triangle says perhaps.)
+            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().any(|n| n.kind == "ItsDropped"),
             "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "RestDropped" => about(i, x),
             "IfScopeEnds" => s.has("what", x),
             "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
@@ -307,9 +315,10 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "ItMovedOut" => about(i, x),
             // (On every way something of it is missing, not the same.)
             "MayLack" => s.of["surely"] == true && s.has("what", x),
+            "Restricted" => gone(s, x),
             _ => false,
         },
-        MayBeGone(x) => s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
+        MayBeGone(x) => gone(s, x) || s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
         StillUsable(x) => s.kind == "StillUsable" && s.has("what", x),
         CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
         MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "LetMoves") && s.has("what", x),
