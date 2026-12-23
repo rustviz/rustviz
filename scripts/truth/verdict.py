@@ -99,6 +99,7 @@ class Program:
             ps, why = self.find(body, inner[2], line, decl)
             deep = sorted({q for qs in body.by_name.values() for q in qs for p in ps if prefix(p, q) and "." + inner[1] in q[1][len(p[1]):]}, key=lambda q: (len(q[1]), q))
             return [q for q in deep if len(q[1]) == len(deep[0][1])] or ps, why
+        label = type(label)(label.replace("r#", "")) if "r#" in label else label      # (rustc's names have no `r#`)
         text = re.sub(r"^(the (?:value|values|rest|(?:temporary )?[\w:]+) (?:inside|of) |an element of |one of the values inside |a value inside |a part of )", "", label.strip())
         if text != label.strip(): return self.find(body, text, line, decl)
         text = re.sub(r"^\w+((?:\.\w+)+) of (the (?:first|second|third|fourth) \w+)( from L\d+)$", r"\2\1\3", text)      # ("t.0 of the second t from L8")
@@ -1031,7 +1032,7 @@ class Judge:
                     else: a.why += f"; {b.why}"; a.way = "both"
                 if c.said == "GivenBack": a.v = OPEN      # ("it has a value again only when c is true", told on the way without it)
                 if c.form == "scope" and w.loop and any(self.p.src.clean.count("\n", 0, z - 1) + 1 == line for _, z in w.yes): return tell(c.bare(), body)      # (every pass goes on before)
-            elif w.without and not c.paired and c.form != "back" and tell(c.bare(strict="1"), fork.view(u, w.without)).v == OK:
+            elif w.without and not c.paired and c.form not in ("back", "rest") and tell(c.bare(strict="1"), fork.view(u, w.without)).v == OK:
                 # (Not to be seen with the condition, but true without it.)
                 a = Answer(NO, f"it is true the other way round; with the condition: {a.why}", cause="condition")
             if a.v == OK and not getattr(a, "also", False): return a
@@ -1243,6 +1244,8 @@ class Judge:
                     if seen and how not in seen: return Answer(NO, f"{x} isn't borrowed {how} on L{line}", cause="state")
                     if seen and not k.get("end") and not k.get("keep"): continue
                     if seen: return Answer(OPEN, "a borrow behind a shared reference: rustc keeps no loan for it")
+                raw = lambda p: "*" in p[1] and (moves.part_type(body.locals[p[0]]["ety"], p[1][:p[1].index("*")]) or "*").startswith("*")
+                if not here and any(raw(p) for p in ps) and not loans_of(body, ps): return Answer(OPEN, "behind a raw pointer: rustc keeps no loan for it")
                 if not here and behind_shared(body, ps): return Answer(OPEN, "a borrow behind a shared reference: rustc keeps no loan for it")
                 if not here: return Answer(NO, f"rustc makes no borrow of {x} on L{line}", cause="state")
                 right = here & loans_of(body, ps, how)

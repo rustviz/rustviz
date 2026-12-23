@@ -21,13 +21,13 @@ reasons about them and asks rustc about inserted uses.
 
 The programs are compiled, never run. Exit 1 if a claim is contradicted.
 With --gate: 1 as above, else 2 if a program couldn't be checked."""
-import argparse, collections, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, collections, gzip, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from truth import ask, claims, fork, verdict
+from truth import ask, claims, closures, fork, verdict
 from truth.mir import Body
 from truth.source import Source, shown
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,7 +141,7 @@ def marks(page):
         c = said.get(i)
         # (U+E000 keeps columns of one name apart; the drawn page drops it.)
         clean = lambda s: s.replace("\ue000", "")
-        out.append((clean(i), n.get("data-rv-state") or "", clean(n.get("data-tooltip-text") or "").replace("\n", " "), clean(json.dumps(c, ensure_ascii=False)) if c else None))
+        out.append((clean(i), n.get("data-rv-state") or "", html.unescape(clean(n.get("data-tooltip-text") or "")).replace("\n", " "), clean(json.dumps(c, ensure_ascii=False)) if c else None))
     return out
 
 
@@ -308,6 +308,7 @@ def check(path, pages=None, asking=True, text=None, extra=None):
             out = []
             for (i, w, lm, c, n), body, gaps in plan:
                 if c.kind == "unread": a = verdict.Answer("undecided", f"kind of claim not read: {c.k.get('t')}")
+                elif c.form == "caller": a = closures.caller(judge, (verdict.Answer, verdict.OK, verdict.NO, verdict.OPEN), c, w[1])
                 elif body is None: a = verdict.Answer("undecided", "no variable of that name on this line")
                 elif not lm:
                     try:

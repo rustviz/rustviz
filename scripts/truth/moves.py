@@ -22,7 +22,7 @@ def tail(path):
         q = re.sub(r"<[^<>]*>", "", p.replace("->", ""))
         if q == p: break
         p = q
-    return p.rstrip(":").split("::")[-1].rstrip("!")
+    return p.rstrip(":").removesuffix("()").split("::")[-1].rstrip("!")      # ("len() returns": a method that has a variable's name)
 
 
 def kind_of(ty): return re.sub(r"'(?:\{erased\}|\w+) ?", "", ty)
@@ -509,13 +509,18 @@ class Moves:
         src = self.p.src
         name = re.match(r"\W*([A-Za-z_]\w*)", y)
         if not name: return self.open("no variable is named")
-        lets = [m for m in re.finditer(rf"\blet\b[^;=]*\b{name[1]}\b", src.clean) if src.clean.count("\n", 0, m.start()) + 1 <= line]
+        row = lambda o: src.clean.count("\n", 0, o) + 1
+        born = re.search(r" from L(\d+)$", y)
+        lets = [m.start() for m in re.finditer(rf"\blet\b[^;=]*\b{name[1]}\b", src.clean) if row(m.start()) <= line and (not born or row(m.start()) == int(born[1]))]
         if not lets: return self.open(f"no `let {name[1]}` above")
-        a = i = lets[-1].start()
         close = {x: b for x, b, _ in src.blocks}
-        while i < len(src.clean) and src.clean[i] != ";": i = close[i] + 1 if i in close else i + 1
-        end = src.clean.count("\n", 0, i) + 1
-        if end != l: return self.no(f"the let of {y} ends on L{end}", "act")
+        ends = []
+        for i in lets:
+            while i < len(src.clean) and src.clean[i] != ";": i = close[i] + 1 if i in close else i + 1
+            ends.append(row(i))
+        # (`let x = if c { let x = a; x } else { … };`: the lets this row lies in, not the last one above.)
+        ends = [e for e in ends if e >= line] or ends[-1:]
+        if l not in ends: return self.no(f"the let of {y} ends on L{ends[-1]}", "act")
         return self.yes()
 
     def move_neverset(self, c, body, line):
@@ -1041,16 +1046,18 @@ class Moves:
 
     def reason_never(self, c, body, line):
         b = body.whole
-        on = [at for at, st in steps(b, line, False) if st["k"] not in ("nop", "goto", "live", "dead", "return")]
+        # (The steps `for` stands for span its whole body: they are its head's.)
+        head = lambda s: s[4] and s[0] < line and re.search(r"\b(for|while)\b", self.p.src.rows[s[0] - 1])
+        on = [at for at, st in steps(b, line, False) if st["k"] not in ("nop", "goto", "live", "dead", "return") and not head(st["s"])]
         turn = re.search(r"\belse\b", self.p.src.rows[line - 1])
         if turn and re.match(r"\s*\}", self.p.src.rows[line - 1]):
             # (`} else {`: the brace belongs to the way before.)
             behind = self.p.src.offset(line, turn.start())
             on = [at for at in on if self.p.off(b, at) > behind and b.steps(at[0])[at[1]]["k"] != "drop"]
             if not on: return self.open("no step of its own on this row")
-        if c.k.get("lane"):
+        a, z = (c.k.get("lane") or c.k.get("rows") or (line, line))[:2]
+        if c.k.get("lane") or z > a + 1:
             # A lane: does any way of the program go from its first row to its last?
-            a, z, _ = c.k["lane"]
             return self.open("some way of the program goes from its first row to its last: maybe another lane's") if self.p.straight(b, a, z) else self.yes()
         if any(at[0] not in taken(b) for at in on): return self.yes("the test before it is a constant")
         return self.no("a program can come to this line", "act") if on else self.yes()
