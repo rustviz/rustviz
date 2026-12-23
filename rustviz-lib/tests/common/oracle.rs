@@ -985,4 +985,59 @@ pub fn derive_states(src: &str, extra: &[String], explicit: &[IssueProbe]) -> Re
     Ok(out)
 }
 
+#[cfg(test)]
+mod unit {
+    use super::*;
 
+    fn points(src: &str) -> Vec<(u32, bool)> {
+        let mut p = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
+        p.visit_file(&syn::parse_file(src).unwrap());
+        let mut v: Vec<(u32, bool)> = p.points.iter().map(|p| (p.line, p.in_loop)).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn statement_boundaries() {
+        let src = "fn main() {\n    let a = 1; let b = 2;\n    let s = String::new();\n    if a > b {\n        let t = 1;\n    }\n    for i in 0..2 {\n        let _ = i;\n    }\n    let c = || {\n        let z = 1;\n    };\n    let d = {\n        5\n    };\n    d\n}\n";
+        // Not after `let a` (b starts on its line), not in the closure,
+        // not after a tail (`5`, `d`).
+        assert_eq!(points(src), vec![(2, false), (3, false), (5, false), (6, false), (8, true), (9, false), (12, false), (15, false)]);
+    }
+
+    #[test]
+    fn or_pattern_binds_once() {
+        let src = "fn main() {\n    let u = (1, 2);\n    if let (x, _) | (_, x) = u {\n        let _ = x;\n    }\n}\n";
+        let mut p = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
+        p.visit_file(&syn::parse_file(src).unwrap());
+        assert_eq!(p.bindings[0].get("x"), Some(&1));
+    }
+
+    #[test]
+    fn no_points_where_inserting_is_unsound() {
+        // Call / method arguments (a two-phase `&mut` reservation may be
+        // live), an array length (a const context), a function with a
+        // block comment, an array type's length (`line!()` and friends
+        // skip the whole file).
+        let src = "fn main() {\n    let mut v = vec![1];\n    v.push({\n        let n = v.len();\n        n\n    });\n    let a = [0u8; {\n        let k = 2;\n        k\n    }];\n    let b = 1;\n    let _ = (a, b);\n}\nfn g() {\n    let x = 1; /* c */\n    let y = x;\n    let _ = y;\n}\nfn h() {\n    let t: [u8; {\n        let k = 1;\n        k\n    }] = [0];\n    let _ = t;\n}\n";
+        assert_eq!(points(src), vec![(2, false), (6, false), (10, false), (11, false), (12, false), (23, false), (24, false)]);
+    }
+
+    #[test]
+    fn item_names_are_collected() {
+        let src = "const N: u8 = 1;\nenum E { A }\nuse std::mem::swap as sw;\nfn main() {\n    fn x() {}\n    let x = 1;\n}\n";
+        let mut p = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
+        p.visit_file(&syn::parse_file(src).unwrap());
+        for n in ["N", "E", "A", "sw", "main", "x"] {
+            assert!(p.items.contains(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn raw_identifiers_are_the_same_name() {
+        let src = "fn main() {\n    let x = 1;\n    let r#x = 2;\n    let _ = x;\n}\n";
+        let mut p = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
+        p.visit_file(&syn::parse_file(src).unwrap());
+        assert_eq!(p.bindings[0].get("x"), Some(&2));
+    }
+}
