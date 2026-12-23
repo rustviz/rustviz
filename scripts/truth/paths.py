@@ -104,6 +104,8 @@ def _next(J, A, c, body, line):
     if not at: return Answer(OPEN, "no way passes here")
     rows = [l] if l else range(body.lo, body.hi + 1)
     on = {q for n in rows for q, st in moves.steps(body, n) if want in does(J, body, ps, st)}
+    # (`continue`: the way leaves here, and rustc itself says "dropped here" at the brace.)
+    if want == "Dropped" and l: on |= {(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["s"][2] == l and body.sees((b, i)) and want in does(J, body, ps, st)}
     if not on:
         if J.moves.elsewhere(body, x, l or line) or any(J.p.src.closure_at(n) for n in rows): return Answer(OPEN, "inside a closure")
         return Answer(NO, f"{x} {DOES[want].replace('is ', 'isn’t ', 1) if want not in ('Moves', 'Gets') else {'Moves': 'doesn’t move', 'Gets': 'gets no new value'}[want]}" + (f" on L{l}" if l else ""), cause="act")
@@ -135,6 +137,11 @@ def _barred(J, A, c, body, line):
     """rustc itself: a use of x behind the line is refused, for what that line does."""
     Answer, OK, NO, OPEN = A
     x, l = c.k["x"], c.k.get("l") or line
+    lane = c.k.get("lane") or c.k.get("rows")
+    if lane and lane[0] < line:
+        # (Beside the other arm's rows: a use put there would stand on another way.)
+        arm = next((b for b in J.p.src.around(line) if b[2] in ("block", "match", "closure")), None)
+        if arm and not (arm[0] <= J.p.src.starts[lane[0] - 1] < arm[1] or arm[0] < (lambda o: o + len(J.p.src.clean[o:]) - len(J.p.src.clean[o:].lstrip()))(J.p.src.starts[lane[1] - 1]) < arm[1]): return Answer(OPEN, "beside rows of another way")
     text = J.spelled(body, x, line)
     if not text: return Answer(OPEN, "no use of it fits here")
     got = J.asked_all((line, f"let _ = &{text};"))

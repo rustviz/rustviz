@@ -53,6 +53,7 @@ def tell(J, A, c, body, line):
         hs = J.p.find(body, c.k["h"], line)[0] or []
         here = [m for m in here if any(prefix(h, v) or prefix(v, h) for h in hs for v in held(J, body, m[0]))] or here
     got = {how for _, _, takes in here for p, how in takes if p and any(overlap(p, q) for q in ps)}
+    if not got and x.startswith("*") and any(p and p[0] == q[0] for _, _, takes in (here if c.form != "does" else ms) for p, _ in takes for q in ps): return Answer(OPEN, f"the closure takes the reference that leads to {x}")
     if not got: return Answer(NO, f"the closure takes nothing of {x}", cause="act")
     want = {"owns"} if c.form == "owns" else {c.k["how"]}
     said = {{"move": "owns", "shared": "immutably", "mut": "mutably"}.get(g, g) for g in got}
@@ -81,6 +82,7 @@ def _does(J, A, c, body, line, here):
         for i, (p, how) in enumerate(takes):
             qs = [q for q in ps if p and overlap(p, q)]
             if qs: got.append(_body(J, A, c, inner, i, how != "move", [q[1][len(p[1]):] for q in qs]))
+    if not got and x.startswith("*") and any(p and p[0] == q[0] for _, _, takes in (here if c.form != "does" else ms) for p, _ in takes for q in ps): return Answer(OPEN, f"the closure takes the reference that leads to {x}")
     if not got: return Answer(NO, f"the closure takes nothing of {x}", cause="act")
     return next((a for a in got if a.v == OK), next((a for a in got if a.v == OPEN), got[0]))
 

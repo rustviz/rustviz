@@ -362,6 +362,8 @@ def unfold(prog, body, way):
             # (Its value being worked out, and what is done with the answer: `E?` itself.)
             return "T" if way.test[0] <= a and b <= way.test[1] else "O"
         o = prog.off(body, at)
+        # (`for x in LIST`: a constant has no step of its own; the loop is asked for its next element from here on.)
+        if way.loop and not way.count and o == way.test[0] and st["k"] == "call" and re.search(r"IntoIterator::into_iter$", st["f"]) and st["ops"][0][0] == "const": return "T"
         if st["k"] == "assign" and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const" and st["s"][:2] != st["s"][2:4] and o == way.test[0]: return None     # (the `()` of an `if` without `else`)
         # (The brace that ends a body ends the whole `if` or `for` too: it says nothing.)
         if any(o == b - 1 and prog.src.clean[o] == "}" and a != o for a, b in way.yes + way.no): return None

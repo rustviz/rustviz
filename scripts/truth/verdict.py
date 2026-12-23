@@ -93,6 +93,11 @@ class Program:
             want = [e for e in at[1] if e]
             root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|value|field \w+|of|inside|points? to|from L\d+)\b", " ", label))
             got = [q for qs in body.by_name.values() for q in qs if q[0] == at[0] and fits([e for e in q[1] if not e.startswith("@")], want)]
+            held = re.match(r"the value inside ([A-Za-z_][\w.]*(?: from L\d+)?)$", label)
+            if held and "." in held[1]:
+                # (The page numbers the fields, rustc's code names them: the words say which.)
+                base = self.find(body, held[1], line, decl)[0]
+                got = [q for q in got if any(prefix(p, q) for p in base)]
             if got and root and any(n[0] == root[0] and n[1][0] == at[0] for n in body.names): return sorted(set(got)), None
         inner = re.match(r"the field (\w+) (?:inside|of) (.+)$", label.strip())
         lent = re.match(r"what (.+) points? to$", label.strip())
@@ -105,9 +110,12 @@ class Program:
             return [q for q in deep if len(q[1]) == len(deep[0][1])] or ps, why
         text = re.sub(r"^(the (?:value|values|rest|(?:temporary )?[\w:]+) (?:inside|of) |an element of |one of the values inside |a value inside |a part of )", "", label.strip())
         if text != label.strip(): return self.find(body, text, line, decl)
+        text = re.sub(r"^\w+((?:\.\w+)+) of (the (?:first|second|third|fourth) \w+)( from L\d+)$", r"\2\1\3", text)      # ("t.0 of the second t from L8")
         m = re.match(r"(.*) from L(\d+)$", text)
         if m: text, decl = m[1], int(m[2])
         nth = None
+        m = decl and re.match(r"the (first|second|third|fourth) (.*)$", text)
+        if m: text, nth = m[2], ["first", "second", "third", "fourth"].index(m[1]) + 1
         m = re.match(r"([^₀-₉]*[A-Za-z_\d])([₀-₉]+)(.*)$", text)
         if m: text, nth = m[1] + m[3], int(m[2].translate(SUB))
         m = re.match(r"\(parameter (\d+)\)$", text)
@@ -167,8 +175,8 @@ class Program:
         at = word and src.offset(r[0]) + word.start(1)
         if not word: word, at = re.match(r"(return|break|continue)\b", src.clean[o:]), o
         if not word:
-            inner = next((b for b in reversed(src.blocks) if b[0] < o <= b[1] and b[2] == "block"), None)
-            if inner:
+            inner = next((b for b in reversed(src.blocks) if b[0] < o <= b[1] and b[2] in ("block", "fn", "closure")), None)
+            if inner and inner[2] == "block":
                 last = re.split(r"[;{}]", src.clean[inner[0] + 1:inner[1]].rstrip().rstrip(";"))[-1].strip()
                 word, at = re.match(r"(return|break|continue)\b", last), src.clean.rfind(last, 0, inner[1])
                 # (rustc has no step for a `continue;` of its own: its row)
@@ -194,7 +202,9 @@ class Program:
             seen.add(x)
             if at[1] >= len(body.steps(at[0])): todo += [((m, 0), away) for m in body.edges(at[0])]; continue
             st, k = body.steps(at[0])[at[1]], (at[0], at[1] + 1)
-            if st["k"] == "drop" and st["replace"]: pass      # (an old value goes: no scope ends)
+            leap = st["k"] == "goto" and self.src.leaps().get(self.off(body, at)) if st["s"][:2] != st["s"][2:4] else None
+            if leap: away = (leap[0], leap[1], k)
+            elif st["k"] == "drop" and st["replace"]: pass      # (an old value goes: no scope ends)
             elif st["k"] in ("dead", "drop"):
                 end = src.offset(st["s"][2], st["s"][3])
                 out[at].add((away[0] if away[0] and (away[1] < 0 or end <= away[1] + 1) else st["s"][2], away[2]))
@@ -696,6 +706,11 @@ class Judge:
         ls = {l for l in loans_of(body, qs or []) if self.p.captures(body, l)}
         return any(l in force.get(q, ()) and any(v in vs for _, v in until.keepers(body, l, q)) for l in ls for q in at)
 
+    def by_region(self, body, ps, qs, at):
+        """x is one of those that keep a borrow of this place in force, as rustc counts."""
+        force, vs = body.loans_before(), {p[0] for p in ps}
+        return any(l in force.get(q, ()) and any(v in vs for _, v in until.keepers(body, l, q)) for l in loans_of(body, qs or []) for q in at)
+
     def targets(self, body, x, ofs, how, line, at, both, may=False):
         """x points to / borrows `ofs`."""
         ps, why = self.p.find(body, x, line)
@@ -714,6 +729,8 @@ class Judge:
             mine = {l for h, l in s if any(prefix(index_free(p), h) or prefix(h, index_free(p)) for p in ps)}
             if not mine: bare += 1; continue
             hit = {o for o, ls in sets if ls & mine}
+            # (`if let Some(n) = &o`: rustc's borrow is of o, n points into it.)
+            if not hit: hit = {o for o in ofs if re.match("the value inside|one of the values inside|a value inside", o) and any(prefix(body.loans[l]["of"], q) for l in mine for q in self.p.find(body, o, line)[0])}
             if not hit:
                 has = sorted({body.shown(body.loans[l]["of"]) or "a hidden value" for l in mine})
                 if has == ["a hidden value"]: return Answer(OPEN, "borrows a value without a name")
@@ -725,9 +742,13 @@ class Judge:
         if bare == len(states): return Answer(OPEN, f"no borrow is traced into {x}")
         if may and not met: return missed
         for o in ofs:
-            if how == "points" and not re.match("an element of|the value inside", o) and self.part(body, ps, self.p.find(body, o, line)[0]): return Answer(NO, f"{x} points to a part of {o}: {self.part(body, ps, self.p.find(body, o, line)[0])}", cause="part")
+            if how == "points" and not re.match("an element of|the value inside|one of the values inside|a value inside", o) and self.part(body, ps, self.p.find(body, o, line)[0]): return Answer(NO, f"{x} points to a part of {o}: {self.part(body, ps, self.p.find(body, o, line)[0])}", cause="part")
             if o not in met and self.handed_on(body, ps, self.p.find(body, o, line)[0]): return Answer(OPEN, f"{x} gets a reference handed on: rustc keeps no loan for what it points to")
             if o not in met and at and self.by_rules(body, ps, self.p.find(body, o, line)[0], at): met.add(o)
+            if o not in met and self.by_region(body, ps, self.p.find(body, o, line)[0], at):
+                # (rustc's own reckoning: x's type holds this borrow, though no value on the way does.)
+                if how == "points": return Answer(OPEN, f"by its type {x} may hold the borrow of {o}")
+                met.add(o); full = True
             if o not in met: return Answer(NO, f"{x} borrows {o} on no path here", cause="holder" if len(ofs) > 1 else "place")
         if bare and not may: return Answer(OPEN, f"on a path here {x} holds no borrow at all")
         if both and not full: return Answer(OPEN, "borrows them on different paths, not together")
@@ -957,6 +978,7 @@ class Judge:
 
     def both(self, c, body, line, a):
         """"Either way, x …": also on each side of the condition named before."""
+        if c.form in ("oldmaybe", "leftmaybe", "stillmaybe", "mayhave", "maybe"): return a      # ("If it still had …": left open by the words themselves)
         for w in fork.ways(self.p, body, c.either, line):
             u = fork.unfold(self.p, body, w)
             for side, word in ((w.with_, "with"), (w.without, "without")):
@@ -1000,7 +1022,12 @@ class Judge:
         if c.form == "ends": return self.ends(c, body, c.k.get("l") or line)
         if c.form in ("borrowed", "maybe", "also", "points", "borrows", "oneof", "closure"): return self.at_gap(c, body, line)
         if c.kind in ("move", "drop", "reason"): return self.moves.tell(c, body, line)
-        if c.kind == "state": return self.after(c, body, line)
+        if c.kind == "state":
+            a = self.after(c, body, line)
+            if a.v == NO or a.why.startswith("no way passes here"):
+                for ways in self.p.closing(body, line):
+                    if self.state(c, body, c.k["x"], line, ways).v == OK: return Answer(OK)
+            return a
         if c.form in ("ended", "stretches", "keeps"): return getattr(until, c.form)(self, A, loans_of, behind_shared, c, body, line)
         if c.form in ("going", "back"): return getattr(self, c.form)(c, body, line)
         if any(b is not body and b.name in self.p.nested and n[0] == c.k.get("h") and n[2] == line for b in self.p.bodies_at(line) for n in b.names):
@@ -1023,9 +1050,13 @@ class Judge:
         """"You can’t use s after this": behind the step that takes it."""
         at, split = self.p.points(body, line)
         if not at: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
-        a = self.state(c, body, c.k["x"], line, at)
         ps = self.p.find(body, c.k["x"], line)[0] or []
         takes = [((b, i), st) for (b, i), st in moves.steps(body, line) for m, p in moves.operands(st) if m == "move" and any(overlap(p, q) for q in ps)]
+        if c.said == "CantUseAfter" and takes and not split:
+            # (`1 => break 'a x,`: told of the way that leaves here; the ways behind this row are others.)
+            on = until.after(body, [(b, i + 1) for (b, i), _ in takes], False)
+            if not on & set(at) and self.state(c, body, c.k["x"], line, [(b, i + 1) for (b, i), _ in takes]).v == OK: return Answer(OK)
+        a = self.state(c, body, c.k["x"], line, at)
         # (`let g = move || {`: the statement that takes it goes on below.)
         split = split or bool(takes) and all(st["s"][0] <= line < st["s"][2] for _, st in takes)
         if a.v != OK and (split or line in body.loose or body.view is not None or c.form != "gone" or a.cause == "paths"):
@@ -1196,6 +1227,12 @@ class Judge:
         return any(p[0] == 1 and p[1] for p in ps)
 
     def at_gap(self, c, body, line):
+        if c.line and line < c.line: return Answer(OPEN, f"told of the rows from L{c.line} on")
+        if c.said == "GivenBack" and c.form == "value" and self.p.src.clean.count("\n", 0, getattr(body, "way").test[0] if body.view is not None else 0) + 1 == line:
+            c.said = "GivenBack here"
+            a = self.at_gap(c, body, line)
+            c.said = "GivenBack"
+            return a if a.v != NO else Answer(OPEN, "told of what comes further down")
         if c.kind == "path": return paths.tell(self, (Answer, OK, NO, OPEN), c, body, line)
         if c.kind == "closure": return closures.tell(self, (Answer, OK, NO, OPEN), c, body, line)
         if c.form == "closure":

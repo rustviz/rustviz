@@ -228,6 +228,7 @@ class Moves:
         told = body.way.test if body.view is not None else None
         for x in fork.tests(src):
             if row(x.at) != line or x.kind in ("loop", "and", "or"): continue
+            if x.kind == "if" and re.fullmatch(r"true|false", src.clean[x.ops[0][0]:x.ops[-1][1]].strip()): continue      # (no way of a program turns off here)
             if told and (x.at == told[0] or told[0] <= x.at < told[1]): continue
             sides = [x.body] if not x.arms else [a[3] for a in x.arms]
             if x.other: sides.append(x.other)
@@ -315,6 +316,8 @@ class Moves:
         seen = set()
         for at, _, _, p in got: seen |= follow(body, at, via=p[0]); self.hit.add(at)
         self.dests = seen
+        # (`consume!(s)`, a macro of the program's own: what it does with s stands in the macro.)
+        if k["y"] == "this call" and re.search(r"\b(?!vec|println|print|format|write|writeln|assert|eprintln|panic|matches|dbg)\w+!\s*[({\[]", self.p.src.clean.split("\n")[line - 1]) and re.search(r"\bmacro_rules!", self.p.src.clean): return self.yes()
         fit = self.matches(body, seen, k["y"], line, x == k["y"] or x.lstrip("*") == k["y"])
         if fit is None or not seen: return self.open(f"where {x} goes isn't clear from rustc's code")
         if not fit and k.get("inside") and any(d[0] in ("built", "closure") for d in seen): return self.open(f"{x} goes into a value that is built first")
@@ -392,7 +395,7 @@ class Moves:
             a = self.gets(c, body, line, k["f"])
             if a.v != self.NO: return a
             # (`match parse(s) { Ok(n) => …`: n gets it on another row.)
-            if not k.get("into") and (a.cause != "act" or not any(st["k"] == "call" and tail(st["f"]) == tail(k["f"]) and self.matches(body, onward(body, tup(st["to"]), at), k["y"], line, True) for at, st in steps(body, line))): return a
+            if not k.get("into") and (a.cause != "act" or not any(st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"])) and self.matches(body, onward(body, tup(st["to"]), at), k["y"], line, True) for at, st in steps(body, line))): return a
         got = [(at, st) for at, st in steps(body, line) if st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or k["f"].endswith("!") and st["s"][4] or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"]) or st["fop"][0] != "const" or re.search(r"::call(_mut|_once)?$", st["f"]))]
         if not got: return self.open(f"no call of {k['f']} in rustc's code") if k["f"].endswith("!") or re.match(r"\W|the ", k["f"]) or self.elsewhere(body, "", line) else self.no(f"{k['f']} isn't called on L{line}", "act")
         if k["why"] == "temporary":
@@ -977,6 +980,12 @@ class Moves:
     def reason_never(self, c, body, line):
         b = body.whole
         on = [at for at, st in steps(b, line, False) if st["k"] not in ("nop", "goto", "live", "dead", "return")]
+        turn = re.search(r"\belse\b", self.p.src.rows[line - 1])
+        if turn and re.match(r"\s*\}", self.p.src.rows[line - 1]):
+            # (`} else {`: the brace belongs to the way before.)
+            behind = self.p.src.offset(line, turn.start())
+            on = [at for at in on if self.p.off(b, at) > behind and b.steps(at[0])[at[1]]["k"] != "drop"]
+            if not on: return self.open("no step of its own on this row")
         if c.k.get("lane"):
             # A lane: does any way of the program go from its first row to its last?
             a, z, _ = c.k["lane"]

@@ -140,8 +140,8 @@ def on_jump(prog, body, loan, n):
     jumped = lambda a: past or any(re.search(r"\w", l) for l in prog.src.clean.split("\n")[a:n - 1])      # (rows with code between: else the borrow just ended one row up)
     pairs = prog.pairs(body)
     # (`if c {⏎ r = &t;`: c's row keeps it for the other way, this way loses it.)
-    kept = {p for p, _, _, q, *_ in pairs if loan in force.get(q, ())}
-    return any(p and r[1] < n <= s[0] and (jumped(r[1]) or p in kept) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in pairs)
+    kept = {r[1] for p, r, _, q, s, *_ in pairs if p and s[0] > r[1] and loan in force.get(q, ())}
+    return any(p and r[1] < n <= s[0] and (jumped(r[1]) or r[1] in kept) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in pairs)
 
 
 def part_of(body, v, roots):
@@ -418,6 +418,7 @@ def keeps(J, A, loans_of, behind_shared, c, body, line):
     # (`n if let Some(w) = words.last() => …`: a pattern in an arm's guard.)
     pats += [(x, g[1]) for x in fork.tests(src) if x.kind == "match" for a in x.arms if a[2] and row(a[2][0]) <= line <= row(a[2][1] - 1) for g in re.finditer(r"\blet\b([^=]*)=(?!=)", src.text[a[2][0]:a[2][1]])]
     pats = [(x, p) for x, p in pats if re.search(rf"\b{name}\b", p)]
+    if not pats and re.search(r"\bmatches!", J.p.src.rows[line - 1]): return Answer(OPEN, "a macro's pattern")
     if not pats: return Answer(NO, f"no pattern tested here binds {h}", cause="holder")
     ps = sorted({q for x, _ in pats for n, q, d, *_ in body.names if n == name and row(x.at) <= d <= row(x.end - 1)}) or J.p.find(body, h, line)[0]
     if not ps: return Answer(OPEN, f"no variable {h} in rustc's code")

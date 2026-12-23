@@ -114,6 +114,21 @@ class Source:
         self._lets = out
         return out
 
+    def leaps(self):
+        """Arms that only jump (`1 => continue,`): rustc's step for the way stands
+        at the pattern. {offset of the pattern: (row of the jump, end of the loop it leaves; -1: the function)}"""
+        if hasattr(self, "_leaps"): return self._leaps
+        from .fork import tests
+        self._leaps = {}
+        for x in tests(self):
+            for a in x.arms if x.kind == "match" else ():
+                m = re.fullmatch(r"\{?\s*(return|break|continue)\b\s*('\w+)?\s*;?\s*\}?,?\s*", self.clean[a[3][0]:a[3][1]])
+                if not m: continue
+                at = a[3][0] + m.start(1)
+                loop = next((b for b in reversed(self.blocks) if b[0] < at < b[1] and b[2] == "block" and re.search(rf"{m[2]}\s*:" if m[2] else r"\b(for|while|loop)\b", re.split(r"[;{}]", self.clean[:b[0]])[-1])), None)
+                self._leaps[a[0]] = (self.clean.count("\n", 0, at) + 1, loop[1] if loop and m[1] != "return" else -1)
+        return self._leaps
+
     def forks(self):
         """`match` and `if … else` as [(first row, last row, [(from, to) of each arm])]."""
         if hasattr(self, "_forks"): return self._forks
