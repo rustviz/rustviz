@@ -99,6 +99,8 @@ impl std::fmt::Display for Until {
 pub(crate) enum Why {
     /// `anew`: the variable gets another value later.
     LastUse { of: Name, anew: bool },
+    /// Several had it to the end.
+    NoneUsed { of: Vec<Name> },
     NewValue { of: Name },
     NewUnused { of: Name },
     /// `old`: at a new value. `unsure`: only if it still has one.
@@ -111,6 +113,7 @@ pub(crate) enum Why {
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Why::NoneUsed { of } => write!(f, "{} aren’t used after this", list(of, "and")),
             Why::LastUse { of, anew: true } => write!(f, "{of} isn’t used again with this value"),
             Why::LastUse { of, anew: false } => write!(f, "{of} isn’t used after this"),
             Why::NewValue { of } => write!(f, "{of} gets a new value"),
@@ -522,7 +525,7 @@ impl Claim {
 
             Claim::BorrowEnds { why, how, of, line: Some(l) } => {
                 let what = format!("he {} borrow{} of {} ended on L{l}", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and"));
-                match why { Some(Why::LastUse { of, anew }) => format!("{of} isn’t used {}after L{l}, so t{what}", if *anew { "with this value " } else { "" }), Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
+                match why { Some(Why::NoneUsed { of }) => format!("{} aren’t used after L{l}, so t{what}", list(of, "and")), Some(Why::LastUse { of, anew }) => format!("{of} isn’t used {}after L{l}, so t{what}", if *anew { "with this value " } else { "" }), Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
             }
             Claim::BorrowEnds { why, how, of, line: None } => {
                 let (s, v) = if of.len() == 1 { ("", "ends") } else { ("s", "end") };
