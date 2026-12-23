@@ -46,6 +46,7 @@ pub(crate) struct Routes {
     pub paths: BTreeMap<Input,Route>,
     /// Where a freshly written value goes, including call results.
     pub result: Vec<Option<Sink>>,
+    pub destination: Vec<Option<Point>>,
 }
 
 impl Table {
@@ -152,10 +153,14 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
             paths.insert(input,Route { via,to });
         }
     }
+    let destination=steps.iter().enumerate().map(|(n,a)| {
+        let dst=a.dest()?;
+        Some(idx.through(dst).map_or(n,|i| paths[&i].via.last().unwrap().at))
+    }).collect();
     let result = steps.iter().map(|a| {
         let dst = a.dest()?;
         if dst == 0 { return Some(Sink::Caller); }
         Some(idx.through(dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
     }).collect();
-    Routes { uses:idx.uses, paths, result }
+    Routes { uses:idx.uses, paths, result, destination }
 }

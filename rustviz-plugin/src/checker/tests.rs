@@ -490,3 +490,41 @@ fn open_drop_still_deallocates_the_box_after_its_value_was_moved() {
         assert!(d.destructor && d.parts.is_empty());
     });
 }
+
+#[test]
+fn each_boolean_leaf_has_the_arm_its_switch_establishes() {
+    use rustviz_words::Case;
+    let path = format!("{}/../core.artifacts/probes/programs/branches.rs",env!("CARGO_MANIFEST_DIR"));
+    crate::body_failure_tests::with_tcx_as(&path,"lib", move |tcx| {
+        let def = inventory::owners(tcx).into_iter().find(|&d| tcx.def_path_str(d)=="walk").unwrap();
+        let t=read(tcx,def);
+        let arm=|n:usize| t.source.sites[n].arms.last().map(|&i| &t.source.arms[i].condition);
+        let mut probes=t.steps.iter().enumerate().filter_map(|(n,s)| {
+            let call=s.call.as_ref()?;
+            Some((call.span.lo(),n,tcx.sess.source_map().span_to_snippet(call.span).unwrap()))
+        }).collect::<Vec<_>>();
+        probes.sort();
+        let expected=[("a",true),("a",false),("!a",true),("!a",false),
+            ("a",true),("a && tick(5)",true),("a && tick(5)",false),
+            ("a",false),("a || tick(8)",true),("a || tick(8)",false),
+            ("a",true),("let Some(_) = x",true),("let Some(_) = x",true),("let Some(_) = x",false),
+            ("b",false),("!a && (b || tick(15))",true)];
+        assert_eq!(probes.len(),expected.len());
+        for ((_,n,code),(test,yes)) in probes.into_iter().zip(expected) {
+            assert_eq!(arm(n),Some(&Case::When { test:test.into(),yes }),"{code}");
+            if matches!(t.source.sites[n].row,8|12) {
+                assert_eq!(t.source.case(&t.source.sites[n].arms,t.source.sites[n].row),None,"{code}");
+            }
+        }
+    });
+}
+
+#[test]
+fn invalidating_one_alternative_does_not_make_the_other_address_certain() {
+    debate("../blind/01_either",|t| {
+        let r=var(t,"r");
+        let n=t.steps.iter().position(|s| s.call.as_ref().is_some_and(|c| c.name=="push")).unwrap();
+        let e=t.graph.nodes[n].after[0];
+        assert_eq!(t.state(r,At::Along(e)).target,None);
+    });
+}

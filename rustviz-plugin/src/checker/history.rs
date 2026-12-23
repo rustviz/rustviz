@@ -19,6 +19,9 @@ pub(crate) struct Stored {
     /// Exact address known from a Ref operand. A constraint tying two
     /// lifetimes, e.g. through a function signature, isn't an address.
     pub points_to: Option<Slot>,
+    /// The issued reference (or the whole result of an opaque call).
+    /// Additional region constraints are not competing addresses.
+    pub definition: bool,
     /// A use here would extend the lifetime past this invalidation.
     pub invalidated: Option<Point>,
 }
@@ -88,10 +91,13 @@ impl History {
     }
 
     pub fn target(&self, key: &PlaceId) -> Option<Slot> {
-        let mut ts = self.contents(key).filter(|s| &s.in_place == key && s.invalidated.is_none())
-            .filter_map(|s| s.points_to);
-        let first = ts.next()?;
-        ts.all(|other| other == first).then_some(first)
+        // Every reaching definition has to agree. An invalidated or
+        // unknown address is still an alternative, including a parameter
+        // at the first entry to a loop.
+        let mut ts = self.contents(key).filter(|s| &s.in_place == key && s.definition)
+            .map(|s| s.points_to.filter(|_| s.invalidated.is_none()));
+        let first = ts.next()??;
+        ts.all(|other| other == Some(first)).then_some(first)
     }
 
     fn clear(&mut self, vars: &[Variable], key: &PlaceId) {
@@ -158,7 +164,7 @@ impl Transfers<'_> {
             if l.how.is_some() {
                 let points_to = (l.source == Source::Reference)
                     .then(|| self.slots.get(&self.address(h, l.place)).copied()).flatten();
-                result.push(Stored { in_place: dst.clone(), loan: id, points_to, invalidated: None });
+                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None });
             }
         } else if matches!(step.form, Form::Assign | Form::Aggregate) {
             for (i, u) in step.inputs().enumerate() {
@@ -174,7 +180,7 @@ impl Transfers<'_> {
         if step.call.is_some() || step.loan.is_some() || result.is_empty() {
             for &id in &self.rel.assigned[n] {
                 if !result.iter().any(|s| s.loan == id) {
-                    result.push(Stored { in_place: dst.clone(), loan: id, points_to: None, invalidated: None });
+                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None, invalidated: None });
                 }
             }
         }
@@ -220,7 +226,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
     let mut start = History::default();
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
         start.references.write(vars[l.into].key.local).insert(Stored {
-            in_place: vars[l.into].key.clone(), loan: l.id, points_to: None, invalidated: None,
+            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None,
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {

@@ -15,7 +15,7 @@ fn destination(t:&Table, r:&Route) -> (To,Option<Tip>) {
         Sink::Component { at,of } => {
             let tip = match t.routes.result[at] {
                 Some(Sink::Caller) => Some(Tip::Caller),
-                Some(Sink::Place(s)) => Some(Tip::Column(s,at)),
+                Some(Sink::Place(s)) => Some(Tip::Column(s,t.routes.destination[at].unwrap())),
                 Some(Sink::Call(n)) => Some(Tip::Call(n)),
                 _ => None,
             };
@@ -92,12 +92,9 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
         Operation::Move => ("move",Claim::Moves { what,to },Some(What::Move)),
         _ => unreachable!(),
     };
-    let mut why = e.reason(t).with(t,event);
+    let why = e.reason(t).with(t,event);
     if let (Some(what),Some(to)) = (kind,tip) {
         e.link = Some(Link { from:Tip::Column(s,n),to,what,why:why.clone(),via:r.via.clone() });
-    }
-    if kind==Some(What::Move) && !t.vars[s].temporary() && !t.vars[s].ty.copy {
-        why.say(t,Claim::MovedOut { what:vec![name(t,s)],lines:vec![why.row],may:false,whole:None,until_new:false });
     }
     e.pin(s,tag,why);
 }

@@ -86,6 +86,10 @@ struct Surface<'tcx> {
     arms: Vec<Arm>,
     jumps: Vec<(Span,Jump)>,
     loops: Vec<Span>,
+    /// Which arm is established by each outcome of a *leaf* test.
+    /// Negation may be lowered by exchanging destinations, and a
+    /// short-circuit operand sometimes establishes no arm yet.
+    tests: Vec<(Span,[Option<usize>;2])>,
     let_end: usize,
     uninitialized: bool,
 }
@@ -101,15 +105,30 @@ impl Surface<'_> {
     fn code(&self, s: Span) -> String {
         self.tcx.sess.source_map().span_to_snippet(s.source_callsite()).unwrap_or_default().trim().to_owned()
     }
+    fn boolean(&mut self, test: &hir::Expr<'_>, out: [Option<usize>;2]) {
+        let test=test.peel_drop_temps();
+        match test.kind {
+            E::Unary(hir::UnOp::Not,a) => self.boolean(a,[out[1],out[0]]),
+            E::Binary(op,a,b) if matches!(op.node,hir::BinOpKind::And|hir::BinOpKind::Or) => {
+                let mut left=out;
+                left[usize::from(op.node==hir::BinOpKind::And)]=None;
+                self.boolean(a,left);
+                self.boolean(b,out);
+            }
+            E::Let(_) => {}
+            _ => self.tests.push((test.span.source_callsite(),out)),
+        }
+    }
     fn alternatives(&mut self, decision: Span, options: Vec<(Span,Case)>) {
         let row = self.start(decision);
         let group = self.arms.len();
         let ranges: Vec<_> = options.iter().map(|(s,_)| self.start(*s)..=self.end(*s)).collect();
+        let synthetic:Vec<_>=options.iter().map(|(s,_)|s.is_empty()).collect();
         for (i,(span,condition)) in options.into_iter().enumerate() {
             let mut ambiguous = BTreeSet::new();
             ambiguous.insert(row);
             for (j,r) in ranges.iter().enumerate() {
-                if i != j {
+                if i != j && !span.is_empty() && !synthetic[j] {
                     let lo = *r.start().max(ranges[i].start());
                     let hi = *r.end().min(ranges[i].end());
                     ambiguous.extend(lo..=hi);
@@ -147,13 +166,24 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 let test = test.peel_drop_temps();
                 let code = self.code(test.span);
                 let mut options = vec![(yes.span, Case::When { test: code.clone(),yes:true })];
-                let other = no.map_or_else(|| yes.span.shrink_to_hi(),|n| n.span);
+                // The implicit `else { break }` of a while has the
+                // *whole loop* as its span. It contains no user code.
+                let other = no.map(|n| n.span.source_callsite()).filter(|&s|
+                    !contains(s,test.span.source_callsite()) && !contains(s,yes.span.source_callsite()))
+                    .unwrap_or_else(|| yes.span.shrink_to_hi());
                 options.push((other, Case::When { test: code,yes:false }));
+                let id=self.arms.len();
                 self.alternatives(test.span,options);
+                self.boolean(test,[Some(id+1),Some(id)]);
             }
             E::Binary(op, a, b) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) => {
                 let test = self.code(a.span);
-                self.alternatives(a.span,vec![(b.span,Case::When { test,yes: op.node == hir::BinOpKind::And })]);
+                let yes=op.node==hir::BinOpKind::And;
+                let id=self.arms.len();
+                self.alternatives(a.span,vec![(b.span,Case::When { test,yes })]);
+                let mut choices=[None,None];
+                choices[usize::from(yes)]=Some(id);
+                self.boolean(a,choices);
             }
             E::Match(test, arms, MatchSource::Normal | MatchSource::Postfix) => {
                 let options = arms.iter().filter_map(|a| {
@@ -221,7 +251,11 @@ impl Surface<'_> {
         };
         if discr.ty(b,tcx).is_bool() {
             let yes = targets.target_for_value(1) == to;
-            return select(&|c| matches!(c,Case::When { yes: y,.. } if yes == *y));
+            if targets.target_for_value(0)==targets.target_for_value(1) { return None; }
+            return self.tests.iter().filter_map(|&(span,out)| {
+                if !contains(span,at) && !contains(at,span) { return None; }
+                Some((size(span).abs_diff(size(at)),out[usize::from(yes)]?))
+            }).min_by_key(|&(d,_)|d).map(|(_,i)|i);
         }
         let read = discr.place()?;
         let what = block.statements.iter().rev().find_map(|s| {
@@ -253,7 +287,7 @@ impl Surface<'_> {
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, arms: vec![], jumps: vec![], loops: vec![], bindings: vec![], let_end: 0, uninitialized:false };
+    let mut syntax = Surface { tcx, arms: vec![], jumps: vec![], loops: vec![], tests:vec![], bindings: vec![], let_end: 0, uninitialized:false };
     let body = tcx.hir_body_owned_by(d);
     syntax.visit_body(body);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -275,7 +309,9 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         }
     }
     let append = |arms: &mut Vec<usize>, id: usize| {
-        if !arms.iter().any(|&a| syntax.arms[a].group == syntax.arms[id].group) { arms.push(id); }
+        if let Some(k)=arms.iter().position(|&a| syntax.arms[a].group == syntax.arms[id].group) {
+            arms[k]=id;
+        } else { arms.push(id); }
     };
     let mut edges: Vec<Vec<usize>> = vec![vec![];g.edges.len()];
     for &n in &g.order {
@@ -285,6 +321,15 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         for other in incoming { arms.retain(|i| other.contains(i)); }
         // Lexical information can distinguish match arms with a common
         // test. An edge of the test can distinguish identical spans.
+        // Once the right operand has been evaluated its condition
+        // no longer qualifies the result of the whole expression.
+        let at=node.span.source_callsite();
+        arms.retain(|&a| {
+            let arm=&syntax.arms[a];
+            !matches!(arm.condition,Case::When { .. }) || !matches!(sites[n].position,Position::Code)
+                || syntax.arms.get(arm.group+1).is_some_and(|other| other.group==arm.group)
+                || contains(arm.span,at)
+        });
         for &id in &sites[n].arms { append(&mut arms,id); }
         if arms.iter().any(|&i| syntax.arms[i].condition == Case::Early) &&
             steps[n].dest() == Some(0) {
