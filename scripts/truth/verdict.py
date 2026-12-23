@@ -1268,8 +1268,8 @@ class Judge:
         """The text names a function, and rustc's code calls others on this line, not this one."""
         if isinstance(f, Name) or f.lower() in ("indexing", "slicing", "comparing") or not re.fullmatch(r"[a-z_][\w:]*|[A-Z]\w*::[\w:]+", f) or self.p.find(body, f, line)[0]: return False
         if self.moves.elsewhere(body, "", line) or re.search(rf"\b{re.escape(f.split('::')[-1])}\b", self.p.src.clean.split("\n")[line - 1]): return False
-        calls = [bl["t"] for b, bl in enumerate(body.blocks) if b in body.real and bl["t"]["k"] == "call" and bl["t"]["s"][0] <= line <= bl["t"]["s"][2]]
-        return bool(calls) and not any(moves.tail(t["f"]) == moves.tail(f) or t["s"][4] for t in calls)
+        calls = [bl["t"] for b, bl in enumerate(body.blocks) if b in body.real and bl["t"]["k"] == "call" and bl["t"]["s"][0] <= line <= bl["t"]["s"][2] and not bl["t"]["s"][4]]
+        return bool(calls) and not any(moves.tail(t["f"]) == moves.tail(f) for t in calls)
 
     def gets(self, body, f, line, loans):
         """If f is a function called on this line: an argument carries one of the loans."""

@@ -47,6 +47,7 @@ class Page:
         for i, w, lm, c, n in self.lines:
             if c.form == "value" and i in usable and plain(c.k["x"]) and c.k.get("t") in OWNERS:
                 for r in range(w[1], max(w[2], w[1] + 1)): self.free[r].add(str(c.k["x"]))
+        self.owned = {str(x[3].k["x"]) for x in self.lines if x[3].form in ("value", "points", "borrows") and plain(x[3].k.get("x"))}
         self.calls = sorted(set(re.findall(r"\b([a-z_]\w*)\(", src.clean)) - {"main"} - set(re.findall(r"\bfn (\w+)", src.clean)) | {"swap_remove"})
 
     def fn(self, n): return next((b for b in self.src.around(n) if b[2] == "fn"), None)
@@ -54,7 +55,7 @@ class Page:
     def around(self, n):
         """The variables of this function that have marks above this row."""
         f = self.fn(n)
-        return sorted({x[1][0] for x in self.items if plain(x[1][0]) and x[1][1] < n and f and self.fn(x[1][1]) == f})
+        return sorted({x[1][0] for x in self.items if plain(x[1][0]) and x[1][0] in self.owned and x[1][1] < n and f and self.fn(x[1][1]) == f})
 
     def calm(self, n):
         """No way parts or meets on this row or before it in its function."""
@@ -197,6 +198,8 @@ class Page:
         for x in self.items:
             i, w, lm, c, n = x
             if c.kind == "closure" or c.line is not None: continue
+            # (A scope ends, and what is in it is dropped, on the ways without the condition too.)
+            if c.form == "scope" or c.k.get("does") == "Dropped" or c.form in ("now", "value", "newvalue", "field", "gone"): continue
             if len(c.heads) == 1 and (i, c.sentence, c.form) not in self.both and c.form not in ("back", "keeps"):
                 h = c.heads[0]
                 turned = re.sub(r" (is true|is false|doesn’t match|matches|succeeds|returns early)\b", lambda m: " " + TURN[m[1]], h)
@@ -217,7 +220,7 @@ class Page:
             i, w, lm, c, n = x
             k, f = c.k, c.form
             if c.kind != "path": continue
-            mine = [y for y in calm if self.fn(y[1][1]) == self.fn(w[1])]
+            mine = [y for y in calm if ":parameter" not in y[0] and self.fn(y[1][1]) == self.fn(w[1])]
             if f in ("meet", "part", "over", "tested", "guardreads") and mine: put(x, {"meet": "meet where nothing meets", "part": "part where nothing parts", "over": "never past this line", "tested": "tests nothing", "guardreads": "tests nothing"}[f], at=rng.choice(mine))
             if f == "next":
                 put(x, "next: does another thing", does="Gets" if k["does"] != "Gets" else "Moves")
@@ -228,7 +231,7 @@ class Page:
             k = c.k
             if c.kind != "path": continue
             if c.form == "skips":
-                rows = sorted({y[1][1] for y in calm if self.fn(y[1][1]) == self.fn(w[1])})
+                rows = sorted({y[1][1] for y in calm if self.fn(y[1][1]) == self.fn(w[1]) and ":parameter" not in y[0]})
                 if rows: r = rng.choice(rows); put(x, "skips what no way skips", a=r, b=r)
             if c.form == "barred" and k.get("l"):
                 root = re.findall(r"[A-Za-z_]\w*", k["lender"])
