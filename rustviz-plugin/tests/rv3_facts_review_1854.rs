@@ -1,6 +1,6 @@
 // RustViz 3 facts: what the review of #1854 (P2-1a) found wrong in the
-// loan facts, each fixed from MIR. Pinned by facts_pin_review_1854 in
-// corpus.rs.
+// loan facts, each fixed
+// from MIR.
 
 // `k.1` holds b's reference (a was moved into `k.0`): the reborrow in
 // `k.1.push` is made through k.1, so only b's loan is its chain.

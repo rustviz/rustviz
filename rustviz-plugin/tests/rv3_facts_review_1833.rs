@@ -1,5 +1,5 @@
-// RustViz 3 fact layer: the cases the review of #1833 found, pinned by
-// `facts_pin_review_1833` in rustviz-lib/tests/corpus.rs.
+// RustViz 3 fact layer: the cases the review
+// of #1833 found.
 use std::hint::black_box;
 
 struct H<'a> {

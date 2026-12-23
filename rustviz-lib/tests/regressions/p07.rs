@@ -1,7 +1,7 @@
 //! Programs 481 to 560 of the old tests' list.
 //!
 //! Each entry's comment says what is true in the program, about the point of
-//! the old tests of `corpus.rs`. A `known_wrong` text is followed by what the
+//! the old tests. A `known_wrong` text is followed by what the
 //! figure should say instead.
 
 use crate::common::facts::{Fact::*, How::*};
@@ -10,7 +10,7 @@ use crate::common::figures::{Line::*, Program, PROGRAM};
 pub const PROGRAMS: &[Program] = &[
     // s moves to t for certain. t moves to u only when the `if` runs, so t
     // can't be used after it, and u is dropped at the end of the block. (The
-    // tabs of the code panel have their own test in corpus.rs.)
+    // tabs of the code panel have their own test in page_basics.rs.)
     Program {
         id: "code_panel_tabs_1160",
         says: &[("t@L7:dot", Anything)],

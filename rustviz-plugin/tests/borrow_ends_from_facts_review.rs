@@ -1,6 +1,6 @@
 // RustViz 3 P2-1b review round (#1872): borrow ends from the facts in
-// cases the first version got wrong. Pinned by
-// `borrow_ends_from_facts_review_ids` in corpus.rs.
+// cases the first version
+// got wrong.
 
 // b's loan is taken on a's last-use row, before that use: s stays
 // borrowed by b after a's end (rustc rejects `s.clear()` between the two

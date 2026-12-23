@@ -83,3 +83,18 @@ fn a_closure_a_user_macro_makes_is_refused() {
             (`s`, line 5) isn't supported yet (the use inside `act!` isn't visualized).", "{src}");
     }
 }
+
+/// A function that a macro writes has its code in the macro: the page has no
+/// place for it and says so. One handed to a macro is drawn.
+#[test]
+fn a_function_a_macro_writes_is_named_below_the_page() {
+    let notes = |src: &str| { let mut n = render(src).unwrap().notes().to_vec(); n.retain(|n| n.contains("written by a macro")); n };
+    let of = |make: &str| format!("macro_rules! make {{ {make} }}\nstruct S {{ x: String }}\n");
+    let main = "fn main() {\nlet s = S { x: String::from(\"a\") };\nprintln!(\"{}\", s.x);\n}\n";
+    assert_eq!(notes(&(of("($n:ident) => { #[allow(dead_code)] fn $n(s: String) -> usize { s.len() } };") + "make!(size);\n" + main)),
+        ["`size` is written by a macro, so RustViz doesn't draw it."]);
+    assert_eq!(notes(&(of("() => { #[allow(dead_code)] fn get(&self) -> &String { &self.x } #[allow(dead_code)] fn len(&self) -> usize { self.x.len() } };") + "impl S { make!(); }\n" + main)),
+        ["`S::get` and `S::len` are written by a macro, so RustViz doesn't draw them."]);
+    assert_eq!(notes(&(of("($i:item) => { $i };") + "make!(#[allow(dead_code)] fn size(s: String) -> usize { s.len() });\n" + main)), [""; 0]);
+    assert_eq!(notes(&format!("#[derive(Debug, Clone)]\nstruct S {{ x: String }}\n{main}")), [""; 0]);
+}

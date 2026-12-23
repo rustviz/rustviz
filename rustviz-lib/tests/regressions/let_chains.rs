@@ -1,6 +1,4 @@
-//! Two tests of `corpus.rs` and two entries of its table that stopped passing when the lanes of let
-//! chains and match guards changed (17:08 UTC, 2026-12-22). They
-//! pin V1's sentences and go with it; what they were about stands here.
+//! The lanes of `let` chains and of match guards.
 
 use crate::common::facts::{Fact::*, How::*};
 use crate::common::figures::{Line::*, Program, PROGRAM};

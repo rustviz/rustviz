@@ -1,5 +1,5 @@
-// RustViz 3 fact layer (rustviz-plugin/src/facts/): one of each construct
-// P0 records, pinned by `facts_pin_constructs` in rustviz-lib/tests/corpus.rs.
+// RustViz 3 fact layer (rustviz-plugin/src/facts/): one of each
+// construct P0 records.
 struct H<'a> {
     r: &'a mut i32,
     n: i32,
