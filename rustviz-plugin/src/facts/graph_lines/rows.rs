@@ -81,7 +81,8 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
             for &e in &next[n] {
                 let (_, to, goes_back) = g.edges[e];
                 if goes_back { continue; }
-                if !body.contains(&to) { found.push((copy[&n], to, e, true)); continue; }
+                // (What the test itself drops on its way out is dropped there.)
+                if !body.contains(&to) && !drops_first(g, &next, to, end_row) { found.push((copy[&n], to, e, true)); continue; }
                 if g.nodes[to].kind == Kind::Code && *row.get_or_insert(g.nodes[to].row) != g.nodes[to].row { continue; }
                 let new = !copy.contains_key(&to);
                 let t = *copy.entry(to).or_insert_with(|| { nodes.push((to, None)); kinds.push((0, Kind::Silent)); nodes.len() - 1 });
@@ -116,6 +117,19 @@ fn jumps_out(g: &Graph, next: &[Vec<usize>], from: usize, end: usize) -> bool {
         if !seen.insert(n) { continue; }
         if g.jumps.contains(&n) { return true; }
         if g.nodes[n].kind != Kind::Code || g.nodes[n].row < end { work.extend(next[n].iter().map(|&e| g.edges[e].1)); }
+    }
+    false
+}
+
+/// Whether a way out of a loop ends something of the loop's test before any
+/// other code, on a row above the loop's end.
+fn drops_first(g: &Graph, next: &[Vec<usize>], from: usize, end: usize) -> bool {
+    let (mut seen, mut work) = (BTreeSet::new(), vec![from]);
+    while let Some(n) = work.pop() {
+        let node = &g.nodes[n];
+        if !seen.insert(n) || node.row >= end || !matches!(node.kind, Kind::ScopeEnd | Kind::Silent) { continue; }
+        if node.kind == Kind::ScopeEnd && g.columns.iter().any(|c| c.marks.iter().any(|m| m.node == n)) { return true; }
+        work.extend(next[n].iter().map(|&e| g.edges[e].1));
     }
     false
 }

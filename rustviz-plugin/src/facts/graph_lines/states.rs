@@ -8,7 +8,7 @@ use crate::facts::graph::View;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, Body, BorrowKind, FakeReadCause, Local, Location, Place, ProjectionElem, RETURN_PLACE, Statement, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 use rustc_mir_dataflow::move_paths::MoveData;
 use rustc_mir_dataflow::Analysis;
@@ -53,11 +53,63 @@ pub(super) enum Act { Copy, Move, Borrow, Store, Test }
 
 pub(super) struct Access { pub place: PlaceId, pub at: Location, pub act: Act }
 
-struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, found: Vec<Access> }
+/// What a guard's own names stand for. While a guard runs, rustc has each
+/// name of the arm's pattern be a reference: to the binding, if that is a
+/// reference itself, else into the value, whose binding is made after the
+/// guard.
+pub(super) struct Guards {
+    /// The reference, and the binding it stands for.
+    names: BTreeMap<Local, Local>,
+    /// Where a binding that is made later can be read already.
+    pub begins: Vec<(Local, Location)>,
+    /// Per such binding, the points from there until it is made, or the
+    /// guard has failed.
+    there: BTreeMap<Local, BTreeSet<Location>>,
+    /// Where they are made. (Not a new value: the same goes on.)
+    made: BTreeSet<Location>,
+}
+
+impl Guards {
+    pub(super) fn new(body: &Body<'_>) -> Guards {
+        let names: BTreeMap<Local, Local> = body.local_decls.iter_enumerated().filter_map(|(l, d)| match d.local_info() {
+            LocalInfo::User(BindingForm::RefForGuard(of)) => Some((l, *of)),
+            _ => None,
+        }).collect();
+        let mut out = Guards { names, begins: Vec::new(), there: BTreeMap::new(), made: BTreeSet::new() };
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let Some((&name, &of)) = a.0.as_local().and_then(|l| out.names.get_key_value(&l)) else { continue };
+                if matches!(&a.1, Rvalue::Ref(_, _, p) if p.as_local() == Some(of)) { continue; }
+                let first = Location { block, statement_index };
+                out.begins.push((of, first));
+                let there = out.there.entry(of).or_default();
+                let mut work = vec![first];
+                while let Some(at) = work.pop() {
+                    match body[at.block].statements.get(at.statement_index).map(|s| &s.kind) {
+                        Some(StatementKind::Assign(a)) if a.0.as_local() == Some(of) => { out.made.insert(at); continue; }
+                        Some(StatementKind::StorageDead(l)) if *l == name => continue,
+                        _ => {}
+                    }
+                    if !there.insert(at) { continue; }
+                    if at.statement_index < body[at.block].statements.len() { work.push(at.successor_within_block()); }
+                    else { work.extend(View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location())); }
+                }
+            }
+        }
+        out
+    }
+}
+
+struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, found: Vec<Access> }
 
 impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
     fn visit_statement(&mut self, s: &Statement<'tcx>, at: Location) {
         // (rustc's own notes do nothing to a place.)
+        if let StatementKind::Assign(a) = &s.kind {
+            // (A guard's name for a binding that is there: rustc's own too.)
+            if let (Some(of), Rvalue::Ref(_, _, p)) = (a.0.as_local().and_then(|l| self.guards.names.get(&l)), &a.1) { if p.as_local() == Some(*of) { return; } }
+        }
         if matches!(s.kind, StatementKind::Assign(_) | StatementKind::Intrinsic(_)) { self.super_statement(s, at); }
     }
     fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, at: Location) {
@@ -72,7 +124,14 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
             PlaceContext::MutatingUse(MutatingUseContext::Store | MutatingUseContext::Call | MutatingUseContext::AsmOutput) => Some(Act::Store),
             _ => None,
         };
-        if let Some(act) = act { self.found.push(Access { place: PlaceId::new(self.tcx, *place), at, act }); }
+        if let Some(act) = act {
+            let mut place = PlaceId::new(self.tcx, *place);
+            // (What a guard reads through its name for a binding is the binding.)
+            if let (Some(&of), Some(EndProjection::Deref)) = (self.guards.names.get(&place.local), place.projection.first()) {
+                place = PlaceId { local: of, projection: place.projection.split_off(1) };
+            }
+            self.found.push(Access { place, at, act });
+        }
         for step in place.projection {
             if let ProjectionElem::Index(l) = step { self.found.push(Access { place: PlaceId { local: l, projection: Vec::new() }, at, act: Act::Copy }); }
         }
@@ -80,8 +139,8 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
 }
 
 /// Every place the body's code touches, exactly.
-pub(super) fn accesses<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<Access> {
-    let mut out = Accesses { tcx, body, found: Vec::new() };
+pub(super) fn accesses<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, guards: &Guards) -> Vec<Access> {
+    let mut out = Accesses { tcx, body, guards, found: Vec::new() };
     for (b, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { out.visit_basic_block_data(b, data); }
     out.found
 }
@@ -97,9 +156,13 @@ pub(super) struct States<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
     accesses: &'a [Access],
+    guards: &'a Guards,
     walk: Left<'a, 'tcx>,
-    /// Per edge, and before the first point: what is left of each value.
+    /// Per edge, and before the first point: what is left of each value when
+    /// the program runs, and what the borrow checker reckons is left. (It
+    /// counts code that never runs.)
     left: Vec<Parts>,
+    counted: Vec<Parts>,
     first: Parts,
     exists: BTreeMap<Local, BTreeSet<Location>>,
     reads: BTreeSet<(Local, Location)>,
@@ -111,11 +174,11 @@ pub(super) struct States<'a, 'tcx> {
     /// Where a drop may look at what a variable borrows.
     drops: Vec<(Local, Location)>,
     /// Per variable, the points a use of its present value may still follow.
-    used: RefCell<BTreeMap<Local, BTreeSet<Location>>>,
+    used: RefCell<BTreeMap<(Local, bool), BTreeSet<Location>>>,
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
-    pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>, moves: &'a MoveData<'tcx>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, accesses: &'a [Access], points: &[Point], made: Vec<Made>, barred: Barred) -> Self {
+    pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>, moves: &'a MoveData<'tcx>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, dead: &BTreeSet<BasicBlock>, accesses: &'a [Access], guards: &'a Guards, points: &[Point], made: Vec<Made>, barred: Barred) -> Self {
         let body = &bwf.body;
         let mut before: BTreeMap<BasicBlock, Vec<Location>> = BTreeMap::new();
         for &b in &View::CheckedNormal.visible(body) {
@@ -128,17 +191,26 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 if let TerminatorKind::Drop { place, .. } = &data.terminator().kind { if looks.contains(&place.local) { drops.push((place.local, body.terminator_loc(b))); } }
             }
         }
-        let left = Left::new(tcx, body, moves, next);
+        let on = |left: &Left<'a, 'tcx>, p: &Point| match (p.during, p.at) {
+            (Some(call), _) => left.before(call),
+            (_, SegmentPoint::Before(l) | SegmentPoint::After(l)) => left.before(l),
+            (_, SegmentPoint::Edge { from, to }) if to == from.successor_within_block() => left.after(from),
+            (_, SegmentPoint::Edge { from, to }) => left.along(from, to.block),
+        };
+        let all = Left::new(tcx, body, moves, next);
+        let counted: Vec<Parts> = points.iter().map(|p| on(&all, p)).collect();
+        // (Code that never runs is shown as if it did: there both are one.)
+        let runs = Left::new(tcx, body, moves, &|b| if dead.contains(&b) { Vec::new() } else { next(b).into_iter().filter(|to| !dead.contains(to)).collect() });
+        let unrun = |p: &Point| match p.at {
+            SegmentPoint::Edge { from, to } => dead.contains(&from.block) || dead.contains(&to.block),
+            SegmentPoint::Before(l) | SegmentPoint::After(l) => dead.contains(&l.block),
+        };
         States {
-            left: points.iter().map(|p| match (p.during, p.at) {
-                (Some(call), _) => left.before(call),
-                (_, SegmentPoint::Before(l) | SegmentPoint::After(l)) => left.before(l),
-                (_, SegmentPoint::Edge { from, to }) if to == from.successor_within_block() => left.after(from),
-                (_, SegmentPoint::Edge { from, to }) => left.along(from, to.block),
-            }).collect(),
-            first: left.before(Location::START),
-            walk: left,
-            tcx, body, accesses, before, made, barred, drops,
+            left: points.iter().zip(&counted).map(|(p, all)| if unrun(p) { all.clone() } else { on(&runs, p) }).collect(),
+            counted,
+            first: runs.before(Location::START),
+            walk: runs,
+            tcx, body, accesses, guards, before, made, barred, drops,
             exists: existence(body),
             reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
                 .filter_map(move |(statement_index, s)| match &s.kind {
@@ -154,20 +226,25 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     /// of it, or what it points to. (The Book: a reference lasts through the
     /// last time it is used. rustc asks it of the variable as a whole, so all
     /// references in one variable last as long. What was reborrowed through a
-    /// `&mut` is a loan of its own.)
-    fn in_use(&self, local: Local, point: Point) -> bool {
+    /// `&mut` is a loan of its own.) What a guard only reads is also still
+    /// wanted while the guard can succeed: then the binding is made.
+    fn in_use(&self, local: Local, point: Point, guard: bool) -> bool {
         let at = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
-        self.used.borrow_mut().entry(local).or_insert_with(|| {
-            let whole = |a: &Access| a.act == Act::Store && a.place.projection.is_empty();
+        self.used.borrow_mut().entry((local, guard)).or_insert_with(|| {
+            let whole = |a: &Access| a.act == Act::Store && a.place.projection.is_empty() && !self.guards.made.contains(&a.at);
             let of = || self.accesses.iter().filter(|a| a.place.local == local);
             let mut uses: Vec<Location> = of().filter(|a| !whole(a)).map(|a| a.at).chain(self.drops.iter().filter(|d| d.0 == local).map(|d| d.1)).collect();
+            if guard { uses.extend(of().map(|a| a.at).filter(|at| self.guards.made.contains(at))); }
             // (What a function returns is used by its caller.)
             if local == RETURN_PLACE {
                 uses.extend(self.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| self.body.terminator_loc(b)));
             }
-            leading_to(&self.before, uses, &of().filter(|a| whole(a)).map(|a| a.at).collect())
+            let begins = self.guards.begins.iter().filter(|b| b.0 == local).map(|b| b.1);
+            leading_to(&self.before, uses, &of().filter(|a| whole(a)).map(|a| a.at).chain(begins).collect())
         }).contains(&at)
     }
+
+    fn is_ref(&self, place: &PlaceId) -> bool { type_of(self.tcx, self.body, place).is_some_and(|t| t.is_ref()) }
 
     /// What a drop of the place finds at an edge.
     pub(super) fn to_drop(&self, place: &PlaceId, edge: usize) -> ToDrop { self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)) }
@@ -175,11 +252,22 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     /// What a place shows on an edge. `-`: nothing.
     pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {
         let at = point.at;
-        let mut parts: Vec<u8> = self.walk.parts(place, self.left.get(edge).unwrap_or(&self.first)).into_iter().map(|p| p.0).collect();
+        let of = |bits: &[Parts]| self.walk.parts(place, bits.get(edge).unwrap_or(&self.first)).into_iter().map(|p| p.0).collect::<Vec<u8>>();
+        // Each part as it is, and as the borrow checker counts it.
+        let mut parts: Vec<(u8, u8)> = of(&self.left).into_iter().zip(of(&self.counted)).collect();
         // (A part of a variant it isn't says nothing about it.)
-        if parts.iter().any(|p| *p != OTHER) { parts.retain(|p| *p != OTHER); }
-        let there = |p: &u8| p & (THERE | OTHER) != 0;
-        let gone = |p: &u8| p & GONE != 0;
+        if parts.iter().any(|p| p.0 != OTHER) { parts.retain(|p| p.0 != OTHER); }
+        let there = |p: &(u8, u8)| p.0 & (THERE | OTHER) != 0;
+        // (What rustc counts as gone can't be used, there or not.)
+        let gone = |p: &(u8, u8)| (p.0 | p.1) & GONE != 0;
+        // The points where an edge starts: one, or the ends of the blocks before.
+        let after = |points: &BTreeSet<Location>| match at {
+            SegmentPoint::Edge { from, .. } => points.contains(&from),
+            SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| points.contains(p)),
+        };
+        // A guard reads it already.
+        let guarded = self.guards.there.get(&place.local).is_some_and(after);
+        if guarded { return if self.in_use(place.local, point, !self.is_ref(place)) { "own+shared" } else { "-" }.to_owned(); }
         if !parts.iter().any(there) {
             // Its value is made already, but the whole it goes into isn't yet.
             let coming = self.made.iter().any(|m| is_part(place, &m.place) && (m.node == Some(point.from) || match at {
@@ -192,18 +280,15 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         // A reference ends with its last use, and with it what is reached
         // through it. (Unless it is itself borrowed.)
         let mut references = through(self.tcx, self.body, place);
-        if type_of(self.tcx, self.body, place).is_some_and(|t| t.is_ref()) { references.push(place.clone()); }
-        if loans.is_empty() && !references.is_empty() && !self.in_use(place.local, point) { return "-".to_owned(); }
+        if self.is_ref(place) { references.push(place.clone()); }
+        if loans.is_empty() && !references.is_empty() && !self.in_use(place.local, point, false) { return "-".to_owned(); }
         // A value stored for a variable whose `let` isn't done yet.
         let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
         let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
         if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
         // It holds its value, but what that borrows is gone.
-        let barred = self.barred.get(&place.local).is_some_and(|after| match at {
-            SegmentPoint::Edge { from, .. } => after.contains(&from),
-            SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| after.contains(p)),
-        });
-        if barred { return "barred".to_owned(); }
+        if self.barred.get(&place.local).is_some_and(after) { return "barred".to_owned(); }
+        if parts.iter().all(|p| gone(p) && p.0 & GONE == 0) { return "counted".to_owned(); }
         let mut s = if !parts.iter().any(gone) { "own" } else if parts.iter().any(|p| !gone(p)) { "partly" } else { "maybe" }.to_owned();
         // (What restricts a part restricts the whole.)
         if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }

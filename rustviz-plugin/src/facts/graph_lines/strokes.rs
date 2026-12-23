@@ -45,7 +45,7 @@ pub(crate) fn stretches(d: &Drawn, p: &Piece) -> Vec<(usize, usize)> {
 
 fn brush(d: &Drawn, state: &str) -> Brush {
     if state.starts_with("partly") { return Brush::Part; }
-    if matches!(state, NOTHING | "soon" | "barred") || state.starts_with("maybe") { return Brush::Unusable; }
+    if matches!(state, NOTHING | "soon" | "barred" | "counted") || state.starts_with("maybe") { return Brush::Unusable; }
     if state.ends_with("+mut") { Brush::Lent } else if state.ends_with("+shared") || !d.writable { Brush::Hollow } else { Brush::Solid }
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
 /// its lanes. Dashed for `&`, unbroken for `&mut`.
 pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
     if d.reference == "own" { return Vec::new(); }
-    let live = |p: &&Piece| !matches!(seen(&p.state), NOTHING | "soon" | "barred");
+    let live = |p: &&Piece| !matches!(seen(&p.state), NOTHING | "soon" | "barred" | "counted");
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();
     spans.sort_unstable();
     let mut whole: Vec<(usize, usize, usize)> = Vec::new();
@@ -84,9 +84,16 @@ pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) ->
     whole.into_iter().map(|(a, b, lane)| {
         // (It leaves the line at its first dot and comes back at its last.)
         let at = |row: usize, last: bool| d.pieces.iter().filter(live).filter(|p| d.rows[if last { &p.to } else { &p.from }] == row)
-            .map(|p| lane_of(d, if last { p.to } else { p.from }, p.lane)).min().unwrap_or(lane);
+            .map(|p| lane_of(d, if last { p.to } else { p.from }, p.lane)).max().unwrap_or(lane);
         let (first, end, side) = (x(at(a, false)), x(at(b, true)), x(lane) + 15.0);
-        let slant = (y(b) - y(a)) / 5.0;
-        Bracket { points: [(first, y(a)), (side, y(a) + slant), (side, y(b) - slant), (end, y(b))], rows: (a, b), dashed: d.reference != "mut" }
+        // It is out before a lane opens beside its line, and stays until the
+        // last one has closed. (Those that open at its own first dot fan out
+        // below it.)
+        let slant = |start: usize, last: bool| {
+            let beside = d.pieces.iter().filter(|p| p.lane > at(start, last) && d.rows[&p.from] < b && d.rows[&p.to] > a);
+            let room = beside.map(|p| (y(d.rows[if last { &p.to } else { &p.from }]) - y(start)).abs()).fold(f64::MAX, f64::min);
+            ((y(b) - y(a)) / 5.0).min(if room == 0.0 { SLANT } else { room })
+        };
+        Bracket { points: [(first, y(a)), (side, y(a) + slant(a, false)), (side, y(b) - slant(b, true)), (end, y(b))], rows: (a, b), dashed: d.reference != "mut" }
     }).collect()
 }

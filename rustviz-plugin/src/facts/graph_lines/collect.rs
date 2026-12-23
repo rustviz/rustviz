@@ -2,7 +2,7 @@
 use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
 use crate::facts::left::{is_part, type_of, ToDrop};
-use super::states::{accesses, until, writable, Act, Made, Point, States};
+use super::states::{accesses, until, writable, Act, Guards, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
@@ -247,10 +247,11 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         .chain(entry.iter().filter(|(b, _)| dead.contains(b)).map(|(_, &n)| n)).collect();
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
-    let accesses = accesses(tcx, body);
+    let guards = Guards::new(body);
+    let accesses = accesses(tcx, body, &guards);
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
-    let states = States::new(tcx, bwf, &moves, &next, &accesses, &points, made, barred);
+    let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {
@@ -281,6 +282,9 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
         let mut marks: Vec<Mark> = Vec::new();
         let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned(), exit: None });
+        for (local, l) in &guards.begins {
+            if let (true, Some(&node)) = (column.iter().any(|c| c.local == *local), at.get(l)) { mark(node, "guard"); }
+        }
         // An event belongs to its place, to all that place is a part of, and
         // to each of its parts. (Not to what a reference points to: that
         // stays where it is.)

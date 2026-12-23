@@ -120,6 +120,10 @@ pub(crate) enum Shows {
     /// It has its value, but rustc refuses any use of it: what it borrows
     /// was moved, dropped or changed.
     Refused,
+    /// It has its value, but rustc refuses any use of it: code that never
+    /// runs would have moved it out, or would have given it no value, and the
+    /// borrow checker counts that code.
+    CountedGone,
     /// A `ManuallyDrop` whose contents were taken out by hand; and what
     /// the wrapper itself is lent out for.
     TakenOut { lent: bool, read: bool },
@@ -141,6 +145,9 @@ pub(crate) enum Without {
     FieldReady,
     /// The variable's scope ends.
     ScopeEnds,
+    /// A pattern's variable can be read by its guard; it gets its value
+    /// only after that.
+    GuardReads,
 }
 
 #[derive(Clone, Debug)]
