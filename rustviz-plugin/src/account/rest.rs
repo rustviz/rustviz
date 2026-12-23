@@ -166,6 +166,7 @@ impl Account<'_, '_> {
                 let claim = match (&when, claim) {
                     (Some(_), c) => c,
                     (None, Claim::BorrowEnds { how, of, .. }) => Claim::MayEnd { how, of },
+                    (None, c @ (Claim::Reads { .. } | Claim::Indexes { .. } | Claim::Tested { .. })) => c,
                     (None, c) if super::page::can_be(&c) => Claim::May(Box::new(c)),
                     _ => continue,
                 };

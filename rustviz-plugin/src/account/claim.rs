@@ -689,7 +689,7 @@ impl Claim {
             }
             Claim::May(c) => {
                 let s = c.long();
-                [(" goes out of scope with ", " may go out of scope here with "), (" goes out of scope", " may go out of scope here"), (" is copied", " may be copied"), (" moves ", " may move "), (" borrows ", " may borrow "), (" gets ", " may get ")].iter().find(|(is, _)| s.contains(is)).map_or(s.clone(), |(is, may)| s.replacen(is, may, 1))
+                [(" goes out of scope with ", " may go out of scope here with "), (" goes out of scope", " may go out of scope here"), (" is copied", " may be copied"), (" moves ", " may move "), (" borrows ", " may borrow "), (" gets back ", " may get back "), (" gets ", " may get "), (" now holds ", " may now hold "), (" now owns ", " may now own "), (" now points to ", " may now point to "), (" changes ", " may change ")].iter().find(|(is, _)| s.contains(is)).map_or(s.clone(), |(is, may)| s.replacen(is, may, 1))
             }
             Claim::AllEnd { many: 2 } => "Neither is used after this line, so both borrows end here".into(),
             Claim::AllEnd { .. } => "None of them is used after this line, so all of these borrows end here".into(),

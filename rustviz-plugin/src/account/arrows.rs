@@ -87,6 +87,8 @@ impl Account<'_, '_> {
         let goes = m.events.iter().any(|e| matches!(e.role, EffectKind::Move | EffectKind::Copy)) || self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local)
             && (e.row == row && !m.events.is_empty() || matches!(&e.ev.dest, Some(crate::facts::FactDest::Place(d)) if Some(d.local) == to)));
         let goes = goes || m.events.is_empty() && matches!(m.to.as_ref(), Some(End::Column(c)) if self.gets_one(m, c, row)) && self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local));
+        // (Into a value without a name: what surely is moved or copied out of it.)
+        let goes = goes || matches!(m.to.as_ref(), Some(End::Column(c)) if c.label.starts_with("(temporary")) && self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local));
         if to.is_some() && !goes && !from.label.starts_with("(temporary") { return None; }
         let (what, copies) = (self.in_words(p, self.told(from)), m.events.iter().any(|e| e.role == EffectKind::Copy));
         match m.to.as_ref()? {

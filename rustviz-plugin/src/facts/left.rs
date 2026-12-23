@@ -60,6 +60,11 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         left
     }
 
+    /// The parts of a variable that rustc moves on their own, itself too.
+    pub(crate) fn paths_of(&self, local: rustc_middle::mir::Local) -> Vec<MovePathIndex> {
+        self.paths.range(PlaceId::local(local)..).take_while(|(p, _)| p.local == local).map(|(_, i)| *i).collect()
+    }
+
     /// Where the function begins: its arguments are there.
     pub(crate) fn start(&self) -> Parts {
         let mut first: Parts = IndexVec::from_elem(GONE, &self.moves.move_paths);

@@ -44,9 +44,104 @@ pub(super) struct StateLookups<'a, 'tcx> {
 
 /// Mutable memoization caches and reference-liveness cursor used during `state_at`.
 pub(super) struct StateCaches<'bwf, 'tcx> {
-    pub(super) cleanup_places: BTreeMap<BasicBlock, Vec<Place<'tcx>>>,
-    pub(super) summaries: std::collections::HashMap<Place<'tcx>, std::collections::HashMap<Location, (bool, bool, bool)>>,
+    ways: Option<Ways<'tcx>>,
+    /// Per place, for each location (`Ways::node`): whether some way from it
+    /// assigns the place, ends without doing so, and unwinds before it.
+    summaries: rustc_data_structures::fx::FxHashMap<Place<'tcx>, Vec<(bool, bool, bool)>>,
     pub(super) liveness: crate::facts::liveness::Liveness<'bwf, 'tcx>,
+    value_types: rustc_data_structures::fx::FxHashMap<rustc_middle::ty::Ty<'tcx>, crate::facts::semantics::ValueType>,
+    /// The state asked for last.
+    pub(super) last: State,
+}
+
+/// What the running code's ways are, whatever place is asked about.
+struct Ways<'tcx> {
+    /// The number of each block's first location.
+    first: Vec<usize>,
+    /// Where each block's end goes on.
+    next: Vec<Vec<BasicBlock>>,
+    /// What the cleanup drops when a block's end unwinds, if it can.
+    cleanup: Vec<Vec<Place<'tcx>>>,
+    /// Every block, behind those it goes on to unless a loop goes back.
+    order: Vec<BasicBlock>,
+}
+impl<'tcx> Ways<'tcx> {
+    fn new(env: &BodyEnv<'_, '_, 'tcx>, lookups: &StateLookups<'_, 'tcx>) -> Self {
+        let (tcx, body, blocks) = (env.tcx, env.body, &env.rt_body.basic_blocks);
+        let first = blocks.iter().scan(0, |n, data| { let first = *n; *n += data.statements.len() + 1; Some(first) }).collect();
+        let next = blocks.indices().map(|b| lookups.runtime_successors(env, env.rt_body.terminator_loc(b)).into_iter().map(|l| l.block).collect()).collect();
+        let cleanup = blocks.iter().map(|data| {
+            let term = data.terminator();
+            let can_unwind = match &term.kind {
+                TerminatorKind::Call { func, .. } => {
+                    let ty = func.ty(&body.local_decls, tcx);
+                    rustc_middle::ty::layout::fn_can_unwind(tcx, func.const_fn_def().map(|(def, _)| def), ty.fn_sig(tcx).abi())
+                }
+                _ => true,
+            };
+            let mut drops = Vec::new();
+            if let (true, Some(&UnwindAction::Cleanup(start))) = (tcx.sess.panic_strategy().unwinds() && can_unwind, term.unwind()) {
+                let mut seen = BTreeSet::new();
+                let mut at = start;
+                while seen.insert(at) && blocks[at].is_cleanup {
+                    match blocks[at].terminator().kind {
+                        TerminatorKind::Drop { place, target, .. } => {
+                            drops.push(place);
+                            at = target;
+                        }
+                        TerminatorKind::Goto { target } => at = target,
+                        _ => break,
+                    }
+                }
+            }
+            drops
+        }).collect();
+        let mut order: Vec<BasicBlock> = blocks.reverse_postorder().iter().rev().copied().collect();
+        let there: BTreeSet<_> = order.iter().copied().collect();
+        order.extend(blocks.indices().filter(|b| !there.contains(b)));
+        Ways { first, next, cleanup, order }
+    }
+
+    fn node(&self, at: Location) -> usize { self.first[at.block.index()] + at.statement_index }
+
+    /// `StateCaches::summaries` of one place: the least fixpoint, block by
+    /// block from the end.
+    fn summary(&self, rt_body: &Body<'tcx>, place: Place<'tcx>) -> Vec<(bool, bool, bool)> {
+        let writes = |dest: Place<'tcx>| dest.local == place.local && place.projection.starts_with(dest.projection);
+        let blocks = &rt_body.basic_blocks;
+        let mut out = vec![(false, false, false); blocks.iter().map(|data| data.statements.len() + 1).sum()];
+        let (mut round, mut again) = (0, true);
+        while std::mem::take(&mut again) {
+            round += 1;
+            crate::work::work(crate::work::Work::Ahead, out.len());
+            for &block in &self.order {
+                let data = &blocks[block];
+                let first = self.first[block.index()];
+                // Unwinding the old value's own destructor still means
+                // it was dropped at the overwrite, if there is one.
+                let own = matches!(data.terminator().kind, TerminatorKind::Drop { place: dest, .. } if writes(dest));
+                let unwinds = !own && self.cleanup[block.index()].iter().any(|dest| writes(*dest));
+                let next = &self.next[block.index()];
+                let mut flags = if matches!(data.terminator().kind, TerminatorKind::Call { destination, target: Some(_), .. } if writes(destination)) { (true, false, unwinds) }
+                    // A diverging call (including panic) has no normal successor.
+                    else if next.is_empty() { (false, true, unwinds) }
+                    else { next.iter().map(|n| out[self.first[n.index()]]).fold((false, false, unwinds), |f, n| (f.0 | n.0, f.1 | n.1, f.2 | n.2)) };
+                let (end, before) = (first + data.statements.len(), out[first]);
+                if round > 1 && out[end] == flags { continue; }
+                out[end] = flags;
+                for (i, st) in data.statements.iter().enumerate().rev() {
+                    match &st.kind {
+                        StatementKind::Assign(a) if writes(a.0) => flags = (true, false, false),
+                        StatementKind::StorageDead(v) if *v == place.local => flags = (false, true, false),
+                        _ => {}
+                    }
+                    out[first + i] = flags;
+                }
+                again |= out[first] != before;
+            }
+        }
+        out
+    }
 }
 
 /// Working state passed between the four sub-stages of `StateEval::state_at`.
@@ -184,104 +279,17 @@ impl<'bwf, 'tcx> StateCaches<'bwf, 'tcx> {
         exits: &[Location],
         after: bool,
     ) -> Option<(bool, bool)> {
-        let tcx = env.tcx;
-        let rt_body = env.rt_body;
-        let runtime_successors = |loc: Location| lookups.runtime_successors(env, loc);
-        let cleanup_places = &mut self.cleanup_places;
-        let summaries = &mut self.summaries;
-        let mut node_flags = |place: Place<'tcx>, l: Location| -> (bool, bool, bool, bool) {
-            let body = env.body;
-            let rt_md = env.rt_md;
-            let _ = (body, rt_md);
-    let writes = |dest: Place<'tcx>| dest.local == place.local && place.projection.starts_with(dest.projection);
-    let data = &rt_body.basic_blocks[l.block];
-    let mut unwind_before_write = false;
-    if let Some(st) = data.statements.get(l.statement_index) {
-        match &st.kind {
-            StatementKind::Assign(a) if writes(a.0) => return (true, false, false, true),
-            StatementKind::StorageDead(v) if *v == place.local => return (false, true, false, true),
-            _ => {}
+        let ways = &*self.ways.get_or_insert_with(|| Ways::new(env, lookups));
+        let summary = self.summaries.entry(place).or_insert_with(|| ways.summary(env.rt_body, place));
+        let starts: Vec<Location> = if after {
+            exits.iter().flat_map(|l| lookups.runtime_successors(env, *l)).collect()
+        } else { exits.to_vec() };
+        let (mut assigned, mut ended, mut unwind) = (false, false, false);
+        for s in &starts {
+            let f = summary[ways.node(*s)];
+            assigned |= f.0; ended |= f.1; unwind |= f.2;
         }
-    } else {
-        let term = data.terminator();
-        // Unwinding the old value's own destructor still means
-        // it was dropped at the overwrite, if there is one.
-        let can_unwind = match &term.kind {
-            TerminatorKind::Call { func, .. } => {
-                let ty = func.ty(&body.local_decls, tcx);
-                let def = func.const_fn_def().map(|(def, _)| def);
-                rustc_middle::ty::layout::fn_can_unwind(tcx, def, ty.fn_sig(tcx).abi())
-            }
-            TerminatorKind::Drop { place: dest, .. } => !writes(*dest),
-            _ => true,
-        };
-        if tcx.sess.panic_strategy().unwinds() && can_unwind {
-            if let Some(&UnwindAction::Cleanup(start)) = term.unwind() {
-                let places = cleanup_places.entry(start).or_insert_with(|| {
-                    let mut drops = Vec::new();
-                    let mut seen = BTreeSet::new();
-                    let mut at = start;
-                    while seen.insert(at) && rt_body.basic_blocks[at].is_cleanup {
-                        match rt_body.basic_blocks[at].terminator().kind {
-                            TerminatorKind::Drop { place, target, .. } => {
-                                drops.push(place);
-                                at = target;
-                            }
-                            TerminatorKind::Goto { target } => at = target,
-                            _ => break,
-                        }
-                    }
-                    drops
-                });
-                unwind_before_write |= places.iter().any(|dest| writes(*dest));
-            }
-        }
-        if matches!(term.kind, TerminatorKind::Call { destination, target: Some(_), .. } if writes(destination)) {
-            return (true, false, unwind_before_write, true);
-        }
-    }
-    (false, false, unwind_before_write, false)
-
-        };
-    let starts: Vec<Location> = if after {
-        exits.iter().flat_map(|l| runtime_successors(*l)).collect()
-    } else { exits.to_vec() };
-    let summary = summaries.entry(place).or_insert_with(|| {
-        let mut nodes = Vec::new();
-        for (block, data) in rt_body.basic_blocks.iter_enumerated() {
-            for statement_index in 0..=data.statements.len() { nodes.push(Location { block, statement_index }); }
-        }
-        let mut out: std::collections::HashMap<Location, (bool, bool, bool)> = Default::default();
-        let mut walk: Vec<(Location, Vec<Location>)> = Vec::new();
-        for &l in &nodes {
-            let (assigned, ended, unwind, stop) = node_flags(place, l);
-            let succs = if stop { Vec::new() } else { runtime_successors(l) };
-            // A diverging call (including panic) has no normal successor.
-            let ended = ended || (!stop && succs.is_empty());
-            out.insert(l, (assigned, ended, unwind));
-            if !stop && !succs.is_empty() { walk.push((l, succs)); }
-        }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (l, succs) in walk.iter().rev() {
-                let mut flags = out[l];
-                for s in succs {
-                    let f = out[s];
-                    flags = (flags.0 | f.0, flags.1 | f.1, flags.2 | f.2);
-                }
-                if flags != out[l] { out.insert(*l, flags); changed = true; }
-            }
-        }
-        out
-    });
-    let (mut assigned, mut ended, mut unwind) = (false, false, false);
-    for s in &starts {
-        let f = summary[s];
-        assigned |= f.0; ended |= f.1; unwind |= f.2;
-    }
-    assigned.then_some((!ended, unwind))
-
+        assigned.then_some((!ended, unwind))
     }
 }
 
@@ -520,9 +528,11 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
         synthetic_lenders,
     };
     let caches = StateCaches {
-        cleanup_places: BTreeMap::new(),
-        summaries: std::collections::HashMap::new(),
+        ways: None,
+        summaries: Default::default(),
+        value_types: Default::default(),
         liveness,
+        last: State::default(),
     };
     (lookups, caches)
 }
@@ -538,10 +548,14 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         adjacent: Option<&BTreeMap<Location, Location>>,
         point: Option<SegmentPoint>,
     ) -> State {
+        crate::work::work(crate::work::Work::State, (self.cols.columns.len() + self.cols.synth.len()) * exits.len().max(1));
         let mut work = self.eval_columns_and_synth(exits, after, imaginary, runtime, point);
         self.eval_live_loans(&mut work, exits, after, imaginary, adjacent, point);
         self.eval_polonius_holders(&mut work, exits, after, imaginary, adjacent, point);
         self.finalize_state_cells(&mut work, exits, after, imaginary, point);
+        // (The point asked before is the one next to it nearly always.)
+        work.st.join(&self.caches.last);
+        self.caches.last = work.st.clone();
         work.st
     }
 
@@ -628,6 +642,13 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
     let checked_causes = flow.row_causes(exits, after);
     let real_causes = rt.row_causes(rt_exits, after);
     for (mpi, place, name) in columns {
+        // A variable is a column from its declaration (`let r;`: storage
+        // live, no value yet) to its scope's end.
+        // Out of its scope (its storage dead): no column, whatever its
+        // fields' history says.
+        if !declared(place.local) {
+            continue;
+        }
         let s = flow.state(exits, after, *mpi);
         let rt_mpi = match rt_md.rev_lookup.find(place.as_ref()) {
             LookupResult::Exact(rm) if !rt_exits.is_empty() => Some(rm),
@@ -665,13 +686,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                 rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state(exits, after, *m).history() == Init::Unassigned
             })
         };
-        // A variable is a column from its declaration (`let r;`: storage
-        // live, no value yet) to its scope's end.
-        // Out of its scope (its storage dead): no column, whatever its
-        // fields' history says.
-        if !declared(place.local) {
-            continue;
-        }
         if !rt_exits.is_empty() && place.ty(&body.local_decls, tcx).ty.needs_drop(tcx, typing_env) {
             if let Some((all, unwind)) = next_assignment(*place, rt_exits, after) {
                 st.reassigned.insert(name.clone(), all);
@@ -930,7 +944,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
     }
     // When different locals are active on different paths the column has no single state.
-    st.locals = column_locals;
+    st.locals = column_locals.into();
     st.places = column_places.into_iter().filter_map(|(name, place)| Some((name, place?))).collect();
     st.state.retain(|name, _| st.locals.get(name) != Some(&None));
     st.holder_types = holder_types.into_iter().filter_map(|(name, ty)| Some((name, ty?))).collect();
@@ -1594,7 +1608,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
         st.holds = holds.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
-        st.field_holds = field_holds;
+        st.field_holds = field_holds.into();
         st.option_holds = option_holds.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
         let mut explanations = BTreeMap::new();
         for (loan, holders) in reassignment_holds {
@@ -1652,6 +1666,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             self.lookups.may_skip(env, locations, after, ids, imaginary, released)
         };
         let liveness = &mut self.caches.liveness;
+        let value_types = &mut self.caches.value_types;
         let mut st = &mut work.st;
         let edge_to = work.edge_to;
         let boundaries = &work.boundaries;
@@ -1688,7 +1703,9 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
     }
     for (_, place, name) in columns.iter().chain(synth) {
         if st.locals.get(name) != Some(&Some(place.local)) { continue; }
-        st.value_types.insert(name.clone(), crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), place.ty(body, tcx).ty));
+        let ty = place.ty(body, tcx).ty;
+        let value_type = *value_types.entry(ty).or_insert_with(|| crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), ty));
+        st.value_types.insert(name.clone(), value_type);
         if st.state.get(name) != Some(&Init::Own) { continue; }
         let restrictions = st.holder_sources.get(name).into_iter().flatten().copied()
             .chain(st.holds.get(name).into_iter().flatten().copied())
@@ -1785,7 +1802,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
     }
-    for (key, cell) in &mut st.synthetic {
+    for (key, cell) in st.synthetic.iter_mut() {
         if !cell.lent.is_empty() {
             let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
             let ids = cell.lent.iter().filter(|l| l.kind.is_exclusive() == exclusive)

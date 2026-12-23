@@ -1,5 +1,5 @@
 //! A body as a plain graph, for `lines`.
-use super::lines::{Column, Graph, Mark, Node};
+use super::lines::{Column, Graph, Mark, Node, State};
 use super::rows::Kind;
 use crate::facts::left::{is_part, type_of, ToDrop};
 use super::ends::End;
@@ -20,6 +20,7 @@ use rustc_middle::mir::{AggregateKind, BasicBlock, Body, Local, Location, Operan
 use rustc_middle::ty::TyCtxt;
 use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// A body's columns, ready to be drawn.
 pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
@@ -134,7 +135,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
     let round = rounds(&seen, &next);
-    let onward = seen.iter().map(|&b| (b, next(b).into_iter().filter(|&to| !round.contains(&(b, to))).collect())).collect();
+    let onward: super::ends::Onward = seen.iter().map(|&b| (b, next(b).into_iter().filter(|&to| !round.contains(&(b, to))).collect())).collect::<BTreeMap<_, _>>().into();
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);
@@ -289,6 +290,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
             .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
+    // Per loan, the columns that can hold it.
+    let held: std::cell::RefCell<BTreeMap<usize, Rc<Vec<(super::states::Look, PlaceId)>>>> = Default::default();
     let mut columns = Vec::new();
     for hash in hashes {
         let rap = &drawing.timelines[&hash].resource_access_point;
@@ -304,28 +307,32 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // (A `static` is there whenever the program runs: it has no
             // place in any body, only its row.)
             g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
-                enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
+                enters: State::NOTHING, given: true, states: vec![State::NOTHING; points.len()], marks: Vec::new() });
             columns.push(Behind::default());
             continue;
         };
         let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
         let reference = match rap { ResourceAccessPoint::MutRef(_) => "mut", ResourceAccessPoint::StaticRef(_) => "ref", _ => "own" };
-        let of = |edge: usize, p: Point| column.iter().enumerate().map(|(n, c)| (n, states.of(c, edge, p))).find(|(_, s)| s != "-").unwrap_or_else(|| (0, "-".to_owned()));
-        let (which, list): (Vec<usize>, Vec<String>) = points.iter().enumerate().map(|(i, &p)| of(i, p)).unzip();
+        let looks: Vec<_> = column.iter().map(|c| states.look(c)).collect();
+        let of = |edge: usize, p: Point| looks.iter().enumerate().map(|(n, c)| (n, states.of(c, edge, p))).find(|(_, s)| *s != State::NOTHING).unwrap_or((0, State::NOTHING));
+        let (which, list): (Vec<usize>, Vec<State>) = points.iter().enumerate().map(|(i, &p)| of(i, p)).unzip();
         // (A loan's holders as of that edge: who has it and still uses it. On a
         // refused line that is no one: what comes later is no use.)
         let because: BTreeMap<usize, Vec<Because>> = points.iter().zip(&list).enumerate().filter_map(|(i, (&p, state))| {
             let c = &column[which[i]];
             let here = p.during.unwrap_or(match p.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
-            let all: Vec<Because> = states.because(c, i, p, state).into_iter().map(|(loan, _, against)| Because { loan, made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lent: loans.lent(loan), against,
-                holders: loans.holders(loan, &column_of).into_iter().filter(|h| loans.has(loan, h, here) && states.in_use(h.local, p, false) && !matches!(states.of(h, i, p).as_str(), "-" | "soon")).collect() }).collect();
+            let all: Vec<Because> = states.because(c, i, p, state).into_iter().map(|(loan, _, against)| {
+                let who = held.borrow_mut().entry(loan).or_insert_with(|| Rc::new(loans.holders(loan, &column_of).into_iter().map(|h| (states.look(&h), h)).collect::<Vec<_>>())).clone();
+                Because { loan, made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lent: loans.lent(loan), against,
+                    holders: who.iter().filter(|(look, h)| loans.has(loan, h, here) && states.in_use(h.local, p, false) && !matches!(&*states.of(look, i, p), "-" | "soon")).map(|(_, h)| h.clone()).collect() }
+            }).collect();
             (!all.is_empty()).then_some((i, all))
         }).collect();
-        let gone: BTreeMap<usize, Vec<Gone>> = points.iter().zip(&list).enumerate().filter(|(_, (_, s))| matches!(s.as_str(), "-") || s.starts_with("partly") || s.starts_with("maybe"))
+        let gone: BTreeMap<usize, Vec<Gone>> = points.iter().zip(&list).enumerate().filter(|(_, (_, s))| **s == State::NOTHING || s.starts_with("partly") || s.starts_with("maybe"))
             .map(|(i, (&p, _))| (i, states.taken(&column[which[i]], p))).filter(|(_, g)| !g.is_empty()).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
-        let enters = if column.iter().any(argument) { of(usize::MAX, from_start).1 } else { "-".to_owned() };
+        let enters = if column.iter().any(argument) { of(usize::MAX, from_start).1 } else { State::NOTHING };
         let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
         let mut marks: Vec<Mark> = Vec::new();
         let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned(), exit: None });
@@ -336,7 +343,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // line any more, there is nothing to give back to.)
         for l in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)).map(|x| x.0).chain(back.iter().filter(|x| column.contains(&x.lender)).map(|x| x.at)) {
             let Some(&node) = at.get(&l) else { continue };
-            let has = |s: &String| s != "-" && s != "soon";
+            let has = |s: &State| *s != "-" && *s != "soon";
             if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }
         }
         // An event belongs to its place, to all that place is a part of, and

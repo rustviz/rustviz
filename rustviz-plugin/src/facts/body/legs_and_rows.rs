@@ -92,30 +92,27 @@ fn arm_paths_for<'tcx>(
     let within = |loc: Location, targets: &BTreeSet<BasicBlock>| checked.contains(&loc.block)
         && runtime_blocks(loc.block).all(|block| targets.iter().any(|&target| dom.dominates(target, block)))
         && runtime_blocks(loc.block).next().is_some();
+    let targets: BTreeMap<SwitchEdge, &BTreeSet<BasicBlock>> = exclusive_edges.iter().rev().map(|(edge, targets)| (*edge, targets)).collect();
+    let on_edge = |edge: &SwitchEdge, loc: Location| targets.get(edge).is_some_and(|targets| within(loc, targets));
+    // What a block is behind holds for all of its locations.
+    let mut behind: BTreeMap<BasicBlock, (Vec<crate::facts::SourceArm>, Vec<crate::facts::SourceArm>)> = BTreeMap::new();
     locations.iter().map(|&loc| {
-    let id = body.location_to_hir_id(loc);
-    let mut arms = crate::facts::control::enclosing_arms_with(tcx, id, false, |branch| short_circuit_branches.contains(&branch));
-    let mut record_edge = |edge: SwitchEdge, branch, index| {
-        let on_edge = exclusive_edges.iter().find(|(candidate, _)| *candidate == edge)
-            .is_some_and(|(_, targets)| within(loc, targets));
-        if on_edge && !arms.iter().any(|arm| arm.branch == branch) {
-            arms.push(crate::facts::SourceArm { branch, index });
+        let id = body.location_to_hir_id(loc);
+        let (edges, together) = behind.entry(loc.block).or_insert_with(|| (
+            switches.iter().filter_map(|switch| Some((switch.edge, crate::facts::SourceArm { branch: switch.branch?, index: switch.arm? })))
+                .filter(|(edge, _)| on_edge(edge, loc)).map(|(_, arm)| arm).collect(),
+            flags.entered_together.iter().filter(|(_, targets)| within(loc, targets)).map(|(arm, _)| *arm).collect(),
+        ));
+        let mut arms = crate::facts::control::enclosing_arms_with(tcx, id, false, |branch| short_circuit_branches.contains(&branch));
+        let add = |arms: &mut Vec<crate::facts::SourceArm>, arm: crate::facts::SourceArm| if !arms.iter().any(|a| a.branch == arm.branch) { arms.push(arm); };
+        for arm in edges { add(&mut arms, *arm); }
+        for &(edge, branch, condition) in guard_edges {
+            if (id == condition || tcx.hir_parent_id_iter(id).any(|parent| parent == condition)) && on_edge(&edge, loc) {
+                add(&mut arms, crate::facts::SourceArm { branch, index: 0 });
+            }
         }
-    };
-    for switch in switches {
-        let (Some(branch), Some(index)) = (switch.branch, switch.arm) else { continue };
-        record_edge(switch.edge, branch, index);
-    }
-    for &(edge, branch, condition) in guard_edges {
-        if id == condition || tcx.hir_parent_id_iter(id).any(|parent| parent == condition) {
-            record_edge(edge, branch, 0);
-        }
-    }
-    for (arm, targets) in &flags.entered_together {
-        if within(loc, targets) && !arms.iter().any(|a| a.branch == arm.branch) { arms.push(*arm); }
-    }
-    arms
-
+        for arm in together { add(&mut arms, *arm); }
+        arms
     }).collect()
 }
 
@@ -2231,7 +2228,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             let Some(slot) = stores.slot_before(loc, write.0) else { continue; };
             let incoming = stores.definitions(loc, slot);
             *maybe_uninitialized = incoming.uninitialized;
-            definitions.extend(incoming.sites);
+            definitions.extend(incoming.sites.iter().copied());
             if incoming.unknown || incoming.argument { continue; }
             if !executes_at(loc.block) { continue; }
             let origins = direct.reaching(definitions, slot);
