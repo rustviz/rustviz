@@ -562,7 +562,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
     let returned_reference_loans = &mut holders_data.returned_reference_loans;
     let closure_result_loans = &mut holders_data.closure_result_loans;
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
-    let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     if let Some(t) = env.bwf.location_table.as_ref() {
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -949,7 +948,6 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
     let iterators = &holders_data.iterators;
     let tracked_children = &holders_data.tracked_children;
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
-    let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let caller_slot = bi.index().checked_sub(base).and_then(|id| untracked[id].param).and_then(|param| {
         // A mutable binding may already contain a different reference.
@@ -1203,7 +1201,6 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
     let executes_at = |block| env.executes_at(block);
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
-    let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let collection_place = |loan: usize| pol_data.collection_place(env, loan);
     let mut evs = std::mem::take(&mut loans_data.evs);
     let (drop_origins, _) = {

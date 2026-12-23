@@ -4302,11 +4302,6 @@ fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bloc
 /// exit's scope ends (cx-rv3-lfC N8). (G3's arrow conditions keep
 /// `bool_edge`: new conditions there reorder the arrow records, which moves
 /// drawn arrows onto the wrong columns in `p4_one_row_boxes`; a follow-up.)
-pub(crate) fn bool_test<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
-    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
-    bool_test_from(tcx, body, facts, block, through_temps, &mut BTreeMap::new())
-}
-
 fn bool_test_from<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock, through_temps: bool,
     known: &mut BTreeMap<rustc_middle::mir::BasicBlock, Option<(rustc_middle::mir::Location, String, bool)>>) -> Option<(rustc_middle::mir::Location, String, bool)> {
     let mut at = block;

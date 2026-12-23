@@ -701,7 +701,6 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
     let for_loops = &pol_data.for_loops;
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
     let untracked_at = |p: Point| pol_data.untracked_at(&loans_data.unused, p);
-    let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let collection_place = |loan: usize| pol_data.collection_place(env, loan);
     let executed_successors = |loc: Location| env.executed_successors(loc);

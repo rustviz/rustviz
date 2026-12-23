@@ -968,7 +968,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let holders_at = |p: Point, loan: BorrowIndex| self.pol_data.holders_at(p, loan);
         let holder_label = |place: &PlaceId| env.holder_label(place);
         let untracked_at = |p: Point| self.pol_data.untracked_at(&self.loans_data.unused, p);
-        let held_by = |local: Local, p: Point| self.pol_data.held_by(local, p);
         let primary_holder = |l: &LoanInfo| LoansData::primary_holder(env, self.pol_data, l);
         let loan_holder = |l: &LoanInfo| LoansData::loan_holder(env, self.pol_data, l);
         let ldom = |a: Location, b: Location| env.ldom(a, b);

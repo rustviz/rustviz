@@ -1,6 +1,5 @@
 //! An instantiated lifetime can carry a loan past a call even when the
 //! callee never stores the supplied reference. Trace MIR writes separately.
-use crate::facts::type_parts::SamePart as _;
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
 use rustc_middle::ty::{TyCtxt, TyKind, TypingEnv};
