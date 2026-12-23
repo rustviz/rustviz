@@ -23,6 +23,8 @@ pub(crate) struct Scene {
     pub signs: Vec<P>,
     /// The arrows from and to the caller: left, top, right, bottom.
     pub fixed: Vec<(f64, f64, f64, f64)>,
+    /// The columns' own lines.
+    pub lines: Vec<(P, P)>,
     /// How many blank rows follow a row already, by its y.
     pub blank: BTreeMap<i64, usize>,
 }
@@ -58,6 +60,8 @@ mod cost {
     pub const CROSS: f64 = 80.0;
     /// ... runs through a sign or an arrow from or to the caller,
     pub const SIGN: f64 = 40.0;
+    /// ... turns up to the caller right below another mark, as if it went there,
+    pub const POINTS: f64 = 30.0;
     /// ... leaves or reaches a dot right beside another arrow,
     pub const CLOSE: f64 = 35.0;
     /// ... needs a blank row,
@@ -242,6 +246,10 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
     table.blank = need(&chosen, &tails);
     // The signs beside their dots, around the arrows.
     let mut boxes: Vec<(f64, f64, f64, f64)> = scene.fixed.iter().map(|b| { let d = table.at((b.1 + b.3) / 2.0) - (b.1 + b.3) / 2.0; (b.0, b.1 + d, b.2, b.3 + d) }).collect();
+    // What an arrow to the caller could seem to go to, and where such arrows
+    // point.
+    let marks: Vec<P> = scene.dots.iter().copied().chain(beside.iter().filter(|s| !s.turns).map(|s| ((s.likes.0 + s.likes.1) / 2.0 + if s.likes.0 > s.dot.0 { 9.0 } else { -9.0 }, s.dot.1))).collect();
+    let mut tips: Vec<P> = Vec::new();
     let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.1.corners)).collect();
     for s in beside {
         let y = table.at(s.dot.1);
@@ -261,11 +269,21 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
                 }) || s.turns && [6.0, 14.0].iter().any(|&u| off((bend, y + d - u), q) < 7.0))).count() as f64 * cost::CROSS;
                 price += boxes.iter().filter(|b| b.0 < area.2 - 1.0 && b.2 > area.0 + 1.0 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
                 price += scene.dots.iter().filter(|q| { let q = (q.0, table.at(q.1)); q.0 > area.0 - 4.0 && q.0 < area.2 + 4.0 && dist(q, (s.dot.0, y)) > 1.0 && q.1 > area.1 - 3.0 && q.1 < area.3 + 3.0 }).count() as f64 * cost::SIGN;
+                // (Right above its tip: up to where the next mark would be.)
+                let above = |(x, at): P| (x - bend).abs() < 12.0 && at < y + d - up && at > y + d - up - 20.0;
+                if s.turns {
+                    let over = [6.0, 14.0].map(|u| (bend, y + d - up - u));
+                    let hit = marks.iter().any(|m| above((m.0, table.at(m.1)))) || boxes.iter().any(|b| b.0 < bend && bend < b.2 && over.iter().any(|p| b.1 < p.1 && p.1 < b.3))
+                        || routes.iter().any(|p| stretches(p).any(|q| over.iter().any(|&p| off(p, q) < 7.0)))
+                        || scene.lines.iter().any(|q| over.iter().any(|&p| off(p, ((q.0.0, table.at(q.0.1)), (q.1.0, table.at(q.1.1)))) < 6.0));
+                    if hit { price += cost::POINTS; }
+                } else if tips.iter().any(|t| t.0 > area.0 - 2.0 && t.0 < area.2 + 2.0 && t.1 > area.1 && t.1 - 16.0 < area.3) { price += cost::POINTS; }
                 if best.is_none_or(|b| price < b.0) { best = Some((price, other, d)); }
             }
         }
         let Some((_, other, d)) = best else { continue };
         let (l, r) = if other { s.other } else { s.likes };
+        if s.turns { tips.push((if l > s.dot.0 { r - 6.0 } else { l + 6.0 }, y + d - up)); }
         boxes.push((l, y + d - up, r, y + d + down));
         laid.sides.insert(s.key, (other, d));
     }

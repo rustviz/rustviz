@@ -176,6 +176,7 @@ impl DotLayer {
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
         let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), signs: self.call_spots.iter().map(|&p| at(p)).collect(), ..Default::default() };
+        scene.lines = self.cols.iter().chain(self.branch_stretches().collect::<Vec<_>>().iter()).copied().collect();
         // (A call's ƒ away from its value's dot.)
         scene.signs.extend(between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)));
         let mut sides = Vec::new();
