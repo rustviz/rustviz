@@ -136,16 +136,50 @@ pub(crate) fn anywhere(base: &[(Origin, Origin, Point)]) -> impl Iterator<Item =
   base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).map(|run| (run[0].0, run[0].1))
 }
 
+/// In place of a point: the constraint holds at every one.
+const EVERYWHERE: Point = Point::MAX;
+
 /// The pairs that are there at every one of the `n` points, and the others.
 /// (rustc writes a constraint that holds everywhere down for one point after
 /// the other. One written differently counts as local: slower, not wrong.)
 pub(crate) fn everywhere(base: &[(Origin, Origin, Point)], n: usize) -> (BTreeSet<Pair>, Vec<(Origin, Origin, Point)>) {
   let (mut all, mut rest) = (BTreeSet::new(), vec![]);
   for run in base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
-    if n > 1 && run.len() == n && run.windows(2).all(|w| w[0].2 < w[1].2) { all.insert((run[0].0, run[0].1)); } else { rest.extend_from_slice(run); }
+    let whole = run[0].2 == EVERYWHERE || n > 1 && run.len() == n && run.windows(2).all(|w| w[0].2 < w[1].2);
+    if whole { all.insert((run[0].0, run[0].1)); } else { rest.extend_from_slice(run); }
   }
   rest.retain(|(a, b, _)| !all.contains(&(*a, *b)));
   (all, rest)
+}
+
+/// Writes each constraint that holds everywhere down once. (A function of 200
+/// lines has seven million lines of them, and some hundred constraints.)
+pub(crate) fn once(input: &mut PoloniusInput) {
+  let (all, mut rest) = everywhere(&input.subset_base, points(input));
+  rest.extend(all.into_iter().map(|(a, b)| (a, b, EVERYWHERE)));
+  rest.shrink_to_fit();
+  input.subset_base = rest;
+}
+
+/// The input as rustc wrote it, for its own engine.
+pub(crate) fn in_full(input: &PoloniusInput) -> PoloniusInput {
+  let n = points(input);
+  let mut full = input.clone();
+  full.subset_base = input.subset_base.iter().flat_map(|&(a, b, at)| {
+    let (first, end) = if at == EVERYWHERE { (0, n) } else { (at.index(), at.index() + 1) };
+    (first..end).map(move |p| (a, b, Point::from_usize(p)))
+  }).collect();
+  full
+}
+
+/// How many points the function has.
+fn points(input: &PoloniusInput) -> usize {
+  input.cfg_edge.iter().flat_map(|e| [e.0.index(), e.1.index()])
+    .chain(input.subset_base.iter().map(|s| s.2).filter(|p| *p != EVERYWHERE).map(|p| p.index())).chain(input.loan_issued_at.iter().map(|l| l.2.index()))
+    .chain([&input.var_used_at, &input.var_dropped_at, &input.var_defined_at].into_iter().flatten().map(|v| v.1.index()))
+    .chain([&input.path_assigned_at_base, &input.path_moved_at_base].into_iter().flatten().map(|v| v.1.index()))
+    .chain(input.loan_killed_at.iter().map(|k| k.1.index()))
+    .max().map_or(0, |p| p + 1)
 }
 
 /// Which lifetimes have to outlive which in the whole function: closed, so
@@ -216,12 +250,7 @@ impl<'a> Added<'a> {
 }
 
 pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
-  let n = input.cfg_edge.iter().flat_map(|e| [e.0.index(), e.1.index()])
-    .chain(input.subset_base.iter().map(|s| s.2.index())).chain(input.loan_issued_at.iter().map(|l| l.2.index()))
-    .chain([&input.var_used_at, &input.var_dropped_at, &input.var_defined_at].into_iter().flatten().map(|v| v.1.index()))
-    .chain([&input.path_assigned_at_base, &input.path_moved_at_base].into_iter().flatten().map(|v| v.1.index()))
-    .chain(input.loan_killed_at.iter().map(|k| k.1.index()))
-    .max().map_or(0, |p| p + 1);
+  let n = points(input);
   let next = Index::new(n, input.cfg_edge.iter().map(|e| (e.0.index(), e.1.index() as u32)));
   let before = Index::new(n, input.cfg_edge.iter().map(|e| (e.1.index(), e.0.index() as u32)));
   let order = Order::new(n, &next, &before);
@@ -449,8 +478,14 @@ mod tests {
       for p in 0..paths { if p < vars && p < 3 { input.path_is_var.push((path(p), Local::from_usize(p))); } else if p > 0 { input.child_path.push((path(p), path(below(p)))); } }
       some!(6, path_assigned_at_base, (path(below(paths)), Point::from_usize(below(points))));
       some!(5, path_moved_at_base, (path(below(paths)), Point::from_usize(below(points))));
-      let _ = round;
       compare(&input);
+      // Written down once, all is the same.
+      let mut short = input.clone();
+      once(&mut short);
+      if round % 2 == 0 { assert!(short.subset_base.len() <= input.subset_base.len()); }
+      let (ours, again) = (solve(&input), solve(&short));
+      assert!(ours.origin_contains_loan_at == again.origin_contains_loan_at && ours.loan_live_at == again.loan_live_at, "{input:?}");
+      compare(&in_full(&short));
     }
   }
 }

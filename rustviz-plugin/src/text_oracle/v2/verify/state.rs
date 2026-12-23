@@ -1909,7 +1909,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     if !reaches{continue}
                     let without=solved.entry(l).or_insert_with(||{
                         use polonius_engine::{Algorithm, Output};
-                        let mut reduced=input.clone();
+                        let mut reduced=crate::loan_flow::in_full(input);
                         reduced.var_dropped_at.retain(|&(v,k)|v!=l || !c.mir[t.to_location(k).block].is_cleanup);
                         Output::compute(&reduced,Algorithm::Naive,true)
                     });

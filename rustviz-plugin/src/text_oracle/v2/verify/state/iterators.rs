@@ -747,7 +747,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if old.refuses(input, point, token) {
             return None;
         }
-        let mut changed = input.clone();
+        let mut changed = crate::loan_flow::in_full(input);
         changed.var_used_at.push((local, check));
         let result = Output::compute(&changed, Algorithm::Naive, true);
         if !result.errors.get(&point)?.contains(&token) {

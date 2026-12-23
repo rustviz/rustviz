@@ -214,7 +214,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         use polonius_engine::{Algorithm, Output};
         use rustc_borrowck::consumers::BorrowIndex;
         let table = self.bwf.location_table.as_ref()?;
-        let mut facts = self.bwf.input_facts.as_ref()?.clone();
+        let mut facts = crate::loan_flow::in_full(self.bwf.input_facts.as_ref()?);
         let token = if let Some(id) = loan.index {
             let token = BorrowIndex::from_usize(id);
             facts.loan_issued_at.iter().find(|&&(r,k,pt)|

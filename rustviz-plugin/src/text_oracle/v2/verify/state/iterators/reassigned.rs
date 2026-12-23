@@ -101,7 +101,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if old.refuses(input, point, token) {
             return None;
         }
-        let mut changed=input.clone();
+        let mut changed=crate::loan_flow::in_full(input);
         changed.var_used_at.push((local,table.start_index(after)));
         let extended=Output::compute(&changed,Algorithm::Naive,true);
         let held=extended.origin_contains_loan_at.get(&point)?.get(&origin)?;

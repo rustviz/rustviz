@@ -19,7 +19,7 @@ pub(super) struct InputDemand {
 impl Compiler<'_, '_> {
     pub(super) fn local_demands(&self, probe: Option<Location>) -> Option<InputDemand> {
         let table = self.bwf.location_table.as_ref()?;
-        let mut facts = self.bwf.input_facts.as_ref()?.clone();
+        let mut facts = crate::loan_flow::in_full(self.bwf.input_facts.as_ref()?);
         // Synthetic tokens, never borrow indices in a printed proof.
         facts.loan_issued_at.clear();
         facts.loan_killed_at.clear();
