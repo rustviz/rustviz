@@ -372,7 +372,26 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             inside |= within;
             if !out.iter().any(|(_, o)| *o == w) { out.push((q, w)); }
         }
+        // (Several places in one variable: somewhere in it.)
+        let mut root: BTreeMap<rustc_middle::mir::Local, usize> = BTreeMap::new();
+        for (q, _) in &out { *root.entry(q.local).or_default() += 1; }
+        let many = |q: &PlaceId| root[&q.local] > 2 || root[&q.local] > 1 && out.iter().any(|(o, _)| o.local == q.local && o.projection.len() > 4);
+        if out.iter().any(|(q, _)| many(q)) {
+            let many: Vec<bool> = out.iter().map(|(q, _)| many(q)).collect();
+            let mut few: Vec<(PlaceId, Name)> = vec![];
+            for ((q, w), many) in out.into_iter().zip(many) {
+                let (q, w) = if many { (PlaceId::local(q.local), self.behind_name(q.local)) } else { (q, w) };
+                if !few.iter().any(|f| f.1 == w) { few.push((q, w)); }
+            }
+            return Some((few, true));
+        }
         (!out.is_empty()).then_some((out, inside))
+    }
+    /// The variable, or what it points to: where the parts of a list are.
+    fn behind_name(&self, l: rustc_middle::mir::Local) -> Name {
+        let p = PlaceId::local(l);
+        let n = self.root(&p);
+        if self.is_ref(&p) { Name { text: format!("*{n}"), place: Some(PlaceId { local: l, projection: vec![EndProjection::Deref] }) } } else { n }
     }
     /// The end can follow from here.
     fn goes_on_to(&self, spot: Spot, e: &Event<'_>) -> bool {

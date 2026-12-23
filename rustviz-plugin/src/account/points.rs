@@ -27,6 +27,9 @@ pub(crate) enum K { Field(usize), Variant(usize), Element(u64), Any, Own }
 pub(crate) type Key = (Local, Vec<K>);
 pub(crate) type Map = BTreeMap<Key, BTreeSet<To>>;
 
+/// How far a place is followed into a value.
+const DEEP: usize = 9;
+
 fn key(p: &PlaceId) -> Key {
     (p.local, p.projection.iter().filter_map(|s| Some(match s {
         P::Deref => K::Own,
@@ -76,6 +79,8 @@ impl<'tcx> Account<'_, 'tcx> {
             let behind = *s == P::Deref && self.at_ref(p, i);
             now = now.into_iter().flat_map(|t| match t {
                 To::At(q) if behind => self.read(m, &q),
+                // (`cur = next` in a list goes ever deeper: somewhere in it.)
+                To::At(q) if q.projection.len() >= DEEP => { let own = matches!(q.projection.first(), Some(P::Deref)); BTreeSet::from([To::In(PlaceId { local: q.local, projection: if own { vec![P::Deref] } else { vec![] } })]) }
                 To::At(mut q) => { q.projection.push(s.clone()); BTreeSet::from([To::At(q)]) }
                 To::In(q) if !behind => BTreeSet::from([To::In(q)]),
                 _ => BTreeSet::from([To::Unknown]),
