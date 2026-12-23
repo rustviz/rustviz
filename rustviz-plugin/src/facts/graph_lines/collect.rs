@@ -181,7 +181,6 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "sorted on the next statement")]
     let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
     hashes.sort_unstable();
     let shown: BTreeSet<&PlaceId> = hashes.iter().flat_map(|h| drawing.column_places.get(h).into_iter().flatten()).collect();

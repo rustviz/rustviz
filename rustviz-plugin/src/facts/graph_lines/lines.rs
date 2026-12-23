@@ -81,7 +81,6 @@ pub(crate) struct Drawn {
     pub name: String,
     pub hash: u64,
     pub reference: String,
-    pub needs_drop: bool,
     pub writable: bool,
     pub pieces: Vec<Piece>,
     pub dots: Vec<Dot>,
@@ -462,7 +461,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let code = u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect();
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), needs_drop: c.needs_drop, writable: c.writable, code, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves, valued, unlined }
 }
 
 /// What becomes of the value on the ways through a dot: each way that goes on
