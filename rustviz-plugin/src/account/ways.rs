@@ -5,7 +5,7 @@
 use super::paths::Point;
 use super::points::{Map, To};
 use super::*;
-use crate::facts::{graph, left::{Parts, ToDrop, GONE, OTHER, THERE}, type_parts, EndProjection, Fact};
+use crate::facts::{left::{Parts, ToDrop, GONE, OTHER, THERE}, type_parts, EndProjection, Fact};
 use rustc_middle::mir::{BasicBlock, Local, START_BLOCK};
 use std::collections::BTreeSet;
 
@@ -143,13 +143,15 @@ impl Question for Remains<'_, '_, '_> {
     }
     fn answer(&self, s: &Vec<u8>) -> (ToDrop, bool) {
         let p = Parts::from_raw(s.clone());
-        let (mut gone, mut emptied) = (false, false);
+        // (A part rustc doesn't follow by itself has gone with what it is a part of.)
+        let around = self.account.moves.move_paths.iter_enumerated().filter(|(i, m)| self.mine[i.as_usize()] && PlaceId::new(self.account.tcx, m.place).contains(self.of)).max_by_key(|(_, m)| m.place.projection.len());
+        let (mut gone, mut emptied) = (around.is_some_and(|(i, _)| p[i] & GONE != 0), false);
         for (i, m) in self.account.moves.move_paths.iter_enumerated().filter(|(i, _)| self.mine[i.as_usize()]) {
             if !self.of.contains(&PlaceId::new(self.account.tcx, m.place)) || p[i] & GONE == 0 { continue; }
             gone = true;
             // (An emptied Box is still there, and is freed.)
             let mut q = i;
-            while let Some(b) = self.account.moves.move_paths[q].parent {
+            while let Some(b) = self.account.moves.move_paths[q].parent.filter(|b| self.of.contains(&PlaceId::new(self.account.tcx, self.account.moves.move_paths[*b].place))) {
                 emptied |= matches!(self.account.moves.move_paths[q].place.projection.last(), Some(rustc_middle::mir::ProjectionElem::Deref)) && p[b] == THERE;
                 q = b;
             }
@@ -355,19 +357,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if all.len() < 2 { return all.into_iter().next().map(Told::One); }
         // (Where it left, one test can still tell them apart.)
         match self.ask(&q, (exit, None), row) { Some(Told::Split(c)) if c.iter().map(|c| c.1).collect::<BTreeSet<_>>() == all => Some(Told::Split(c)), _ => Some(Told::Mixed(all)) }
-    }
-    /// The part that is missing here left on every way, and only some of the
-    /// ways gave it back: the ways that did.
-    /// `left`: the row it left on last, if one is told: only a value from after
-    /// that gives it back.
-    pub(super) fn given_back(&self, p: &PlaceId, spot: Spot, left: Option<usize>) -> bool {
-        let inside = |q: &PlaceId| q.contains(p) || p.contains(q);
-        let gone: Vec<Point> = self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(inside)).map(|e| self.point(e.ev)).collect();
-        let told: Vec<Point> = self.events.iter().filter(|e| left.is_none_or(|r| r == e.row) && matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(inside)).map(|e| self.point(e.ev)).collect();
-        let back = self.events.iter().any(|e| matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(inside)
-            && told.iter().any(|g| self.goes_on(*g, e.ev.occurrence.at, &[])) && self.can_reach(e.ev.occurrence.at, spot.0));
-        let to = spot.1.map_or(spot.0, |b| b.start_location());
-        back && self.passed(to, &gone)
     }
     /// Is one of these loans there on some path?
     pub(super) fn somewhere(&self, of: &[Span], spot: Spot) -> bool {

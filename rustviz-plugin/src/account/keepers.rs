@@ -5,7 +5,6 @@
 use super::paths::Point;
 use super::ways::{Question, Span, Spot, Told};
 use super::*;
-use crate::facts::graph;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable, PoloniusOutput};
 use rustc_middle::mir::Local;
 use rustc_middle::ty::RegionVid;

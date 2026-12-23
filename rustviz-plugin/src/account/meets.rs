@@ -15,14 +15,14 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // A line rustc refuses any use of: why.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| matches!(shows(m), Some(Shows::Refused | Shows::CountedGone))) {
         let (Some(a), Some((row, _)), Some(c)) = (m.body.and_then(|b| accounts.get(&b)), m.rows, m.column()) else { continue };
-        let Some(p) = c.places.first() else { continue };
+        let Some(p) = a.which(m, c) else { continue };
         // (Its first row: where the refusal begins.)
         let same = |l: &&Mark| shows(l) == shows(m) && l.body == m.body && l.column() == m.column();
         let mut from = row.0;
         while let Some(up) = marks.iter().filter(same).filter_map(|l| l.rows).find(|r| r.1.0 == from && r.0.0 < from) { from = up.0.0; }
         if text.iter().any(|s| matches!(s.claim, Claim::CantUse { .. } | Claim::DeadCodeCounts { .. })) { continue; }
         if shows(m) == Some(Shows::CountedGone) { *text = vec![Claim::DeadCodeCounts { what: a.column_as(p, a.told(c)) }.into()]; }
-        else if let Some(b) = a.barred(p, a.told(c), from, false) { *text = vec![b.into()]; }
+        else if let Some(b) = a.broken_by(&m.because, p, a.told(c), usize::MAX).or_else(|| a.barred(p, a.told(c), from, false)) { *text = vec![b.into()]; }
     }
     // A piece that stands only for code that never runs.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
@@ -59,19 +59,31 @@ fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m 
 }
 
 impl Account<'_, '_> {
-    /// What broke the loans its value would need, as the mark has it: the last
+    /// What broke the loans its value would need, as the mark has it: the first
     /// thing done to what it borrows before this row's end.
     pub(super) fn broken_by(&self, because: &[crate::facts::marks::Because], p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for b in because { eprintln!("ACCOUNT broken {name} {row} {b:?} lender {:?} there {:?}", self.loan(b.loan).map(|l| (&l.lender_place, l.source)), self.events.iter().filter(|e| Some(e.ev.occurrence.at) == b.against).map(|e| (e.row, &e.ev.place)).collect::<Vec<_>>()); } }
         let done = because.iter().filter_map(|b| {
             let l = self.loan(b.loan)?;
             let (of, by) = (l.lender_place.as_ref()?, b.against?);
-            let e = self.events.iter().find(|e| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of)))?;
-            Some((e.row, l, e, self.next(e, of)?))
+            let near = |e: &&Event<'_>| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of));
+            let row = self.events.iter().find(near).map_or_else(|| self.row_at(by), |e| e.row);
+            Some((row, l, self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
         });
-        let (at, l, e, does) = done.max_by_key(|d| d.0)?;
-        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let (at, l, does) = done.min_by_key(|d| d.0)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue?);
         let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
         Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+    }
+    /// What one instruction does to the place it is about, by itself.
+    fn does_at(&self, at: Location) -> Next {
+        use rustc_middle::mir::BorrowKind;
+        match self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) {
+            Some(StatementKind::Assign(a)) => match &a.1 { Rvalue::Ref(_, k, _) => Next::Borrowed { mutably: matches!(k, BorrowKind::Mut { .. }) }, _ => Next::Read },
+            Some(StatementKind::StorageDead(_)) => Next::Dropped,
+            Some(_) => Next::Read,
+            None => match self.body[at.block].terminator().kind { TerminatorKind::Drop { .. } => Next::Dropped, TerminatorKind::Call { .. } => Next::Gets, _ => Next::Read },
+        }
     }
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
@@ -103,7 +115,7 @@ impl Account<'_, '_> {
     /// What a dot says that no event stands for.
     fn between(&self, m: &Mark, above: &[(&Mark, &Text)], below: &[(&Mark, &Text)]) -> Option<Text> {
         let column = m.column()?;
-        let p = column.places.first()?;
+        let p = self.which(m, column)?;
         let row = m.rows?.0.0;
         let given = (1..=self.body.arg_count).contains(&p.local.as_usize());
         if m.without.contains(&Without::ParameterArrives) && given && !p.projection.is_empty() {
@@ -114,11 +126,12 @@ impl Account<'_, '_> {
             let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
             // (A `continue` or `return` leaves the scope; the other paths stay in it.)
             // Which path: by the test on this row, if it has one (a `?`).
-            let when = m.without.contains(&Without::PathEnds).then(|| {
-                let at = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None)));
-                let named = at.filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
-                Case(named.unwrap_or_else(|| "On this path, ".into()))
-            });
+            if !m.without.contains(&Without::PathEnds) { return Some(vec![claim.into()]); }
+            let at: Vec<_> = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None))).collect();
+            // (The line itself runs on this way only: nothing to add.)
+            if self.whoever_comes(row, &at.iter().map(|a| (a.0, None)).collect::<Vec<_>>()) { return Some(vec![claim.into()]); }
+            let named = at.into_iter().filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
+            let (when, claim) = match named { Some(n) => (Some(Case(n)), claim), None => (None, Claim::May(Box::new(claim))) };
             return Some(vec![Sentence { when, claim }]);
         }
         if !m.events.is_empty() { return None; }
@@ -126,7 +139,10 @@ impl Account<'_, '_> {
         // Its line goes on, but nothing can use the value.
         let refused = |l: &[(&Mark, &Text)], s: Shows| l.iter().any(|(l, _)| l.state.is_some_and(|x| x.shows == s));
         if refused(below, Shows::CountedGone) && !refused(above, Shows::CountedGone) { return Some(vec![Claim::DeadCodeCounts { what: self.column_as(p, self.told(column)) }.into()]); }
-        if refused(below, Shows::Refused) && !refused(above, Shows::Refused) { return self.barred(p, self.told(column), row, true).map(|c| vec![c.into()]); }
+        if refused(below, Shows::Refused) && !refused(above, Shows::Refused) {
+            let because = below.iter().find(|(l, _)| l.state.is_some_and(|x| x.shows == Shows::Refused)).map_or(&[][..], |(l, _)| &l.because);
+            return self.broken_by(because, p, self.told(column), row).or_else(|| self.barred(p, self.told(column), row, true)).map(|c| vec![c.into()]);
+        }
         if below.iter().any(|(_, t)| t.iter().any(|s| matches!(s.claim, Claim::NotInScope { .. }))) {
             return self.completed(self.facts.column(p)?, row).map(|c| vec![c.into()]);
         }
@@ -158,11 +174,8 @@ impl Account<'_, '_> {
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
         if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
-            let one = Some(Case("On one of them, ".into()));
-            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
-                Claim::Skips { from, to, .. } => Claim::OneSkips { from, to }.into(),
-                claim => Sentence { when: one.clone(), claim },
-            });
+            // (What the pieces from here on say, each with the way it names; one that names none says it itself.)
+            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_some() || matches!(s.claim, Claim::MayLack { .. })).fold(vec![], |mut v: Text, s| { if !v.contains(&s) { v.push(s); } v });
             return Some(std::iter::once(Claim::PathsPart.into()).chain(said).collect());
         }
         // Its line says something else from here on.
@@ -198,7 +211,7 @@ impl Account<'_, '_> {
     /// `below`: what the one line below the dot says. It holds from here on, so the
     /// dot says it too and asks nothing again.
     fn junction(&self, m: &Mark, below: Option<&Text>) -> Option<Text> {
-        let p = m.column()?.places.first()?;
+        let p = self.which(m, m.column()?)?;
         let name = Name::of(p, self.told(m.column()?));
         let (row, end) = m.rows.map(|(a, b)| (a.0, b.0 + 1))?;
         // (Where the lines below the dot start. Without one there is no way on.)
@@ -301,7 +314,9 @@ impl Account<'_, '_> {
         let shared: BTreeSet<Location> = reached.iter().skip(1).fold(reached.first().cloned().unwrap_or_default(), |a, b| a.intersection(b).copied().collect());
         // (A row above comes only on the next pass of a loop.)
         let touches: Vec<(&Event<'_>, Next)> = self.events.iter().filter(|e| e.row > row || tests.iter().any(|t| self.body.basic_blocks.dominators().dominates(*t, e.ev.occurrence.at.block)))
-            .filter_map(|e| Some((e, self.next(e, p)?))).collect();
+            .filter_map(|e| Some((e, self.next(e, p)?)))
+            // (A loop's variable is a new one on the next pass.)
+            .filter(|(e, does)| !(*does == Next::Gets && e.row <= row && matches!(e.ev.fact, Fact::Init { reassign: false, .. }))).collect();
         let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
         let mut found: BTreeMap<(usize, Next), (Location, Vec<&Event<'_>>)> = BTreeMap::new();
         for from in on.iter().filter(|l| !shared.contains(*l)) {

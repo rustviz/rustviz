@@ -29,7 +29,7 @@ impl Claim {
             Claim::OnlyTheReference => "Only the reference ends".into(),
             Claim::CantUseAfter { what, whole, until_new } => format!("{what} can’t be used{} after this{}", if *whole { " as a whole" } else { "" }, if *until_new { " until it gets a new value" } else { "" }),
             Claim::CopiedTo { what, to, into } => format!("Copy of {what} {} {to}", if *into { "into" } else { "to" }),
-            Claim::CopiedToCaller { caller, what } => format!("Copy of {what} to {caller}"),
+            Claim::CopiedToCaller { caller, what, .. } => format!("Copy of {what} to {caller}"),
             Claim::CopiedToCallerBorrowed { caller, what } => format!("Copy of {what} to {caller}; what {what} points to stays borrowed while the result is used"),
             Claim::CopiedIntoNew { what, noun } => format!("Copy of {what} into {}", new(noun)),
             Claim::CopiedIntoClosure { what, to } => match to {
@@ -93,13 +93,14 @@ impl Claim {
                 let how = how.adverb();
                 // (A line that borrows is the mark's own: not named again.)
                 let borrows = match by {
-                    By::Call(f) => format!("{f} borrows"), By::ThisCall => "This call borrows".into(), By::ThisLine => "Borrows".into(), By::ForLoop => "The for loop borrows".into(),
+                    By::Call(f) => format!("{f} borrows"), By::ThisCall => "This call borrows".into(), By::ThisLine => "Borrows".into(), By::ForLoop => "The for loop borrows".into(), By::Holders(h) => format!("{} borrow", list(h, "and")),
                     By::Holder(h) => format!("{h} borrows"), By::Closure(h) => format!("The closure {h} borrows"), By::Nobody => String::new(),
                 };
                 match then {
                     Then::FromHere => format!("{what} is borrowed {how} from here on"),
                     Then::Made => format!("{borrows} {what} {how}"),
-                    Then::OnlyHere => format!("{borrows} {what} {how}, only here"),
+                    Then::OnlyHere => format!("{borrows} {what} {how} until it returns"),
+                    Then::ResultKeeps(_) => format!("{borrows} {what} {how}; its result keeps this"),
                     Then::WhenReady => format!("{borrows} {what} {how} once its arguments are ready"),
                     Then::ForLoop => format!("{borrows} {what} {how} until it ends"),
                     Then::For(who) => format!("{borrows} {what} {how} for {who}"),
@@ -111,7 +112,7 @@ impl Claim {
             Claim::LoopKeeps { by, what, how } => format!("{by} borrows {what} {} for the for loop, until it ends", how.adverb()),
             Claim::MayComeFrom { who, what, until } => format!("{who} may come from {what}{}", until.as_ref().map_or(String::new(), |u| format!(": borrowed{u}"))),
             Claim::ArmGets { who, what, by, line } => format!("{who} gets the reference into {what} made by {by} on L{line}: {what} stays borrowed"),
-            Claim::IfMatches { who } => format!("If its pattern matches, {who} keeps this borrow"),
+            Claim::IfMatches { who, .. } => format!("If its pattern matches, {who} keeps this borrow"),
             Claim::BorrowLasts(until) => format!("Borrowed{until}"),
             Claim::GoesOnInCaller { caller } => format!("The borrow goes on in {caller}"),
             Claim::ForResult { what, how } => format!("Borrows {what} {} for the result", how.adverb()),
@@ -138,17 +139,14 @@ impl Claim {
             },
             Claim::DroppedIfNeeded => "Dropped if its value needs it".into(),
             Claim::DroppedIfThere => "Dropped if it still has its value".into(),
-            Claim::DroppedWhen { noun, when } => format!("{} dropped{}", noun.as_deref().unwrap_or("Its value"), when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()))),
             Claim::OnlyBoxes { moved, many } => format!("{} moved out before: only the empty {} dropped", list(moved, "and"), if *many { "Boxes" } else { "Box" }),
             Claim::MovedBefore { moved } => format!("{} moved out before", list(moved, "and")),
             Claim::RestDropped { of } => format!("Rest of {of} dropped"),
             Claim::LeftDropped => "What is left is dropped".into(),
-            Claim::LeftDroppedWhen { when } => format!("What is left is dropped {}", when.clause()),
             Claim::LeftDroppedIfAny => "What is left, if anything, is dropped".into(),
             Claim::TemporaryEmpty { noun } => format!("Everything in the temporary {noun} moved out: nothing to drop"),
             Claim::TemporaryLeft { noun } => format!("What is left of the temporary {noun}, if anything, is dropped"),
             Claim::TemporaryPart { noun } => format!("A part of this temporary {noun} moved out"),
-            Claim::TemporaryOnly { noun, when } => format!("This temporary {noun} exists only {}", when.clause()),
             Claim::ThisIs { noun } => format!("Temporary {noun}"),
             Claim::NothingLeft => "Nothing left to drop".into(),
             Claim::ItMovedOut { line, nothing_dropped } => format!("Its value moved out{}{}", on(line), if *nothing_dropped { ": nothing to drop" } else { "" }),
@@ -170,24 +168,10 @@ impl Claim {
             Claim::NoValue { what, yet: false } => format!("{what} has no value here: can’t be used"),
             Claim::PartsMovedOut { parts, whole } => format!("{} moved out: {whole} can’t be used as a whole", list(parts, "and")),
             Claim::StillUsable { what } => format!("{} still usable", list(what, "and")),
-            Claim::LacksWhen { what, ways, whole } => format!("{}: {what} can’t be used{} here", list(&ways.iter().map(|(l, c)| lacks(l, what, c)).collect::<Vec<_>>(), "and"), if *whole { " as a whole" } else { "" }),
-            Claim::GivenBack { what, gone, when } => match gone {
-                Lacks::Value => format!("{what} has a value only {}: can’t be used here", when.clause()),
-                Lacks::MovedOut { line } => format!("{what} moved out{} and has a value again only {}: can’t be used here", on(line), when.clause()),
-                Lacks::Parts(p) => format!("{} moved out; {what} is whole again only {}: can’t be used as a whole here", up(list(p, "and")), when.clause()),
-            },
-            Claim::Unclear { what, why } => match why {
-                Unclear::PartMoved => format!("A part of {what} moved out on some ways: can’t be used as a whole"),
-                Unclear::PartGone => format!("A part of {what} moved out on every way: can’t be used as a whole"),
-                Unclear::AllOrPart => format!("{what} moved out, all or a part: can’t be used as a whole"),
-                Unclear::Nothing => format!("{what} has no value here: can’t be used"),
-                Unclear::MayHaveMoved => format!("{what} may have moved out: can’t be used"),
-                Unclear::OnSomeWays => format!("{what} has a value on only some ways: can’t be used"),
-            },
             Claim::ClosureBorrows { what, how } => format!("The closure borrows {what} {}", how.adverb()),
             // (These two are as short as they can be.)
-            Claim::Borrowed { .. } | Claim::Next { .. } => return self.long(),
-            Claim::Restricted { what, during, limits, either } => {
+            Claim::Borrowed { .. } | Claim::Next { .. } | Claim::MayEnd { .. } | Claim::IfScopeEnds { .. } | Claim::MayLack { .. } | Claim::May(_) | Claim::AllEnd { .. } => return self.long(),
+            Claim::Restricted { what, during, limits } => {
                 let limits = match limits {
                     Limits::NoUse { what: None } => format!("{what} can’t be used"),
                     Limits::NoUse { what: Some(w) } => format!("no use of {w} or of {what} as a whole"),
@@ -197,14 +181,13 @@ impl Claim {
                     Limits::Read { what: Some(w), copy: false } => format!("{what} can be read, not moved; {w} not changed"),
                     Limits::Read { what: None, copy: false } => format!("{what} is read-only and can’t be moved"),
                 };
-                let either = match either { Either::No => "", Either::Way => ", either way", Either::Pass => ", on every pass" };
                 match during {
-                    While::Open => format!("{limits} here{either}"),
-                    While::Line(n) => format!("Until L{n}: {limits}{either}"),
-                    While::LoopOn(n) => format!("Until the loop on L{n} is over: {limits}{either}"),
-                    While::Loop => format!("Until the loop ends: {limits}{either}"),
-                    While::Dropped(v) => format!("Until {v} is dropped: {limits}{either}"),
-                    While::Used(v) => format!("While {v} is used: {limits}{either}"),
+                    While::Open => format!("{limits} here"),
+                    While::Line(n) => format!("Until L{n}: {limits}"),
+                    While::LoopOn(n) => format!("Until the loop on L{n} is over: {limits}"),
+                    While::Loop => format!("Until the loop ends: {limits}"),
+                    While::Dropped(v) => format!("Until {v} is dropped: {limits}"),
+                    While::Used(v) => format!("While {v} is used: {limits}"),
                 }
             }
             Claim::NotUsedAnyMore { what, anew: true } => format!("{what} isn’t used again with this value"),
@@ -257,7 +240,6 @@ impl Claim {
                 (false, true) => format!("Doesn’t take an arm on L{from} to L{to}"),
             },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.brief()),
-            Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.brief())),
             Claim::CallerGetsResult { caller, of } => format!("{caller} gets what {of} returns"),
             Claim::ResultGoesOn { caller, of } => format!("The result of {of} goes into the value for {caller}"),
             Claim::ResultIsTemporary { of } => format!("The result of {of} is temporary"),
@@ -268,8 +250,6 @@ impl Claim {
             Claim::Indexes { what } => format!("Copy of {what} for the indexing"),
             Claim::CanKeep { who } => format!("{who} can keep it longer"),
             Claim::Reserved { what } => format!("{what} can still be read until the call starts"),
-            Claim::OnlyRestWhen { noun, when } => format!("{} dropped, but {} only what was left of it", noun.as_deref().unwrap_or("It is"), when.clause()),
-            Claim::WholeOnly { what, when } => format!("{what} is whole only {}: can’t be used as a whole here", when.clause()),
             Claim::NeverRuns => "Never runs".into(),
         })
     }
@@ -294,7 +274,7 @@ mod tests {
             Sentence { when: when.clone(), claim: Claim::CantUseAfter { what: n("s"), whole: false, until_new: true } },
             Claim::BorrowEnds { why: Some(Why::LastUse { of: n("r"), anew: false }), how: How::Shared, of: vec![n("v")], line: None }.into(),
         ];
-        assert_eq!(print_brief(&text), "When c is true, s moves to t; s can’t be used after this until it gets a new value. Either way, last use of r: immutable borrow of v ends.");
+        assert_eq!(print_brief(&text), "When c is true, s moves to t; s can’t be used after this until it gets a new value. Last use of r: immutable borrow of v ends.");
     }
 
     #[test]

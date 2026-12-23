@@ -3,7 +3,7 @@
 //! keeps both. "x is a reference to a" needs more: `ways` walks each path
 //! with this map of what the references on it point to.
 use super::*;
-use crate::facts::{type_parts::field_ty, EndProjection as P};
+use crate::facts::EndProjection as P;
 use rustc_middle::mir::{AggregateKind, BasicBlock, BorrowKind, Local, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{GenericArgKind, Ty, TyKind};
 use std::collections::BTreeSet;

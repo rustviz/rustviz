@@ -1,7 +1,7 @@
 //! What is left: marks at which something happens that the other files have
 //! no sentence for, told in the plainest one, and pieces of a line without a
 //! point of their own, which say what the piece before or after them says.
-use super::claim::{By, Claim, Drops, Either, How, Limits, Name, Names, Next, Sentence, Sure, Text, Then, While};
+use super::claim::{By, Claim, Drops, How, Limits, Name, Names, Next, Sentence, Sure, Text, Then, While};
 use super::ways::Case;
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
@@ -39,7 +39,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); if std::env::var_os("RV3_ACCOUNT_WHO").is_some() { eprintln!("REPAIRED {} {row:?} {:?} {}", c.label, state.shows, super::claim::print(text)); } }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
-        let Some(p) = c.places.first() else { continue };
+        let Some(p) = a.which(m, c) else { continue };
         let own = m.path.from.iter().chain(&m.path.on).chain(&m.path.to).filter_map(|cut| {
             let claims = a.state(Default::default(), p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
             Some(claims.into_iter().map(Sentence::from).collect::<Text>())
@@ -66,7 +66,7 @@ fn lent(c: &Claim) -> bool { matches!(c, Claim::Borrowed { .. } | Claim::Restric
 fn no_use(c: &Claim) -> bool { matches!(c, Claim::Restricted { limits: Limits::NoUse { .. }, .. }) }
 fn free(c: &Claim) -> bool { matches!(c, Claim::CanChange { .. } | Claim::NotMut { .. } | Claim::OnlyReads { .. }) }
 fn gone(c: &Claim) -> bool {
-    matches!(c, Claim::MovedOut { .. } | Claim::CantUse { .. } | Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::Barred { .. } | Claim::GivenBack { .. } | Claim::NotInScope { .. })
+    matches!(c, Claim::MovedOut { .. } | Claim::CantUse { .. } | Claim::MayLack { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::Barred { .. } | Claim::NotInScope { .. })
 }
 /// It speaks of the value, not of the path or of a temporary.
 fn says_state(text: &Text) -> bool { has(text, |c| lent(c) || free(c) || gone(c) || matches!(c, Claim::Holds { .. } | Claim::HoldsBorrowing { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::PartsMovedOut { .. } | Claim::NotUsedAnyMore { .. })) }
@@ -99,7 +99,7 @@ impl Account<'_, '_> {
     fn of_a_silent_dot(&self, m: &Mark, above: &[Shows], below: &[Shows]) -> Vec<Claim> {
         let Some(c) = m.column() else { return vec![] };
         let part_of = |label: &str| label.rsplit_once('.').map(|(whole, _)| Name::from(whole));
-        let Some(p) = c.places.first() else {
+        let Some(p) = self.which(m, c) else {
             // (A private field: no place of this function is about it alone.)
             let came = part_of(&c.label).filter(|_| m.without.contains(&Without::ParameterArrives));
             return came.map(|whole| Claim::CameWith { caller: self.caller(), what: c.label.as_str().into(), whole }).into_iter().collect();
@@ -141,8 +141,8 @@ impl Account<'_, '_> {
                 let can = (!behind && self.facts.bindings.locals.contains_key(&p.local)).then(|| if mutable { Claim::CanChange { through: None } } else { Claim::NotMut { what: self.column_as(&PlaceId::local(p.local), name.split('.').next().unwrap_or(name)), cell: self.cell(p) } });
                 std::iter::once(holds).chain(can).collect()
             }
-            Shows::ReadOnly => vec![lent(How::Shared), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::Read { what: None, copy: self.is_copy(p) }, either: Either::No }],
-            Shows::Lent => vec![lent(How::Mutable), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::NoUse { what: None }, either: Either::No }],
+            Shows::ReadOnly => vec![lent(How::Shared), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::Read { what: None, copy: self.is_copy(p) } }],
+            Shows::Lent => vec![lent(How::Mutable), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::NoUse { what: None } }],
             Shows::NoValue => vec![Claim::NoValue { what, yet: false }],
             Shows::Refused => vec![Claim::CantUse { what, until_new: false }],
             Shows::CountedGone => vec![Claim::DeadCodeCounts { what }],
@@ -156,10 +156,22 @@ impl Account<'_, '_> {
         // (The drawing can call it by another name: a write that points a
         // reference elsewhere is a first value to the account.)
         let same = |e: &Event<'_>, id: &EffectId| super::page::matches(e, id, false) || e.ev.occurrence.at == id.occurrence.at && match &id.slot { EffectSlot::Place(p) => e.ev.place.as_ref() == Some(p), EffectSlot::Operand(_) => EffectKind::of(&e.ev.fact) == id.role, _ => false };
-        for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id))) {
+        // (An arrow for a value that goes over tells no borrow's end.)
+        let ends = m.events.iter().any(|id| matches!(id.role, EffectKind::BorrowEnd | EffectKind::HoldEnd));
+        for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id)) && (ends || m.kind != MarkKind::Arrow || !matches!(e.ev.fact, Fact::BorrowEnd { .. }))) {
             let Some(claims) = self.one_event(m, e) else { continue };
-            let when = Some(self.heading(&[e], row).unwrap_or_else(|| "On some of the paths here, ".into())).filter(|h| !h.is_empty()).map(Case);
-            for claim in claims { let s = Sentence { when: when.clone(), claim }; if !out.contains(&s) { out.push(s); } }
+            let when = self.heading(&[e], row).or_else(|| self.whoever_comes(row, &[(e.ev.occurrence.at, None)]).then(String::new));
+            for claim in claims {
+                // (On ways without a name: it may happen here.)
+                let claim = match (&when, claim) {
+                    (Some(_), c) => c,
+                    (None, Claim::BorrowEnds { how, of, .. }) => Claim::MayEnd { how, of },
+                    (None, c) if super::page::can_be(&c) => Claim::May(Box::new(c)),
+                    _ => continue,
+                };
+                let s = Sentence { when: when.clone().filter(|h| !h.is_empty()).map(Case), claim };
+                if !out.contains(&s) { out.push(s); }
+            }
         }
         if out.is_empty() { out = self.with_its_whole(m).map(Sentence::from).into_iter().collect(); }
         out
@@ -168,7 +180,7 @@ impl Account<'_, '_> {
     /// A part of a value (often of a temporary) that comes and goes with it.
     fn with_its_whole(&self, m: &Mark) -> Option<Claim> {
         let c = m.column().filter(|_| m.kind == MarkKind::Dot)?;
-        let p = c.places.first().filter(|p| !p.projection.is_empty())?;
+        let p = self.which(m, c).filter(|p| !p.projection.is_empty())?;
         let has = |roles: &[EffectKind]| m.events.iter().any(|e| roles.contains(&e.role));
         let (what, whole) = (self.column_as(p, self.told(c)), self.column_as(&PlaceId::local(p.local), self.told(c).split('.').next()?));
         if has(&[EffectKind::Init]) { return Some(Claim::GetsAsPart { what, new: false, whole }); }
@@ -177,7 +189,7 @@ impl Account<'_, '_> {
     }
 
     fn one_event(&self, m: &Mark, e: &Event<'_>) -> Option<Vec<Claim>> {
-        let name = |end: Option<&End>| { let c = end?.column()?; Some(self.column_as(c.places.first()?, self.told(c))) };
+        let name = |end: Option<&End>| { let c = end?.column()?; Some(self.column_as(self.which(m, c)?, self.told(c))) };
         let how = |loan: usize| if self.loan(loan).is_some_and(|l| l.kind != FactBorrowKind::Shared) { How::Mutable } else { How::Shared };
         if m.kind == MarkKind::Arrow {
             let (from, to): (Name, Name) = (name(m.on.as_ref())?, name(m.to.as_ref())?);
@@ -185,7 +197,7 @@ impl Account<'_, '_> {
                 Fact::Move { .. } => Claim::Goes { what: from, to, copied: false },
                 Fact::Copy { .. } => Claim::Goes { what: from, to, copied: true },
                 Fact::Borrow { loan, .. } => Claim::BorrowMade { by: By::Holder(to), what: from, how: how(*loan), then: Then::Made },
-                Fact::BorrowEnd { loan, .. } => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
+                Fact::BorrowEnd { loan, .. } if self.loan(*loan).and_then(|l| l.lender_place.as_ref()).zip(to.place.as_ref()).is_some_and(|(l, t)| l.local == t.local) => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
                 _ => return None,
             }]);
         }
@@ -195,7 +207,7 @@ impl Account<'_, '_> {
             return match &e.ev.fact { Fact::Borrow { loan, .. } => Some(vec![Claim::BorrowMade { by: By::ThisCall, what, how: how(*loan), then: Then::Made }]), _ => None };
         }
         if matches!(e.ev.fact, Fact::Drop { .. }) && self.gone_before(e) { return Some(vec![Claim::OutOfScope { what, drops: Drops::Nothing }, Claim::NothingLeft]); }
-        let own = m.column().and_then(|c| c.places.first());
+        let own = m.column().and_then(|c| self.which(m, c));
         let does = self.next(e, own.filter(|p| p.contains(place) || place.contains(p)).unwrap_or(place))?;
         Some(vec![match does {
             Next::Borrowed { mutably } => Claim::BorrowMade { by: By::ThisLine, what, how: if mutably { How::Mutable } else { How::Shared }, then: Then::Made },
