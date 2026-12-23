@@ -1,6 +1,6 @@
 //! What a page says about itself.
 use crate::account::Texts;
-use crate::facts::marks::{End, Mark, MarkKind, Marks};
+use crate::facts::marks::{End, Mark, MarkKind, Marks, Without};
 
 /// A mark one hovers over to learn something. (A header and the ƒ at an
 /// arrow's end show their name, a frame and the code are plain.)
@@ -11,7 +11,7 @@ fn needs_text(m: &Mark) -> bool {
 /// A fork or a join of the paths at which nothing differs for the variable: it
 /// may stay silent. (Not if its line shows something else from there on.)
 fn only_paths(marks: &Marks, m: &Mark) -> bool {
-    let Some((row, _)) = m.rows.filter(|_| m.kind == MarkKind::Dot && m.events.is_empty() && m.without.is_empty()) else { return false };
+    let Some((row, _)) = m.rows.filter(|_| m.kind == MarkKind::Dot && m.events.is_empty() && !m.without.iter().any(|w| matches!(w, Without::NeverReturns | Without::ParameterArrives))) else { return false };
     let mut shows = marks.list.iter().filter(|l| matches!(l.kind, MarkKind::Line { .. }) && l.body == m.body && l.column() == m.column() && l.rows.is_some_and(|r| r.0 == row || r.1 == row)).map(|l| l.state.map(|s| s.shows));
     shows.next().is_some_and(|first| shows.all(|s| s == first))
 }

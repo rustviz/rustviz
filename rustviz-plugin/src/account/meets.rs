@@ -48,9 +48,11 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
 /// The column shows a static: on its own declaration, or in a function.
 fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m str, nowhere: bool) -> Option<&'m str> {
     let tcx = accounts.values().next()?.tcx;
+    // (`f::EMPTY`, where several functions have one of that name.)
+    let own_name = label.rsplit("::").next()?;
     let is = |d: rustc_hir::def_id::DefId| matches!(tcx.def_kind(d), rustc_hir::def::DefKind::Static { .. });
     let own = m.body.and_then(|b| accounts.get(&b)).is_some_and(|a| is(a.facts.def_id));
-    (own || nowhere && tcx.hir_crate_items(()).definitions().any(|d| is(d.to_def_id()) && tcx.item_name(d.to_def_id()).as_str() == label)).then_some(label)
+    (own || nowhere && tcx.hir_crate_items(()).definitions().any(|d| is(d.to_def_id()) && tcx.item_name(d.to_def_id()).as_str() == own_name)).then_some(own_name)
 }
 
 impl Account<'_, '_> {
@@ -128,7 +130,10 @@ impl Account<'_, '_> {
         if !junction.is_empty() { return Some(junction); }
         if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // The value isn't needed on the way on, or its scope ends there.
-        if ends { return self.line_ends(m, p, self.told(column)); }
+        if ends {
+            let end = self.line_ends(m, p, self.told(column));
+            if end.is_some() || below.is_empty() { return end; }
+        }
         let plain = |t: &Text| t.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect::<Text>();
         // Paths that meet or part and show the same: nothing differs for the value.
         let shown = |l: &Mark| l.state.map(|s| s.shows);
@@ -146,6 +151,7 @@ impl Account<'_, '_> {
         let [(_, now)] = below else { return None };
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| t == now) { return None; }
+        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         let line = self.line(row)?;
         let mut claims = plain(now).into_iter();
         let first = claims.next()?;

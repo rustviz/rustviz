@@ -196,10 +196,10 @@ impl Exposures {
                 continue;
             };
             let mut seen = BTreeSet::new();
-            let mut blocks: Vec<_> = body[at.block].terminator().successors().collect();
+            let mut blocks: Vec<_> = crate::facts::graph::borrow_edges(body[at.block].terminator()).collect();
             while let Some(bb) = blocks.pop() {
                 if seen.insert(bb) {
-                    blocks.extend(body[bb].terminator().successors());
+                    blocks.extend(crate::facts::graph::borrow_edges(body[bb].terminator()));
                 }
             }
             for &(dst, read) in next {

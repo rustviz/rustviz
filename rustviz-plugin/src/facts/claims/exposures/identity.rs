@@ -31,7 +31,7 @@ fn cyclic(b: &Body<'_>) -> BTreeSet<BasicBlock> {
         }
         let mut todo = vec![root];
         while let Some(bb) = todo.pop() {
-            for &pred in &b.basic_blocks.predecessors()[bb] {
+            for &pred in crate::facts::graph::incoming(b, bb) {
                 if b.basic_blocks.dominators().is_reachable(pred) && seen.insert(pred) {
                     todo.push(pred);
                     cycles.extend([root, pred]);

@@ -1,9 +1,11 @@
 //! Arrows and call signs that name no event of their own, or one whose ways
 //! have no short name: what a call returns, what goes to the caller, and what
 //! the dot at one of their ends already says of the other.
-use super::claim::{Claim, Name, Text};
+use super::claim::{By, Claim, How, Name, Text, Then};
 use super::*;
 use crate::facts::marks::{End, Mark, MarkKind};
+use crate::facts::effects::{EffectId, EffectKind};
+use crate::facts::{Fact, LoanInfo};
 use rustc_middle::mir::RETURN_PLACE;
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
@@ -20,7 +22,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let other = match (&m.to, &to) { (Some(End::Caller), _) => Other::Caller, (_, Some(to)) if ends[0].is_some() => Other::Column(to), _ => Other::Any };
         let at_an_end = |i: &usize| marks[*i].kind == MarkKind::Dot && marks[*i].rows.is_some_and(|r| r.0 == row || r.0 == last) && ends.iter().flatten().any(|e| marks[*i].column() == Some(e));
         let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
-        let said = said(&other).or_else(|| said(&Other::Any)).unwrap_or_default();
+        let said = said(&other).or_else(|| Some(vec![a.back_to_lender(m, row.0)?.into()])).or_else(|| said(&Other::Any)).or_else(|| Some(vec![a.passes_on(m)?.into()])).unwrap_or_default();
         texts[n] = said;
     }
 }
@@ -41,13 +43,54 @@ impl Other<'_> {
 /// A claim as data names this variable.
 fn names(v: &serde_json::Value, name: &str) -> bool {
     match v {
-        serde_json::Value::Object(o) => o.get("text").is_some_and(|t| t == name) || o.values().any(|v| names(v, name)),
+        serde_json::Value::Object(o) => o.get("text").and_then(serde_json::Value::as_str).is_some_and(|t| t.trim_start_matches('*') == name.trim_start_matches('*')) || o.values().any(|v| names(v, name)),
         serde_json::Value::Array(a) => a.iter().any(|v| names(v, name)),
         _ => false,
     }
 }
 
 impl Account<'_, '_> {
+    /// A value that goes from one column to another, without a word on when.
+    fn passes_on(&self, m: &Mark) -> Option<Claim> {
+        let from = m.on.as_ref()?.column()?;
+        let p = from.places.first()?;
+        if m.kind != MarkKind::Arrow || m.events.iter().any(|e| matches!(e.role, EffectKind::Borrow | EffectKind::BorrowEnd | EffectKind::HoldEnd)) { return None; }
+        let (what, copies) = (self.in_words(p, self.told(from)), m.events.iter().any(|e| e.role == EffectKind::Copy));
+        match m.to.as_ref()? {
+            End::Column(c) => {
+                let q = c.places.first()?;
+                let to = self.in_words(q, self.told(c));
+                // (`ref x` in a pattern.)
+                if self.is_ref(q) && !self.is_ref(p) {
+                    let how = if self.noun(q).as_deref() == Some("mutable reference") { How::Mutable } else { How::Shared };
+                    return Some(Claim::BorrowMade { by: By::Holder(to), what, how, then: Then::Made });
+                }
+                // (The iterator of a `for` hands out one after the other.)
+                if from.label.starts_with("(temporary") && self.noun(p).is_some_and(|n| n.contains("Iter") || n.starts_with("Range")) {
+                    return Some(Claim::GetsNext { what: to, noun: self.noun(q) });
+                }
+                // (`let (a, b) = pair()`: only a part of it goes there.)
+                let part = self.ty(p).zip(self.ty(q)).is_some_and(|(p, q)| self.tcx.erase_and_anonymize_regions(p) != self.tcx.erase_and_anonymize_regions(q));
+                let what = if part && !what.starts_with("a part of") { Name::of(p, format!("a part of {what}")) } else { what };
+                Some(Claim::Goes { what, to, copied: copies || self.is_copy(q) })
+            }
+            End::Function(f) => Some(if copies || self.is_copy(p) { Claim::CopiedTo { what, to: f.as_str().into(), into: true } } else { Claim::Moves { what, to: super::claim::To::Call(f.clone()) } }),
+            _ => None,
+        }
+    }
+
+    /// An arrow back to what was borrowed: why the borrow ends, if it ends on
+    /// every way here.
+    fn back_to_lender(&self, m: &Mark, row: usize) -> Option<Claim> {
+        let lender = m.to.as_ref().and_then(End::column)?;
+        m.on.as_ref().and_then(End::column)?;
+        if m.events.iter().any(|e| e.role == EffectKind::Borrow) { return None; }
+        let loan = |e: &&Event<'_>| match e.ev.fact { Fact::BorrowEnd { loan, .. } => self.loan(loan), _ => None };
+        let of_it = |l: &LoanInfo| l.lender_place.as_ref().is_some_and(|p| lender.places.iter().any(|q| q.local == p.local));
+        let (e, l) = self.events.iter().filter(|e| e.row == row).find_map(|e| Some((e, loan(&e).filter(|l| of_it(l))?)))?;
+        self.plain_end(e, l)
+    }
+
     /// Where the result of a call goes.
     fn result(&self, m: &Mark) -> Option<Claim> {
         if m.kind != MarkKind::Arrow { return None; }

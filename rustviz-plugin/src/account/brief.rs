@@ -277,7 +277,7 @@ mod tests {
     /// What a reader has to know is in both forms: the holder, the line, the condition.
     #[test]
     fn the_short_form_keeps_holder_line_and_condition() {
-        let keeps = Claim::BorrowMade { by: By::Call("push".into()), what: n("v"), how: How::Mutable, then: Then::Keeps { who: Names::All(vec![n("r")]), until: Until::LastUse { of: Names::All(vec![n("r")]), line: 7 } } };
+        let keeps = Claim::BorrowMade { by: By::Call("push".into()), what: n("v"), how: How::Mutable, then: Then::Keeps { who: Names::All(vec![n("r")]), until: Until::LastUse { of: Names::All(vec![n("r")]), line: 7, anew: false } } };
         assert_eq!(keeps.long(), "push borrows v mutably, and r keeps this borrow until r’s last use on L7");
         assert_eq!(keeps.brief(), "push borrows v mutably for r, until r’s last use on L7");
         let when = Some(Case("When c is true, ".into()));
