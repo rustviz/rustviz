@@ -92,7 +92,8 @@ impl<'a> Account<'a, '_> {
         // (A way over this line that stays in the scope: then only some leave, by a `?`, an arm's `break`.)
         let stays = self.scope_rows(p.local).is_some_and(|r| r.1 > line) && !self.all_leave(p, line);
         // (Whoever comes to the closing brace of its scope leaves it there.)
-        let closes = self.scope_rows(p.local).is_some_and(|r| r.1 == line && r.0 < line);
+        let closes = self.scope_rows(p.local).is_some_and(|r| r.1 == line && r.0 < line) || self.always_jumps(p, line);
+        let stays = stays && !closes;
         let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![Claim::WayNeverRuns.into()], Ways::May if closes => (None, false), Ways::All if stays => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) }, Ways::All => (None, false), Ways::On(c) => (Some(c), false),
             // (Whoever ends its scope here leaves: the exit on this line, by its name.)
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
@@ -402,30 +403,47 @@ impl<'a> Account<'a, '_> {
         let part = m.without.contains(&Without::Tick) || m.without.contains(&Without::PathEnds);
         if !part { return Some(claim.into()); }
         // (Its line can end where nothing needs it any more: that ends no scope.)
-        if !self.jumps_out(p, line) { return None; }
+        if !self.jumps_out(p, line) && !self.tries_on(line) { return None; }
+        if self.always_jumps(p, line) { return Some(claim.into()); }
         if let Some(when) = self.who_leaves(p, line) { return Some(Sentence { when: Some(when), claim }); }
         // (All that comes to this line leaves.)
         Some(if self.all_leave(p, line) { claim.into() } else { Claim::May(Box::new(claim)).into() })
     }
-    /// A `return`, `?`, `break` or `continue` on this row leaves the variable's scope.
-    fn jumps_out(&self, p: &PlaceId, row: usize) -> bool {
+    /// A `return`, `break` or `continue` on this row leaves the variable's scope.
+    fn jumps_out(&self, p: &PlaceId, row: usize) -> bool { !self.jumps(p, row).is_empty() }
+    /// The same, and nothing on this row decides whether it comes to that: whoever
+    /// gets to the line leaves.
+    fn always_jumps(&self, p: &PlaceId, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        use rustc_hir::{ExprKind, LoopSource, Node};
+        self.jumps(p, row).iter().any(|id| !self.tcx.hir_parent_iter(*id).any(|(_, n)| {
+            let begins = |s: rustc_span::Span| self.tcx.row_of(s.source_callsite()).0 == row;
+            match n {
+                Node::Expr(e) => begins(e.span) && matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Loop(_, _, LoopSource::While | LoopSource::ForLoop, _)),
+                Node::Arm(a) => begins(a.span) && a.guard.is_some(),
+                Node::LetStmt(l) => begins(l.span) && l.els.is_some(),
+                _ => false,
+            }
+        }))
+    }
+    fn jumps(&self, p: &PlaceId, row: usize) -> Vec<rustc_hir::HirId> {
         use crate::row_space::RowOf;
         use rustc_hir::{intravisit::Visitor, Expr, ExprKind};
-        struct Out<'t> { tcx: rustc_middle::ty::TyCtxt<'t>, row: usize, own: Option<rustc_span::Span>, found: bool }
+        struct Out<'t> { tcx: rustc_middle::ty::TyCtxt<'t>, row: usize, own: Option<rustc_span::Span>, found: Vec<rustc_hir::HirId> }
         impl<'t> Visitor<'t> for Out<'t> {
             fn visit_expr(&mut self, e: &'t Expr<'t>) {
                 let on = self.tcx.row_of(e.span.source_callsite()).0 == self.row || self.tcx.end_row_of(e.span.source_callsite()).0 == self.row;
                 let target = |d: rustc_hir::Destination| d.target_id.ok().map(|id| self.tcx.hir_span(id));
-                self.found |= on && match e.kind {
+                if on && match e.kind {
                     ExprKind::Ret(_) => true,
                     ExprKind::Break(d, _) | ExprKind::Continue(d) => self.own.zip(target(d)).is_some_and(|(own, at)| at.contains(own)),
                     _ => false,
-                };
+                } && !e.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) { self.found.push(e.hir_id); }
                 if !matches!(e.kind, ExprKind::Closure(_)) { rustc_hir::intravisit::walk_expr(self, e); }
             }
         }
-        let Some(id) = self.facts.def_id.as_local().and_then(|d| self.tcx.hir_maybe_body_owned_by(d)) else { return false };
-        let mut out = Out { tcx: self.tcx, row, own: self.declared.get(&p.local).map(|h| self.tcx.hir_span(*h)), found: false };
+        let Some(id) = self.facts.def_id.as_local().and_then(|d| self.tcx.hir_maybe_body_owned_by(d)) else { return vec![] };
+        let mut out = Out { tcx: self.tcx, row, own: self.declared.get(&p.local).map(|h| self.tcx.hir_span(*h)), found: vec![] };
         out.visit_expr(id.value);
         out.found
     }

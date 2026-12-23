@@ -130,7 +130,7 @@ impl Account<'_, '_> {
     pub(super) fn tries_on(&self, row: usize) -> bool {
         use crate::row_space::RowOf;
         self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. })
-            && b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) && self.tcx.row_of(b.terminator().source_info.span.source_callsite()).0 == row)
+            && b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) && { let at = b.terminator().source_info.span.source_callsite(); self.tcx.row_of(at).0 == row || self.tcx.end_row_of(at).0 == row })
     }
 
     /// Nothing from here on comes back to the caller.

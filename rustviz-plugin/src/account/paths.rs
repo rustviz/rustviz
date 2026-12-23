@@ -837,6 +837,9 @@ impl<'tcx> Account<'_, 'tcx> {
                 ExprKind::Match(_, _, MatchSource::ForLoopDesugar) => Some(if self.no_more(a) { self.behind_loop(a)? } else if self.leaves(a, at) { format!("When the loop{on} runs, ") } else { "On each pass, ".into() }),
                 _ if foreign => None,
                 ExprKind::Match(operand, arms, MatchSource::TryDesugar(_)) => {
+                    // (Behind a call over several lines the `?` stands on the last one.)
+                    let here = here || { use crate::row_space::RowOf; self.tcx.end_row_of(e.span.source_callsite()).0 == row };
+                    let on = if here { String::new() } else { on };
                     if !here { return None; }
                     let leaves = matches!(arms.get(a.index)?.body.kind, ExprKind::Ret(_) | ExprKind::Break(..));
                     let row_of = Some(tested);
