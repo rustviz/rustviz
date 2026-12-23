@@ -1096,6 +1096,7 @@ class Judge:
                     each = [self.event(c.bare(of=x), fork.view(u, side), line) for x in names(c.k["of"])]
                     b = next((e for e in each if e.v == OK), None) or next((e for e in each if e.v == OPEN), None) or b
                 if b and b.v == NO and c.form == "ended" and b.cause == "until": continue      # (over already on this side: "not borrowed any more" is true there)
+                if b and b.v != NO and "no way passes" in b.why and in_row(self.p.src, w, line): return Answer(OPEN, f"both sides stand on this row: {b.why}")
                 if b and (b.v == NO or "no way passes" in b.why): return Answer(NO, f"not {word} the condition: {b.why}", cause="condition")
         return a
 
