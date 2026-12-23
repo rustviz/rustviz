@@ -1921,6 +1921,7 @@ pub fn body_facts<'tcx>(
         }).collect();
     let flags = setup::collect_call_and_lender_flags(tcx, bwf, body, &rb, &switches, &mut cursors.inscope);
     let cols = setup::collect_columns_and_short_circuits(tcx, body, def_id, typing_env, &cx, &move_data, &rb.runs, &mut switches);
+    crate::bound_cells(cols.column_info.len(), cx.rows.row.values().collect::<BTreeSet<_>>().len());
 
     // Run Stages 2–8 inside a block so borrows of `cx`, `switches`, and `cols` end before assembling `BodyFacts`.
     let nll_rows;

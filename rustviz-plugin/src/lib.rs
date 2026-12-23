@@ -207,11 +207,30 @@ const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 /// A construct RustViz declines to draw on purpose
 /// (`body_columns::check_unsupported`, an `async` body nothing explains):
 /// `reason` says which ("or-patterns that … aren't supported yet"). The
-/// render fails with "RustViz can't visualize this program yet: <reason>.",
+/// function it is in is left out and the page gives the reason; with
+/// `RV3_STRICT`, or where it is in none, the render fails with
+/// "RustViz can't visualize this program yet: <reason>.",
 /// not with a crash's "internal error at …" and "Please report it"
 /// (walkthrough item 7): the limitation is known and has its issue.
 #[derive(Debug)]
 pub struct Refusal(pub String);
+
+/// Leave out the function being worked on: it turned out too large
+/// (`portable::too_large` is the bound known beforehand).
+pub(crate) struct TooLarge;
+
+/// How many cells, columns times rows, a function's figure may have. The
+/// drawing model takes 20 to 30 KB for each: 1 GB at this size, before
+/// anything is drawn. RustViz's own largest program has 22,143.
+const MAX_CELLS: usize = 40_000;
+
+/// Leave the function out if its figure would have more than `MAX_CELLS`.
+/// Asked as soon as its columns and rows are known. (`RV3_MAX_CELLS`: a
+/// smaller bound, for tests.)
+pub(crate) fn bound_cells(columns: usize, rows: usize) {
+  let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
+  if columns * rows > bound { std::panic::panic_any(TooLarge) }
+}
 
 /// Refuse the program (see `Refusal`).
 pub fn refuse(reason: String) -> ! {
@@ -252,10 +271,9 @@ impl BodyFailure {
   }
 
   /// The failure behind the panic that ended a render, if it can be told
-  /// which body it was in. (A refusal is meant for the whole program.)
+  /// which body it was in.
   fn of_render(tcx: rustc_middle::ty::TyCtxt<'_>, payload: &(dyn std::any::Any + Send)) -> Option<Self> {
     if let Some(failure) = payload.downcast_ref::<BodyFailure>() { return Some(failure.clone()); }
-    if payload.is::<Refusal>() { return None; }
     let def = WORKING_ON.get()?;
     Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
@@ -318,11 +336,18 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
       Ok(done) => return done,
       Err(payload) => payload,
     };
-    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.is_the_programs(tcx));
+    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
-    if !portable::leave_out(tcx, def) { std::panic::resume_unwind(payload) }
+    let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
+      portable::WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
+    } else if payload.is::<TooLarge>() {
+      portable::WhyLeftOut::TooLarge
+    } else {
+      eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
+      portable::WhyLeftOut::Failed
+    };
+    if !portable::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
     forget_last_panic();
-    eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
     // (rustc's `bug!` counts as an error of the program, which has none: the
     // render starts after the analysis went through.)
     tcx.dcx().reset_err_count();
@@ -562,7 +587,7 @@ mod body_failure_tests {
           .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
         if let Some(name) = name {
           let d = names.iter().find(|(n, _)| n == name).unwrap().1;
-          assert!(portable::leave_out(tcx, d));
+          assert!(portable::leave_out(tcx, d, portable::WhyLeftOut::Failed));
         }
         let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
         let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));

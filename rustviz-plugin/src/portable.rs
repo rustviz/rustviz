@@ -48,8 +48,19 @@ struct CompilerSession {
   unchecked: std::collections::BTreeSet<u32>,
   /// Whether a function (by its root body) is `too_large`.
   too_large: BTreeMap<u32, bool>,
-  /// Functions RustViz panicked on (`leave_out`).
-  left_out: std::collections::BTreeSet<u32>,
+  /// Functions left out of the page, and why (`leave_out`).
+  left_out: BTreeMap<u32, WhyLeftOut>,
+}
+
+/// Why a function has no drawing though the others do.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WhyLeftOut {
+  /// RustViz panicked on it.
+  Failed,
+  /// It is `too_large`, or turned out to be (`TooLarge`).
+  TooLarge,
+  /// `crate::refuse`'s reason.
+  Refused(String),
 }
 
 struct CapturedBody {
@@ -65,7 +76,7 @@ thread_local! {
     unreachable_built: BTreeMap::new(),
     unchecked: std::collections::BTreeSet::new(),
     too_large: BTreeMap::new(),
-    left_out: std::collections::BTreeSet::new(),
+    left_out: BTreeMap::new(),
   }) };
 }
 
@@ -249,7 +260,7 @@ const LIFETIME_JOINS: usize = 7;
 /// draw. Its facts would take minutes and more memory than there is, so the
 /// function is left out and the page says so (`TOO_LARGE`). Known before
 /// the first solve. (`RV3_MAX_WORK`: a smaller bound, for tests.)
-pub(crate) fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
   let key = root.local_def_index.as_u32();
   if let Some(known) = SESSION.with(|s| s.borrow().too_large.get(&key).copied()) { return known; }
@@ -270,15 +281,16 @@ pub(crate) fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
 
 /// From now on, leave out the function `def_id` is in, closures included
 /// (`facts::body_owners`); false if it already is.
-pub(crate) fn leave_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+pub(crate) fn leave_out(tcx: TyCtxt<'_>, def_id: LocalDefId, why: WhyLeftOut) -> bool {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
-  SESSION.with(|s| s.borrow_mut().left_out.insert(root.local_def_index.as_u32()))
+  SESSION.with(|s| s.borrow_mut().left_out.insert(root.local_def_index.as_u32(), why).is_none())
 }
 
-/// Whether the function `def_id` is in was left out.
-pub(crate) fn left_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+/// Why the function `def_id` is in is left out, if it is.
+pub(crate) fn left_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> Option<WhyLeftOut> {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
-  SESSION.with(|s| s.borrow().left_out.contains(&root.local_def_index.as_u32()))
+  SESSION.with(|s| s.borrow().left_out.get(&root.local_def_index.as_u32()).cloned())
+    .or_else(|| too_large(tcx, def_id).then_some(WhyLeftOut::TooLarge))
 }
 
 /// `NllUses` of a body, built once: a function has hundreds of borrow ends

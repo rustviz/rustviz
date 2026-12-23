@@ -399,17 +399,22 @@ pub(crate) fn render_crate(
     }
     let missing: Vec<_> = crate::facts::written_bodies(tcx, &in_target).into_iter()
       .filter(|d| !tcx.is_closure_like(d.to_def_id()) && shown(*d)).collect();
-    let names = |which: &dyn Fn(rustc_hir::def_id::LocalDefId) -> bool| missing.iter().filter(|d| which(**d))
-      .map(|d| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect::<Vec<_>>();
-    match &names(&|d| crate::portable::left_out(tcx, d))[..] {
-      [] => {}
-      [one] => reader_notes.push(format!("RustViz couldn't draw this function: {one}. Please report it at {}.", crate::ISSUES_URL)),
-      all => reader_notes.push(format!("RustViz couldn't draw these functions: {}. Please report it at {}.", all.join(", "), crate::ISSUES_URL)),
+    // One sentence for each reason, with all the functions it is about.
+    let mut why: Vec<(portable::WhyLeftOut, Vec<String>)> = Vec::new();
+    for &d in &missing {
+      let Some(reason) = portable::left_out(tcx, d) else { continue };
+      let name = format!("`{}`", tcx.def_path_str(d.to_def_id()));
+      match why.iter_mut().find(|(r, _)| *r == reason) { Some((_, names)) => names.push(name), None => why.push((reason, vec![name])) }
     }
-    match &names(&|d| !crate::portable::left_out(tcx, d) && crate::portable::too_large(tcx, d))[..] {
-      [] => {}
-      [one] => reader_notes.push(format!("This function is too large for RustViz to draw: {one}.")),
-      all => reader_notes.push(format!("These functions are too large for RustViz to draw: {}.", all.join(", "))),
+    for (reason, names) in why {
+      let one = names.len() == 1;
+      let (these, names) = (if one { "this function" } else { "these functions" }, names.join(", "));
+      reader_notes.push(match reason {
+        portable::WhyLeftOut::Failed => format!("RustViz couldn't draw {these}: {names}. Please report it at {}.", crate::ISSUES_URL),
+        portable::WhyLeftOut::TooLarge if one => format!("This function is too large for RustViz to draw (the code its macros make counts too): {names}."),
+        portable::WhyLeftOut::TooLarge => format!("These functions are too large for RustViz to draw (the code their macros make counts too): {names}."),
+        portable::WhyLeftOut::Refused(reason) => format!("RustViz doesn't draw {these} yet: {names}. The reason: {}.", reason.trim_end_matches('.')),
+      });
     }
     if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
       reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
