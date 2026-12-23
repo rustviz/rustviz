@@ -35,7 +35,7 @@ use common::facts::{Fact::*, How::*};
 use common::figures::{Corpus, Line::*, Program, PROGRAM};
 
 const LEARNER: &[Program] = &[
-    // y01–y60 also run through v2_oracle. Check the first owner in
+    // y01–y60: check the first owner in
     // main at its closing brace (nums in y19). In y30, drop(names)
     // has already taken the vector on the previous row.
     Program { id: "y01", lines: &[Notch("m", 14)], ..PROGRAM },
