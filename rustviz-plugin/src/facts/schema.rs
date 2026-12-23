@@ -995,11 +995,16 @@ pub(crate) struct ReferenceType {
 
 /// The boundary at a displayed MIR effect. An ending edge may select one
 /// successor independently of the other ways out of the instruction.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) enum SegmentPoint {
-    Before(Location),
-    After(Location),
-    Edge { from: Location, to: Location },
+    Before(#[serde(serialize_with = "location")] Location),
+    After(#[serde(serialize_with = "location")] Location),
+    Edge {
+        #[serde(serialize_with = "location")]
+        from: Location,
+        #[serde(serialize_with = "location")]
+        to: Location,
+    },
 }
 
 pub(crate) fn point_locations(point: SegmentPoint) -> Vec<Location> {
