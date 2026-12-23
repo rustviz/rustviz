@@ -31,7 +31,7 @@ fn ends(a: &Arrow) -> Vec<Xy> { std::iter::once(a.tail()).chain(a.tips.iter().co
 /// The arrow ends at the sign: at its height, or right above or below it.
 fn at_sign(s: &Sign, p: Xy) -> bool {
     let (a, m) = (&s.area, s.area.middle());
-    a.off((p, p)) < 9.0 && ((p.1 - m.1).abs() <= 7.0 || (a.left - 2.0..=a.right + 2.0).contains(&p.0))
+    a.off((p, p)) < 9.0 && ((p.1 - m.1).abs() <= 8.5 || (a.left - 2.0..=a.right + 2.0).contains(&p.0))
 }
 
 /// A dot or a call sign is there.

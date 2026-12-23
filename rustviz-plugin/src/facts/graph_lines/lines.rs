@@ -214,6 +214,21 @@ fn other_way(pieces: &[Piece], out: &Out, row: &dyn Fn(usize) -> usize, i: usize
     Some(way)
 }
 
+/// The pieces that lead on from a way before its end, but for its own.
+fn leaving(pieces: &[Piece], out: &Out, row: &dyn Fn(usize) -> usize, way: &[usize], end: usize) -> Vec<usize> {
+    let mut seen: BTreeSet<usize> = way.iter().copied().collect();
+    let mut work: Vec<usize> = way.iter().map(|&j| pieces[j].to).filter(|&n| n != end).collect();
+    let mut all = Vec::new();
+    while let Some(n) = work.pop() {
+        for &j in out.from(n) {
+            if !seen.insert(j) { continue; }
+            all.push(j);
+            if pieces[j].to != end && row(pieces[j].to) < row(end) { work.push(pieces[j].to); }
+        }
+    }
+    all
+}
+
 /// What happens to the variable, and which two of these nodes exclude each
 /// other: no line leads over both, since it would read "first this, then that".
 struct Events<'a> { event: &'a dyn Fn(usize) -> bool, exclude: &'a dyn Fn(usize, usize) -> bool }
@@ -249,6 +264,9 @@ fn share(pieces: &mut Vec<Piece>, start: usize, row: &dyn Fn(usize) -> usize, ev
             let ends = [pieces[i].from, pieces[i].to];
             let (own, others) = (events.on(pieces, &[i], &ends), events.on(pieces, &way, &ends));
             if events.apart(&own, &others) || events.after(ends[0], &own) || events.after(ends[0], &others) { held = true; continue; }
+            // (A third way can leave the other one further down: what happens on
+            // it would stand below what happens on this one.)
+            if !own.is_empty() && events.apart(&own, &events.on(pieces, &leaving(pieces, &out, row, &way, ends[1]), &ends)) { held = true; continue; }
             // What it stood for, the other way stands for from now on.
             let old = std::mem::replace(&mut pieces[i], Piece::NONE);
             if let Some(l) = out.0.get_mut(&old.from) { l.retain(|&j| j != i); }
@@ -727,7 +745,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         // (A field's line ends with that of the whole: a dot there says that
         // something of it is dropped.)
         let field = !c.places.starts_with('*') && c.places.contains('.');
-        if field && !spur && falls == Falls::Never && what.contains("scope") && what.iter().all(|w| w == "scope" || w == "end") && !kept.iter().any(|p| p.from == n) { continue; }
+        if field && !spur && falls == Falls::Never && what.contains("scope") && what.iter().all(|w| w == "scope" || w == "end") && structure && !kept.iter().any(|p| p.from == n) { continue; }
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, falls, tick_falls, nodes: common.members.get(&n).into_iter().flatten().map(|&m| u.nodes[m].0).collect(),
             marks: of.remove(&n).unwrap_or_default(), unrun });
     }
