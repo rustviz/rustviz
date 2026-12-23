@@ -251,15 +251,33 @@ impl<'tcx> Account<'_, 'tcx> {
         // (The two questions asked most are known for all blocks.)
         let pass = !avoid.is_empty() && avoid.len() == self.backs().len() && avoid.iter().zip(self.backs()).all(|(a, b)| a.0.block == b.0 && a.1 == Some(b.1));
         if avoid.is_empty() || pass { return from.block == to.block && from.statement_index <= to.statement_index || self.comes(from.block, to.block, pass); }
-        let mut work = vec![from];
+        let at = self.place_in(to);
+        self.on_ways(from, avoid, &mut |piece, begin, stop| at.is_some_and(|(p, i)| p == piece && i >= begin && stop.is_none_or(|s| i <= (s.0, s.1))), &mut |_, _| false)
+    }
+    /// An instruction's place in the graph's straight pieces.
+    fn place_in(&self, l: Location) -> Option<(usize, (usize, usize))> { self.pieces().of[l.block].map(|(p, i)| (p, (i, l.statement_index))) }
+    /// Goes on from an instruction, piece by piece, until `avoid`: `here` gets
+    /// the piece, where in it the way begins, and where it is stopped, if it
+    /// is; `end` the last block of a piece and the ways on. Whether one of the
+    /// two said that it has its answer.
+    fn on_ways(&self, from: Location, avoid: &[Point], here: &mut dyn FnMut(usize, (usize, usize), Option<(usize, usize, u8)>) -> bool, end: &mut dyn FnMut(BasicBlock, &[BasicBlock]) -> bool) -> bool {
+        // (An edge that is stopped at lies behind all of its block.)
+        let stops: Vec<(usize, (usize, usize, u8))> = avoid.iter().filter_map(|p| {
+            let (piece, i) = self.pieces().of[p.0.block]?;
+            match p.1 { None => Some((piece, (i, p.0.statement_index, 0))), Some(n) => (self.pieces().blocks[piece].get(i + 1) == Some(&n)).then_some((piece, (i, usize::MAX, 1))) }
+        }).collect();
+        let Some((first, begin)) = self.place_in(from) else { return false };
+        let mut work = vec![(first, begin)];
         let mut seen = std::collections::BTreeSet::new();
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            let stop = avoid.iter().filter(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index).map(|p| p.0.statement_index).min();
-            if to.block == l.block && to.statement_index >= l.statement_index && stop.is_none_or(|s| s >= to.statement_index) { return true; }
+        while let Some((piece, begin)) = work.pop() {
+            if !seen.insert((piece, begin)) { continue; }
+            let stop = stops.iter().filter(|s| s.0 == piece && (s.1.0, s.1.1) >= begin).map(|s| s.1).min();
+            if here(piece, begin, stop) { return true; }
             if stop.is_some() { continue; }
-            work.extend(self.ways_on(l.block).iter()
-                .filter(|b| !avoid.iter().any(|p| p.0.block == l.block && p.1 == Some(**b))).map(|b| b.start_location()));
+            let last = *self.pieces().blocks[piece].last().unwrap();
+            let on: Vec<BasicBlock> = self.ways_on(last).iter().copied().filter(|b| !avoid.iter().any(|p| p.0.block == last && p.1 == Some(*b))).collect();
+            if end(last, &on) { return true; }
+            work.extend(on.into_iter().filter_map(|b| Some((self.pieces().of[b]?.0, (0, 0)))));
         }
         false
     }
@@ -274,22 +292,11 @@ impl<'tcx> Account<'_, 'tcx> {
     fn reaches(&self, from: Location, these: &[Point], row: Option<usize>, panics: bool) -> bool {
         let dom = self.body.basic_blocks.dominators();
         let outside = |h: BasicBlock| row.is_some_and(|r| !self.points.get(&r).into_iter().flatten().any(|l| l.block == h));
-        let mut work = vec![from];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            if these.iter().any(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index) { continue; }
-            let next = self.executable(l.block);
+        !self.on_ways(from, these, &mut |_, _, _| false, &mut |b, on| {
             // (A way that only ends in a panic isn't one the reader follows.)
-            if next.is_empty() {
-                if panics || matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
-                continue;
-            }
-            let on: Vec<BasicBlock> = next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).collect();
-            if on.iter().any(|h| dom.dominates(*h, l.block) && outside(*h)) { return false; }
-            work.extend(on.into_iter().map(|b| b.start_location()));
-        }
-        true
+            if self.ways_on(b).is_empty() { return panics || matches!(self.body[b].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }); }
+            on.iter().any(|h| dom.dominates(*h, b) && outside(*h))
+        })
     }
 
     /// Where an event is: an instruction, or one way out of it.

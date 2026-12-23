@@ -783,6 +783,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// A column's name for this variable: two of one name can share a column.
     pub(super) fn told_as(&self, l: rustc_middle::mir::Local, column: &str) -> String {
+        if let Some(name) = self.memo.told.borrow().get(&l).and_then(|m| m.get(column)) { return name.clone(); }
+        let name = self.name_of(l, column);
+        self.memo.told.borrow_mut().entry(l).or_default().insert(column.to_owned(), name.clone());
+        name
+    }
+    fn name_of(&self, l: rustc_middle::mir::Local, column: &str) -> String {
         let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
         let (Some(own), Some(at)) = (self.facts.bindings.locals.get(&l).map(|n| base(n)), self.declared_on(l)) else { return self.shown(column) };
         let twins: Vec<_> = self.declared.keys().filter(|o| **o != l && self.facts.bindings.locals.get(*o).is_some_and(|n| base(n) == own)).filter_map(|o| self.declared_on(*o)).collect();

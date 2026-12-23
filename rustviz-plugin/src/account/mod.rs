@@ -75,6 +75,8 @@ struct Memo {
     does: std::cell::RefCell<BTreeMap<PlaceId, std::rc::Rc<ways::Contents>>>,
     /// Per variable, those whose references can come into it, and the others.
     slices: std::cell::OnceCell<points::Flows>,
+    /// Per variable, how each of its columns is called.
+    told: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, BTreeMap<String, String>>>,
     /// Per loan, who keeps it first, and whether a loop does.
     keeper: std::cell::RefCell<BTreeMap<usize, Option<PlaceId>>>,
     looped: std::cell::RefCell<BTreeMap<usize, bool>>,
