@@ -443,13 +443,15 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     // row, and if no one does, to where the holder itself gets it: from the
     // column that had it last before.
     // (A call is one step on a way, by its row. One that only borrows has no
-    // arrow in: its ƒ is on the lender's dot.)
+    // arrow in: its ƒ is on the lender's dot. What it borrows mutably it can
+    // put something into: `list.push(x)`.)
     let arrows = |st: &ArrowEmitState<'_>, back: bool| -> Vec<((u64, usize), (u64, usize), i64)> {
-        st.out.iter().filter(|(_, e)| !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) && matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }) == back).filter_map(|(row, e)| {
+        st.out.iter().filter(|(_, e)| matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }) == back && !matches!(e, GivenArrow::PassByStaticReference { .. })).filter_map(|(row, e)| {
             let (from, to) = e.endpoints();
             let (from, to) = (from.extract_rap()?, to.extract_rap()?);
             let node = |r: &ResourceAccessPoint| (*r.hash(), if r.is_fn() { *row } else { usize::MAX });
-            Some((node(from), node(to), st.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row))))
+            let y = st.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row));
+            Some(if matches!(e, GivenArrow::PassByMutableReference { .. }) { (node(to), node(from), y) } else { (node(from), node(to), y) })
         }).collect()
     };
     let returned = arrows(st, true);
@@ -475,8 +477,10 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
                 if e.held.iter().filter(|p| is_part(p, holder) || is_part(holder, p)).chain([holder]).any(|p| has(bctx, st, p)) { continue; }
                 // (The first it gets from there on: `*x += 1` further down
                 // changes what it points to.)
-                let into = st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == to).flat_map(|(_, all)| all)
-                    .filter(|d| d.3 == super::Does::Gets && d.2 >= tail.1.1).min_by_key(|d| (d.2, d.1, d.0)).filter(|d| !own_row || d.2 == tail.1.1).copied();
+                // (Or where a call puts it in.)
+                let first = |what: super::Does| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == to).flat_map(|(_, all)| all)
+                    .filter(|d| d.3 == what && d.2 >= tail.1.1 && leads(&body.graph.onward, e.made, d.0)).min_by_key(|d| (d.2, d.1, d.0)).copied();
+                let into = first(super::Does::Gets).filter(|d| !own_row || d.2 == tail.1.1).or_else(|| first(super::Does::Something).filter(|_| !own_row));
                 let Some((into, &row)) = into.and_then(|l| Some((l, body.graph.rows.get(&l.0)?))) else { continue };
                 let before = e.held.iter().filter(|p| !own_row && has(bctx, st, p)).filter_map(|p| {
                     let h = hash(bctx, st, p)?;
