@@ -365,10 +365,16 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// This place is inside a loop whose last row is not below this one.
+    pub(super) fn closed_by(&self, at: Location, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        let id = self.body.location_to_hir_id(at);
+        std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).any(|n| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && self.tcx.end_row_of(e.span.source_callsite()).0 <= row))
+    }
     /// The loop with this head is a plain `loop`.
     pub(super) fn always_enters(&self, head: BasicBlock) -> bool {
         let backs: Vec<BasicBlock> = self.backs().into_iter().filter(|b| b.1 == head).map(|b| b.0).collect();
-        backs.iter().any(|b| self.tcx.hir_parent_iter(self.body.location_to_hir_id(self.body.terminator_loc(*b))).find_map(|(_, n)| match n {
+        backs.iter().map(|b| self.body.location_to_hir_id(self.body.terminator_loc(*b))).any(|id| std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n {
             Node::Expr(e) => match e.kind { ExprKind::Loop(_, _, s, _) => Some(matches!(s, LoopSource::Loop)), _ => None },
             _ => None,
         }) == Some(true))

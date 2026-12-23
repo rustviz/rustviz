@@ -263,6 +263,12 @@ impl<'a> Account<'a, '_> {
             let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
             let later = best.as_ref().is_none_or(|b| {
+                // (The line begins on this row: a point of it counts before one above.)
+                // (But not one in a loop that is closed on it: the line comes out of the loop.)
+                let straight = |p: Spot| !self.closed_by(p.0, line) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, &backs));
+                let rank = |c: SegmentPoint, r: usize| (straight(self.cut_point(c)), r == line);
+                let (mine, its) = (rank(c, row), rank(b.3, b.0));
+                if mine != its && (mine.1 || its.1) { return mine > its; }
                 if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
                 match (self.goes_on(self.cut_point(b.3), at, &[]), self.goes_on(self.cut_point(c), b.1, &[])) {
                     (true, false) => true,
@@ -289,7 +295,12 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::Before(l) => (l, None),
             SegmentPoint::Edge { from, to } => self.edge(from, to),
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
-            SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
+            SegmentPoint::After(l) => {
+                // (Behind a test: the way that goes by this line's rows.)
+                let ways = crate::facts::graph::executable(self.body, l.block);
+                let by = |r: &usize, b: &rustc_middle::mir::BasicBlock| self.points.get(r).into_iter().flatten().any(|p| self.goes_on((l, Some(*b)), *p, &backs));
+                (l, (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).or(ways.first()).copied())
+            }
         };
         let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
         // (The row's own events can lie on either side of a point the drawing

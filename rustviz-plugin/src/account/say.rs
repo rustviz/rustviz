@@ -605,7 +605,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 use crate::facts::left::ToDrop;
                 let ends = |drops: Drops| Claim::OutOfScope { what: x.clone(), drops };
                 let out = |rest: Claim| vec![ends(Drops::Nothing), rest];
-                let told = self.to_drop(p, (Self::site(e.ev), None), e.row);
+                let told = self.to_drop(p, at, e.ev.occurrence.exit, e.row);
                 let any: Vec<(ToDrop, bool)> = told.as_ref().map(|t| t.any().into_iter().copied().collect()).unwrap_or_default();
                 let how = match told {
                     _ if *how == DropHow::NothingToDrop => &DropHow::NothingToDrop,
@@ -663,7 +663,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 use crate::facts::left::ToDrop;
                 let t = self.thing(place);
                 let noun = if whole_noun(&t) || t == "tuple" { t } else { "value".into() };
-                let left = self.to_drop(place, (Self::site(e.ev), None), e.row).map(|t| t.any().into_iter().map(|w| w.0).collect::<Vec<_>>()).unwrap_or_default();
+                let left = self.to_drop(place, at, e.ev.occurrence.exit, e.row).map(|t| t.any().into_iter().map(|w| w.0).collect::<Vec<_>>()).unwrap_or_default();
                 let rest = left.iter().any(|w| matches!(w, ToDrop::Rest | ToDrop::Perhaps));
                 match self.made(place.local, self.point(e.ev).0, e.row) {
                     _ if left == [ToDrop::Nothing] => vec![Claim::TemporaryEmpty { noun }],
@@ -1539,6 +1539,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     if !live.iter().any(|i| self.in_force(infos[*i].loan, s)) { continue; }
                     let mut there: Vec<Name> = self.holders_of(&ids, p.local, s).iter().map(|v| self.root(v)).collect();
                     if self.loop_has(&ids, s) { there.push("the loop".into()); }
+                    // (rustc knows one lifetime per variable: a later value's.)
+                    if there.is_empty() { for l in &ids { for v in self.rule_keepers(*l, s) { let n = self.var(v); if v != p.local && !there.contains(&n) { there.push(n); } } } }
                     if !there.is_empty() { rows.push((r, there)); }
                 }
                 let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();

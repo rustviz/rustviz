@@ -311,10 +311,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let given = (1..=self.body.arg_count).contains(&p.local.as_usize()) || self.facts.kind == crate::facts::BodyKind::Closure && p.local.as_usize() == 1;
         self.ask(&Contents { given, does }, spot, row)
     }
-    /// What a drop of the place finds here, on every path.
-    pub(super) fn to_drop(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<(ToDrop, bool)>> {
+    /// What a drop of the place finds here, on every path. (Ways out can share
+    /// one drop: `exit` is where this one left.)
+    pub(super) fn to_drop(&self, p: &PlaceId, at: Location, exit: Option<Location>, row: usize) -> Option<Told<(ToDrop, bool)>> {
         let mine = self.moves.move_paths.iter().map(|m| m.place.local == p.local).collect();
-        self.ask(&Remains { account: self, of: p, mine }, spot, row)
+        let q = Remains { account: self, of: p, mine };
+        let Some(exit) = exit.filter(|e| e.block != at.block) else { return self.ask(&q, (at, None), row) };
+        let all: BTreeSet<_> = self.arrive(&q, false, &|b, _, x: &mut bool| *x |= b == exit.block, (at, None))?.into_iter().filter(|v| v.1).map(|v| v.0).collect();
+        if all.len() < 2 { return all.into_iter().next().map(Told::One); }
+        // (Where it left, one test can still tell them apart.)
+        match self.ask(&q, (exit, None), row) { Some(Told::Split(c)) if c.iter().map(|c| c.1).collect::<BTreeSet<_>>() == all => Some(Told::Split(c)), _ => Some(Told::Mixed(all)) }
     }
     /// The part that is missing here left on every way, and only some of the
     /// ways gave it back: the ways that did.

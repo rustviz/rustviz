@@ -128,7 +128,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         !self.is_tracked(loan) || self.in_the_caller(loan) || !self.keepers(loan, spot, true).is_empty()
     }
     /// Who keeps an active loan alive by rustc's rule, if no value does.
-    fn rule_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
+    pub(super) fn rule_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
         if !self.keepers(loan, spot, false).is_empty() { return BTreeSet::new(); }
         self.keepers(loan, spot, true).into_iter().filter(|l| self.facts.bindings.locals.contains_key(l) && !self.hidden(*l)).collect()
     }
