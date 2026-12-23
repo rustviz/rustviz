@@ -1011,4 +1011,13 @@ pub const PROGRAMS: &[Program] = &[
         must_contain: &[("return>caller@L2:arrow", "The caller gets a Result")],
         ..PROGRAM
     },
+    // Both loops have a variable `row`, and share its column. On the way of
+    // the `continue` the first one isn't used again: its line ends, and
+    // doesn't wait for the second one's value.
+    Program {
+        id: "continue_outer",
+        lines: &[Usable("row", 12, 14)],
+        absent_marks: &["row@L6", "row@L11"],
+        ..PROGRAM
+    },
 ];

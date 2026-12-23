@@ -369,7 +369,10 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
                 let glyph = [(sign.0 + 4.0, sign.1 - 9.0), sign, (sign.0 - 3.0, sign.1 + 6.0)];
                 let runs = |q: &(P, P), p: &[P]| p.iter().any(|&p| off(p, ((q.0.0, table.at(q.0.1)), (q.1.0, table.at(q.1.1)))) < 4.0);
                 if !s.turns && scene.lines.iter().any(|q| runs(q, &glyph) || (q.0.0 - q.1.0).abs() > 1.0 && runs(q, &[part(0.5), part(0.7)])) { price += cost::SIGN; }
-                price += boxes.iter().filter(|b| b.0 < area.2 - 1.0 && b.2 > area.0 + 1.0 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
+                // (Its ƒ rises above the row: an arrow close above meets it too.)
+                if !s.turns && routes.iter().any(|p| stretches(p).any(|q| glyph.iter().any(|&g| off(g, q) < 5.0))) { price += cost::SIGN; }
+                // (Two signs between two dots may stand close.)
+                price += boxes.iter().filter(|b| b.0 < area.2 - 2.5 && b.2 > area.0 + 2.5 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
                 price += scene.dots.iter().filter(|q| { let q = (q.0, table.at(q.1)); q.0 > area.0 - 4.0 && q.0 < area.2 + 4.0 && dist(q, (s.dot.0, y)) > 1.0 && q.1 > area.1 - 3.0 && q.1 < area.3 + 3.0 }).count() as f64 * cost::SIGN;
                 // (Right above its tip: up to where the next mark would be.)
                 let above = |(x, at): P| (x - bend).abs() < 12.0 && at < y + d - up && at > y + d - up - 20.0;
@@ -487,5 +490,16 @@ mod tests {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
         let side = Side { key: (9, 0), dot: (100.0, 65.0), likes: (105.0, 135.0), other: (65.0, 95.0), turns: false };
         assert_eq!(lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0))], &[side], &BTreeMap::new()).sides[&(9, 0)], (true, 0.0));
+    }
+
+    #[test]
+    fn two_arrows_of_one_dot_do_not_leave_on_top_of_each_other() {
+        // (`let back = secret.map(|c| shift(c, 23));`: `c` comes from the
+        // caller and goes into a call, beside the sign of what `back` gets.)
+        let scene = Scene { dots: vec![(284.0, 665.0), (354.0, 665.0)], fixed: vec![(359.0, 653.0, 385.0, 669.0)], ..Default::default() };
+        let back = Side { key: (1, 0), dot: (284.0, 665.0), likes: (289.0, 319.0), other: (249.0, 279.0), turns: false };
+        let c = Side { key: (2, 0), dot: (354.0, 665.0), likes: (317.0, 349.0), other: (359.0, 394.0), turns: false };
+        let laid = lay(&scene, &[], &[back, c], &BTreeMap::new());
+        assert_eq!((laid.sides[&(1, 0)], laid.sides[&(2, 0)]), ((false, 0.0), (false, 0.0)));
     }
 }

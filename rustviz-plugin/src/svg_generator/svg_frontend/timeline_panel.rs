@@ -123,6 +123,7 @@ impl DotLayer {
         self.lanes.recording = false;
         self.place_signs();
         let items = std::mem::take(&mut self.lanes.items);
+        self.lanes.lay_gutter(&items);
         let mut between: Vec<Between> = self.lanes.ends.iter().filter(|(_, (head, tail, _))| head != tail)
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
@@ -147,7 +148,11 @@ impl DotLayer {
                     let Some(&(x, dot_y)) = self.lanes.corner_dots.get(&it.key) else { continue };
                     sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
                 }
-                LaneKind::FnResult => scene.fixed.push((it.lo, y - 18.0, it.hi, y + 4.0)),
+                LaneKind::FnResult => {
+                    // (Beside others of its row it stands farther to the right.)
+                    let by = self.lanes.gutter.get(&it.key).map_or(0.0, |g| g.0 - FN_RESULT_LOGO_X);
+                    scene.fixed.push((it.lo + by, y - 18.0, it.hi + by, y + 4.0));
+                }
             }
         }
         if let Some(rows) = &self.lanes.rows {
@@ -167,7 +172,6 @@ impl DotLayer {
             if d != 0.0 { self.lanes.lane_y.insert(s.key, (s.dot.1 + d) as i64); }
         }
         self.lanes.routes = laid.routes.into_iter().collect();
-        self.lanes.lay_gutter(items);
         (laid.extra, laid.taken)
     }
 }
@@ -1317,9 +1321,9 @@ impl ArrowLanes {
 impl ArrowLanes {
     /// The calls with no column of their own, side by side at the edge of
     /// their row.
-    fn lay_gutter(&mut self, items: Vec<LaneItem>) {
+    fn lay_gutter(&mut self, items: &[LaneItem]) {
         let mut rows: BTreeMap<i64, Vec<ArrowKey>> = BTreeMap::new();
-        for it in items.into_iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
+        for it in items.iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
         for (_, mut keys) in rows {
             // (Several results that go to the caller on one row: their ƒ side by
             // side, and one arrow up, on the right of the last.)

@@ -32,7 +32,7 @@ arrow-along-line	rv3_issues/1686_c_let_else_unused_index_borrow	v>x3@L6:arrow:st
 arrow-along-line	value_if_arm_reads_then_yields_1410	e>w.s@L58:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	wt1_destructuring_lets	g>b@b12_p0@L43:arrow:move	1	runs steeply past a neighbour's line, close beside it
 arrow-along-line	wt1_destructuring_lets	p@b8_p0.x>x@L24:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
-arrow-over-sign	*	*	13	the shaft runs over a call sign in a column between its ends
+arrow-over-sign	*	*	12	the shaft runs over a call sign in a column between its ends
 arrow-through-dot	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	its ways around the dot are taken by other arrows
 arrow-through-dot	rtfix1_rt06_match_or_pattern_move_and_ref	s₂>code@L11:arrow:mutable_die	1	its ways around the dot are taken by other arrows
 arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s1@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks

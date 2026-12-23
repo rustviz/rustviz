@@ -414,8 +414,9 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Ev
 /// R7: which pieces show. A state with a value always; one with none only
 /// from a fork on, and only if it meets a path with a value and the place may
 /// have one after that (or is dropped there if it has: `in_doubt`), or gets a
-/// new one before.
-fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
+/// new one before its scope ends (`over`: what comes then is another variable
+/// of the column).
+fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool, over: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let has = |p: &Piece| value(&p.state);
     let leave = Out::of(pieces);
     let mut arrive: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -441,7 +442,7 @@ fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
         // old value parts, not out of nothing.)
         let anew = || {
             let (mut done, mut work) = (BTreeSet::new(), vec![p.to]);
-            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
+            while let Some(n) = work.pop() { if !over(n) && done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
             false
         };
         meets && leaves || doubt && had || from(p.from).any(has) && to(p.from).any(has) && anew()
@@ -695,7 +696,10 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
     quiet_ends(&mut pieces, &at, &events, &goes);
     share(&mut pieces, start, &at, &events);
-    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes);
+    // (An assignment ends what was there before, too, but not the scope.)
+    let given = |n: usize| marks.get(&n).is_some_and(|m| m.contains("init"));
+    let over: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "scope").flat_map(|m| &common.copies_of[m.node]).map(|&n| group[n]).filter(|&n| !given(n)).collect();
+    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes, &|n| over.contains(&n));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A reference that gets a new value on this way still has the old one.)
     // Until something it isn't used after any more makes it unusable: a write
