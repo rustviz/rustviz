@@ -116,8 +116,8 @@ def follow(body, at, depth=0, via=None):
     out = set()
     if v["r"] == "agg":
         out.add(("closure",) if v["what"] == "closure" else ("built", v["what"].lstrip("@")))
-        if v["what"] == "" and not body.shown(to) and to[0]:
-            for f, o in zip(v["fields"], v["ops"]):
+        if v["what"] in ("", "array") and not body.shown(to) and to[0]:
+            for f, o in zip(v["fields"] if v["what"] == "" and v["fields"] else [f"[{i}]" for i in range(len(v["ops"]))], v["ops"]):
                 if o[0] != "const" and (via is None or tup(o[1])[0] == via): out |= onward(body, (to[0], to[1] + (f,)), at, depth)
             return out
         if via is not None and not v["what"].startswith("@") and v["what"] != "closure" and body.shown(to):
@@ -703,6 +703,10 @@ class Moves:
         x = c.k["x"]
         ps, ws = self.writes(body, x, line)
         if not ps or not ws: return self.open(f"{x} gets no new value here and its scope doesn't end here")
+        # (`(a, a) = (b, c);`: told of each of the values it gets.)
+        for at in {at for at, _ in ws} if len({at for at, _ in ws}) > 1 else ():
+            a = self.moved_before(c, body, line, x, [at], lineno)
+            if a.v == self.OK: return a
         return self.moved_before(c, body, line, x, [at for at, _ in ws], lineno)
 
     def overwritten(self, body, x, line):
@@ -723,6 +727,9 @@ class Moves:
 
     def drop_oldmoved(self, c, body, line):
         ps, ats, left = self.overwritten(body, c.k["x"], line)
+        for at in ats if len(ats) > 1 else ():
+            a = self.moved_before(c, body, line, c.k["x"], [at], c.k.get("l"))
+            if a.v == self.OK: return a
         if ats: return self.moved_before(c, body, line, c.k["x"], ats, c.k.get("l"))
         return self.old_state(c, body, line, c.k.get("l"))
 

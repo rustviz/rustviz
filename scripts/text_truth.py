@@ -18,7 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from truth import ask, claims, verdict
+from truth import ask, claims, fork, verdict
 from truth.mir import Body
 from truth.source import Source, shown
 ROOT = Path(__file__).resolve().parents[1]
@@ -274,7 +274,9 @@ def check(path, page=None, asking=True, text=None, extra=None):
                     got = [(g, live(c, body, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
                     no = [(g, a) for g, a in got if a.v == "contradicted"]
                     ok = [(g, a) for g, a in got if a.v == "confirmed"]
-                    if no:
+                    # (Right behind the head of a `match`, beside another arm: the arms haven't parted yet, and nothing can stand there.)
+                    if no and w[3] == "branch_line" and all(g == w[1] for g, _ in no) and len(got) > 1 and any(x.kind == "match" and prog.src.clean.count("\n", 0, x.body[0]) + 1 == w[1] for x in fork.tests(prog.src)): a = verdict.Answer("undecided", f"only between the match's head and its first arm: {no[0][1].why}")
+                    elif no:
                         g, a = no[0]
                         a.why = f"L{g}-{g + 1}: {a.why}"
                         if w[3] == "branch_line" and a.cause == "state": a.cause = "paths"      # (true before the arms part)

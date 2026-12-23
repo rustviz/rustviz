@@ -176,7 +176,8 @@ class Program:
         if not word: word, at = re.match(r"(return|break|continue)\b", src.clean[o:]), o
         if not word:
             inner = next((b for b in reversed(src.blocks) if b[0] < o <= b[1] and b[2] in ("block", "fn", "closure")), None)
-            if inner and inner[2] == "block":
+            # (`loop { while … { … } break; }`: the inner loop goes round, it doesn't leave.)
+            if inner and inner[2] == "block" and not any(x.kind in ("for", "while", "loop") and inner[0] < x.at <= o < x.end for x in fork.tests(src)):
                 last = re.split(r"[;{}]", src.clean[inner[0] + 1:inner[1]].rstrip().rstrip(";"))[-1].strip()
                 word, at = re.match(r"(return|break|continue)\b", last), src.clean.rfind(last, 0, inner[1])
                 # (rustc has no step for a `continue;` of its own: its row)
@@ -356,6 +357,8 @@ class Program:
                 good = {x for x in good if not x[5]} or good
             body._flow[key] = good
         got = [x for x in body._flow[key] if x[1][1] <= n and (n < x[4][1] or x[6])] or [x for x in body._flow[key] if x[1][0] <= n < x[4][1]]
+        for x in got:
+            if x[2] and x[4][0] >= b: body._flow.setdefault("arrive", {}).setdefault(x[2], set()).add(x[3])
         return sorted({x[2] or x[3] for x in got if body.sees(x[2] or x[3])})
 
     def closing(self, body, n):
@@ -1058,6 +1061,9 @@ class Judge:
     # -- a borrow told as an event ----------------------------------------
     def ends(self, c, body, line):
         a = until.ends(self, (Answer, OK, NO, OPEN), loans_of, behind_shared, c, body, line)
+        if a.v == NO and a.cause == "kept" and body.view is None and any(l == line for l, _ in self.p.src.leaps().values()):
+            # (`Some(x) if c => break,`: told of the way that leaves on this row.)
+            return Answer(OPEN, f"a way leaves on L{line}, and the text doesn't say which way it means: {a.why}")
         if a.v == NO and a.cause in ("kept", "until") and not self.p.src.closure_at(line):
             # rustc itself: `&mut x` behind the line, and what it says is used later.
             x = names(c.k["x"])[0]
@@ -1228,6 +1234,7 @@ class Judge:
                         if any(f(n, h) for _, f in tests for n, h in hs): ok = True
                         # (`let f = first(&rows); rows.push(&row);`: rustc asks for as long a borrow as f's, whichever way it went.)
                         elif at and all(any(f(n, (h, ())) for l in right if l in body.loans_before().get(q, ()) for n, h in until.keepers(body, l, q) for _, f in tests) for q in at): ok = True
+                        elif by == "the for loop" and all(n and any(d[0] == n.split(".")[0] and d[2] == line for d in body.names) for n, _ in hs): return Answer(OPEN, "the loop is never asked for its next element: only what it gave keeps the borrow")
                         elif all(n is None for n, _ in hs) and self.on_its_way(body, by, line): return Answer(OPEN, f"held by a value that {by} gets at the end of this statement")
                         elif all(n is None for n, _ in hs) and any(l in right and any(f(body.shown(h), h) for _, f in tests) for ss in body.holders().values() for s2 in ss for h, l in s2): return Answer(OPEN, f"{by} gets this borrow only later")
                         else: return Answer(NO, f"on a path behind L{line} {x}'s borrow is held by {', '.join(sorted({n or 'a hidden value' for n, _ in hs}))}, not by {by}", cause="holder")
@@ -1324,8 +1331,15 @@ class Judge:
                     return a
                 for p in ways:
                     c.k["way"] = [p]
-                    out.append(self.at_points(c, body, line))
+                    a = self.at_points(c, body, line)
+                    # (Past the arms of a `match`: this way may first look at the value once more.)
+                    end = sorted(body._flow.get("arrive", {}).get(p, ())) if any(x.kind == "match" and self.p.src.clean.count("\n", 0, x.at) + 1 == lane[0] for x in fork.tests(self.p.src)) else ()
+                    if a.v == NO and end and all(body.sees(q) for q in end):
+                        c.k["way"] = end
+                        b = self.at_points(c, body, line)
+                        if b.v == OK: a = b
                     del c.k["way"]
+                    out.append(a)
                 return out
             # Which of the ways isn't written on the page. Read one after the other: a gray
             # line as what passes by the rows between, the ways with a step on row b itself,

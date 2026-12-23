@@ -107,7 +107,7 @@ class Source:
                 if eq is None and t[i] == "=" and t[i + 1] not in "=>" and t[i - 1] not in "=!<>.": eq = i
                 i = close[i] + 1 if i in close else i + 1
             if i < len(t) and at(i)[0] > at(m.start())[0]: out.append((at(m.start()), at(eq or i), at(i)[0]))
-        for m in re.finditer(r"(?<=[;{}])\s*([*(\w][\w.*()\[\]]*|[(\[][^;{}=]*[)\]])\s*=(?![=>])", t):
+        for m in re.finditer(r"(?<=[;{}])\s*([*(\w][\w.*()\[\]]*|[A-Z]\w*(?:::\w+)*\s*\{[^;{}=]*\}|[(\[][^;{}=]*[)\]])\s*=(?![=>])", t):
             i = m.end()
             while i < len(t) and t[i] not in ";})]": i = close[i] + 1 if i in close else i + 1
             if i < len(t) and at(i)[0] > at(m.start(1))[0]: out.append((at(m.start(1)), at(m.end(1)), at(i)[0]))
