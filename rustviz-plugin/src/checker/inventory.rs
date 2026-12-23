@@ -117,3 +117,34 @@ pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
     crate::working_on(None);
     report
 }
+
+/// Test adapter for copies of programs with an argument-free marker
+/// call at each insertion site. Its statement boundary is unambiguous
+/// even at joins or when a brace is alone on its line. Reads the same
+/// table as the uninstrumented page, never an answer file.
+pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
+    let mut report=vec![];
+    for d in owners(tcx) {
+        crate::working_on(Some(d));
+        if portable::left_out(tcx,d).is_some() { continue; }
+        let t=read(tcx,d);
+        for (n,step) in t.steps.iter().enumerate() {
+            if !step.call.as_ref().is_some_and(|c| c.name=="__rustviz_boundary") { continue; }
+            let site=&t.source.sites[n];
+            let mut vars=vec![];
+            for (s,v) in t.vars.iter().enumerate() {
+                if !matches!(v.storage,Storage::Argument|Storage::Binding|Storage::Capture)
+                    || !(v.parent.is_none() || v.field || v.captured==Some(s)) { continue; }
+                let a=t.state(s,At::Before(n));
+                if !a.value.stored { continue; }
+                let flags=[a.readable,a.writable,a.movable,a.assignable];
+                let loans:Vec<_>=a.limits.iter().map(|l| (l.mode,t.vars[t.borrows[l.loan].place].name.text.clone())).collect();
+                let taken:Vec<_>=a.lost.iter().map(|u| t.source.sites[u.at].row).collect();
+                vars.push(json!([v.label,v.row,s,flags,a.value,v.writable,v.can_move_out,v.ty.copy,loans,taken,a.blocked,v.storage]));
+            }
+            report.push(json!([site.row,t.name,n,vars]));
+        }
+    }
+    crate::working_on(None);
+    report
+}

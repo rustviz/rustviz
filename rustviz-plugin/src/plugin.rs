@@ -45,6 +45,11 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     println!("{answer}");
     return;
   }
+  if std::env::var_os("RV3_SURVEY").is_some() {
+    let rows = crate::leaving_out_failures(tcx, || crate::checker::inventory::survey(tcx));
+    println!("{}",serde_json::to_string(&rows).expect("state survey"));
+    return;
+  }
   if let Some(mode) = std::env::var_os("RV3_INVENTORY") {
     let answer = crate::leaving_out_failures(tcx, || crate::checker::inventory::collect(tcx,mode=="table"));
     println!("{}",serde_json::to_string(&answer).expect("compiler inventory"));
