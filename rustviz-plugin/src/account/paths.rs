@@ -573,7 +573,10 @@ impl<'tcx> Account<'_, 'tcx> {
     /// guards and `let … else`: without them the variable doesn't exist.
     pub(super) fn home(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
         let Some(id) = self.declared.get(&local) else { return vec![] };
-        crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().map(Step::Arm).collect()
+        // (A `let` inside a guard or a condition is there before the arm is chosen.)
+        let own = |a: &SourceArm| self.tcx.hir_parent_iter(*id).take_while(|(p, _)| *p != a.branch).any(|(_, n)| matches!(n, Node::LetStmt(_)));
+        let inside = crate::facts::enclosing_arms(self.tcx, *id, false);
+        crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().filter(|a| inside.contains(a) || !own(a)).map(Step::Arm).collect()
     }
     /// The variable exists on the ways to this point.
     pub(super) fn exists(&self, local: rustc_middle::mir::Local, at: Location, to: Option<Location>) -> bool {

@@ -359,12 +359,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => Caller::OfClosure,
         }
     }
-    /// The function's signature lets it call this argument (`F: FnMut(T)`).
+    /// The function's signature lets it call this argument (`F: FnMut(T)`), and
+    /// it can't keep it for later: it isn't part of what it returns (`Map<I, F>`),
+    /// nor may it outlive the call (`F: 'static`, a new thread's).
     fn calls_argument(&self, f: Option<rustc_hir::def_id::DefId>, i: usize) -> bool {
         let Some(f) = f.filter(|f| self.tcx.def_kind(*f).is_fn_like()) else { return false };
         let sig = self.tcx.fn_sig(f).instantiate_identity().skip_binder();
         let Some(of) = sig.inputs().get(i).copied() else { return false };
-        self.tcx.predicates_of(f).instantiate_identity(self.tcx).predicates.iter().any(|p| p.as_trait_clause().is_some_and(|t| t.self_ty().skip_binder() == of && self.tcx.fn_trait_kind_from_def_id(t.def_id()).is_some()))
+        let predicates = self.tcx.predicates_of(f).instantiate_identity(self.tcx).predicates;
+        if sig.output().walk().any(|g| g == of.into()) || predicates.iter().any(|p| matches!(p.skip_normalization().kind().skip_binder(), rustc_middle::ty::ClauseKind::TypeOutlives(o) if o.0 == of)) { return false; }
+        predicates.iter().any(|p| p.as_trait_clause().is_some_and(|t| t.self_ty().skip_binder() == of && self.tcx.fn_trait_kind_from_def_id(t.def_id()).is_some()))
     }
     /// A function's name, told apart from a variable of that name.
     pub(super) fn function(&self, f: &str) -> String {
@@ -390,6 +394,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if q == own { return None; }
             // (What a library call hands out: only what its lifetime names.)
             if within && !lenders.iter().any(|(l, _)| l.local == q.local) { return None; }
+            // (One lifetime can stand for several: what has no such part isn't meant.)
+            if within && !self.can_have_inside(&q, p) { continue; }
             let near = |l: &&LoanInfo| l.lender_place.as_ref().is_some_and(|p| *p == q || p.projection.len() == q.projection.len() && p.local == q.local
                 && p.projection.iter().zip(&q.projection).all(|(a, b)| a == b || matches!((a, b), (EndProjection::Index(_), EndProjection::ConstantIndex { .. }))));
             let made = self.facts.loans.iter().find(near);
@@ -605,7 +611,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.events.iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return None; }
                 let what = self.place(place, path, at);
                 if let into @ (Goal::Closure(_) | Goal::ClosureFor(_) | Goal::ClosureForCaller(_)) = self.goes(e, to, &what) { return Some(Claim::CopiedIntoClosure { what, to: into }.into()); }
-                if self.target(e, to).is_some_and(|t| t.text == "the indexing") || self.wrap(at).as_deref() == Some("range") { return Some(Claim::Indexes { what }.into()); }
+                if self.target(e, to).is_some_and(|t| t.text == "the indexing") || self.wrap(at).as_deref() == Some("range") && self.next_call(at).is_some_and(|c| self.indexes(c)) { return Some(Claim::Indexes { what }.into()); }
                 vec![match self.target(e, to) {
                     Some(t) if to != "<return>" => Claim::CopiedTo { what, to: t, into: call(to).is_some() || self.into_call(at).is_some() },
                     Some(_) if place.is_some_and(|p| self.is_ref(p)) => Claim::CopiedToCallerBorrowed { caller: self.caller(), what },
@@ -644,7 +650,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (The condition says whether the old value is still there.)
                 if let (When::Case(_), Some(Why::Dropped { unsure, .. })) = (&when, &mut why) { *unsure = false; }
                 // (Through a reference rustc keeps no borrow: nothing to say of a way without it.)
-                if when == When::Some && !self.is_tracked(l.loan) { return None; }
+                if when != When::Every && !self.is_tracked(l.loan) { return None; }
                 if when == When::Some && self.others_left(l, e) { return why.map(|w| Claim::Happens(w).into()); }
                 return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when, line: self.decided_above(e.ev, e.row).and_then(|r| self.line(r)) });
             }
@@ -1477,6 +1483,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn can_point_at(&self, t: rustc_middle::ty::Ty<'tcx>, of: rustc_middle::ty::Ty<'tcx>) -> bool {
         t.walk().any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Type(x) if x.builtin_deref(false).is_some_and(|x| self.tcx.erase_and_anonymize_regions(x) == of)))
     }
+    /// The reference can point to a part of this place, by their types.
+    fn can_have_inside(&self, q: &PlaceId, reference: &PlaceId) -> bool {
+        let (Some(of), Some(to)) = (self.ty(q), self.ty(reference).and_then(|t| t.builtin_deref(true))) else { return true };
+        let open = |t: rustc_middle::ty::Ty<'tcx>| match t.kind() { TyKind::Adt(d, _) => d.did().is_local(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Tuple(_) | TyKind::Ref(..) | TyKind::RawPtr(..) | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Never => false, TyKind::Str => false, _ => true };
+        // (Text is made of what a `&str` or a `u8` points to.)
+        let text = |t: rustc_middle::ty::Ty<'tcx>| t.is_str() || self.tcx.is_lang_item(t.ty_adt_def().map_or(self.facts.def_id, |d| d.did()), rustc_hir::LangItem::String);
+        let has = |p: rustc_middle::ty::Ty<'tcx>| of.walk().filter_map(|g| g.as_type()).any(|t| self.tcx.erase_and_anonymize_regions(t) == p || open(t) || text(t) && (p.is_str() || p == self.tcx.types.u8));
+        match to.kind() { TyKind::Slice(e) | TyKind::Array(e, _) => has(self.tcx.erase_and_anonymize_regions(*e)) || has(self.tcx.erase_and_anonymize_regions(to)), TyKind::Dynamic(..) => true, _ => has(self.tcx.erase_and_anonymize_regions(to)) }
+    }
     /// A value of the first place can hold one of the second's type.
     fn holds_type(&self, p: &PlaceId, q: Option<&PlaceId>) -> bool {
         let (Some(a), Some(b)) = (self.ty(p), q.and_then(|q| self.ty(q))) else { return false };
@@ -1621,6 +1636,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if there.is_empty() { return Some(None); }
         let live: Vec<usize> = (0..infos.len()).filter(|i| there.contains(&lenders[*i])).collect();
         if live.iter().all(|i| use_[*i].kind == LentKind::Reserved) { return None; }
+        let here = spot.1.map_or(spot.0, |b| b.start_location());
+        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         // One path's holders. (A value nobody can look into may hold another one.)
         let who = |v: &BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>| {
             let mut names: Vec<Name> = vec![];
@@ -1653,7 +1670,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                         // (The arm's variables get it on the way to the next row.)
                         else if let Some(s) = self.span(infos[*l]) {
                             let first = self.first_keepers(infos[*l].loan, &s).0;
-                            let later: BTreeSet<_> = self.points.range(row + 1..=end).flat_map(|r| r.1).flat_map(|at| self.named_keepers(infos[*l].loan, (*at, None))).collect();
+                            let later: BTreeSet<_> = self.points.range(row..).flat_map(|r| r.1).filter(|at| self.slips(here, **at, &backs)).flat_map(|at| self.named_keepers(infos[*l].loan, (*at, None))).collect();
                             // (One pattern binds them one after the other.)
                             let with = |v: rustc_middle::mir::Local| first.iter().any(|f| *f == v || self.declared_on(*f).is_some() && self.declared_on(*f) == self.declared_on(v));
                             for v in later { if v != p.local && with(v) { mine.push(self.var(v)); } }
@@ -1672,6 +1689,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut after: BTreeSet<rustc_middle::mir::Local> = BTreeSet::new();
         for i in &live {
             let w = self.place(infos[*i].lender_place.as_ref(), &infos[*i].lender, infos[*i].issue?);
+            // (Two borrows, two of them.)
+            let w = match w.text.strip_prefix("one of the values inside ") {
+                Some(of) => match live.iter().map(|j| &lenders[*j]).filter(|q| q.local == lenders[*i].local && q.projection.len() == lenders[*i].projection.len()).collect::<BTreeSet<_>>().len() {
+                    0 | 1 => w,
+                    n => Name { text: format!("{n} of the values inside {of}"), place: None },
+                },
+                None => w,
+            };
             if !what.contains(&w) { what.push(w); }
             ends.insert(self.end_row(infos[*i].loan).filter(|r| *r > row && !self.in_the_caller(infos[*i].loan)).map(|r| (r, self.alive_below(&spans[*i], r))));
             for e in self.events.iter().filter(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == infos[*i].loan) && self.goes_on_to(spot, e)) {
@@ -1685,8 +1710,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let how = if strong || reserved { How::Mutable } else { How::Shared };
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
-        let here = spot.1.map_or(spot.0, |b| b.start_location());
-        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs) && !self.points.range(r + 1..=end).any(|(_, b)| b.contains(l)))?))).collect();
         let over = further.iter().find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) }).map(|r| r.0);
         // On a row of the closure that holds it, the closure's code runs.
@@ -1727,6 +1750,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     if there.is_empty() { for l in &ids { for v in self.rule_keepers(*l, s) { let n = self.var(v); if v != p.local && !there.contains(&n) { there.push(n); } } } }
                     if !there.is_empty() { rows.push((r, there)); }
                 }
+                // (Nobody's value says it: whoever ends it, if rustc says it has it already.)
+                if rows[0].1.is_empty() { for v in last.iter().flatten() {
+                    let n = self.var(*v);
+                    if *v != p.local && !rows[0].1.contains(&n) && self.let_ends(*v).is_none_or(|r| r <= row) && ids.iter().any(|l| self.keepers(*l, spot, true).contains(v)) { rows[0].1.push(n); }
+                } }
+                names = rows[0].1.clone();
                 let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();
                 // The others, and all of them if nobody has it all along, with
                 // the rows they have it on.
@@ -1741,10 +1770,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                         on = after.iter().map(|v| (self.var(*v), over, usize::MAX)).collect();
                     } }
                 }
-                // (More than one besides only confuses.)
-                if !all.is_empty() { names = all.clone(); if on.len() > 1 { let rows = |o: &(Name, usize, usize)| o.2.min(end) - o.1.min(end); let longest = on.iter().map(rows).max(); on = on.into_iter().filter(|o| Some(rows(o)) == longest).take(1).collect(); } }
-                let more: Vec<Held> = on.iter().filter_map(|(by, from, to)| Some(Held { by: by.clone(),
-                    from: if *from == row { None } else { Some(self.line(*from)?) }, to: if *from != row && (*to == end || *to == usize::MAX) { None } else { Some(self.line(*to)?) } })).collect();
+                // (Those with the same rows are one group; more than two groups say
+                // only that they are there.)
+                let mut groups: Vec<(Vec<Name>, usize, usize)> = vec![];
+                for (n, from, to) in on { match groups.iter_mut().find(|g| (g.1.min(end), g.2.min(end)) == (from.min(end), to.min(end))) { Some(g) => if !g.0.contains(&n) { g.0.push(n) }, None => groups.push((vec![n], from, to)) } }
+                if !all.is_empty() { names = all.clone(); }
+                let few = all.is_empty() || groups.len() < 3;
+                let more: Vec<Held> = if few { groups.into_iter().filter_map(|(by, from, to)| Some(Held { by,
+                    from: if from == row { None } else { Some(self.line(from)?) }, to: if from != row && (to == end || to == usize::MAX) { None } else { Some(self.line(to)?) } })).collect() }
+                    else { vec![Held { by: groups.into_iter().flat_map(|g| g.0).fold(vec![], |mut v, n| { if !v.contains(&n) { v.push(n); } v }), from: None, to: None }] };
                 if more.is_empty() || names.is_empty() || reads { vec![borrowed(Sure::Is, if one { Names::All(names.clone()) } else { Names::One(names.clone()) }, vec![])] }
                 else { vec![borrowed(Sure::Is, Names::All(all), more)] }
             }
