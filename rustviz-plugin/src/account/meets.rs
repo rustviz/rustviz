@@ -265,7 +265,7 @@ impl Account<'_, '_> {
         seen
     }
 
-    fn next(&self, e: &Event<'_>, p: &PlaceId) -> Option<Next> {
+    pub(super) fn next(&self, e: &Event<'_>, p: &PlaceId) -> Option<Next> {
         let q = e.ev.place.as_ref()?;
         if !(q.contains(p) || p.contains(q)) { return None; }
         Some(match &e.ev.fact {

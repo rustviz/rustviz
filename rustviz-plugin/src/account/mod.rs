@@ -12,6 +12,7 @@
 //! `closures`: what a closure's body does, told on the variables around it.
 //! `brief`: the claims in fewer words.
 //! `arrows`: arrows and call signs without an event of their own.
+//! `rest`: the plainest sentence for what is left.
 //! `meets`: a dot at which only the line changes. `notes`: what a page says of itself.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
@@ -31,6 +32,7 @@ pub(crate) mod notes;
 mod paths;
 mod place;
 mod points;
+mod rest;
 mod say;
 mod ways;
 pub(crate) use page::write;

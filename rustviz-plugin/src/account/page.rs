@@ -12,7 +12,7 @@ use std::fmt::Write;
 
 /// Whether a mark's event is this one. `loose`: at the same place of the
 /// graph, whichever way on, and of the same kind.
-fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
+pub(super) fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
     let (mine, its) = (&e.ev.occurrence, &id.occurrence);
     let kind = EffectKind::of(&e.ev.fact);
     if loose { return mine.at == its.at && (kind == id.role || id.role == EffectKind::ValueTransfer); }
@@ -638,6 +638,7 @@ pub(crate) fn texts<'tcx>(
         texts[n] = match (m.kind, m.column()) { (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, row.0), (MarkKind::Arrow | MarkKind::Call, _) => a.arrow(m, row.0), _ => vec![] };
         a.loose.set(false);
     }
+    super::rest::tell(&accounts, &marks.list, &mut texts);
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 

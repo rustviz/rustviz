@@ -77,7 +77,7 @@ impl Claim {
             Claim::NotCloned => "No clone of the value".into(),
             Claim::GetsResult { what, noun, of } => format!("{what} gets the {noun} from {of}"),
             Claim::ResultMovesInto { noun, of, to } => format!("The {noun} from {of} moves into {to}"),
-            Claim::GetsFromResult { what, of } => format!("{what} gets its value from the result of {of}"),
+            Claim::GetsFromResult { what, of } => format!("{what} gets its value from {of}"),
             Claim::GetsValueOf { what, of } => format!("{what} gets the value of the {of}"),
             Claim::ClosureAt { what, line } => format!("{what} gets this closure on L{line}"),
             Claim::ItCatches { what } => format!("It {}", list(what, "and")),
@@ -168,7 +168,7 @@ impl Claim {
             Claim::NoValue { what, yet: false } => format!("{what} has no value here: can’t be used"),
             Claim::PartsMovedOut { parts, whole } => format!("{} moved out: {whole} can’t be used as a whole", list(parts, "and")),
             Claim::StillUsable { what } => format!("{} still usable", list(what, "and")),
-            Claim::LacksWhen { what, ways, whole } => format!("{}: can’t be used{} here", list(&ways.iter().map(|(l, c)| lacks(l, what, c)).collect::<Vec<_>>(), "and"), if *whole { " as a whole" } else { "" }),
+            Claim::LacksWhen { what, ways, whole } => format!("{}: {what} can’t be used{} here", list(&ways.iter().map(|(l, c)| lacks(l, what, c)).collect::<Vec<_>>(), "and"), if *whole { " as a whole" } else { "" }),
             Claim::GivenBack { what, gone, when } => match gone {
                 Lacks::Value => format!("{what} has a value only {}: can’t be used here", when.clause()),
                 Lacks::MovedOut { line } => format!("{what} moved out{} and has a value again only {}: can’t be used here", on(line), when.clause()),
