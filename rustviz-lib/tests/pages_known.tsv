@@ -1,58 +1,23 @@
 # What is wrong on the finished pages today: check, program, mark, cause. See pages.rs.
 # A finding that is gone must be taken off; PAGES_FINDINGS=<file> writes the list anew.
-drop	edition2024/if_let_chain_no_else_move	a@L12:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/drop_glyphs_the_fields_of_a_moved_owner_end_plain_with_it	p@L8:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_an_exit_on_the_fork_row_is_not_on_the_failing_way	s@L4:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_binding_ends_where_a_while_condition_fails	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_binding_ends_where_one_of_two_later_tests_fails	x@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_binding_made_below_the_first_test	x@L8:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_binding_of_a_while_with_one_later_test_ends_apart	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_binding_with_one_later_test_control	x@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/ends_tests_each_test_that_uses_the_binding_has_its_way_out	s@L9:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/late_else_late_else_if_value_bypasses_a_continue	engine@L14:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/paint_paths_when_the_condition_is_the_last_statement	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/review_paths_after_move_also_distinguishes_break_from_fallthrough	s@L6:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/review_paths_after_move_also_distinguishes_break_from_fallthrough_2	s@L6:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/review_paths_after_move_also_distinguishes_break_from_fallthrough_3	x@L4:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_a_false_first_term_keeps_the_whole_value	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_empty_after_binding_and_testing	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_moving_and_dropping_different_parts	s.0@L4:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_only_the_remaining_field_drops	s.0@L4:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_returning_second_field_drops_first	s.1@L4:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/scope_conditions_transfers_remain_on_their_own_marks	s@L5:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	inline/tooltip_jump_end_nested_fallthrough	s@L12:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	learner/lets_chain_drops_payload	w@L7:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-drop	learner/lets_chain_moves_payload	task@L13:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
+drop	box_partial_move_890	bo.pair@L40:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	branch_extended_temp_1397	(temporary)@b22_p13.name@L160:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	edition2024/chain_field_write_returns_1349	r@b6_p1.name@L20:dot:acquire+borrow+owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	edition2024/if_let_chain_field_write	r.name@L10:dot:acquire+borrow+owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	edition2024/rv3_1969_00108	o@L24:dot:move+owner_go_out_of_scope+test	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	enum_payload_destructure_temp	(temporary)@L9:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	exit_maybe_init_1436	s@b6_p2@L46:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	inline/geometry_routes_approach_shared_item_keeps_loan_2	t@L10:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	inline/tooltip_same_cleanup_has_distinct_variant_tests_on_two_returns	o@L5:dot:move+owner_go_out_of_scope+test	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	known_bugs/1582_maybe_held_assign_move_join	t@L49:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	p4_join_review	local@b16_p0@L103:dot:move+owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	rv3_issues/1601_box_contents_leg	bt@L11:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	rv3_issues/1714_while_chain_overwrite_order	o@L3:dot:acquire+borrow+owner_go_out_of_scope+test+use	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	straight_display_windows_1966	(temporary)@b33_p4.0@L146:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+drop	straight_display_windows_1966	(temporary_2).0@L146:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
+gap	branch_extended_temp_1397		a part of a temporary has no text (the texts' side)
+gap	or_pattern_ref_last_use		a part of a temporary has no text (the texts' side)
+gap	or_pattern_ref_mut_different_places		a part of a temporary has no text (the texts' side)
+gap	straight_display_windows_1966		a part of a temporary has no text (the texts' side)
 page	inline/corpus_let_chain_assigning_a_reference_variable_is_still_refused_1068		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
 page	inline/corpus_or_pattern_binding_from_different_places_refusals		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
-repaired	edition2024/chain_multiline_split_1291	x@b12_p7@L96-97:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/break_track_break_track_from_a_guarded_arm	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/break_track_break_track_from_a_guarded_arm	x@L5-7:line:partial_privilege_gray	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/break_track_break_track_from_a_guarded_arm	x@L7-8:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/break_track_break_track_from_a_guarded_arm	x@L8-9:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L6-7:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L7-8:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L8-9:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L9-10:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L10-11:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L10-11:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L11-12:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L11-12:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L12-13:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L12-13:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first	x₂@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first	x₂@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L85-86:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L85-86:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L86-87:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L86-87:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L87-88:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
-repaired	rv3_1957_shared_payload_swap	n@L87-88:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text

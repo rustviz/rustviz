@@ -59,9 +59,21 @@ fn dot_without_event(p: &Program) -> Vec<Found> {
 
 fn dot_on_another_row(p: &Program) -> Vec<Found> {
     dots(p).filter_map(|(d, m, body)| {
-        let rows: BTreeSet<usize> = m.events.iter().flat_map(|e| body.may_stand_on(e.at)).collect();
+        // (A branch's value for a `let`, which rustc gathers in a variable of its own first.)
+        let rows: BTreeSet<usize> = m.events.iter().flat_map(|e| if e.role == "Init" { fed_by(body, e.at) } else { BTreeSet::from([e.at]) }).flat_map(|l| body.may_stand_on(l)).collect();
         (!rows.is_empty() && !rows.contains(&d.said.line)).then(|| found(&d.said.id, format!("of row {rows:?}")))
     }).collect()
+}
+
+/// An instruction, and those that make what it only passes on.
+fn fed_by(body: &Body, l: At) -> BTreeSet<At> {
+    let (mut out, mut work) = (BTreeSet::from([l]), vec![l]);
+    while let Some(l) = work.pop() {
+        for d in body.does(l).filter(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow) && !body.is_named(d.place.local)) {
+            work.extend(body.instructions().filter(|w| body.does(*w).any(|x| x.act == Act::Write && x.place.local == d.place.local)).filter(|w| out.insert(*w)));
+        }
+    }
+    out
 }
 
 struct Drop {
@@ -201,6 +213,8 @@ fn arms_on_one_line(p: &Program) -> Vec<Found> {
     let same_lane = |a: &super::read::Dot, b: &super::read::Dot| (a.at.0 - b.at.0).abs() < 1.0;
     let mut out: BTreeMap<String, Found> = BTreeMap::new();
     for (up, low) in excluding(p) {
+        // (They part at the upper one: it belongs to both.)
+        if p.lines(up.said.hash).iter().filter(|(s, _)| near(s.first(), up.at)).count() > 1 { continue }
         // (Its way ends there with a tick: the line that goes on is the others'.)
         if p.page.ticks.iter().any(|t| t.hash == up.said.hash && near(t.from, up.at)) { continue }
         if same_lane(up, low) && joined(p, up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }

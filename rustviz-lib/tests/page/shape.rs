@@ -37,7 +37,9 @@ fn unknown_shape(p: &Program) -> Vec<Found> { p.page.unknown.iter().map(|s| foun
 fn ends_with_whole(p: &Program, hash: u64, at: Xy) -> bool {
     let (me, Some(own)) = (super::arrows::variable(p, hash), p.list.columns.get(&hash)) else { return false };
     let field = own.places.iter().any(|x| !x.path.is_empty() && !x.behind_pointer());
-    field && p.page.dots.iter().any(|d| (d.at.1 - at.1).abs() < 1.0 && d.said.hash != hash && super::arrows::variable(p, d.said.hash) == me)
+    // (Where the list of marks has a dot of it, that has to be on the page.)
+    let listed = |row: usize| p.list.marks.iter().any(|m| m.kind == super::list::Kind::Dot && m.on == Some(hash) && m.rows.is_some_and(|r| r.0 == row));
+    field && p.page.dots.iter().any(|d| (d.at.1 - at.1).abs() < 1.0 && d.said.hash != hash && super::arrows::variable(p, d.said.hash) == me && !listed(d.said.line))
 }
 
 fn line_loose(p: &Program) -> Vec<Found> {

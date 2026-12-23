@@ -148,8 +148,9 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
             || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
-        // (One answer for both: the text's words for a value that may be gone, against the triangle.)
-        let unsure = facts::kinds(said).iter().any(|k| ["DroppedIfThere", "LeftDroppedIfAny"].contains(&k.as_str())) || said.to_string().contains("\"left\":\"IfAny\"") || said.to_string().contains("\"left\":\"RestIfAny\"");
+        // (One answer for both: the text's words for a value that may be gone, against the
+        // triangle. "If anything is left of it" is only careful.)
+        let unsure = facts::kinds(said).iter().any(|k| k == "DroppedIfThere") || said.to_string().contains("\"left\":\"IfAny\"");
         // (The dot's own and its tick's: what a way does that ends there.)
         let of = |n: roxmltree::Node| Some((n.attribute("data-hash")?.to_owned(), n.descendants().find_map(|d| d.attribute("cy"))?.to_owned()));
         let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") && of(*t) == of(n)).filter_map(|t| t.attribute("data-rv-drop"))).collect();

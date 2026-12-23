@@ -63,7 +63,7 @@ enum Part { Made(Local), Written(rustc_span::Span) }
 /// places, in the order they are written.
 fn wholes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, stores: &BTreeMap<Local, Vec<Location>>) -> Vec<(Location, Vec<(PlaceId, Part)>)> {
     let mut out = Vec::new();
-    for (block, data) in body.basic_blocks.iter_enumerated() {
+    for (block, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
         for (statement_index, s) in data.statements.iter().enumerate() {
             let StatementKind::Assign(a) = &s.kind else { continue };
             let Rvalue::Aggregate(kind, operands) = &a.1 else { continue };

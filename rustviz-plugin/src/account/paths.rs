@@ -730,7 +730,7 @@ impl<'tcx> Account<'_, 'tcx> {
 
     /// How the condition of an `if` is called without its words: "this
     /// condition", "the second condition"; and its lines, if it has several.
-    fn which_condition(&self, s: Step, tested: usize, row: usize) -> (String, Option<(usize, usize)>) {
+    fn which_condition(&self, s: Step, tested: usize) -> (String, Option<(usize, usize)>) {
         use crate::row_space::RowOf;
         let span = |b: HirId| match self.tcx.hir_node(b) { Node::Expr(e) => match e.kind { ExprKind::If(c, ..) if !e.span.from_expansion() => Some(c.peel_drop_temps().span.source_callsite()), _ => None }, _ => None };
         let plain = ("this condition".to_owned(), None);
@@ -804,7 +804,7 @@ impl<'tcx> Account<'_, 'tcx> {
         let tested = self.test_row(step)?;
         let here = tested == row;
         let on = if here { String::new() } else { format!(" on L{}", self.line(tested)?) };
-        let (which, whole) = self.which_condition(step, tested, row);
+        let (which, whole) = self.which_condition(step, tested);
         let a = match step {
             Step::Arm(a) => a,
             // A plain yes/no test: `stop && ...`.

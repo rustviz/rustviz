@@ -1253,7 +1253,7 @@ struct ArrowLanes {
     /// Where the signs at a row's edge stand: x, and how far below the row.
     gutter: HashMap<ArrowKey, (f64, i64)>,
     /// The dots of the arrows to the caller, and each one's side and track.
-    corner_dots: HashMap<ArrowKey, (f64, f64)>,
+    corner_dots: BTreeMap<ArrowKey, (f64, f64)>,
     /// The ones at the edge that only show their ƒ: the last one of their row
     /// has the arrow to the caller.
     gutter_signs: BTreeSet<ArrowKey>,
