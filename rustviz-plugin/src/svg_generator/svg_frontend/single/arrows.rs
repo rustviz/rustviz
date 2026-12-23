@@ -362,7 +362,6 @@ fn collect_body_arrows(body: &SingleBody, st: &mut ArrowEmitState<'_>) {
 /// (`graph_lines::through`): an arrow each, from the dot that lets the value go
 /// to the dot that gets it, where no arrow takes it on already.
 fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>) {
-    use crate::facts::graph_lines::ends::leads;
     use crate::facts::graph_lines::through::{How, Source};
     use crate::facts::left::is_part;
     let body = bctx.body;
@@ -484,15 +483,15 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
                 // changes what it points to.)
                 // (Or where a call puts it in.)
                 let first = |what: super::Does| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == to).flat_map(|(_, all)| all)
-                    .filter(|d| d.3 == what && d.2 >= tail.1.1 && leads(&body.graph.onward, e.made, d.0)).min_by_key(|d| (d.2, d.1, d.0)).copied();
+                    .filter(|d| d.3 == what && d.2 >= tail.1.1 && body.graph.onward.leads(e.made, d.0)).min_by_key(|d| (d.2, d.1, d.0)).copied();
                 let into = first(super::Does::Gets).filter(|d| !own_row || d.2 == tail.1.1).or_else(|| first(super::Does::Something).filter(|_| !own_row));
                 let Some((into, &row)) = into.and_then(|l| Some((l, body.graph.rows.get(&l.0)?))) else { continue };
                 let before = e.held.iter().filter(|p| !own_row && has(bctx, st, p)).filter_map(|p| {
                     let h = hash(bctx, st, p)?;
                     let does = || st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == h).flat_map(|(_, all)| all);
                     // (Not one that got it together with it.)
-                    if !does().any(|d| d.3 == super::Does::Gets && d.2 < into.2 && leads(&body.graph.onward, d.0, into.0)) { return None; }
-                    does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && leads(&body.graph.onward, d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.1, p))
+                    if !does().any(|d| d.3 == super::Does::Gets && d.2 < into.2 && body.graph.onward.leads(d.0, into.0)) { return None; }
+                    does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && body.graph.onward.leads(d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.1, p))
                 }).max();
                 let (out, lender) = before.map_or((tail.1, &e.lender), |(y, x, p)| ((x, y), p));
                 bctx.way = Some(OnItsWay { into: into.0, tail: Some(out), head: (into.1, into.2) });

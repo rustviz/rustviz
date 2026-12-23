@@ -135,7 +135,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
     let round = rounds(&seen, &next);
-    let onward = seen.iter().map(|&b| (b, next(b).into_iter().filter(|&to| !round.contains(&(b, to))).collect())).collect();
+    let onward: super::ends::Onward = seen.iter().map(|&b| (b, next(b).into_iter().filter(|&to| !round.contains(&(b, to))).collect())).collect::<BTreeMap<_, _>>().into();
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);

@@ -8,7 +8,7 @@ use crate::facts::effects::EffectId;
 use crate::facts::marks::{Arm, Asked, Because, Column, Gone, Cut, Cuts, CutTable, End, LineState, Mark, MarkKind, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
-use rustc_middle::mir::{BasicBlock, Location};
+use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a plain column stands for.
@@ -38,7 +38,7 @@ pub(super) struct Meaning {
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
     pub back: Vec<super::ends::End>,
-    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
+    pub onward: super::ends::Onward,
 }
 
 /// One column as the page draws it.
@@ -73,7 +73,7 @@ pub(crate) struct Lines {
     pub ways: Vec<super::through::Way>,
     pub back: Vec<super::ends::End>,
     /// From each block to the next ones, but for the loops' ways round.
-    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
+    pub onward: super::ends::Onward,
 }
 
 impl Meaning {
@@ -159,6 +159,6 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: BTreeMap::new() }
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: Default::default() }
 }
 

@@ -163,6 +163,7 @@ fn compute_reach(
 }
 
 /// The blocks that can come behind each block.
+#[derive(Debug)]
 pub(crate) struct Reach { bits: Vec<u64>, words: usize, blocks: usize }
 impl Reach {
     /// On ways that take no back edge (an edge into a block that dominates
@@ -173,6 +174,14 @@ impl Reach {
         let words = blocks.div_ceil(64);
         let bits = compute_reach(blocks, words, &body.basic_blocks.indices().filter(|b| doms.is_reachable(*b)).collect(), |from|
             crate::facts::graph::borrow_edges(body[from].terminator()).filter(|&to| !doms.dominates(to, from)).collect());
+        Reach { bits, words, blocks }
+    }
+    /// On these ways alone.
+    pub(crate) fn on(next: &BTreeMap<BasicBlock, Vec<BasicBlock>>) -> Self {
+        let nodes: BTreeSet<BasicBlock> = next.iter().flat_map(|(b, to)| to.iter().copied().chain([*b])).collect();
+        let blocks = nodes.last().map_or(0, |b| b.index() + 1);
+        let words = blocks.div_ceil(64);
+        let bits = compute_reach(blocks, words, &nodes, |from| next.get(&from).cloned().unwrap_or_default());
         Reach { bits, words, blocks }
     }
     /// On all ways the borrow checker follows.
