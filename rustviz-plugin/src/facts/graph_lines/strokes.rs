@@ -82,6 +82,8 @@ pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) ->
         match whole.last_mut() { Some(l) if a <= l.1 => (l.1, l.2) = (l.1.max(b), l.2.max(lane)), _ => whole.push((a, b, lane)) }
     }
     whole.into_iter().map(|(a, b, lane)| {
+        // (Outside of every lane beside it, also one on which it isn't in use.)
+        let lane = d.pieces.iter().filter(|p| d.rows[&p.from] < b && d.rows[&p.to] > a).map(|p| p.lane).fold(lane, usize::max);
         // (It leaves the line at its first dot and comes back at its last.)
         let at = |row: usize, last: bool| d.pieces.iter().filter(live).filter(|p| d.rows[if last { &p.to } else { &p.from }] == row)
             .map(|p| lane_of(d, if last { p.to } else { p.from }, p.lane)).max().unwrap_or(lane);

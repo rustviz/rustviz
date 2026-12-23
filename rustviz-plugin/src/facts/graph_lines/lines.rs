@@ -299,15 +299,16 @@ fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let to = |n: usize| pieces.iter().filter(move |q| q.to == n);
     pieces.iter().map(|p| {
         if has(p) { return true; }
-        let (mut done, mut work, mut meets) = (BTreeSet::new(), vec![p.to], false);
+        let (mut done, mut work, mut meets, mut doubt) = (BTreeSet::new(), vec![p.to], false, false);
         while let Some(n) = work.pop() {
             if !done.insert(n) { continue; }
-            if to(n).any(has) { meets |= in_doubt(n) || from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
+            if to(n).any(has) { doubt |= in_doubt(n); meets |= from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
             work.extend(from(n).filter(|q| !has(q)).map(|q| q.to));
         }
-        let (mut done, mut work, mut leaves) = (BTreeSet::new(), vec![p.from], false);
+        let (mut done, mut work, mut leaves, mut had) = (BTreeSet::new(), vec![p.from], false, false);
         while let Some(n) = work.pop() {
             if !done.insert(n) { continue; }
+            had |= to(n).any(has);
             if to(n).any(has) || from(n).any(has) || from(n).count() > 1 { leaves = true; continue; }
             work.extend(to(n).map(|q| q.from));
         }
@@ -315,10 +316,10 @@ fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
         // old value parts, not out of nothing.)
         let anew = || {
             let (mut done, mut work) = (BTreeSet::new(), vec![p.to]);
-            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { return true; } work.extend(from(n).map(|q| q.to)); } }
+            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
             false
         };
-        meets && leaves || from(p.from).any(has) && to(p.from).any(has) && anew()
+        meets && leaves || doubt && had || from(p.from).any(has) && to(p.from).any(has) && anew()
     }).collect()
 }
 

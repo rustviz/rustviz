@@ -211,6 +211,10 @@ pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId
             What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.loans.is_empty() && from.contains(&e.occurrence.at) && of(a.from, p)),
             What::Back { .. } => matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) && to.contains(&e.occurrence.at) && lent(e),
         }).map(|(e, _)| e.clone()).collect();
+        // (What goes through a place without a column: by its instruction alone.)
+        if a.events.is_empty() && matches!((a.what, a.from), (What::Move | What::Copy | What::Lend { .. }, Tip::Dot(..))) {
+            a.events = all.iter().filter(|(e, _)| matches!(e.role, EffectKind::Move | EffectKind::Copy | EffectKind::Borrow) && from.contains(&e.occurrence.at)).map(|(e, _)| e.clone()).collect();
+        }
     }
 }
 

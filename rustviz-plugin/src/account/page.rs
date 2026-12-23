@@ -251,7 +251,14 @@ impl Account<'_, '_> {
         if let Some(p) = places.first().filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
             return self.parameter(p, label).into_iter().map(Sentence::from).chain(text).collect();
         }
-        if !text.is_empty() { return text; }
+        if !text.is_empty() {
+            // (Something happens here, and one way ends: the tick says that too.)
+            let ends = m.without.contains(&Without::PathEnds) && places.first().is_some_and(|p| p.projection.is_empty() && !self.needs_drop(p))
+                && !m.events.iter().any(|e| e.role == EffectKind::Move) && !text.iter().any(|s| matches!(s.claim, Claim::OutOfScope { .. } | Claim::PathEnds));
+            // (By a `?` that fails, or with all of the row.)
+            let when = self.tries_on(line).then(|| super::ways::Case("When ? returns early, ".into()));
+            return text.into_iter().chain(ends.then(|| self.scope_ends(m)).flatten().map(|s| Sentence { when, ..s })).collect();
+        }
         if m.without.contains(&Without::FieldReady) {
             if let Some(w) = self.facts.columns.iter().find(|c| c.name == label).and_then(|c| self.completed(c, line)) { return vec![w.into()]; }
         }

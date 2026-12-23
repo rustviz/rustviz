@@ -384,6 +384,13 @@ impl Body {
         }
     }
 
+    /// `x.take()`, `mem::replace(&mut x, ..)`: what is in `x` then is a variant
+    /// like `None`, or the replacement (which is told from another record).
+    fn taken_out(&self, place: &Place, l: At) -> bool {
+        let callee = self.blocks()[l.0]["callee"].as_str().unwrap_or("");
+        (callee.ends_with("Option::<T>::take") || callee.ends_with("mem::replace")) && self.does(l).any(|d| d.act == Act::Borrow && !d.shared && d.place == *place)
+    }
+
     /// Whichever way came to `l`, the value is a variant like `None`, which
     /// has nothing to drop.
     pub fn is_empty(&self, place: &Place, l: At) -> bool {
@@ -391,7 +398,7 @@ impl Body {
         while let Some(x) = work.pop() {
             let Some(from) = self.previous.get(&x) else { return false };
             for &a in from {
-                if self.empty_ways.get(&(a, x)) == Some(place) || self.empty_writes.get(&a) == Some(place) { continue }
+                if self.empty_ways.get(&(a, x)) == Some(place) || self.empty_writes.get(&a) == Some(place) || self.taken_out(place, a) { continue }
                 if self.does(a).any(|d| (d.act == Act::Write || d.act == Act::Borrow && !d.shared) && d.place.meets(place)) { return false }
                 if seen.insert(a) { work.push(a); }
             }

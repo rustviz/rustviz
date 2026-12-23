@@ -200,14 +200,16 @@ pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
     let mut out = Vec::new();
     for (hash, _, body) in p.columns() {
         let ways = Ways::of(body);
-        let mut dots: Vec<(&super::read::Dot, BTreeSet<usize>)> = p.page.dots.iter().filter(|d| d.said.hash == hash).filter_map(|d| {
-            let at: BTreeSet<usize> = p.mark(&d.said.id)?.events.iter().filter(|e| ["Move", "Copy", "Borrow", "Init", "Read"].contains(&e.role.as_str())).map(|e| e.at.0).collect();
+        // (Two variables of one name can share a column, not a line.)
+        let of = |at: At| p.list.columns[&hash].places.iter().enumerate().filter(|(_, c)| body.does(at).any(|d| d.place.meets(c))).map(|x| x.0).collect::<BTreeSet<usize>>();
+        let mut dots: Vec<(&super::read::Dot, BTreeSet<(usize, usize)>)> = p.page.dots.iter().filter(|d| d.said.hash == hash).filter_map(|d| {
+            let at: BTreeSet<(usize, usize)> = p.mark(&d.said.id)?.events.iter().filter(|e| ["Move", "Copy", "Borrow", "Init", "Read"].contains(&e.role.as_str())).flat_map(|e| of(e.at).into_iter().map(move |c| (e.at.0, c))).collect();
             (!at.is_empty()).then_some((d, at))
         }).collect();
         dots.sort_by(|a, b| a.0.at.1.total_cmp(&b.0.at.1));
         for (i, (low, l)) in dots.iter().enumerate() {
-            let above = dots[..i].iter().filter(|u| u.0.said.line != low.said.line);
-            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| l.iter().any(|&b| ways.in_order(a, b)))).map(|(up, _)| (*up, *low)));
+            let above = dots[..i].iter().filter(|u| u.0.said.line != low.said.line && u.1.iter().any(|a| l.iter().any(|b| a.1 == b.1)));
+            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| l.iter().any(|&b| ways.in_order(a.0, b.0)))).map(|(up, _)| (*up, *low)));
         }
     }
     out

@@ -100,6 +100,30 @@ impl Account<'_, '_> {
             && self.tcx.row_of(s.source_info.span.source_callsite()).0 == row)
     }
 
+    /// Whether a `?` is on this row.
+    pub(super) fn tries_on(&self, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. })
+            && b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) && self.tcx.row_of(b.terminator().source_info.span.source_callsite()).0 == row)
+    }
+
+    /// The variable goes out of scope at this dot, though nothing is dropped:
+    /// on every way, or on the one that ends here.
+    pub(super) fn scope_ends(&self, m: &Mark) -> Option<Sentence> {
+        let (column, row) = (m.column()?, m.rows?.0.0);
+        let p = column.places.first()?;
+        let what = self.column_as(p, self.told(column));
+        let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
+        // (A `continue` or `return` leaves the scope; the other paths stay in it.)
+        // Which path: by the test on this row, if it has one (a `?`).
+        let when = m.without.contains(&Without::PathEnds).then(|| {
+            let at = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None)));
+            let named = at.filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
+            Case(named.unwrap_or_else(|| "On this path, ".into()))
+        });
+        Some(Sentence { when, claim })
+    }
+
     /// What a dot says that no event stands for.
     fn between(&self, m: &Mark, above: &[(&Mark, &Text)], below: &[(&Mark, &Text)]) -> Option<Text> {
         let column = m.column()?;
@@ -109,18 +133,7 @@ impl Account<'_, '_> {
         if m.without.contains(&Without::ParameterArrives) && given && !p.projection.is_empty() {
             return Some(vec![Claim::CameWith { caller: self.caller(), what: self.column_as(p, self.told(column)), whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) }.into()]);
         }
-        if m.without.contains(&Without::ScopeEnds) && !self.needs_drop(p) {
-            let what = self.column_as(p, self.told(column));
-            let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
-            // (A `continue` or `return` leaves the scope; the other paths stay in it.)
-            // Which path: by the test on this row, if it has one (a `?`).
-            let when = m.without.contains(&Without::PathEnds).then(|| {
-                let at = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None)));
-                let named = at.filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
-                Case(named.unwrap_or_else(|| "On this path, ".into()))
-            });
-            return Some(vec![Sentence { when, claim }]);
-        }
+        if m.without.contains(&Without::ScopeEnds) && !self.needs_drop(p) { return self.scope_ends(m).map(|s| vec![s]); }
         if !m.events.is_empty() { return None; }
         if m.without.contains(&Without::GuardReads) { return Some(vec![Claim::GuardReads { what: self.column_as(p, self.told(column)) }.into()]); }
         // Its line goes on, but nothing can use the value.
