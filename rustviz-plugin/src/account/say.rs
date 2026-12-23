@@ -1936,6 +1936,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if self.loop_has(&ids, spot) && !names.iter().any(|n| n.text == "the loop") { names.push("the loop".into()); }
         let one = matches!(told, Told::One(_)) || !always.is_empty();
         if !always.is_empty() { names = always; }
+        // (Who got the reference and still uses it, the mark knows.)
+        let told_of: BTreeSet<usize> = live.iter().map(|i| use_[*i].0).collect();
+        for h in seen.because.into_iter().flatten().filter(|b| told_of.contains(&b.loan)).flat_map(|b| &b.holders).filter(|h| h.local != p.local && self.column_name(h.local).is_some()) {
+            let n = self.root(h);
+            if names.contains(&n) || ways.iter().any(|w| w.contains(&n)) { continue; }
+            let at = names.iter().position(|n| n.text == "the loop").unwrap_or(names.len());
+            names.insert(at, n);
+        }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = Either::No;
         let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
