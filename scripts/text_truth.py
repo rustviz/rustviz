@@ -29,7 +29,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from truth import ask, claims, closures, fork, verdict
+from truth import ask, claims, closures, fork, loans, verdict
 from truth.mir import Body
 from truth.source import Source, shown
 ROOT = Path(__file__).resolve().parents[1]
@@ -260,6 +260,8 @@ def check(path, pages=None, asking=True, text=None, extra=None):
         for i, w, lm, c, n in items:
             if lm and w[3] != "bracket":
                 beside = {g for g in range(w[1], w[2]) for j, a, b in drawn[re.sub(r"@L\d.*", "", i)] if j != i and a <= g < b}
+                # (Beside a line to an arm's row that ends there: from that row on it is that arm's, too.)
+                beside |= {g for j, a, b in drawn[re.sub(r"@L\d.*", "", i)] if j != i and a == w[1] and b < w[2] and not any(a2 == b for _, a2, _ in drawn[re.sub(r"@L\d.*", "", i)]) for g in range(b, w[2])}
                 if c.k.get("gray"): beside = set(range(w[1], w[2]))
                 if beside: c.k["lane"] = (w[1], w[2], beside)
         rows = collections.Counter((w[0], w[1], w[3]) for i, w in {(i, w) for i, w, lm, *_ in items if lm})
@@ -281,6 +283,12 @@ def check(path, pages=None, asking=True, text=None, extra=None):
             first = (claims.names(label) or [w[0]])[0]
             known = [b for b in prog.bodies_at(w[1]) if prog.find(b, first, w[1])[0]]
             if not known and c.kind in ("move", "drop", "reason"): known = [b for b in prog.bodies_at(w[1]) if prog.find(b, w[0], w[1])[0]] or prog.bodies_at(w[1])
+            # (`spawn(move || part.iter().sum())`: "the closure's caller gets an i32": the innermost body of the row, whatever else is called `sum`.)
+            if c.form == "callergets": known = prog.bodies_at(w[1])
+            # (`let show = || println!("{x}");`: on this row stand a closure's x and the one outside. The body that knows all the names is meant.)
+            if len(known) > 1 and c.kind in ("holder", "until"):
+                said = [y for a in ("x", "h", "keep", "by", "of", "end_of", "f") if isinstance(c.k.get(a), (claims.Name, claims.Names)) for y in claims.names(c.k[a])]
+                known.sort(key=lambda b: sum(not prog.find(b, y, c.k.get("end_line") or w[1])[0] for y in said))
             body = known[0] if known else None
             gaps = list(range(w[1], max(w[2], w[1] + 1))) if lm else [w[1]]
             plan.append((x, body, gaps))
@@ -329,8 +337,15 @@ def check(path, pages=None, asking=True, text=None, extra=None):
                         tell = lambda c, b: judge.under(c, b, w[1], lambda c, b: judge.event(c, b, w[1])) if c.heads and c.form != "keeps" else judge.event(c, b, w[1])
                         a = live(c, body, lambda b: tell(c, b))
                         if getattr(c, "either", None) and a.v != "contradicted": a = judge.both(c, body, w[1], a)
+                        if a.v != "confirmed" and ">" in i and (c.kind, c.form) in (("move", "newvalue"), ("holder", "now")):
+                            # (`match load() { Ok(config) => …`: on the arrow from `load`; config gets it on the arm's row.)
+                            who = c.k.get("y") or c.k.get("h")
+                            root = getattr(who, "place", None) or (None,)
+                            for l in sorted({d[2] for d in body.names if d[1][0] == root[0] and d[2] > w[1]}):
+                                b = live(c, body, lambda b: judge.event(c, b, l))
+                                if b.v == "confirmed": a = b
                         for b in others.get(id(c), ()):      # (a closure's capture: a borrow in the outer function)
-                            if a.v == "contradicted" or a.v == "undecided" and (c.kind in ("move", "drop", "reason") or "behind a shared reference" in a.why or a.why.startswith("no way passes here")):
+                            if a.v == "contradicted" or a.v == "undecided" and (c.kind in ("move", "drop", "reason", "holder", "until") or "behind a shared reference" in a.why or a.why.startswith("no way passes here")):
                                 n = tell(c, b)
                                 if a.v == "contradicted" or n.v == "confirmed" or n.v == "contradicted" and body.name in prog.nested and judge.captured(body, c, w[1]): a = n
                     except RecursionError: a = verdict.Answer("undecided", "too deep")
@@ -341,11 +356,16 @@ def check(path, pages=None, asking=True, text=None, extra=None):
                         for b in others.get(id(c), ()):
                             n = [(g, live(c, b, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
                             if any(a.v == "confirmed" for _, a in n) and not any(a.v == "contradicted" for _, a in n): got = n; break
+                    # ("On the path that skips L10 to L12", drawn from L8 to L13: beside L10 to L12 it says nothing.)
+                    past = next((m for h in c.heads for m in [re.match(r"On the path that skips L(\d+)(?: to L(\d+))?$", h)] if m), None)
+                    if past and any(not int(past[1]) <= g <= int(past[2] or past[1]) for g in gaps): got = [(g, a) for g, a in got if a.v == "confirmed" or not int(past[1]) <= g <= int(past[2] or past[1])]
                     no = [(g, a) for g, a in got if a.v == "contradicted"]
                     # (`x.map(|x| …)`: beside the closure's `x` runs the line of the outer one.)
                     if no and body.name in prog.nested and others.get(id(c)) and not judge.captured(body, c, no[0][0]) and w[1] < body.lo + 1 and all(judge.at_gap(c, b, g).v != "contradicted" for b in others[id(c)] for g, _ in no):
                         no, got = [], [(g, a if a.v != "contradicted" else verdict.Answer("undecided", "a variable of this name in the closure and one outside")) for g, a in got]
                     ok = [(g, a) for g, a in got if a.v == "confirmed"]
+                    # (A line that leads past another arm's rows: beside them its own way isn't seen.)
+                    if ok: no = [(g, a) for g, a in no if a.why != "no way with this condition comes here"]
                     if c.k.get("some") and c.form == "also" and len(no) < len(got): no = []      # ("on some of these lines also by t")
                     # (Right behind the head of a `match`, beside another arm: the arms haven't parted yet, and nothing can stand there.)
                     if no and w[3] == "branch_line" and all(g == w[1] for g, _ in no) and len(got) > 1 and any(x.kind == "match" and prog.src.clean.count("\n", 0, x.body[0]) + 1 == w[1] for x in fork.tests(prog.src)): a = verdict.Answer("undecided", f"only between the match's head and its first arm: {no[0][1].why}")
@@ -360,6 +380,11 @@ def check(path, pages=None, asking=True, text=None, extra=None):
                         a = next((x for _, x in ok if not getattr(x, "also", False)), ok[0][1])
                         if any(x.way in ("asked", "both") for _, x in ok): a.way = "both" if any(x.way == "both" for _, x in ok) else "asked"
                     else: a = got[0][1]
+                if a.v == "undecided" and body is not None:
+                    # (rustc's loans and regions on these rows, whichever way is meant.)
+                    for b in [body, *others.get(id(c), ())]:
+                        d = loans.decide(judge, (verdict.Answer, verdict.OK, verdict.NO, verdict.OPEN), verdict.loans_of, c, b, gaps, lm)
+                        if d and (d.v == "confirmed" or b is body and not others.get(id(c))): a = d; break
                 out.append((i, c.sentence, "when" if c.heads else c.kind, c.form, a))
             sentences = collections.defaultdict(list)
             for n, (i, s, _, _, a) in enumerate(out):

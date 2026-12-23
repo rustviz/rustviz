@@ -13,6 +13,7 @@ does), `path` (where ways part and meet, what comes next on one of them) and
 `closure` (what a closure's body does to the variables around it)."""
 import json
 import re
+from . import sentences as say
 from .source import blank
 
 
@@ -46,6 +47,8 @@ def place(p):
     for e in p.get("projection", ()):
         if e == "deref": out.append("*")
         elif isinstance(e, dict) and "field" in e: out.append(".%s" % e["field"])
+        elif isinstance(e, dict) and "constant_index" in e: out.append("[%s%d]" % ("-" if e["constant_index"]["from_end"] else "", e["constant_index"]["offset"]))
+        elif isinstance(e, dict) and "subslice" in e or e == "subslice": out.append("[]")
         else: out.append(None)      # (an index or a variant: not told apart by it)
     return (p["local"], tuple(out))
 
@@ -56,6 +59,12 @@ def several(j, one=None):
     l = [name(x) for x in j]
     s = Names((", ".join(l[:-1]) + (" or " if one else " and ") + l[-1]) if len(l) > 1 else "".join(l))
     s.items, s.one = tuple(l), bool(one)
+    return s
+
+
+def listed(l):
+    s = Names(", ".join(l))
+    s.items = tuple(l)
     return s
 
 
@@ -95,11 +104,11 @@ def tagged(j):
 def until(j):
     """How long a borrow lasts: parts of a question."""
     t, v = tagged(j)
-    if t == "LastUse": return dict(end="use", end_of=several(v["of"]), end_line=v["line"])
-    if t == "NewValue": return dict(end="new", end_of=name(v["of"]), end_line=v["line"])
-    if t == "Dropped": return dict(end="drop", end_of=name(v["what"]), end_line=v["line"])
-    if t == "Line": return dict(end="line", end_line=v)
-    return dict(end="used", end_of=several(v["by"]))
+    if t == "LastUse": return say.last_use(several(v["of"]), v["line"])
+    if t == "NewValue": return say.new_value(name(v["of"]), v["line"])
+    if t == "Dropped": return say.drop_of(name(v["what"]), v["line"])
+    if t == "Line": return say.row(v)
+    return say.while_used(several(v["by"]))
 
 
 def borrows(j):
@@ -150,7 +159,7 @@ def one(t, v, ctx):
         y = "the caller" if "Caller" in t else "the closure" if t == "CopiedIntoClosure" else n("to")
         return q("move", "moves", x=n("what"), y=y, how="copied")
     if t == "Indexes": ctx["moved"] = n("what"); return q("move", "moves", x=n("what"), y="indexing", how="copied")
-    if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied")
+    if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied", anywhere=not v.get("noun"))
     if t == "Goes": ctx["moved"], ctx["into"] = n("what"), n("to"); return q("move", "moves", x=n("what"), y=n("to"), how="copied" if v["copied"] else "moves")
     if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"), into=n("whole"))
     if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"), into=ctx.get("into"))
@@ -161,8 +170,9 @@ def one(t, v, ctx):
     # ---- a value arrives
     if t == "Arrives": return q("move", "inside", v=v["inside"], y=n("to"), how="copied" if v["copied"] else "moves", t=v["noun"])
     if t == "Gets": return q("move", "moves", x=n("from"), y=n("what"), how="either")
-    if t == "ItsDropped": return q("drop", "dropped", x=ctx.get("scope"), t=v["noun"])
-    if t == "PartDropped": return q("drop", "dropped", x=n("whole"), parts=several([v["what"]])) if v["left"] == "All" else q("drop", {"IfAny": "stillmaybe", "Rest": "rest", "RestIfAny": "leftmaybe"}[v["left"]], x=n("what"))
+    if t == "ItsDropped": return say.dropped(ctx.get("scope"), v["noun"])
+    if t == "PartDropped" and v["left"] != "All": return say.dropped(n("what"), state={"IfAny": "maybe", "Rest": "rest", "RestIfAny": "restmaybe"}[v["left"]])
+    if t == "PartDropped": return say.dropped(n("whole"), parts=several([v["what"]]))
     if t == "PartMoves": return q("move", "with", y=n("what"), it=n("whole"))
     if t == "NextElement": return q("holder", "next", h=n("what"), of=v["of"])
     if t == "NextMoves": return q("move", "next", y=n("to"), t=v["noun"], how="moves")
@@ -186,8 +196,11 @@ def one(t, v, ctx):
     if t == "Old":
         t, v = tagged(v)
         if t == "Value": return q("drop", "oldbehind", r=ctx.get("through"))      # ("This line changes *r through r. The old value is dropped")
-        if ctx.get("anew"): base, q = q, lambda *a, **k: base(*a, **{**k, "x": ctx["anew"]})      # ("p.a gets a new String. The old one …": of p.a, on p's mark too)
-        return {"Dropped": lambda: q("drop", "old"), "IfAny": lambda: q("drop", "oldmaybe"), "Rest": lambda: q("drop", "oldrest"), "MovedOut": lambda: q("drop", "oldmoved", l=v["line"]),
+        x = ctx.get("anew")
+        if x: base, q = q, lambda *a, **k: base(*a, **{**k, "x": x})      # ("p.a gets a new String. The old one …": of p.a, on p's mark too)
+        if t == "ValueOf": return say.old_dropped(x or name(v["what"]))
+        if t == "WasEmpty": return q("drop", "oldempty")
+        return {"Dropped": lambda: say.old_dropped(x), "Then": lambda: say.old_dropped(x), "IfAny": lambda: say.old_dropped(x, "maybe"), "Rest": lambda: say.old_dropped(x, "rest"), "MovedOut": lambda: say.old_dropped(x, "moved", v["line"]),
                 "HadNone": lambda: q("drop", "oldmoved"), "PartsMoved": lambda: q("drop", "oldparts", parts=several(v["parts"])), "NoNeed": lambda: q("drop", "oldnone")}[t]()
     if t == "HoldsNow": return q("move", "now", y=n("what"), t=v["noun"], owns=v["owns"])
     if t == "OneMore": return q("move", "clone", y=n("what"), t=v["noun"])
@@ -209,40 +222,41 @@ def one(t, v, ctx):
         x, (b, w), (then, u) = n("what"), tagged(v["by"]), tagged(v["then"])
         if b == "Holders":      # ("value and rest borrow list": each its own borrow)
             ctx["several"] = (x, how, [name(h) for h in w])
-            return sum((q("holder", "lend", x=x, how=how, h=h) for h in ctx["several"][2]), [])
+            return sum((say.lent_to(x, how, h) for h in ctx["several"][2]), [])
         h = w if b == "Call" else name(w) if b in ("Holder", "Closure") else BY[b]
         ctx["lent"], ctx["who"] = x, h
         if then == "FromHere" or h is None and then == "Made": return q("holder", "from", x=x, how=how)
         if then == "Into": return q("holder", "going", x=x, how=how, f=h, by=name(u))
         if then == "For": return q("holder", "going", x=x, how=how, f=h, by=several(u))
-        k = dict(x=x, how=how, h=h or "this line")
-        if then == "OnlyHere": k.update(here=True, returns=True)
-        if then == "ResultKeeps": k.update(here=True, returns=False)
-        if then == "Keeps": k.update(keep=several(u["who"]), **until(u["until"]))
-        if then == "Lasts": k.update(until(u))
-        if then == "ForLoop": k.update(keep="the for loop")
-        return q("holder", "lend", **k)
-    if t == "LoopKeeps": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h=v["by"], keep="the for loop")
+        h = h or "this line"
+        # ("Its result isn't used after this line, so the borrow ends here": the result has it, and it is over behind this line.)
+        if then in ("OnlyHere", "ResultKeeps", "ResultOver"): return say.lent_to_call(x, how, h, then != "OnlyHere")
+        if then == "CallerGets": return say.lent_to(x, how, h) + say.goes_to_caller(x)
+        if then == "Keeps": return say.lent_to(x, how, h, until(u["until"]), several(u["who"]))
+        if then == "ForLoop": return say.lent_to_loop(x, how, h)
+        return say.lent_to(x, how, h, until(u) if then == "Lasts" else None)
+    if t == "LoopKeeps": ctx["lent"] = n("what"); return say.lent_to_loop(n("what"), how, v["by"])
     if t == "MayComeFrom": return q("until", "stretches", h=n("who"), of=several([v["what"]]), **until(v["until"])) if v["until"] else q("until", "stretches", h=n("who"), of=several([v["what"]]))
     if t == "ArmGets": return q("until", "stretches", h=n("who"), of=several([v["what"]]), l=v["line"])
     if t == "CanKeep": return q("holder", "cankeep", h=several(v["who"]), x=ctx.get("lent"))
     if t == "IfMatches": return sum((q("until", "keeps", h=x) for x in several(v["who"]).items), [])
     if t == "BorrowLasts": return q("until", "stretches", of_x=ctx.get("lent"), **until(v))
-    if t == "GoesOnInCaller": return q("holder", "back", x=ctx.get("lent"))
-    if t == "ForResult": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h="this line")
-    if t == "IfReturned": return q("holder", "back", x=n("what"))
-    if t == "CallerGetsFrom": return q("holder", "back", x=n("root"))
-    if t == "CallerGetsRef": return q("holder", "back", x=n("to"), ref="immutable")
-    if t == "ResultBorrows": return q("holder", "back", x=n("root"))
-    if t == "ResultInto": return q("holder", "back", x=n("root"), ref="immutable" if how == "immutably" else "mutable")
+    if t == "GoesOnInCaller": return say.goes_to_caller(ctx.get("lent"))
+    if t == "ForResult": ctx["lent"] = n("what"); return say.lent_to(n("what"), how, "this line")
+    if t == "IfReturned": return say.goes_to_caller(n("what"))
+    if t == "CallerGetsFrom": return say.goes_to_caller(n("root"))
+    if t == "CallerGetsRef": return say.goes_to_caller(n("to"), "immutable")
+    if t == "ResultBorrows": return say.goes_to_caller(n("root"))      # (`how` is the borrow's, not the type's: `&mut s` can come back as a `&str`)
+    if t == "ResultInto": return say.goes_to_caller(n("root"), "immutable" if how == "immutably" else "mutable")
     # ---- a borrow ends
     if t == "BorrowEnds":
-        k = dict(x=several(v["of"]), how=how, l=v["line"])
+        x = several(v["of"])
         w, u = tagged(v["why"]) if v["why"] else ("", {})
-        k["why"] = {"LastUse": "value" if u and u.get("anew") else "used", "NewValue": "new", "NewUnused": "value", "Dropped": "old" if u and u.get("old") else "gone", "OutOfScope": "gone", "LoopOver": "loop"}.get(w, "")
-        if u: k["h"] = name(u.get("of") or u.get("what"))
-        if w == "LoopOver": k["h"] = "the for loop"
-        return q("until", "ends", **k)
+        why = {"LastUse": "value" if u and u.get("anew") else "used", "NewValue": "new", "NewUnused": "value", "Dropped": "old" if u and u.get("old") else "gone", "OutOfScope": "gone", "LoopOver": "loop"}.get(w, "")
+        if w == "NoneUsed":      # (each of them had it to the end)
+            return sum((say.borrow_ends(x, how, name(h), "used", v["line"]) for h in u["of"]), [])
+        h = "the for loop" if w == "LoopOver" else name(u.get("of") or u.get("what")) if u else None
+        return say.borrow_ends(x, how, h, why, v["line"])
     if t == "OtherPathBeside": return []      # (that the lines beside it are another way's: no claim about the variable)
     if t == "SameReference":
         ctx["about"] = n("who")
@@ -253,34 +267,35 @@ def one(t, v, ctx):
         return sum((q("until", "ends", x=several([{"text": str(x), "place": None}]), how=how, l=None, why="used", h=h) for h in hs), [])
     if t == "MayEnd": return q("until", "ends", x=several(v["of"]), how=how, l=None, why="", may=True)
     if t == "NotBorrowedAfter": return q("until", "ended", x=several(v["of"]))
-    if t == "StaysBorrowed": return q("holder", "stays", x=n("what"), by=several(v["through"], not v["sure"]), sure=v["sure"])
+    if t == "StaysBorrowed": return say.stays_borrowed(n("what"), several(v["through"], not v["sure"]), v["sure"])
     if t == "Happens":
         w, u = tagged(v)
+        if w == "NoneUsed": return sum((q("reason", "unused", x=name(x)) for x in u["of"]), [])
         if w == "LastUse": return q("reason", "unused", x=name(u["of"]), anew=u["anew"])
         if w == "NewValue": return q("move", "newvalue", y=name(u["of"]))
         if w == "NewUnused": return q("reason", "unused", x=name(u["of"]), anew=True)
         if w == "Dropped": return q("drop", ("oldmaybe" if u["unsure"] else "old") if u["old"] else "stillmaybe" if u["unsure"] else "dropped", x=name(u["what"]))
-        if w == "OutOfScope": return q("drop", "scope", x=name(u["what"]))
+        if w == "OutOfScope": return say.out_of_scope(name(u["what"]))
         if w == "LoopOver": return q("path", "loopover")
         return q("path", "nobody")
     # ---- a scope ends
-    if t == "OutOfScope": return q("drop", "scope", x=n("what"))
-    if t in ("PartOutOfScope",): return q("drop", "scope", x=n("what"), z=n("whole"))
-    if t == "OnlyThisEnds": return q("drop", "scope", x=n("what")) + q("drop", "onlythis", x=n("what"))
+    if t == "OutOfScope": return say.out_of_scope(n("what"))
+    if t in ("PartOutOfScope",): return say.out_of_scope(n("what"), n("whole"))
+    if t == "OnlyThisEnds": return say.out_of_scope(n("what")) + q("drop", "onlythis", x=n("what"))
     if t == "BelongsTo": return q("reason", "behind", x=n("what"), y=v["whole"] and name(v["whole"]))
     if t == "IfScopeEnds": return q("drop", "dropped", x=n("what"), t=v["noun"], may=True)
     if t == "DroppedIfNeeded": return q("drop", "generic")
-    if t == "DroppedIfThere": return q("drop", "stillmaybe")
-    if t == "DroppedWhen": return q("drop", "dropped", t=v["noun"], when=v["when"], x=ctx.get("scope"))
+    if t == "DroppedIfThere": return say.dropped(ctx.get("scope"), state="maybe")
+    if t == "DroppedWhen": return say.dropped(ctx.get("scope"), v["noun"], when=v["when"])
     if t == "OnlyRestWhen": return q("drop", "rest", when=v["when"], x=ctx.get("scope")) + q("drop", "always", t=v["noun"], x=ctx.get("scope"))
-    if t in ("LeftDroppedWhen", "LeftDropped"): return q("drop", "rest", when=v.get("when"))
-    if t == "RestDropped": return q("drop", "rest", x=n("of"))
-    if t == "LeftDroppedIfAny": return q("drop", "leftmaybe")
+    if t in ("LeftDroppedWhen", "LeftDropped"): return say.dropped(ctx.get("scope"), state="rest", when=v.get("when"))
+    if t == "RestDropped": return say.dropped(n("of"), state="rest")
+    if t == "LeftDroppedIfAny": return say.dropped(ctx.get("scope"), state="restmaybe")
     if t == "OnlyBoxes": return q("drop", "emptybox", parts=several(v["moved"]))
-    if t == "MovedBefore": return q("drop", "before", parts=several(v["moved"]))
+    if t == "MovedBefore": return say.moved_before(parts=several(v["moved"]))
     if t == "NothingLeft": return q("drop", "nothing")
-    if t == "ItMovedOut": return q("drop", "itsmoved", l=v["line"])
-    if t == "PartMovedBefore": return q("drop", "notdropped", x=n("what"), l=v["line"])
+    if t == "ItMovedOut": return say.moved_before(ctx.get("scope"), v["line"]) if v["nothing_dropped"] else q("state", "moved", x=ctx.get("scope"), l=v["line"])
+    if t == "PartMovedBefore": return say.moved_before(n("what"), v["line"])
     if t == "NeverGetsValue": return q("move", "neverset", y=n("what"))
     if t in ("TemporaryDropped", "TemporaryEmpty", "TemporaryLeft", "TemporaryPart", "TemporaryOnly", "TemporaryMaybe", "ThisIs"):
         return q("drop", {"TemporaryDropped": "temporary", "TemporaryEmpty": "tempempty", "TemporaryLeft": "templeft", "TemporaryPart": "temppart", "TemporaryOnly": "temponly", "TemporaryMaybe": "tempmaybe", "ThisIs": "temphere"}[t], t=v["noun"], rest=v.get("rest"), when=v.get("when"))
@@ -298,7 +313,8 @@ def one(t, v, ctx):
         out, moved, sure = [], [], v["surely"]
         for l in v["ways"]:
             w, u = tagged(l)
-            if w == "MovedOut": moved.append(u.get("line"))
+            if w == "Parts" and any(tagged(m)[0] == "MovedOut" for m in v["ways"]): moved += u[1]      # ("s or a part of it may have moved on L5 or L9")
+            elif w == "MovedOut": moved.append(u.get("line"))
             elif w == "Parts" and sure and len(v["ways"]) > 1: out += q("state", "gone", x=n("what"), certain=True)      # (not the same part on every way)
             elif w == "Parts": out += q("state", "partly", x=n("what"), parts=several(u[0]) if u[0] else None, some=not sure, certain=sure)
             else: out += q("state", "none" if sure and len(v["ways"]) == 1 else "gone" if sure else "some", x=n("what"), **({"here": True} if sure else {}))
@@ -313,17 +329,19 @@ def one(t, v, ctx):
     if t == "ClosureBorrows": return q("holder", "closure", x=n("what"), how=how)
     if t == "Borrowed":
         by = several(v["by"])
-        out = q("holder", "borrowed" if v["sure"] == "Is" else "maybe", x=several(v["what"]), how=how, by=by or None)
-        return out + sum((q("holder", "also", x=several(v["what"]), how=how, by=several(m["by"]), a=m["from"], b=m["to"], some=m["from"] is None and m["to"] is None) for m in v["more"]), [])
+        out = say.borrowed(several(v["what"]), how, by, v["sure"] == "Is")
+        for m in v["more"]:
+            on, r = tagged(m["on"])
+            a, b = {"Until": (None, r), "From": (r, None), "Between": r}.get(on, (None, None))
+            out += q("holder", "also", x=several(v["what"]), how=how, by=several(m["by"]), a=a, b=b, some=on == "Perhaps")
+        return out
     if t == "Reserved": return q("state", "reserved", x=n("what"))
     if t == "Restricted":
         limit, l = tagged(v["limits"])
         during, d = tagged(v["during"])
-        k = dict(x=n("what"), during=during, dl=d if during in ("Line", "LoopOn") else None, dby=several(d) if during == "Used" else name(d) if during == "Dropped" else None)
         what = l.get("what") if isinstance(l, dict) else None
-        if limit == "NoUse": return (q("state", "limit", **{**k, "x": several(what)}) if what else []) + q("state", "limit", whole=bool(what), **k)
-        if limit == "NoMove": return q("state", "pinned", **k)
-        return q("state", "readonly", parts=what and several(what), copy=l["copy"], **k)
+        return say.limited(n("what"), {"NoUse": "nothing", "NoMove": "not move"}.get(limit, "read"), during, d if during in ("Line", "LoopOn") else None,
+                           several(d) if during == "Used" else name(d) if during == "Dropped" else None, what and several(what), copy=l.get("copy") if isinstance(l, dict) else None)
     if t == "NotUsedAnyMore": return q("reason", "unused", x=n("what"), anew=v["anew"])
     if t == "IsReference": return q("holder", "points", x=n("what"), of=several(v["to"]), into=v["into"], ref=v["noun"])
     if t == "IsBorrowing": return q("holder", "borrows", x=n("what"), t=v["noun"], **borrows(v["borrows"]))
@@ -342,7 +360,7 @@ def one(t, v, ctx):
     # ---- a mark of the page
     if t == "Barred":
         d, w = tagged(v["does"])
-        return q("path", "barred", x=n("what"), how=how, lender=n("lender"), does="BorrowedMut" if d == "Borrowed" and w["mutably"] else d, l=v["line"])
+        return say.barred(n("what"), n("lender"), how, "BorrowedMut" if d == "Borrowed" and w["mutably"] else d, v["line"])
     if t == "GuardReads": return q("path", "guardreads", x=n("what"))
     if t == "Tested": return q("path", "tested", x=n("what"))
     if t == "CallerGetsThis": return q("move", "callergets", t=v["noun"])
@@ -388,7 +406,7 @@ def sentences(text, n):
 
 def read(line, text=""):
     """All questions of one mark's `claims:` line."""
-    out, ctx, tested = [], {}, None
+    out, ctx = [], {}
     told = json.loads(line)
     for s, words in zip(told, sentences(text, len(told))):
         when, c = s.get("when"), s["claim"]
@@ -406,20 +424,27 @@ def read(line, text=""):
         heads = [h for h in heads if not re.fullmatch(r"On L\d+", h)]
         arm = any(h.startswith("In this arm") for h in heads)      # (behind the guard on this row: some of its ways)
         heads = [h for h in heads if not h.startswith("In this arm")]
-        either = tested if not when and tested else None      # ("Either way": with the condition named before it, and without it)
-        if when: tested = heads[0] if len(heads) == 1 else None
+        # ("In this arm, s gets a new String. Then the old one is dropped.": under the words of the sentence before.)
+        if t == "Old" and v == "Then" and not heads and out: heads, may = list(out[-1].heads), may or out[-1].may
         if t == "OutOfScope": ctx["scope"] = name(v["what"])
         if isinstance(v, dict) and isinstance(v.get("what"), dict) and "text" in v["what"]: ctx["about"] = name(v["what"])      # ("s owns a String. You can read and change it")
         for kind, form, k in one(t, v, ctx) + (caller(v["caller"]) if isinstance(v, dict) and "caller" in v else []):
             w = k.pop("when", None)
             if kind == "closure" and w: k["when"], w = cut(w), None      # (a test in the closure's body)
             q = Claim(kind, form, words, heads + (cut(w) if w else []), **k)
-            q.said, q.either, q.line = {"WholeOnly": "GivenBack"}.get(t, t), either if kind not in ("path", "closure") and not q.heads else None, at
+            q.said, q.either, q.line = {"WholeOnly": "GivenBack"}.get(t, t), None, at      # (a sentence without words in front holds on every way through its row, whatever the one before it was told under)
             q.may = may or k.get("may") is True and form in ("ends", "dropped") or arm
             if form in ("ends", "dropped"): q.k.pop("may", None)
             q.n, q.row = len(out), row
             out.append(q)
+    # ("s is borrowed by a, until L9 by b, perhaps also by c", "a and b keep this borrow": all who are named.)
+    for form in ("borrowed", "keeps"):
+        named = [n for c in out if c.form in (form, "also" if form == "borrowed" else form) for n in names(c.k.get("by") or c.k.get("h") or "")]
+        for c in out:
+            if c.form == form: c.k["all"] = listed(named)
+    longer = any(c.form == "cankeep" for c in out)
     for c in out:
+        if c.form == "lend" and longer: c.k["longer"] = True
         # ("When c is true, …. When c is false, …": both ways are told, so neither says "only then".)
         c.paired = len(c.heads) == 1 and any(len(d.heads) == 1 and d.heads != c.heads and test(d.heads[0]) == test(c.heads[0]) for d in out)
     return out

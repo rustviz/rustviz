@@ -44,7 +44,14 @@ fn list<T>(items: impl IntoIterator<Item = T>, f: impl FnMut(T) -> String) -> St
 }
 fn loc(l: Location) -> String { format!("[{},{}]", l.block.as_usize(), l.statement_index) }
 
-struct Cx<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx> }
+struct Cx<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    /// The places whose next step `*` goes through a `&` or a raw pointer.
+    through: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// The numbers of the named fields: "[local, path], n".
+    fields: std::cell::RefCell<std::collections::BTreeSet<String>>,
+}
 
 impl<'a, 'tcx> Cx<'a, 'tcx> {
     /// [first line, column, last line, column, comes from a macro]
@@ -63,9 +70,12 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     }
     /// [local, [step...]]: "*", ".name", "@Variant", "[n]" (constant), "[]" (any index).
     fn place(&self, p: Place<'tcx>) -> String {
-        let mut steps = vec![];
+        let mut steps: Vec<String> = vec![];
         let mut at = PlaceTy::from_ty(self.body.local_decls[p.local].ty);
         for e in p.projection {
+            if let (ProjectionElem::Deref, ty::Ref(_, _, rustc_hir::Mutability::Not) | ty::RawPtr(..)) = (e, at.ty.kind()) {
+                self.through.borrow_mut().insert(format!("[{},{}]", p.local.as_usize(), list(steps.iter(), |s| q(s))));
+            }
             steps.push(match e {
                 ProjectionElem::Deref => "*".to_string(),
                 ProjectionElem::Field(f, _) => {
@@ -83,6 +93,9 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 ProjectionElem::Subslice { .. } => "[]".to_string(),
                 _ => continue,
             });
+            if let ProjectionElem::Field(f, _) = e {
+                self.fields.borrow_mut().insert(format!("[{},{},{}]", p.local.as_usize(), list(steps.iter(), |s| q(s)), f.as_usize()));
+            }
             at = at.projection_ty(self.tcx, e);
         }
         format!("[{},{}]", p.local.as_usize(), list(steps, |s| q(&s)))
@@ -185,7 +198,7 @@ fn rustc_abi_first() -> rustc_abi::VariantIdx { rustc_abi::FIRST_VARIANT }
 
 fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx>) -> String {
     let body = &b.body;
-    let cx = Cx { tcx, body };
+    let cx = Cx { tcx, body, through: Default::default(), fields: Default::default() };
     let mut o = String::from("{");
     let _ = write!(o, "\"name\":{},\"kind\":{},\"span\":{},\"args\":{}", q(&tcx.def_path_str(def)), q(&format!("{:?}", tcx.def_kind(def))), cx.span(body.span), body.arg_count);
     let _ = write!(o, ",\"parent\":{}", q(&tcx.def_path_str(tcx.typeck_root_def_id(def.to_def_id()))));
@@ -244,6 +257,23 @@ fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx
         format!("{{\"oty\":{},\"at\":{},\"active\":{act},\"kind\":\"{kind}\",\"of\":{},\"to\":{},\"region\":{}}}",
             q(&oty.to_string()), loc(d.reserve_location()), cx.place(d.borrowed_place()), cx.place(d.assigned_place()), d.region().as_usize())
     }));
+    // The borrows rustc keeps no loan for: behind a `&` nothing could conflict with
+    // them. Their regions say how long they last all the same.
+    let mut quiet = vec![];
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        for (i, s) in data.statements.iter().enumerate() {
+            let at = Location { block: bb, statement_index: i };
+            let StatementKind::Assign(a) = &s.kind else { continue };
+            let Rvalue::Ref(r, k, p) = &a.1 else { continue };
+            let ty::ReVar(v) = r.kind() else { continue };
+            if b.borrow_set.location_map().contains_key(&at) { continue; }
+            let kind = match k { BorrowKind::Shared => "shared", BorrowKind::Fake(_) => "fake", BorrowKind::Mut { .. } => "mut" };
+            let oty = tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty);
+            quiet.push(format!("{{\"oty\":{},\"at\":{},\"active\":null,\"kind\":\"{kind}\",\"of\":{},\"to\":{},\"region\":{},\"quiet\":true}}",
+                q(&oty.to_string()), loc(at), cx.place(*p), cx.place(a.0), v.as_usize()));
+        }
+    }
+    let _ = write!(o, ",\"quiet\":[{}]", quiet.join(","));
     let out = calculate_borrows_out_of_scope_at_location(body, &b.region_inference_context, &b.borrow_set);
     let mut ends: Vec<(Location, Vec<usize>)> = out.iter().map(|(l, v)| (*l, v.iter().map(|x| x.as_usize()).collect())).collect();
     ends.sort();
@@ -262,6 +292,10 @@ fn dump<'tcx>(tcx: TyCtxt<'tcx>, def: LocalDefId, b: &BodyWithBorrowckFacts<'tcx
         if ls.len() >= all { format!("[{a},{c},null]") } else { format!("[{a},{c},{}]", list(ls, loc)) }
     }));
     let _ = write!(o, ",\"universal\":{}", list(input.universal_region.iter(), |r| usize::from(rustc_vid(*r)).to_string()));
+    // Dropping this variable needs what these regions borrow.
+    let _ = write!(o, ",\"drops\":{}", list(input.drop_of_var_derefs_origin.iter(), |(l, r)| format!("[{},{}]", l.as_usize(), usize::from(rustc_vid(*r)))));
+    let _ = write!(o, ",\"through\":[{}]", cx.through.borrow().iter().cloned().collect::<Vec<_>>().join(","));
+    let _ = write!(o, ",\"numbers\":[{}]", cx.fields.borrow().iter().cloned().collect::<Vec<_>>().join(","));
     o.push('}');
     o
 }

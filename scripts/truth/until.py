@@ -34,15 +34,27 @@ def minds(body, loan, v):
     its references point to: rustc lets the borrow end before.)"""
     key = ("minds", loan, v)
     if key not in body._flow:
-        force = body.loans_before()
-        at = [(b, i) for b in body.counted for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["p"][0] == v]
-        body._flow[key] = not at or any(loan in force.get(q, ()) for q in at)
+        rs = body.flows(body.loans[loan]["region"])
+        dropped = any(st["k"] == "drop" and st["p"][0] == v for b in body.counted for st in body.steps(b))
+        body._flow[key] = not dropped or any(l == v and x in rs for l, x in body.d.get("drops", ()))
     return body._flow[key]
 
 
 def made_before(body, l, at):
     """The point lies behind the borrow, on the very same way of the line."""
     return any(at[0] == b and at[1] > i and body.steps(b)[i]["s"][0] == body.steps(b)[min(at[1], len(body.steps(b)) - 1)]["s"][0] for b, i in body.spots[l])
+
+
+def cut(body, ls, own, line):
+    """`let old = &mut *r; r = next;`: a new value for r, while the borrow of *r is in force."""
+    force = body.loans_before()
+    return any(body.steps(b)[i]["k"] == "assign" and tup(body.steps(b)[i]["to"]) in own and any(l in force.get((b, i), ()) and l not in force.get((b, i + 1), ()) for l in ls) for b, i in on_line(body, line) if i < len(body.steps(b)))
+
+
+def leaves(J, body, ls, line):
+    """`break;`: what this way drops, and with it these borrows, it drops on this row."""
+    from .loans import end_rows
+    return bool(re.search(r"\b(break|continue|return)\b", J.p.src.clean.split("\n")[line - 1])) and all(line in end_rows(J, body, l) for l in ls)
 
 
 def told(ks): return ", ".join(sorted({n or "a hidden value" for n, _ in ks})) or "the caller"
@@ -250,7 +262,7 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
                 note = JUMP
                 continue
             return Answer(NO, f"no borrow of {x} is in force on L{line}: it ended before", cause="until")
-        if c.k["why"] == "new" and not any(l in force.get(at, ()) for l in ls for at in come if not made_before(body, l, at)):
+        if c.k["why"] == "new" and not any(l in force.get(at, ()) for l in ls for at in come if not made_before(body, l, at)) and not cut(body, ls, own, line):
             return Answer(NO, f"the borrow of {x} is made on L{line} itself and not used: no new value ends it", cause="never")
         if c.k["why"] == "new" and all(any(prefix(p, body.loans[l]["of"]) and "*" in body.loans[l]["of"][1][len(p[1]):] for p in own) for l in ls):
             continue      # (`w = &mut h;` with a borrow of *w: rustc forgets it, *w is another place now)
@@ -350,9 +362,11 @@ def lasts(J, A, c, body, line, right):
     if end in ("line", "drop"):
         # Over on this line: it was there until then, and isn't behind it.
         on = {l for l in right if any(l in force.get(at, ()) for at in entering(J.p, body, k) | on_line(body, k))}
+        # (`map.insert(&**name, i)` in a loop: rustc forgets the borrow of *name when name gets its next value; the map's type still asks for it.)
+        if not on and all(body.loans[l].get("quiet") for l in right) and any(read_on(body, n[1][0], k) and not n[1][1] and any(not body.flows(body.loans[l]["region"]).isdisjoint(body.locals[n[1][0]]["regions"]) for l in right) for n in body.names): return Answer(OK)
         if not on: return Answer(NO, f"on L{k} this borrow is over already", cause="until")
         points = J.p.points(body, k)[0]
-        if points and all(any(l in force.get(at, ()) for l in on) for at in points):
+        if points and all(any(l in force.get(at, ()) for l in on) for at in points) and not leaves(J, body, on, k):
             who = {q for l in on for at in points if l in force.get(at, ()) for q in keepers(body, l, at)}
             if any(n for n, _ in who): return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
         return Answer(OK)
@@ -391,6 +405,8 @@ def ended(J, A, loans_of, behind_shared, c, body, line):
         before = {l for at in here for l in force.get(at, ()) if l in of} | {l for l in of if any(q in here for q in body.spots[l])}
         still = {l for at in points for l in force.get(at, ()) if l in of}
         if not before and not any(on_jump(J.p, body, l, line) for l in of): return Answer(OPEN, "rustc keeps no loan for this borrow") if behind_shared(body, ps) or not of else Answer(NO, f"{x} isn't borrowed on L{line}: it ended before", cause="until")
+        # (`break;`: what this way drops, it drops on this row.)
+        if still and leaves(J, body, still, line): still = ()
         if still:
             who = {k for at in points for l in still if l in force.get(at, ()) for k in keepers(body, l, at)}
             if not any(n for n, _ in who): return Answer(OPEN, "a hidden value still keeps the borrow: it ends with the statement")
@@ -447,11 +463,21 @@ def keeps(J, A, loans_of, behind_shared, c, body, line):
     if body.holders() is None or body.too_many: return Answer(OPEN, "too many paths")
     roots = {p[0] for p in ps}
     mine = {l for ss in body.holders().values() for x in ss for q, l in x if q[0] in roots}
+    # (Never read again: nobody follows it, but it has the reference.)
+    if not mine: mine = {l for hs in body.held().values() for q, l in hs if q[0] in roots}
     if not mine:
         if not body.locals[ps[0][0]]["regions"]: return Answer(NO, f"{h} is a `{body.locals[ps[0][0]]['ety']}`: it holds no borrow", cause="holder")
         return Answer(OPEN, f"no borrow is traced into {h}")
     a = (c.k.get("mark") or ("", None))[0]
     lent = loans_of(body, J.p.find(body, a, line)[0]) if a and a != h else set()
     if not mine & lent and not any(J.spans(body, q, line) for l in mine for q in body.spots[l]): return Answer(OPEN, f"what {h} holds is borrowed on another line")
+    # ("key keeps this borrow", where the pattern gives value a part of it as well.)
+    a, b = c.k.get("mark") or ("", None)
+    if b or a == h: return Answer(OK)      # (the holder's own mark: it speaks of this one)
+    said = {re.match(r"\W*(\w+)", x)[1] for x in names(c.k.get("all") or h)}
+    here = mine & lent or mine
+    more = {n for x, p in pats for n, q, d, *_ in body.names if n not in said and row(x.at) <= d <= row(x.end - 1) and re.search(rf"\b{n}\b", p) and not q[1]
+            and any(l in here and v[0] == q[0] for at, ss in body.holders().items() for s2 in ss for v, l in s2)}
+    if more: return Answer(NO, f"{', '.join(sorted(more))} keeps this borrow too, and isn't named", cause="left out")
     return Answer(OK)
 

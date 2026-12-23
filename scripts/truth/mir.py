@@ -45,7 +45,9 @@ class Body:
         self.lo, self.hi = d["span"][0], d["span"][2]
         self.blocks, self.locals = d["blocks"], d["locals"]
         self.names = [(n["name"], tup(n["place"]), n["decl"][0], (n["scope"][0], n["scope"][2]), n["decl"][1]) for n in d["names"] if n["place"] and not n["decl"][4]]    # (`iter`, `args`: names inside macros)
-        self.loans = d["loans"]
+        self.loans = d["loans"] = d["loans"] + d.pop("quiet", [])      # (`quiet`: rustc keeps none of these; see `_quiet`)
+        self.through = {(l, tuple(p)) for l, p in d.get("through", ())}
+        self.numbers = {(l, tuple(p)): n for l, p, n in d.get("numbers", ())}
         for l in self.loans:
             l["of"], l["to"], l["at"] = tup(l["of"]), tup(l["to"]), tuple(l["at"])
         self.loan_at = {l["at"]: i for i, l in enumerate(self.loans)}
@@ -70,6 +72,7 @@ class Body:
         self._hold = None
         self.spots = [[l["at"]] for l in self.loans]      # (where a loan is made: once per copy of its block)
         self.view, self.tags, self.whole = None, None, self      # (see `fork.py`)
+        if any(l.get("quiet") and "root" not in l for l in self.loans): self._quiet()
 
     def sees(self, at):
         """The view shows this point, or the test isn't decided there yet."""
@@ -144,6 +147,125 @@ class Body:
                 if x != entry.get(n): entry[n] = x; todo.append(n)
         self._flow[key] = out
         return out
+
+    # -- borrows rustc keeps no loan for -----------------------------------
+    def _quiet(self):
+        """Behind a `&` no use could conflict with a borrow, so rustc forgets it at
+        once. Its region tells how long it lasts all the same: from here, as far as
+        the region goes, the way rustc ends its own loans."""
+        for i, l in enumerate(self.loans):
+            if not l.get("quiet"): continue
+            l["root"] = l["of"]
+            l["of"], l["thru"] = self.source_of(l["of"])
+            twin = self.guards().get(l["root"][0])
+            if twin is not None and l["root"][1][:1] == ("*",):
+                # (Read in a guard: by the pattern's name, and the place it stands for there.)
+                l["also"] = (twin, l["root"][1][1:])
+                if l["of"][0] == l["root"][0]: l["of"], l["thru"] = l["also"], self.thru(l["also"])
+                # (`A(x, _) | B(_, x) if x.is_empty()`: one place for each pattern.)
+                l["more"] = [(q, self.thru(q) | {i - 1 + len(p[1]) for i in self.thru(l["root"]) if i}) for st in self._flow["puts"].get(l["root"][0], ()) if st["k"] == "assign" and not st["to"][1] and st["v"]["r"] == "ref"
+                             for p in [tup(st["v"]["p"])] for q in [(p[0], p[1] + l["root"][1][1:])]]
+            for q in self.run_out(l["region"], l["at"]): self.ends[q] = [*self.ends.get(q, ()), i]
+        self.d["loan_ends"] = [[p, v] for p, v in self.ends.items()]
+
+    def source_of(self, p):
+        """`*_7` with `_7 = copy *w` is `**w`: the place without rustc's own helpers,
+        and which of its steps go through a `&` or a raw pointer."""
+        thru = self.thru(p)
+        if "puts" not in self._flow:
+            puts = self._flow["puts"] = collections.defaultdict(list)
+            for b in range(len(self.blocks)):
+                for st in self.steps(b):
+                    if st.get("to"): puts[st["to"][0]].append(st)
+            self._flow["user"] = {q[0] for _, q, *_ in self.names}
+        for _ in range(12):
+            got = self._flow["puts"].get(p[0], ())
+            if p[0] <= self.args or len(got) != 1 or got[0]["k"] != "assign" or got[0]["to"][1]: break
+            v = got[0]["v"]
+            if p[0] in self._flow["user"] and p[0] not in self.guards(): break
+            if v["r"] in ("use", "cast") and v["ops"][0][0] != "const": q, rest = tup(v["ops"][0][1]), p[1]
+            elif v["r"] == "ref" and p[1][:1] == ("*",): q, rest = tup(v["p"]), p[1][1:]
+            else: break
+            n = len(p[1]) - len(rest)
+            thru = self.thru(q) | {i - n + len(q[1]) for i in thru if i >= n}
+            p = (q[0], q[1] + rest)
+        return p, thru
+
+    def thru(self, p):
+        """Which steps of this place go through a `&` or a raw pointer."""
+        return {i for i, e in enumerate(p[1]) if e == "*" and (p[0], p[1][:i]) in self.through}
+
+    def for_guard(self, l):
+        """A guard reads a pattern's variable through a reference rustc makes for it,
+        under the variable's own name: nothing the program borrows."""
+        return not l["to"][1] and l["to"][0] in self.guards()
+
+    def guards(self):
+        """{such a reference: the variable it reads}: of two of one name and place, the one that points to the other's type."""
+        if "guards" not in self._flow:
+            by = collections.defaultdict(set)
+            for n, q, line, _, col in self.names:
+                if not q[1]: by[n, line, col].add(q[0])
+            ty = lambda v: re.sub(r"'\{erased\} ", "", self.locals[v]["ety"])
+            self._flow["guards"] = {g: v for vs in by.values() for g in vs for v in vs if v != g and ty(g) == "&" + ty(v)}
+        return self._flow["guards"]
+
+    def lends(self, l, p):
+        """This loan is one of place p: of the place, a part of it, or all it is in.
+        `**w` is no part of `*w` where the step between goes through a `&`: the
+        borrow is of something `*w` only leads to."""
+        for q, thru in [(l["also"], self.thru(l["also"])), *l.get("more", ())] if "also" in l else ():
+            if overlap(q, p) and not any(i >= len(p[1]) for i in thru) and not any(i >= len(q[1]) for i in self.thru(p)): return True
+        if not overlap(l["of"], p): return False
+        n, m = len(p[1]), len(l["of"][1])
+        if n <= m: return not any(i >= n for i in l.get("thru", ()))
+        return not any(i >= m for i in self.thru(p))
+
+    def region_points(self, r):
+        """The points in this region, as rustc finds them: where a variable is still
+        read, or dropped, whose type has a region it flows into. None: all."""
+        rs = self.flows(r)
+        if not rs.isdisjoint(self.d.get("universal", ())): return None
+        key = ("region", frozenset(rs))
+        if key not in self._flow:
+            read, needs = self.live_before(True, False), collections.defaultdict(set)
+            for l, x in self.d.get("drops", ()): needs[l].add(x)
+            mine = {v for v, l in enumerate(self.locals) if not rs.isdisjoint(l["regions"])}
+            out = {q for q, vs in read.items() if not mine.isdisjoint(vs)}
+            for v in needs:
+                if not rs.isdisjoint(needs[v]): out |= self._until_dropped(v)
+            self._flow[key] = out
+        return self._flow[key]
+
+    def _until_dropped(self, v):
+        """Where v has a value that is dropped further down."""
+        if ("dropped", v) in self._flow: return self._flow["dropped", v]
+        has = {q for q, ss in self.status((v, ()), True).items() if any(s[0] == "init" for s in ss)}
+        todo = [(b, i) for b in self.counted for i, st in enumerate(self.steps(b)) if st["k"] == "drop" and st["p"][0] == v]
+        back, seen = collections.defaultdict(list), set()
+        for b in self.counted:
+            for n in self.edges(b, True): back[n].append(b)
+        while todo:
+            q = todo.pop()
+            if q in seen or q not in has: continue
+            seen.add(q)
+            for p in [(q[0], q[1] - 1)] if q[1] else [(b, len(self.steps(b)) - 1) for b in back[q[0]]]:
+                if v not in self._uses(self.steps(p[0])[p[1]])[1]: todo.append(p)
+        self._flow["dropped", v] = seen
+        return seen
+
+    def run_out(self, r, at):
+        """Where a borrow of this region, made at `at`, is over: the first points outside."""
+        inside = self.region_points(r)
+        if inside is None: return []
+        out, seen, todo = set(), set(), [at]
+        while todo:
+            b, i = todo.pop()
+            for q in [(b, i + 1)] if i + 1 < len(self.steps(b)) else [(n, 0) for n in self.edges(b, True)]:
+                if q in seen or q in out: continue
+                if q in inside: seen.add(q); todo.append(q)
+                else: out.add(q)
+        return sorted(out)
 
     def _after_loans(self, s, st, at):
         s = set(s)
@@ -298,6 +420,24 @@ class Body:
                 p = index_free(tup(o[1]))
                 if "*" not in p[1] and "[]" not in p[1]: s = {(h, l) for h, l in s if not prefix(p, h)}
         return s
+
+    def held(self):
+        """(block, index) -> {((local, path), loan)}: the references a variable can
+        have there, on one way or another, also if nothing reads it again."""
+        if "held" in self._flow: return self._flow["held"]
+        entry, out, todo = {0: frozenset()}, {}, [0]
+        while todo:
+            b = todo.pop()
+            s = entry[b]
+            for i, st in enumerate(self.steps(b)):
+                out[b, i] = s
+                s = frozenset(self._step(s, st, (b, i)))
+            out[b, len(self.steps(b))] = s
+            for n in self.edges(b):
+                x = s | entry.get(n, frozenset())
+                if x != entry.get(n): entry[n] = x; todo.append(n)
+        self._flow["held"] = out
+        return out
 
     def holders(self):
         """(block, index) -> set of states, one per kind of path; None: too many.

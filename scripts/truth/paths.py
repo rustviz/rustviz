@@ -178,16 +178,36 @@ def _barred(J, A, c, body, line):
         if arm and not (arm[0] <= J.p.src.starts[lane[0] - 1] < arm[1] or arm[0] < (lambda o: o + len(J.p.src.clean[o:]) - len(J.p.src.clean[o:].lstrip()))(J.p.src.starts[lane[1] - 1]) < arm[1]): return Answer(OPEN, "beside rows of another way")
         # (`if c { break 'a s; }` on its first row: the lane is that of the way that leaves.)
         if lane[0] == line and lane[1] > line + 1 and re.search(r"\{[^{}]*\b(return|break|continue)\b[^{}]*\}", J.p.src.clean[J.p.src.offset(line):J.p.src.starts[line] if line < len(J.p.src.starts) else None]): return Answer(OPEN, "beside rows of another way")
+    # ("the mutable borrow of s", which x has only immutably.)
+    if c.k.get("how") and c.k.get("lender"):
+        from .verdict import loans_of
+        ps, to = J.p.find(body, c.k["lender"], line)[0] or [], {r for p in J.p.find(body, x, line)[0] or [] for r in body.locals[p[0]]["regions"]}
+        has = lambda how: any(not body.flows(body.loans[n]["region"]).isdisjoint(to) for n in loans_of(body, ps, how))
+        if has(None) and not has(c.k["how"]): return Answer(NO, f"{x} has no borrow of {c.k['lender']} that is made {c.k['how']}", cause="how")
     text = J.spelled(body, x, line)
     if not text: return Answer(OPEN, "no use of it fits here")
     got = J.asked_all((line, f"let _ = &{text};"))
     if got is None: return Answer(OPEN, "no use of it fits here")
     here, rest = got
+    if not here and not rest and l == line and not lane:
+        # (`if c { break 'a s; }`, `} else {`: s goes with the way that leaves; the use rustc was asked about stands on the other.)
+        gone = [((b, i), (st["l"], ()) if st["k"] == "dead" else tup(st["p"])) for b, i in until.on_line(body, line, True) for st in [body.steps(b)[i]] if st["k"] in ("dead", "drop") and any((st["l"] if st["k"] == "dead" else st["p"][0]) == q[0] for q in J.p.find(body, c.k["lender"], line)[0] or [])]
+        gone += [((b, i), tup(p)) for (b, i), st in moves.steps(body, line) for m, p in moves.operands(st) if m == "move" and any(overlap(tup(p), q) for q in J.p.find(body, c.k["lender"], line)[0] or [])]
+        ls = {n for n, ln in enumerate(body.loans) for at, p in gone if overlap(ln["of"], p)}
+        hs = {p[0] for p in J.p.find(body, x, line)[0] or []}
+        on = until.after(body, [(b, i + 1) for (b, i), _ in gone], False)
+        if ls and not on & set(J.p.points(body, line)[0]) and any(not body.flows(body.loans[n]["region"]).isdisjoint(body.locals[h]["regions"]) for n in ls for h in hs): return Answer(OK)
+        if gone and not on & set(J.p.points(body, line)[0]): return Answer(OPEN, "told of the way that leaves here")
     if not here and not rest: return Answer(NO, f"rustc accepts `let _ = &{text};` behind L{line}", "asked", "state")
     if not rest: return Answer(OPEN, f"rustc refuses it for another reason ({', '.join(here)})")
     bad = _bars(J, A, c, body, line, l)
     if bad: return bad
     if any(r == l for _, r in rest): return Answer(OK, "", "asked")
+    # (E0597, "borrowed value does not live long enough", stands where it is borrowed: does it go on L7?)
+    lent = {ln["of"][0] for ln in body.loans for e, r in rest if e in ("E0597", "E0716") for b, i in body.spots[body.loans.index(ln)] if body.steps(b)[i]["s"][0] <= r <= body.steps(b)[i]["s"][2]}
+    if any(st["k"] in ("dead", "drop") and (st["l"] if st["k"] == "dead" else st["p"][0]) in lent for b, i in until.on_line(body, l, True) for st in [body.steps(b)[i]]): return Answer(OK, "", "asked")
+    # (`let Some(x) = o else {⏎ … };`: told where it ends.)
+    if any(lo[0] <= r <= hi[0] and l in (n, hi[0]) for lo, hi, n in body.lets for _, r in rest): return Answer(OK, "", "asked")
     # (A longer statement: told where it begins or ends.)
     if any(st["s"][0] <= l <= st["s"][2] and st["s"][0] <= r <= st["s"][2] for _, r in rest for b in body.real for st in body.steps(b) if st["k"] == "call" or st["k"] == "assign" and st["v"]["r"] in ("agg", "ref")): return Answer(OK, "", "asked")
     return Answer(NO, f"rustc refuses it for what L{rest[0][1]} does", "asked", "place")
@@ -199,7 +219,7 @@ def _bars(J, A, c, body, line, l):
     lender, want, how = c.k.get("lender"), c.k.get("does"), c.k.get("how")
     ps = lender and J.p.find(body, lender, l)[0]
     if not ps: return None
-    kinds = {x["kind"] for x in body.loans if any(overlap(index_free(tup(x["of"])), index_free(p)) for p in ps)}
+    kinds = {x["kind"] for x in body.loans if not x.get("quiet") and any(overlap(index_free(tup(x["of"])), index_free(p)) for p in ps)}
     if how and kinds and ("mut" if how == "mutably" else "shared") not in kinds: return Answer(NO, f"{lender} is never borrowed {how}", cause="how")
     got = set().union(*[does(J, body, ps, st) for _, st in moves.steps(body, l, every=True)], set())
     drops = {"Dropped"} if any(st["k"] in ("drop", "dead") and l in (st["s"][0], st["s"][2]) and any(p[0] == (st["p"][0] if st["k"] == "drop" else st["l"]) for p in ps) for b in body.real for st in body.steps(b)) else set()

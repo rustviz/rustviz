@@ -173,11 +173,12 @@ class Way:
     def __init__(self, test, yes, no, with_, without, steps=None, loop=False):
         self.test, self.yes, self.no, self.with_, self.without, self.steps, self.loop = test, yes, no, frozenset(with_), without and frozenset(without), steps, loop
         self.count = None      # (the passes of a loop told apart: the loop's kind)
-        self.guard = None      # (where a match arm's `if` stands: its answer is the branch itself)
+        self.guard = None      # (where a match arm's `if` stands, and which of its parts is meant: its answer is the branch itself)
+        self.past = ()      # ("When a is true and b is true": where the tests before the last one stand)
 
-    def key(self): return (self.test, tuple(self.yes), tuple(self.no), self.steps, self.loop, self.count)
+    def key(self): return (self.test, tuple(self.yes), tuple(self.no), self.steps, self.loop, self.count, self.guard, self.past)
 
-    def turned(self): w = Way(self.test, self.yes, self.no, self.without, self.with_, self.steps, self.loop); w.guard, w.count = self.guard, self.count; return w
+    def turned(self): w = Way(self.test, self.yes, self.no, self.without, self.with_, self.steps, self.loop); w.guard, w.count, w.past = self.guard, self.count, self.past; return w
 
 
 def ways(prog, body, head, line, own=None):
@@ -217,6 +218,8 @@ def ways(prog, body, head, line, own=None):
         near_ = [x for x in here if x.kind in ("if", "while") and row(x.at) <= line]
         near_.sort(key=lambda x: (row(x.at) <= line < row(x.end - 1), row(x.end - 1) if row(x.end - 1) <= line else 0, x.at), reverse=True)
         return [whole(x, m[1] == "true") for x in near_[:3]]
+    m = re.fullmatch(r"on the (?:path|way) that skips L(\d+)(?: to L(\d+))?", h, re.I)
+    if m: return _skips(src, here, int(m[1]), int(m[2] or m[1]), whole, operand, arm)
     m = re.fullmatch(r"when the guard lets it through", h)
     if m: return [_guarded(x, i, True) for x in here for i, a in enumerate(x.arms) if a[2] and row(a[0]) <= line <= row(a[2][1])]
     m = re.fullmatch(r"when the loop(?: on L(\d+))? (runs|doesn’t run)|on (the first|a later) pass|for the first time", h)
@@ -285,14 +288,25 @@ def ways(prog, body, head, line, own=None):
         for x in sorted(cond, key=near):
             if row(x.at) > line and row(x.at) > (own or line): continue
             if same(m[1], src.text[x.ops[0][0]:x.ops[-1][1]]): out.append(whole(x, yes))
-            else: out += [operand(x, k, yes) for k, o in enumerate(x.ops) if not o[2] and same(m[1], o[3])]
+            else:
+                out += [operand(x, k, yes) for k, o in enumerate(x.ops) if not o[2] and same(m[1], o[3])]
+                # (`&& !task.is_empty()`: "when task.is_empty() is true")
+                out += [operand(x, k, not yes) for k, o in enumerate(x.ops) if not o[2] and o[3].startswith("!") and same(m[1], o[3][1:])]
         for x in sorted((x for x in here if x.kind in ("and", "or")), key=near):
             w = Way((x.ops[0][0], x.at), (x.body,), (), "Y", "O")
             if same(m[1], x.ops[0][3]): out.append(w if yes == (x.kind == "and") else w.turned())
         for x in sorted((x for x in here if x.arms), key=near):
             for i, a in enumerate(x.arms):
                 if a[2] and same(m[1], src.text[a[2][0]:a[2][1]]): out.append(_guarded(x, i, yes))
-        return out[:1]
+                elif a[2] and same("!" + m[1], src.text[a[2][0]:a[2][1]]): out.append(_guarded(x, i, not yes))
+                else:
+                    # (`Some(s) if a && !b`: "when b is false")
+                    for k, (lo_, hi_) in enumerate(_parts(src, a[2])[1] if a[2] else ()):
+                        if same(m[1], src.text[lo_:hi_]): out.append(_guarded(x, i, yes, k))
+                        elif same("!" + m[1], src.text[lo_:hi_]): out.append(_guarded(x, i, not yes, k))
+        # (`if r.is_empty() { … if r.is_empty() {`: the words fit both; the one that bears the sentence out is meant.)
+        twice = [w for w in out[1:] if w.with_ == out[0].with_ and same(m[1], src.text[w.test[0]:w.test[1]].strip().removeprefix("if").strip())]
+        return out[:1] + twice[:1] or _both(prog, body, h, line, own)
     m = re.fullmatch(r"when (.+?) (matches|doesn’t match)(?: (.+?))??(?: on L(\d+))?", h, re.S)
     if m:
         yes = m[2] == "matches"
@@ -300,7 +314,9 @@ def ways(prog, body, head, line, own=None):
             if m[4] and row(x.at) != int(m[4]): continue
             for k, o in enumerate(x.ops):
                 if o[2] and (m[3] and same(m[3], o[2]) and same(m[1], o[3]) or not m[3] and same(m[1], o[2])): out.append(operand(x, k, yes))
-        return out[:1]
+                # ("When a > 2 is true and &o doesn’t match Some(x)": the second part is reached, and says no.)
+                elif k and o[2] and m[3] and same(m[3], o[2]) and same(m[1], " and ".join([p[3] + " is true" if not p[2] else f"{p[3]} matches {p[2]}" for p in x.ops[:k]] + [o[3]])): out.append(operand(x, k, yes))
+        return out[:1] or _both(prog, body, h, line, own)
     loops = [x for x in here if x.kind in ("for", "while", "loop")]
     if h == "on each pass":
         return [Way((x.at, x.body[0]), (x.body,), (), "Y", None, loop=True) for x in sorted(loops, key=lambda x: (not (row(x.at) <= line <= row(x.end - 1)), -x.at))][:1]
@@ -310,14 +326,69 @@ def ways(prog, body, head, line, own=None):
             return (0 if r == line else 1 if e == line else 2 if r <= line <= e else 3 if e < line else 4, -x.at)
         return [Way((x.at, x.body[0]), (x.body,), (), "O" if h == "after the last pass" else "OB", None, loop=True) for x in sorted(loops, key=key) if x.kind != "loop" or h == "after the loop"][:2]
     m = re.fullmatch(r"when (?:(.+))?\? (succeeds|returns early)", h, re.S)
-    if m: return _question(prog, body, m[1], m[2] == "succeeds", line)
+    if m: return _question(prog, body, m[1], m[2] == "succeeds", line) or _both(prog, body, h, line, own)
     return []
 
 
-def _guarded(x, i, yes):
+def _skips(src, here, a, b, whole, operand, arm):
+    """"On the path that skips L10 to L12": past the arms, or the body, that stand on these rows."""
+    row = lambda o: src.clean.count("\n", 0, o) + 1
+    def rows(leg):
+        """The rows of its code, without those of its braces."""
+        lo, hi = row(leg[0]), row(leg[1] - 1)
+        # (`} else if … {`: that row is a way past the first body too.)
+        if lo < hi: lo += 1; hi -= 1
+        while lo < hi and not re.search(r"\w", src.clean.split("\n")[hi - 1]): hi -= 1
+        return lo, hi
+    for x in sorted(here, key=lambda x: x.end - x.at):
+        if x.kind in ("and", "or") or not row(x.at) <= a <= b <= row(x.end - 1): continue
+        if x.arms:
+            picks = {i for i, y in enumerate(x.arms) if a <= rows(y[3])[0] and rows(y[3])[1] <= b}
+            if picks and len(picks) < len(x.arms) and a in {row(x.arms[min(picks)][0]), rows(x.arms[min(picks)][3])[0]}: return [arm(x, picks, False)]
+            continue
+        lo, hi = rows(x.body)
+        if a <= lo <= hi <= b and x.kind in ("for", "while", "loop"): return [Way((x.at, x.body[0]), (x.body,), (), "OB", None, loop=True)]      # (the way that leaves the loop)
+        if a <= lo <= hi <= b and (x.other is None or not a <= rows(x.other)[0] <= b): return [operand(x, 0, True) if x.kind == "else" else whole(x, False)]
+        if x.other and not a <= lo <= hi <= b and a <= rows(x.other)[0] and rows(x.other)[1] <= b: return [whole(x, True)]
+    return []
+
+
+def _both(prog, body, h, line, own):
+    """"When c is true and n > 3 is false": the last test, which is only come to when
+    the ones before it have come out as told."""
+    said = r".+(?: is true| is false| succeeds|(?: matches| doesn’t match)(?: .+)?)"
+    for m in reversed(list(re.finditer(" and ", h))):
+        left, right = h[:m.start()], "when " + h[m.end():]
+        if not re.fullmatch("when " + said, left, re.S) or not re.fullmatch("when " + said, right, re.S): continue
+        first, last = ways(prog, body, left, line, own), ways(prog, body, right, line, own)
+        if not first or not last or last[0].test[0] < first[0].test[0]: continue
+        w = last[0].turned().turned()
+        if w.with_ == {"N", "O"} and w.test[0] != first[0].test[0]:
+            # (Not come to at all is no answer. Without an `else`, "no" goes on behind the inner test.)
+            on = next((b for a, b in first[0].yes if a <= w.test[0] < b), None) if w.yes and not w.no else None
+            if on and re.search(r"\w", prog.src.clean[w.yes[-1][1]:on - 1]): w.no = ((w.yes[-1][1], on - 1),)
+            if w.no: w.with_, w.without = frozenset("N"), frozenset("YO")
+        w.past = (*first[0].past, first[0].test[0])
+        return [w]
+    return []
+
+
+def _parts(src, span):
+    """The parts of a guard: ("&&" or "||" or None, [(from, to)])."""
+    t, (i, hi) = src.clean, span[:2]
+    close, lo, out, ops = {a: b for a, b, _ in src.blocks}, i, [], set()
+    while i < hi:
+        if t[i:i + 2] in ("&&", "||") and t[lo:i].strip(): out.append((lo, i)); ops.add(t[i:i + 2]); i += 2; lo = i
+        else: i = close[i] + 1 if i in close else i + 1
+    out = [(a + len(t[a:b]) - len(t[a:b].lstrip()), a + len(t[a:b].rstrip())) for a, b in out + [(lo, hi)]]
+    # (`a && b || c`, `if let`: only as a whole)
+    return (None, []) if len(ops) != 1 or any(re.match(r"let\b", t[a:b]) for a, b in out) else (ops.pop(), out)
+
+
+def _guarded(x, i, yes, part=None):
     a = x.arms[i]
     w = Way((x.at, a[3][0]), (a[3],), tuple(b[3] for j, b in enumerate(x.arms) if j != i), "Y", "N")
-    w.guard = a[2][:2]
+    w.guard = (*a[2][:2], part)
     return w if yes else w.turned()
 
 
@@ -392,11 +463,26 @@ def unfold(prog, body, way):
         ask = (way.guard[0] + len(said) - len(said.lstrip()), way.guard[0] + len(said.rstrip()))
     asked = {}      # block that asks the guard -> {next block: outcome}
     if way.guard:
+        # {where a part of it stands: (outcome if true, if false)}; None: the next part is asked.
+        op, parts = _parts(prog.src, way.guard)
+        k = way.guard[2]
+        if not parts: tells = {ask: ("Y", "N")}
+        else:
+            tells = {}
+            for j, p in enumerate(parts):
+                end = j == len(parts) - 1
+                if k is None: tells[p] = ("Y" if end else None, "N") if op == "&&" else ("Y", "N" if end else None)
+                elif j == k: tells[p] = ("Y", "N")
+                elif j < k: tells[p] = (None, "O") if op == "&&" else ("O", None)
+        # (`!b`: rustc asks b and changes the sides.)
+        for (a, z), (y, n) in list(tells.items()):
+            while prog.src.clean[a] == "!": a += 1; y, n = n, y; tells[a, z] = (y, n)
         for b in range(len(body.blocks)):
             t = body.blocks[b]["t"]
-            if t["k"] == "switch" and len(t["next"]) == 2 and [str(v) for v, _ in t["vals"]] == ["0"] and (prog.src.offset(*t["s"][:2]), prog.src.offset(*t["s"][2:4])) == ask:
+            said = t["k"] == "switch" and len(t["next"]) == 2 and [str(v) for v, _ in t["vals"]] == ["0"] and tells.get((prog.src.offset(*t["s"][:2]), prog.src.offset(*t["s"][2:4])))
+            if said:
                 no = t["vals"][0][1]
-                asked[b] = {n: "N" if n == no else "Y" for n in t["next"]}
+                asked[b] = {n: x for n in t["next"] for x in [said[n == no]] if x}
     if not way.steps and not way.guard:
         # (`if c { continue; }`: the way of a block without a step of its own.)
         for b in body.real:

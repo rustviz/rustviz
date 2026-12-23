@@ -51,6 +51,12 @@ class Page:
 
     def fn(self, n): return next((b for b in self.src.around(n) if b[2] == "fn"), None)
 
+    def namesake(self, name, n):
+        """Another variable of this function with that name: "key from L13" for "key from L21"."""
+        m = re.fullmatch(r"([a-z_]\w*) from L(\d+)", name) if isinstance(name, str) else None
+        rows = {int(l) for x in self.items for a in ("x", "y", "h", "by") if isinstance(x[3].k.get(a), str) and self.fn(x[1][1]) == self.fn(n) for l in re.findall(rf"\b{m[1]} from L(\d+)", x[3].k[a])} - {int(m[2])} if m else ()
+        return claims.Name(f"{m[1]} from L{self.rng.choice(sorted(rows))}") if rows else None
+
     def around(self, n):
         """The variables of this function that have marks above this row."""
         f = self.fn(n)
@@ -87,6 +93,8 @@ class Page:
             if f == "borrowed":
                 if plain(k.get("by")) and spare: put(x, "other holder", by=listed(rng.choice(spare)))
                 put(x, "how", how=FLIP[k["how"]])
+                all_ = claims.names(k.get("by") or "")
+                if len(all_) > 1 and k.get("all") and len(claims.names(k["all"])) == len(all_) and all(map(plain, all_)): v = rng.choice(all_); put(x, "a holder left out", by=listed(v), all=listed(v))
             if f in ("points", "borrows") and k.get("of") and len(claims.names(k["of"])) == 1 and plain(k["of"]) and spare: put(x, "other target", of=listed(rng.choice(spare)), more=None)
             if f == "value" and plain(k["x"]) and all(k["x"] in self.free[r] for r in range(w[1], max(w[2], w[1] + 1))):
                 put(x, "usable", kind="state", form=rng.choice(["moved", "gone", "none", "limit"]), t=None, owns=None)
@@ -123,6 +131,8 @@ class Page:
             k, f = c.k, c.form
             if f == "lend":
                 put(x, "how", how=FLIP[k["how"]])
+                # (`let r = pick(&v);`: "pick borrows v until it returns".)
+                if k.get("keep") and plain(k["keep"]) and k.get("h") and not isinstance(k["h"], claims.Name): put(x, "over when the call returns", keep=None, end=None, end_of=None, end_line=None, here=True, returns=True)
                 if isinstance(k.get("h"), claims.Name) and plain(k["h"]):
                     spare = sorted(self.free[w[1]] - set(re.findall(r"\w+", c.sentence)))
                     if spare: v = rng.choice(spare); put(x, "other holder", h=claims.Name(v), keep=k.get("keep") and listed(v))
@@ -139,6 +149,9 @@ class Page:
                         put(x, "ends too early", kind="until", form="ends", h=claims.Name(h), why="used", keep=None, end=None)
                         put(x, "ends too early", kind="until", form="ended", keep=None, end=None, h=None, how=None)
                 if not k.get("here") and k.get("end") == "use" and k.get("end_line", 0) > w[1] and self.same_way(w[1], k["end_line"]): put(x, "only here", here=True, end=None, keep=None)
+            other = self.namesake(k.get("x") or "", w[1])
+            if f == "lend" and other: put(x, "wrong one of two of a name", x=other)
+            if f == "keeps" and k.get("all") and len(claims.names(k["all"])) > 1: v = claims.names(k["all"])[0]; put(x, "a holder left out", h=v, all=listed(v))
             if f == "ends":
                 if k["why"] == "used": put(x, "new value", why="new")
                 put(x, "how", how=FLIP[k["how"]])
@@ -164,6 +177,10 @@ class Page:
             i, w, lm, c, n = x
             k, f, said = c.k, c.form, set(re.findall(r"\w+", c.sentence))
             if c.kind == "move":
+                other = self.namesake(k.get("y") or "", w[1])
+                if other and f in ("moves", "result", "inside"): put(x, "wrong one of two of a name", y=other)
+                # (`let m = n;` with numbers: "m borrows n".)
+                if f == "moves" and k.get("how") == "copied" and plain(k.get("y")) and plain(k.get("x")): put(x, "borrows for copied", kind="holder", form="lend", how="immutably", h=claims.Name(k["y"]), y=None, t=None, why=None)
                 if f in ("moves", "inside", "next", "building") and k.get("how") in ("moves", "copied"): put(x, "copied for moved" if k["how"] == "moves" else "moved for copied", how={"moves": "copied", "copied": "moves"}[k["how"]])
                 if f in ("moves", "result", "inside") and plain(k.get("y")) and k.get("why", "to") == "to":
                     spare = [v for v in self.around(w[1]) if v not in said and v != k["y"] and not re.search(rf"\b{v}\b", src.rows[w[1] - 1])]

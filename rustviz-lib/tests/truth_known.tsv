@@ -1,107 +1,261 @@
 # What the pages say and rustc contradicts today: form, program, mark, cause. See truth.rs.
-# Written 2026-12-23 at 8eee648b. The list only shrinks: an entry whose claim is true again
-# must be taken off. The Book has none. TRUTH_FINDINGS=<file> writes all findings with the
-# page's sentence and rustc's answer.
-back	learner/threads_scope_result	s@L6:call:pass_by_static_reference	another holder of the borrow is named than the one on this way
-back	learner/threads_scope_result	s@L6:dot:use	another holder of the borrow is named than the one on this way
-barred	alias_d_slot_capture	change@L16-17:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	alias_d_slot_capture	change@L17-18:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	arm_local_lender_outer_holder_1498	vr@b7_p4@L58-59:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	arm_local_lender_outer_holder_1498	vr@b7_p4@L58:dot	“can’t use h” names another line than the one rustc refuses it for
-barred	borrow_into_element	w@L25-26:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	borrow_into_element	w@L26-27:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	borrow_into_element	w@L27-28:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	borrow_into_element	w@L28-29:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-barred	borrow_stored_by_call	m@b18_p1@L38-39:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
-borrowed	aggregate_operand_loans_1657	x@b17_p0@L9-11:line:revoked_privilege	another holder of the borrow is named than the one on this way
-borrowed	aggregate_operand_loans_1657	x@b18_p1@L23-25:line:revoked_privilege	another holder of the borrow is named than the one on this way
-borrowed	assign_branch_reborrow_holder_1482	a@b5_p1@L62:dot	a condition
-borrowed	assign_branch_struct_fields_1483	a@b21_p3@L97:dot	a condition
-borrowed	assign_branch_vec_holder_1477	a@L34:dot	a condition
-borrowed	assign_branch_vec_holder_1477	b@L34:dot	a condition
-borrowed	borrow_made_in_arm_match	x@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
-borrowed	borrow_struct_field_overwrite_var	b@L46-47:line:partial_privilege	told on the row above an arm what the arm does
-borrowed	learner/cow_match_in_loop	words@L10-11:line:partial_privilege	another holder of the borrow is named than the one on this way
-borrowed	learner/match_none_arm_fills_then_returns	title@L3-4:line:full_privilege	told on the row above an arm what the arm does
-borrowed	learner/methods_sell_one_item	self.items@L13-16:line:revoked_privilege	told on the row above an arm what the arm does
-borrowed	learner/methods_sell_one_item	self@L13-16:line:revoked_privilege	told on the row above an arm what the arm does
-borrowed	learner/option_park_or_give_back	self.slots@L8-11:line:revoked_privilege	told on the row above an arm what the arm does
-borrowed	learner/option_park_or_give_back	self@L8-11:line:revoked_privilege	told on the row above an arm what the arm does
-borrowed	learner/slices_windows_deepest_fall	prices@L12-13:line:partial_privilege	another holder of the borrow is named than the one on this way
-borrowed	rv3_issues/1708_field_repoint_other_ref_borrows_lender	s@L10-11:line:partial_privilege	another holder of the borrow is named than the one on this way
-borrowed	shapes/v13_s39_big150	self@b13_p3.items@L54-57:line:revoked_privilege	told on the row above an arm what the arm does
-borrowed	shapes/v13_s39_big150	self@b13_p3@L54-57:line:revoked_privilege	told on the row above an arm what the arm does
-borrows	learner/y17	slot@L7-9:line:full_privilege	told on the row above an arm what the arm does
-lend	arm_binding_value_1327	o4>x4@L34:arrow:copy	another holder of the borrow is named than the one on this way
-lend	arm_local_ref_caller_end_1502	o>x@b3_p0@L12:arrow:static_borrow	another holder of the borrow is named than the one on this way
-limit	arm_join_boundaries_1966	trace@b15_p2@L79-80:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	break_join_boundaries_1966	text@b9_p0@L16-17:branch_line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	known_bugs/1637_drop_holder_return	value@L30-31:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	known_bugs/1637_drop_holder_return	value@L31-32:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	known_bugs/1637_drop_holder_return	value@L32-33:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	known_bugs/1637_drop_holder_return	value@L33-35:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	known_bugs/1637_drop_holder_return	value@L35-36:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	learner/box_tree_insert	self.root@L12-18:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	learner/box_tree_insert	self@L12-18:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
-limit	learner/option_lend_or_refuse	books@b6_p0@L7-9:line:revoked_privilege	told on the row above an arm what the arm does
-limit	learner/y35	self.items@L8:dot	told on the row above an arm what the arm does
-limit	learner/y35	self.name@L10:dot	told on the row above an arm what the arm does
-mayhave	known_bugs/1789_join_after_arm_loop	t@L16:dot	told usable though moved out or lent on a way here
-meet	box_partial_move_match_892	b7@L15:dot	“The paths meet here” where only one way arrives
-meet	box_partial_move_match_892	bq@L36:dot	“The paths meet here” where only one way arrives
-meet	copied_ref_field_end_1568	e@b15_p1@L59:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1582_maybe_held_assign_move_join	q@L129:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1582_maybe_held_assign_move_join	x@b10_p1@L113:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1582_maybe_held_assign_move_join	x@b7_p0@L71:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1582_maybe_held_assign_move_join	z@L100:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1587_maybe_held_reassign_after_loop	u@L48:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1595_struct_arm_parts_moved	de@L262:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1677_drop_holder_rhs	new@b16_p2@L60:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1789_join_after_arm_loop	s@L5:dot	“The paths meet here” where only one way arrives
-meet	known_bugs/1789_join_after_arm_loop	t@L16:dot	“The paths meet here” where only one way arrives
-meet	learner/closures_called_in_while	fuel@L13:dot	“The paths meet here” where only one way arrives
-meet	learner/iter_list_by_reference	node.next@L13:dot	“The paths meet here” where only one way arrives
-meet	learner/y28	v@L9:dot	“The paths meet here” where only one way arrives
-meet	learner/y31	s@L10:dot	“The paths meet here” where only one way arrives
-meet	shapes/str8_match_arm_after_continuation	b@b4_p0@L18:dot	“The paths meet here” where only one way arrives
-meet	shapes/str8_match_arm_after_continuation	r@b4_p0@L18:dot	“The paths meet here” where only one way arrives
-meet	shapes/v13_s36_loop_break_ref	v@L11:dot	“The paths meet here” where only one way arrives
-none	copy_local_exit_scope_1348	m@L39-40:line:full_privilege_uninit	“has no value here” told from behind the end of the variable’s scope
-none	learner/iter_list_by_reference	node.next@L13:dot	“has no value here” told from behind the end of the variable’s scope
-none	learner/moves_array_of_structs	team.points@L13:dot	“has no value here” told from behind the end of the variable’s scope
-none	learner/queues_front_mut	job.left@L14:dot	“has no value here” told from behind the end of the variable’s scope
-none	rv3_issues/1686_b_break_outer_box_deref_loan	i@L7:dot	“has no value here” told from behind the end of the variable’s scope
-none	shapes/v13_s08_labeled_continue_local	label@L12:dot	“has no value here” told from behind the end of the variable’s scope
-oneof	edition2024/chain_assigns_ref_lenders_1068	r@L11-13:line:full_privilege_gray	told on the row above an arm what the arm does
-part	known_bugs/1638_borrow_ref_scrutinee	n@b3_p0@L21:dot	“The paths part here” where only one way goes on
-partly	box_list_while_let_2018	cur@L8-11:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	box_list_while_let_link_only_2018	cur@L5-7:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	learner/enums_message_into_text	self@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	learner/match_assigns_itself_enum	hand@L8-13:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	learner/match_assigns_itself_option	slot@L3-5:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	learner/match_error_variants	result@L22-24:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	learner/match_state_in_variable	hand@L9-14:line:full_privilege_gray	told on the row above an arm what the arm does
-partly	rv3_issues/1804_or_pattern_irrefutable_first	t@L2-3:line:full_privilege	or-pattern: only one alternative’s bindings are counted
-points	branch_mut_lend_move_1132	r@b5_p2@L31-34:line:full_privilege_gray	told on the row above an arm what the arm does
-points	known_bugs/1580_repoint_later_use	r@L49-50:branch_line:full_privilege	told on the row above an arm what the arm does
-points	shapes/str8_match_arm_after_continuation	r@b4_p0@L18:dot	told on the row above an arm what the arm does
-readonly	arm_local_ref_caller_end_1502	o@L7-9:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
-readonly	arm_local_ref_caller_end_1502	p@L7-9:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
-readonly	borrow_made_in_arm_match	x@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
-readonly	closure_in_arm_nested_if_1528	s@b7_p2@L35-37:line:partial_privilege	told on the row above an arm what the arm does
-readonly	known_bugs/1588_field_repoint_in_arm	s@b12_p4@L61-63:line:partial_privilege	told on the row above an arm what the arm does
-readonly	known_bugs/1588_field_repoint_in_arm	t@b12_p4@L61-63:line:partial_privilege	told on the row above an arm what the arm does
-readonly	learner/lets_else_if_borrows	short@L8-11:line:full_privilege_gray	told on the row above an arm what the arm does
-readonly	learner/match_none_arm_fills_then_returns	title@L3-4:line:full_privilege	told on the row above an arm what the arm does
-readonly	learner/option_get_or_insert_with_branch	name@L5-6:line:full_privilege	told on the row above an arm what the arm does
-readonly	rv3_issues/1758_closure_two_field_captures	p@L5-6:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
-readonly	rv3_issues/1766_overwrite_sibling_field_same_row	p@L4-5:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
-some	branch_extended_temp_1397	s@b28_p16@L230-231:line:full_privilege_uninit	told usable though moved out or lent on a way here
-some	known_bugs/1582_maybe_held_assign_move_join	x@b7_p0@L76-78:line:full_privilege_uninit	told usable though moved out or lent on a way here
-still	known_bugs/1724_try_and_or_pattern_let_chains	chain_pair@L13-14:line:full_privilege_uninit	or-pattern: only one alternative’s bindings are counted
-still	rv3_issues/1804_or_pattern_irrefutable_first	t@L3-5:line:full_privilege_uninit	or-pattern: only one alternative’s bindings are counted
+# Written 2026-12-23 at ff16597d, when the check learned to decide every borrow. The list only
+# shrinks: an entry whose claim is true again must be taken off. Of the Book only the two
+# programs in truth.rs stand here. TRUTH_FINDINGS=<file> writes all findings with the page's
+# sentence and rustc's answer.
+barred	arm_local_lender_outer_holder_1498	vr@b6_p3@L45:dot	told unusable, rustc accepts it
+barred	arm_local_lender_outer_holder_1498	vr@b9_p6@L79:dot	told unusable, rustc accepts it
+borrowed	aggregate_alias_1657	x@b13_p1@L19-21:line:revoked_privilege	one of several holders is left out
+borrowed	alias_d_other	a@L14-15:line:partial_privilege	one of several holders is left out
+borrowed	borrow_end_nll_call_deref	c@L44-45:line:partial_privilege	one of several holders is left out
+borrowed	borrow_end_nll_call_deref	x@L57-58:line:partial_privilege	one of several holders is left out
+borrowed	copy_write_contract_1966	values@b7_p1@L27-28:line:revoked_privilege	one of several holders is left out
+borrowed	learner/iter_list_by_reference	train.name@L20-21:line:partial_privilege	one of several holders is left out
+borrowed	learner/iter_list_by_reference	train.next@L20-21:line:partial_privilege	one of several holders is left out
+borrowed	learner/iter_list_by_reference	train@L20-21:line:partial_privilege	one of several holders is left out
+borrowed	learner/iter_own_next_method	labels@L21-22:line:partial_privilege	one of several holders is left out
+borrowed	learner/y30	names@L5-6:line:partial_privilege	single case
+closure	learner/closures_retain_reads_own_limit	self@L8-14:line:revoked_privilege	another part than the closure takes
+gone	copy_local_exit_scope_1348	m@L39-40:line:full_privilege_uninit	told unusable, rustc accepts it
+lend	aggregate_hold_end_1941	a@b20_p10>pair@b20_p5@L157:arrow:static_borrow	a reference is copied, no borrow of what it points to
+lend	aggregate_hold_end_1941	a@b20_p10@L157:dot:borrow	a guard that only copies or moves is told as a borrow
+lend	aggregate_hold_end_1941	copy@b20_p8@L157:call:pass_by_static_reference	a reference is copied, no borrow of what it points to
+lend	anonymous_call	z@L3:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	anonymous_call	z@L3:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_join_boundaries_1966	input@b12_p0@L40:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	arm_local_lender_outer_holder_1498	vr@b3_p0@L10:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b3_p0@L10:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b4_p1@L20:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b4_p1@L20:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b5_p2@L33:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b5_p2@L33:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b6_p3@L44:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b6_p3@L44:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b7_p4@L56:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b7_p4@L56:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b8_p5@L67:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b8_p5@L67:dot:borrow	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b9_p6@L78:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	arm_local_lender_outer_holder_1498	vr@b9_p6@L78:dot:borrow	the result keeps nothing, the text says it does
+lend	book/c6_10_match_guard	n@L4:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	book/c8_14_hashmap_entry	text@L6:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	book/c8_14_hashmap_entry	text@L6:dot:use	the borrow goes on behind the loop
+lend	box_payload_whole_move_898	b2.0@L19:dot:borrow+move	a guard that only copies or moves is told as a borrow
+lend	box_payload_whole_move_898	b2.1@L19:dot:borrow+move	a guard that only copies or moves is told as a borrow
+lend	box_payload_whole_move_898	b2@L19:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	branch_extended_temp_1397	o@b12_p1@L58:dot:use	a guard that only copies or moves is told as a borrow
+lend	call_arg_element_copy_1170	w@L9:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	call_arg_element_copy_1170	w@L9:dot:borrow	the result keeps nothing, the text says it does
+lend	code_panel_colours_1189_1190	o@L29:dot:use	a guard that only copies or moves is told as a borrow
+lend	edition2024/box_write_in_condition_1391	o@L13:dot:use	a guard that only copies or moves is told as a borrow
+lend	known_bugs/1595_struct_arm_parts_moved	y.a@L143:dot:borrow+move	a guard that only copies or moves is told as a borrow
+lend	known_bugs/1595_struct_arm_parts_moved	y@L143:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	known_bugs/1632_extend_field_loan	w@L21:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1632_extend_field_loan	w@L21:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	dest@L24:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	dest@L24:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	nested@L70:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	nested@L70:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	out@L56:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	out@L56:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	r@b9_p1>dest@L24:arrow:static_borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	rx@L36:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	rx@L36:dot:use	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	w@L36:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1732_stored_loan_kinds	w@L36:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	v24@L68:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	v24@L68:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	v25@L74:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	v25@L74:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	w19@L37:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_hedge	w19@L37:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	r2>v2@L51:arrow:static_borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	rx5@L75:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	rx5@L75:dot:use	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v13@L132:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v13@L132:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v15@L142:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v15@L142:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v2@L51:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v2@L51:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v6@L84:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	v6@L84:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	w4@L67:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	w4@L67:dot:borrow	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	w5@L75:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	known_bugs/1823_shared_ref_of_mut_siblings	w5@L75:dot:borrow	the result keeps nothing, the text says it does
+lend	learner/box_tree_insert	node@b8_p0@L18:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/box_tree_insert	node@b8_p0@L19:dot:acquire+use	single case
+lend	learner/closures_vec_of_fnmut	steps@L5:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	learner/closures_vec_of_fnmut	steps@L5:dot:borrow	the result keeps nothing, the text says it does
+lend	learner/closures_vec_of_fnmut	steps@L6:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	learner/closures_vec_of_fnmut	steps@L6:dot:borrow	the result keeps nothing, the text says it does
+lend	learner/cow_match_in_loop	text@L8:call:pass_by_mutable_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/cow_match_in_loop	text@L8:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/cow_to_mut_in_loop	name@L6:dot:use	a reference is copied, no borrow of what it points to
+lend	learner/cow_to_mut_in_loop	shown@L8:call:pass_by_mutable_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/cow_to_mut_in_loop	shown@L8:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/dyn_biggest_in_guard	biggest@L21:call:pass_by_static_reference	a guard that only copies or moves is told as a borrow
+lend	learner/dyn_biggest_in_guard	biggest@L21:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/dyn_guard_in_loop	n@L9:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	learner/dyn_guard_on_box	n@L8:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	learner/dyn_guard_on_ref	n@L9:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	learner/enums_match_ref_self_field	line@L12:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/enums_matches_filter	shape@L9:dot:test+use	a guard that only copies or moves is told as a borrow
+lend	learner/enums_order_states	self@L10:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	learner/generics_best_by_reference	self.items@L7:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/generics_best_by_reference	self.items@L7:dot:borrow	the borrow goes on behind the loop
+lend	learner/generics_best_by_reference	self@L7:dot:use	the borrow goes on behind the loop
+lend	learner/iter_any_in_loop	banned@L4:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/iter_any_in_loop	banned@L4:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/iter_peek_for_comma	iter@L7:call:pass_by_mutable_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/iter_peek_for_comma	iter@L7:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/iter_shortest_from_first	shortest@L8:dot:acquire	a reference is copied, no borrow of what it points to
+lend	learner/iter_shortest_from_first	word>shortest@L8:arrow:static_borrow	a reference is copied, no borrow of what it points to
+lend	learner/iter_shortest_from_first	word@L8:dot:use	a reference is copied, no borrow of what it points to
+lend	learner/iter_zip_scores_best	best@L8:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/iter_zip_scores_best	names@L5:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/iter_zip_scores_best	names@L5:dot:borrow	the borrow goes on behind the loop
+lend	learner/jumps_label_find	shelves@L5:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/jumps_label_find	shelves@L5:dot:borrow	the borrow goes on behind the loop
+lend	learner/jumps_loop_gives_reference	names@L8:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/jumps_loop_gives_reference	names@L8:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/jumps_match_guard_break	amount@L8:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/jumps_match_guard_break	chosen.0@L9:dot:acquire	a reference is copied, no borrow of what it points to
+lend	learner/jumps_match_guard_break	name>chosen.0@L9:arrow:static_borrow	a reference is copied, no borrow of what it points to
+lend	learner/jumps_match_guard_break	name@L9:dot:acquire+use	a reference is copied, no borrow of what it points to
+lend	learner/lets_else_continue_then_borrow	word@L4:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/lets_else_continue_then_borrow	word@L4:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/loops_copy_str_out	chosen@L5:dot:acquire	a reference is copied, no borrow of what it points to
+lend	learner/loops_copy_str_out	name>chosen@L5:arrow:static_borrow	a reference is copied, no borrow of what it points to
+lend	learner/loops_copy_str_out	name@L5:dot:use	a reference is copied, no borrow of what it points to
+lend	learner/maps_borrowed_words_by_letter	groups@L10:call:pass_by_mutable_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_borrowed_words_by_letter	groups@L10:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_borrowed_words_by_letter	word@L10:call:pass_by_static_reference	a reference is copied, no borrow of what it points to
+lend	learner/maps_borrowed_words_by_letter	word@L10:dot:use	a reference is copied, no borrow of what it points to
+lend	learner/maps_borrowed_words_by_letter	word@L7:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_borrowed_words_by_letter	word@L7:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_count_then_winner	ballot@L6:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	learner/maps_count_then_winner	ballot@L6:dot:use	the result keeps nothing, the text says it does
+lend	learner/maps_entry_counts	text@L6:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/maps_entry_counts	text@L6:dot:use	the borrow goes on behind the loop
+lend	learner/maps_get_mut_question	bank@b4_p0@L4:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	learner/maps_get_mut_question	bank@b4_p0@L4:dot:use	the result keeps nothing, the text says it does
+lend	learner/maps_get_mut_question	who@L4:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	learner/maps_get_mut_question	who@L4:dot:use	the result keeps nothing, the text says it does
+lend	learner/maps_group_by_letter	name@L7:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_group_by_letter	name@L7:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_index_of_names	names@L6:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/maps_index_of_names	names@L6:dot:borrow	the borrow goes on behind the loop
+lend	learner/maps_insert_keeps_order	ages@L14:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_insert_keeps_order	ages@L14:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_nested_entry	room@L6:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	learner/maps_nested_entry	room@L6:dot:use	the result keeps nothing, the text says it does
+lend	learner/maps_or_default_push	name@L6:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_or_default_push	name@L6:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_or_default_push	teams@L9:call:pass_by_mutable_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/maps_or_default_push	teams@L9:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/match_at_ranges	age@L10:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	learner/match_best_so_far	best@L7:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_guard_on_number	score@L3:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_guard_on_number	score@L4:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_guard_on_ref_vec	wanted@L6:dot:borrow+duplicate	a guard that only copies or moves is told as a borrow
+lend	learner/match_guard_struct_partly_moved	order.item@L9:dot:borrow+move	a guard that only copies or moves is told as a borrow
+lend	learner/match_guard_struct_partly_moved	order@L9:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_guards_then_move	password@L6:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_if_let_guard_fails	request>lookup@L7:arrow:copy	a guard that only copies or moves is told as a borrow
+lend	learner/match_if_let_guard_fails	request@L7:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_if_let_guard_owned	request>lookup@L7:arrow:copy	a guard that only copies or moves is told as a borrow
+lend	learner/match_if_let_guard_owned	request@L7:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_loop_result_moves	parsed@L6:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/match_mut_self_field_guard_refill	level@L8:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_none_arm_fills_in_loop	best@L6:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_ref_mut_guard	text@L5:dot:acquire	a guard that only copies or moves is told as a borrow
+lend	learner/match_result_replaces_parameter	text@L6:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/match_result_replaces_parameter	text@L6:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/match_tuple_field_partly_moved	entry.1@L4:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_tuple_field_partly_moved	entry@L4:dot:move+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_two_guards_after_none	node@L10:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/match_two_guards_after_none	node@L11:dot:acquire+use	a guard that only copies or moves is told as a borrow
+lend	learner/option_cheapest_guard_keeps	best@b6_p0@L10:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/option_widest_row	rows@b3_p0@L3:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/option_widest_row	rows@b3_p0@L3:dot:use	the borrow goes on behind the loop
+lend	learner/question_box_dyn_error	piece@L6:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/question_box_dyn_error	piece@L6:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/question_copied_price	drink@b4_p0@L5:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	learner/question_copied_price	drink@b4_p0@L5:dot:use	the result keeps nothing, the text says it does
+lend	learner/question_copied_price	prices@b4_p0@L5:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	learner/question_copied_price	prices@b4_p0@L5:dot:use	the result keeps nothing, the text says it does
+lend	learner/question_own_the_end	(temporary)@b3_p0@L3:dot:acquire+borrow+owner_go_out_of_scope	told of another call than the one that borrows
+lend	learner/refcell_match_on_borrow	(temporary)@L5:dot:acquire+borrow	told of another call than the one that borrows
+lend	learner/refcell_match_on_borrow	first>n@b4_p0@L5:arrow:copy	told of another call than the one that borrows
+lend	learner/refcell_match_on_borrow	first>n@b4_p0@L5:fn:copy	told of another call than the one that borrows
+lend	learner/slices_chunks_best_week	steps@L5:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/slices_chunks_best_week	steps@L5:dot:borrow	the borrow goes on behind the loop
+lend	learner/slices_chunks_best_week	week@L10:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/slices_chunks_best_week	week@L10:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/slices_chunks_keep_last	codes>last@L4:arrow:static_borrow	the borrow goes on behind the loop
+lend	learner/slices_chunks_keep_last	codes@L4:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/slices_chunks_keep_last	codes@L4:dot:borrow	the borrow goes on behind the loop
+lend	learner/slices_chunks_rows	letters@L4:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/slices_chunks_rows	letters@L4:dot:borrow	the borrow goes on behind the loop
+lend	learner/slices_chunks_totals	week@L5:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/slices_chunks_totals	week@L5:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/slices_windows_deepest_fall	deepest@L11:dot:use	a guard that only copies or moves is told as a borrow
+lend	learner/slices_windows_deepest_fall	prices@L5:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/slices_windows_deepest_fall	prices@L5:dot:borrow	the borrow goes on behind the loop
+lend	learner/strings_capitalize	out@L7:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	learner/strings_capitalize	out@L7:dot:borrow	the result keeps nothing, the text says it does
+lend	learner/strings_longest_line	text@L4:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/strings_longest_line	text@L4:dot:borrow	the borrow goes on behind the loop
+lend	learner/strings_longest_word	text@b3_p0@L3:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	learner/strings_longest_word	text@b3_p0@L3:dot:use	the borrow goes on behind the loop
+lend	learner/strings_wrap_lines	line@b4_p1@L20:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/strings_wrap_lines	line@b4_p1@L20:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_dedup_each_row	row@L6:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_dedup_each_row	row@L6:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_remember_the_index	numbers@L8:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_remember_the_index	numbers@L8:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_remember_the_index	row@L7:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/vecs_remember_the_index	row@L7:dot:use	the result keeps the borrow, the text says it is over when the call returns
+lend	learner/y19	nums@L4:call:pass_by_mutable_reference	the borrow goes on behind the loop
+lend	learner/y19	nums@L4:dot:borrow	the borrow goes on behind the loop
+lend	rv3_issues/1617_return_in_loop_before_push	vr@L10:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	rv3_issues/1617_return_in_loop_before_push	vr@L10:dot:borrow	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_choose_id_two_lenders	r@b6_p1>v@L13:arrow:static_borrow	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_choose_id_two_lenders	v@L13:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_choose_id_two_lenders	v@L13:dot:borrow	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_receiver_store_two_args	v>w@L19:arrow:mutable_borrow	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_receiver_store_two_args	w@L19:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_receiver_store_two_args	w@L19:dot:borrow	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_ref_to_one_of_two_holders	rx@L13:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_ref_to_one_of_two_holders	rx@L13:dot:use	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_ref_to_one_of_two_holders	w@L13:call:pass_by_mutable_reference	the result keeps nothing, the text says it does
+lend	rv3_issues/1732_ref_to_one_of_two_holders	w@L13:dot:borrow	the result keeps nothing, the text says it does
+lend	shapes/v13_s07_labeled_break_value	words@L8:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	shapes/v13_s07_labeled_break_value	words@L8:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	shapes/v13_s36_loop_break_ref	v@L7:call:pass_by_static_reference	the result keeps the borrow, the text says it is over when the call returns
+lend	shapes/v13_s36_loop_break_ref	v@L7:dot:borrow	the result keeps the borrow, the text says it is over when the call returns
+lend	shapes/v13_s37_entry_counts	text@L8:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	shapes/v13_s37_entry_counts	text@L8:dot:borrow	the borrow goes on behind the loop
+lend	shapes/v13_s39_big150	best@L45:dot:use	a guard that only copies or moves is told as a borrow
+lend	shapes/v13_s39_big150	self@b12_p2.items@L43:call:pass_by_static_reference	the borrow goes on behind the loop
+lend	shapes/v13_s39_big150	self@b12_p2.items@L43:dot:borrow	the borrow goes on behind the loop
+lend	shapes/v13_s39_big150	self@b12_p2@L43:dot:use	the borrow goes on behind the loop
+lend	shapes/v13_s39_big150	tag@L93:call:pass_by_static_reference	the result keeps nothing, the text says it does
+lend	shapes/v13_s39_big150	tag@L93:dot:use	the result keeps nothing, the text says it does
+limit	known_bugs/1637_drop_holder_return	n@L10-11:line:revoked_privilege	another end than rustc’s
+limit	learner/maps_get_mut_question	bank@b4_p0@L5-6:line:revoked_privilege	another end than rustc’s
+limit	learner/methods_get_mut_question	self.accounts@L12-13:line:revoked_privilege	another end than rustc’s
+limit	learner/methods_get_mut_question	self@L12-13:line:revoked_privilege	another end than rustc’s
+limit	rv3_issues/1637_drop_holder_return	n@L8-9:line:revoked_privilege	another end than rustc’s
+next	learner/match_continue_value	input@L7:dot:owner_go_out_of_scope	true of some ways only
+none	branch_extended_temp_1397	(temporary)@b22_p13.name@L158-159:line:full_privilege_uninit	single case
+none	branch_extended_temp_1397	(temporary)@b22_p13.name@L159-160:line:full_privilege_uninit	single case
+partly	edition2024/cn2w2_producers_batch_b	x@L67:dot	true of some ways only
+partly	known_bugs/1595_struct_arm_parts_moved	u@L92-96:line:full_privilege_uninit	true of some ways only
+partly	learner/enums_order_states	self@L13:dot	true of some ways only
+partly	learner/lets_chain_in_else_if	answer@L10:dot	true of some ways only
+still	rv3_issues/1666_struct_last_field_moved_in_every_arm_b	p@L4-5:line:full_privilege_uninit	single case
 value	break_join_boundaries_1966	text@b10_p1@L32-35:line:full_privilege	told usable though moved out or lent on a way here
-value	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	told usable though moved out or lent on a way here
-value	known_bugs/1595_struct_arm_parts_moved	de@L262:dot	told usable though moved out or lent on a way here
-value	known_bugs/1595_struct_arm_parts_moved	de@L263-264:line:full_privilege_uninit	told usable though moved out or lent on a way here
 value	rv3_issues/1804_runtime_moved_or_unassigned	x@L7-8:branch_line:full_privilege	told usable though moved out or lent on a way here

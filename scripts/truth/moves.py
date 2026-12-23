@@ -216,6 +216,7 @@ class Moves:
             for x in fork.tests(self.p.src):
                 if x.kind in ("if", "while") and row(x.end - 1) == line and any(o[2] and re.search(rf"\b{name and name[1]}\b", o[2]) and row(o[0]) <= d <= row(o[1]) for o in x.ops for d in ds):
                     way = fork.Way((x.at, x.body[0]), (x.body,), (x.other,) if x.other else (), "Y", "NO")
+                    if len(x.ops) > 1 and c.form in ("stillmaybe", "leftmaybe"): continue      # (a later test may fail with the name bound)
                     a = f(c, fork.view(fork.unfold(self.p, body, way), "Y"), line)
                     if a.v != self.OPEN and a.cause != "scope": return a
         return f(c, body, line)
@@ -232,7 +233,7 @@ class Moves:
         for x in fork.tests(src):
             if row(x.at) != line or x.kind in ("loop", "and", "or"): continue
             if x.kind == "if" and (re.fullmatch(r"true|false", src.clean[x.ops[0][0]:x.ops[-1][1]].strip()) or all(o[2] and re.fullmatch(r"(?:(?:ref|mut)\s+)*[a-z_]\w*", o[2]) for o in x.ops)): continue      # (no way of a program turns off here)
-            if told and (x.at == told[0] or told[0] <= x.at < told[1]): continue
+            if told and (x.at == told[0] or told[0] <= x.at < told[1] or x.at in body.way.past): continue
             sides = [x.body] if not x.arms else [a[3] for a in x.arms]
             if x.other: sides.append(x.other)
             hit = [any(a <= self.p.off(body, g) < b for g in goals) for a, b in sides]
@@ -273,7 +274,8 @@ class Moves:
         if y == "the ?": return any(tail(d[1]) == "branch" for d in calls)
         if re.match(r"the \S+ operator$", y): return "op" in kinds or any(re.search(OPS, d[1]) for d in calls)
         ps = self.find(body, y, line) if re.match(r"[*(A-Za-z_]", y) and "::" not in y and not y.endswith("!") else []
-        if same: ps = sorted({q for n, q, *_ in body.names if n == re.sub("[₀-₉]+| from L.*", "", y)}) or ps
+        # ("key from L13": that one, and no other `key`.)
+        if same and not (ps and " from L" in y): ps = sorted({q for n, q, *_ in body.names if n == re.sub("[₀-₉]+| from L.*", "", y)}) or ps
         if ps and any(d[0] == "var" and (prefix(p, d[1]) or prefix(d[1], p)) for d in dests for p in ps): return True
         # (`f(x)` where f is a variable: the closure is the first operand of the call.)
         for d in calls:
@@ -302,6 +304,7 @@ class Moves:
                 if m == "fake": continue
                 whole = any(p == q or index(p) == index(q) for q in ps)
                 part = any(prefix(q, p) and p != q for q in ps)
+                if m == "copy" and p[0] in body.guards() and p[1] == ("*",) and any(p[0] == q[0] and not q[1] for q in ps): whole = True      # (in a guard rustc reads `id` through a reference of its own)
                 if m == "shared" and any(prefix(q, p) and "*" in p[1][len(q[1]):] and body.locals[q[0]]["ref"] for q in ps) and len(p[1]) == len(ps[0][1]) + 1: m, whole = "copy", True     # (`&*r` of a shared reference: r handed on)
                 if whole or part and inside: (got if m == want or not want and m in ("move", "copy") else others).append((at, st, m, p))
                 elif part: parts.append((at, st, m, p))
@@ -348,7 +351,7 @@ class Moves:
 
     def move_building(self, c, body, line):
         a = self.move_moves(c.bare(y="?"), body, line)
-        if a.v == self.NO and a.cause == "dest" and self.dests and all(d[0] in ("call", "op", "caller") for d in self.dests): return self.no(f"{c.k['x']} goes {self.told(body, self.dests)}: no value is built from it", "dest")
+        if a.v == self.NO and a.cause == "dest" and self.dests and not c.k.get("anywhere") and all(d[0] in ("call", "op", "caller") for d in self.dests): return self.no(f"{c.k['x']} goes {self.told(body, self.dests)}: no value is built from it", "dest")
         return self.yes() if a.v == self.NO and a.cause == "dest" or a.v == self.OPEN and "where" in a.why else a
 
     def move_dropcall(self, c, body, line): return self.move_moves(c.bare(y="drop", how="moves"), body, line)
@@ -378,6 +381,10 @@ class Moves:
         k, y = c.k, c.k["y"]
         ps, ws = self.writes(body, y, line)
         if not ps: return self.open(f"{y} is no variable here")
+        # (`let s = match … {` over several rows, told on the row of its `};`: the arms gave it its value.)
+        if not ws and not f:
+            for (row, col), _, end in self.p.src.lets():
+                if end == line and row < line and any(self.writes(body, y, l)[1] for l in range(row, line)): return self.no(f"{y} is a `{kind_of(self.local(body, ps)['ety'])}`, not a {k['t']}", "type") if self.typed(body, ps, k.get("t"), line) is False else self.yes()
         if not ws:
             if self.p.src.closure_at(line) or self.elsewhere(body, y, line): return self.open("inside a closure")
             if f and all(1 <= p[0] <= body.args for p in ps): return self.no(f"{y} gets no value on L{line}", "act")
@@ -398,6 +405,8 @@ class Moves:
             if tail(f) in calls or ("built", tail(f)) in seen: return self.yes()
             if not seen or not calls and any(d[0] in ("const", "op") for d in seen): return self.open("where it comes from isn't clear")
             return self.no(f"it comes from {', '.join(sorted(calls)) or 'no call'}, not from {f}", "dest")
+        # (`if c { let r = f(); }` on one row: where r isn't declared, nothing is said of it.)
+        if all(n[2] == line for n in body.names if n[1][0] == ps[0][0]): return self.yes()
         if self.partial(body, line, [w[0] for w in ws]): return self.no(f"{y} gets it on only some of the ways over L{line}", "paths")
         return self.yes()
 
@@ -428,7 +437,14 @@ class Moves:
         return self.no(f"it goes {self.told(body, seen)}, not to {y}", "dest")
 
     def move_now(self, c, body, line): return self.gets(c, body, line)
-    def move_newvalue(self, c, body, line): return self.gets(c, body, line)
+    def move_newvalue(self, c, body, line):
+        a = self.gets(c, body, line)
+        src, dst = c.k.get("mark") or (None, None)
+        if a.v == self.NO and a.cause == "act" and dst and src and dst == c.k["y"]:
+            # (`match load() { Ok(config) => …`: on load's own arrow into config, which gets it on the arm's row.)
+            b = self.move_result(c.bare(f=str(src), why="to"), body, line)
+            if b.v == self.OK: return b
+        return a
     def move_owns(self, c, body, line):
         a = self.gets(c, body, line)
         ps = self.find(body, c.k["y"], line)
@@ -598,6 +614,29 @@ class Moves:
                 todo.append(((q[0], q[1] + 1), (*body._fate(s[:2], body.steps(q[0])[q[1]], q, p), s[2])))
         return out
 
+    def stays(self, c, body, line, ps, ends):
+        """`let n = look()?;`: wallet goes out of scope on this row only where `?`
+        leaves; a way goes on from here with wallet still there."""
+        if body.view is not None or c.may or c.k.get("when") or not ends: return False
+        roots, over = {p[0] for p in ps}, {at for at, _ in ends}
+        done = {(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] == "dead" and st["l"] in roots} - over
+        if body.steps(ends[0][0][0])[ends[0][0][1]]["k"] == "return":
+            # (A parameter ends with the function: does a way go on to other rows first?)
+            if line == body.hi: return False
+            done = {(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] not in ("dead", "drop", "return", "goto", "nop", "live", "fake") and st["s"][0] > line}
+        # (The steps of this row itself, those before its own ends: from there past all of them to another end of x.)
+        seen, todo = set(), [at for at, st in steps(body, line, False) if st["k"] not in ("dead", "drop", "nop", "goto", "live", "fake") and at not in over and st["s"][0] == st["s"][2] == line and not (st["k"] == "assign" and self.p.src.rows[line - 1][st["s"][1]:st["s"][3]].strip() in ("}", ";", "};"))]
+        while todo:
+            at = todo.pop()
+            if at in seen or at in over: continue
+            seen.add(at)
+            if at in done: return True
+            sts = body.steps(at[0])
+            if at[1] >= len(sts): todo += [(m, 0) for m in body.edges(at[0])]; continue
+            if sts[at[1]]["k"] == "live" and sts[at[1]]["l"] in roots: continue
+            todo.append((at[0], at[1] + 1))
+        return False
+
     def drop_scope(self, c, body, line, dropped=False):
         x = c.k["x"]
         ps, ends, _ = self.ending(body, x, line)
@@ -605,14 +644,37 @@ class Moves:
         if c.k.get("z"):
             zs = self.find(body, c.k["z"], line)
             if zs and not any(prefix(z, p) or z[0] == p[0] for z in zs for p in ps): return self.no(f"{x} is no part of {c.k['z']}", "part")
+        if self.stays(c, body, line, ps, ends): return self.no(f"on a way that goes on from L{line} {x} is still in scope", "paths")
         if ends or not dropped and any(st["k"] == "dead" and st["l"] in {p[0] for p in ps} and st["s"][2] == line for b, bl in enumerate(body.blocks) if b in body.real and body.sees((b, 0)) for st in bl["st"]): return self.yes()      # (also if every way leaves before: rustc's own end of the scope)
         if body.name in self.p.nested and any(p[0] == 1 for p in ps): return self.open("a captured variable")
         if any(st["k"] == "call" and not body.edges(at[0]) for at, st in steps(body, line)): return self.open("this line panics: what it drops isn't in rustc's code of the ways a program takes")
         if all(1 <= p[0] <= body.args for p in ps) and body.view is None and line != body.hi: return self.no(f"the parameter {x} ends with the function, on L{body.hi}", "scope")
         if not any(st["k"] == "dead" and st["l"] in {p[0] for p in ps} for bl in body.blocks for st in bl["st"]): return self.open(f"rustc's code has no end for {x}")
         if body.view is not None and any(l > line for _, l in self.ways_end(body, ps, line)): return self.open("on this way its scope ends further down")
+        out = self.leaps_out(body, ps, line)
+        if out: return self.yes()
+        if out is None: return self.open("rustc's code has no step of this row: the way out begins on another one")
         rows = sorted({st["s"][2] for bl in body.blocks for st in bl["st"] if st["k"] == "dead" and st["l"] in {p[0] for p in ps}})
         return self.no(f"{x}'s scope ends on L{', L'.join(map(str, rows))}, not on L{line}", "scope")
+
+    def leaps_out(self, body, ps, line):
+        """`None => continue,`: from this row on, x's scope ends before any other row does something."""
+        if not re.search(r"\b(continue|break|return)\b", self.p.src.rows[line - 1]): return False
+        roots, todo, seen = {p[0] for p in ps}, [(b, 0) for b, bl in enumerate(body.blocks) if b in body.real and any(st["s"][0] == st["s"][2] == line for st in body.steps(b)[-1:])], set()
+        if not todo and not any(st["s"][0] == line and st["k"] != "live" for b in body.real for st in body.steps(b)): return None
+        over = bool(todo)
+        while todo:
+            at = todo.pop()
+            if at in seen: continue
+            seen.add(at); sts = body.steps(at[0])
+            if at[1] >= len(sts):
+                if not body.edges(at[0]): return False
+                todo += [(m, 0) for m in body.edges(at[0])]; continue
+            st = sts[at[1]]
+            if st["k"] == "dead" and st["l"] in roots: continue
+            if st["k"] in ("assign", "call", "switch") and not st["s"][0] <= line <= st["s"][2]: return False
+            todo.append((at[0], at[1] + 1))
+        return over
 
     def ways_end(self, body, ps, line):
         """[(step, row)]: where the scope of ps ends on the ways shown."""
@@ -639,6 +701,7 @@ class Moves:
         ps, ends, drops = self.ending(body, x, line)
         if not ps: return self.open(f"{x} is no variable here")
         if not ends: return self.drop_scope(c.bare(x=x, z=""), body, line, True)
+        if self.stays(c, body, line, ps, ends): return self.no(f"on a way that goes on from L{line} {x} is still in scope", "paths")
         l = self.local(body, ps)
         if "impl " in l["ety"]: return self.open("what the hidden type holds isn't written")
         if not ps[0][1] and not l["drop"]: return self.no(f"a `{kind_of(l['ety'])}` needs no drop", "drop")
@@ -784,6 +847,8 @@ class Moves:
 
     def drop_stillmaybe(self, c, body, line):
         ps, ends, drops = self.ending(body, c.k["x"], line)
+        # (`if let Some(w) = o && w.len() > 1 { drop(w); }`: the way that fails the second test drops w on the row of the `}` too.)
+        drops = drops and sorted({*drops, *((b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["s"][2] == line and st["p"][0] in {p[0] for p in ps} and not st.get("replace") and body.sees((b, i)))})
         a = self.some(c, {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}, drops)
         # (That a variant known here rules a way out isn't what "if it still has its value" speaks of.)
         plain = {s[0] == "init" and not s[1] for p in ps for at in drops for s in body.status(p).get(at, ())} if a.v == self.NO and body.view is None else set()
@@ -795,6 +860,13 @@ class Moves:
         if not ps: return self.open(f"{c.k['x']} is no variable here")
         if not ats or left <= {"none", "empty"}: return self.yes()
         return self.no(f"the old value of {c.k['x']} is dropped on L{line}", "drop") if left <= {"all"} else self.open("what is left of it isn't clear")
+
+    def drop_oldempty(self, c, body, line):
+        """"The old one was empty": a variant without a value."""
+        ps, ats, left = self.overwritten(body, c.k["x"], line)
+        if not ps: return self.open(f"{c.k['x']} is no variable here")
+        if not ats or left <= {"none", "empty"}: return self.yes()
+        return self.open("which variant it was isn't clear")
 
     def drop_oldrest(self, c, body, line):
         ps, ats, left = self.overwritten(body, c.k["x"], line)
