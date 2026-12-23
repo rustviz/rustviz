@@ -503,7 +503,7 @@ const BOOK: &[Program] = &[
     // Chapter 13: closures and iterators
     Program {
         id: "c13_01_closure_param",
-        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("closure_add_one>y@L3:arrow", Gets("y"))],
+        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("closure add_one>y@L3:arrow", Gets("y"))],
         ..PROGRAM
     },
     Program {

@@ -434,7 +434,7 @@ pub const PROGRAMS: &[Program] = &[
     // Calling add_one borrows it for the call; y gets what the call returns.
     Program {
         id: "book/c13_01_closure_param",
-        says: &[("add_one>y@L3:arrow", Anything), ("add_one@L2:dot", Anything)],
+        says: &[("closure add_one>y@L3:arrow", Anything), ("add_one@L2:dot", Anything)],
         lines: &[Usable("add_one", 2, 5), Usable("y", 3, 5), NoNotch("add_one", 5)],
         ..PROGRAM
     },
@@ -442,7 +442,7 @@ pub const PROGRAMS: &[Program] = &[
     // the String to t, which drops it.
     Program {
         id: "book/c13_02_fnonce_move_return",
-        says: &[("s>f@L3:arrow", Anything), ("f>t@L4:arrow", Anything), ("f@L3-4:line", Anything), ("f@L4:dot", NoUse("f"))],
+        says: &[("s>f@L3:arrow", Anything), ("closure f>t@L4:arrow", Anything), ("f@L3-4:line", Anything), ("f@L4:dot", NoUse("f"))],
         lines: &[Unusable("s", 3, 6), Unusable("f", 4, 6), Usable("t", 4, 6), Notch("t", 6), NoNotch("s", 6), NoNotch("f", 6)],
         ..PROGRAM
     },
