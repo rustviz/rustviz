@@ -23,7 +23,7 @@ reasons about them and asks rustc about inserted uses.
 
 The programs are compiled, never run. Exit 1 if a claim is contradicted.
 With --gate: 1 as above, else 2 if a program couldn't be checked."""
-import argparse, collections, gzip, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, collections, functools, gzip, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -37,12 +37,17 @@ STOPS = ("holder", "state", "path", "closure")      # (--gate; measured on progr
 KINDS = ("until", "holder", "state", "when", "move", "drop", "reason", "path", "closure", "unread")
 
 
+@functools.lru_cache(None)
 def driver():
-    """The dumper, built once per version of its source."""
-    src, exe = ROOT / "scripts/truth/facts.rs", ROOT / "target/truth/facts"
-    if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
+    """The dumper, built once per version of its source and toolchain."""
+    src = ROOT / "scripts/truth/facts.rs"
+    exe = ROOT / "target/truth" / ("facts-" + hashlib.sha256(src.read_bytes() + str(ask.home()).encode()).hexdigest()[:16])
+    if not exe.exists():
         exe.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(ask.home() / "bin/rustc"), "--edition=2024", "-O", str(src), "-o", str(exe)], check=True)
+        # (Two runs may build it at the same time: each in a folder of its own.)
+        with tempfile.TemporaryDirectory(dir=exe.parent) as d:
+            subprocess.run([str(ask.home() / "bin/rustc"), "--edition=2024", "-O", str(src), "-o", f"{d}/facts"], check=True)
+            os.replace(f"{d}/facts", exe)
     return exe
 
 
@@ -51,7 +56,7 @@ CACHE = ROOT / "target/truth/cache"
 
 def dump(path, text):
     """What rustc knows of a program: depends on its source and the driver only."""
-    key = hashlib.sha256(text.encode() + str(driver().stat().st_mtime_ns).encode()).hexdigest()[:32]
+    key = hashlib.sha256(text.encode() + driver().name.encode()).hexdigest()[:32]
     kept = CACHE / key[:2] / (key + ".facts.gz")
     if kept.exists() and not os.environ.get("TRUTH_NO_CACHE"):
         return json.loads(gzip.decompress(kept.read_bytes())), ""
@@ -86,6 +91,7 @@ def dump_now(path, text):
     return [json.loads(l) for l in r.stdout.split("\n") if l.startswith("{")], r.stderr
 
 
+@functools.lru_cache(None)
 def named(path):
     """A program's name: its path in the tests' folder without `.rs`, as the tests call it."""
     path, home = Path(path).resolve(), ROOT / "rustviz-plugin/tests"

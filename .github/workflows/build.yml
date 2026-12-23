@@ -113,18 +113,15 @@ jobs:
           RV3_ISSUES_STRICT: '1'
         # --no-fail-fast: a failing test binary (e.g. pages) must not hide
         # the others (book, learner, rv3_issues) (D80).
+        # `pages` checks the finished pages, and on Linux `truth` asks rustc
+        # whether what they say is true (rustviz-lib/tests/truth.rs; needs
+        # python3, which the runner has; rustc's answers stay in target/truth).
         run: cargo test --workspace --exclude rustviz --locked --no-fail-fast
 
       - name: cargo test -p rustviz
         env:
           RV_RUNNER: local
         run: cargo test -p rustviz --locked --no-fail-fast
-
-      # rustc is the judge: every sentence of the Book's pages is confirmed,
-      # contradicted, or left undecided (scripts/text_truth.py).
-      - name: Ask rustc whether the texts are true
-        if: runner.os == 'Linux'
-        run: python3 scripts/text_truth.py rustviz-plugin/tests/book/*.rs
 
       - name: Frontend unit tests (link codec, telemetry client)
         # `cargo xtask setup` ran `npm install`, so tsx is available.
