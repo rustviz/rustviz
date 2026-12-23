@@ -42,13 +42,6 @@
 //!   `playground/SECURITY.md` for the full sandboxing contract.
 //!
 //! The default is `local`, since library use is the common case.
-//!
-//! # Tooltip text
-//!
-//! The plugin writes V2 text, whose sentences are checked against rustc's
-//! facts. `RV3_TOOLTIP_V2=0` is the only way back to V1 text. The `local` and
-//! `docker` backends pass it on; under `sandbox` it goes in
-//! `RV_SANDBOX_CMD`, like the rest of the payload's environment.
 
 use std::{
     env,
@@ -144,6 +137,15 @@ const DEFAULT_RUNNER_IMAGE: &str = "rustviz/rustviz-runner:latest";
 /// `--html` mode — pull the same JS from here so we have one place
 /// to update if the SVG schema shifts.
 pub const HELPERS_JS: &str = include_str!("helpers.js");
+
+/// The text of the mark `id` (`data-rv-id`) in a timeline panel, as the page
+/// has it: what the tests of those who show a figure ask for.
+#[doc(hidden)]
+pub fn mark_text<'a>(timeline: &'a str, id: &str) -> Option<&'a str> {
+    let tag = timeline[..timeline.find(&format!("data-rv-id=\"{id}\""))?].rfind('<')?;
+    let text = timeline[tag..].split_once("data-tooltip-text=\"")?.1;
+    text.split('"').next().filter(|t| !t.is_empty())
+}
 
 /// The usage-logging client, `rv-telemetry.js`, as a raw JS string. It does
 /// nothing unless the page sets `window.RV_TELEMETRY_CONFIG.endpoint`
@@ -555,8 +557,6 @@ fn run_docker(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         "--security-opt=no-new-privileges",
         "--tmpfs=/work:rw,size=128m,mode=1777",
         "--tmpfs=/tmp:rw,size=32m",
-        // Passed through only when it is set here (the V1 text opt-out).
-        "--env=RV3_TOOLTIP_V2",
         &image,
     ]);
     run_with_deadline(cmd, code_str, "docker")

@@ -691,24 +691,15 @@ pub(crate) fn texts<'tcx>(
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
-/// Writes both texts of each element into the file `RV3_ACCOUNT_OUT`.
-/// `svg`: the finished page, for today's texts alone. `suffix`: of the
-/// file's name.
-pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: Option<&str>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts,
-    rows: Option<&crate::row_space::SvgRows>, suffix: &str,
-) {
-    let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    path.push(suffix);
-    let all = texts(tcx, marks, bodies, facts, rows);
-    let Texts { of: texts, claims, unlinked, unnamed, too_many } = &all;
+/// Writes the text of each element, long, brief and as claims, into the file
+/// `RV3_ACCOUNT_OUT`, beside what stands on the finished page (`svg`).
+pub(crate) fn write(svg: &str, marks: &Marks, all: &Texts) {
+    let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
+    let Texts { of: texts, claims, unlinked, unnamed, too_many } = all;
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
-    let elements = match svg {
-        Some(svg) => today(svg),
-        None => marks.elements.iter().map(|(id, _)| (id.clone(), String::new(), String::new())).collect(),
-    };
+    let elements = today(svg);
     let mut stateless: BTreeMap<String, (Vec<usize>, Vec<&str>)> = BTreeMap::new();
     for (id, m) in &marks.elements { stateless.entry(without_state(id)).or_default().0.push(*m); }
     for (id, ..) in &elements { stateless.entry(without_state(id)).or_default().1.push(id); }
@@ -726,7 +717,7 @@ pub(crate) fn write<'tcx>(
         if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "brief: {}\nclaims: {}", crate::expr_visitor_utils::display_text(&super::claim::print_brief(c)).replace('\n', " "), serde_json::to_string(c).unwrap_or_default()); }
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
-    if let Some(w) = super::notes::warning(marks, &all) { let _ = writeln!(out, "warning {w}"); }
+    if let Some(w) = super::notes::warning(marks, all) { let _ = writeln!(out, "warning {w}"); }
     // (Drawn by today's text stage, not by the drawing.)
     if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }
     if let Err(e) = std::fs::write(&path, out) { eprintln!("rustviz: cannot write the account: {e}"); }

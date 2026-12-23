@@ -354,14 +354,20 @@ mod tests {
             .unwrap_or("")
     }
 
-    /// `/submit-code` answers with V2 text when nothing is set. Runs the
-    /// installed plugin, like rustviz-lib's corpus tests.
+    /// The page's own script is the one `rustviz html` and mdBook use.
+    #[test]
+    fn the_page_has_the_same_helpers() {
+        assert_eq!(include_str!("../frontend/public/ex-assets/helpers.js"), rustviz_lib::HELPERS_JS,
+            "copy rustviz-lib/src/helpers.js to playground/frontend/public/ex-assets");
+    }
+
+    /// `/submit-code` answers with a figure whose marks have their texts. Runs
+    /// the installed plugin, like rustviz-lib's tests.
     #[actix_web::test]
-    async fn submit_code_returns_v2_text() {
-        std::env::remove_var("RV3_TOOLTIP_V2");
+    async fn submit_code_returns_a_figure_with_texts() {
         let body = submit("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n").await;
         let timeline = body["timeline_panel"].as_str().unwrap();
-        assert!(timeline.contains("data-rv-proofs=") && timeline.contains("data-tooltip-brief="));
+        assert!(rustviz_lib::mark_text(timeline, "s>t@L3:arrow:move").is_some(), "{timeline}");
         assert!(body.get("warnings").is_none() && body.get("notes").is_none());
     }
 
@@ -369,7 +375,6 @@ mod tests {
     /// `tests/async_code.rs` says when).
     #[actix_web::test]
     async fn submit_code_passes_notes_on() {
-        std::env::remove_var("RV3_TOOLTIP_V2");
         let body = submit("async fn len(s: String) -> usize {\n    s.len()\n}\nfn main() {\n    drop(len(String::from(\"a\")));\n}\n").await;
         assert_eq!(body["notes"], serde_json::json!(["RustViz doesn't draw what happens inside async code."]));
         assert!(body.get("warnings").is_none());

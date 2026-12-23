@@ -33,6 +33,37 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     out
 }
 
+/// The dots and call signs that lie on each other, as indices into `marks.list`:
+/// (the dot, the sign).
+pub(crate) fn on_one_spot(svg: &str, marks: &Marks) -> Vec<(usize, usize)> {
+    let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
+    let value = |tag: &str, name: &str| { let from = tag.find(name)? + name.len(); Some(tag[from..from + tag[from..].find('"')?].to_owned()) };
+    let mut spots: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    // (A dot with the drop's triangle is a group: its circle has the place.)
+    let mut group = None;
+    let mut rest = svg;
+    while let Some(end) = rest.find('<').and_then(|at| tag_end(&rest[at..]).map(|n| at + n)) {
+        let tag = &rest[rest.find('<').unwrap_or(0)..end];
+        rest = &rest[end..];
+        let mark = value(tag, " data-rv-id=\"").and_then(|id| of.get(unescape(&id).as_str()).copied());
+        if tag.starts_with("<g ") { group = mark; continue; }
+        if tag.starts_with("</g>") { group = None; continue; }
+        let at = if tag.starts_with("<circle ") { [" cx=\"", " cy=\""] } else if tag.starts_with("<use ") { [" x=\"", " y=\""] } else { continue };
+        let (Some(n), Some(x), Some(y)) = (mark.or(group), value(tag, at[0]), value(tag, at[1])) else { continue };
+        if matches!(marks.list[n].kind, MarkKind::Dot | MarkKind::Call) { spots.entry((x, y)).or_default().push(n); }
+    }
+    let mut both: Vec<_> = spots.into_values().filter_map(|on| match on[..] {
+        [a, b] if a != b => match (marks.list[a].kind, marks.list[b].kind) {
+            (MarkKind::Dot, MarkKind::Call) => Some((a, b)),
+            (MarkKind::Call, MarkKind::Dot) => Some((b, a)),
+            _ => None,
+        },
+        _ => None,
+    }).collect();
+    both.sort_unstable();
+    both
+}
+
 /// Behind the `>` that ends a tag: one in an attribute's value (`a>b@L2:arrow`)
 /// doesn't, escaped or not.
 fn tag_end(tag: &str) -> Option<usize> {
@@ -56,6 +87,15 @@ fn unescape(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::facts::marks::Mark;
+
+    #[test]
+    fn a_sign_lies_on_the_dot_under_it() {
+        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, without: Vec::new() };
+        let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Call), mark(MarkKind::Dot), mark(MarkKind::Call)],
+            elements: vec![("v@L1:dot".into(), 0), ("v@L1:call".into(), 1), ("w@L1:dot".into(), 2), ("w@L2:call".into(), 3)] };
+        let svg = "<g data-rv-id=\"v@L1:dot\"><circle cx=\"70\" cy=\"5\"/></g><circle cx=\"90\" cy=\"5\" data-rv-id=\"w@L1:dot\"/><use data-hash=\"1\" x=\"70\" y=\"5\" data-rv-id=\"v@L1:call\"/><use x=\"90\" y=\"25\" data-rv-id=\"w@L2:call\"/>";
+        assert_eq!(on_one_spot(svg, &marks), [(0, 1)]);
+    }
 
     #[test]
     fn a_text_goes_on_its_own_element() {

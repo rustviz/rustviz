@@ -24,7 +24,8 @@
 //!   `[oracle]` block of each case (`RV3_ISSUES_ONLY=<prefix>,..` narrows)
 //!   and reports hand-written states rustc contradicts.
 // Every hand-written assertion cites its evidence in `why`.
-#![allow(dead_code)]
+
+#![allow(dead_code)] // (Fields that are only there for a reader of the .toml.)
 
 mod common;
 
@@ -953,8 +954,6 @@ fn facts_of(dir: Option<&str>, name: &str, src: &str, crash: Option<&KnownCrash>
         .current_dir(&proj)
         .env("CARGO_TERM_COLOR", "never")
         .env("RV3_FACTS", &dump)
-        // Preserve the V1 suite and honor both explicit oracle runs.
-        .env("RV3_TOOLTIP_V2", std::env::var_os("RV3_TOOLTIP_V2").unwrap_or_else(|| "0".into()))
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .output()

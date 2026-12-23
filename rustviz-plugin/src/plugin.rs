@@ -481,7 +481,8 @@ pub(crate) fn render_crate(
       rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {
         let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
-        let texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        let mut texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        texts.share(&crate::svg_generator::svg_frontend::page_texts::on_one_spot(&rv.timeline_panel, &ctx.marks));
         if let Some(warning) = crate::account::notes::warning(&ctx.marks, &texts) {
           rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, warning.clone()).emit();
           rv.notes.push(warning);
@@ -489,7 +490,7 @@ pub(crate) fn render_crate(
         if std::env::var_os("RV_CLAIMS").is_some_and(|v| v == "1") { rv.claims = Some(texts.as_data(&ctx.marks)); }
         rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
         if crate::account::enabled() {
-          crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
+          crate::account::write(&rv.timeline_panel, &ctx.marks, &texts);
         }
         crate::facts::write_dump(facts);
       }

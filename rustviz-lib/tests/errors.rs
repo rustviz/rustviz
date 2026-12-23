@@ -18,14 +18,6 @@ use rustviz_lib::{error_kind, ErrorKind, Rustviz, DOES_NOT_COMPILE_INTRO, UNSUPP
 // reference in a guard outside a loop (#603).
 
 /// Refused in V1 (#137): a user macro that uses a variable. V2 draws it.
-const USER_MACRO_USES_VARIABLE: &str = r#"macro_rules! take { ($e:expr) => { drop($e) }; }
-fn main() {
-    let z = String::from("f");
-    take!(z);
-}
-"#;
-
-/// Refused with V1 and with V2 text.
 const OR_PATTERN_MUT_REF: &str = include_str!("../../rustviz-plugin/tests/refused/or_pattern_mut_ref.rs");
 
 /// The Rust Book's "two mutable borrows" example (ch04-02).
@@ -118,15 +110,9 @@ fn refuses(src: &str, reason: &str) {
     assert_eq!(err.to_string(), format!("RustViz can't visualize this program yet: {reason}."));
 }
 
-/// (One test, since the V1 opt-out is a process-wide variable. The programs
-/// of the other tests don't compile, so the switch doesn't reach them.)
 #[test]
 fn refusal_prints_one_clean_unsupported_line() {
-    env::remove_var("RV3_TOOLTIP_V2");
     refuses(OR_PATTERN_MUT_REF, "or-patterns that bind the mutable reference `r` from different places in the value being matched aren't supported yet");
-    env::set_var("RV3_TOOLTIP_V2", "0");
-    refuses(USER_MACRO_USES_VARIABLE, "user-defined macros that use a variable (`z`, line 4) aren't supported yet (the use inside `take!` isn't visualized)");
-    env::remove_var("RV3_TOOLTIP_V2");
 }
 
 #[test]

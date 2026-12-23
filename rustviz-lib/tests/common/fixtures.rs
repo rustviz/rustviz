@@ -51,13 +51,6 @@ pub fn geometry_repros() -> Vec<String> {
     names
 }
 
-/// The programs the property checks run on: every fixture (minus
-/// `SKIP_WELL_FORMED`), Book snippet and known-bug repro, plus
-/// `RV_INVARIANTS_EXTRA`'s files, narrowed by `RV_INVARIANTS_ONLY`; sorted.
-pub fn property_snippets() -> Vec<String> {
-    snippets(&["book", "known_bugs"])
-}
-
 /// The programs the drawing checks run on (`drawing.rs`):
 /// `property_snippets` and every other folder of programs a test renders.
 /// `inline/` holds short programs, each once written for one question about

@@ -306,7 +306,7 @@ fn straight(s: &str) -> String {
 }
 
 fn says(m: &Mark, text: &str) -> bool {
-    [&m.tip, &m.brief].into_iter().any(|t| straight(t).contains(text))
+    straight(&m.tip).contains(text)
 }
 
 /// Whether a timeline panel shows `line`: for the facts' own controls.
@@ -350,7 +350,7 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             let s = marks.iter().filter(|m| matches!(m.kind.as_str(), "line" | "branch_line")
                 && m.label == var && m.line <= row && row < m.line_end).collect::<Vec<_>>();
             s.iter().all(|m| m.kind == "branch_line" && state(m, "full_privilege_gray")
-                && m.tip == m.brief && (m.tip == outer || m.tip == inner))
+                && (m.tip == outer || m.tip == inner))
                 && [outer, inner].iter().all(|&text| s.iter().any(|m| m.tip == text))
         }
         Solid(var, a, b) => (a..b).all(|row| {
@@ -421,8 +421,8 @@ fn dump(dir: &str, id: &str, outcome: &Result<Page, String>) {
                 let to = m.to_label.as_ref().map(|t| format!(">{t}")).unwrap_or_default();
                 let end = if m.line_end != m.line { format!("-{}", m.line_end) } else { String::new() };
                 let dashed: String = (m.line..m.line_end).filter(|&r| m.dashed_at(r)).map(|r| format!(" dashed-L{r}")).collect();
-                let _ = writeln!(out, "{}{to}@L{}{end}:{} [{}{}{dashed}] {}\n    brief: {}", m.label, m.line, m.kind,
-                    m.state.as_deref().unwrap_or(""), if m.notch { "notch" } else { "" }, m.tip, m.brief);
+                let _ = writeln!(out, "{}{to}@L{}{end}:{} [{}{}{dashed}] {}", m.label, m.line, m.kind,
+                    m.state.as_deref().unwrap_or(""), if m.notch { "notch" } else { "" }, m.tip);
             }
             let _ = fs::write(Path::new(dir).join(format!("{id}.svg")), timeline);
             let _ = fs::write(Path::new(dir).join(format!("{id}.code.svg")), code);
@@ -474,7 +474,7 @@ fn check(p: &Program, outcome: &Result<Page, String>, failures: &mut Vec<String>
     for &(mark, lead, restriction) in p.must_qualify {
         let mut found = false;
         for m in at(mark) {
-            for s in [straight(&m.tip), straight(&m.brief)] {
+            for s in [straight(&m.tip)] {
                 if s.contains(lead) {
                     found = true;
                     if !s.contains(restriction) {

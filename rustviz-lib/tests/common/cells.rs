@@ -11,11 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// cells, live cells) and how often each convention explained one.
 pub struct Report { pub lines: BTreeSet<String>, pub inventory: [usize; 5], pub accepted: BTreeMap<String, usize> }
 
-/// On V1's pages, whose words `cell_convention` reads.
-pub fn report(name: &str, rv: &Rustviz) -> Result<Report, String> {
-    judge(name, rv.facts(), &rv.timeline_panel_string(), false)
-}
-
 /// On V2's pages: `drawn_convention` too.
 pub fn report_v2(name: &str, rv: &Rustviz) -> Result<Report, String> {
     judge(name, rv.facts(), &rv.timeline_panel_string(), true)
@@ -79,19 +74,6 @@ pub fn timeline_dots(timeline: &str) -> Vec<(String, usize, Vec<String>, String)
     }).collect()
 }
 
-/// chk1 (coordinator decision 12-11): drawing conventions the cell check
-/// accepts, read from the drawn dots of the disagreement's place, each with
-/// why the drawing is right. Counted in the summary as `chk1:<name>`.
-pub const CELL_CONVENTIONS: &[(&str, &str)] = &[
-    ("temporary_nothing_left", "a scrutinee or let-chain temporary whose arm moved out everything that needs dropping: its line ends at the move, whose dot says nothing that needs dropping is left (as `fields_all_moved` for a struct; #2029)"),
-    ("exit_drops_nothing", "an exit that drops nothing (a Copy part, a moved-out payload) is stated on its dot and not forked off the line (geo7a2)"),
-    ("moved_out_scope_end", "the scope end of a value moved out earlier is a dot with no line: nothing is held, and the dot says nothing is dropped"),
-    ("value_made_and_moved_on_row", "a value made and moved (or dropped) on one row of its path, a `break` value or an exit, is that row's marks"),
-    ("break_moves_into_loop_value", "a `break` that moves the value into the loop's value ends its line on the break row"),
-    ("loop_latch_stroke", "the loop-back latch says the value is still held (or may have none) where the loop goes back to its start, on a row whose cells hold no value of that path"),
-    ("moved_before_nested_loop_head", "a value moved before a nested loop's head has no line until the head's maybe-no-value dot"),
-];
-
 /// The `CELL_CONVENTIONS` rule that explains one disagreement, if any.
 pub fn cell_convention(dots: &[(String, usize, Vec<String>, String)], place: &str, kind: &str, cause: &str, row: usize) -> Option<&'static str> {
     let here: Vec<&(String, usize, Vec<String>, String)> = dots.iter().filter(|d| d.0 == place && d.1 == row).collect();
@@ -113,19 +95,6 @@ pub fn cell_convention(dots: &[(String, usize, Vec<String>, String)], place: &st
         _ => None,
     }
 }
-
-/// V2's drawing conventions, read from what is drawn, each with why the
-/// drawing is right. Counted as `v2:<name>`.
-pub const DRAWN_CONVENTIONS: &[(&str, &str)] = &[
-    ("behind_ended_reference", "a place seen through a reference (`r.name`) is not in use after the reference's own line ended: its line ends too"),
-    ("unused_parameter", "a caller's reference the function never uses keeps its line to the end of the function, whose dot says so"),
-    ("staged_value", "a value a `break` or a block hands to a `let` is a dot with a dashed line down to the row where the `let` completes"),
-    ("one_row_value", "a value made and gone on one row of its path is that row's mark"),
-    ("exit_on_its_stub", "an exit's end is a mark at the end of a stub of its own, which nothing goes on from"),
-    ("exit_stated_above", "an exit's end is stated at the exit itself, on a mark of its own above the scope's closing row"),
-    ("emptied_temporary", "a temporary whose matched arm moved it out ends its line at the move; what other arms still drop has its line"),
-    ("loop_latch_stroke", "the last mark of a drawn pass, where the value is still held as the loop goes back"),
-];
 
 const EXIT: &[&str] = &["exit_path_drop", "exit_path_scope_end", "exit_path_move"];
 const USE: &[&str] = &["static_lend", "mutable_lend", "duplicate", "move", "static_reacquire", "mutable_reacquire", "static_die", "mutable_die"];

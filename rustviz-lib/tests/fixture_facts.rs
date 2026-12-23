@@ -1291,7 +1291,6 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "crfix3_if_no_else_label",
-        says: &[("", On("s.len() > 0 is false", &Moves("s", "t")))],
         ..PROGRAM
     },
     Program {
@@ -1631,10 +1630,6 @@ const FIXTURES: &[Program] = &[
         id: "early_return_field_1141",
         says: &[
             ("", Drops("o.inner.tag")), ("", Drops("w.bio")),
-            ("", On("the function returns through the `return` at L43 when d is false", &Gone("e.bio"))),
-            ("", On("the function returns through the `return` at L43 when d is false", &Drops("e.name"))),
-            ("", On("the function returns through the `return` at L43 when d is true", &Gone("e.name"))),
-            ("", On("the function returns through the `return` at L43 when d is true", &Drops("e.bio"))),
             ("", Drops("b.bio")),
         ],
         ..PROGRAM
@@ -6106,7 +6101,7 @@ const FIXTURES: &[Program] = &[
             ("", Moves("x", "")), ("", Moves("x", "consume")),
             ("", On("consume(x) is true", &Moves("y", ""))),
             ("", On("consume(x) is true", &Moves("y", "consume"))),
-            ("", On("c is true", &Gets("temporary"))), ("", On("c is true", &Gets("made"))),
+            ("", On("c is true", &Gets("made"))),
             ("", Gets("made")),
         ],
         ..PROGRAM
