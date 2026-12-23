@@ -1,0 +1,115 @@
+//! A compiler-only entry for the outside corpus and point probes.
+//! No graph is contracted, no entry is hidden, no SVG is built.
+use super::*;
+use crate::portable;
+use serde_json::{json, Value as Json};
+
+#[derive(Default, Serialize)]
+pub(crate) struct Inventory {
+    counts: BTreeMap<String,usize>,
+    unknown: Vec<(String,String)>,
+    missing: BTreeMap<String,usize>,
+    skipped: Vec<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    bodies: Vec<Json>,
+}
+
+impl Inventory {
+    fn many(&mut self, key: &str, n: usize) { *self.counts.entry(key.into()).or_default() += n; }
+    fn one(&mut self, key: &str) { self.many(key,1); }
+
+    fn instruction(&mut self, a: &Step, side: &str) {
+        self.one(&format!("points.{side}"));
+        self.one(&format!("form.{:?}",a.form));
+        if let Some(reason) = a.unlisted { *self.missing.entry(format!("{reason:?}")).or_default() += 1; }
+        for u in &a.uses {
+            self.one(&format!("access.{:?}",u.op));
+            self.one(&format!("operands.{side}"));
+        }
+    }
+
+    fn add(&mut self, t: &Table, b: &Body<'_>, full: bool) {
+        self.one("bodies");
+        self.many("places",t.vars.len());
+        self.many("edges",t.graph.edges.len());
+        let locations: usize = b.basic_blocks.iter().map(|block| block.statements.len()+1).sum();
+        if t.steps.len()+t.detached.len()!=locations || t.steps.len()!=t.graph.nodes.len() {
+            self.unknown.push((t.name.clone(),"instruction missing".into()));
+        }
+        for a in &t.steps { self.instruction(a,"normal"); }
+        for d in &t.detached { self.instruction(&d.step, if d.cleanup { "cleanup" } else { "check" }); }
+        for l in &t.borrows {
+            self.one(match l.source {
+                Source::Parameter => "origins.parameter",
+                Source::Constant => "origins.constant",
+                Source::Reference if l.guard.is_some() => "loan.guard",
+                Source::Reference if !l.tracked => "origins.untracked",
+                Source::Reference if l.unique => "loan.closure",
+                Source::Reference if l.two_phase => "loan.two_phase",
+                Source::Reference if l.how == Some(How::Mutable) => "loan.mutable",
+                Source::Reference => "loan.shared",
+            });
+        }
+        self.many("ends",t.relations.ends.len());
+        self.many("chains",t.relations.chains.len());
+        self.many("chains.empty",t.relations.chains.iter().filter(|s| s.via.is_empty()).count());
+        for d in t.destruction.values() { self.one(&format!("drop.{:?}",d.frequency)); }
+        for s in &t.saved {
+            self.one("saved");
+            if s.at.is_none() || s.place.is_none() {
+                self.unknown.push((t.name.clone(),format!("saved field {} of variant {}",s.field,s.variant)));
+            }
+        }
+        let mut values = Vec::new();
+        for (place,v) in t.vars.iter().enumerate().filter(|(_,v)| v.parent.is_none() && !v.temporary()) {
+            self.one(&format!("local.{:?}",v.storage));
+            for (e,edge) in t.graph.edges.iter().enumerate() {
+                // Compare the outgoing state to the point's incoming join.
+                let prev = t.flow.value(&t.graph,place,At::Before(edge.from));
+                let next = t.flow.value(&t.graph,place,At::Along(e));
+                if prev != next { self.one("value_changes"); }
+                if full && (prev.stored || next.stored) {
+                    values.push(json!([place,e,t.state(place,At::Along(e))]));
+                }
+            }
+        }
+        if full {
+            let locations: Vec<_> = t.graph.nodes.iter().map(|q| [q.at.block.index(), q.at.statement_index]).collect();
+            let edges: Vec<_> = t.graph.edges.iter().map(|e| (e.from,e.to,e.again)).collect();
+            self.bodies.push(json!({
+                "name":t.name,"body":t.def.index.as_u32(),"places":t.vars,"locations":locations,"edges":edges,
+                "steps":t.steps,"off_graph":t.detached,"sites":t.source.sites,"arms":t.source.arms,"ways":t.source.edges,
+                "loans":t.borrows,"force":t.flow.borrows,"along":t.flow.along,"kept":t.relations.kept,
+                "chains":t.relations.chains,"signature":t.signature,"ends":t.relations.ends,"last":t.limits.ends,
+                "invalidates":t.relations.invalidates,"assigned":t.relations.assigned,
+                "drops":t.destruction,"saved":t.saved,"values":values,
+            }));
+        }
+    }
+}
+
+/// The same set of owners is used by the page and by compiler-only counts.
+pub(crate) fn owners(tcx: TyCtxt<'_>) -> Vec<LocalDefId> {
+    let mut defs = Vec::new();
+    for d in tcx.hir_body_owners() {
+        if portable::has_body(tcx,d) && portable::captured(d) { defs.push(d); }
+    }
+    defs.sort_by_key(|d| (tcx.def_span(*d).source_callsite().lo(), d.local_def_index.as_u32()));
+    defs
+}
+
+pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
+    let mut report = Inventory::default();
+    report.many("owners",tcx.hir_body_owners().count());
+    for d in owners(tcx) {
+        crate::working_on(Some(d));
+        if let Some(reason) = portable::left_out(tcx,d) {
+            report.skipped.push(format!("{} {reason:?}",tcx.def_path_str(d)));
+            continue;
+        }
+        let t = read(tcx,d);
+        report.add(&t,&portable::get_body_with_borrowck_facts(tcx,d).body,full);
+    }
+    crate::working_on(None);
+    report
+}

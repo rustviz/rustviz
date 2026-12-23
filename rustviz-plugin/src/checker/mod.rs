@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+pub(crate) mod inventory;
 mod graph;
 pub(crate) use graph::*;
 mod places;

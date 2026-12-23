@@ -234,6 +234,12 @@ pub(crate) fn has_body(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
   !SESSION.with(|s| s.borrow().unchecked.contains(&root.local_def_index.as_u32()))
 }
 
+/// Only bodies actually submitted to borrowck have a table. In particular
+/// some type-level constants don't have their own borrow-checked MIR.
+pub(crate) fn captured(def: LocalDefId) -> bool {
+    SESSION.with(|s| s.borrow().borrowck_facts.contains_key(&def.local_def_index.as_u32()))
+}
+
 /// Gets the MIR body and Polonius borrowck facts captured by `override_queries`
 /// for `def_id` within the current compiler session.
 pub(crate) fn get_body_with_borrowck_facts<'tcx>(

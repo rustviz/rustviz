@@ -40,6 +40,11 @@ fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
 
 // "The main function"
 pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
+  if let Some(mode) = std::env::var_os("RV3_INVENTORY") {
+    let answer = crate::leaving_out_failures(tcx, || crate::checker::inventory::collect(tcx,mode=="table"));
+    println!("{}",serde_json::to_string(&answer).expect("compiler inventory"));
+    return;
+  }
   let Some((mut testing_helper, rv)) = crate::leaving_out_failures(tcx, || render_crate(tcx, args)) else { return };
   if let Err(e) = testing_helper.emit_vis(&rv, args.write_to_cwd) {
     eprintln!("{}", e);

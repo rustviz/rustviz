@@ -23,6 +23,11 @@ pub(crate) enum Form {
     Assign, Aggregate, Call, Test, Check, Replace, Destroy, Branch, Return, Diverge, Raw, Yield, Assert,
 }
 
+/// Places consumed by these instructions are ordinary MIR accesses. Their
+/// effect beyond the operands has no sentence in the closed vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum Outside { Assembly, Intrinsic }
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Step {
     pub form: Form,
@@ -35,6 +40,7 @@ pub(crate) struct Step {
     pub components: Vec<Vec<Part>>,
     /// A reference written by a constant (no MIR Borrow operand).
     pub constant: Option<usize>,
+    pub unlisted: Option<Outside>,
 }
 impl Step {
     pub fn dest(&self) -> Option<Slot> {
@@ -236,7 +242,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Statement::FakeRead(_) | Statement::PlaceMention(_) | Statement::AscribeUserType(..) |
                     Statement::Retag(..) | Statement::BackwardIncompatibleDropHint { .. } => step.form = Form::Check,
                 Statement::StorageLive(_) | Statement::StorageDead(_) | Statement::SetDiscriminant { .. } |
-                    Statement::Coverage(..) | Statement::Intrinsic(..) | Statement::ConstEvalCounter | Statement::Nop => {}
+                    Statement::Coverage(..) | Statement::ConstEvalCounter | Statement::Nop => {}
+                Statement::Intrinsic(..) => step.unlisted = Some(Outside::Intrinsic),
             }
         } else {
             let term = b[at.block].terminator();
@@ -257,7 +264,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Term::Unreachable | Term::UnwindResume | Term::UnwindTerminate(_) | Term::CoroutineDrop => Form::Diverge,
                 Term::Assert { .. } => Form::Assert,
                 Term::Yield { .. } => Form::Yield,
-                Term::Goto { .. } | Term::FalseEdge { .. } | Term::FalseUnwind { .. } | Term::InlineAsm { .. } => Form::Other,
+                Term::Goto { .. } | Term::FalseEdge { .. } | Term::FalseUnwind { .. } => Form::Other,
+                Term::InlineAsm { .. } => { step.unlisted = Some(Outside::Assembly); Form::Other }
             };
         }
         for (place, context) in visits {
