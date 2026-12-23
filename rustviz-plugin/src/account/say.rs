@@ -833,7 +833,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let which = ["first", "second", "third", "fourth"].get(before).copied().unwrap_or("last");
         if rest.is_empty() { format!("the {which} {own} from L{line}") } else { format!("{own}{rest} of the {which} {own} from L{line}") }
     }
-    fn declared_on(&self, l: rustc_middle::mir::Local) -> Option<usize> {
+    pub(super) fn declared_on(&self, l: rustc_middle::mir::Local) -> Option<usize> {
         use crate::row_space::RowOf;
         self.declared.get(&l).map(|id| self.tcx.row_of(self.tcx.hir_span(*id)).0)
     }
