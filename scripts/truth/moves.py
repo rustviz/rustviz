@@ -872,7 +872,10 @@ class Moves:
                     if m == "mut" and "*" not in p[1] or m == "mut" and body.locals[p[0]]["ref"] != "shared": return self.no(f"{x} is lent mutably on L{line}", "act")
                     if m == "move" and any(prefix(q, p) for q in ps): return self.no(f"{x} moves on L{line}", "mode")
                     seen = True
-                if st.get("to") and any((prefix(tup(st["to"]), q) and "*" not in q[1][len(st["to"][1]):] or prefix(q, tup(st["to"]))) and any(s[0] == "init" for s in body.status(q).get(at, ())) for q in ps) and st["k"] in ("assign", "call"): written = x
+                if st.get("to") and any((prefix(tup(st["to"]), q) and "*" not in q[1][len(st["to"][1]):] or prefix(q, tup(st["to"]))) and any(s[0] == "init" for s in body.status(q).get(at, ())) for q in ps) and st["k"] in ("assign", "call"):
+                    # (`*self = Self { x: self.x + 1 }`: `self.x` is only read, what changes is the whole.)
+                    if seen and all(len(st["to"][1]) < len(q[1]) for q in ps): continue
+                    written = x
         if written and not (seen and c.k.get("also")): return self.no(f"{written} is written on L{line}", "act")
         return self.yes() if seen else self.open("rustc's code reads it nowhere on this line")
 
