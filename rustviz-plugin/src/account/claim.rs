@@ -177,7 +177,7 @@ pub(crate) enum Then {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Drops { Nothing, Value, Noun(String), With(Name) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum OldOne { Value, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
+pub(crate) enum OldOne { Value, ValueOf { what: Name }, WasEmpty, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
 /// What a place lacks on one way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Lacks { Value, MovedOut { line: Option<usize> }, Parts(Vec<Name>) }
@@ -192,7 +192,7 @@ pub(crate) struct Held {
 }
 /// The rows somebody has a borrow on, besides those who have it all along.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Rows { Until(usize), From(usize), Between(usize, usize), Some, Perhaps }
+pub(crate) enum Rows { Until(usize), From(usize), Between(usize, usize), Some, Perhaps { sure: Option<usize> } }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Sure { Is, MayStill }
 /// How long a line's limits hold.
@@ -465,6 +465,8 @@ impl Claim {
             Claim::Old(o) => match o {
                 OldOne::Dropped => "The old one is dropped".into(),
                 OldOne::Value => "The old value is dropped".into(),
+                OldOne::ValueOf { what } => format!("The old value of {what} is dropped"),
+                OldOne::WasEmpty => "The old one was empty".into(),
                 OldOne::IfAny => "If it still had its old one, that is dropped".into(),
                 OldOne::Rest => "What was left of the old one is dropped".into(),
                 OldOne::MovedOut { line } => format!("The old one moved out{}, so there is nothing to drop", on(line)),
@@ -595,13 +597,21 @@ impl Claim {
                 let is = match sure { Sure::Is => if what.len() == 1 && !what[0].text.starts_with(|c: char| c.is_ascii_digit()) { "is" } else { "are" }, Sure::MayStill => "may still be" };
                 let who = if by.is_empty() { String::new() } else if *reads { format!(", and {by} {} this borrow", if by.of().len() == 1 { "keeps" } else { "keep" }) } else { format!(" by {by}") };
                 let also = if by.is_empty() { "" } else { "also " };
-                let more = list(&more.iter().map(|Held { by, on }| { let by = list(by, "and"); match on {
+                let say = |Held { by, on }: &Held| { let by = list(by, "and"); match on {
                     Rows::Until(b) => format!("until L{b} {also}by {by}"),
                     Rows::From(a) => format!("from L{a} on {also}by {by}"),
                     Rows::Between(a, b) => format!("from L{a} to L{b} {also}by {by}"),
                     Rows::Some => format!("on some of these lines {also}by {by}"),
-                    Rows::Perhaps => format!("perhaps {also}by {by}"),
-                } }).collect::<Vec<_>>(), "and");
+                    Rows::Perhaps { sure: None } => format!("perhaps {also}by {by}"),
+                    Rows::Perhaps { sure: Some(a) } => format!("perhaps {also}by {by} (for sure from L{a} on)"),
+                } };
+                let (open, more): (Vec<&Held>, Vec<&Held>) = more.iter().partition(|h| matches!(h.on, Rows::Perhaps { .. }));
+                let mut parts = more.into_iter().map(say).collect::<Vec<_>>();
+                parts = if parts.is_empty() { vec![] } else { vec![list(&parts, "and")] };
+                // (Its own part: "until L6" isn't about it.)
+                let many = !parts.is_empty();
+                parts.extend(open.into_iter().map(|h| format!("{}{}", if many { "and " } else { "" }, say(h))));
+                let more = parts.join(", ");
                 format!("{} {is} borrowed {}{who}{}{more}", list(what, "and"), how.adverb(), if more.is_empty() { "" } else if by.is_empty() { " " } else { ", " })
             }
             Claim::Reserved { what } => format!("Until the call starts, you can still read {what}"),

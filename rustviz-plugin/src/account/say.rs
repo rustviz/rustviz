@@ -213,7 +213,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // A `for` loop hands out its next element.
         if named.is_none() && self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) {
             let of = if self.is_ref(p) { self.targets(p, self.behind(e), e.row) } else { vec![] };
-            return Some(vec![match of.iter().find_map(|(_, w)| w.strip_prefix("an element of ")) {
+            return Some(vec![match of.iter().filter(|(q, _)| self.can_have_inside(q, p).1 || self.is_element(p, q) || self.ty(q).and_then(|t| t.peel_refs().ty_adt_def()).is_some_and(|d| d.did().is_local())).find_map(|(_, w)| w.strip_prefix("an element of ")) {
                 Some(w) => Claim::NextElement { what: to, of: w.trim_start_matches("an element of ").to_owned() },
                 _ if !copied && self.needs_drop(p) => Claim::NextMoves { noun: t.to_owned(), to },
                 _ => Claim::GetsNext { what: to, noun: known(t) },
@@ -567,6 +567,51 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let span = self.body.source_info(at).span.source_callsite();
         let text = self.tcx.sess.source_map().span_to_snippet(span).unwrap_or_default();
         text.contains(name).then_some(name)
+    }
+    /// On every way here the place got a variant without fields last (`None`):
+    /// written, or left by `take` or `replace`.
+    fn bare_before(&self, p: &PlaceId, at: Location) -> bool {
+        use rustc_middle::mir::{AggregateKind, Operand, Rvalue, StatementKind, TerminatorKind};
+        let bare = |v: &Rvalue<'tcx>| matches!(v, Rvalue::Aggregate(k, ops) if ops.is_empty() && matches!(**k, AggregateKind::Adt(d, ..) if self.tcx.adt_def(d).is_enum()));
+        let mut seen = BTreeSet::new();
+        let mut work = vec![(at.block, at.statement_index)];
+        let mut found = false;
+        while let Some((b, before)) = work.pop() {
+            let mut told = None;
+            for (i, s) in self.body[b].statements.iter().enumerate().take(before).rev() {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let to = PlaceId::new(self.tcx, a.0);
+                if to == *p { told = Some(bare(&a.1)); break; }
+                if to.contains(p) || p.contains(&to) { told = Some(false); break; }
+                if let Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, of) = &a.1 {
+                    let of = PlaceId::new(self.tcx, *of);
+                    if of != *p { if of.contains(p) || p.contains(&of) { told = Some(false); break; } continue; }
+                    // (The call it goes to, at the end of this block.)
+                    let mut carried = vec![a.0.local];
+                    for s in &self.body[b].statements[i + 1..] {
+                        if let StatementKind::Assign(a) = &s.kind { if matches!(&a.1, Rvalue::Ref(_, _, q) | Rvalue::Use(Operand::Move(q) | Operand::Copy(q)) if carried.contains(&q.local)) { carried.push(a.0.local); } }
+                    }
+                    let TerminatorKind::Call { func, args, .. } = &self.body[b].terminator().kind else { told = Some(false); break };
+                    let mine = args.first().and_then(|a| a.node.place()).is_some_and(|q| carried.contains(&q.local));
+                    let name = func.const_fn_def().map(|(d, _)| (self.tcx.item_name(d), d.is_local()));
+                    told = Some(mine && match name {
+                        Some((n, false)) if n.as_str() == "take" => self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| self.tcx.is_diagnostic_item(rustc_span::sym::Option, d.did())),
+                        Some((n, false)) if n.as_str() == "replace" => args.get(1).and_then(|a| a.node.place()).is_some_and(|q| self.body[b].statements.iter().any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0 == q && bare(&a.1)))),
+                        _ => false,
+                    });
+                    break;
+                }
+            }
+            match told {
+                Some(true) => { found = true; continue; }
+                Some(false) => return false,
+                None => {}
+            }
+            let preds = self.preds(b);
+            if preds.is_empty() { return false; }
+            for q in preds { if seen.insert(q) { work.push((q, self.body[q].statements.len())); } }
+        }
+        found
     }
     /// A replacement drop that belongs to this write.
     fn replaced(&self, e: &Event<'_>) -> Option<DropHow> {
@@ -1051,6 +1096,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && for_it(i))
             || self.events.iter().any(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && self.exhausted(e.ev)) && !self.kept_beside_loops(l.loan)
     }
+    /// The borrow is made for what a `for` loop goes over, in its first line.
+    pub(super) fn for_a_loop(&self, l: &LoanInfo) -> bool {
+        self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) && l.issue.is_some_and(|at| i.site.source_callsite().contains(self.body.source_info(at).span.source_callsite())))
+    }
     /// Somewhere a variable keeps this loan that no loop hands out.
     fn kept_beside_loops(&self, loan: usize) -> bool {
         self.points.values().flatten().flat_map(|l| self.named_keepers(loan, (*l, None))).any(|v| !self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == v)))
@@ -1267,7 +1316,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = how(l.kind);
-        let lender = || l.lender_place.as_ref().map_or(x.clone(), |p| self.behind_it(&self.root(p), p));
+        let lender = || l.lender_place.as_ref().map_or(x.clone(), |p| {
+            // (Behind a shared reference in it, only what that one points to: `&self.labels[0]`.)
+            let own = (1..p.projection.len()).rev().filter(|n| p.projection[*n] == EndProjection::Deref).map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() })
+                .find(|q| self.ty(q).is_some_and(|t| matches!(t.kind(), TyKind::Ref(_, _, m) if m.is_not())));
+            match own { Some(q) => Name { text: format!("what {} points to", self.place(Some(&q), "", at)), place: None }, None => self.behind_it(&self.root(p), p) }
+        });
         let comes_back = || l.lender_place.as_ref().is_some_and(|p| p.projection.contains(&EndProjection::Deref) && (1..=self.body.arg_count).contains(&p.local.as_usize())
             && self.is_ref(&PlaceId::local(p.local)) && self.gives_back() && self.handed_back(at, p.local));
         if returned && !self.straight_back(at) { return Some(vec![Claim::ForResult { what: x.clone(), how }, Claim::IfReturned { caller: self.caller(), what: lender() }]); }
@@ -1282,9 +1336,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let made = |by: By, then: Then| Claim::BorrowMade { by, what: x.clone(), how, then };
         if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(x.trim_start_matches('*')) { return Some(vec![made(By::ThisCall, if self.one_line(l) { Then::OnlyHere } else { Then::Made })]); }
         // (`for word in &words`: the loop's own borrow, whoever keeps a value of it.)
-        if by.as_deref() == Some("the for loop") && !self.looped(l) && self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan)) {
+        if (by.as_deref() == Some("the for loop") && self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan)) || by.is_some() && self.for_a_loop(l)) && !self.looped(l) {
             let keep: Vec<Name> = first.iter().filter(|v| !self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == **v))).map(|v| self.var(*v)).collect();
-            return Some(std::iter::once(made(By::ForLoop, Then::Made)).chain((!keep.is_empty()).then(|| Claim::CanKeep { who: Names::One(keep) })).collect());
+            let loops = match by { Some(by) if by != "the for loop" => Claim::LoopKeeps { by, what: x, how }, _ => made(By::ForLoop, Then::Made) };
+            return Some(std::iter::once(loops).chain((!keep.is_empty()).then(|| Claim::CanKeep { who: Names::One(keep) })).collect());
         }
         if self.looped(l) {
             return Some(vec![match by {
@@ -1362,7 +1417,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn gets(&self, e: &Event<'_>, p: &PlaceId, path: &str, from: &str, reassign: bool) -> Option<Vec<Claim>> {
         let at = e.ev.occurrence.at;
         if let Some((r, to, how)) = self.written_through(e) {
-            let old = matches!(self.replaced(e), Some(DropHow::Drops)).then_some(Claim::Old(OldOne::Value));
+            // (After `head.take()` there is only the `None` it left.)
+            let old = (matches!(self.replaced(e), Some(DropHow::Drops)) && !self.bare_before(p, at)).then(|| {
+                let whole = p.projection.last() == Some(&EndProjection::Deref);
+                let own = self.place(Some(p), path, at);
+                if whole || !(how == "borrowed" && !to.iter().all(|(_, w)| w.starts_with("an element of "))) && (to.is_empty() || to.iter().any(|(_, w)| *w == own)) { Claim::Old(OldOne::Value) } else { Claim::Old(OldOne::ValueOf { what: own }) }
+            });
             let element = to.iter().all(|(_, w)| w.starts_with("an element of "));
             if how == "borrowed" && !to.is_empty() && !element {
                 let holder = how_holder(p)?;
@@ -1408,6 +1468,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 return Some(vec![Claim::Changes { what: x, needs_mut: local.then(|| self.root(p)) }]);
             }
             let old = Claim::Old(match self.replaced(e) {
+                Some(_) if self.bare_before(p, at) => OldOne::WasEmpty,
                 Some(DropHow::Drops) => OldOne::Dropped,
                 Some(DropHow::DropsIfInit) => OldOne::IfAny,
                 Some(DropHow::DropsRest) => OldOne::Rest,
@@ -1809,7 +1870,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let mut more: Vec<Held> = if few { groups.into_iter().filter_map(|(by, from, to)| Some(Held { by,
                     on: match (from == row, to == end) { (true, _) => Rows::Until(self.line(to)?), (_, true) => Rows::From(self.line(from)?), _ => Rows::Between(self.line(from)?, self.line(to)?) } })).collect() }
                     else { vec![Held { by: groups.into_iter().flat_map(|g| g.0).fold(vec![], |mut v, n| { if !v.contains(&n) { v.push(n); } v }), on: Rows::Some }] };
-                if !perhaps.is_empty() && !names.is_empty() { more.push(Held { by: perhaps, on: Rows::Perhaps }); }
+                if !names.is_empty() {
+                    // (What it perhaps has from an earlier pass it surely has once this one gave it.)
+                    let since = |n: &Name| { let k = rows.iter().rposition(|r| !r.1.contains(n)).map_or(0, |i| i + 1); rows.get(k).filter(|_| k > 0).and_then(|r| self.line(r.0)) };
+                    let mut open: Vec<Held> = vec![];
+                    for n in perhaps { let on = Rows::Perhaps { sure: since(&n) }; match open.iter_mut().find(|h| h.on == on) { Some(h) => h.by.push(n), None => open.push(Held { by: vec![n], on }) } }
+                    more.extend(open);
+                }
                 if more.is_empty() || names.is_empty() || reads { vec![borrowed(Sure::Is, if one { Names::All(names.clone()) } else { Names::One(names.clone()) }, vec![])] }
                 else { vec![borrowed(Sure::Is, Names::All(all), more)] }
             }
@@ -1830,7 +1897,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (1, Some((n, true))) => While::LoopOn(n),
             _ if after.is_empty() && matches!(&names[..], [n] if n.text == "the loop") => While::Loop,
             _ if last.is_empty() && dropped.len() == 1 => While::Dropped(self.var(*dropped.first()?)),
-            _ if last.is_empty() => While::Open,
+            // (The loop has it as well, whoever ends it behind the loop.)
+            _ if last.is_empty() || names.iter().any(|n| n.text == "the loop") && !last.iter().any(|n| names.contains(n)) => While::Open,
             _ => While::Used(Names::One(last)),
         } };
         if reserved { return Some(Some(first.into_iter().chain([Claim::Reserved { what: x }]).collect())); }

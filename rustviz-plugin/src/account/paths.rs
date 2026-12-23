@@ -19,7 +19,7 @@ pub(crate) enum Step { Arm(SourceArm), Test(BasicBlock, BasicBlock) }
 impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn site(ev: &Ev) -> Location { ev.occurrence.exit.unwrap_or(ev.occurrence.at) }
 
-    fn preds(&self, b: BasicBlock) -> Vec<BasicBlock> {
+    pub(super) fn preds(&self, b: BasicBlock) -> Vec<BasicBlock> {
         self.body.basic_blocks.predecessors()[b].iter().copied()
             .filter(|&p| !self.body[p].is_cleanup && !self.facts.dead_blocks.contains(&p) && self.executable(p).contains(&b)).collect()
     }
@@ -428,6 +428,20 @@ impl<'tcx> Account<'_, 'tcx> {
         let id = self.body.location_to_hir_id(at);
         std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n { Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => Some(self.tcx.end_row_of(e.span.source_callsite()).0), _ => None })
     }
+    /// The one edge that leaves the loop which ends on this row, on the way to one of `ends`.
+    pub(super) fn loop_exit(&self, row: usize, ends: &[Location]) -> Option<Point> {
+        let dom = self.body.basic_blocks.dominators();
+        let heads: std::collections::BTreeSet<BasicBlock> = self.backs().iter().map(|b| b.1).filter(|h| self.loop_closes(h.start_location()) == Some(row)).collect();
+        // (Of loops inside each other that end on one row, the outer one.)
+        let head = heads.iter().copied().find(|h| heads.iter().all(|o| dom.dominates(*h, *o)))?;
+        let tails: Vec<Location> = self.backs().iter().filter(|b| b.1 == head).map(|b| self.body.terminator_loc(b.0)).collect();
+        let inside = |b: BasicBlock| dom.dominates(head, b) && tails.iter().any(|t| self.can_reach(b.start_location(), *t) && (b == head || self.slips(b.start_location(), *t, &[(head.start_location(), None)])));
+        let mut out = vec![];
+        for b in self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup && inside(*b)) {
+            for n in self.executable(b) { if !inside(n) && ends.iter().any(|e| self.goes_on((self.body.terminator_loc(b), Some(n)), *e, &[])) { out.push((self.body.terminator_loc(b), Some(n))); } }
+        }
+        if let [one] = out[..] { Some(one) } else { None }
+    }
     /// This place is inside a loop whose last row is not below this one.
     pub(super) fn closed_by(&self, at: Location, row: usize) -> bool {
         use crate::row_space::RowOf;
@@ -480,6 +494,10 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// The borrow that ends here was made on this same row (`while let Some(x) = v.pop()`).
+    pub(super) fn made_on_its_row(&self, e: &super::Event<'_>) -> bool {
+        matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { loan, .. } if self.events.iter().any(|b| b.row == e.row && matches!(b.ev.fact, crate::facts::Fact::Borrow { loan: l, .. } if l == loan)))
+    }
     /// A loop begins on this row of the source.
     pub(super) fn loop_begins(&self, row: usize) -> bool {
         use crate::row_space::RowOf;

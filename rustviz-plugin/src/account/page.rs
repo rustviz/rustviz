@@ -33,7 +33,7 @@ impl Account<'_, '_> {
         let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
         for (e, mut s) in items {
             // (On a mark further down: it has happened up there.)
-            if let Said::End { line: at @ None, .. } = &mut s { if e.row < line && !self.exhausted(e.ev) && !self.loop_begins(e.row) { *at = self.line(e.row); } }
+            if let Said::End { line: at @ None, .. } = &mut s { if e.row < line && !self.exhausted(e.ev) && (!self.loop_begins(e.row) || self.made_on_its_row(e)) { *at = self.line(e.row); } }
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
         // A borrow that ends on every way over the row, on each for its own
@@ -74,6 +74,7 @@ impl Account<'_, '_> {
                 }
             }
             // ("After the last pass" says the reason already.)
+            if let (Said::End { line, .. }, Fact::BorrowEnd { loan, .. }) = (&mut s, &es[0].ev.fact) { if head.starts_with("After the ") && self.loan(*loan).is_some_and(|l| self.for_a_loop(l)) { *line = None; } }
             if let Said::End { why, .. } = &mut s { if head.starts_with("After the ") && *why == Some(super::claim::Why::LoopOver) { *why = None; } }
             told.push((head, s));
         }
@@ -341,6 +342,8 @@ impl<'a> Account<'a, '_> {
                 (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
             }
         };
+        // (On the last row of a loop: where the way leaves it.)
+        let near = best.filter(|b| leg.is_none() && b.0 < line).and_then(|_| self.loop_exit(line, &ends)).filter(|x| self.goes_on(near, x.0, &backs)).unwrap_or(near);
         // (The points of the row where this piece ends belong to the next one.)
         let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.iter().filter(|c| c.row > line && c.row <= to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
         let (short, far) = (self.behind_row(near, line, to, leg, column, &stop), self.behind_row(near, line, to, leg, column, &[]));

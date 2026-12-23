@@ -5,7 +5,7 @@
 use super::paths::Point;
 use super::points::{Map, To};
 use super::*;
-use crate::facts::{graph, left::{Parts, ToDrop, GONE, THERE}, Fact};
+use crate::facts::{graph, left::{Parts, ToDrop, GONE, OTHER, THERE}, type_parts, EndProjection, Fact};
 use rustc_middle::mir::{BasicBlock, Local, START_BLOCK};
 use std::collections::BTreeSet;
 
@@ -111,6 +111,23 @@ fn loans(of: &[Span], at: Point, s: &mut u64) {
 /// What a drop of this place finds on each way.
 struct Remains<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, of: &'q PlaceId, mine: Vec<bool> }
 impl Remains<'_, '_, '_> {
+    /// The value has another variant than those with parts that ever move out:
+    /// is there something to drop in it (`Err(e)`, never looked into)?
+    fn other_variant(&self, p: &Parts) -> ToDrop {
+        let a = self.account;
+        let Some(rustc_middle::ty::TyKind::Adt(d, args)) = a.ty(self.of).map(|t| t.kind()) else { return ToDrop::Nothing };
+        if !d.is_enum() { return ToDrop::Nothing; }
+        let (mut known, mut other) = (BTreeSet::new(), false);
+        for (i, m) in a.moves.move_paths.iter_enumerated().filter(|(i, _)| self.mine[i.as_usize()]) {
+            let q = PlaceId::new(a.tcx, m.place);
+            if !self.of.contains(&q) { continue; }
+            if let Some(EndProjection::Downcast(v)) = q.projection.get(self.of.projection.len()) { known.insert(*v); other |= p[i] & OTHER != 0; }
+        }
+        if !other { return ToDrop::Nothing; }
+        let needs: Vec<bool> = d.variants().iter_enumerated().filter(|(v, _)| !known.contains(&v.as_usize()))
+            .map(|(_, v)| v.fields.iter().any(|f| type_parts::field_ty(a.tcx, a.body, f, args).needs_drop(a.tcx, a.body.typing_env(a.tcx)))).collect();
+        if needs.is_empty() || !needs.contains(&true) { ToDrop::Nothing } else if needs.contains(&false) { ToDrop::Perhaps } else { ToDrop::Whole }
+    }
     /// (What is left of other variables makes no other way.)
     fn only(&self, mut p: Parts) -> Vec<u8> { for (x, mine) in p.iter_mut().zip(&self.mine) { if !mine { *x = 0; } } p.raw }
 }
@@ -139,7 +156,7 @@ impl Question for Remains<'_, '_, '_> {
         }
         // (A Box is freed whatever it holds.)
         let boxed = || self.account.moves.move_paths.iter_enumerated().any(|(i, m)| self.mine[i.as_usize()] && p[i] == THERE && self.of.contains(&PlaceId::new(self.account.tcx, m.place)) && m.place.ty(self.account.body, self.account.tcx).ty.is_box());
-        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if emptied => (ToDrop::Rest, true), ToDrop::Nothing if boxed() => (if gone { ToDrop::Rest } else { ToDrop::Whole }, gone), d => (d, gone) }
+        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if emptied => (ToDrop::Rest, true), ToDrop::Nothing if boxed() => (if gone { ToDrop::Rest } else { ToDrop::Whole }, gone), ToDrop::Nothing if !gone => (self.other_variant(&p), false), d => (d, gone) }
     }
 }
 
@@ -177,8 +194,10 @@ impl Question for Held<'_, '_, '_> {
             let means = self.account.resolve(&s.1, p);
             let hits = |t: &To| matches!(t, To::At(q) | To::In(q) if q.contains(p) || p.contains(q) || means.iter().any(|m| matches!(m, To::At(m) if q.contains(m) || m.contains(q))));
             let to = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(hits))).collect();
-            // (A value nobody can look into: its lifetime alone names the place.)
-            let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(|t| matches!(t, To::Unknown | To::Tied) || matches!(t, To::Via(q) if q.contains(p) || p.contains(q))))).collect();
+            // (A value nobody can look into: its lifetime alone names the place. One made from
+            // another's value has what that one has.)
+            let through = |q: &PlaceId| self.account.contents(&s.1, q).iter().any(|s| s.iter().any(hits));
+            let tied = (0..sets.len()).filter(|h| sets[*h].iter().any(|s| s.iter().any(|t| matches!(t, To::Unknown | To::Tied) || matches!(t, To::Via(q) if q.contains(p) || p.contains(q) || through(q))))).collect();
             (p.clone(), to, tied)
         }).collect()
     }
