@@ -31,10 +31,17 @@ pub(super) fn keep(texts: &mut [Text]) {
     for text in texts {
         // (That ways meet or part says nothing about the variable: such a dot can stay silent.)
         text.retain(|s| !s.when.as_ref().is_some_and(unnamed) && !matches!(s.claim, Claim::PathsMeet | Claim::PathsPart));
-        if !text.iter().any(|s| !beside_the_point(&s.claim)) { text.truncate(1); continue; }
-        // (What a later "it" stands for stays.)
-        let stays: Vec<bool> = (0..text.len()).map(|n| !beside_the_point(&text[n].claim) || text.get(n + 1).is_some_and(|s| says_it(&s.claim))).collect();
-        let mut n = stays.iter();
-        text.retain(|_| *n.next().unwrap());
+        // (Why a line is dashed comes before what holds on it, and is no part of that.)
+        let lead = text.first().filter(|s| s.claim == Claim::OtherPathBeside).cloned();
+        if lead.is_some() { text.remove(0); }
+        said(text);
+        if let Some(l) = lead { text.insert(0, l); }
     }
+}
+fn said(text: &mut Text) {
+    if !text.iter().any(|s| !beside_the_point(&s.claim)) { text.truncate(1); return; }
+    // (What a later "it" stands for stays.)
+    let stays: Vec<bool> = (0..text.len()).map(|n| !beside_the_point(&text[n].claim) || text.get(n + 1).is_some_and(|s| says_it(&s.claim))).collect();
+    let mut n = stays.iter();
+    text.retain(|_| *n.next().unwrap());
 }

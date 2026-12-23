@@ -595,13 +595,13 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn arms_of(&self, locals: &[rustc_middle::mir::Local]) -> Vec<String> {
         let mut out: Vec<(usize, String)> = vec![];
         for l in locals {
-            let name = self.home(*l).first().and_then(|s| {
-                let Step::Arm(a) = s else { return None };
-                let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
-                let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind else { return None };
-                let text = self.tcx.sess.source_map().span_to_snippet(arms.get(a.index)?.pat.span).ok()?;
+            let name = self.declared.get(l).and_then(|id| {
+                let arm = self.tcx.hir_parent_iter(*id).find_map(|(p, n)| match n { Node::Arm(a) => Some((p, a)), _ => None })?;
+                let (_, Node::Expr(e)) = self.tcx.hir_parent_iter(arm.0).next()? else { return None };
+                let ExprKind::Match(_, _, MatchSource::Normal) = e.kind else { return None };
+                let text = self.tcx.sess.source_map().span_to_snippet(arm.1.pat.span).ok()?;
                 let head = text.split(['(', '{']).next()?.trim().to_owned();
-                (!text.contains('|') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then_some((a.index, head))
+                (!text.contains('|') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then_some((arm.0.local_id.as_usize(), head))
             });
             let Some(name) = name else { return vec![] };
             if !out.contains(&name) { out.push(name); }

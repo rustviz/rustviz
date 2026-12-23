@@ -643,6 +643,7 @@ impl Claim {
             Claim::CanKeep { who } => format!("{who} can keep it longer"),
             Claim::LoopKeeps { by, what, how } => format!("{by} borrows {what} {}, and the for loop keeps this borrow until it ends", how.adverb()),
             Claim::MayComeFrom { who, what, until } => format!("{who} may come from {what}{}", until.as_ref().map_or(String::new(), |u| format!(", so this borrow goes on{u}"))),
+            Claim::ArmGets { who, what, by: "this line", line } => format!("{who} gets the reference into {what} that L{line} made, so {what} stays borrowed"),
             Claim::ArmGets { who, what, by, line } => format!("{who} gets the reference into {what} that {by} on L{line} made, so {what} stays borrowed"),
             Claim::IfMatches { who, arms } => {
                 let keep = if matches!(who, Names::All(n) if n.len() > 1) { "keep" } else { "keeps" };

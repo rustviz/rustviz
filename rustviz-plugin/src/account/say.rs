@@ -1543,7 +1543,7 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
             (_, Some(h)) if part.is_some() && line != e.row => vec![Claim::ArmGets { who: h.of()[0].clone(), what: x, by: part.map_or("this line", |v| self.tested_by(v)), line: self.line(e.row)? }],
             (f, Some(h)) if part.is_some() => {
                 let f = f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned());
-                vec![made(By::Call(f), Then::Made), Claim::IfMatches { arms: self.arms_of(&first.iter().copied().filter(|v| !self.exists_at(*v, e.ev)).collect::<Vec<_>>()), who: {
+                vec![made(By::Call(f), Then::Made), Claim::IfMatches { arms: { let mut of: Vec<_> = first.iter().copied().filter(|v| !self.exists_at(*v, e.ev)).collect(); if of.is_empty() { of.extend(part); } self.arms_of(&of) }, who: {
                     // (`Some((key, value))`: one borrow for both.)
                     let both: Vec<Name> = part.map(|v| self.with_it(l, v)).into_iter().flatten().map(|v| self.var(v)).collect();
                     // (Each arm can have its own variable for it.)

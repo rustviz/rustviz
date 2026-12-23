@@ -30,7 +30,14 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let of_it = |c: &Claim| match c { Claim::BorrowMade { what, .. } if ends[0].is_some_and(|e| !e.places.is_empty()) => what.place.as_ref().is_none_or(|p| p.projection.contains(&crate::facts::EndProjection::Deref) || ends.iter().flatten().any(|c| c.places.iter().any(|q| q.local == p.local))), _ => true };
         let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim) && of_it(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
         let said = said(&other).or_else(|| Some(vec![a.back_to_lender(m, row.0)?])).or_else(|| said(&Other::Any)).or_else(|| Some(vec![a.passes_on(m)?.into()])).unwrap_or_default();
-        texts[n] = said;
+        // (Of the borrows that end only the one of the variable it leads to.)
+        texts[n] = said.into_iter().map(|mut s| {
+            if let (Claim::BorrowEnds { of, .. } | Claim::NotBorrowedAfter { of } | Claim::MayEnd { of, .. }, Some(to)) = (&mut s.claim, ends[1]) {
+                let its: Vec<Name> = of.iter().filter(|o| o.place.as_ref().is_some_and(|p| to.places.iter().any(|q| q.local == p.local))).cloned().collect();
+                if !its.is_empty() { *of = its; }
+            }
+            s
+        }).collect();
     }
 }
 

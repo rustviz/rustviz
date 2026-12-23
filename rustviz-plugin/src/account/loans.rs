@@ -40,8 +40,9 @@ impl<'tcx> Account<'_, 'tcx> {
             }
             let at = self.body.terminator_loc(b);
             if let TerminatorKind::Call { args, destination, target, .. } = &self.body[b].terminator().kind {
-                if args.iter().any(|a| read(&held, &a.node).is_some()) {
-                    let on = self.gives_reference(at) && target.is_some_and(|t| !tracked || self.in_force(l.loan, (t.start_location(), None)));
+                let with: Vec<usize> = args.iter().enumerate().filter(|(_, a)| read(&held, &a.node).is_some()).map(|x| x.0).collect();
+                if !with.is_empty() {
+                    let on = self.gives_reference(at) && target.is_some_and(|t| if tracked { self.in_force(l.loan, (t.start_location(), None)) } else { with.iter().any(|i| self.hands_on(at, *i)) });
                     out.push((at, on));
                     if !on { return (out, None); }
                     if user(destination.local) || destination.local == RETURN_PLACE { return (out, Some(destination.local)); }
@@ -52,6 +53,18 @@ impl<'tcx> Account<'_, 'tcx> {
             (b, i) = (next, 0);
         }
         (out, None)
+    }
+
+    /// By the function's signature its result can come from this argument: they
+    /// share a lifetime, or a type that can hold one.
+    fn hands_on(&self, at: Location, arg: usize) -> bool {
+        use rustc_middle::ty::{GenericArgKind, TyKind};
+        let TerminatorKind::Call { func, .. } = &self.body[at.block].terminator().kind else { return true };
+        let Some((id, _)) = func.const_fn_def() else { return true };
+        let sig = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder();
+        let holds = |t: rustc_middle::ty::Ty<'tcx>| t.walk().filter_map(|a| match a.kind() { GenericArgKind::Lifetime(r) => Some(format!("{r:?}")), GenericArgKind::Type(t) if matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)) => Some(format!("{t:?}")), _ => None }).collect::<BTreeSet<_>>();
+        let Some(from) = sig.inputs().get(arg) else { return true };
+        !holds(*from).is_disjoint(&holds(sig.output()))
     }
 
     /// A borrow that no variable gets and that is over on its line: the call's
