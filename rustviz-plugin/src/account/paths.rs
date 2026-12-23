@@ -414,14 +414,12 @@ impl<'tcx> Account<'_, 'tcx> {
     /// Where the ways into an arm meet, if several tests lead to it.
     pub(super) fn ways_meet(&self, branch: u32, index: usize) -> Option<Location> {
         let ins: Vec<Point> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == branch) && s.arm == Some(index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
-        let (first, others) = ins.split_first().filter(|(_, o)| !o.is_empty())?;
-        let mut at = first.1?.start_location();
-        for _ in 0..60 {
-            if others.iter().all(|o| o.1.map(|b| b.start_location()) == Some(at) || self.goes_on(*o, at, &[])) { return Some(at); }
-            let [one] = self.next_of((at, None))[..] else { return None };
-            at = one;
-        }
-        None
+        if ins.len() < 2 { return None; }
+        let starts: Vec<Location> = ins.iter().filter_map(|p| p.1).map(|b| b.start_location()).collect();
+        // (Between a test and the arm, what the pattern had bound may be dropped.)
+        self.body.basic_blocks.reverse_postorder().iter().map(|b| b.start_location())
+            .filter(|b| starts.iter().all(|s| s == b || self.can_reach(*s, *b)))
+            .find(|b| starts.iter().all(|s| s == b || self.reaches_always(*s, &[(*b, None)])))
     }
     /// The last row of the innermost loop around this place.
     pub(super) fn loop_closes(&self, at: Location) -> Option<usize> {

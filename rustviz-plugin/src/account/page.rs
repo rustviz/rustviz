@@ -349,7 +349,7 @@ impl<'a> Account<'a, '_> {
             self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
         let mut sides = if early { vec![far, short] } else { vec![short, far] };
         // (`else` after `a && let Some(x) = b`: from the place on where all the ways into it have met.)
-        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs) || self.goes_on((*e, None), *p, &backs)) && self.before_next_pass(near.1.map_or(near.0, |b| b.start_location()), *p)) {
+        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs) || self.goes_on((*e, None), *p, &backs)) && { let near = near.1.map_or(near.0, |b| b.start_location()); start.is_some() && self.goes_on((*p, None), near, &backs) || self.before_next_pass(near, *p) }) {
             let met = (met, None);
             sides.insert(0, met);
             sides.insert(0, self.behind_row(met, line, to, leg, column, &stop));
