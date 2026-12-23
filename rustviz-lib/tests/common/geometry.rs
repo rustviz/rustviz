@@ -30,7 +30,8 @@ pub const INVARIANTS: &[&str] = &[
 
 // (The arrows' constants and their invariants are the renderer's,
 // `arrow_cost.rs`.)
-#[path = "../../../rustviz-plugin/src/svg_generator/svg_frontend/arrow_cost.rs"]
+// (Its own copy: a judge that shared the arrows' code would share its mistakes.)
+#[path = "arrow_cost.rs"]
 mod arrow_cost;
 use arrow_cost::{ARROW_REACH, SHAFT_HALF, TOL};
 

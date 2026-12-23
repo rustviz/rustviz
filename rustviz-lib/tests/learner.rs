@@ -2400,7 +2400,7 @@ const LEARNER: &[Program] = &[
         note: "the `None` arm runs only when the field holds None: there is no old String to drop",
         lines: &[Unusable("self.weapon", 7, 8)],
         says: &[("self.weapon@L10:dot", Gets("self.weapon"))],
-        denies: &[("self.weapon@L10:dot", Drops("self.weapon"))],
+        owed: &[("self.weapon@L10:dot", NoDrop("self.weapon"))], // (In the None arm: nothing is there to drop.)
         ..PROGRAM
     },
     Program {
@@ -2917,8 +2917,8 @@ const LEARNER: &[Program] = &[
         id: "methods_match_mut_option_field",
         note: "the `None` arm runs only when the field holds None: there is no old String to drop",
         says: &[("self.weapon@L9:dot", Gets("self.weapon"))],
-        denies: &[("self.weapon@L9:dot", Drops("self.weapon"))],
         lines: &[Usable("self.weapon", 10, 12), Usable("self.name", 10, 12)],
+        owed: &[("self.weapon@L9:dot", NoDrop("self.weapon"))], // (In the None arm: nothing is there to drop.)
         ..PROGRAM
     },
     Program {
@@ -3592,8 +3592,7 @@ const LEARNER: &[Program] = &[
         id: "option_take_guest_in_loop",
         note: "the drawing and rustc disagree there; the lines\' author has it",
         says: &[("seat.guest@L13:dot", Borrows("seat.guest", Mutable)), ("guest@L14:dot", Moves("guest", "push"))],
-        lines: &[Usable("seats", 24, 28)],
-        known_wrong_lines: &[Unusable("seats", 9, 16)],
+        lines: &[Unusable("seats", 9, 16), Usable("seats", 24, 28)],
         ..PROGRAM
     },
     Program {
@@ -5030,7 +5029,6 @@ const LEARNER: &[Program] = &[
         id: "vecs_retain_closure_rows",
         note: "the closure runs while retain borrows prices mutably, so prices can't be read there either",
         says: &[("removed@L12:dot", Ends("removed", Mutable))],
-        denies: &[("prices@L5-12:line", NoChange("prices"))],
         lines: &[Usable("prices", 3, 5), Unusable("prices", 5, 12), Usable("prices", 12, 14)],
         ..PROGRAM
     },
@@ -5046,7 +5044,6 @@ const LEARNER: &[Program] = &[
         id: "vecs_retain_small",
         note: "inside the closure even a read of `prices` is E0502",
         says: &[("limit@L6:dot", Ends("limit", Shared)), ("prices@L6:dot", Ends("prices", Mutable))],
-        denies: &[("prices@L4-6:line", NoChange("prices"))],
         lines: &[Usable("prices", 3, 4), Unusable("prices", 4, 6), Usable("prices", 6, 7)],
         ..PROGRAM
     },

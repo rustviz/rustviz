@@ -355,9 +355,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "break_join_boundaries_1966",
         note: "the drawing and rustc disagree there; the lines\' author has it",
-        says: &[("text>drop@L28:arrow", Drops("text"))],
+        says: &[("text@L16-17:line", NoUse("text")), ("text>drop@L28:arrow", Drops("text"))],
         denies: &[("text@L35:dot", Drops("text"))],
-        owed: &[("text@L16-17:line", NoUse("text"))],
         lines: &[Notch("_guard", 17), NoNotch("text", 35), Solid("text", 38, 52), NoNotch("text", 53)],
         known_wrong_lines: &[Unusable("text", 34, 35)],
         ..PROGRAM

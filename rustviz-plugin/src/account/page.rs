@@ -61,6 +61,8 @@ impl Account<'_, '_> {
                     let pass = c.0.starts_with("On ");
                     if head.is_empty() || head == "On each pass, " && pass { head = c.0; }
                     else if head.starts_with("When ") && c.0 == "On the first pass, " { head = format!("{} for the first time, ", head.trim_end_matches(", ")); }
+                    // (Through a reference rustc keeps no borrow that some ways would have.)
+                    else if es.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if !self.is_tracked(loan))) { continue; }
                     else { *when = When::Some; }
                 }
             }
@@ -191,6 +193,9 @@ impl<'a> Account<'a, '_> {
                         let ends = self.body.basic_blocks.predecessors()[b].iter().filter(|p| !self.body[**p].is_cleanup).any(|p| self.arms_on(self.body.terminator_loc(*p), b).iter().any(|a| there.iter().any(|t| t.branch == a.branch && t.index != a.index)));
                         // (Nor if the line has entered its arm already.)
                         let entered = from.1.is_some_and(|n| self.facts.entered(from.0, Some(n.start_location())).is_some());
+                        // (The piece beside the first line of a `loop` is in the loop: it holds on
+                        // every pass.)
+                        if head && !ends && self.loop_begins(line) && self.always_enters(b) { best = (b.start_location(), None); now = best; continue; }
                         if head || ends || entered || there.is_empty() || !arms(from.0).iter().all(|a| there.contains(a)) { return best; }
                         best = (b.start_location(), None);
                     }
@@ -270,7 +275,8 @@ impl<'a> Account<'a, '_> {
         // the next pass of a loop is on another way. A lane's points lie on its
         // arm's way, wherever the next piece begins.)
         let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
-        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
+        let guarded = leg.is_some_and(|l| self.guard_below(l.branch, l.index, line));
+        let entered = |s: &Spot| guarded || leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         // (An end on a loop's way out lies behind the loop.)
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
         let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
@@ -300,6 +306,14 @@ impl<'a> Account<'a, '_> {
                 }
             });
             if later { best = Some(key); }
+        }
+        // (The column's own event on the line's first row, where no point was taken
+        // behind it: a value nobody reads.)
+        if best.as_ref().is_none_or(|b| b.0 < line) {
+            let mine = |e: &&Event<'_>| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| column.iter().any(|c| c.contains(p) || p.contains(c)));
+            if let Some(e) = self.events.iter().filter(mine).filter(|e| best.as_ref().is_none_or(|b| self.goes_on(self.cut_point(b.3), e.ev.occurrence.at, &backs)) && ends.iter().any(|to| self.goes_on(self.point(e.ev), *to, &backs))).last() {
+                if leg.is_none() && !ends.is_empty() { best = Some((line, e.ev.occurrence.at, 1, SegmentPoint::After(e.ev.occurrence.at))); }
+            }
         }
         // (Some samples hold only the columns they were taken for.)
         let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
@@ -335,6 +349,12 @@ impl<'a> Account<'a, '_> {
         let early = short != far && leg.is_none() && { let at = short.1.map_or(short.0, |b| b.start_location()); let behind = far.1.map_or(far.0, |b| b.start_location());
             self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
         let mut sides = if early { vec![far, short] } else { vec![short, far] };
+        // (`else` after `a && let Some(x) = b`: from the place on where all the ways into it have met.)
+        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs) || self.goes_on((*e, None), *p, &backs)) && { let near = near.1.map_or(near.0, |b| b.start_location()); start.is_some() && self.goes_on((*p, None), near, &backs) || self.before_next_pass(near, *p) }) {
+            let met = (met, None);
+            sides.insert(0, met);
+            sides.insert(0, self.behind_row(met, line, to, leg, column, &stop));
+        }
         if start.is_some() { sides.push(near); }
         if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
             // (The piece ends before the test: its arm begins on the test's own way out.)
@@ -462,6 +482,14 @@ impl Account<'_, '_> {
             });
             if !same { return text(self.plainly(p)); }
         }
+        // A `let` can end beside the line.
+        if let [Claim::NotInScope { what, .. }] = &claims[..] {
+            if let Some((r, n)) = self.let_ends(p.local).filter(|r| *r < end).and_then(|r| Some((r, self.line(r)?))) {
+                let behind = self.points.get(&r).and_then(|l| l.last()).and_then(|l| self.next_of((*l, None)).first().copied());
+                let then = behind.and_then(|l| self.state(state, p, name, r, Some((l, None)), end)).unwrap_or_default();
+                return std::iter::once(Claim::NotInScope { what: what.clone(), line: n }).chain(then.into_iter().enumerate().map(|(i, c)| if i == 0 { Claim::FromLine { line: n, claim: Box::new(c) } } else { c })).map(Sentence::from).collect();
+            }
+        }
         // Further down the same line a part of the value can point elsewhere,
         // or be gone.
         let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::HoldsBorrowing { .. } | Claim::PartsMovedOut { .. }));
@@ -499,7 +527,7 @@ impl Account<'_, '_> {
         });
         if same { return None; }
         let at = self.facts.switches.iter().find(|s| s.branch == Some(branch) && s.arm == Some(own.index)).map(|s| s.edge.switch)?;
-        let name = self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at);
+        let name = self.so_far(branch, own.index, line).unwrap_or_else(|| self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at));
         // (Inside a loop every line is one pass's.)
         if name.as_ref().is_some_and(|n| n.starts_with("On ")) { return None; }
         Some(name.map(super::ways::Case))
@@ -540,7 +568,7 @@ impl Account<'_, '_> {
                 _ => return None,
             };
             let c = self.facts.column(&p).map_or(label, |c| c.name.as_str());
-            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_on(e, *loan, line).map(Said::Claims); }
+            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_for(e, *loan, line, m.to.as_ref().and_then(End::column).and_then(|c| c.places.iter().find(|p| self.declared_on(p.local) == Some(line)).or(c.places.first())).map(|p| p.local)).map(Said::Claims); }
             self.event(e, &[p], c, Rel::Is)
         };
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
@@ -552,8 +580,8 @@ impl Account<'_, '_> {
                 use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
                 let whole = self.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
                     if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| self.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
-                let of = label.to_owned();
-                return vec![if whole { Claim::CallerGetsResult { of } } else { Claim::ResultGoesOn { of } }.into()];
+                let of = self.function(label);
+                return vec![if whole { Claim::CallerGetsResult { caller: self.caller(), of } } else { Claim::ResultGoesOn { caller: self.caller(), of } }.into()];
             }
             if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return vec![Claim::ResultIsTemporary { of: label.to_owned() }.into()]; }
         }

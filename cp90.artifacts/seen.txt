@@ -176,3 +176,7 @@ rustviz-plugin/tests/rv3_issues/1802_letchain_mut_of_ref_local.rs
 rustviz-plugin/tests/rv3_issues/1804_runtime_moved_or_unassigned.rs
 rustviz-plugin/tests/rv3_issues/1810_deref_deref_mut_ref.rs
 rustviz-plugin/tests/rv3_issues/1812_same_name_blocks_arrays.rs
+rustviz-plugin/tests/box_deref_assign.rs
+rustviz-plugin/tests/basic_if3.rs
+rustviz-plugin/tests/edition2024/chain_assign_then_move_603.rs
+rustviz-plugin/tests/destructure_assign_parts_1412.rs

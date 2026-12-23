@@ -30,7 +30,7 @@ impl Other<'_> {
     fn is_in(&self, claim: &Claim) -> bool {
         match self {
             Other::Caller => matches!(claim, Claim::CallerGetsFrom { .. } | Claim::CallerGetsRef { .. } | Claim::CallerGetsResult { .. } | Claim::ResultBorrows { .. } | Claim::ResultInto { .. }
-                | Claim::CopiedToCaller { .. } | Claim::CopiedToCallerBorrowed { .. } | Claim::ResultGoesOn { .. } | Claim::ForResult { .. } | Claim::IfReturned { .. } | Claim::Moves { to: super::claim::To::Caller | super::claim::To::ValueForCaller, .. }),
+                | Claim::CopiedToCaller { .. } | Claim::CopiedToCallerBorrowed { .. } | Claim::ResultGoesOn { .. } | Claim::ForResult { .. } | Claim::IfReturned { .. } | Claim::Moves { to: super::claim::To::Caller(_) | super::claim::To::ValueForCaller(_), .. }),
             Other::Column(name) => serde_json::to_value(claim).is_ok_and(|v| names(&v, name)),
             Other::Any => matches!(claim, Claim::BorrowMade { .. } | Claim::LoopKeeps { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::Reads { .. }
                 | Claim::ForResult { .. } | Claim::ResultBorrows { .. } | Claim::ResultInto { .. } | Claim::CallerGetsFrom { .. } | Claim::GoesAlong { .. } | Claim::Changes { .. }),
@@ -52,7 +52,7 @@ impl Account<'_, '_> {
     fn result(&self, m: &Mark) -> Option<Claim> {
         if m.kind != MarkKind::Arrow { return None; }
         if m.on == Some(End::Returned) {
-            return Some(Claim::CallerGetsThis { noun: self.noun(&PlaceId::local(RETURN_PLACE)).filter(|n| n != "value") });
+            return Some(Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(RETURN_PLACE)).filter(|n| n != "value") });
         }
         let of = match m.on.as_ref()? {
             End::Function(f) => f.clone(),
@@ -64,7 +64,7 @@ impl Account<'_, '_> {
             _ => return None,
         };
         Some(match m.to.as_ref()? {
-            End::Caller => Claim::CallerGetsResult { of },
+            End::Caller => Claim::CallerGetsResult { caller: self.caller(), of },
             End::Column(c) if c.label.starts_with('(') => Claim::ResultIsTemporary { of },
             End::Column(c) => Claim::GetsFromResult { what: Name::of(c.places.first()?, self.told(c)), of },
             _ => return None,
