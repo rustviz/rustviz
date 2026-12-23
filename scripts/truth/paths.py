@@ -71,6 +71,9 @@ def _skips(J, A, c, body, line):
     """A way comes from above these rows and gets behind them, or leaves, without a step on them."""
     Answer, OK, NO, OPEN = A
     a, b = c.k["a"], c.k["b"]
+    # (A lane from row to row skips only what stands between them.)
+    lo, hi = c.k.get("rows") or (a, b)
+    if a < lo or b > hi or a == b == hi > lo: return Answer(NO, f"this line runs from L{lo} to L{hi}", cause="place")
     on = lambda r: r is not None and a <= r[0] and r[1] <= b
     pairs = J.p.pairs(body)
     if not any(on(s) for p, r, _, q, s, *_ in pairs): return Answer(OPEN, "no step on these rows in rustc's code")

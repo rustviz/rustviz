@@ -7,8 +7,8 @@ contradicted (with rustc's answer) or undecided (with the reason). Nothing is sh
 `scripts/truth/facts.rs` dumps rustc's own MIR and loans, `scripts/truth/`
 reasons about them and asks rustc about inserted uses.
 
-  --pages DIR   finished pages, DIR/book__x.json.gz for tests/book/x.rs; those that
-                aren't there are drawn and kept there
+  --pages DIR   finished pages, DIR/book__x.json (or .json.gz) for tests/book/x.rs;
+                those that aren't there are drawn and kept there
   --out FILE    all verdicts as a table (tab separated)
   --all         print confirmed and undecided sentences too
   --no-ask      only read, insert nothing
@@ -17,6 +17,8 @@ reasons about them and asks rustc about inserted uses.
                 with a variable, where paths part and lead, closures) and where
                 rustc itself was asked. The rest (moves, drops, reasons, until
                 when, conditions) is printed as "to look at" and doesn't fail.
+  --stops FILE  with --gate: what makes it fail, one line each (form, program, mark,
+                sentence, reason; form "unchecked": the program couldn't be checked)
   --jobs N      programs at the same time (default: STEVEDORE_THREADS or 4)
 
 The programs are compiled, never run. Exit 1 if a claim is contradicted.
@@ -126,6 +128,7 @@ def load(path, pages, work):
     if pages:
         kept = Path(pages) / (named(path).replace("/", "__") + ".json.gz")
         if kept.exists(): return json.loads(gzip.decompress(kept.read_bytes()))
+        if kept.with_suffix("").exists(): return json.loads(kept.with_suffix("").read_text())
     return draw(path, work, pages and kept)
 
 
@@ -373,24 +376,26 @@ def run(job):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("programs", nargs="+"); ap.add_argument("--pages"); ap.add_argument("--out"); ap.add_argument("--all", action="store_true")
-    ap.add_argument("--no-ask", action="store_true"); ap.add_argument("--gate", action="store_true"); ap.add_argument("--jobs", type=int, default=int(os.environ.get("STEVEDORE_THREADS", 4)))
+    ap.add_argument("--no-ask", action="store_true"); ap.add_argument("--gate", action="store_true"); ap.add_argument("--stops"); ap.add_argument("--jobs", type=int, default=int(os.environ.get("STEVEDORE_THREADS", 4)))
     a = ap.parse_args()
     if a.gate and a.no_ask: ap.error("--gate needs rustc's answers: not with --no-ask")
     driver()
     t0 = time.time()
     jobs = [(p, a.pages, not a.no_ask) for p in a.programs]
     with ProcessPoolExecutor(a.jobs) as pool: res = list(pool.map(run, jobs))
-    count, total, table = collections.defaultdict(collections.Counter), collections.Counter(), []
+    count, total, table, stops = collections.defaultdict(collections.Counter), collections.Counter(), [], []
     for path, rows, stats in res:
-        if stats.get("failed"): print(f"{named(path)}: NOT CHECKED: {stats['why']}"); total["failed"] += 1; continue
+        if stats.get("failed"): print(f"{named(path)}: NOT CHECKED: {stats['why']}"); total["failed"] += 1; stops.append(("unchecked", named(path), "", "", stats["why"])); continue
         total.update({k: stats[k] for k in ("compiles", "questions", "ms") if k in stats})
         for i, s, kind, form, x in rows:
             count[kind][x.v] += 1
             table.append("\t".join((named(path), i, x.v, kind, form, x.way if x.v in ("confirmed", "contradicted") else "", x.cause or "" if x.v == "contradicted" else "", s, x.why)))
             look = a.gate and x.v == "contradicted" and kind not in STOPS and x.way not in ("asked", "both")
             total["stops" if x.v == "contradicted" and not look else "looks" if look else "fine"] += 1
+            if x.v == "contradicted" and not look: stops.append((form, named(path), i, s, x.why))
             if x.v == "contradicted" or a.all: print(f"{named(path)} {i}\n    {'to look at' if look else x.v} [{x.cause or x.way}] {s}\n    {x.why}")
     if a.out: Path(a.out).write_text("program\tmark\tverdict\tkind\tform\tway\tcause\tsentence\treason\n" + "\n".join(table) + "\n")
+    if a.stops: Path(a.stops).write_text("".join("\t".join(" ".join(f.split()) for f in s) + "\n" for s in stops))
     print(f"\n{len(jobs)} programs ({total['failed']} not checked), {total['questions']} questions in {total['compiles']} compiles, {time.time() - t0:.0f} s")
     for k in KINDS:
         c = count[k]; n = sum(c.values())

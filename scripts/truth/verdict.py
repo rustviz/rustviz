@@ -866,8 +866,8 @@ class Judge:
                     qs, why = self.p.find(body, part, line)
                     if not qs: return Answer(OPEN, why)
                     gone = [any(overlap(m[0], q) for m in s[1] for q in qs) for s in never]
-                    if not any(gone): return Answer(NO, f"{part} didn't move out", cause="place")
-                    if not some and not all(gone): return Answer(NO, f"on a path here {part} didn't move out", cause="paths")
+                    if not any(gone): return Answer(NO, f"{part} didn't move out", cause="part")
+                    if not some and not all(gone): return Answer(NO, f"on a path here {part} didn't move out", cause="paths")      # (which part it is, no use of the whole says)
             return Answer(OK)
         if f == "still":
             if bare or not any(s[0] != "init" for s in never) and not any(prefix(m[0], q) or prefix(q, m[0]) for s in never for m in s[1] for q in ps):
@@ -1161,7 +1161,7 @@ class Judge:
                 b = self.state(c, body, c.k["x"], line, behind)
                 if b.v == OK and (split or line in body.loose or body.view is not None and a.cause != "paths"): return b
                 if b.v == OK: a = Answer(NO, a.why, a.way, "paths") if a.v == NO else a
-        if body.view is None and a.v != OPEN and not split and line not in body.loose:
+        if body.view is None and a.v != OPEN and not split and line not in body.loose and not (a.v == NO and a.cause == "part"):
             q = self.by_asking(c, body, c.k["x"], line)
             if q and q.v == a.v: a.way = "both"; a.why = q.why or a.why
             elif q: return Answer(OPEN, f"the two ways disagree: asked {q.v} ({q.why}), read {a.v} ({a.why})", "both")
