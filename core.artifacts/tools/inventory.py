@@ -13,6 +13,7 @@ parser.add_argument('--toolchain',type=Path,default=os.environ.get('TC'))
 parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
 parser.add_argument('--limit',type=int)
 parser.add_argument('--again',action='append')
+parser.add_argument('--projection',action='store_true')
 parser.add_argument('--full',action='store_true')
 parser.add_argument('--sources',type=Path,nargs='+')
 args = parser.parse_args()
@@ -24,6 +25,7 @@ base = {k:v for k,v in os.environ.items() if not k.startswith(('RV3_','RUSTVIZ',
 base['LD_LIBRARY_PATH']=base['DYLD_LIBRARY_PATH']=str(tc/'lib')
 env = dict(base, CARGO_PRIMARY_PACKAGE='1',PLUGIN_ARGS='{"write_to_cwd":false,"file":null}',
            RV3_INVENTORY='table' if args.full else 'counts',RV3_STRICT='1',RUSTVIZ_DEBUG='1')
+if args.projection: env['RV3_PROJECTION']=env.pop('RV3_INVENTORY')
 rows = [line.split('\t') for line in args.index.read_text().splitlines()] if not args.sources else [
     [p.name, 'source','2024',str(p.resolve())] for p in args.sources]
 last = {}

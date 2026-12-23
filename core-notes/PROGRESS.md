@@ -40,3 +40,6 @@
 2026-12-23T23:23:22Z a595488e8514bc57de0efcacbb388c5ec50aaf6d Retain both operands of a transfer and share unchanged local histories
 2026-12-23T23:25:19Z Received 13 and enabled the unread note indicator. 25 core tests pass incl. both a and b on 01_either may be borrowed until L11, and a joined missing value until its guaranteed reassignment.
 2026-12-23T23:25:19Z Compute continuous restrictions and guaranteed refills by edge
+2026-12-23T23:25:19Z ec4e9fb6521637291d694f46f7d7a5b21a6cbe30 Compute continuous restrictions and guaranteed refills by edge
+2026-12-23T23:38:08Z First new graph projections only, with captions and a separate list of arrows: 35/35 accepted debate, blind, special and extra programs, 8 refused twins, zero missing mark texts, 154 resolved arrows, 20 unresolved (16 across an unnamed intermediate, 4 at an ending). 360 dots, 363 strokes, 88 headers with text. Looking at the pictures found early uninitialized lines, a stale borrowing claim and a scope/dropped end absent after a move. Fixing, then full page integration.
+2026-12-23T23:38:08Z Project operands, drops and edge states to captions before the graph is laid out
