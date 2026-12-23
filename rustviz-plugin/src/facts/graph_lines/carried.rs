@@ -285,7 +285,7 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
             let mut goes = Goes { places: self.carried.from(s.to.clone(), made, &into, Some(&lender)), into };
             // (Lent to a call as `&q`: that this puts what `q` has into something
             // else it was given, only its lifetimes allow.)
-            if s.whole && s.from == lender && new.is_some() {
+            if s.whole && s.from == lender && new.is_some() && type_of(tcx, body, &lender).is_some_and(|t| t.is_ref()) {
                 for (p, puts) in &mut goes.places { puts.retain(|l| *l == made || l.statement_index < body[l.block].statements.len() || matches!(&body[l.block].terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == p.local)); }
                 goes.places.retain(|_, puts| !puts.is_empty());
             }
