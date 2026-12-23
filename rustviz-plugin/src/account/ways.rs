@@ -92,7 +92,7 @@ impl Question for Contents {
 }
 
 /// A loan with its place in the graph.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Span { pub made: Point, pub ends: Vec<Point> }
 /// Which of these loans are there.
 struct Loans<'q> { of: &'q [Span] }
@@ -198,7 +198,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if spot == (l, None) { out.insert((q.answer(&s), x.clone())); }
                 q.pass((l, None), &mut s);
             }
-            for n in graph::executable(self.body, b) {
+            for n in self.executable(b) {
                 let (mut s, mut x) = (s.clone(), x.clone());
                 q.pass((end, Some(n)), &mut s);
                 put(b, n, &mut x);
@@ -220,10 +220,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// The jumps back to a loop's head.
-    pub(super) fn backs(&self) -> Vec<(BasicBlock, BasicBlock)> {
+    pub(super) fn backs(&self) -> &[(BasicBlock, BasicBlock)] { self.memo.backs.get_or_init(|| self.jumps_back()) }
+    fn jumps_back(&self) -> Vec<(BasicBlock, BasicBlock)> {
         let dom = self.body.basic_blocks.dominators();
         self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup && !self.facts.dead_blocks.contains(b))
-            .flat_map(|b| graph::executable(self.body, b).into_iter().map(move |h| (b, h))).filter(|(b, h)| dom.dominates(*h, *b)).collect()
+            .flat_map(|b| self.executable(b).into_iter().map(move |h| (b, h))).filter(|(b, h)| dom.dominates(*h, *b)).collect()
     }
 
     /// One test whose last outcome decides which value comes here.
@@ -243,7 +244,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let words = if inside { ("On the first pass, ".to_owned(), "On a later pass, ".to_owned()) } else {
                 // (A `break` leaves in the middle of a pass.)
                 let body: Vec<BasicBlock> = self.body.basic_blocks.indices().filter(|s| !self.body[*s].is_cleanup && backs.iter().any(|b| b.1 == h && within(*s, *b))).collect();
-                let exits = body.iter().flat_map(|s| graph::executable(self.body, *s)).filter(|n| !body.contains(n)).collect::<BTreeSet<_>>();
+                let exits = body.iter().flat_map(|s| self.executable(*s)).filter(|n| !body.contains(n)).collect::<BTreeSet<_>>();
                 // (A plain `loop` always runs: a `break` decides, no first test.)
                 if exits.len() != 1 || self.always_enters(h) { continue; }
                 use crate::row_space::RowOf;
@@ -281,6 +282,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
 
     /// What a place holds, on every path here.
     pub(super) fn content(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<Content>> {
+        let key = (p.clone(), spot, row);
+        if let Some(t) = self.memo.content.borrow().get(&key) { return t.clone(); }
+        let t = self.contains(p, spot, row);
+        self.memo.content.borrow_mut().insert(key, t.clone());
+        t
+    }
+    fn contains(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<Content>> {
         let mut does: BTreeMap<Point, Vec<Does>> = BTreeMap::new();
         for e in &self.events {
             let Some(q) = &e.ev.place else { continue };
@@ -335,7 +343,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// Is one of these loans there?
     pub(super) fn lent(&self, of: &[Span], spot: Spot, row: usize) -> Option<Told<bool>> {
         if of.len() > 60 { return None; }
-        self.ask(&Loans { of }, spot, row)
+        let key = (of.to_vec(), spot, row);
+        if let Some(t) = self.memo.lent.borrow().get(&key) { return t.clone(); }
+        let t = self.ask(&Loans { of }, spot, row);
+        self.memo.lent.borrow_mut().insert(key, t.clone());
+        t
     }
     /// Where the references in a place point, each with its own set.
     pub(super) fn points(&self, p: &PlaceId, spot: Spot, row: usize) -> Option<Told<BTreeSet<BTreeSet<To>>>> {

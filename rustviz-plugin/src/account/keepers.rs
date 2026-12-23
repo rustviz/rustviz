@@ -111,6 +111,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// `rule`: by the rule rustc uses today, which knows one lifetime per
     /// variable for the whole function. It can keep a loan longer.
     pub(super) fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
+        if let Some(k) = self.memo.keepers.borrow().get(&(loan, spot, rule)) { return k.clone(); }
+        let k = self.alive_through(loan, spot, rule);
+        self.memo.keepers.borrow_mut().insert((loan, spot, rule), k.clone());
+        k
+    }
+    fn alive_through(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
         let Some(a) = self.alive() else { return BTreeSet::new() };
         let (held, lives) = match spot {
             (l, None) => (a.table.start_index(l), a.table.start_index(l)),
@@ -180,7 +186,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 (_, Some(n)) => work.push((n.start_location(), None)),
                 (l, None) if l.statement_index < self.body[l.block].statements.len() => work.push((l.successor_within_block(), None)),
                 (l, None) => {
-                    let next = graph::executable(self.body, l.block);
+                    let next = self.executable(l.block);
                     if next.is_empty() { without = true; }
                     work.extend(next.into_iter().map(|n| (l, Some(n))));
                 }

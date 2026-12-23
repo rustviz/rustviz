@@ -11,7 +11,8 @@
 //! `claim`: a sentence as a value, and the one place that words it.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
-use rustc_middle::mir::{Body, Location};
+use rustc_index::bit_set::DenseBitSet;
+use rustc_middle::mir::{BasicBlock, Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
@@ -38,6 +39,19 @@ pub(crate) struct Event<'a> {
     pub order: (usize, usize, u8),
 }
 
+/// Answers that don't change, worked out once per body.
+#[derive(Default)]
+struct Memo {
+    next: std::cell::OnceCell<Vec<Vec<BasicBlock>>>,
+    backs: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock)>>,
+    /// The blocks that can come behind each; and before a loop's next pass.
+    reach: std::cell::OnceCell<[Vec<DenseBitSet<BasicBlock>>; 2]>,
+    steps: std::cell::RefCell<BTreeMap<(Location, Option<Location>), Vec<paths::Step>>>,
+    keepers: std::cell::RefCell<BTreeMap<(usize, ways::Spot, bool), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
+    content: std::cell::RefCell<BTreeMap<(PlaceId, ways::Spot, usize), Option<ways::Told<ways::Content>>>>,
+    lent: std::cell::RefCell<BTreeMap<(Vec<ways::Span>, ways::Spot, usize), Option<ways::Told<bool>>>>,
+}
+
 /// One function's account.
 pub(crate) struct Account<'a, 'tcx> {
     pub tcx: TyCtxt<'tcx>,
@@ -58,6 +72,7 @@ pub(crate) struct Account<'a, 'tcx> {
     moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
     alive: Option<keepers::Alive<'a>>,
     touched: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, (Vec<Location>, Vec<ways::Spot>)>>,
+    memo: Memo,
     kept: std::cell::RefCell<BTreeMap<(usize, ways::Spot), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
 }
 
@@ -69,7 +84,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

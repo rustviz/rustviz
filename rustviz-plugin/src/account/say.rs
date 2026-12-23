@@ -383,7 +383,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn behind(&self, e: &Event<'_>) -> Option<Spot> {
         let at = e.ev.occurrence.at;
         if at.statement_index < self.body[at.block].statements.len() { return Some((at.successor_within_block(), None)); }
-        let to = e.ev.occurrence.successor.map(|s| s.block).or_else(|| crate::facts::graph::executable(self.body, at.block).first().copied())?;
+        let to = e.ev.occurrence.successor.map(|s| s.block).or_else(|| self.executable(at.block).first().copied())?;
         Some((at, Some(to)))
     }
     /// The rows of a closure's own code, if this loan is its capture.
@@ -903,7 +903,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let from = if b == at.block { at.statement_index + 1 } else { 0 };
             if self.body[b].statements.iter().skip(from).any(|s| matches!(&s.kind, StatementKind::Assign(x) if match &x.1 { Rvalue::Aggregate(_, o) => o.iter().any(|o| o.place().is_some_and(|p| p.local == l)), Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) => o.place().is_some_and(|p| p.local == l), _ => false })) { return None; }
             if let TerminatorKind::Call { args, .. } = &self.body[b].terminator().kind { if args.iter().any(|a| a.node.place().is_some_and(|p| p.local == l)) { return self.written_call(self.body.terminator_loc(b)); } }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return None };
+            let [next] = self.executable(b)[..] else { return None };
             b = next;
         }
         None
@@ -928,7 +928,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     _ => {}
                 }
             }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return None };
+            let [next] = self.executable(b)[..] else { return None };
             (b, i) = (next, 0);
         }
         None
@@ -950,7 +950,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
             }
             if let TerminatorKind::Call { args, .. } = &self.body[b].terminator().kind { if args.iter().any(|a| a.node.place().is_some_and(|p| Some(p.local) == mine)) || mine.is_none() { return false; } }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return false };
+            let [next] = self.executable(b)[..] else { return false };
             (b, i) = (next, 0);
         }
         false
@@ -1064,7 +1064,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     carried.push(destination.local);
                 }
             }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return (reader, false) };
+            let [next] = self.executable(b)[..] else { return (reader, false) };
             (b, i) = (next, 0);
         }
         (reader, false)
@@ -1100,7 +1100,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if let rustc_middle::mir::TerminatorKind::Call { args, .. } = &self.body[b].terminator().kind {
                 if args.first().is_some_and(|x| x.node.place().is_some_and(|p| mine.contains(&p.local))) { return Some(self.body.terminator_loc(b)); }
             }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return None };
+            let [next] = self.executable(b)[..] else { return None };
             b = next;
         }
         None
@@ -1121,7 +1121,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let (mut b, mut i) = (at.block, at.statement_index);
         for _ in 0..60 {
             if sites.iter().any(|s| s.0.block == b && s.0.statement_index >= i) { return true; }
-            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return false };
+            let [next] = self.executable(b)[..] else { return false };
             (b, i) = (next, 0);
         }
         false
@@ -1555,7 +1555,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
         let here = spot.1.map_or(spot.0, |b| b.start_location());
-        let backs: Vec<Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs))?))).collect();
         let over = further.iter().find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) }).map(|r| r.0);
         // On a row of the closure that holds it, the closure's code runs.

@@ -174,7 +174,7 @@ impl<'a> Account<'a, '_> {
             let at = match now {
                 (_, Some(b)) => {
                     // (Where ways meet, the line would stand for the others too.)
-                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| crate::facts::graph::executable(self.body, **p).contains(&b)).count();
+                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| self.executable(**p).contains(&b)).count();
                     if ways > 1 {
                         // (Unless they meet where the line's own arm begins: `else` after `a && b`.)
                         let arms = |l| self.bodies_around(l);
@@ -207,7 +207,7 @@ impl<'a> Account<'a, '_> {
                 here |= e.row == line;
             }
             now = if at.statement_index < self.body[at.block].statements.len() { (at.successor_within_block(), None) } else {
-                match crate::facts::graph::executable(self.body, at.block)[..] {
+                match self.executable(at.block)[..] {
                     [one] => {
                         (at, Some(one))
                     }
@@ -225,7 +225,7 @@ impl<'a> Account<'a, '_> {
                         // where the borrow checker also sees the next arm.)
                         while let (_, Some(b)) = best {
                             if !self.body[b].statements.is_empty() || !matches!(self.body[b].terminator().kind, rustc_middle::mir::TerminatorKind::FalseEdge { .. }) { break; }
-                            let [real] = crate::facts::graph::executable(self.body, b)[..] else { break };
+                            let [real] = self.executable(b)[..] else { break };
                             best = (self.body.terminator_loc(b), Some(real));
                         }
                         now = best;
@@ -242,7 +242,7 @@ impl<'a> Account<'a, '_> {
         for _ in 0..400 {
             if self.points.range(line + 1..=to).any(|(_, l)| l.contains(&at)) { return Some(at); }
             at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return None };
+                let [one] = self.executable(at.block)[..] else { return None };
                 one.start_location()
             };
         }
@@ -253,7 +253,7 @@ impl<'a> Account<'a, '_> {
         for _ in 0..400 {
             if let Some(r) = self.points.range(line + 1..).find(|(_, l)| l.contains(&at)).map(|p| *p.0) { return Some(r); }
             at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return None };
+                let [one] = self.executable(at.block)[..] else { return None };
                 one.start_location()
             };
         }
@@ -270,7 +270,7 @@ impl<'a> Account<'a, '_> {
         let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         // (An end on a loop's way out lies behind the loop.)
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
-        let backs: Vec<super::paths::Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
         for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
             if row > line { continue; }
@@ -315,7 +315,7 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => {
                 // (Behind a test: the way that goes by this line's rows.)
-                let ways = crate::facts::graph::executable(self.body, l.block);
+                let ways = self.executable(l.block);
                 let by = |r: &usize, b: &rustc_middle::mir::BasicBlock| self.points.get(r).into_iter().flatten().any(|p| self.goes_on((l, Some(*b)), *p, &backs));
                 let ends_by = |b: &rustc_middle::mir::BasicBlock| ends.iter().any(|e| self.goes_on((l, Some(*b)), *e, &backs));
                 (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
@@ -364,7 +364,7 @@ impl<'a> Account<'a, '_> {
             if touched { break; }
             if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(spot), Some(s)); }
             if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
-            let next = crate::facts::graph::executable(self.body, at.block);
+            let next = self.executable(at.block);
             let [one] = next[..] else { break };
             at = one.start_location();
         }
