@@ -235,6 +235,14 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         }).contains(&at)
     }
 
+    /// Whether a part of the place that was ever moved out on its own is
+    /// there on an edge. (`None` is a value, but there is nothing in it.)
+    pub(super) fn holds(&self, place: &PlaceId, edge: usize) -> bool {
+        let mut parts = Vec::new();
+        self.parts(place, type_of(self.tcx, self.body, place), self.left.get(edge).unwrap_or(&self.first), &mut parts);
+        parts.iter().any(|p| p & THERE != 0)
+    }
+
     /// What a place shows on an edge. `-`: nothing.
     pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {
         let at = point.at;

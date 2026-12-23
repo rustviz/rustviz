@@ -312,7 +312,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             };
             let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
             if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
-            if let Some(&node) = at.get(&ev.occurrence.at) { marks.push(Mark { node, what: what.to_owned(), exit }); }
+            let Some(&node) = at.get(&ev.occurrence.at) else { continue };
+            // (Another variant holds what could be dropped.)
+            let empty = !(0..g.edges.len()).filter(|&e| g.edges[e].1 == node).any(|e| column.iter().any(|c| states.holds(c, e)));
+            marks.push(Mark { node, what: if empty { "scope" } else { what }.to_owned(), exit });
         }
         // (A call that never comes back ends the path with what it holds. A
         // panic drops that on its way out. The way out of a failed `assert!`
