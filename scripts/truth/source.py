@@ -114,6 +114,23 @@ class Source:
         self._lets = out
         return out
 
+    def labeled(self):
+        """The blocks a `break` can leave with a value (`'a: { … }`)."""
+        if not hasattr(self, "_labeled"):
+            from .fork import Test
+            self._labeled = [Test("label", b[0], [], (b[0], b[1] + 1), None, b[1] + 1) for b in self.blocks if b[2] == "block" and re.search(r"'\w+\s*:\s*$", self.clean[:b[0]])]
+        return self._labeled
+
+    def heads(self):
+        """`Some(x)⏎ if c(x) =>`: {row of the arrow: [(from, to) of the pattern on a row before]}."""
+        if not hasattr(self, "_heads"):
+            from .fork import tests
+            row, self._heads = lambda o: self.clean.count("\n", 0, o) + 1, {}
+            for x in tests(self):
+                for a in x.arms if x.kind == "match" else ():
+                    if a[2] and row(a[0]) < row(a[2][1]): self._heads.setdefault(row(a[2][1]), []).append((a[0], a[2][0]))
+        return self._heads
+
     def leaps(self):
         """Arms that only jump (`1 => continue,`): rustc's step for the way stands
         at the pattern. {offset of the pattern: (row of the jump, end of the loop it leaves; -1: the function)}"""

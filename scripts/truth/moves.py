@@ -75,6 +75,7 @@ def steps(body, line, wide=True, every=False):
     key = ("steps", line, wide)
     if key not in body._flow:
         out = []
+        heads = body.prog.src.heads().get(line, ())
         for b in sorted(body.real):
             for i, st in enumerate(body.steps(b)):
                 s = st["s"]
@@ -83,6 +84,8 @@ def steps(body, line, wide=True, every=False):
                     if body.prog.ends_on(body, (b, i), line): out.append(((b, i), st))
                     continue
                 if s[0] <= line <= s[2] if wide else f[0] <= line <= f[2] and s[0] <= line <= s[2] and (st["k"] in ("goto", "return", "switch") or body.row(st)): out.append(((b, i), st))
+                # (A guard on the pattern's second row: the names get their values once it lets them through.)
+                elif heads and st["k"] == "assign" and any(a <= body.prog.src.offset(s[0], s[1]) < z for a, z in heads): out.append(((b, i), st))
                 elif any(k == line and (a[0], a[1]) <= (s[0], s[1]) and (s[2], s[3]) <= (z[0], z[1]) for a, z, k in body.lets): out.append(((b, i), st))
                 # (`let r = loop { … break l.name; … };`)
                 elif st["k"] == "assign" and st["to"][0] and any(k == line and (z[0], z[1]) <= (s[0], s[1]) and s[0] < k and body.shown(tup(st["to"])) and any(q[0] == st["to"][0] and a[0] == d for _, q, d, *_ in body.names) for a, z, k in body.lets): out.append(((b, i), st))
@@ -228,7 +231,7 @@ class Moves:
         told = body.way.test if body.view is not None else None
         for x in fork.tests(src):
             if row(x.at) != line or x.kind in ("loop", "and", "or"): continue
-            if x.kind == "if" and re.fullmatch(r"true|false", src.clean[x.ops[0][0]:x.ops[-1][1]].strip()): continue      # (no way of a program turns off here)
+            if x.kind == "if" and (re.fullmatch(r"true|false", src.clean[x.ops[0][0]:x.ops[-1][1]].strip()) or all(o[2] and re.fullmatch(r"(?:(?:ref|mut)\s+)*[a-z_]\w*", o[2]) for o in x.ops)): continue      # (no way of a program turns off here)
             if told and (x.at == told[0] or told[0] <= x.at < told[1]): continue
             sides = [x.body] if not x.arms else [a[3] for a in x.arms]
             if x.other: sides.append(x.other)

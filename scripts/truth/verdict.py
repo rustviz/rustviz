@@ -148,7 +148,7 @@ class Program:
         if not out and tail.startswith("."):
             for r in roots:
                 steps = tuple("." + s for s in tail[1:].split("."))
-                ref = body.locals[r[0]]["ref"] and not r[1]
+                ref = (body.locals[r[0]]["ref"] or re.match(r"(\w+::)*Box<", body.locals[r[0]]["ety"])) and not r[1]
                 out.add((r[0], r[1] + (("*",) if ref else ()) + steps))
         if out:
             short = {q for q in out if not any(o != q and prefix(o, q) and norm(body.shown(o)) == want for o in out)}
@@ -361,12 +361,12 @@ class Program:
     def closing(self, body, n):
         """A dot on the row that closes a loop may tell of the end of a pass, or
         of what is behind the loop, ways out by a `break` too: the points of each."""
-        for x in fork.tests(self.src):
-            if x.kind not in ("for", "while", "loop") or not x.body or self.src.clean.count("\n", 0, x.body[1] - 1) + 1 != n: continue
+        for x in fork.tests(self.src) + self.src.labeled():
+            if x.kind not in ("for", "while", "loop", "label") or not x.body or self.src.clean.count("\n", 0, x.body[1] - 1) + 1 != n: continue
             within = lambda at: at is not None and x.at <= self.off(body, at) < x.body[1]
             pairs = [p for p in self.pairs(body) if within(p[0])]
             last = {(p[2] or p[3]) for p in pairs if p[6] and x.body[0] <= self.off(body, p[0])}
-            out = {(p[2] or p[3]) for p in pairs if not within(p[3]) and not p[5]} or {(p[2] or p[3]) for p in pairs if not within(p[3])}
+            out = {(p[2] or p[3]) for p in pairs if not within(p[3]) and not (p[5] and self.jump(body, p[0]) == -1)}
             for got in (last, out):
                 got = sorted(q for q in got if body.sees(q))
                 if got: yield got
@@ -515,6 +515,11 @@ class Program:
                 # (`let y = match o { … }; return;`: the whole block counts as a way that leaves.)
                 whole = next((b for b in around[1:] if b[0] < block[0]), None)
                 got = {a for p, r, a, q, s, w, k in pairs if whole and w and a and not re.search(r"\b(return|break|continue)\b|\?|!", src.clean[src.starts[n - 1]:gap]) and inside(p) and r[1] == n and not inside(q) and whole[0] < off(q) < whole[1]}
+            if not got and re.fullmatch(r"\s*\},?\s*", src.clean[src.starts[n - 1]:gap]):
+                # (The brace that ends an arm: where that arm's ways stand.)
+                arm = next((b for b in reversed(src.blocks) if b[2] == "block" and block[0] < b[0] and b[1] == src.starts[n - 1] + len(src.rows[n - 1]) - len(src.rows[n - 1].lstrip())), None)
+                within = lambda x: x is not None and arm[0] < off(x) < arm[1]
+                got = arm and {a or q for p, r, a, q, s, w, k in pairs if within(p) and not within(q) and not w}
             got = got or {q for p, r, a, q, s, w, k in pairs if s[0] == n + 1 and inside(q) and not inside(p)}
         elif src.clean[gap:block[1]].strip():
             got = {q for p, r, a, q, s, w, k in pairs if inside(q) and off(q) > gap and (p is None or off(p) <= gap)}
@@ -763,6 +768,9 @@ class Judge:
         twin = len({p[0] for p in ps}) > 1 and len({decl.get(p[0]) for p in ps}) == 1
         for q in at:
             got = [(body.status(p).get(q, set()), body.status(p, True).get(q, set())) for p in ps]
+            # (… and a guard reads its variable through a reference of its own: the value counts, once it is there.)
+            value = [i for i, p in enumerate(ps) if not body.locals[p[0]]["ety"].startswith("&")] if twin else []
+            if value and len(value) < len(ps) and any(s[0] != "none" for i in value for s in got[i][1]): got = [got[i] for i in value]
             if twin: got = [g for g in got if any(s[0] not in ("none", "gone") for s in g[1])] or got
             for r, n in got: real |= r; never |= n
         inforce = loans_of(body, ps) & self.force(body, at)
@@ -1275,7 +1283,7 @@ class Judge:
             return Answer(OPEN, f"several ways lead from L{lane[0]} to L{lane[1]}, and it isn't true of all" if got else f"rustc's code has no way of its own from L{lane[0]} to L{lane[1]}")
         a = self.at_points(c, body, line)
         row = c.k.get("rows")
-        if not row and (a.v == NO or a.why.startswith("no way passes here")):
+        if not row and a.v == NO or a.why.startswith("no way passes here"):
             for ways in self.p.closing(body, line):
                 c.k["way"] = ways
                 b = self.at_points(c, body, line)
