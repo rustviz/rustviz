@@ -64,7 +64,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             }
         }
         let (slot, value) = write?;
-        let how = if drop { Change::Destructor } else { Change::Call(self.tcx.item_name(id).to_string()) };
+        let how = if drop { Change::Destructor } else { Change::Call() };
         self.put(at, slot, value, how);
         Some(())
     }

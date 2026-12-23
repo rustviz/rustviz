@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::expr_visitor_utils::BindingNameCache;
 use super::timeline_panel::{
-    single::{contract::ContractState, SingleBody},
+    single::SingleBody,
     ArrowPass,
 };
 
@@ -25,8 +25,6 @@ pub(crate) struct RenderCtx {
     /// Notes for column headers produced by `single::render` (replaces `single::HEADER_NOTES`),
     /// each with its S5 statement tokens.
     pub(crate) header_notes: BTreeMap<u64, Vec<(String, Vec<String>)>>,
-    /// Binding identity for the declaration label, keyed by column.
-    pub(crate) header_bindings: BTreeMap<u64, String>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
     /// The elements described so far (`rv_attrs::Drawing::slot`).
@@ -35,16 +33,10 @@ pub(crate) struct RenderCtx {
     pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::facts::PlaceId>)>,
     /// The finished page's marks (`rv_attrs::finalize`).
     pub(crate) marks: crate::facts::marks::Marks,
-    /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).
-    pub(crate) contract: ContractState,
     /// The way each arrow took when the rows were planned (`arrow_layout`).
     pub(crate) arrow_ways: BTreeMap<usize, usize>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
-    /// S5e: the statements `single::render` left out on purpose (D46.4's no
-    /// home, D58.4's implied), each a `data-rv-unplaced` entry the timeline
-    /// declares in contract mode (`single::declare_unplaced`).
-    pub(crate) unplaced: Vec<String>,
 }
 
 impl RenderCtx {
@@ -52,12 +44,4 @@ impl RenderCtx {
         Self::default()
     }
 
-    /// Runs `f` with contract recording suppressed (for row-layout pre-passes
-    /// that plan arrows without emitting final SVG marks).
-    pub(crate) fn without_contract_recording<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let prev = self.contract.replace_suppressed(true);
-        let res = f(self);
-        self.contract.replace_suppressed(prev);
-        res
-    }
 }

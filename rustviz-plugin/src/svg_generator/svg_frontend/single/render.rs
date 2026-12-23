@@ -72,7 +72,6 @@ struct RenderState<'a> {
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
-    pending_strokes: Vec<PendingStroke>,
     strokes: Vec<((f64, f64), (f64, f64))>,
     /// d46r1: the marks made for statements whose subject has no column
     /// and whose call or return the drawing has no mark of
@@ -111,7 +110,6 @@ impl<'a> RenderState<'a> {
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
             tips: BTreeMap::new(),
-            pending_strokes: Vec::new(),
             
             
             
@@ -137,7 +135,7 @@ fn finalize_dots_and_render_arrows(
     let RenderState {
         bodies, output, vd, layout, registry, width, plan_only: _,
         svg_rows, source_to_panel, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, pending_strokes, strokes, own_marks, ..
+        col_lanes: _, arrow_lanes, mut pending_dots, strokes, own_marks, ..
     } = rs;
     // A statement about the binding receiving a static reference
     // belongs on its dot. Other static operations have no local home.
@@ -237,16 +235,6 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
-    let plain_ends = BTreeMap::new();
-    // tr2, S5: each sentence a dot states, tagged with the effects it
-    // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
-    // that dot's effects there, any other with the dot's effects. The tags
-    // go through serialization with their lines (`StmtTokens`) to the
-    // dot's `data-rv-stmt`, where the contract check reads them.
-    let effect_keys: BTreeMap<rustc_hir::def_id::DefIndex, BTreeMap<EffectId, ((usize, usize), bool)>> = if rctx.contract.enabled() {
-        bodies.iter().map(|b| (b.function.body.index, b.model.effect_ids.iter().map(|(id, _)| (id.clone(),
-            (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
-    } else { BTreeMap::new() };
     // (A dot split in two has a second disk, which arrows also hop.)
     let ports: Vec<_> = pending_dots.iter().filter(|d| !d.dead).filter_map(|d| d.exit_junction.filter(|&j| j == (d.x, d.y + 12))).collect();
     for dot in pending_dots {
@@ -260,40 +248,7 @@ fn finalize_dots_and_render_arrows(
             continue;
         }
         let mut dot = dot;
-        let mut note_tokens: Vec<String> = Vec::new();
-        if let (true, Some(body), Some(keys)) = (rctx.contract.enabled(), bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
-            // (A parameter's entry dot: its arrival from the caller, which
-            // has no fact effect, `param:<name>`.)
-            let arrival = dot.identity.origins.contains(&"argument").then(|| format!("param:{}", crate::expr_visitor_utils::display_text(&dot.var)));
-            let tag = |t: String| crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &t);
-            // (An effect of the dot that no line's own key claims, a drop at
-            // a scope end keyed to its storage end, is stated by the dot as a
-            // whole: each of its lines may carry it.)
-            let claimed: BTreeSet<&EffectId> = (0..dot.lines.len()).filter_map(|i| dot.keys.get(i).copied().flatten())
-                .flat_map(|k| { let own = line_effects(&dot.identity.effects, Some(k), keys); if own.len() < dot.identity.effects.len() { own } else { Vec::new() } })
-                .collect();
-            // (S5d: or that a line's own tokens already carry: the scope note
-            // or scope end that states it, `append_drop_note_meta`.)
-            let carried: BTreeSet<&String> = dot.metas.iter().flat_map(|m| &m.tokens).collect();
-            let unclaimed: Vec<String> = dot.identity.effects.iter().filter(|e| !claimed.contains(e)).map(crate::facts::draw_model::sites::effect_stmt)
-                .filter(|t| !carried.contains(t)).collect();
-            for i in 0..dot.lines.len() {
-                let mut tokens = line_tokens(&dot.identity.effects, dot.keys.get(i).copied().flatten(), keys);
-                if let Some(meta) = dot.metas.get(i) {
-                    for &ek in &meta.extra_keys {
-                        for t in line_tokens(&dot.identity.effects, Some(ek), keys) {
-                            if !tokens.contains(&t) { tokens.push(t); }
-                        }
-                    }
-                }
-                let mut tokens: Vec<String> = tokens.into_iter().chain(arrival.clone().map(tag)).collect();
-                absorb_tokens(&mut tokens, &unclaimed);
-                if dot.metas.len() <= i { dot.metas.resize(i + 1, LineMeta::default()); }
-                absorb_tokens(&mut dot.metas[i].tokens, &tokens);
-            }
-            note_tokens = dot.identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect();
-        }
-        let (title, stmt_lines) = {
+        let title = {
             let mut raw: Vec<(String, Option<LineKey>, LineMeta)> = dot.lines.into_iter().enumerate()
                 .map(|(i, l)| (l, dot.keys.get(i).copied().flatten(), dot.metas.get(i).cloned().unwrap_or_default()))
                 .collect();
@@ -303,35 +258,12 @@ fn finalize_dots_and_render_arrows(
             let (raw_lines, (raw_keys, raw_metas)): (Vec<String>, (Vec<Option<LineKey>>, Vec<LineMeta>)) =
                 raw.into_iter().map(|(l, k, m)| (l, (k, m))).unzip();
             let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
-            let mut lines = lines;
-            if !dot.dead && lines.len() > 1 {
-                if let Some(body) = bodies.iter().find(|b| b.function.body.index == dot.body) {
-                    concise::fold(body, &dot.var, &dot.at, &dot.locals, dot.events.contains(&"branch_join"), &mut lines);
-                }
-            }
-            merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
+            merge_single_dot_lines(lines, &dot.notes, dot.dead)
         };
-        let mut identity = dot.identity.identity(dot.body.as_u32());
-        if let Some((x, y)) = dot.exit_junction {
-            identity.also("v2-exit-junction", format!("{x}:{y}"));
-        }
-        if dot.exit_spur {
-            identity.also("v2-exit-spur", 1);
-        }
-        if let Some((x,hollow)) = dot.staged_stem {
-            let brush = if hollow { "hollow" } else { "solid" };
-            identity.also("v2-stem", format!("{x}:{brush}"));
-        }
-        if dot.locals.len() == 1 {
-            let local = dot.locals.first().unwrap().as_u32();
-            identity.also("v2-local", local);
-            if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
-                identity.also("v2-capture", format!("{}:{}",dot.body.as_u32(),i));
-            }
-        }
+        let identity = dot.identity.identity(dot.body.as_u32());
         let pale = dot.dead && dot.mark.is_some();
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
-            .identity(&identity).stmts(&stmt_lines, rctx.contract.enabled()).standing_for(dot.mark));
+            .identity(&identity).standing_for(dot.mark));
         // (On a way that never runs it is as pale as its line.)
         let rv = if pale { format!("{rv} opacity=\"0.4\"") } else { rv };
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
@@ -343,8 +275,6 @@ fn finalize_dots_and_render_arrows(
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
-    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &rctx.drawing, &painted.dots, &plain_ends);
-    if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &[]); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
@@ -367,8 +297,7 @@ fn finalize_dots_and_render_arrows(
         let EffectSlot::Place(source) = &effect.slot else { return true };
         if call.is_none()
             || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
-            || !source.projection.is_empty() || !id.loans.is_empty()
-            || !id.v2_returns.is_empty() || !id.v2_captures.is_empty() {
+            || !source.projection.is_empty() || !id.loans.is_empty() {
             return true;
         }
         !bodies.iter().any(|b| b.function.body.index == *body
@@ -381,19 +310,9 @@ fn finalize_dots_and_render_arrows(
     own_marks.sort_by_key(|(_, _, row, m, _)| {
         (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
     });
-    // Keep the actual endpoint of the ƒ. The arrow records may
-    // describe earlier calls, and a per-column macro icon only
-    // stands for its own argument.
-    let call_key = |body: u32, at: Location| format!("{body}:{}:{}", at.block.as_u32(), at.statement_index);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, logo_notes, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, at, _, m, id)| {
-            let mut identity = id.identity(b.as_u32());
-            if let Some(at) = at {
-                identity.also("v2-call", call_key(b.as_u32(), at));
-            } else if !id.v2_returns.is_empty() {
-                let keys = id.v2_returns.iter().map(|i| format!("{}:{i}", b.as_u32())).collect::<Vec<_>>();
-                identity.also("v2-return", keys.join(" "));
-            }
+        own_marks.into_iter().map(|(b, _, _, m, id)| {
+            let identity = id.identity(b.as_u32());
             crate::svg_generator::svg_frontend::statement::OwnMark { identity, ..m }
         }).collect());
     // Statics have no local lifetime column. Give each static its
@@ -410,14 +329,7 @@ fn finalize_dots_and_render_arrows(
         }
         let y = get_y_axis_pos(row) + 5;
         let title = crate::svg_generator::svg_frontend::statement::serialize_plain(&lines.join(". "));
-        let mut identity = Identity::default();
-        // The visible label is not an identity. Preserve the declaring
-        // item and each using body through the proof step only.
-        if let Some(bodies) = note_bodies.get(&(item,row)) {
-            let ids = bodies.iter().map(|b|format!("{b}:{}",item.1)).collect::<Vec<_>>();
-            identity.also("v2-static", ids.join(" "));
-        }
-        let rv = rctx.drawing.slot(Rv::new(rv_attrs::STATIC).on(Stands::Static, name).row(row).identity(&identity));
+        let rv = rctx.drawing.slot(Rv::new(rv_attrs::STATIC).on(Stands::Static, name).row(row));
         let label = rv_attrs::escape(name);
         ensure_owner_entry(output, -1);
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(

@@ -260,11 +260,6 @@ impl RV1Helper {
     ctx.code = code;
 
     let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table, ctx)?;
-    // RV3_CONTRACT: the coverage check's records, beside the facts.
-    if let (Some(contract), Some(serde_json::Value::Object(f))) =
-      (ctx.contract.take(), facts.as_mut()) {
-      f.insert("contract".to_owned(), contract);
-    }
     rv.facts = facts;
     Ok(rv)
   }

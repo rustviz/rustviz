@@ -205,9 +205,6 @@ pub(crate) struct RowPlanColumn<'a> {
     pub synthetic: Option<&'a PlaceId>,
 }
 
-impl RowPlanColumn<'_> {
-}
-
 #[derive(PartialEq, Eq)]
 pub(crate) struct DrawKey<'a> {
     init: Init,
@@ -260,8 +257,6 @@ struct RowCells {
     /// The row has a state of its own (MIR code runs on it on a way that
     /// goes on): a column missing from it is out of scope there.
     snapshot: bool,
-    arm_paths: Vec<Vec<SourceArm>>,
-    before_arm_paths: Vec<Vec<SourceArm>>,
     leg_entries: LegStates,
     leg_exits: LegStates,
     continuations: BTreeMap<usize, EdgeStates>,
@@ -279,154 +274,11 @@ struct RowCells {
     synthetic: SyntheticCells,
 }
 
-/// Only expose a property of a drawn arm when all its MIR exits agree.
-fn agreed<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
-}
-
-/// One place with one drawn state, except for whether a reference is
-/// still used later.
-fn same_but_liveness(a: RowCell<'_>, b: RowCell<'_>) -> bool {
-    let (mut x, mut y) = (DrawKey::of(a), DrawKey::of(b));
-    x.reference_live = None;
-    y.reference_live = None;
-    x == y && match (a, b) { (Ok(a), Ok(b)) => a.local == b.local, (Err(_), Err(_)) => true, _ => false }
-}
-
-/// Samples that draw the same stroke: one place, one drawn state.
-fn same_drawing<'a>(mut cells: impl Iterator<Item = Option<ObservedCell<'a>>>) -> Option<ObservedCell<'a>> {
-    let first = cells.next()??;
-    let key = DrawKey::of(first.cell);
-    cells.all(|cell| cell.is_some_and(|cell| DrawKey::of(cell.cell) == key
-        && match (cell.cell, first.cell) { (Ok(a), Ok(b)) => a.local == b.local, (Err(_), Err(_)) => true, _ => false }))
-        .then_some(first)
-}
-
 pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
     a.len() == b.len() && a.iter().all(|arm| b.contains(arm))
 }
 
 impl RowCells {
-    fn sides(&self, after: bool) -> (&[Vec<SourceArm>], &LegStates) {
-        if after { (&self.arm_paths, &self.leg_exits) } else { (&self.before_arm_paths, &self.leg_entries) }
-    }
-
-    fn drawing_path<'a>(&'a self, leg: &[SourceArm], after: bool) -> Option<&'a [SourceArm]> {
-        let (paths, split) = self.sides(after);
-        if let Some((path, _)) = split.iter().find(|(path, _)| same_arm_path(path, leg)) {
-            return Some(path);
-        }
-        let first = paths.first()?;
-        (leg.iter().all(|arm| first.contains(arm)) && paths.iter().all(|path| same_arm_path(path, first)))
-            .then_some(first)
-    }
-
-    fn leg_snapshot(&self, leg: &[SourceArm], after: bool) -> Option<RowSnapshot<'_>> {
-        let (paths, split, named, synthetic) = if after {
-            (&self.arm_paths, &self.leg_exits, Some(&self.cells), &self.synthetic)
-        } else {
-            (&self.before_arm_paths, &self.leg_entries, self.before.as_ref(), &self.synthetic_before)
-        };
-        let (named, synthetic) = if let Some((_, (named, synthetic))) = split.iter()
-            .find(|(path, _)| same_arm_path(path, leg))
-        {
-            (Some(named), synthetic)
-        } else if !paths.is_empty() && paths.iter().all(|path| same_arm_path(path, leg)) {
-            (named, synthetic)
-        } else {
-            return None;
-        };
-        Some(RowSnapshot::Places(named, Some(synthetic)))
-    }
-
-    // A column can leave a compiler branch undivided. Where no drawn
-    // child leg replaces it, the combined row is its own observation.
-    fn combined_snapshot(&self, after: bool) -> RowSnapshot<'_> {
-        let (named, synthetic) = if after {
-            (Some(&self.cells), &self.synthetic)
-        } else {
-            (self.before.as_ref(), &self.synthetic_before)
-        };
-        RowSnapshot::Places(named, Some(synthetic))
-    }
-
-    /// A column that is not divided at a conditional or loop inside this
-    /// leg is drawn as one line through that region. A row there is
-    /// observed on each compiler path that runs it. An arm that leaves
-    /// its branch (a return, break or continue) can end a reference's
-    /// liveness early: the reference is not used again on that path.
-    /// When the paths differ only in that, the line shows the paths that
-    /// go on to the branch's join. A row that only leaving arms run
-    /// shows the branch's own state when its entry and join agree.
-    fn undivided_cell<'a>(&'a self, body: &'a BodyTable, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
-        let (_, split) = self.sides(after);
-        let below = |path: &[SourceArm]| leg.iter().all(|arm| path.contains(arm)) && path.len() > leg.len();
-        // An arm that leaves (no join input) does so only within its own
-        // branch: a row below the join is reached by that path as well.
-        let leaves = |arm: &SourceArm| body.arm_boundaries.get(&arm.branch).is_some_and(|arms|
-            arms.values().filter(|bounds| bounds.join.is_some()).filter_map(|bounds| bounds.join_from_row)
-                .max().is_some_and(|last| line <= last)
-                && arms.get(&arm.index).is_none_or(|bounds| bounds.join.is_none()));
-        let paths: Vec<_> = split.iter().filter(|(path, _)| below(path))
-            .map(|(path, (named, synthetic))| (path, RowSnapshot::Places(Some(named), Some(synthetic)).select(column)))
-            .collect();
-        if paths.is_empty() { return None; }
-        let leaving = |path: &[SourceArm]| path.iter().any(|arm| !leg.contains(arm) && leaves(arm));
-        let going_on: Vec<_> = paths.iter().filter(|(path, _)| !leaving(path)).map(|&(_, cell)| cell).collect();
-        if going_on.len() == paths.len() {
-            // No path leaves here: the row's own summary is the observation.
-            return None;
-        }
-        let chosen = if going_on.is_empty() {
-            let branch = agreed(paths.iter().map(|(path, _)|
-                path.iter().find(|arm| !leg.contains(arm) && leaves(arm)).map(|arm| arm.branch)))??;
-            let arms = body.arm_boundaries.get(&branch)?;
-            let entry = RowSnapshot::Places(body.branch_entries.get(&branch), None).select(column);
-            same_drawing(std::iter::once(entry).chain(arms.values().filter(|bounds| bounds.join.is_some())
-                .map(|bounds| RowSnapshot::Places(bounds.join.as_ref(), None).select(column))))?
-        } else {
-            same_drawing(going_on.into_iter())?
-        };
-        // Every path, leaving or not, holds the same value with the same
-        // loans; only a reference's later use differs.
-        paths.iter().all(|(_, cell)| cell.is_some_and(|cell| same_but_liveness(cell.cell, chosen.cell)))
-            .then_some(chosen)
-    }
-
-    fn cell_for_drawing<'a>(&'a self, body: &'a BodyTable, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
-        let observed = if let Some(snapshot) = self.leg_snapshot(leg, after) {
-            snapshot.select(column)?
-        } else if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
-            self.leg_snapshot(path, after)?.select(column)?
-        } else {
-            let (paths, _) = self.sides(after);
-            if paths.is_empty() || !paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))) {
-                return None;
-            }
-            self.undivided_cell(body, line, column, leg, after)
-                .or_else(|| self.combined_snapshot(after).select(column))?
-        };
-        // A test and the pattern's binding can share a source row. The
-        // binding can prove a borrow is live only on its selected arm.
-        // Use the compiler's decision input on an undivided parent when
-        // the row's exits all belong to that one child.
-        let fork = (|| {
-            let exit = observed.cell.ok()?;
-            if !after || exit.reference_type.is_none() || exit.lent.is_empty() || exit.may_lend { return None; }
-            let child = agreed(self.arm_paths.iter().map(|path| {
-                let mut extra = path.iter().filter(|arm| !leg.contains(arm));
-                let arm = *extra.next()?;
-                (extra.next().is_none() && leg.iter().all(|arm| path.contains(arm))).then_some(arm)
-            }))??;
-            if !self.before_arm_paths.iter().any(|path| same_arm_path(path, leg)) { return None; }
-            let fork = RowSnapshot::Places(body.branch_entries.get(&child.branch), None).select(column)?;
-            let parent = fork.cell.ok()?;
-            (parent.may_lend && parent.local == exit.local
-                && DrawKey::of(fork.cell) == DrawKey::of(observed.cell)).then_some(fork)
-        })();
-        Some(fork.unwrap_or(observed))
-    }
 
     /// An instruction in a common target executes on every incoming edge
     /// to that block. Its event is stored only once on the row.
@@ -439,13 +291,11 @@ impl RowCells {
 struct BodyTable {
     first_line: usize,
     last_line: usize,
-    function_body_start: Option<(usize, usize)>,
     rows: BTreeMap<usize, RowCells>,
     segment_points: BTreeMap<SegmentPoint, Cells>,
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
     row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
     legs: LegMap<(Cells, SyntheticCells)>,
-    cleanup_rows: BTreeMap<usize, Vec<(CleanupColumn, SegmentPoint)>>,
     #[cfg(test)]
     synthetic_cleanup: BTreeMap<(rustc_middle::mir::Location, PlaceId), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
@@ -476,26 +326,8 @@ struct BodyTable {
 
 #[derive(Debug)]
 enum CleanupColumn {
-    Named(PlaceId),
-    Synthetic(PlaceId),
-}
-
-impl CleanupColumn {
-    fn selects(&self, column: RowPlanColumn<'_>) -> bool {
-        match (self, column.synthetic) {
-            (Self::Named(place), None) => column.places.contains(place),
-            (Self::Synthetic(root), Some(place)) => root.local == place.local && place.projection.starts_with(&root.projection),
-            _ => false,
-        }
-    }
-
-    fn accepts(&self, cell: RowCell<'_>) -> bool {
-        match (self, cell) {
-            (Self::Named(place), Ok(cell)) => cell.local == Some(place.local),
-            (Self::Synthetic(_), Err(cell)) => cell.init.has_value(),
-            _ => false,
-        }
-    }
+    Named(),
+    Synthetic(),
 }
 
 impl BodyTable {
@@ -506,47 +338,10 @@ impl BodyTable {
         RowSnapshot::Places(named, synthetic).select(column)
     }
 
-    fn point_on_leg(&self, point: SegmentPoint, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {
-        let cell = self.point(point, column)?;
-        let selected = (|| {
-            let local = match cell.cell { Ok(named) => named.local?, Err(_) => column.synthetic?.local };
-            let incoming = self.legs.incoming_points(point, leg, local)?;
-            let input = agree_cells(incoming.into_iter().map(|edge| self.point(edge, column)))?;
-            // Initialization can be transferred through MIR place effects.
-            // Permissions also depend on NLL at the destination point.
-            let same_borrows = match (input.cell, cell.cell) {
-                (Ok(a), Ok(b)) => a.local == b.local && a.holds == b.holds && a.lent == b.lent
-                    && a.option_holds == b.option_holds && a.reference_live() == b.reference_live()
-                    && a.reference_type == b.reference_type && a.reference_moved_with == b.reference_moved_with
-                    && a.may_lend == b.may_lend && a.lend_ended == b.lend_ended && a.borrowed_from == b.borrowed_from
-                    && a.reference_carriers == b.reference_carriers && a.holder_sources == b.holder_sources
-                    && a.replaced_references == b.replaced_references
-                    && a.maybe_replaced_references == b.maybe_replaced_references
-                    && a.manually_taken == b.manually_taken,
-                (Err(a), Err(b)) => a.holds == b.holds && a.lent == b.lent && a.may_lend == b.may_lend,
-                _ => false,
-            };
-            same_borrows.then_some(ObservedCell { cell: input.cell, snapshot: cell.snapshot })
-        })();
-        selected.or(Some(cell))
-    }
-
-    fn row_cleanup(&self, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {
-        let inputs = self.cleanup_rows.get(&line)?.iter().filter(|(place, point)| {
-            place.selects(column) && self.legs.samples.iter().any(|sample|
-                sample.output == *point && leg.iter().all(|arm| sample.leg.contains(arm)))
-        });
-        agree_cells(inputs.map(|(place, point)| {
-            let sample = self.point_on_leg(*point, column, leg)?;
-            place.accepts(sample.cell).then_some(sample)
-        }))
-    }
 }
 
 #[derive(Debug)]
 struct ArmBoundaryCells {
-    row_entry: Option<(usize, Cells, SyntheticCells)>,
-    join_from_row: Option<usize>,
     entry: Option<Cells>,
     join: Option<Cells>,
     #[cfg(test)]
@@ -668,69 +463,17 @@ impl StateTable {
         Some((*cell).clone())
     }
 
-    pub(crate) fn row_plan_cell(
-        &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
-    ) -> Option<ObservedCell<'_>> {
-        crate::work::work(crate::work::Work::Cell, 1);
-        self.bodies.get(&function.body)?.point(point, column)
-    }
-
-    pub(crate) fn row_cells<'a, 'b>(
-        &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
-    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, bool)> + 'b
-    where 'a: 'b {
-        self.bodies.get(&function.body).into_iter().flat_map(move |body| {
-            let boundaries = leg.last().and_then(|arm| body.arm_boundaries.get(&arm.branch)?.get(&arm.index));
-            let arm_entry = boundaries.and_then(|boundary| boundary.row_entry.as_ref());
-            body.rows.iter().map(move |(&line, row)| {
-                let join_exit = || {
-                    let bounds = boundaries.filter(|bounds| bounds.join_from_row == Some(line))?;
-                    RowSnapshot::Places(bounds.join.as_ref(), bounds.synthetic_join.as_ref()).select(column)
-                };
-                // The selected join can supply a missing row exit. The
-                // row's own exit can still precede a separate cleanup
-                // or exhaustion mark on the way to the join.
-                let row_exit = row.cell_for_drawing(body, line, column, leg, true);
-                let mut output = row_exit.or_else(join_exit);
-                let join_only = row_exit.is_none() && output.is_some();
-                let cleanup = output.is_none_or(|sample| match sample.cell {
-                    Ok(cell) => !cell.init.has_value(),
-                    Err(cell) => !cell.init.has_value(),
-                }).then(|| body.row_cleanup(line, column, leg)).flatten();
-                if cleanup.is_some_and(|cell| cell.cell.is_err()) {
-                    output = None;
-                }
-                let entry = row.leg_snapshot(leg, false).and_then(|snapshot| snapshot.select(column))
-                    .or_else(|| {
-                        let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
-                        RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
-                    }).or_else(|| row.cell_for_drawing(body, line, column, leg, false));
-                let scope_entry = (column.synthetic.is_none() &&
-                    row.before_arm_paths.iter().all(|path| same_arm_path(path, leg)))
-                    .then(|| agree_cells(column.places.iter().filter_map(|place| row.before_scope_end.get(place))
-                        .map(|cells| RowSnapshot::Places(Some(cells), None).select(column))))
-                    .flatten();
-                let input = cleanup.or(scope_entry).or(entry);
-                (line, entry, input, output, join_only)
-            })
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn arm_row_exit(
-        &self, function: FunctionStart, row: usize, column: &PlaceId, leg: &[SourceArm],
-        place: Option<&PlaceId>,
-    ) -> Option<Result<&Cell, &SyntheticCell>> {
-        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
-        let column = RowPlanColumn { places: std::slice::from_ref(column), synthetic: place };
-        Some(row.leg_snapshot(leg, true)?.select(column)?.cell)
-    }
-
     #[cfg(test)]
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &PlaceId,
         point: SegmentPoint,
     ) -> Option<&SyntheticCell> {
         self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
+    }
+
+    pub(crate) fn row_plan_cell(
+        &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
+    ) -> Option<ObservedCell<'_>> {
+        self.bodies.get(&function.body)?.point(point, column)
     }
 
     pub(crate) fn row_plan_fork(&self, function: FunctionStart, column: RowPlanColumn<'_>,
@@ -930,12 +673,6 @@ impl StateTable {
             .map_or(Vec::new(), |r| r.arms.iter().map(|(a, _)| a.clone()).collect())
     }
 
-    /// Source rows the borrow checker sees but the function body cannot execute.
-    pub fn unreachable_rows(&self) -> impl Iterator<Item = ((usize, usize), usize)> + '_ {
-        self.bodies.values().filter_map(|b| Some((b.function_body_start?, &b.dead_lines)))
-            .flat_map(|(body, rows)| rows.iter().map(move |&row| (body, row)))
-    }
-
     /// A segment that reads the checked path leaving an unreachable row.
     /// Whether a row's code never runs (`BodyFacts::dead_lines`).
     pub fn dead_line(&self, function: FunctionStart, row: usize) -> bool {
@@ -1115,7 +852,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         states.iter().map(|(path, state)| (path.clone(), (cells_of(state), state.synthetic.clone()))).collect()
     };
     for r in &b.rows {
-        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
+        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
         #[cfg(test)]
         {
             rc.completed_bindings = r.completed_bindings.iter().flat_map(|s| cells_of(s).iter().map(|(p, c)| (p.clone(), c.clone())).collect::<Vec<_>>()).collect();
@@ -1180,8 +917,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         (branch, state.synthetic.clone())).collect();
     let arm_boundaries = b.arm_boundaries.iter().map(|(&branch, arms)| {
         (branch, arms.iter().map(|(&index, bounds)| (index, ArmBoundaryCells {
-            row_entry: bounds.row_entry.as_ref().map(|(row, state)| (*row, cells_of(state), state.synthetic.clone())),
-            join_from_row: bounds.join_from_row,
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
             #[cfg(test)]
@@ -1216,7 +951,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut cleanup_rows: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (place, row, point) in b.scope_ends.normal_inputs() {
         if b.columns.iter().any(|column| column.place == *place) {
-            cleanup_rows.entry(row).or_default().push((CleanupColumn::Named(place.clone()), point));
+            cleanup_rows.entry(row).or_default().push((CleanupColumn::Named(), point));
         }
     }
     // A lifetime-extended temporary may reach cleanup on a different
@@ -1228,7 +963,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         for event in &row.facts {
             let Fact::TempDrop { place, extended: true, early_exit: None, .. } = &event.fact else { continue };
             if event.drop_route == DropRoute::Normal && unconditional.contains(&place.local) {
-                cleanup_rows.entry(row.line).or_default().push((CleanupColumn::Synthetic(place.clone()),
+                cleanup_rows.entry(row.line).or_default().push((CleanupColumn::Synthetic(),
                     SegmentPoint::Before(event.occurrence.at)));
             }
         }
@@ -1265,12 +1000,12 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }).collect();
     BodyTable {
           segment_points, synthetic_points,
-        row_plan_points, legs: b.legs.map_cells(|state| (cells_of(state), state.synthetic.clone())), cleanup_rows,
+        row_plan_points, legs: b.legs.map_cells(|state| (cells_of(state), state.synthetic.clone())),
         #[cfg(test)]
         synthetic_cleanup,
         synthetic_joins,  
          branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
-        last_line: b.last_line, function_body_start: b.function_body_start, rows,
+        last_line: b.last_line, rows,
         columns, parents, moved_places,
          column_types,   constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
@@ -1331,7 +1066,6 @@ pub(super) mod tests {
             activation_sites: Default::default(),
             diverging_scope: Default::default(),
             
-            cfgs: Default::default(),
             claim_guards: Default::default(),
             
             borrowed_result: false,
@@ -1343,7 +1077,6 @@ pub(super) mod tests {
             segment_points: Default::default(),
             row_plan_points: Default::default(),
             legs: Default::default(),
-            leg_census: None,
             synthetic_cleanup: Default::default(),
             projected_columns: Default::default(),
             
@@ -1371,7 +1104,6 @@ pub(super) mod tests {
             parent: None,
             first_line: first,
             last_line: first + 9,
-            function_body_start: Some((first, 0)),
             vars: Vec::new(),
             columns: cols.iter().enumerate().map(|(index, c)| {
                 let mut column = col(c);
@@ -1452,11 +1184,10 @@ pub(super) mod tests {
             branch_entries: Default::default(),
             arm_boundaries: Default::default(),
             dead_lines: BTreeSet::new(),
-            dead_regions: Vec::new(),
             
             run_lines: BTreeSet::new(),
             
-            dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(), row_exit_paths: BTreeMap::new(),
+            dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(),
             
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),
@@ -1493,47 +1224,6 @@ pub(super) mod tests {
         let mut other = body("g", 1, &["s"], vec![row(2, &[("s", Init::Moved)], &[], Vec::new())]);
         other.def_id = def(2);
         StateTable::from_facts(&CrateFacts { version: 2, bodies: vec![main_body(), other], errors: Vec::new() })
-    }
-
-    #[test]
-    fn an_arm_row_exit_requires_the_complete_mir_path() {
-        use rustc_hir::{HirId, ItemLocalId, OwnerId};
-        use rustc_middle::mir::{BasicBlock, Location};
-
-        let function = start(1);
-        let branch = |local_id| HirId {
-            owner: OwnerId { def_id: function.body.expect_local() },
-            local_id: ItemLocalId::from_u32(local_id),
-        };
-        let outer = SourceArm { branch: branch(1), index: 0 };
-        let sibling = SourceArm { branch: branch(1), index: 1 };
-        let nested = |index| SourceArm { branch: branch(2), index };
-        let moved = cells_of(&state(&[("s", Init::Moved)], &[]));
-        let mut table = table();
-        let rows = &mut table.bodies.get_mut(&function.body).unwrap().rows;
-        rows.insert(7, RowCells {
-            snapshot: true,
-            cells: moved.clone(),
-            arm_paths: vec![vec![outer, nested(0)], vec![outer, nested(1)]],
-            arms: (0..2).map(|i| {
-                let edge = SwitchEdge { switch: Location::START, successor: BasicBlock::from_usize(i + 1) };
-                (ArmInfo { edge }, moved.clone())
-            }).collect(),
-            ..Default::default()
-        });
-        rows.insert(8, RowCells {
-            snapshot: true,
-            cells: cells_of(&state(&[("s", Init::Maybe)], &[])),
-            arm_paths: vec![vec![outer, nested(0)], vec![sibling]],
-            ..Default::default()
-        });
-        // Both nested exits move s, but neither is on the outer else leg.
-        assert!(table.arm_row_exit(function, 7, &col("s").place, &[sibling], None).is_none());
-        // The same state on nested siblings still doesn't turn them into
-        // an exit on the parent leg. Its own join supplies that boundary.
-        assert!(table.arm_row_exit(function, 7, &col("s").place, &[outer], None).is_none());
-        assert!(table.arm_row_exit(function, 8, &col("s").place, &[sibling], None).is_none());
-        assert!(table.arm_row_exit(function, 8, &col("s").place, &[sibling, nested(0)], None).is_none());
     }
 
     #[test]
@@ -1617,45 +1307,4 @@ pub(super) mod tests {
         assert_eq!(t.cell(start(3), &col("s").place, 3, 0), None);
     }
 
-    #[test]
-    fn incoming_leg_state_survives_a_call_and_later_join() {
-        use rustc_middle::ty::TyCtxt;
-
-        struct Check;
-        impl rustc_driver::Callbacks for Check {
-            fn config(&mut self, config: &mut rustc_interface::Config) {
-                config.override_queries = Some(crate::portable::override_queries);
-            }
-
-            fn after_analysis<'tcx>(
-                &mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>,
-            ) -> rustc_driver::Compilation {
-                let facts = crate::facts::collect_crate(tcx, &|_| true, &crate::expr_visitor_utils::BindingNameCache::new());
-                assert!(facts.errors.is_empty(), "{:?}", facts.errors);
-                let body = facts.bodies.iter().find(|body| body.func == "conditional_drop").unwrap();
-                let local = body.bindings.locals_named("item")[0];
-                let column = RowPlanColumn { places: &[PlaceId::local(local)], synthetic: None };
-                let table = body_table(body);
-                let init = |cell: ObservedCell<'_>| cell.cell.unwrap().init;
-                let branch = body.joins.iter().find(|(_, join)| {
-                    join.incoming.iter().any(|edge| edge.state.get("item") == Some(&Init::Moved))
-                        && join.incoming.iter().any(|edge| edge.state.get("item") == Some(&Init::Own))
-                }).map(|(&branch, _)| branch).expect("the match on moves");
-                let drop_input = body.scope_ends.normal_inputs().find_map(|(place, _, point)|
-                    (*place == PlaceId::local(local)).then_some(point)).expect("conditional drop of item");
-                assert_eq!(init(table.point(drop_input, column).unwrap()), Init::Maybe);
-                for (index, expected) in [(0, Init::Moved), (1, Init::Own)] {
-                    let leg = [SourceArm { branch, index }];
-                    assert_eq!(init(table.point_on_leg(drop_input, column, &leg).unwrap()), expected);
-                }
-                rustc_driver::Compilation::Stop
-            }
-        }
-
-        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/incoming_leg_through_later_join_1966.rs");
-        let args = ["rustc", fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
-            "--edition=2024", "--crate-type=lib", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
-        rustc_driver::run_compiler(&args, &mut Check);
-    }
 }

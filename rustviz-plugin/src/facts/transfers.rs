@@ -145,9 +145,6 @@ impl Built {
     }
 }
 
-impl Built {
-}
-
 /// One operand a newly built value holds, from the MIR operand and Flow:
 /// how it got in (moved, copied, borrowed, a call's result, a constant).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -171,18 +168,6 @@ pub(crate) enum Part {
     Unknown,
 }
 
-impl Part {
-    /// Whether every operand, nested ones included, is named.
-    pub(crate) fn named(&self) -> bool {
-        match self {
-            Part::Unknown => false,
-            Part::Nested { parts, .. } => parts.iter().all(Part::named),
-            _ => true,
-        }
-    }
-
-}
-
 /// A binding initialized with a newly built aggregate: the store, what it
 /// builds and its operands, a nested aggregate as its own part (D21).
 #[derive(Clone, Debug, Serialize)]
@@ -191,8 +176,6 @@ pub(crate) struct Construction {
     pub place: PlaceId,
     #[serde(serialize_with = "location")]
     pub at: Location,
-    #[serde(skip)]
-    pub local: Local,
     pub column: String,
     pub built: Built,
     pub parts: Vec<Part>,
@@ -1806,7 +1789,7 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                 },
                 _ => Vec::new(),
             };
-            out.push(Construction { place: PlaceId::new(tcx, a.0), at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed, fields });
+            out.push(Construction { place: PlaceId::new(tcx, a.0), at, column, built, parts, inside: field.is_some(), prepared, fed, fields });
         }
     }
     out

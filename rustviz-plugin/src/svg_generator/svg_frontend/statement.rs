@@ -529,25 +529,6 @@ pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec
     (serialize_formatted_lines(&lines), segs)
 }
 
-/// S5: a `data-rv-stmt` value: its segments, space-separated, each
-/// `tokens;qualifier;text` with `,` between tokens and every field
-/// percent-encoded (`seg_field`), so a space-joined merge of two elements'
-/// attributes (`rv_attrs::Identity::merge`) keeps whole segments. Empty when
-/// no segment states anything.
-pub(crate) fn stmt_attr(segs: &[Seg]) -> String {
-    segs.iter().filter(|s| s.tokens.iter().any(|t| !t.starts_with('@'))).map(seg_attr).collect::<Vec<_>>().join(" ")
-}
-
-pub(crate) fn seg_attr(s: &Seg) -> String {
-    let tokens: Vec<String> = s.tokens.iter().filter(|t| !t.starts_with('@')).map(|t| seg_field(t)).collect();
-    format!("{};{};{}", tokens.join(","), seg_field(&s.qualifier), seg_field(&s.text))
-}
-
-/// Percent-encodes the separators of `stmt_attr` (and `%` itself).
-pub(crate) fn seg_field(text: &str) -> String {
-    text.replace('%', "%25").replace(' ', "%20").replace(',', "%2C").replace(';', "%3B").replace('|', "%7C")
-}
-
 /// Single serializer for plain tooltips (column headers, simple arrows,
 /// inactive-arm strokes, single-line labels) without invoking `tooltip_merge`.
 pub(crate) fn serialize_plain(raw: &str) -> String {

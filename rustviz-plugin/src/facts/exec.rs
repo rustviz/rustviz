@@ -7,8 +7,7 @@
 //! D13's "a loop's exits run after its last pass": an edge from every
 //! block of a loop to every block its paths go on past it in. It is
 //! acyclic for the reducible CFGs Rust source lowers to; `ExecOrder::build`
-//! checks this and otherwise falls back to reverse postorder
-//! (`ExecOrder::acyclic`, counted by `RV3_ROUTE_DUMP`).
+//! checks this and otherwise falls back to reverse postorder.
 //!
 //! S8 adds CFG dominance, full reachability (with loop back-edges), acyclic
 //! forward reachability (without back-edges), and checked-path reachability
@@ -78,7 +77,6 @@ impl From<SegmentPoint> for ExecPos {
 /// go on past it (`exit_at`, in the blocks `exits`).
 #[derive(Clone, Debug)]
 pub(crate) struct NaturalLoop {
-    pub head: BasicBlock,
     pub blocks: BTreeSet<BasicBlock>,
     pub exits: BTreeSet<BasicBlock>,
     pub exit_at: BTreeSet<Location>,
@@ -107,8 +105,6 @@ pub(crate) struct ExecOrder {
     /// Forward acyclic real-edge reachability (>= 1 edge, excluding back-edges).
     dag_reach: Vec<u64>,
     pub loops: Vec<NaturalLoop>,
-    /// Whether the DAG was acyclic (else `topo` is reverse postorder).
-    pub acyclic: bool,
 }
 
 #[inline]
@@ -275,7 +271,7 @@ impl ExecOrder {
             // (A block the loop's last code shares with the code after it
             // is the code after it's.)
             blocks.retain(|b| !exits.contains(b));
-            drawn.push(NaturalLoop { head, blocks,  exits, exit_at, });
+            drawn.push(NaturalLoop { blocks,  exits, exit_at, });
         }
         let loops = drawn;
         // D13: a loop's exits run after its last pass.
@@ -327,7 +323,7 @@ impl ExecOrder {
         ExecOrder {
             block_count, words, rpo: rpo_vec, topo, topo_vec, preds,
             dom,
-            reach, dag_reach, loops, acyclic,
+            reach, dag_reach, loops,
         }
     }
 
@@ -492,14 +488,13 @@ mod tests {
                 if *d == 0 { ready.insert(key(*s)); }
             }
         }
-        let acyclic = topo.len() == nodes.len();
         let mut topo_vec = vec![u32::MAX; block_count];
         for (&b, &t) in &topo { topo_vec[b.index()] = t; }
         let mut dom = vec![0u64; block_count * words];
         for &(a, b) in dom_pairs { set_bit(&mut dom, words, a, b); }
         let reach = compute_reach(block_count, words, &nodes, |b| all_succs.get(&b).cloned().unwrap_or_default());
         let dag_reach = compute_reach(block_count, words, &nodes, |b| dag_succs.get(&b).map(|s| s.iter().copied().collect()).unwrap_or_default());
-        ExecOrder { block_count, words, rpo, topo, topo_vec, preds, dom, reach, dag_reach, loops, acyclic }
+        ExecOrder { block_count, words, rpo, topo, topo_vec, preds, dom, reach, dag_reach, loops }
     }
 
     fn loc(bb: usize, stmt: usize) -> Location {

@@ -99,8 +99,6 @@ pub(crate) enum ExitTarget { LoopHead(usize), LoopExit(usize), BlockEnd(HirId), 
 pub(crate) struct ExitPoint {
     pub id: ExitId,
     pub kind: ExitKind,
-    /// The written exit (`HirExit`), or the diverging call's expression.
-    pub hir: Option<HirId>,
     /// Where it is written (line, 1-based column).
     pub written: (usize, usize),
     /// The full arm path it departs from (loop arms included), outer first.
@@ -319,7 +317,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             .filter(|a| x.decided.contains(&a.branch)).collect();
         for &i in &departure_samples { route.extend(x.samples[i].leg.iter().copied()); }
         sort_leg(tcx, &mut route);
-        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: e.kind, hir: Some(e.hir), written: e.at, route, own, departure, departure_samples,
+        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: e.kind, written: e.at, route, own, departure, departure_samples,
             row: e.row, tail: BTreeSet::new(), stops: BTreeSet::new(), target, stopped_at_code: false });
     }
     // The tails: from each departure to the target, through the scope ends
@@ -361,11 +359,10 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
     for &(at, row) in &x.diverging {
         let departure_samples: Vec<usize> = x.samples.iter().enumerate()
             .filter(|(_, s)| point_locations(s.output).first() == Some(&at)).map(|(i, _)| i).collect();
-        let hir = body.location_to_hir_id(at);
         let mut route: Vec<SourceArm> = departure_samples.iter().flat_map(|&i| x.samples[i].leg.iter().copied()).collect();
         sort_leg(tcx, &mut route);
         let (written_row, written_col) = tcx.start_of(body.source_info(at).span.source_callsite());
-        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, hir: Some(hir), written: (written_row.0, written_col), route, own: BTreeSet::from([at]),
+        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, written: (written_row.0, written_col), route, own: BTreeSet::from([at]),
             departure: vec![(at, at)], departure_samples, row, tail: BTreeSet::new(), stops: BTreeSet::new(), target: ExitTarget::Diverge, stopped_at_code: false });
     }
     (out, unmapped, normal)

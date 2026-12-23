@@ -25,7 +25,6 @@
 //! write them to as well.
 
 mod body;
-pub(crate) use body::{drop_input};
 pub(crate) mod availability;
 pub mod claims;
 pub(crate) mod semantics;
@@ -212,7 +211,6 @@ pub fn collect_crate(
             crate::maybe_fail("facts", &func);
             let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def_id);
             let facts = body::body_facts(tcx, bwf, func.clone(), bindings);
-            crate::fact_map::compare(tcx, bwf, &facts);
             facts
         }));
         match r {

@@ -52,7 +52,6 @@ impl serde::Serialize for PlacePhrase {
 impl PlacePhrase {
     pub(crate) fn code(s: impl Into<String>) -> Self { let mut p = Self::default(); p.push_code(s); p }
     pub(crate) fn plain(s: impl Into<Cow<'static, str>>) -> Self { let mut p = Self::default(); p.push_plain(s); p }
-    pub(crate) fn is_prose(&self) -> bool { self.parts.iter().any(|p| matches!(p, PhrasePart::Plain(_))) }
 
     pub(crate) fn push_plain(&mut self, s: impl Into<Cow<'static, str>>) {
         let s = s.into();

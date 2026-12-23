@@ -740,15 +740,6 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
         let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
         if content_changed && matches!(selection, Selection::SamePermission | Selection::Unchanged | Selection::Lifetime) { selection = Selection::Unexplained; }
-        if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
-            eprintln!("DUMPALL {name} #{index} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?}->{:?} {:?} content {:?} -> {:?} effect {}", sample.row,
-                sample.boundary, sample.input, sample.output, before.as_ref().map(|p| p.init), after.as_ref().map(|p| p.init), effects,
-                input.map(|a| content(a.cell)), output.map(|b| content(b.cell)), sample.effect);
-        }
-        if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) && (key_changed || !effects.is_empty()) {
-            eprintln!("DUMP {name} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?} {:?}", sample.row,
-                sample.boundary, sample.input, sample.output, effects, selection);
-        }
         if selection == Selection::Effect && !effects.is_empty()
             && effects.iter().all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd))
             // (Or a place with no cell on either side: its storage has
@@ -817,11 +808,6 @@ fn apply_extras_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut
     // before): their leg, row and route.
     let mut passing: Vec<(Leg, usize, Route)> = Vec::new();
     // A function exit ends every place that still has a cell there.
-    if debug().model_dump.as_deref().is_some_and(|v| v.strip_suffix('*') == Some(&name[..])) {
-        for (row, leg, point) in terminals {
-            eprintln!("DUMPALL {name} terminal row {row} leg [{}] {point:?} cell {}", leg_label(leg), table.row_plan_cell(function, column, *point).is_some());
-        }
-    }
     for (terminal, (row, leg, point)) in terminals.iter().enumerate() {
         // (A `break` or `continue` out of a scope the place outlives.)
         let outlives = routes.terminal_targets.get(terminal).copied().flatten()
@@ -1320,15 +1306,6 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         points.insert(at, Observation { row, state: cell, at: point_locations(point).first().copied(), site });
         cell_after.entry((label, row)).or_insert(CellRef::Point(point));
     }
-    if debug().model_dump.as_deref().is_some_and(|v| v == &name[..]) {
-        for (label, points) in per_leg.iter() {
-            eprintln!("DUMP {name} leg [{label}] points {:?}", points.iter().map(|o| (o.row, o.state.as_ref().map(|p| p.init))).collect::<Vec<_>>());
-        }
-        eprintln!("DUMP {name} dead {:?} cells {:?}", dead_points, dead_points.iter().map(|(_, p)| table.row_plan_cell(function, column, *p).map(|c| Drawn::of(c.cell).permission().init)).collect::<Vec<_>>());
-        eprintln!("DUMP {name} rowcells {:?}", table.row_cells(function, column, &[]).map(|(line, i, o, _, b)| (line, i.map(|c| Drawn::of(c.cell).permission().init), o.map(|c| Drawn::of(c.cell).permission().init), b)).collect::<Vec<_>>());
-        eprintln!("DUMP {name} resumes {:?} targets {:?}", resumes.iter().map(|(a, _)| leg_label(&[*a])).collect::<Vec<_>>(),
-            targets.iter().map(|(t, r, l, _)| (*t, *r, leg_label(l))).collect::<Vec<_>>());
-    }
 
 }
 
@@ -1525,7 +1502,6 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
     let (name, samples, function, continuations, rpo, resumes, after_join, routes) = (
         i.name, i.samples, i.function, i.continuations, i.rpo, i.resumes, i.after_join, i.routes,
     );
-    let dump = std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name);
     let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
         let sample = &samples[r.sample];
         let SampleLayout { row, input, output } = p.layout[r.sample];
@@ -1549,10 +1525,6 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
             .filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
                 && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
         for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
-        if dump {
-            eprintln!("RV3_CELL_ROUTE {} row {} at {:?} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, sample.row, sample.output, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
-                leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
-        }
         // (geo9: an exit with an arm of its own, `PlaceCtx::exit_arms`: its
         // path runs it.)
         let mut route = leg_label(&route);
@@ -1611,7 +1583,6 @@ fn build_cells_and_plan_branches(
             }
         }
     }
-    cells::dump(name, &cells);
     // (D13: a `for` loop's head is drawn as one pass of its body,
     // except where the loop's `None` edge keeps the place's value and no
     // pass brings one round: the head's exit then divides the place.)
@@ -1738,7 +1709,6 @@ fn build_cells_and_plan_branches(
             if let Some(pb) = plan_branches.get_mut(&key) {
                 for a in pb.arms.iter_mut().filter(|a| a.observed && a.exits.is_empty() && a.leaves.is_empty() && !a.rejoins && a.latch_row.is_none()
                     && a.rows.is_some_and(|(_, hi)| leaving.iter().any(|(lo, _)| *lo > hi))) {
-                    if debug().lane { eprintln!("RV3_LATCH {name} branch {key} arm {} latch {}", a.index, lp.end); }
                     a.latch_row = Some(lp.end);
                 }
             }
@@ -1862,7 +1832,6 @@ fn plan_and_adjust_lanes(
         boundaries, carried, join_sites, exit_sites, after_loop_sites, site_loans,
         merge_sites, dead_sites, ..
     } = st;
-    if debug().lane { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
     // (D15: the rows whose code never runs, `BodyFacts::dead_lines`,
     // and those with code that runs.)
     let span = lane_points.values().flatten().map(|o| o.row).min().zip(lane_points.values().flatten().map(|o| o.row).max());
@@ -2385,32 +2354,11 @@ fn synthesize_lane_boundaries(
             // brace (D13, D30), so only where the run reaching the brace
             // owns a whole value: not a temporary whose payload a pattern
             // moved out.)
-            if debug().lane {
-                eprintln!("RV3_LOOP_END {name} lane {lane:?} end {} span {}..{} {} marked {marked} ended {ended} ends {}", lp.end, span.from, span.to, span.state.init, lp.ends);
-            }
             if marked || ended || span.state.init != Init::Own { continue; }
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
             if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
             boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp),   sites: vec![site], ..Default::default() });
-        }
-    }
-    if debug().seam_census {
-        for (lane, l) in lanes {
-            for (i, sp) in l.spans.iter().enumerate() {
-                if sp.arrival != Arrival::Seam || i > 0 && l.spans[i - 1].to == sp.from { continue; }
-                let tags: Vec<&str> = seam_tags.iter().filter(|(lg, r, _)| *r == sp.from && (lg == &sp.leg || lg.is_empty())).map(|(_, _, t)| *t).collect();
-                let kinds: Vec<String> = samples.iter().filter(|smp| smp.row == sp.from && leg_label(&smp.leg) == sp.leg).map(|smp| format!("{:?}", smp.boundary).split('(').next().unwrap_or("").to_owned()).collect::<BTreeSet<_>>().into_iter().collect();
-                eprintln!("RV3_SEAM\t{name}\t{}\t{lane}\t{}\t{}\t{:?}\t{:?}", sp.from, sp.state.init, sp.leg, tags, kinds);
-            }
-            for (i, sp) in l.spans.iter().enumerate() {
-                if l.spans.get(i + 1).is_some_and(|n| n.from == sp.to) { continue; }
-                let next = lane_points.get(&sp.leg).and_then(|ps| ps.iter().find(|o| o.row >= sp.to)).map(|o| (o.row, o.state.as_ref().map(|s| s.init)));
-                let tags: Vec<&str> = seam_tags.iter().filter(|(_, r, _)| *r == sp.to).map(|(_, _, t)| *t).collect();
-                let kinds: Vec<String> = samples.iter().filter(|smp| smp.row == sp.to && leg_label(&smp.leg) == sp.leg).map(|smp| format!("{:?}", smp.boundary).split('(').next().unwrap_or("").to_owned()).collect::<BTreeSet<_>>().into_iter().collect();
-                let bnds: Vec<String> = boundaries.iter().filter(|b| b.row == sp.to).map(|b| format!("{}:{}:{:?}", b.leg, b.structure, b.effects)).collect();
-                eprintln!("RV3_END\t{name}\t{}\t{lane}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}", sp.to, sp.state.init, sp.leg, next, tags, kinds, bnds);
-            }
         }
     }
 
@@ -2485,9 +2433,6 @@ fn trim_loop_exit_lanes_and_finalize(
                 let skipped = |lp: &LoopSpan| !cells.cells.iter().any(|((p, r), c)| (!c.runs || c.live()) && *r > sp.from && *r < lp.end
                     && cells::drawn_lane_of(&plan_branches, &p.arms(), *r) == *lane)
                     && !dead_rows_in(sp.from, lp.end);
-                if debug().lane && starts && lp.is_some() {
-                    eprintln!("RV3_LOOP_EXIT_TRY {name} lane {lane} {}..{} rejoined {rejoined} marked {} skipped {}", sp.from, sp.to, marked(lane, sp.from), lp.is_some_and(|lp| skipped(&lp)));
-                }
                 // (On an arm's lane, only a stroke that goes on past the
                 // loop: one inside it may follow the arm's inactive stretch.)
                 let past = |lp: &LoopSpan| l.arm.is_none() || sp.to > lp.end;
@@ -2498,7 +2443,6 @@ fn trim_loop_exit_lanes_and_finalize(
                 match lp.filter(|lp| starts && !rejoined && past(lp) && !marked(lane, sp.from) && skipped(lp)) {
                     Some(lp) if sp.to > first_mark(&lp) => {
                         let from = first_mark(&lp);
-                        if debug().lane { eprintln!("RV3_LOOP_EXIT_START {name} lane {lane} {}..{} -> {from}", sp.from, sp.to); }
                         let row_sites = sp.row_sites.iter().filter(|(r, _)| *r >= from).copied().collect();
                         out.push(LaneSpan { from, row_sites, ..sp });
                     }
@@ -2512,10 +2456,9 @@ fn trim_loop_exit_lanes_and_finalize(
                         && out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max()
                             .is_some_and(|f| marked(lane, f)) => {
                         let from = out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max().unwrap_or(sp.from);
-                        if debug().lane { eprintln!("RV3_LOOP_EXIT_START {name} lane {lane} {}..{} -> {from} (maybe, from the loop's last mark)", sp.from, sp.to); }
                         out.push(LaneSpan { from, ..sp });
                     }
-                    Some(lp) => { if debug().lane { eprintln!("RV3_LOOP_EXIT_START {name} lane {lane} {}..{} dropped (loop end {})", sp.from, sp.to, lp.end); } }
+                    Some(lp) => {  }
                     None => out.push(sp),
                 }
             }
@@ -2540,7 +2483,6 @@ fn trim_loop_exit_lanes_and_finalize(
             let held = cells.cells.iter().any(|((p, r), c)| *r == row && c.runs && on_lane(p, *r) && c.after.as_ref().is_some_and(live_value));
             let ended = cells.cells.iter().any(|((p, r), c)| *r == row && c.runs && on_lane(p, *r) && !c.after.as_ref().is_some_and(Permission::has_value));
             if !held || ended { continue; }
-            if debug().lane { eprintln!("RV3_EXIT_REACH {name} lane {lane} {}..{} -> {exit}", last.from, row); }
             last.to = exit;
         }
     }
@@ -2574,13 +2516,7 @@ fn trim_loop_exit_lanes_and_finalize(
         pass.before_latch = Some(Box::new((lp.end, round)));
     }
     span_cells(arena, &mut lanes);
-    if debug().lane {
-        for (lane, pl) in &lanes { for sp in &pl.spans {
-            eprintln!("RV3_SPAN {name} lane [{lane}] {}..{} {} leg [{}] jump {} rules {:?}", sp.from, sp.to, sp.state.init, sp.leg, sp.jump, sp.sites.rules);
-        } }
-    }
-    let plan = PlacePlan { branches: plan_branches, cover, lanes };
-    PlaceModel { name: name.to_owned(), place_ix,  local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after,   cell_before, legs,    borrow_receipts, boundaries,     live, carried,  plan,
+    PlaceModel { name: name.to_owned(), place_ix,  local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after,   cell_before, legs,    borrow_receipts, boundaries,     live, carried,
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences,  
         alternative_stores: BTreeSet::new(),  left_arms: BTreeSet::new() }
 
@@ -2650,7 +2586,7 @@ fn without_plan(p: &PlaceCtx<'_>, arena: &mut SiteArena) -> PlaceModel {
     let locals = p.input.locals;
     PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(),
         cell_after: st.cell_after, cell_before: BTreeMap::new(), legs: BTreeMap::new(), borrow_receipts: Vec::new(),
-        boundaries: st.boundaries, live: li.live, carried: BTreeMap::new(), plan: PlacePlan::default(),
+        boundaries: st.boundaries, live: li.live, carried: BTreeMap::new(),
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: BTreeMap::new(),
         alternative_stores: BTreeSet::new(), left_arms: BTreeSet::new() }
 }

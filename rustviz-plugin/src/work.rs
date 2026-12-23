@@ -71,7 +71,7 @@ thread_local! {
   static NOW: Cell<(Option<u32>, u64)> = const { Cell::new((None, 0)) };
   /// (`RV3_MAX_STEPS`: a smaller share, for tests. The checks that write
   /// down more than the page needs have none.)
-  static SHARE: u64 = if crate::facts::enabled() || crate::facts::claims::export() { u64::MAX }
+  static SHARE: u64 = if crate::facts::enabled() { u64::MAX }
     else { std::env::var("RV3_MAX_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_STEPS) };
 }
 

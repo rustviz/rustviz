@@ -248,29 +248,3 @@ impl<'a, 'mir: 'a, 'tcx> Flow<'a, 'mir, 'tcx> {
     }
 }
 
-/// Test seam for the differential. Sample the actual runtime flow,
-/// including shared cleanup ladders. Only built under RV3_FACT_MAP.
-pub(crate) fn drop_input<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    md: &MoveData<'tcx>,
-    mut check: impl FnMut(Location, Vec<MovePathIndex>, Vec<MovePathIndex>),
-) {
-    let mut flow = Flow::runtime(tcx, body, md);
-    for (bb, data) in rustc_middle::mir::traversal::preorder(body) {
-        if matches!(data.terminator().kind, TerminatorKind::Drop { .. }) {
-            let at = body.terminator_loc(bb);
-            let cut = Cut::new(body, at, false, false);
-            cut.seek(&mut flow.init);
-            cut.seek(&mut flow.uninit);
-            check(
-                at,
-                md.move_paths
-                    .indices()
-                    .filter(|&k| flow.init.get().contains(k))
-                    .collect(),
-                flow.uninit.get().iter().collect(),
-            );
-        }
-    }
-}

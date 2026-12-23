@@ -109,11 +109,8 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
             if place.local.index()!=1 { continue }
             let stores:Vec<_> = b.flow.defs(rustc_middle::mir::RETURN_PLACE).collect();
             if stores.len()!=1 {continue}
-            use crate::facts::claims::fam2::{P,Relation};
             let wrapped=b.flow.variant(stores[0]).is_some();
-            let pred=if wrapped {P::Derived{producer:None,to:0,relation:Relation::Wrapped}}else{P::Returned{producer:None,to:0}};
-            let token = b.claims.as_ref().map(|reg|reg.flow(&b.model,pred,place.local,stores,String::new(),&Default::default()));
-            returns.insert((key(b.function.body),at),(wrapped,token));
+            returns.insert((key(b.function.body),at),wrapped);
         }
     }
     for b in bodies.iter_mut() {
@@ -121,9 +118,8 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
             let Some(closure) = m.closure else { continue };
             for o in &m.occurrences {
                 if m.event=="closure_body_move" && m.text.ends_with("as the closure's return value") {
-                    if let Some((wrapped,t))=returns.get(&(key(closure),o.at)) {
+                    if let Some(wrapped)=returns.get(&(key(closure),o.at)) {
                         if *wrapped {m.text=m.text.replace("as the closure's return value","as part of the closure's return value");}
-                        m.tokens.extend(t.iter().cloned());
                     }
                 }
                 for t in tags.get(&(key(closure), *o)).into_iter().flatten() {
