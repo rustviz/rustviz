@@ -12,10 +12,12 @@ arrow-along-line	destructuring_assign_branches_1253	s@b4_p1>x@b4_p1@L22:arrow:mo
 arrow-along-line	edition2024/progen_1906_edge_holders	o>first@L19:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	edition2024/rv3_1955_nested_let_else	v@b3_p0>x@L6:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	edition2024/rv3_1955_nested_let_else	v@b4_p1>first@L14:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	geometry_1907/rv3_1907_2711_24_arrow_along_leg	s4>id@L30:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	known_bugs/1677_drop_holder_rhs	new@b23_p4>p.h.0@L87:arrow:static_borrow#2	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	known_bugs/1686_let_else_unused_ref	v>x@L8:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	learner/lets_else_two_in_loop	line>fruit@L11:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
-arrow-along-line	learner/maps_entry_match	users@b5_p0>slot@b5_p0@L10:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	learner/maps_entry_match	users@b5_p0>slot₂@L10:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	learner/match_best_so_far	points>best@L9:arrow:copy#2	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	learner/mem_replace_enum_in_loop	file>phase@L17:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	learner/option_lend_or_refuse	books@b6_p0>book@L9:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
@@ -24,17 +26,17 @@ arrow-along-line	learner/structs_score_while_reading_questions	(temporary)>quiz.
 arrow-along-line	learner/y41	items>v@L9:arrow:mutable_die	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	or_pattern_join_review	t@b4_p1.1.1>y@b4_p1.1@L10:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	reassign_branch_value_1010	p>w@L19:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
-arrow-along-line	rtfix1_rt06_match_or_pattern_move_and_ref	code>s@b3_p0@L11:arrow:mutable_borrow#2	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	rtfix1_rt06_match_or_pattern_move_and_ref	code>s₂@L11:arrow:mutable_borrow#2	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	rv3_1916_drop_holder_field	a>h.0@L13:arrow:static_borrow#2	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	rv3_issues/1686_c_let_else_unused_index_borrow	v>x3@L6:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	value_if_arm_reads_then_yields_1410	e>w.s@L58:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	wt1_destructuring_lets	g>b@b12_p0@L43:arrow:move	1	runs steeply past a neighbour's line, close beside it
 arrow-along-line	wt1_destructuring_lets	p@b8_p0.x>x@L24:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
-arrow-over-sign	*	*	34	the shaft runs over a call sign in a column between its ends
-arrow-through-dot	rtfix1_rt06_match_or_pattern_move_and_ref	s@b3_p0>code@L11:arrow:mutable_die	1	its ways around the dot are taken by other arrows
-arrow-through-dot	rv3_1957_shared_payload_swap	right@b16_p3>left@b16_p4@L86:arrow:static_borrow	1	its ways around the dot are taken by other arrows
+arrow-over-sign	*	*	12	the shaft runs over a call sign in a column between its ends
+arrow-through-dot	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	its ways around the dot are taken by other arrows
+arrow-through-dot	rtfix1_rt06_match_or_pattern_move_and_ref	s₂>code@L11:arrow:mutable_die	1	its ways around the dot are taken by other arrows
 arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s1@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
-arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s3@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
+arrows-on-one-shaft	field_two_lenders_siblings_1354	d.c>s2@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	inline/guard_split_tuple_guard_reads_flag_before_either_arm	x>caller@L3:arrow:copy	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	staged_residual_drop_1911	(temporary)@b6_p0>value@b6_p0.0.0.0@L5:arrow:move	1	more arrows between the same columns on one row than there are free tracks
 borrow-unsaid	*	into a call	2	no call sign where a call borrows
@@ -44,13 +46,16 @@ dot-on-another-row	aggregate_hold_end_1941	a@b20_p10@L157:dot:borrow	1	the dot i
 dot-on-another-row	edition2024/rv3_1955_closure_join	s3@L10:dot:acquire	1	the dot is on the row before the one that gives the value
 dot-on-another-row	rv3_1957_shared_payload_swap	n@L90:dot:owner_go_out_of_scope	1	the end of the binding of one alternative is drawn at the end of the `match`
 dots-on-one-spot	rv3_issues/1768_or_pattern_ref_nested_return	a8@L3:dot:acquire	1	rustc runs the guard, or the pattern, once for each alternative of `|`: the same dot is drawn twice on one spot
-event-without-dot	learner/y46	cur.val@L9	1	the new value of `cur.val` comes with `cur`, and its column says nothing of it
 goes-unsaid	inline/loop_lanes_a_temporary_ends_in_the_arms_that_all_leave	(temporary)@L5	1	one arm of a pattern test leaves on the row where the others go on, and the dot has no tick for it
 goes-unsaid	inline/review_guards_a_renamed_binding_keeps_the_stored_value	a@L3	1	rustc moves the value on the row of the pattern, the drawing on the last row of the guard
-goes-unsaid	inline/same_row_tests_an_outer_test_can_precede_testing_the_same_value_twice	a@L2	1	one arm of a pattern test leaves on the row where the others go on, and the dot has no tick for it
 lines-on-one-another	inline_exit_nested_body	flag@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	flag@L9-10:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	s@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
+mark-without-text	edition2024/d462_runtime_store_control	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
+mark-without-text	edition2024/rv3_1955_03	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
+mark-without-text	edition2024/rv3_1955_04	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
+mark-without-text	if_let_copy_and_move_out_of_scrutinee	dot of acquire+owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
+mark-without-text	unreachable_let_else_1935	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
 move-unsaid	*	into a call	9	no arrow or call sign where a call takes the value
 move-unsaid	*	into a variable	18	no arrow to the variable that gets the value (mostly the value of a branch: decided, an arrow; not built yet)
 partly-wrong	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	1	the part has a value again, and the whole still looks as if one were missing
@@ -62,17 +67,7 @@ partly-wrong	or_pattern_let_reassign_holds	p@L9-10:line:full_privilege_uninit	1	
 sign-covered	edition2024/chain_assigns_call_ref_1068	as_str>q@L23:fn:copy	1	the bracket of the reference runs over the call sign
 sign-covered	edition2024/chain_assigns_call_ref_1068	first>r@L10:fn:copy	1	the bracket of the reference runs over the call sign
 sign-covered	edition2024/chain_assigns_ref_lenders_1068	longest>q@L24:fn:copy	1	a call sign beside a lane or a bracket: there is no free place on the row
-sign-covered	edition2024/if_let_chain_temp_exit_fork_1360	make>(temporary)@L10:fn:move	1	another way's line runs over the call sign
-sign-covered	edition2024/if_let_chain_temp_exit_fork_1360	pop>s@L10:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b11_p7@L92:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b13_p9@L120:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b4_p0@L12:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b8_p4@L52:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b9_p5@L67:fn:move	1	another way's line runs over the call sign
-sign-covered	match_guard_assign_then_move_603	String::from>z@L9:fn:move	1	another way's line runs over the call sign
 sign-covered	match_guard_assigns_call_ref_1068	first>r@L11:fn:copy	1	the bracket of the reference runs over the call sign
-sign-covered	rv3_temporary_review	payload>(temporary)@b23_p3@L30:fn:move	1	another way's line runs over the call sign
-sign-covered	scrutinee_temp_taken_1367	make>(temporary)@b13_p4@L46:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	shapes/str8_loop_repoint_bottom_read_top	first>w@L28:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	temporary_drop_early_exit	make>(temporary)@b6_p2@L36:fn:move	1	another way's line runs over the call sign
 tick-in-the-way	holder_tuple_literal_1459	r	1	the tick stands on the side where an arrow leaves on the same row
@@ -91,7 +86,7 @@ triangle-missing	rv3_issues/1714_while_chain_overwrite_order	o@L3	1	several ways
 value-looks-gone	copy_local_exit_scope_1348	m@L39-40:line:full_privilege_uninit	1	the line shows no value, though it is there on every way
 value-looks-gone	edition2024/rv3_1955_closure_join	s3@L10-12:line:full_privilege_uninit	1	the line shows no value, though it is there on every way
 value-not-drawn	fnonce_call_copy_result	v@L7	1	a closure takes the captured value away, and the capture has no mark on that row
-value-not-drawn	inline/arm_occurrences_boxed_closure_delivery_tracks_the_else_initializer	x@b3_p0@L9	1	inside the closure: its variable is drawn on the row of its own body only
+value-not-drawn	inline/arm_occurrences_boxed_closure_delivery_tracks_the_else_initializer	x@L9	1	inside the closure: its variable is drawn on the row of its own body only
 value-not-drawn	inline/closure_place_closure_place_of_a_captures_end_2	note@L4	1	inside the closure the value is the closure's; it has no column there
 value-not-drawn	inline/return_paths_only_the_successful_call_feeding_both_reborrows_gets_the_	discard@L8	1	the MIR has an instruction of this row before the call above moves the closure; it is gone when the row runs
 value-not-drawn	inline/return_paths_only_the_successful_call_feeding_both_reborrows_gets_the_	first@L4	1	the MIR has an instruction of this row before the call above moves the closure; it is gone when the row runs

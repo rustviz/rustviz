@@ -194,8 +194,18 @@ fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String { let at = e.rfin
 
 fn blank(e: &str) -> String { attribute(e, "data-tooltip-text", |_| String::new()) }
 
+/// The column is called so, wherever the list of marks names it.
+fn call(v: &mut Value, hash: u64, label: &str) {
+    if v.pointer("/Column/hash").and_then(Value::as_u64) == Some(hash) { v["Column"]["label"] = json!(label); }
+    match v { Value::Array(a) => a.iter_mut().for_each(|v| call(v, hash, label)), Value::Object(o) => o.values_mut().for_each(|v| call(v, hash, label)), _ => {} }
+}
+
 pub const DAMAGES: &[Damage] = &[
     // The page as a whole.
+    Damage { rule: "same-head", what: "a column has another's name", hurt: |p| {
+        let of: Vec<_> = p.columns().collect();
+        of.windows(2).filter(|w| w[0].2.id == w[1].2.id).map(|w| { let (h, l) = (w[0].0, w[1].1.label.clone()); hurt(move |r| call(&mut r.marks, h, &l)) }).collect()
+    } },
     Damage { rule: "id-wrong", what: "two marks of one id", hurt: |p| p.page.dots.windows(2).map(|d| hurt(move |r| edit(&mut r.timeline, &d[0].said.id, |e| attribute(e, "data-rv-id", |_| escaped(&d[1].said.id))))).collect() },
     Damage { rule: "id-wrong", what: "a dot that tells something doesn't name its event", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty()),
         |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" data-rv-event=", " data-rv-events="))) },
@@ -291,7 +301,7 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
         .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
-    Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None)
+    Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None && super::events::finds(p, t))
         .map(|(i, _)| hurt(move |r| { edit_tick(&mut r.timeline, i, true, |_| String::new()); edit_tick(&mut r.timeline, i, false, |_| String::new()); })).collect() },
     Damage { rule: "loop-line-short", what: "a line ends inside a loop whose next pass reads the value", hurt: |p| loop_reads(p).into_iter().map(|(hash, end)| hurt(move |r| {
         let on = |m: &super::list::Mark| m.rows.is_some_and(|x| (x.0..=x.1).contains(&end));

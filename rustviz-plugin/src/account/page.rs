@@ -285,6 +285,7 @@ impl Account<'_, '_> {
 
     /// An arrow or a call: the events it stands for.
     fn arrow(&self, m: &Mark, line: usize) -> Text {
+        if let Some(c) = self.element_copied(m) { return vec![c.into()]; }
         let mut found: Vec<&Event<'_>> = vec![];
         for t in &m.events {
             let about = self.events_about(t.occurrence.at);

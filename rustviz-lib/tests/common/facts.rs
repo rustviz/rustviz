@@ -247,7 +247,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             _ => false,
         },
         Copies(x, to) => match s.kind {
-            "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
+            // (`v[1]`: an element of v.)
+            "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => (s.has("what", x) || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && !to.is_empty() && w.starts_with(&format!("{x}[")))) && s.goes(to),
             "Reads" => s.has("what", x),
             "Gets" => s.of["copied"] == true && s.has("from", x) && (to.is_empty() || s.has("what", to)),
             // ("longest now points to the same text as *word".)

@@ -475,6 +475,7 @@ pub(crate) fn single_body<'tcx>(
         gives: running.keys().filter(|&&bb| !body.basic_blocks[bb].is_cleanup && !body.return_ty().is_unit()).flat_map(|&bb| {
             body.basic_blocks[bb].statements.iter().enumerate().filter(|(_, s)| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(rustc_middle::mir::RETURN_PLACE)))
                 .map(move |(i, _)| Location { block: bb, statement_index: i })
+                .chain(matches!(&body.basic_blocks[bb].terminator().kind, rustc_middle::mir::TerminatorKind::Call { destination, target: Some(_), .. } if destination.as_local() == Some(rustc_middle::mir::RETURN_PLACE)).then(|| body.terminator_loc(bb)))
         }).collect(),
         returns: running.keys().any(|&bb| matches!(body.basic_blocks[bb].terminator().kind, rustc_middle::mir::TerminatorKind::Return)),
         running,

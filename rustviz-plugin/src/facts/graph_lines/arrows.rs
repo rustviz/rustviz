@@ -13,6 +13,7 @@ use super::marks::Lines;
 use super::through::{Flow, Goal, How, Source};
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::left::is_part;
+use crate::facts::marks::Goes;
 use crate::facts::schema::PlaceId;
 use rustc_middle::mir::{BasicBlock, Location};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,8 @@ pub(crate) struct Arrow {
     /// Where it leaves and where it arrives: each instruction it stands for.
     pub at: BTreeSet<(Location, Location)>,
     pub loans: BTreeSet<usize>,
+    /// The values that go along it.
+    pub goes: BTreeSet<Goes>,
     /// It stands for what arrives, not for what leaves: something on the way
     /// takes it out of that, or it arrives on every pass of a loop.
     pub arrives: bool,
@@ -68,7 +71,7 @@ impl List<'_> {
     fn row(&self, t: Tip) -> usize { if let Tip::Dot(c, d) = t { self.lines.columns[c].drawn.dots[d].row } else { 0 } }
 
     fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location), loan: Option<usize>) {
-        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), arrives: false, events: Vec::new() };
+        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), goes: BTreeSet::new(), arrives: false, events: Vec::new() };
         let a = self.of.entry((from, to, what)).or_insert_with(new);
         a.at.insert(at);
         a.loans.extend(loan);
@@ -103,7 +106,7 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
         if let (Tip::Dot(a, _), Tip::Dot(b, _)) = (from, to) { if a == b { continue; } }
         let what = match f.how { How::Move => What::Move, How::Copy => What::Copy, How::Shared => What::Lend { mutable: false }, How::Mut => What::Lend { mutable: true } };
         list.add(from, to, what, (out, f.into), if f.how.lends() { loan(f.out) } else { None });
-        if let Some(a) = list.of.get_mut(&(from, to, what)) { a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..))); }
+        if let Some(a) = list.of.get_mut(&(from, to, what)) { if !f.how.lends() { a.goes.insert(f.goes.clone()); } a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..))); }
     }
     // A loan goes back from who has it last: not from one that passes it on
     // there, to one that gives it back.

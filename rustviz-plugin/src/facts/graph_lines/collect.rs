@@ -3,7 +3,7 @@ use super::lines::{Column, Graph, Mark, Node, State};
 use super::rows::Kind;
 use crate::facts::left::{is_part, together, type_of, ToDrop};
 use super::ends::End;
-use super::states::{accesses, until, writable, Act, Guards, Made, Point, States};
+use super::states::{accesses, until, writable, Access, Act, Guards, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use super::marks::{Behind, Meaning};
 use crate::facts::effects::{BodyId, EffectId};
@@ -353,7 +353,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         h.puts = h.puts.iter().flat_map(|(p, l)| each(*l).into_iter().map(move |l| (p.clone(), l))).collect();
         h.on = h.on.iter().flat_map(|(a, b, l)| each(*l).into_iter().map(move |l| (a.clone(), b.clone(), l))).collect();
     }
-    let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
+    // (What a function gives back is borrowed anew after its scopes have ended:
+    // it was used where it was written.)
+    let acts: Vec<Access> = accesses.iter().filter(|a| a.act != Act::Borrow || !crate::facts::rows::points::given_anew(body, a.at)).cloned().collect();
+    let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &acts, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
             .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
@@ -383,7 +386,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let looks: Vec<_> = column.iter().map(|c| states.look(c)).collect();
         let of = |edge: usize, p: Point| looks.iter().enumerate().map(|(n, c)| (n, states.of(c, edge, p))).find(|(_, s)| *s != State::NOTHING).unwrap_or((0, State::NOTHING));
         let (which, list): (Vec<usize>, Vec<State>) = points.iter().enumerate().map(|(i, &p)| of(i, p)).unzip();
-        let idle: BTreeSet<usize> = points.iter().zip(&list).enumerate().filter(|(i, (&p, s))| **s == State::NOTHING && looks.iter().any(|l| states.idle(l, *i, p))).map(|(i, _)| i).collect();
+        // (What lies behind a reference is there as long as that is.)
+        let refs: Vec<_> = column.iter().map(|c| {
+            let whole = |n: usize| PlaceId { local: c.local, projection: c.projection[..n].to_vec() };
+            let through = (0..c.projection.len()).find(|&n| c.projection[n] == EndProjection::Deref && type_of(tcx, body, &whole(n)).is_some_and(|t| t.is_ref()));
+            states.look(&through.map_or_else(|| c.clone(), whole))
+        }).collect();
+        let idle: BTreeSet<usize> = points.iter().zip(&list).enumerate().filter(|(i, (&p, s))| **s == State::NOTHING && refs.iter().any(|l| states.idle(l, *i, p))).map(|(i, _)| i).collect();
         // (A loan's holders as of that edge: who has it and still uses it. On a
         // refused line that is no one: what comes later is no use.)
         let because: BTreeMap<usize, Vec<Because>> = points.iter().zip(&list).enumerate().filter_map(|(i, (&p, state))| {
@@ -420,7 +429,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // to each of its parts. (Not to what a reference points to: that
         // stays where it is.)
         for (l, (p, _)) in &gathered.at { if let (true, Some(&node)) = (column.iter().any(|c| is_part(c, p)), at.get(l)) { mark(node, "init"); } }
-        for a in &accesses {
+        for a in &acts {
             if a.act == Act::Store && gathered.done.contains(&a.at) { continue; }
             let Some(&node) = at.get(&a.at) else { continue };
             for c in &column {
@@ -429,7 +438,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 if !inside && !around { continue; }
                 let behind = |whole: &PlaceId, part: &PlaceId| (whole.projection.len()..part.projection.len()).any(|n| matches!(part.projection[n], EndProjection::Deref)
                     && type_of(tcx, body, &PlaceId { local: part.local, projection: part.projection[..n].to_vec() }).is_some_and(|t| t.is_ref()));
-                if around && behind(&a.place, c) { continue; }
+                // (A new target: what lies behind the reference is another from there on.)
+                if around && behind(&a.place, c) { if a.act == Act::Store { mark(node, "anew"); } continue; }
                 mark(node, match (a.act, inside) {
                     (Act::Store, false) => "init", (Act::Store, true) => "change",
                     (Act::Move, false) => "move", (Act::Move, true) => if behind(c, &a.place) { "use" } else { "part" },
@@ -468,16 +478,16 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // what could be dropped, or only some ways bring it. An exit of
             // its own is asked where it jumps.)
             let anew = matches!(ev.fact, Fact::Drop { at_reassign: true, .. }) && place.is_some_and(|p| states.empty_before(p, ev.occurrence.at));
-            let finds = |asked: usize| {
+            let finds = |asked: usize, each: bool| {
                 let all = (0..g.edges.len()).filter(|&e| g.edges[e].1 == asked).flat_map(|e| column.iter().filter(|c| place.is_some_and(|p| is_part(c, p))).map(move |c| (c, e))).flat_map(|(c, e)| states.to_drop(c, e, points.get(e).copied())).collect::<BTreeSet<_>>();
-                match if anew { ToDrop::Nothing } else if all.is_empty() { ToDrop::Whole } else { together(&all) } { _ if what == "scope" => what, ToDrop::Nothing => "scope", ToDrop::Perhaps => "drop-if", _ => "drop" }
+                let known = !all.is_empty();
+                match if anew { ToDrop::Nothing } else if all.is_empty() { ToDrop::Whole } else { together(&all) } { _ if what == "scope" && !(each && known) => what, ToDrop::Nothing => "scope", ToDrop::Perhaps => "drop-if", _ => "drop" }
             };
-            let of_exit = exit.and_then(|row| g.jumps.iter().copied().find(|&j| g.nodes[j].row == row && g.tails.contains(&(node, j))));
-            marks.push(Mark { node, what: finds(of_exit.unwrap_or(node)).to_owned(), exit });
-            // (One clean-up can be that of several jumps: each has its own answer.)
-            if exit.is_none() {
-                for j in g.tails.iter().filter(|t| t.0 == node).map(|t| t.1).collect::<BTreeSet<_>>() { marks.push(Mark { node, what: finds(j).to_owned(), exit: Some(g.nodes[j].row) }); }
-            }
+            // (One clean-up can be that of several jumps, also of one row: each
+            // has its own answer.)
+            let jumps: BTreeSet<usize> = g.tails.iter().filter(|t| t.0 == node && exit.is_none_or(|row| g.nodes[t.1].row == row)).map(|t| t.1).collect();
+            if exit.is_none() || jumps.is_empty() { marks.push(Mark { node, what: finds(node, false).to_owned(), exit: None }); }
+            for &j in &jumps { marks.push(Mark { node, what: finds(j, exit.is_some() && jumps.len() > 1).to_owned(), exit: Some(j) }); }
         }
         // (A call that never comes back ends the path with what it holds: no
         // sign, a panic drops that on its way out. The way out of a failed

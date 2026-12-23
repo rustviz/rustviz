@@ -22,6 +22,8 @@ pub(crate) struct Scene {
     pub dots: Vec<P>,
     /// The calls' ƒ: on their dots, or so far below them (above, if less than 0).
     pub signs: Vec<Corner>,
+    /// The dots with a call's ƒ and its short arrow beside them (`Side`).
+    pub calls: Vec<P>,
     /// Whether the rows are as they will be: no arrow gets another one.
     pub settled: bool,
     /// The arrows from and to the caller: left, top, right, bottom.
@@ -50,6 +52,7 @@ const ROW: f64 = 30.0;
 const TRACK: f64 = ROW / 2.0;
 /// How far along the row a leg from a dot to a track runs.
 const LEG: f64 = 20.0;
+const STEEP: f64 = 13.0;
 
 /// What a way costs that...
 mod cost {
@@ -96,14 +99,18 @@ fn ways(a: &Between, blank: &BTreeMap<i64, usize>) -> Vec<Way> {
     let way = |mid: Vec<Corner>, blank: Option<f64>, fee: f64| Way { fee: fee + mid.len() as f64 * cost::CORNER, corners: [vec![tail], mid, vec![head]].concat(), blank };
     // Down (or up) to a track, along it and back. (Too narrow for two legs:
     // one corner.)
-    let track = |row: f64, d: f64| if w < 3.2 * LEG { vec![((t.0 + h.0) / 2.0, row, d)] } else { vec![(t.0 + s * LEG, row, d), (h.0 - s * LEG, row, d)] };
+    let reach = |row: f64, d: f64, leg: f64| if w < 3.2 * LEG { vec![((t.0 + h.0) / 2.0, row, d)] } else { vec![(t.0 + s * leg, row, d), (h.0 - s * leg, row, d)] };
+    let track = |row: f64, d: f64| reach(row, d, LEG);
     if t.1 == h.1 {
         let mut out = vec![way(Vec::new(), None, 0.0), way(track(t.1, TRACK), None, 0.0), way(track(t.1, -TRACK), None, cost::ABOVE)];
-        for k in 2..=6 {
+        // (The second track also by a steeper way: there and back between the
+        // same two dots would run into each other. The third one is too steep
+        // to run beside that.)
+        for (k, leg) in (2..=6).map(|k| (k, LEG)).chain([(2, STEEP)]) {
             let d = k as f64 * TRACK;
             // (Never on another row: that far down only over blank ones.)
             let more = (d / ROW).floor() - blank.get(&(t.1.round() as i64)).copied().unwrap_or(0) as f64;
-            out.push(way(track(t.1, d), (more > 0.0).then_some(more), k as f64 + cost::BLANK * (d / ROW).floor()));
+            out.push(way(reach(t.1, d, leg), (more > 0.0).then_some(more), k as f64 + cost::BLANK * (d / ROW).floor()));
         }
         return out;
     }
@@ -276,7 +283,13 @@ impl<'a> Table<'a> {
             // (On its own dot; one above it is in the way there too.)
             if d == 0.0 && mine(dot) { continue; }
             let q = (x, dot.1 + d);
-            if stretches(&route).any(|s| !(level(s) && s.0.1 == dot.1) && [(4.0, -9.0), (0.0, 0.0), (-3.0, 6.0)].iter().any(|&(x, y)| off((q.0 + x, q.1 + y), s) < 5.0)) { sum += cost::SIGN; }
+            if stretches(&route).any(|s| !(d != 0.0 && level(s) && s.0.1 == dot.1) && [(4.0, -9.0), (0.0, 0.0), (-3.0, 6.0)].iter().any(|&(x, y)| off((q.0 + x, q.1 + y), s) < 5.0)) { sum += cost::SIGN; }
+        }
+        // (A dot whose call's ƒ stands beside it: over the dot is over the ƒ,
+        // on either side.)
+        for &q in &self.scene.calls {
+            let q = (q.0, self.at(q.1));
+            if !mine(q) && stretches(&route).any(|s| level(s) && s.0.1 == q.1 && q.0 > s.0.0.min(s.1.0) && q.0 < s.0.0.max(s.1.0)) { sum += cost::SIGN; }
         }
         for (l, t, r, b) in near.fixed.iter().map(|q| self.scene.fixed[*q]) {
             let mid = self.at((t + b) / 2.0);
@@ -315,7 +328,7 @@ impl<'a> Table<'a> {
         for at in [tail, head] {
             if let (Some((a, x)), Some((b, y))) = (away(&route.points, at), away(&other.points, at)) {
                 let turn = ((a.1 - at.1).atan2(a.0 - at.0) - (b.1 - at.1).atan2(b.0 - at.0)).abs();
-                if (x || y) && turn.min(std::f64::consts::TAU - turn) < 0.55 { sum += cost::HEADS; }
+                if (x || y) && turn.min(std::f64::consts::TAU - turn) < 0.5 { sum += cost::HEADS; }
             }
         }
         // (Where both start or end at one dot they are close for a bit.)
@@ -456,7 +469,17 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
                     // (Close to its dot everything meets.)
                     (x - s.dot.0).abs() > 8.0 && off((x, y + d * ((x - s.dot.0).abs() / (r - l)).min(1.0)), q) < 7.0
                 }) || s.turns && [6.0, 14.0].iter().any(|&u| off((bend, y + d - u), q) < 7.0))).count() as f64 * cost::CROSS;
-                price += boxes.iter().filter(|b| b.0 < area.2 - 1.0 && b.2 > area.0 + 1.0 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
+                // (A line that slants away from a fork, or a reference's bracket.)
+                let sign = (if l > s.dot.0 { r - 6.0 } else { l + 6.0 }, y + d);
+                // (Its arrow may cross an upright line, but not run along a slanting one.)
+                let part = |t: f64| (s.dot.0 + (sign.0 - s.dot.0) * t, y + d * t);
+                let glyph = [(sign.0 + 4.0, sign.1 - 9.0), sign, (sign.0 - 3.0, sign.1 + 6.0)];
+                let runs = |q: &(P, P), p: &[P]| p.iter().any(|&p| off(p, ((q.0.0, table.at(q.0.1)), (q.1.0, table.at(q.1.1)))) < 4.0);
+                if !s.turns && scene.lines.iter().any(|q| runs(q, &glyph) || (q.0.0 - q.1.0).abs() > 1.0 && runs(q, &[part(0.5), part(0.7)])) { price += cost::SIGN; }
+                // (Its ƒ rises above the row: an arrow close above meets it too.)
+                if !s.turns && routes.iter().any(|p| stretches(p).any(|q| glyph.iter().any(|&g| off(g, q) < 5.0))) { price += cost::SIGN; }
+                // (Two signs between two dots may stand close.)
+                price += boxes.iter().filter(|b| b.0 < area.2 - 2.5 && b.2 > area.0 + 2.5 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
                 price += scene.dots.iter().filter(|q| { let q = (q.0, table.at(q.1)); q.0 > area.0 - 4.0 && q.0 < area.2 + 4.0 && dist(q, (s.dot.0, y)) > 1.0 && q.1 > area.1 - 3.0 && q.1 < area.3 + 3.0 }).count() as f64 * cost::SIGN;
                 // (Right above its tip: up to where the next mark would be.)
                 let above = |(x, at): P| (x - bend).abs() < 12.0 && at < y + d - up && at > y + d - up - 20.0;
@@ -574,5 +597,16 @@ mod tests {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
         let side = Side { key: (9, 0), dot: (100.0, 65.0), likes: (105.0, 135.0), other: (65.0, 95.0), turns: false };
         assert_eq!(lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0))], &[side], &BTreeMap::new()).sides[&(9, 0)], (true, 0.0));
+    }
+
+    #[test]
+    fn two_arrows_of_one_dot_do_not_leave_on_top_of_each_other() {
+        // (`let back = secret.map(|c| shift(c, 23));`: `c` comes from the
+        // caller and goes into a call, beside the sign of what `back` gets.)
+        let scene = Scene { dots: vec![(284.0, 665.0), (354.0, 665.0)], fixed: vec![(359.0, 653.0, 385.0, 669.0)], ..Default::default() };
+        let back = Side { key: (1, 0), dot: (284.0, 665.0), likes: (289.0, 319.0), other: (249.0, 279.0), turns: false };
+        let c = Side { key: (2, 0), dot: (354.0, 665.0), likes: (317.0, 349.0), other: (359.0, 394.0), turns: false };
+        let laid = lay(&scene, &[], &[back, c], &BTreeMap::new());
+        assert_eq!((laid.sides[&(1, 0)], laid.sides[&(2, 0)]), ((false, 0.0), (false, 0.0)));
     }
 }

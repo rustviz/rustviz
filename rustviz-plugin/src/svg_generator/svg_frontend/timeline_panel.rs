@@ -117,12 +117,13 @@ fn row_at(y: i64) -> usize { ((y - get_y_axis_pos(0)) / LINE_SPACE) as usize }
 impl DotLayer {
     /// Lays every arrow out, once, from what the recording pass has: the ends
     /// of each, and what the others take. Gives the blank rows it needs.
-    fn lay_out(&mut self, signs: &BTreeSet<usize>, taken: &BTreeMap<usize, usize>) -> (BTreeMap<i64, usize>, BTreeMap<usize, usize>) {
+    fn lay_out(&mut self, taken: &BTreeMap<usize, usize>) -> (BTreeMap<i64, usize>, BTreeMap<usize, usize>) {
         use super::arrow_layout::{lay, Between, Scene, Side};
         let at = |p: (i64, i64)| (p.0 as f64, p.1 as f64);
         self.lanes.recording = false;
         self.place_signs();
         let items = std::mem::take(&mut self.lanes.items);
+        self.lanes.lay_gutter(&items);
         let mut between: Vec<Between> = self.lanes.ends.iter().filter(|(_, (head, tail, _))| head != tail)
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
@@ -147,7 +148,11 @@ impl DotLayer {
                     let Some(&(x, dot_y)) = self.lanes.corner_dots.get(&it.key) else { continue };
                     sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
                 }
-                LaneKind::FnResult => scene.fixed.push((it.lo, y - 18.0, it.hi, y + 4.0)),
+                LaneKind::FnResult => {
+                    // (Beside others of its row it stands farther to the right.)
+                    let by = self.lanes.gutter.get(&it.key).map_or(0.0, |g| g.0 - FN_RESULT_LOGO_X);
+                    scene.fixed.push((it.lo + by, y - 18.0, it.hi + by, y + 4.0));
+                }
             }
         }
         if let Some(rows) = &self.lanes.rows {
@@ -158,6 +163,7 @@ impl DotLayer {
             }
         }
         sides.sort_by_key(|s| !s.turns);
+        scene.calls = sides.iter().filter(|s| !s.turns).map(|s| s.dot).collect();
         let laid = lay(&scene, &between, &sides, taken);
         for s in &sides {
             let Some(&(other, d)) = laid.sides.get(&s.key) else { continue };
@@ -166,7 +172,6 @@ impl DotLayer {
             if d != 0.0 { self.lanes.lane_y.insert(s.key, (s.dot.1 + d) as i64); }
         }
         self.lanes.routes = laid.routes.into_iter().collect();
-        self.lanes.lay_gutter(items, signs);
         (laid.extra, laid.taken)
     }
 }
@@ -181,15 +186,19 @@ impl ArrowPass {
 impl DotLayer {
     /// A call's ƒ on its own row, beside the column its value goes to further
     /// down. (Where exactly, `place_signs` says once all arrows are known.)
-    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) { self.lanes.ends.insert(key, (dot, (dot.0 - 40, y), y)); self.lanes.apart.insert(key); }
+    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64, function: u64) { self.lanes.ends.insert(key, (dot, (dot.0 - 40, y), y)); self.lanes.apart.insert(key, function); }
 
     /// Each of them goes to the first place no line or dot is on, and no other
     /// arrow has to pass: not between a dot of its row and where that one's
-    /// value goes.
+    /// value goes. What one call gives to several dots leaves from one ƒ, if
+    /// that isn't far from the next; two calls keep a distance.
     fn place_signs(&mut self) {
-        for key in std::mem::take(&mut self.lanes.apart) {
+        let mut placed: Vec<(i64, i64, u64)> = Vec::new();
+        for (key, function) in std::mem::take(&mut self.lanes.apart) {
             let Some(&(dot, (_, y), row)) = self.lanes.ends.get(&key) else { continue };
-            let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
+            let shared: Vec<i64> = placed.iter().filter(|p| p.1 == y && p.2 == function && (20..=90).contains(&(p.0 - dot.0).abs())).map(|p| p.0).collect();
+            let taken = |x: i64| placed.iter().any(|p| p.1 == y && (p.0 - x).abs() < 20 && !shared.contains(&x))
+                || self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
                 || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
             let passed = |x: i64| self.lanes.ends.iter().filter(|(k, (head, tail, _))| **k != key && head != tail && self.positions.contains(tail) && (tail.1 == y || head.1 == y)
                 && head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0 } else { 8 }).count();
@@ -197,7 +206,8 @@ impl DotLayer {
             let turns = self.lanes.corner_dots.values().any(|&(x, y)| (x as i64, y as i64) == dot);
             // (Beyond another column's dots it seems to belong there.)
             let beyond = |x: i64| self.positions.iter().any(|p| (p.0 > dot.0 + 30 && p.0 < x + 16 || p.0 < dot.0 - 30 && p.0 > x - 16) && p.1 >= y - LINE_SPACE && p.1 <= dot.1 + LINE_SPACE);
-            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).filter(|&x| !taken(x)).min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
+            let x = shared.iter().copied().chain([-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d)).filter(|&x| !taken(x)).min_by_key(|&x| if shared.contains(&x) { 0 } else { 1 } + passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
+            placed.push((x, y, function));
             self.lanes.ends.insert(key, (dot, (x, y), row));
         }
     }
@@ -1031,6 +1041,8 @@ impl ArrowPass {
 pub(super) struct OwnMark {
     pub(super) id: usize,
     pub(super) row: usize,
+    /// A failing `?` goes this way.
+    pub(super) early: bool,
     pub(super) identity: Identity,
 }
 
@@ -1154,7 +1166,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     render_all_arrows(&mut scratch, &layout, &mut dots, &registry, ctx);
     ctx.arrows.clear();
     let rows = vd.svg_rows();
-    let (extra, taken) = dots.lay_out(&BTreeSet::new(), &BTreeMap::new());
+    let (extra, taken) = dots.lay_out(&BTreeMap::new());
     ctx.arrow_ways = taken;
     extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect()
 }
@@ -1251,14 +1263,16 @@ struct ArrowLanes {
     /// (`arrow_layout`).
     routes: BTreeMap<ArrowKey, Vec<(f64, f64)>>,
     /// Where the signs at a row's edge stand: x, and how far below the row.
-    gutter: HashMap<ArrowKey, (f64, i64)>,
+    gutter: BTreeMap<ArrowKey, (f64, i64)>,
     /// The dots of the arrows to the caller, and each one's side and track.
     corner_dots: BTreeMap<ArrowKey, (f64, f64)>,
     /// The ones at the edge that only show their ƒ: the last one of their row
     /// has the arrow to the caller.
     gutter_signs: BTreeSet<ArrowKey>,
+    /// Those that are a failing `?`'s way out.
+    early: BTreeSet<ArrowKey>,
     /// The arrows from a ƒ on another row than their dot, to be placed.
-    apart: BTreeSet<ArrowKey>,
+    apart: BTreeMap<ArrowKey, u64>,
     /// The ƒ drawn on another row than their value's dot.
     signs_apart: BTreeSet<(i64, i64, u64)>,
     corners: HashMap<ArrowKey, (f64, i64)>,
@@ -1307,13 +1321,16 @@ impl ArrowLanes {
 impl ArrowLanes {
     /// The calls with no column of their own, side by side at the edge of
     /// their row.
-    fn lay_gutter(&mut self, items: Vec<LaneItem>, signs: &BTreeSet<usize>) {
+    fn lay_gutter(&mut self, items: &[LaneItem]) {
         let mut rows: BTreeMap<i64, Vec<ArrowKey>> = BTreeMap::new();
-        for it in items.into_iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
+        for it in items.iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
         for (_, mut keys) in rows {
             // (Several results that go to the caller on one row: their ƒ side by
             // side, and one arrow up, on the right of the last.)
-            keys.sort_by_key(|k| (!signs.contains(&k.0), k.0));
+            // (A `?` that leaves here is another function's than the results
+            // are, a closure's on its row: those have an arrow of their own.)
+            keys.sort_by_key(|k| (self.early.contains(k), k.0));
+            let up = keys.iter().filter(|k| !self.early.contains(*k)).last().copied();
             let room = keys.len().min(3) as f64;
             let first = if room > 1.0 { (FN_RESULT_LOGO_X - 8.0 * (room - 1.0)).max(0.0) } else { FN_RESULT_LOGO_X };
             let last = keys.len() - 1;
@@ -1321,7 +1338,7 @@ impl ArrowLanes {
                 // (More than three: the first ones above.)
                 let (at, line) = if i + 3 > last { (room - 1.0 - (last - i) as f64, 0) } else { ((i % 3) as f64, ((last - i) / 3) as i64) };
                 self.gutter.insert(key, (first + at * 15.0, -line * LANE_STEP));
-                if i < last { self.gutter_signs.insert(key); }
+                if i < last && Some(key) != up { self.gutter_signs.insert(key); }
             }
         }
     }
@@ -1418,7 +1435,7 @@ fn render_generic_arrow(
             let y2 = y1;
             if ctx.arrows.sign_apart(id, *line_number, y1) {
                 let key = (id, *line_number);
-                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); }
+                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number), from_function.hash.to_owned() as u64); }
                 let (Some(&(_, (x, y), _)), Some(route)) = (dots.lanes.ends.get(&key), dots.lanes.routes.get(&key).cloned()) else { return };
                 draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
                 let sign = FunctionLogoData {
@@ -2031,7 +2048,7 @@ fn render_arrows_string_external_events_version(
     render_all_arrows(&mut scratch, resource_owners_layout, dots, registry, ctx);
     // (From the compiler's graph every dot stands by now: the arrows are laid
     // out once, and drawn.)
-    dots.lay_out(&BTreeSet::new(), &ctx.arrow_ways);
+    dots.lay_out(&ctx.arrow_ways);
     render_all_arrows(output, resource_owners_layout, dots, registry, ctx);
 }
 
@@ -2064,8 +2081,12 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
     let key = (mark.id, mark.row);
     dots.lanes.record(key, row_y as i64, FN_RESULT_LOGO_X - 2.0, FN_RESULT_BEND_X + 6.0, LaneKind::FnResult);
     let (logo_x, y) = dots.lanes.gutter.get(&key).map_or((FN_RESULT_LOGO_X, row_y), |&(x, d)| (x, row_y + d as f64));
-    let source_x = logo_x + 4.0;
-    let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X;
+    if mark.early { dots.lanes.early.insert(key); }
+    // (Two arrows beside each other are short.)
+    let two = dots.lanes.early.iter().any(|k| k.1 == mark.row);
+    let beside: Vec<bool> = dots.lanes.gutter.iter().filter(|(k, _)| two && k.1 == mark.row && **k != key).map(|(_, at)| at.0 < logo_x).collect();
+    let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X + if beside.contains(&true) { 4.0 } else { 0.0 };
+    let source_x = if beside.is_empty() { logo_x + 4.0 } else { bend_x - 11.0 };
     let head_end_y = row_y - 5.0;
     let tip: f64 = 12.75;
     let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("return").on(Stands::Returned, "return").to(Stands::Caller, "caller").row(mark.row).identity(&mark.identity));

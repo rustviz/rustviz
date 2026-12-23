@@ -567,6 +567,29 @@ impl<'a> Account<'a, '_> {
         out
     }
 
+    /// 11 for an element: `show(v[1])` copies it, though the facts have only the loan of `v` for the
+    /// indexing. The mark names the instruction that takes it.
+    pub(super) fn element_copied(&self, m: &Mark) -> Option<Claim> {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+        if m.kind != MarkKind::Arrow || m.on.as_ref().and_then(End::column).is_none() { return None; }
+        let [g] = &m.goes[..] else { return None };
+        if m.events.iter().any(|e| e.occurrence.at == g.at || e.role != crate::facts::effects::EffectKind::Borrow) { return None; }
+        let s = self.body[g.at.block].statements.get(g.at.statement_index)?;
+        let StatementKind::Assign(a) = &s.kind else { return None };
+        if !matches!(&a.1, Rvalue::Use(Operand::Copy(_), ..)) { return None; }
+        let value = self.tcx.erase_and_anonymize_regions(a.0.ty(&self.body.local_decls, self.tcx).ty);
+        let text = self.tcx.sess.source_map().span_to_snippet(s.source_info.span.source_callsite()).ok().filter(|t| t.ends_with(']') && t.len() < 30 && !t.contains('\n'))?;
+        let what = Name { text, place: Some(g.place.clone()) };
+        Some(match m.to.as_ref()? {
+            End::Function(f) => Claim::CopiedTo { what, to: f.as_str().into(), into: true },
+            // (`total[j] = grid[i][j]`: into a part of what the column shows.)
+            End::Column(c) => { let whole = |q: &PlaceId| self.ty(q).is_none_or(|t| self.tcx.erase_and_anonymize_regions(t) == value); Claim::CopiedTo { what, to: self.told(c).into(), into: !self.which(m, c).is_none_or(whole) } }
+            End::Caller if g.part => Claim::CopiedIntoNew { what, noun: self.wrap(g.at).filter(|n| n != "range") },
+            End::Caller => Claim::CopiedTo { what, to: self.caller().to_string().into(), into: false },
+            _ => return None,
+        })
+    }
+
     /// An arrow or a sign: the events it stands for, one sentence.
     pub(super) fn arrow_text(&self, m: &Mark, found: Vec<&Event<'_>>, line: usize) -> Text {
         let (from, to) = (m.on.as_ref().and_then(End::column), m.to.as_ref().and_then(End::column));

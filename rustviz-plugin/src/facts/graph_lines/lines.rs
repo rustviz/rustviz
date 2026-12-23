@@ -28,8 +28,8 @@ impl PartialEq<&str> for State { fn eq(&self, s: &&str) -> bool { **self == **s 
 pub(crate) struct Node { pub row: usize, pub loop_end: usize, pub kind: Kind, pub label: String }
 #[derive(Clone, Debug)]
 pub(crate) struct Mark { pub node: usize, pub what: String,
-    /// It is only the answer for the exit on this row, where several share
-    /// the instruction.
+    /// It is only the answer for this jump, where several share the
+    /// instruction.
     pub exit: Option<usize> }
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
@@ -386,7 +386,9 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Ev
                 let of = |from: &BTreeSet<usize>, all: bool| (0..pieces.len()).filter(|&j| from.contains(&pieces[j].from) && (all || on.contains(&pieces[j].to))).collect::<Vec<_>>();
                 let mut own = events.on(pieces, &of(&beyond, true), &[p.from]);
                 own.extend(p.passes.iter().chain([&p.to]).filter(|&&n| (events.event)(n)));
-                !events.apart(&own, &events.on(pieces, &of(&reach(pieces, &out, p.from, &|q| on.contains(&q.to)), false), &[p.from]))
+                // (Also of another end: that can come onto the same line.)
+                let others: Vec<usize> = of(&reach(pieces, &out, p.from, &|q| q.to != p.to), true).into_iter().filter(|&j| pieces[j].to != p.to && !beyond.contains(&pieces[j].from)).collect();
+                !events.apart(&own, &events.on(pieces, &others, &[p.from]))
             }
         });
         let Some(i) = quiet else { return };
@@ -412,8 +414,9 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Ev
 /// R7: which pieces show. A state with a value always; one with none only
 /// from a fork on, and only if it meets a path with a value and the place may
 /// have one after that (or is dropped there if it has: `in_doubt`), or gets a
-/// new one before.
-fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
+/// new one before its scope ends (`over`: what comes then is another variable
+/// of the column).
+fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool, over: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let has = |p: &Piece| value(&p.state);
     let leave = Out::of(pieces);
     let mut arrive: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -439,7 +442,7 @@ fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
         // old value parts, not out of nothing.)
         let anew = || {
             let (mut done, mut work) = (BTreeSet::new(), vec![p.to]);
-            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
+            while let Some(n) = work.pop() { if !over(n) && done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
             false
         };
         meets && leaves || doubt && had || from(p.from).any(has) && to(p.from).any(has) && anew()
@@ -662,7 +665,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         quiet.insert(n);
         acts.entry(n).or_default().extend(comes);
     }
-    let event = |n: usize| quiet.contains(&n) || marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "gives" | "end" => false, "never" => c.needs_drop, _ => true }));
+    let event = |n: usize| quiet.contains(&n) || marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "gives" | "end" | "anew" => false, "never" => c.needs_drop, _ => true }));
     // (Around a loop both can come first. Out of it only one can.)
     let none = BTreeSet::new();
     let at_all = |n: usize| acts.get(&n).unwrap_or(&none);
@@ -693,7 +696,10 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
     quiet_ends(&mut pieces, &at, &events, &goes);
     share(&mut pieces, start, &at, &events);
-    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes);
+    // (An assignment ends what was there before, too, but not the scope.)
+    let given = |n: usize| marks.get(&n).is_some_and(|m| m.contains("init"));
+    let over: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "scope").flat_map(|m| &common.copies_of[m.node]).map(|&n| group[n]).filter(|&n| !given(n)).collect();
+    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes, &|n| over.contains(&n));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A reference that gets a new value on this way still has the old one.)
     // Until something it isn't used after any more makes it unusable: a write
@@ -738,14 +744,28 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         // (And no line of its own waits for it: a value that moved away has its
         // arrow. One that a way out ends with has only this.)
         let waits = !leaves_by.contains(&n) && kept.iter().any(|p| p.from == n && !value(&p.state));
-        let spur = spurs.contains(&n) && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
+        // (What drops nothing on that way out and gives nothing away needs no
+        // sign there.)
+        // (Unless what happens to it here happens on that way alone: a line
+        // that goes on would say it is this way's.)
+        let alone = || acts.get(&n).is_some_and(|a| a.iter().any(|&m| {
+            let (mut seen, mut work) = (BTreeSet::from([m]), vec![m]);
+            while let Some(m) = work.pop() {
+                for (x, s) in u.out[m].iter().map(|&i| (&u.edges[i], &states[i])) { if group[x.1] != n && here(s) { return false; } if group[x.1] == n && seen.insert(x.1) { work.push(x.1); } }
+            }
+            true
+        }));
+        let gone = ["move", "part"].iter().any(|w| what.contains(*w)) || c.needs_drop && what.contains("never");
+        let leaves = gone || falls(g, u, common, group, &states, c, n, true).1 != Falls::Never || alone();
+        let spur = spurs.contains(&n) && leaves && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
+        if !structure && !spur && what.iter().all(|w| matches!(w.as_str(), "scope" | "gives" | "end")) { continue; }
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !common.run.contains(&n);
         let (falls, tick_falls) = falls(g, u, common, group, &states, c, n, spur);
         // (A field's line ends with that of the whole: a dot there says that
         // something of it is dropped.)
-        let field = !c.places.starts_with('*') && c.places.contains('.');
-        if field && !spur && falls == Falls::Never && what.contains("scope") && what.iter().all(|w| w == "scope" || w == "end") && structure && !kept.iter().any(|p| p.from == n) { continue; }
+        let field = c.places.contains('.');
+        if field && !spur && falls == Falls::Never && ["scope", "drop", "drop-if"].iter().any(|w| what.contains(*w)) && what.iter().all(|w| matches!(w.as_str(), "scope" | "end" | "gives" | "drop" | "drop-if")) && structure && !kept.iter().any(|p| p.from == n) { continue; }
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, falls, tick_falls, nodes: common.members.get(&n).into_iter().flatten().map(|&m| u.nodes[m].0).collect(),
             marks: of.remove(&n).unwrap_or_default(), unrun });
     }
@@ -775,8 +795,7 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
         if n == 0 { return Falls::Never; }
         let (orig, jump) = u.nodes[n];
         let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what.starts_with("old") || m.what == "scope")).collect();
-        let row = jump.map(|j| g.nodes[j].row);
-        let own: Vec<&&Mark> = if all.iter().any(|m| m.exit == row) { all.iter().filter(|m| m.exit == row).collect() } else { all.iter().collect() };
+        let own: Vec<&&Mark> = if all.iter().any(|m| m.exit == jump) { all.iter().filter(|m| m.exit == jump).collect() } else { all.iter().collect() };
         if into(n).all(|(_, s)| *s == State::NOTHING) && into(n).next().is_some() { return Falls::Never; }
         own.iter().map(|m| match m.what.as_str() { "drop" | "old" => Falls::Always, "drop-if" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
     };
