@@ -1,8 +1,7 @@
 //! Regressions: programs RustViz once drew or explained wrongly.
 //!
-//! Each entry keeps the point of an old test of `corpus.rs` (which expects
-//! the wording that `RV3_TOOLTIP_V2=0` selects), stated on the figure and
-//! the texts users get. The tables stand in `regressions/`, one file per
+//! Each entry keeps the point of a test of an earlier page, stated on the
+//! figure and the texts users get. The tables stand in `regressions/`, one file per
 //! batch; their form, and what a `known_wrong` is, are described in
 //! `common/figures.rs` and `rustviz-plugin/tests/learner/README.md`. The
 //! programs are those of `rustviz-plugin/tests/`, named by path without `.rs`.
@@ -14,10 +13,7 @@
 //!     its state and its texts, and the panel as `<id>.svg` (`/` in an id is
 //!     written `__`).
 //!
-//! `regressions/README.md` says how to move a batch of old tests here, and
-//! which scripts help.
-//!
-//! Like `corpus.rs`, this runs the *installed* plugin (`cargo rv-plugin`).
+//! This runs the *installed* plugin (`cargo rv-plugin`).
 
 mod common;
 mod regressions {

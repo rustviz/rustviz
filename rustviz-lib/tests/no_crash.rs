@@ -1,6 +1,6 @@
 //! Programs that crashed the plugin, made it run without end, or gave a page
 //! a browser can't show, and shapes related to them. Whether each figure is
-//! right is the corpus tests' business (`corpus.rs`); here every program must
+//! right is the other tests' business (`learner.rs`, `drawing.rs`); here every program must
 //! render, both panels must be XML, and the page may only say that something
 //! is left out where it is.
 //!

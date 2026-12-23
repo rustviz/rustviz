@@ -1,6 +1,6 @@
 //! Programs 161 to 240 of the old tests' list.
 //!
-//! Each entry's comment says what the old tests of `corpus.rs` were about.
+//! Each entry's comment says what the old tests were about.
 //! A `known_wrong` text is followed by what the figure should say instead.
 
 use crate::common::facts::{Fact::*, How::*};

@@ -1,7 +1,7 @@
 //! Programs 241 to 320 of the old tests' list.
 //!
-//! Each entry's comment says what is true, and what the old tests of
-//! `corpus.rs` were about.
+//! Each entry's comment says what is true, and what the old tests
+//! were about.
 
 use crate::common::facts::{Fact::*, How::*};
 use crate::common::figures::{Line::*, Program, PROGRAM};

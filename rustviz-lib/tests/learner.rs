@@ -27,7 +27,7 @@
 //!   * `RV_LEARNER_DUMP=<dir>` writes `<dir>/<id>.txt` with every mark, its
 //!     state and its texts, and the panel as `<id>.svg`.
 //!
-//! Like `corpus.rs`, this runs the *installed* plugin (`cargo rv-plugin`).
+//! This runs the *installed* plugin (`cargo rv-plugin`).
 
 mod common;
 
