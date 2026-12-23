@@ -162,7 +162,7 @@ def one(t, v, ctx):
     if t == "PointsTo": return q("holder", "now", h=n("what"), of=several(v["to"]), into=v["into"])
     if t == "NewReference": return q("move", "newvalue", y=n("what"), t="reference")
     if t == "KeepsBorrowed": return q("holder", "it", h=ctx.get("who"), of=several(v["what"]))
-    if t == "HolderBorrows": ctx["who"] = n("who"); return q("holder", "has", h=n("who"), **borrows(v["borrows"]))
+    if t == "HolderBorrows": ctx["who"], ctx["lent"] = n("who"), borrows(v["borrows"])["of"]; return q("holder", "has", h=n("who"), **borrows(v["borrows"]))
     if t == "ItBorrows": return q("holder", "it", h=n("who"), **borrows(v["borrows"]))
     if t == "GetsNew": return q("move", "newvalue", y=n("what"), t=v["noun"])
     if t == "Old":

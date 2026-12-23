@@ -932,6 +932,10 @@ class Moves:
     def reason_loopitems(self, c, body, line):
         """"The loop takes its items from this iterator"."""
         end, _ = c.k["mark"]
+        if end.startswith("(temporary"):
+            # (The hidden iterator of a `for` this row belongs to.)
+            row = lambda o: self.p.src.clean.count("\n", 0, o) + 1
+            return self.yes() if any(x.kind == "for" and row(x.at) <= line <= row(x.end - 1) for x in fork.tests(self.p.src)) else self.no(f"L{line} belongs to no `for` loop", "act")
         ps = self.find(body, end, line)
         if not ps: return self.open(f"{end} is no variable here")
         for _, st in steps(body.whole, line, every=True):

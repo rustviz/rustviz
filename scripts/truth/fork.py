@@ -423,6 +423,7 @@ def unfold(prog, body, way):
         return out + [state]
     nodes, order, todo = {(0, None): 0}, [(0, None)], [(0, None)]
     ran, once = {}, run
+    rounds = {(b, n) for b, n in body.back if way.count and (lambda o: way.test[0] <= o < way.yes[0][1] and not any(t.kind in ("for", "while", "loop") and way.test[0] < t.at <= o < t.end for t in tests(prog.src)))(first_off(prog, body, n))}
     if way.count:
         # The state is (outcome, passes begun: 0, 1 or more), told as one letter:
         # F first pass, L later one, U between two passes, Z out without one, R out after some.
@@ -442,7 +443,7 @@ def unfold(prog, body, way):
         if way.count:
             s, k = ran[x][-1]
             if s == "T" and len(will[n]) == 1: s = next(iter(will[n])); k = min(2, k + 1) if s == "Y" else k
-            elif s == "Y" and way.count == "loop" and (x[0], n) in body.back and way.test[0] <= first_off(prog, body, n) < way.yes[0][1]: k = 2
+            elif s == "Y" and (x[0], n) in body.back and (x[0], n) in rounds: s = "T"
             return (s, k) if s else None
         s = ran[x][-1]
         if n in asked.get(x[0], ()) and not never: return asked[x[0]][n]

@@ -206,6 +206,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
             # ("its value", "the old one": of the mark's own variable; an arrow's is where it leads)
             if c.kind == "drop" and "x" not in c.k and c.form not in ("before", "emptybox") and not c.form.startswith("temp"): c.k["x"] = dst or end
             if c.kind == "state" and "x" not in c.k: c.k["x"] = end
+            if c.form == "back" and "x" not in c.k: c.k["x"] = end
             if c.kind == "holder" and "h" not in c.k and c.form == "it": c.k["h"] = dst or end
             label = next((c.k[a] for a in ("x", "h", "y", "r") if isinstance(c.k.get(a), (claims.Name, claims.Names)) and c.k[a]), None) or c.k.get("x") or w[0]
             first = claims.names(label)[0]

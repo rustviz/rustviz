@@ -56,7 +56,8 @@ def entering(prog, body, n, strict=False):
     for p, r, a, q, s, *_ in prog.pairs(body):
         if s[0] <= n <= s[1] and not (r and r[0] <= n <= r[1]): out.add(q)
         if p and (a in behind or q in behind): out.add(a if strict and a and r[1] < n else p)
-    return {x for x in out if body.sees(x)}
+    # (On the way into a pass: the loop's head, where the pass isn't begun yet.)
+    return {x for x in out if body.sees(x) or body.view is not None and body.way.count and body.tags[x] in ("T", "U") and body.view <= {"F", "L"}}
 
 
 def read_on(body, local, n):
@@ -178,6 +179,7 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
             if c.k["why"] == "value" and written_on(body, ps, line):
                 # ("with this value": the one it has before this line gives it another)
                 first = {q for p, r, a, q, s, *_ in J.p.pairs(body) if s[0] <= line <= s[1] and not (r and r[0] <= line <= r[1]) and body.sees(q)}
+                first = {q for q in first if body.row(body.steps(q[0])[q[1]]) == (line, line)} or first      # (not the head of the `for` around it)
                 again = [used_again(body, p, first, True, line) for p in ps]
             if again and all(again): return Answer(NO, f"{h} is used again on L{again[0]}", cause="kept")
     note = ""
