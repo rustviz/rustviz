@@ -64,6 +64,8 @@ impl Claim {
             Claim::GetsNew { what, noun } => format!("{what} gets {}", new(noun)),
             Claim::Old(o) => match o {
                 OldOne::Value => "Old value dropped".into(),
+                OldOne::ValueOf { what } => format!("Old value of {what} dropped"),
+                OldOne::WasEmpty => "Old one was empty".into(),
                 OldOne::Dropped => "Old one dropped".into(),
                 OldOne::IfAny => "Old one dropped if still there".into(),
                 OldOne::Rest => "Rest of the old one dropped".into(),
