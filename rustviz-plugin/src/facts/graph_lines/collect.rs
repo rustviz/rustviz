@@ -9,7 +9,7 @@ use super::marks::{Behind, Meaning};
 use crate::facts::effects::{BodyId, EffectId};
 use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
-use crate::facts::marks::{Arm, Because};
+use crate::facts::marks::{Arm, Because, Gone};
 use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{DropHow, EndProjection, Fact, PlaceId, SegmentPoint, TempValue};
 use crate::facts::BodyFacts;
@@ -316,10 +316,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // refused line that is no one: what comes later is no use.)
         let because: BTreeMap<usize, Vec<Because>> = points.iter().zip(&list).enumerate().filter_map(|(i, (&p, state))| {
             let c = &column[which[i]];
+            let here = p.during.unwrap_or(match p.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
             let all: Vec<Because> = states.because(c, i, p, state).into_iter().map(|(loan, _, against)| Because { loan, made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lent: loans.lent(loan), against,
-                holders: loans.holders(loan, &column_of).into_iter().filter(|h| states.in_use(h.local, p, false) && !matches!(states.of(h, i, p).as_str(), "-" | "soon")).collect() }).collect();
+                holders: loans.holders(loan, &column_of).into_iter().filter(|h| loans.has(loan, h, here) && states.in_use(h.local, p, false) && !matches!(states.of(h, i, p).as_str(), "-" | "soon")).collect() }).collect();
             (!all.is_empty()).then_some((i, all))
         }).collect();
+        let gone: BTreeMap<usize, Vec<Gone>> = points.iter().zip(&list).enumerate().filter(|(_, (_, s))| matches!(s.as_str(), "-") || s.starts_with("partly") || s.starts_with("maybe"))
+            .map(|(i, (&p, _))| (i, states.taken(&column[which[i]], p))).filter(|(_, g)| !g.is_empty()).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
         let enters = if column.iter().any(argument) { of(usize::MAX, from_start).1 } else { "-".to_owned() };
@@ -424,7 +427,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         g.columns.push(Column { name, hash, reference: reference.to_owned(),
             places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
-        columns.push(Behind { places: column, events, which, because });
+        columns.push(Behind { places: column, events, which, gone, because });
     }
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }

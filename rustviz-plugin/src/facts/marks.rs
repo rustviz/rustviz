@@ -144,6 +144,14 @@ pub(crate) struct LineState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Asked { pub place: PlaceId, pub at: SegmentPoint }
 
+/// A move that took a value: the variable's, or this part of it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Gone {
+    pub place: PlaceId,
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub at: Location,
+}
+
 /// A loan that a line shows: one that restricts the value, or, on a refused
 /// line, one the value itself holds and that something came in the way of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -201,10 +209,14 @@ pub(crate) struct Mark {
     pub state: Option<LineState>,
     /// Where a line's state was asked: the place (a column can stand for
     /// several variables of one name), and a point of the line. The state
-    /// holds on all of the line.
+    /// holds on all of the line. For a dot: a point right below it, or right
+    /// above it if no line goes on.
     pub asked: Option<Asked>,
     /// The loans behind a line's state.
     pub because: Vec<Because>,
+    /// Where there is no value, or not all of it: the moves that took it, those
+    /// that reach this line on some way.
+    pub gone: Vec<Gone>,
     pub without: Vec<Without>,
 }
 
