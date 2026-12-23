@@ -124,6 +124,21 @@ silently test a stale build. On Windows, run `build` and `test` as
 `rustviz` and `rustviz-cli` both produce a `rustviz` bin, and linking
 both in one invocation fails with LNK1104 (CI does the same).
 
+**Checking finished pages in a browser:** `scripts/page_check.mjs` draws 60
+programs as `rustviz html`, an mdBook and the playground, and moves a real
+mouse over every mark in a headless Chromium: is each text shown, whole and
+in the window, is the right code underlined, can everything be scrolled to?
+It needs Node, Chromium and `mdbook`, no npm package:
+
+```sh
+cargo build --release --locked -p rustviz-cli -p mdbook-rustviz -p rustviz-playground
+(cd playground/frontend && npm ci && npm run build)
+PATH=$PWD/target/release:$PATH CHROME=chromium node scripts/page_check.mjs
+```
+
+It takes programs (`... page_check.mjs my.rs`), `--width 640` for a narrow
+window, `--ways html` for one of the three, and `SHARD=0/4` for a quarter.
+
 **Checking drawings against rustc (`RV_ORACLE=1`):** the borrow checker
 knows, for every point of a program, whether a variable is borrowed,
 moved or free, so it can check what each timeline draws. After every

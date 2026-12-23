@@ -46,6 +46,14 @@ function inspect(timeline, code) {
         for (const a of [.2, .5, .8, .05, .95]) for (const b of [.2, .5, .8, .05, .95]) yield [r.left + r.width * a, r.top + r.height * b];
     }
 
+    // How wide the mark is to a pointer that goes through this point, up to 6px.
+    function run(mark, x, y, dx, dy) {
+        const on = k => document.elementFromPoint(x + dx * k, y + dy * k)?.closest('.tooltip-trigger') === mark;
+        let far = 0;
+        for (const way of [-1, 1]) for (let k = .5; k <= 3 && on(way * k); k += .5) far += .5;
+        return far;
+    }
+
     const shared = textsOfOneSpot(right.querySelectorAll('.tooltip-trigger'));
     const found = [];
     let texts = 0;
@@ -53,19 +61,26 @@ function inspect(timeline, code) {
         const text = mark.getAttribute('data-tooltip-text');
         if (!text) { found.push(['a trigger without a text', name(mark), '']); continue; }
         texts++;
-        let at = null, over = null;
+        let at = null, thin = false;
+        const overs = new Set();
         for (const [x, y] of spots(mark)) {
             const target = document.elementFromPoint(x, y), hit = target?.closest('.tooltip-trigger');
-            if (hit === mark) { at = {target, clientX: x, clientY: y, bubbles: true}; break; }
-            over = hit || over;
+            if (hit !== mark) { if (hit) overs.add(hit); continue; }
+            // (Half hidden, a strip under 3px is as good as nothing.)
+            thin = overs.size > 0 && Math.min(run(mark, x, y, 1, 0), run(mark, x, y, 0, 1)) < 3;
+            if (!at || !thin) at = {target, clientX: x, clientY: y, bubbles: true};
+            if (!thin) break;
         }
-        if (!at) {
+        if (!at || thin) {
             // Another mark on the very spot may say it too.
-            over?.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
-            const says = tip.textContent;
-            over?.dispatchEvent(new MouseEvent('mouseleave'));
-            if (!read(text).split(/(?<=\.) /).every(s => says.includes(s))) found.push(['covered', name(mark), name(over)]);
-            continue;
+            const says = [...overs].map(o => {
+                o.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+                const text = tip.textContent;
+                o.dispatchEvent(new MouseEvent('mouseleave'));
+                return text;
+            });
+            if (!read(text).split(/(?<=\.) /).every(s => says.some(t => t.includes(s)))) found.push([at ? 'nearly covered' : 'covered', name(mark), [...overs].map(name).join(' ')]);
+            if (!at) continue;
         }
         at.target.dispatchEvent(new MouseEvent('mousemove', at));
         // (On one spot with others it says theirs as well.)

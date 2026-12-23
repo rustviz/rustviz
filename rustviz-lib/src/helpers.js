@@ -47,7 +47,8 @@ function helpers(classname) {
         tooltip.style.cssText = "position: absolute; padding: 0.5em; font-size: 0.75em; border-radius: 8px;" +
                                 "font-family: 'Trebuchet MS', Helvetica, sans-serif;" +
                                 "background: rgb(70, 70, 70); color: white; z-index: 100; display: none;" +
-                                "max-width: 360px; overflow-wrap: break-word;" +
+                                // (in a narrow window: its padding, the gaps and a scroll bar beside it)
+                                "max-width: min(360px, calc(100vw - 50px)); overflow-wrap: break-word;" +
                                 // never intercept the mouse: if the tooltip sits under the cursor it would
                                 // steal the hover, hiding itself and flickering
                                 "pointer-events: none;" +
@@ -123,11 +124,7 @@ function displayTooltip(tooltip, classname) {
     if (!tl_svg) return;
     let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
     let shared = textsOfOneSpot(triggers);
-    // The pointer hits a letter's whole box, not its ink: the ƒ above a dot
-    // hid the line behind it from one row to the next. A circle about the
-    // size of the letter leaves some of the line, and shows beside an arrow.
-    for (const f of tl_svg.querySelectorAll('#functionDot text')) f.style.pointerEvents = 'none';
-    for (const c of tl_svg.querySelectorAll('#functionDot circle')) c.setAttribute('r', 7);
+    giveSignsRoom(tl_svg);
 
     var time_start = null;
 
@@ -201,6 +198,41 @@ function displayTooltip(tooltip, classname) {
             code_g.appendChild(emph);
         }
     }
+}
+
+// The pointer hits a letter's whole box, not its ink: the ƒ above a dot hid
+// the line behind it from one row to the next. An unseen circle about the
+// size of the letter takes the pointer instead: it leaves some of the line,
+// and shows beside an arrow. A sign that made way for an arrow stands on the
+// line between two dots: a smaller one leaves a strip of it to point at. (Not
+// where another arrow runs over the sign: that would hide a smaller one.)
+function giveSignsRoom(tl_svg) {
+    for (const sign of tl_svg.querySelectorAll('#functionDot')) {
+        if (sign.querySelector('.sign-target')) continue;
+        for (const seen of sign.children) seen.style.pointerEvents = 'none';
+        const target = sign.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        target.setAttribute('class', 'sign-target');
+        target.setAttribute('r', 7);
+        target.style.cssText = 'transform: scale(var(--sign-size, 1)); fill: transparent; stroke: none; pointer-events: all;';
+        sign.appendChild(target);
+    }
+    const dots = new Set([...tl_svg.querySelectorAll('circle.tooltip-trigger, .tooltip-trigger circle')].map(d => d.getAttribute('cx') + ' ' + d.getAttribute('cy')));
+    const shafts = [...tl_svg.querySelectorAll('.arrow-shaft')].map(l => (l.getAttribute('points') || l.getAttribute('d')).match(/-?[\d.]+/g).map(Number));
+    for (const sign of tl_svg.querySelectorAll('use.tooltip-trigger')) {
+        const at = [sign.getAttribute('x'), sign.getAttribute('y')];
+        if (dots.has(at.join(' ')) || shafts.some(p => passes(p, Number(at[0]), Number(at[1]), 7))) continue;
+        sign.style.setProperty('--sign-size', '0.6');
+    }
+}
+
+// Does a line through `points` (x, y, x, y, ...) come nearer than `far` to x, y?
+function passes(points, x, y, far) {
+    for (let i = 0; i + 3 < points.length; i += 2) {
+        const [ax, ay, bx, by] = points.slice(i, i + 4), dx = bx - ax, dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(ax + t * dx - x, ay + t * dy - y) < far) return true;
+    }
+    return false;
 }
 
 // Dots and call signs drawn on one spot: the pointer finds only the last, so
