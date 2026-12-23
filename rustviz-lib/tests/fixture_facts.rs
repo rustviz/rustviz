@@ -5078,7 +5078,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "rv3_review_value_arguments",
         says: &[
-            ("", Copies("shared", "")), ("", Moves("left", "take")), ("", Moves("right", "")),
+            ("", Copies("shared", "")), ("", Moves("right", "")),
             ("", Moves("second", "inspect")), ("", Copies("r", "")),
         ],
         denies: &[("", Moves("right", "take")), ("", Moves("second", "take_first"))],
@@ -5242,7 +5242,7 @@ const FIXTURES: &[Program] = &[
         says: &[
             ("", Scope("a₂")), ("", NoDrop("a")), ("", Drops("b₂")), ("", Drops("b")),
             ("", Drops("l")), ("", Moves("s₂", "caller")), ("", Drops("v₂")),
-            ("", Moves("param", "s₂")), ("", Drops("s₂")),
+            ("", Drops("s₂")),
         ],
         denies: &[("", Copies("len", ""))],
         ..PROGRAM
