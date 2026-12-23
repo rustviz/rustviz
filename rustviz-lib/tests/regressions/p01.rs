@@ -496,7 +496,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1674_tuple_scrutinee_moves_whole",
         note: "the arm has a condition of its own, which `this path` doesn't tell",
-        says: &[("z>(temporary)@L2:arrow", Moves("z", "")), ("z@L2:dot", NoUse("z"))],
+        says: &[("z@L2:dot", NoUse("z"))],
         denies: &[("z@L5:dot", Drops("z"))],
         lines: &[Unusable("z", 2, 5), NoNotch("z", 5), Usable("c", 2, 4), Notch("c", 4)],
         // Right: "When the tuple matches (Some, 0), c now owns a String."

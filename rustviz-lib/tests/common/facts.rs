@@ -99,7 +99,8 @@ fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 /// said of `the value inside s` is said of a part of `s`.
 fn is(name: &str, place: &str) -> bool {
     let bare = |n: &str| {
-        let n = n.split(" from L").next().unwrap_or(n);
+        // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
+        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
         n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
     };
@@ -251,3 +252,6 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
 impl Said<'_> {
     fn variant_of(&self, name: &str) -> bool { self.of.get(name).is_some() }
 }
+
+/// The kinds of all sentences of a mark.
+pub fn kinds(sentences: &Value) -> Vec<String> { said(sentences).iter().map(|s| s.kind.to_owned()).collect() }
