@@ -196,6 +196,9 @@ struct BodyArrowCtx<'b> {
     synth: Vec<(Arrow, String)>,
     synth_parts: Vec<(Arrow, String)>,
     part_arrows: Vec<(Arrow, PlaceId)>,
+    /// The instructions the arrow at hand leaves and arrives at, where no
+    /// record of the model has them (`values_on_their_way`).
+    way: Option<(Location, Location)>,
 }
 
 impl<'b> BodyArrowCtx<'b> {
@@ -346,7 +349,40 @@ fn collect_body_arrows(body: &SingleBody, st: &mut ArrowEmitState<'_>) {
         };
         process_arrow_instance(&mut bctx, st, arrow, &indices, alternatives, exec);
     }
+    values_on_their_way(&mut bctx, st);
     attach_folded_logo_notes(&mut bctx, st);
+}
+
+/// The values that go from column to column through temporaries without one
+/// (`graph_lines::through`): an arrow each, from the dot that lets the value go
+/// to the dot that gets it, where no arrow takes it on already.
+fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>) {
+    let body = bctx.body;
+    let ix = body.function.body.index;
+    let gone: BTreeSet<(u64, i64, i64)> = st.out.iter().filter_map(|(row, e)| {
+        let (from, to) = e.endpoints();
+        if !matches!(rv_attrs::given_arrow_event_name(e), rv_attrs::MOVE | "copy") && !to.extract_rap().is_some_and(|r| r.is_fn()) && !matches!(to, ResourceTy::Caller) { return None; }
+        let hash = *from.extract_rap()?.hash();
+        let y = st.end_ys.get(&(e.id(), hash)).copied().unwrap_or(get_y_axis_pos(*row));
+        Some((hash, *st.ends.get(&(e.id(), hash))?, y))
+    }).collect();
+    let mut have: BTreeSet<(u64, (i64, i64), u64, (i64, i64))> = BTreeSet::new();
+    for w in &body.graph.ways {
+        let crate::facts::graph_lines::through::Source::Column(from) = &w.from else { continue };
+        let (from, to) = (Endpoint::Place(from.clone()), Endpoint::Place(w.to.clone()));
+        let end = |ep: &Endpoint, at: Location, what: super::Does| {
+            let n = bctx.dot_key_ep(st.vd, st.body_cols, ep)?;
+            let (_, x, y, _) = *st.doers.get(&(ix, n.clone()))?.iter().find(|d| d.0 == at && d.3 == what)?;
+            Some((n.1, (x, y)))
+        };
+        let (Some(tail), Some(head)) = (end(&from, w.out, super::Does::Something), end(&to, w.into, super::Does::Gets)) else { continue };
+        let Some(&row) = body.graph.rows.get(&w.into) else { continue };
+        if tail.0 == head.0 || gone.contains(&(tail.0, tail.1.0, tail.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
+        let arrow = if w.copy { Arrow::Copy { from, to, row } } else { Arrow::Move { from, to, row } };
+        bctx.way = Some((w.out, w.into));
+        process_arrow_instance(bctx, st, &arrow, &[], false, None);
+        bctx.way = None;
+    }
 }
 
 /// Stage 1: emits parameter entry arrows from the caller, builds per-body read/move/temp
@@ -570,7 +606,7 @@ fn prepare_body_arrow_inputs<'b>(
     }));
     let bctx = BodyArrowCtx {
         body, drawn, skipped, return_arms, folded, from_call, into_call,
-        moved_into_call, named_parts, place_reads, call_moves, synth, synth_parts, part_arrows,
+        moved_into_call, named_parts, place_reads, call_moves, synth, synth_parts, part_arrows, way: None,
     };
     (bctx, model_instances)
 }
@@ -763,7 +799,8 @@ fn resolve_arrow_raw_endpoints<'b>(
         Arrow::Return { from, .. } => (from.clone(), Endpoint::Caller),
         Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
         Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
-            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.clone()),
+            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.place().zip(holder.place()).filter(|_| crate::facts::graph_lines::enabled())
+                .and_then(|(l, h)| body.model.lent_part(l, h)).map_or_else(|| l.clone(), Endpoint::Place)),
         _ => return None,
     };
     let is_release = matches!(arrow, Arrow::Release { .. });
@@ -1157,8 +1194,11 @@ fn resolve_arrow_dots_and_types<'b>(
             // projections through Deref (`(*slot).0`) or enum Downcast.
             let mut proj = p.projection.clone();
             while proj.last() == Some(&crate::facts::schema::EndProjection::Deref) { proj.pop(); }
+            // (A copied number that a value is made of: its text says so.)
+            let lines = crate::facts::graph_lines::enabled() && (matches!(arrow, Arrow::Move { .. })
+                || bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some_and(|(r, _)| r.is_ref()));
             let valid = !proj.is_empty()
-                && !proj.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_)));
+                && (lines || !proj.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_))));
             let mut container = None;
             if valid {
                 while !proj.is_empty() {
@@ -1174,7 +1214,7 @@ fn resolve_arrow_dots_and_types<'b>(
             let builds = |c: &Endpoint| recs.iter().any(|r| r.staged_binding.is_some()) || bctx.bound_endpoint(st.vd, st.body_cols, c).and_then(|(_, p)| p)
                 .is_some_and(|p| p.boundaries.iter().any(|o| o.row == arrow_row(arrow) && o.effects.contains(&Fx::Init) && o.assigned_part.is_none()
                     && !matches!(o.structure, "fn_entry" | "fn_entry_field")));
-            match container.filter(|c| !builds(c)) {
+            match container.filter(|c| lines || !builds(c)) {
                 Some(c) => {
                     into_part = body.model.place_phrase(p).cloned().map(|mut ph| {
                         if let Some(crate::facts::place_wording::PhrasePart::Code(first)) = ph.parts.first_mut() {
@@ -1404,8 +1444,16 @@ fn resolve_arrow_dots_and_types<'b>(
     // arm arrives where the arms meet.)
     let elsewhere = |ep: &Endpoint, sites: &[Vec<SiteId>]| bctx.dot_key_ep(st.vd, st.body_cols, ep)
         .is_some_and(|n| painted_end(&body.model, site_dots.get(&(body.function.body.index, n)), sites, y).is_ok());
-    if no_dot.0 && !elsewhere(&from_ep, &from_sites) { bctx.skip(arrow, "no_source_dot"); return None; }
-    if no_dot.1 && !elsewhere(&to_ep, &to_sites) { bctx.skip(arrow, "no_destination_dot"); return None; }
+    // (A loan goes back to a lender whose line goes on. Where that has ended
+    // there is nothing to go back to.)
+    if crate::facts::graph_lines::enabled() && matches!(arrow, Arrow::Release { .. }) {
+        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).collect();
+        let goes_on = bctx.dot_key_ep(st.vd, st.body_cols, &to_ep).and_then(|n| st.doers.get(&(body.function.body.index, n)))
+            .is_some_and(|all| all.iter().any(|d| at.contains(&d.0) && d.3 == super::Does::GetsBack));
+        if !goes_on { bctx.skip(arrow, "lender_ended"); return None; }
+    }
+    if no_dot.0 && bctx.way.is_none() && !elsewhere(&from_ep, &from_sites) { bctx.skip(arrow, "no_source_dot"); return None; }
+    if no_dot.1 && bctx.way.is_none() && !elsewhere(&to_ep, &to_sites) { bctx.skip(arrow, "no_destination_dot"); return None; }
     // Synthesized temporary arrows have no model ArrowRecord.
     // Retain their drawing identity only. The checker verifies the
     // actual call, destination and return edge from MIR.
@@ -1451,6 +1499,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     let col_dots = st.col_dots;
     let site_dots = st.site_dots;
     let st_doers = st.doers;
+    let way = bctx.way;
     let recs = &res.recs;
     let copied = res.copied;
     let named = &res.named;
@@ -1776,6 +1825,35 @@ fn prepare_arrow_call_titles_and_sites<'b>(
         let call_row_dot = (side == "from" && matches!(arrow, Arrow::Borrow { .. }) && to_ep.is_call())
             .then(|| col_dots.get(&(body.function.body.index, n.clone(), y)))
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
+        // (With the lines from rustc's graph a dot knows its instructions:
+        // the value goes where the one that stores it is.)
+        if crate::facts::graph_lines::enabled() && !matches!(arrow, Arrow::Borrow { .. }) {
+            use super::Does;
+            let does = |at: &BTreeSet<Location>, what: Does| -> Option<(i64, i64)> {
+                let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0) && d.3 == what).map(|d| (d.1, d.2)).collect();
+                match found.into_iter().collect::<Vec<_>>()[..] { [one] => Some(one), _ => None }
+            };
+            let set = |f: &dyn Fn(&crate::facts::draw_model::ArrowRecord) -> Vec<Location>| -> BTreeSet<Location> { recs.iter().flat_map(|r| f(r)).collect() };
+            let found = match (way, side) {
+                (Some(w), "from") => does(&BTreeSet::from([w.0]), Does::Something),
+                (Some(w), _) => does(&BTreeSet::from([w.1]), Does::Gets),
+                (None, "to") if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
+                (None, "to") => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)
+                    .or_else(|| does(&set(&|r| r.destination_stores.iter().copied().chain(r.result_store).collect()), Does::Gets))
+                    .or_else(|| {
+                        // (Through what has no column: where the arms meet.)
+                        let made = set(&|r| r.producer_at().copied().into_iter().collect());
+                        let to = res.to_ep.place()?;
+                        does(&body.graph.ways.iter().filter(|w| w.from == crate::facts::graph_lines::through::Source::Call && made.contains(&w.out) && w.to == *to).map(|w| w.into).collect(), Does::Gets)
+                    }),
+                _ => None,
+            };
+            if let Some((x, dy)) = found {
+                ends.insert((id, *rap.hash()), x);
+                if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                continue;
+            }
+        }
         // (It leaves its source where the instruction that takes it acts on
         // the source.)
         if side == "from" && res.from_ep.call_at().is_none() && recs.iter().all(|r| r.from_call.is_none()) {

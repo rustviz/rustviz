@@ -38,7 +38,9 @@ pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>
         out("lines", super::lines::to_text(&drawn));
         out("svg", super::svg::render(&graph, &drawn));
     }
-    super::marks::shown(&graph, drawn, &meaning)
+    let mut lines = super::marks::shown(&graph, drawn, &meaning);
+    lines.ways = meaning.ways;
+    lines
 }
 
 /// A part of a value that is put together at a point.
@@ -290,7 +292,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // line any more, there is nothing to give back to.)
         for (l, ..) in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)) {
             let Some(&node) = at.get(l) else { continue };
-            if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && s != "-" && s != "soon") { mark(node, "back"); }
+            let has = |s: &String| s != "-" && s != "soon";
+            if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }
         }
         // An event belongs to its place, to all that place is a part of, and
         // to each of its parts. (Not to what a reference points to: that
@@ -325,8 +328,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 _ => continue,
             };
             let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
-            if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
             let Some(&node) = at.get(&ev.occurrence.at) else { continue };
+            // (A new value for a part without a column of its own, `*b = x`:
+            // the old one is dropped there.)
+            if let (Fact::Drop { at_reassign: true, how, .. }, Some(p)) = (&ev.fact, place) {
+                let within = |whole: &PlaceId| is_part(p, whole) && whole != p;
+                if column.iter().any(within) && !shown.iter().any(|s| is_part(s, p) || within(s) && column.iter().all(|c| !within(c) || s.projection.len() > c.projection.len())) {
+                    let finds = (0..g.edges.len()).filter(|&e| g.edges[e].1 == node).map(|e| states.to_drop(p, e)).max().unwrap_or(ToDrop::Whole);
+                    let what = match (finds, how) { (ToDrop::Nothing, _) => None, (ToDrop::Perhaps, _) | (_, DropHow::DropsIfInit) => Some("old-if"), _ => Some("old") };
+                    marks.extend(what.map(|what| Mark { node, what: what.to_owned(), exit: None }));
+                }
+            }
+            if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
             // (What the value itself has there: another variant may hold
             // what could be dropped, or only some ways bring it. An exit of
             // its own is asked where it jumps.)
@@ -361,7 +374,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             if !column.iter().any(|c| is_part(c, place) || is_part(place, c)) { continue; }
             let what: &[&str] = match &ev.fact {
                 Fact::Init { .. } | Fact::Repoint { .. } => &["init", "change"], Fact::Move { .. } => &["move", "part", "use"], Fact::Copy { .. } => &["copy", "use"],
-                Fact::Borrow { .. } => &["borrow", "use"], Fact::BorrowEnd { .. } => &["back"], Fact::Drop { .. } | Fact::TempDrop { .. } | Fact::ScopeEnd { .. } => &["drop", "drop-if", "scope"], _ => continue,
+                Fact::Borrow { .. } => &["borrow", "use"], Fact::BorrowEnd { .. } => &["back"], Fact::Drop { .. } | Fact::TempDrop { .. } | Fact::ScopeEnd { .. } => &["drop", "drop-if", "scope", "old", "old-if"], _ => continue,
             };
             let own = EffectId::of(tcx, body, facts, ev, &id);
             if events.iter().flatten().any(|e| *e == own) { continue; }
@@ -372,7 +385,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
         columns.push((column, events));
     }
+    let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
-    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns })
+    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways })
 }

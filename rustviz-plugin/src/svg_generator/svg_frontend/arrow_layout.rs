@@ -259,7 +259,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
 
 /// A shaft drawn along a route: the path, its straight pieces, the centres of
 /// its hops, and the head. The head's tip touches its dot; the tail starts at
-/// its dot's edge.
+/// its dot's edge, or beside the ƒ it leaves.
 pub(crate) struct Shaft { pub path: String, pub pieces: Vec<(P, P)>, pub hops: Vec<(P, bool)>, pub head: [P; 3] }
 
 /// `gap`: from the head's dot to the head's base.
@@ -268,7 +268,7 @@ pub(crate) fn shaft(route: &[P], dots: &dyn Fn(P) -> bool, on_row: &[P], others:
     let n = p.len();
     let towards = |a: P, b: P, d: f64| { let l = dist(a, b).max(1e-9); (a.0 + (b.0 - a.0) / l * d, a.1 + (b.1 - a.1) / l * d) };
     let (tail, end) = (p[0], p[n - 1]);
-    if dots(tail) { p[0] = towards(tail, p[1], 5.25); }
+    p[0] = towards(tail, p[1], if dots(tail) { 5.25 } else { 11.0 });
     let base = towards(end, p[n - 2], gap);
     let l = dist(p[n - 2], end).max(1e-9);
     let (cos, sin) = ((end.0 - p[n - 2].0) / l, (end.1 - p[n - 2].1) / l);

@@ -6930,7 +6930,17 @@ impl BodyModel {
         self.arrow_records.iter().filter_map(|r| {
             let Arrow::Release { lender: Some(_), holder: Some(holder), .. } = &r.arrow else { return None };
             Some((r.at?, holder.place()?, &r.to_places))
-        }).flat_map(|(at, holder, places)| places.iter().map(move |p| (at, p.clone(), holder.clone()))).collect()
+        }).flat_map(|(at, holder, places)| places.iter().map(move |p| (at, self.lent_part(p, holder).unwrap_or_else(|| p.clone()), holder.clone()))).collect()
+    }
+
+    /// The part of a lender its holder borrowed, where the arrow that lent it
+    /// left from: the loan goes back to there, not to the whole.
+    pub(crate) fn lent_part(&self, lender: &PlaceId, holder: &PlaceId) -> Option<PlaceId> {
+        self.arrows.iter().find_map(|a| match a {
+            Arrow::Borrow { lender: part, holder: h, .. } if h.place() == Some(holder) =>
+                part.place().filter(|p| *p != lender && crate::facts::left::is_part(p, lender) && self.column_places.contains(*p)).cloned(),
+            _ => None,
+        })
     }
 
     pub(crate) fn endpoint_column<'a>(&'a self, endpoint: &'a Endpoint) -> Option<&'a PlaceId> {

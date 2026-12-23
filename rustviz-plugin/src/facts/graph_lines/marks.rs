@@ -22,6 +22,7 @@ pub(super) struct Meaning {
     /// Per column: its places, and the event of each of its marks. (A call
     /// that never returns is a mark, but no event of a column.)
     pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>)>,
+    pub ways: Vec<super::through::Way>,
 }
 
 /// One column as the page draws it.
@@ -40,6 +41,10 @@ pub(crate) struct Dot {
     pub on: BTreeSet<Location>,
     /// What of that does something to the column.
     pub does: BTreeSet<Location>,
+    /// What of that gives the column its value, or prepares it.
+    pub gets: BTreeSet<Location>,
+    /// Where a loan of it ends.
+    pub back: BTreeSet<Location>,
 }
 
 /// What the page draws of one body.
@@ -48,6 +53,8 @@ pub(crate) struct Lines {
     pub columns: Vec<Shown>,
     /// The source row of each instruction.
     pub rows: std::collections::BTreeMap<Location, usize>,
+    /// The values that go from column to column through what has none.
+    pub ways: Vec<super::through::Way>,
 }
 
 impl Meaning {
@@ -106,12 +113,17 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
             let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope"), (Without::GuardReads, "guard")].into_iter()
                 .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
             let at = |n: usize| meaning.at.get(n).copied().flatten();
-            Dot { on: dot.nodes.iter().filter_map(|&n| at(n)).collect(), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),
+            let marked = |what: &[&str]| -> BTreeSet<Location> { dot.marks.iter().filter(|&&i| what.contains(&column.marks[i].what.as_str())).filter_map(|&i| at(column.marks[i].node)).collect() };
+            let all: BTreeSet<Location> = dot.nodes.iter().filter_map(|&n| at(n)).collect();
+            let mut gets = marked(&["init", "change"]);
+            // (A value that is made here, but goes into its whole further down.)
+            if d.pieces.iter().any(|p| p.from == dot.node && p.state == "soon") { gets.extend(&all); }
+            Dot { on: all, gets, back: marked(&["back"]), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),
                 mark: mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without) }
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows }
+    Lines { columns, rows, ways: Vec::new() }
 }
 
 /// The list alone, where no page is drawn: each mark under a name of its own.

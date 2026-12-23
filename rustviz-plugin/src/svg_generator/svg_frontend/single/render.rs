@@ -61,7 +61,14 @@ pub(super) fn render_with(
         &rs.doers,
         &mut rs.rctx.contract,
     );
-    if crate::facts::graph_lines::enabled() { graph_page::settle(&mut arrows); }
+    if crate::facts::graph_lines::enabled() { 
+        let (bodies, display) = (rs.bodies, &rs.display);
+        graph_page::settle(&mut arrows, &|ix, at| {
+            let body = bodies.iter().find(|b| b.function.body.index == ix)?;
+            let rows: BTreeSet<usize> = at.iter().filter(|l| body.model.calls.contains_key(l)).filter_map(|l| body.graph.rows.get(l)).filter_map(|&r| display.get(&ModelRow(r))).map(|r| r.0).collect();
+            rows.last().copied().filter(|_| rows.len() == 1)
+        });
+    }
     if crate::text_oracle::v2::enabled() {
         staged_inputs::place(&mut rs, &mut arrows);
     }
@@ -77,7 +84,7 @@ pub(super) fn render_with(
         return (0, rs.width);
     }
     let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
-    if crate::facts::graph_lines::enabled() { graph_page::calls_between_calls(&mut rs, &arrows); } else {
+    if crate::facts::graph_lines::enabled() { graph_page::ways_out(&mut rs, &arrows); } else {
         let mut unplaced: Vec<Unplaced<'_>> = Vec::new();
         for body in rs.bodies {
             collect_body_margin_and_unhomed(&mut rs, body, &arrows, &mut logo_notes, &mut unplaced);

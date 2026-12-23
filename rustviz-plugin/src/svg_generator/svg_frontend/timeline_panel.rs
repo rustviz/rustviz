@@ -177,6 +177,8 @@ impl DotLayer {
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
         let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), signs: self.call_spots.iter().map(|&p| at(p)).collect(), ..Default::default() };
+        // (A call's ƒ away from its value's dot.)
+        scene.signs.extend(between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)));
         let mut sides = Vec::new();
         for it in &items {
             let y = it.y as f64;
@@ -214,6 +216,24 @@ impl DotLayer {
         self.lanes.routes = laid.routes.into_iter().collect();
         self.lanes.lay_gutter(items, signs);
         (laid.extra, laid.taken)
+    }
+}
+
+impl ArrowPass {
+    /// Whether a call's ƒ is on another row than the dot its value goes to.
+    fn sign_apart(&self, id: usize, row: usize, dot: i64) -> bool {
+        crate::facts::graph_lines::enabled() && get_y_axis_pos(row) < dot && (dot - get_y_axis_pos(row)) % LINE_SPACE == 0 && self.end_ys.keys().any(|k| k.0 == id)
+    }
+}
+
+impl DotLayer {
+    /// Puts a call's ƒ on its own row, beside the column its value goes to
+    /// further down: on the first place no line or dot is on.
+    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) {
+        let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
+            || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
+        let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).find(|&x| !taken(x)).unwrap_or(dot.0 - 40);
+        self.lanes.ends.insert(key, (dot, (x, y), y));
     }
 }
 
@@ -3901,6 +3921,23 @@ fn render_generic_arrow(
             let y1 = column_event_y(to_variable.hash(), id, *line_number, &ctx.arrows);
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
+            if ctx.arrows.sign_apart(id, *line_number, y1) {
+                let key = (id, *line_number);
+                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); }
+                let (Some(&(_, (x, y), _)), Some(route)) = (dots.lanes.ends.get(&key), dots.lanes.routes.get(&key).cloned()) else { return };
+                draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
+                let sign = FunctionLogoData {
+                    x: x - 5, y: y + 5, hash: from_function.hash.to_owned() as u64,
+                    title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(hover_messages::function_logo_title(from_function), id)),
+                    rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
+                        .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
+                        .identity(&ctx.arrows.arrow_identity(id)).stmts(&ctx.arrows.logo_stmts(id), ctx.contract.enabled())),
+                };
+                let ink = registry.render("function_logo_template", &sign).unwrap();
+                let entry = ensure_owner_entry(output, if to_timeline.is_struct_group { to_timeline.owner as i64 } else { -1 });
+                if to_timeline.is_struct_group && to_timeline.is_member { &mut entry.1 } else { &mut entry.0 }.dots.push_str(&ink);
+                return;
+            }
             let clearance = if head_lands_on_call_icon(&(x1 as f64, y1 as f64), dots) {
                 CALL_ICON_CLEARANCE as i64
             } else {
