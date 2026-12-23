@@ -18,6 +18,7 @@
 //! directory): `NAME.graph` (the input of `lines`), `NAME.lines` and
 //! `NAME.svg` per body.
 mod barred;
+mod carried;
 mod collect;
 pub(crate) mod ends;
 pub(crate) mod marks;
