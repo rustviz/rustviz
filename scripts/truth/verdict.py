@@ -88,12 +88,13 @@ class Program:
     def find(self, body, label, line, decl=None):
         """The places a label means there: (places, reason if none)."""
         at = getattr(label, "place", None)
-        if at and re.match(r"(?:what|the (?:value|field)) ", label) and at[1]:
+        deep = at and re.match(r"\(([A-Za-z_][\w.]*(?: from L\d+)?) as \w+\)[\w.]*$", label)
+        if at and at[1] and (deep or re.match(r"(?:what|the (?:value|field)) ", label)):
             # ("the value inside o", "what r points to": the page's own steps, if its root has the name the words say)
             want = [e for e in at[1] if e]
-            root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|value|field \w+|of|inside|points? to|from L\d+)\b", " ", label))
+            root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|value|field \w+|of|inside|points? to|from L\d+)\b", " ", deep[1] if deep else label))
             got = [q for qs in body.by_name.values() for q in qs if q[0] == at[0] and fits([e for e in q[1] if not e.startswith("@")], want)]
-            held = re.match(r"the value inside ([A-Za-z_][\w.]*(?: from L\d+)?)$", label)
+            held = deep or re.match(r"the value inside ([A-Za-z_][\w.]*(?: from L\d+)?)$", label)
             if held and "." in held[1]:
                 # (The page numbers the fields, rustc's code names them: the words say which.)
                 base = self.find(body, held[1], line, decl)[0]
@@ -208,7 +209,8 @@ class Program:
             elif st["k"] == "drop" and st["replace"]: pass      # (an old value goes: no scope ends)
             elif st["k"] in ("dead", "drop"):
                 end = src.offset(st["s"][2], st["s"][3])
-                out[at].add((away[0] if away[0] and (away[1] < 0 or end <= away[1] + 1) else st["s"][2], away[2]))
+                # (`loop { if c { … } break; }`: what the `if` ends, ends before the `break`.)
+                out[at].add((away[0] if away[0] and st["s"][2] >= away[0] and (away[1] < 0 or end <= away[1] + 1) else st["s"][2], away[2]))
             elif st["k"] not in ("nop", "live", "fake", "switch", "assert", "return", "unreachable"):
                 o, self.word = self.off(body, at), None
                 word = re.match(r"(continue|break)\b", src.clean[o:])
@@ -655,6 +657,8 @@ class Judge:
             if not ls and behind_shared(body, ps): return Answer(OPEN, "a borrow behind a shared reference: rustc keeps no loan for it")
             if not ls: return Answer(NO, f"no borrow of {x} is in force here", cause="state")
             right = ls & loans_of(body, ps, how)
+            # (`v.push(match o { … })`: rustc has the mutable borrow, but until `push` runs it counts as a shared one.)
+            if how == "immutably": right |= {l for l in ls if self.reserved(body, l, at)}
             if not right: return Answer(NO, f"{x} is borrowed {'mutably' if how == 'immutably' else 'immutably'}, not {how}", cause="how")
             if not by: continue
             tests = self.named(body, by, line)
@@ -680,6 +684,14 @@ class Judge:
                 if t not in met and len(xs) > 1 and len(tests) > 1: continue      # ("a and b are borrowed by x and y")
                 if t not in met: return Answer(NO, f"{t} isn't used any more on any path here", cause="ended") if self.over(body, t, line, at) else Answer(NO, f"{t} holds no borrow of {x} on any path here", cause="holder")
         return Answer(OK)
+
+    @staticmethod
+    def reserved(body, l, ats):
+        """A borrow of two phases that no point of `ats` has seen at work yet."""
+        act = body.loans[l].get("active")
+        if not act or body.loans[l]["kind"] != "mut": return False
+        ats, act = [at for at in ats if l in body.loans_before().get(at, ())], tuple(act)
+        return bool(ats) and all(at[0] == act[0] and at[1] <= act[1] or at[0] != act[0] and l in body.loans_before().get((act[0], 0), ()) for at in ats)
 
     def part(self, body, ps, qs):
         """The types tell a reference to a part: `&i32` isn't a reference to a Vec."""

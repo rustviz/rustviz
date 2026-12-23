@@ -577,6 +577,8 @@ class Moves:
         for at in ats:
             away = {s for l, s in self.p.exits(body).get(at, ()) if l == line} if line else set()
             if not away: out |= body.fates(p).get(at, set()); continue
+            body.fates(p)
+            away = away - body._flow["never", tup(p)] or away      # (`let r = Ok(s)`: no program comes from its `Err` arm)
             seen, todo = set(), [(s, x) for s in away for x in body.fates(p).get(s, ())]
             while todo:
                 x = q, s = todo.pop()

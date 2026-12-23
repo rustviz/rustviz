@@ -392,26 +392,35 @@ class Body:
         entry, out, start = collections.defaultdict(set), collections.defaultdict(set), None
         todo = [(0, s, frozenset()) for s in plain.get((0, 0), ())]
         entry[0] = {(s, v) for _, s, v in todo}
-        while todo:
+        shut, sure = [], None       # edges the known variant rules out; the points programs come to
+        while todo or shut:
+            if not todo:
+                # (`let o = Some(s); let Some(x) = o else { return };`: what is told of the `else` is told as if a program came there.)
+                if sure is None: sure = {at for at, ss in out.items() if ss}
+                b, n, s, v, k = shut.pop()
+                if not entry[n]: v = frozenset(e for e in v if e[0] != k[0]) | {k}; entry[n].add((s, v)); todo.append((n, s, v))
+                continue
             b, s, v = todo.pop()
             for i, st in enumerate(self.steps(b)):
-                now = plain.get((b, i), set())
-                out[b, i].add((*s, v))
+                if sure is None or (b, i) not in sure: out[b, i].add((*s, v))
                 s2 = self._fate(s, st, (b, i), x)
                 to = tup(st["to"]) if st.get("to") else None
                 if to and prefix(to, x) or st["k"] in ("dead", "live") and st["l"] == x[0]: v = frozenset()
                 elif to and prefix(x, to): v = frozenset(k for k in v if not prefix((0, to[1][len(x[1]):]), (0, k[0])))
+                # (`let m = o.as_mut()`: through a mutable borrow it can become another variant.)
+                if st["k"] == "assign" and st["v"]["r"] in ("ref", "raw") and st["v"].get("kind") == "mut" and overlap(tup(st["v"]["p"]), x): v = frozenset()
                 if to and prefix(x, to) and st["k"] == "assign" and st["v"]["r"] == "agg" and st["v"]["what"].startswith("@"): v |= {(to[1][len(x[1]):], st["v"]["what"][1:])}
                 if s2[0] == "init" and s2[1]:      # (what moved out of `@Some` says which variant it is)
                     v |= {(r[:i], e[1:]) for m in s2[1] for r in [m[0][1][len(x[1]):]] for i, e in enumerate(r) if e.startswith("@")}
                 s = s2
-            out[b, len(self.steps(b))].add((*s, v))
+            if sure is None or (b, len(self.steps(b))) not in sure: out[b, len(self.steps(b))].add((*s, v))
             for n in self.edges(b):
                 w = v
                 if b in tests and tests[b][1].get(n):
-                    if any(k == tests[b][0] and n2 != tests[b][1][n] for k, n2 in v): continue      # (no program takes this edge on this way)
+                    if any(k == tests[b][0] and n2 != tests[b][1][n] for k, n2 in v): shut.append((b, n, s, v, (tests[b][0], tests[b][1][n]))); continue      # (no program takes this edge on this way)
                     w = v | {(tests[b][0], tests[b][1][n])}
                 if (s, w) not in entry[n]: entry[n].add((s, w)); todo.append((n, s, w))
+        self._flow["never", x] = set() if sure is None else {at for at, ss in out.items() if ss} - sure
         self._flow[key] = out
         return out
 
