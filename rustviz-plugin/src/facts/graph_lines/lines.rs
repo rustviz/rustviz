@@ -396,7 +396,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let held: BTreeSet<usize> = u.edges.iter().zip(&states).filter(|(_, s)| *s != NOTHING).flat_map(|(e, _)| [e.0, e.1]).collect();
     // (What a loop's test does is told where it is written, not again at the
     // loop's end.)
-    let again = |n: usize| u.kinds[n].1 == Kind::Silent && g.nodes[u.nodes[n].0].kind != Kind::Silent;
+    let again = |n: usize| u.copies.contains(&n);
     let mut of: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (i, m) in c.marks.iter().enumerate().filter(|(_, m)| known.contains(&m.node)) {
         // (Not the entry, which only stands for the way in.)

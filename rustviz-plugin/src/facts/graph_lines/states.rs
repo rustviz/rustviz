@@ -8,7 +8,7 @@ use crate::facts::graph::View;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Operand, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 use rustc_mir_dataflow::move_paths::MoveData;
 use rustc_mir_dataflow::Analysis;
@@ -101,7 +101,31 @@ impl Guards {
     }
 }
 
-struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, found: Vec<Access> }
+/// The references no one named, each with the one place it is made from. What
+/// is reached through one is that place. (`match &self.from { File(p) => .. }`
+/// borrows from `self.from` in the arm, through the reference it tests.)
+fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceId> {
+    let mut made: BTreeMap<Local, Vec<Option<PlaceId>>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for s in &data.statements {
+            let StatementKind::Assign(a) = &s.kind else { continue };
+            let Some(l) = a.0.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count && l != RETURN_PLACE) else { continue };
+            made.entry(l).or_default().push(match &a.1 {
+                Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => Some(PlaceId::new(tcx, *p)),
+                Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if a.0.ty(body, tcx).ty.is_ref() => {
+                    let mut p = PlaceId::new(tcx, *p);
+                    p.projection.push(EndProjection::Deref);
+                    Some(p)
+                }
+                _ => None,
+            });
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind { if let Some(l) = destination.as_local() { made.entry(l).or_default().push(None); } }
+    }
+    made.into_iter().filter_map(|(l, m)| match m.as_slice() { [Some(p)] => Some((l, p.clone())), _ => None }).collect()
+}
+
+struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, unnamed: BTreeMap<Local, PlaceId>, found: Vec<Access> }
 
 impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
     fn visit_statement(&mut self, s: &Statement<'tcx>, at: Location) {
@@ -126,6 +150,11 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
         };
         if let Some(act) = act {
             let mut place = PlaceId::new(self.tcx, *place);
+            while let (Some(from), Some(EndProjection::Deref)) = (self.unnamed.get(&place.local), place.projection.first()) {
+                let mut whole = from.clone();
+                whole.projection.extend(place.projection.drain(1..));
+                place = whole;
+            }
             // (What a guard reads through its name for a binding is the binding.)
             if let (Some(&of), Some(EndProjection::Deref)) = (self.guards.names.get(&place.local), place.projection.first()) {
                 place = PlaceId { local: of, projection: place.projection.split_off(1) };
@@ -140,7 +169,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
 
 /// Every place the body's code touches, exactly.
 pub(super) fn accesses<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, guards: &Guards) -> Vec<Access> {
-    let mut out = Accesses { tcx, body, guards, found: Vec::new() };
+    let mut out = Accesses { tcx, body, guards, unnamed: unnamed(tcx, body), found: Vec::new() };
     for (b, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { out.visit_basic_block_data(b, data); }
     out.found
 }

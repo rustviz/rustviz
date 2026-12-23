@@ -5911,6 +5911,9 @@ struct UnhomedResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DotColumn(PlaceIx, u64);
 
+/// The dots a point of the MIR does something at, per column.
+type Doers = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), Vec<(rustc_middle::mir::Location, i64, i64)>>;
+
 type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>;
 
 /// The MIR instruction a site observes or acts at.
@@ -7089,9 +7092,10 @@ fn model_arrow_events(
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: &SiteDots,
+    doers: &Doers,
     contract: &mut contract::ContractState,
 ) -> ModelArrows {
-    arrows::model_arrow_events(bodies, vd, body_cols, y_of, col_dots, site_dots, contract)
+    arrows::model_arrow_events(bodies, vd, body_cols, y_of, col_dots, site_dots, doers, contract)
 }
 
 /// Book c10_06 (walkthrough item 4): `if x.len() > y.len() { x } else { y }`

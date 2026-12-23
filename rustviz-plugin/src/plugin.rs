@@ -364,7 +364,7 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       if crate::facts::graph_lines::enabled() {
-        single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &|b| single_body.required_arms.get(&b).into_iter()
+        single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &single_body.model.loan_ends(), &|b| single_body.required_arms.get(&b).into_iter()
           .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(), &drawing_columns);
         graph_marks.add(crate::facts::graph_lines::marks::list(&single_body.graph.columns));
       }
