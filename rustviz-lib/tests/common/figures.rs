@@ -145,7 +145,9 @@ pub fn page(src: &str) -> Page {
 
 /// (Rendered with `RV_CLAIMS=1`.)
 pub fn page_of(rv: &Rustviz) -> Page {
-    Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims: rv.claims().cloned().unwrap_or_default() }
+    let mut claims = rv.claims().cloned().unwrap_or_default();
+    super::facts::rooted(&mut claims);
+    Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims }
 }
 
 /// Whether a mark's text states the fact. (`mark`: as in the tables; empty:
@@ -359,8 +361,8 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         }),
         Notch(var, line) => on("dot", var, line).iter().any(|m| m.notch || m.drop),
         NoNotch(var, line) => {
-            // (No dot at all: the line ended before, nothing is dropped.)
-            !on("dot", var, line).iter().any(|m| m.notch || m.drop)
+            // (No dot at all: the line ended before, nothing is dropped. Hollow: on some of the ways only.)
+            !on("dot", var, line).iter().any(|m| m.drop)
         }
         Leads(var, a, b) => geo.path_leads(var, &a.to_string(), &b.to_string()),
         Forks(var, a, b) => geo.path_changes_lane(var, &a.to_string(), &b.to_string()),

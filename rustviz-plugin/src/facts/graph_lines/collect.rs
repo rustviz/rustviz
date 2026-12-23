@@ -423,21 +423,16 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 for j in g.tails.iter().filter(|t| t.0 == node).map(|t| t.1).collect::<BTreeSet<_>>() { marks.push(Mark { node, what: finds(j).to_owned(), exit: Some(g.nodes[j].row) }); }
             }
         }
-        // (A call that never comes back ends the path with what it holds. A
-        // panic drops that on its way out. The way out of a failed `assert!`
-        // isn't told.)
+        // (A call that never comes back ends the path with what it holds: no
+        // sign, a panic drops that on its way out. The way out of a failed
+        // `assert!` isn't told.)
         for &bb in runs.iter().filter(|&&bb| View::RuntimeNormal.successors(body, bb).is_empty()) {
-            let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
+            if !matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) { continue; }
+            let node = at[&body.terminator_loc(bb)];
             let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
-            if asserts { let n = at[&body.terminator_loc(bb)]; if !g.fails.contains(&n) { g.fails.push(n); } continue; }
-            let l = body.terminator_loc(bb);
-            let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
-            mark("never");
-            if !needs_drop || crate::facts::callee_divergence(tcx, func) != Some(crate::facts::Divergence::Panics) { continue; }
-            if let Some((_, whole)) = facts.diverging_scope.get(&l).into_iter().flatten().find(|(p, _)| column.iter().any(|c| is_part(c, p))) {
-                mark(if *whole { "drop" } else { "drop-if" });
-            }
+            if asserts { if !g.fails.contains(&node) { g.fails.push(node); } continue; }
+            marks.push(Mark { node, what: "never".to_owned(), exit: None });
         }
         // Which event each mark is, by the compiler's identity: what the facts
         // have at its point, on its place or a part of one of them.

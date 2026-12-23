@@ -736,9 +736,13 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
         .map(|n| (n, Falls::Never, into(n).any(|(x, s)| group[x.0] != dot && has(s)))));
     let mut been: BTreeSet<(usize, Falls, bool)> = BTreeSet::new();
     let (mut on, mut end): (BTreeSet<Falls>, BTreeSet<Falls>) = Default::default();
+    // (Its scope ends here too on a way where it moved out further up and its
+    // line ended there: nothing is left to drop on that one.)
+    let left = |n: usize| n != 0 && u.nodes[n].1.is_none() && c.marks.iter().any(|m| m.node == u.nodes[n].0 && m.what == "scope" && m.exit.is_none());
     while let Some((n, so_far, held)) = work.pop() {
         if !been.insert((n, so_far, held)) { continue; }
         let now = so_far.max(here(n));
+        if !held && now == Falls::Never && left(n) { end.insert(now); }
         let mut any = false;
         for (x, s) in out(n) {
             any = true;
