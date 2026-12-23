@@ -153,7 +153,7 @@ impl Account<'_, '_> {
         let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
         if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
-        if above.iter().all(|(_, t)| t == now) { return None; }
+        if above.iter().all(|(_, t)| *t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
         let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
         if above.len() > 1 && !back { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
