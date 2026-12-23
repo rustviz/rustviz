@@ -355,7 +355,7 @@ impl<'a> Account<'a, '_> {
         if p.projection.is_empty() {
             if !ends.is_empty() { out.extend(self.over(p, &ends, line, m.falls)); }
             // (No statement ends the scope of a parameter without a destructor, or of a way that leaves.)
-            else if !self.needs_drop(p) && (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && !out.iter().any(|s| matches!(s.claim, Claim::Moves { .. } | Claim::CopiedToCaller { .. })) { out.extend(self.leaves_here(m, p, &me, line)); }
+            else if (!self.needs_drop(p) || (m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && self.jumps_out(p, line)) && (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && !out.iter().any(|s| matches!(s.claim, Claim::Moves { .. } | Claim::CopiedToCaller { .. })) { out.extend(self.leaves_here(m, p, &me, line)); }
         } else if !ends.is_empty() { out.extend(self.part_over(p, &me, self.root(p), &ends, line, m.falls)); }
         // 28
         if m.without.contains(&Without::NeverReturns) { out.push(Claim::PathEnds.into()); }

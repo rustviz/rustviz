@@ -42,6 +42,11 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let above = lines(&|l| l.rows.is_some_and(|r| r.1 == row));
         let below = lines(&|l| l.rows.is_some_and(|r| r.0 == row));
         let said = a.quiet_text(m, m.column().unwrap(), &above.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>(), &below.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>());
+        // (Something leaves for another column here, and rustc has it on another row: what its arrow says.)
+        let said = if !said.is_empty() { said } else {
+            let leaves = |l: &Mark| l.kind == MarkKind::Arrow && l.body == m.body && l.on == m.on && l.rows.is_some_and(|r| r.0 == row || r.1 == row);
+            (0..marks.len()).filter(|&i| leaves(&marks[i])).map(|i| texts[i].clone()).find(|t| !t.is_empty()).unwrap_or_default()
+        };
         if super::why() && said.is_empty() && texts[n].is_empty() {
             let of = |l: &Vec<usize>| l.iter().map(|&i| (marks[i].state.map(|s| (s.shows, s.waits)), super::claim::print(&texts[i]))).collect::<Vec<_>>();
             eprintln!("ACCOUNT quiet {} {row:?} {:?} above {:?} below {:?}", m.column().map_or("", |c| c.label.as_str()), m.without, of(&above), of(&below));
