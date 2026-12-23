@@ -8,12 +8,11 @@ them, shrinks every failure to a small program and groups the failures so
 that one root cause is one bucket (#1218).
 
 It adds no checking code of its own. The checks are the ones every
-fixture already goes through on the pages users get:
-`rustviz-lib/tests/drawing.rs`, i.e. the rules of the drawing in
-`rustviz-lib/tests/common/invariants.rs`, `geometry.rs` and
-`well_formed.rs`, and
-`rustviz-lib/tests/pages.rs` (a mark without a text, a line or a drop its
-text contradicts; buckets `text-…`), pointed at the generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
+fixture already goes through: `rustviz-lib/tests/drawing.rs` (a page's
+marks, arrows and texts), `drawing_routes.rs` (what the page says, against
+rustc) and `pages.rs` (a mark without a text, a line or a drop its text
+contradicts; buckets `text-…`), pointed at the generated files with
+`RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
 A plugin panic comes back from that test as a failed snippet and is
 bucketed as `crash` by the panic's `file:line`.
 
@@ -48,11 +47,12 @@ Environment:
   found so far.
 - `PROGEN_JOBS`: how many `rustc`s at once (default: one per core).
 - `PROGEN_TEST_BIN`: a prebuilt `drawing` test binary, to skip the build
-  (`PROGEN_PAGES_BIN`: a prebuilt `pages` one).
+  (`PROGEN_ROUTES_BIN`: `drawing_routes`; `PROGEN_PAGES_BIN`: `pages`).
 
-A flaw of the drawing that is known (`rustviz-lib/tests/drawing_known.tsv`)
-shows up here too, in a bucket of its own: compare a bucket's check and
-smallest program with that list's causes first.
+A flaw that many programs share (`*` in
+`rustviz-lib/tests/page/known.tsv`) is left out. Another known one shows
+up here in a bucket of its own: compare a bucket's check and smallest
+program with that list's causes first.
 
 `progen.py gen --count N --seed S --out DIR` only writes programs, and
 `progen.py check DIR` runs the checks on a directory of `.rs` files (any

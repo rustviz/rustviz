@@ -7,13 +7,13 @@ failures by (check, signature). See README.md.
     progen.py gen --count N --seed S --out DIR     (just write programs)
     progen.py check DIR                             (checks on a dir of .rs)
 
-The checks are those of rustviz-lib/tests/drawing.rs (well-formed pages,
-ownership invariants, geometry, dots without a line) and of pages.rs (a mark
-without a text, a line or a drop that its text contradicts, a name no source
-has), on the pages users get. They run on our files through
-RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and other plugin
-errors come back as "programs the plugin failed on". Whether the texts are
-true is asked by scripts/text_truth.py (rustc is the judge).
+The checks are those of rustviz-lib/tests/drawing.rs (a page's marks,
+arrows and texts), drawing_routes.rs (what it says against rustc) and
+pages.rs (a mark without a text, a line or a drop that its text contradicts,
+a name no source has). They run on our files through RV_INVARIANTS_EXTRA /
+RV_INVARIANTS_ONLY; plugin panics and other plugin errors come back as
+"programs that could not be checked". Whether the texts are true is asked by
+scripts/text_truth.py (rustc is the judge).
 """
 import argparse
 import concurrent.futures as cf
@@ -71,7 +71,7 @@ def compiles(src, workdir):
 @functools.lru_cache(None)
 def test_binary(name="drawing"):
     """Build rustviz-lib's test binary `name` once; its path."""
-    exe = os.environ.get("PROGEN_TEST_BIN" if name == "drawing" else "PROGEN_PAGES_BIN")
+    exe = os.environ.get({"drawing": "PROGEN_TEST_BIN", "drawing_routes": "PROGEN_ROUTES_BIN"}.get(name, "PROGEN_PAGES_BIN"))
     if exe:
         return exe
     p = subprocess.run(["cargo", "test", "-p", "rustviz-lib", "--test", name, "--locked", "--no-run",
@@ -106,10 +106,10 @@ def norm_var(name, types):
     return ">".join(out)
 
 
-GEOMETRIC = {"line-starts-nowhere", "line-ends-nowhere", "line-through-fork", "arrows-overlap",
-             "marks-on-one-spot", "arrow-misses-target", "outside-figure", "fork-without-dot",
-             "heads-or-logos-overlap", "shaft-through-mark", "arrows-end-to-end", "arrow-across-dot", "arrow-along-leg",
-             "arrow-near-dot", "arrow-tail-in-dot", "dots-on-one-point", "hover-polygon"}
+# The rules of rustviz-lib/tests/page that ask of a page only where its marks are.
+GEOMETRIC = {"line-loose", "fork-without-dot", "lines-on-one-another", "dots-on-one-spot", "tick-loose", "bracket-loose",
+             "pointer-misses", "off-the-page", "wrong-height", "arrow-end-loose", "arrow-through-dot", "arrow-over-sign",
+             "arrow-along-line", "arrows-on-one-shaft", "arrows-read-as-one", "tick-in-the-way", "sign-covered", "names-overlap"}
 
 
 def signature(inv, what, types):
@@ -123,13 +123,8 @@ def signature(inv, what, types):
         return m.group(0) if m else what
     if inv in ("plugin-error", "timeout"):
         return re.sub(r"`[^`]*`|\d+", "_", what)[:100]
-    if inv == "invalid-state":
-        return " ".join(sorted({norm_var(m.group("var"), types) for m in ID.finditer(what)}))
     if inv == "text-gap":
         return re.sub(r"L\d+|\d+", "_", what)[:100]
-    if inv == "outside-figure":
-        m = re.search(r": (\w+) = ", what)
-        return m.group(1) if m else ""
     ids = []
     for m in ID.finditer(what):
         if inv in GEOMETRIC:
@@ -192,13 +187,26 @@ def parse_check_output(out, key=lambda n: n):
     return dict(found)
 
 
-def read_findings(path):
-    """(program, kind, message) per row of a DRAWING_FINDINGS file."""
+KNOWN = os.path.join(REPO, "rustviz-lib", "tests", "page", "known.tsv")
+
+
+def shared_flaws(path=KNOWN):
+    """The flaws that many programs have, as {(rule, mark)}: a program that
+    shows one says nothing new. (The mark `*`: whatever the rule finds.)"""
+    with open(path, encoding="utf-8") as f:
+        rows = [line.split("\t") for line in f if line.strip() and not line.startswith("#")]
+    return {(rule, mark) for rule, program, mark, *_ in rows if program == "*"}
+
+
+def read_findings(path, shared=()):
+    """(program, rule, message) per row of a DRAWING_FINDINGS file that isn't
+    a `shared` flaw."""
     with open(path, encoding="utf-8") as f:
         next(f)
         for line in f:
-            _, kind, program, _, message = line.rstrip("\n").split("\t")
-            yield program, kind, message
+            rule, program, mark, message = line.rstrip("\n").split("\t")
+            if (rule, mark) not in shared and (rule, "*") not in shared:
+                yield program, rule, "%s: %s" % (mark, message)
 
 
 def read_page_findings(path):
@@ -224,11 +232,13 @@ def run_checks(paths, exe, plugin_env, workdir):
     # the test names a file by its canonical path, without `.rs`
     copies = {os.path.join(d, os.path.basename(p))[:-3]: p[:-3] for p in paths}
     found = defaultdict(list)
-    # (Any one test of drawing.rs runs all its checks and writes all rows.)
-    tests = [(exe, "drawing_invariants_hold_on_v2", "DRAWING_FINDINGS", read_findings),
+    shared = shared_flaws()
+    drawn = lambda rows: read_findings(rows, shared)
+    tests = [(exe, "drawings_hold", "DRAWING_FINDINGS", drawn),
+             (test_binary("drawing_routes"), "drawings_say_what_rustc_does", "DRAWING_FINDINGS", drawn),
              (test_binary("pages"), "every_page_as_a_reader_gets_it", "PAGES_FINDINGS", read_page_findings)]
     for exe, test, var, read in tests:
-        rows = os.path.join(d, var.lower() + ".tsv")
+        rows = os.path.join(d, test + ".tsv")
         p = subprocess.run([exe, test, "--exact", "--nocapture", "--test-threads=1"],
                            env=dict(env, **{var: rows}), capture_output=True, text=True, cwd=REPO)
         out = p.stdout + p.stderr

@@ -5,8 +5,6 @@ pub mod facts;
 pub mod figures;
 pub mod fixtures;
 pub mod geometry;
-pub mod invariants;
-pub mod known;
 pub mod marks;
 pub mod oracle;
 pub mod svg;
