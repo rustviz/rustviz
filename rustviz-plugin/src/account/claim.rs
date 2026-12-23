@@ -56,11 +56,13 @@ pub(crate) struct Borrows {
     /// On some of the ways. `one`: on each way one of them.
     pub open: Vec<Name>,
     pub one: bool,
+    /// All of the open ones on the same ways.
+    pub together: bool,
 }
 impl std::fmt::Display for Borrows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Borrows { sure, open, one } = self;
-        let rest = if *one { format!("either {}", list(open, "or")) } else { list(open, "or") };
+        let Borrows { sure, open, one, together } = self;
+        let rest = if *one { format!("either {}", list(open, "or")) } else { list(open, if *together { "and" } else { "or" }) };
         match (sure.is_empty(), open.is_empty()) {
             (_, true) => write!(f, "borrows {}", list(sure, "and")),
             (true, _) if *one => write!(f, "borrows {rest}"),
@@ -100,6 +102,8 @@ impl std::fmt::Display for Until {
 pub(crate) enum Why {
     /// `anew`: the variable gets another value later.
     LastUse { of: Name, anew: bool },
+    /// Several had it to the end.
+    NoneUsed { of: Vec<Name> },
     NewValue { of: Name },
     NewUnused { of: Name },
     /// `old`: at a new value. `unsure`: only if it still has one.
@@ -112,6 +116,7 @@ pub(crate) enum Why {
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Why::NoneUsed { of } => write!(f, "{} aren’t used after this", list(of, "and")),
             Why::LastUse { of, anew: true } => write!(f, "{of} isn’t used again with this value"),
             Why::LastUse { of, anew: false } => write!(f, "{of} isn’t used after this"),
             Why::NewValue { of } => write!(f, "{of} gets a new value"),
@@ -178,23 +183,21 @@ pub(crate) enum Then {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Drops { Nothing, Value, Noun(String), With(Name) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum OldOne { Value, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
+pub(crate) enum OldOne { Value, ValueOf { what: Name }, WasEmpty, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
 /// What a place lacks on one way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Lacks { Value, MovedOut { line: Option<usize> }, Parts(Vec<Name>) }
 /// What is unclear about a place on the ways here together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Unclear { PartMoved, PartGone, AllOrPart, Nothing, MayHaveMoved, OnSomeWays }
-/// Who keeps a borrow on the rows beside a line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Held {
-    pub by: Vec<Name>,
-    /// No row at all: on some of them.
-    pub from: Option<usize>,
-    pub to: Option<usize>,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Sure { Is, MayStill }
+pub(crate) enum Sure { Is, /** By one, then another. */ InTurn, MayStill }
+/// Who has a borrow besides those who have it all along.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Held { pub by: Vec<Name>, pub on: Rows }
+/// On which rows: up to its last use there, or from the value on that brings it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Rows { All, Until(usize), From(usize), Between(usize, usize), Perhaps }
 /// How long a line's limits hold.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum While { Line(usize), LoopOn(usize), Loop, Dropped(Name), Used(Names), Open }
@@ -493,6 +496,8 @@ impl Claim {
             Claim::Old(o) => match o {
                 OldOne::Dropped => "The old one is dropped".into(),
                 OldOne::Value => "The old value is dropped".into(),
+                OldOne::ValueOf { what } => format!("The old value of {what} is dropped"),
+                OldOne::WasEmpty => "The old one was empty".into(),
                 OldOne::IfAny => "If it still had its old one, that is dropped".into(),
                 OldOne::Rest => "What was left of the old one is dropped".into(),
                 OldOne::MovedOut { line } => format!("The old one moved out{}, so there is nothing to drop", on(line)),
@@ -551,7 +556,7 @@ impl Claim {
 
             Claim::BorrowEnds { why, how, of, line: Some(l) } => {
                 let what = format!("he {} borrow{} of {} ended on L{l}", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and"));
-                match why { Some(Why::LastUse { of, anew }) => format!("{of} isn’t used {}after L{l}, so t{what}", if *anew { "with this value " } else { "" }), Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
+                match why { Some(Why::NoneUsed { of }) => format!("{} aren’t used after L{l}, so t{what}", list(of, "and")), Some(Why::LastUse { of, anew }) => format!("{of} isn’t used {}after L{l}, so t{what}", if *anew { "with this value " } else { "" }), Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
             }
             Claim::BorrowEnds { why, how, of, line: None } => {
                 let (s, v) = if of.len() == 1 { ("", "ends") } else { ("s", "end") };
@@ -620,16 +625,23 @@ impl Claim {
             },
             Claim::ClosureBorrows { what, how } => format!("The closure borrows {what} {}", how.adverb()),
             Claim::Borrowed { what, how, sure, by, more, reads } => {
-                let is = match sure { Sure::Is => if what.len() == 1 && !what[0].text.starts_with(|c: char| c.is_ascii_digit()) { "is" } else { "are" }, Sure::MayStill => "may still be" };
-                let who = if by.is_empty() { String::new() } else if *reads { format!(", and {by} {} this borrow", if by.of().len() == 1 { "keeps" } else { "keep" }) } else { format!(" by {by}") };
+                let is = match sure { Sure::Is | Sure::InTurn => if what.len() == 1 && !what[0].text.starts_with(|c: char| c.is_ascii_digit()) { "is" } else { "are" }, Sure::MayStill => "may still be" };
+                let who = if by.is_empty() { String::new() } else if *reads { format!(", and {by} {} this borrow", if by.of().len() == 1 { "keeps" } else { "keep" }) } else { format!(" {}by {by}", if *sure == Sure::InTurn { "in turn " } else { "" }) };
                 let also = if by.is_empty() { "" } else { "also " };
-                let more = list(&more.iter().map(|Held { by, from, to }| (list(by, "and"), from, to)).map(|(by, from, to)| match (from, to) {
-                    (None, Some(b)) => format!("until L{b} {also}by {by}"),
-                    (Some(a), None) => format!("from L{a} on {also}by {by}"),
-                    (Some(a), Some(b)) => format!("from L{a} to L{b} {also}by {by}"),
-                    (None, None) => format!("on some of these lines {also}by {by}"),
-                }).collect::<Vec<_>>(), "and");
-                format!("{} {is} borrowed {}{who}{}{more}", list(what, "and"), how.adverb(), if more.is_empty() { "" } else if by.is_empty() { " " } else { ", " })
+                let say = |h: &Held| { let by = list(&h.by, "and"); match h.on {
+                    Rows::All => format!("{also}by {by}"),
+                    Rows::Until(b) => format!("until L{b} {also}by {by}"),
+                    Rows::From(a) => format!("from L{a} on {also}by {by}"),
+                    Rows::Between(a, b) => format!("from L{a} to L{b} {also}by {by}"),
+                    Rows::Perhaps => format!("perhaps {also}by {by}"),
+                } };
+                // ("Until L6" isn't about who perhaps has it: a part of its own.)
+                let (open, sure): (Vec<&Held>, Vec<&Held>) = more.iter().partition(|h| h.on == Rows::Perhaps);
+                let mut parts: Vec<String> = Some(list(&sure.into_iter().map(say).collect::<Vec<_>>(), "and")).filter(|t| !t.is_empty()).into_iter().collect();
+                let and = if parts.is_empty() { "" } else { "and " };
+                parts.extend(open.into_iter().map(|h| format!("{and}{}", say(h))));
+                let more = if parts.is_empty() { String::new() } else { format!("{}{}", if by.is_empty() { " " } else { ", " }, parts.join(", ")) };
+                format!("{} {is} borrowed {}{who}{more}", list(what, "and"), how.adverb())
             }
             Claim::Reserved { what } => format!("Until the call starts, you can still read {what}"),
             Claim::Restricted { what, during, limits, either } => {
@@ -793,9 +805,8 @@ mod tests {
         let is = |sure, by| Claim::Borrowed { what: vec![n("v")], how: How::Shared, sure, by, more: vec![], reads: false }.long();
         assert_eq!(is(Sure::Is, Names::All(vec![n("a"), n("b")])), "v is borrowed immutably by a and b");
         assert_eq!(is(Sure::MayStill, Names::One(vec![n("a"), n("b")])), "v may still be borrowed immutably by a or b");
-        let more = Held { by: vec![n("c")], from: Some(4), to: None };
-        assert_eq!(Claim::Borrowed { what: vec![n("v")], how: How::Mutable, sure: Sure::Is, by: Names::All(vec![n("a")]), more: vec![more], reads: false }.long(),
-            "v is borrowed mutably by a, from L4 on also by c");
+        assert_eq!(Claim::Borrowed { what: vec![n("v")], how: How::Mutable, sure: Sure::Is, by: Names::All(vec![n("a")]), more: vec![Held { by: vec![n("c")], on: Rows::Until(4) }], reads: false }.long(),
+            "v is borrowed mutably by a, until L4 also by c");
     }
 
     #[test]

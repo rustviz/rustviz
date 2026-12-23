@@ -31,7 +31,9 @@ impl Account<'_, '_> {
     /// more ways once, each with the ways it holds on.
     fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize) -> Text {
         let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
-        for (e, s) in items {
+        for (e, mut s) in items {
+            // (On a mark further down: it has happened up there.)
+            if let Said::End { line: at @ None, .. } = &mut s { if e.row < line && !self.exhausted(e.ev) && (!self.loop_begins(e.row) || self.made_on_its_row(e)) { *at = self.line(e.row); } }
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
         // A borrow that ends on every way over the row, on each for its own
@@ -73,6 +75,7 @@ impl Account<'_, '_> {
                 }
             }
             // ("After the last pass" says the reason already.)
+            if let (Said::End { line, .. }, Fact::BorrowEnd { loan, .. }) = (&mut s, &es[0].ev.fact) { if head.starts_with("After the ") && self.loan(*loan).is_some_and(|l| self.for_a_loop(l)) { *line = None; } }
             if let Said::End { why, .. } = &mut s { if head.starts_with("After the ") && *why == Some(super::claim::Why::LoopOver) { *why = None; } }
             told.push((head, s));
         }
@@ -162,7 +165,7 @@ impl<'a> Account<'a, '_> {
         match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => { let (l, n) = self.edge(from, to); if n.is_some() { (l, n) } else { (from, None) } } }
     }
     /// (An edge can also lead to the next statement of the same block.)
-    fn edge(&self, from: Location, to: Location) -> Spot {
+    pub(super) fn edge(&self, from: Location, to: Location) -> Spot {
         if from.statement_index < self.body[from.block].statements.len() { (to, None) } else { (from, Some(to.block)) }
     }
     /// Several variables of one name can share a column: the one declared last.
@@ -276,6 +279,8 @@ impl<'a> Account<'a, '_> {
         // arm's way, wherever the next piece begins.)
         let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
         let guarded = leg.is_some_and(|l| self.guard_below(l.branch, l.index, line));
+        // (Between the parts of a condition: behind what the last one above has done.)
+        let between = leg.and_then(|l| self.between_tests(l.branch, l.index, line));
         let entered = |s: &Spot| guarded || leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         // (An end on a loop's way out lies behind the loop.)
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
@@ -338,6 +343,8 @@ impl<'a> Account<'a, '_> {
                 (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
             }
         };
+        // (On the last row of a loop: where the way leaves it.)
+        let near = best.filter(|b| leg.is_none() && b.0 < line).and_then(|_| self.loop_exit(line, &ends)).filter(|x| self.goes_on(near, x.0, &backs)).unwrap_or(near);
         // (The points of the row where this piece ends belong to the next one.)
         let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.iter().filter(|c| c.row > line && c.row <= to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
         let (short, far) = (self.behind_row(near, line, to, leg, column, &stop), self.behind_row(near, line, to, leg, column, &[]));
@@ -361,7 +368,7 @@ impl<'a> Account<'a, '_> {
             let edges: Vec<Spot> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == l.branch) && s.arm == Some(l.index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
             if !edges.is_empty() { sides = edges.into_iter().flat_map(|e| [self.behind_row(e, line, to, leg, column, &[]), e]).collect(); }
         }
-        let spot = if short == far && start.is_none() && leg.is_none() {
+        let spot = if let Some(b) = between { b } else if short == far && start.is_none() && leg.is_none() {
             // (The end of a temporary's borrow can come after all the row's code.)
             if shown(&short) { short } else { self.further_on(short, &ends, &mut |s| shown(s)).unwrap_or(short) }
         } else {
@@ -468,8 +475,9 @@ impl Account<'_, '_> {
             && at.is_some_and(|s| matches!(self.content(p, s, line), Some(super::ways::Told::One(super::ways::Content::Has)))) {
             return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
         }
-        let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
-        if let Some(when) = self.of_its_way(m, p, name, line, end, state, &claims) {
+        let mut claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) && !self.surely_unused(p, line, end, !m.path.arms.is_empty()) { claims = self.plainly(p).unwrap_or_default(); }
+        if let Some(when) = self.of_its_way(at, m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
         }
         if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
@@ -511,7 +519,7 @@ impl Account<'_, '_> {
     /// A lane's text that isn't true on the ways beside it, where the reader
     /// can't see whose lane it is: the way it holds on (`None`: it has no
     /// short name). Nothing if the text needs none.
-    fn of_its_way(&self, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: Option<&State>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
+    fn of_its_way(&self, spot: Option<Spot>, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: Option<&State>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
         if !matches!(m.kind, MarkKind::Line { beside: true }) || claims.is_empty() { return None; }
         // (These say already on which ways.)
         if claims.iter().any(|c| matches!(c, Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::When { .. })) { return None; }
@@ -527,7 +535,7 @@ impl Account<'_, '_> {
         });
         if same { return None; }
         let at = self.facts.switches.iter().find(|s| s.branch == Some(branch) && s.arm == Some(own.index)).map(|s| s.edge.switch)?;
-        let name = self.so_far(branch, own.index, line).unwrap_or_else(|| self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at));
+        let name = self.so_far(branch, own.index, line).or_else(|| self.one_way_in(branch, own.index, spot?, line)).unwrap_or_else(|| self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at));
         // (Inside a loop every line is one pass's.)
         if name.as_ref().is_some_and(|n| n.starts_with("On ")) { return None; }
         Some(name.map(super::ways::Case))
