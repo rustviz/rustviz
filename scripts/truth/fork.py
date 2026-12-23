@@ -217,7 +217,7 @@ def ways(prog, body, head, line, own=None):
         return [whole(x, m[1] == "true") for x in near_[:3]]
     m = re.fullmatch(r"when the guard lets it through", h)
     if m: return [_guarded(x, i, True) for x in here for i, a in enumerate(x.arms) if a[2] and row(a[0]) <= line <= row(a[2][1])]
-    m = re.fullmatch(r"when the loop on L(\d+) (runs|doesn’t run)|on (the first|a later) pass|for the first time", h)
+    m = re.fullmatch(r"when the loop(?: on L(\d+))? (runs|doesn’t run)|on (the first|a later) pass|for the first time", h)
     if m:
         loops = [x for x in here if x.kind in ("for", "while", "loop") and (not m[1] or row(x.at) == int(m[1]))]
         loops.sort(key=lambda x: (not (row(x.at) <= line <= row(x.end - 1)), -x.at))
@@ -271,7 +271,7 @@ def ways(prog, body, head, line, own=None):
             if m[2] and row(x.at) != int(m[2]) and not any(row(a[0]) == int(m[2]) for a in x.arms): continue
             picks = {i for i, a in enumerate(x.arms) if same(m[1], a[1]) or same(m[1], src.text[a[0]:a[3][0]].rsplit("=>", 1)[0])}
             if not picks:
-                parts = re.split(r", (?:and )?| and ", m[1])
+                parts = re.split(r", (?:and |or )?| and | or ", m[1])
                 got = [{i for i, a in enumerate(x.arms) if same(p, a[1])} for p in parts]
                 if all(got): picks = set().union(*got)
             if m[2] and len(picks) > 1 and " and " not in m[1]: picks = {i for i in picks if row(x.arms[i][0]) == int(m[2])} or picks

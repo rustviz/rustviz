@@ -968,6 +968,12 @@ class Judge:
         on every way without it."""
         heads = heads or c.heads
         if len(heads) > 1: return Answer(OPEN, "two conditions in one sentence")
+        if re.fullmatch(r"On (some of the paths here|this path|one of them)", heads[0], re.I):
+            # (Which ways isn't said: true if one of them does it. "No" only if none does.)
+            a = tell(c.bare(), body)
+            if a.v == NO and a.cause == "paths": return Answer(OK, "", a.way)
+            if a.v == NO and (c.form == "never" or a.cause not in ("act", "type", "how", "dest")): return Answer(OPEN, f"which way is meant isn't said: {a.why}")
+            return a
         found = fork.ways(self.p, body, heads[0], line)
         if not found: return Answer(OPEN, f"the source has no such test: {heads[0]}")
         best = None
