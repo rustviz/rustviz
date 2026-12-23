@@ -185,6 +185,10 @@ def main():
     if a.group:
         rows.sort(key=lambda r: a.group.index(r[1]))
     rows = rows[:a.limit]
+    # (rustc fails on a missing file as on a wrong program: `rejected`.)
+    missing = [r[0] for r in rows if not (a.index.parent / r[3]).exists()]
+    if missing:
+        sys.exit(f'{len(missing)} programs of the index have no file, e.g. {missing[0]}')
     procs, lock, start, counts = Procs(a.mem * 1024 * 1.25, a.cpu), threading.Lock(), time.monotonic(), {}
 
     def one(row):
