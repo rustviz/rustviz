@@ -30,7 +30,7 @@
 use crate::facts::draw_model::{BranchId, Leg};
 use super::{ArmId, CellRef, EffectId, EffectSlot};
 use crate::facts::flow::DefKind;
-use crate::facts::{SegmentPoint, PlaceId};
+use crate::facts::{SegmentPoint, PlaceId, SourceArm};
 use rustc_middle::mir::Location;
 use serde::Serialize;
 use rustc_data_structures::fx::FxHashMap;
@@ -220,6 +220,8 @@ pub(crate) struct SiteArena {
     #[serde(skip)]
     place_index: BTreeMap<Vec<PlaceId>, PlaceIx>,
     #[serde(skip)]
+    sample_routes: FxHashMap<usize, (Leg, RouteId)>,
+    #[serde(skip)]
     route_index: BTreeMap<Route, RouteId>,
     #[serde(skip)]
     site_index: FxHashMap<(PlaceIx, SiteOrigin, RouteId, usize), SiteId>,
@@ -255,6 +257,15 @@ impl SiteArena {
         let id = RouteId(self.routes.len() as u32);
         self.routes.push(route.clone());
         self.route_index.insert(route, id);
+        id
+    }
+
+    /// The route of a sample on this drawn leg: nearly every place asks for
+    /// the same.
+    pub(crate) fn route_of(&mut self, sample: usize, raw: &[SourceArm], drawn: &Leg) -> RouteId {
+        if let Some((_, id)) = self.sample_routes.get(&sample).filter(|(leg, _)| leg == drawn) { return *id; }
+        let id = self.route(raw.iter().map(super::arm_id).collect(), drawn);
+        self.sample_routes.insert(sample, (drawn.clone(), id));
         id
     }
 

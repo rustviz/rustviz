@@ -80,6 +80,10 @@ pub(super) struct SampleRows {
     /// Per loop arm that goes on after the loop, the last row of the loop,
     /// unless the arm's own code is above it.
     ends: Vec<(SourceArm, usize)>,
+    /// Each sample's leg, for a place that outlives the loops around it.
+    legs: Vec<Vec<SourceArm>>,
+    /// The exits on whose paths a sample is. (`None`: on the way that goes on.)
+    exits: BTreeMap<usize, Vec<Option<exits::ExitId>>>,
 }
 impl SampleRows {
     fn new(i: &PlaceInput<'_>) -> Self {
@@ -127,7 +131,11 @@ impl SampleRows {
             .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
         let ends = i.all_continuations.iter().filter(|arm| i.loop_branches.contains(&arm.branch))
             .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
-        SampleRows { least, entries, tests, ends }
+        let legs = samples.iter().enumerate().map(|(index, sample)|
+            canonical_sample_leg(sample, index, i.all_continuations, i.resumes, i.exit_paths, i.nesting, i.after_join, &i.routes.in_arm)).collect();
+        let mut exits: BTreeMap<usize, Vec<Option<exits::ExitId>>> = BTreeMap::new();
+        for r in &i.routes.routed { exits.entry(r.sample).or_default().push(r.exit); }
+        SampleRows { least, entries, tests, ends, legs, exits }
     }
 }
 
@@ -218,7 +226,7 @@ impl<'a> PlaceCtx<'a> {
         if i.routes.exit_points.is_empty() { return false; }
         let SampleLayout { input, output, .. } = self.layout[index];
         if input.into_iter().chain(output).any(|c| Drawn::of(c.cell).has_value()) { return false; }
-        let mut exits = i.routes.routed.iter().filter(|r| r.sample == index).map(|r| r.exit).peekable();
+        let mut exits = self.shared.exits.get(&index).into_iter().flatten().copied().peekable();
         exits.peek().is_some() && exits.all(|e| e.is_some_and(|e| i.routes.exit_points.iter().any(|x| x.id == e && x.row > row)))
     }
 
@@ -406,7 +414,8 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         if p.above_its_exits(index, row) { continue; }
         // The leg as the place's timeline sees it: a loop's arm that
         // continues after it is its parent leg's continuation.
-        let mut sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
+        let mut sample_leg = if continuations.len() == i.all_continuations.len() { p.shared.legs[index].clone() }
+            else { canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm) };
         let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
             .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
             .map(|(_, kind, _)| *kind).collect();
@@ -452,7 +461,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
                 && o.at.is_some_and(|above| if at.block == above.block { at.statement_index < above.statement_index } else { dominates(at.block, above.block) }))) { continue; }
         // Task A: the sample's input and output are sites of their own
         // (whatever their permissions), joined by the instruction.
-        let route = arena.route(sample.leg.iter().map(arm_id).collect(), &label);
+        let route = arena.route_of(index, &sample.leg, &label);
         let edge_only = sample.input == sample.output && matches!(sample.input, SegmentPoint::Edge { .. });
         let in_site = arena.site(place_ix, SiteOrigin::Mir { sample: index, point: sample.input, phase: if edge_only { Phase::Edge } else { Phase::Input } },
             route, row, input.is_some().then_some(CellRef::Point(sample.input)), input.is_some().then_some(CellRef::Point(sample.input)), Vec::new());
@@ -486,7 +495,9 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // branch's arms run aren't this leg's to carry.)
 
         let nested_between = |from: usize, to: usize| per_leg.iter()
-            .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l != &label && l.starts_with(&label)) && ps.iter().any(|o| o.row > from && o.row < to));
+            .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l != &label && l.starts_with(&label))
+                // (The samples come by their rows.)
+                && ps.get(ps.partition_point(|o| o.row <= from)).is_some_and(|o| o.row < to));
         let nested_fork = |from: usize| nested_between(from, row);
         let nested_effect = per_leg.get(&label).and_then(|ps| ps.last()).is_some_and(|o| nested_between(o.row, row));
         {
