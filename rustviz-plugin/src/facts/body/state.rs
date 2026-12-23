@@ -47,6 +47,8 @@ pub(super) struct StateCaches<'bwf, 'tcx> {
     pub(super) cleanup_places: BTreeMap<BasicBlock, Vec<Place<'tcx>>>,
     pub(super) summaries: std::collections::HashMap<Place<'tcx>, std::collections::HashMap<Location, (bool, bool, bool)>>,
     pub(super) liveness: crate::facts::liveness::Liveness<'bwf, 'tcx>,
+    /// The state asked for last.
+    pub(super) last: State,
 }
 
 /// Working state passed between the four sub-stages of `StateEval::state_at`.
@@ -523,6 +525,7 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
         cleanup_places: BTreeMap::new(),
         summaries: std::collections::HashMap::new(),
         liveness,
+        last: State::default(),
     };
     (lookups, caches)
 }
@@ -542,6 +545,9 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         self.eval_live_loans(&mut work, exits, after, imaginary, adjacent, point);
         self.eval_polonius_holders(&mut work, exits, after, imaginary, adjacent, point);
         self.finalize_state_cells(&mut work, exits, after, imaginary, point);
+        // (The point asked before is the one next to it nearly always.)
+        work.st.join(&self.caches.last);
+        self.caches.last = work.st.clone();
         work.st
     }
 
@@ -930,7 +936,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
     }
     // When different locals are active on different paths the column has no single state.
-    st.locals = column_locals;
+    st.locals = column_locals.into();
     st.places = column_places.into_iter().filter_map(|(name, place)| Some((name, place?))).collect();
     st.state.retain(|name, _| st.locals.get(name) != Some(&None));
     st.holder_types = holder_types.into_iter().filter_map(|(name, ty)| Some((name, ty?))).collect();
@@ -1594,7 +1600,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
         st.holds = holds.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
-        st.field_holds = field_holds;
+        st.field_holds = field_holds.into();
         st.option_holds = option_holds.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
         let mut explanations = BTreeMap::new();
         for (loan, holders) in reassignment_holds {
@@ -1785,7 +1791,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
     }
-    for (key, cell) in &mut st.synthetic {
+    for (key, cell) in st.synthetic.iter_mut() {
         if !cell.lent.is_empty() {
             let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
             let ids = cell.lent.iter().filter(|l| l.kind.is_exclusive() == exclusive)
