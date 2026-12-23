@@ -813,14 +813,14 @@ class Judge:
                 return Answer(NO, f"{x} isn't declared mut", cause="state")
             return Answer(OK)
         if f == "limit":
-            if mut: return Answer(OK)
+            if mut: return self.during(c, body, x, at, mut, line)
             if not bare: return Answer(OK if c.k.get("whole") else OPEN, "not usable for another reason")
             return Answer(NO, f"no mutable borrow of {x} is in force: it can be used", cause="state")
         if f in ("readonly", "pinned"):
             if mut: return Answer(NO, f"{x} is borrowed mutably: it can't be read", cause="state")
             if not bare: return Answer(NO, f"{x} {off(never)}", cause="paths" if any(has(s) for s in never) else "state")
             if not lent: return Answer(NO, f"no borrow of {x} is in force: it can be changed", cause="state")
-            return Answer(OK)
+            return self.during(c, body, x, at, lent, line)
         if f == "some":
             if bare: return Answer(NO, f"{x} has a value on every way", cause="paths")
             if any(has(s) for s in never):
@@ -867,6 +867,38 @@ class Judge:
         if f == "dead":
             return Answer(OK) if real and not all(has(s) for s in never) and all(has(s) for s in real) else Answer(OPEN, "not read")
         return Answer(OPEN, "form not read")
+
+    def during(self, c, body, x, at, loans, line):
+        """"Until L9, you can’t change s", "While r is used, …": where rustc's own table
+        ends these borrows, on every way from here, and who keeps them."""
+        how, l, by = c.k.get("during"), c.k.get("dl"), c.k.get("dby")
+        if not (how == "Line" and l or how == "Used" and by): return Answer(OK)
+        force = body.loans_before()
+        seen, todo, ends = set(), [q for q in at if loans & force.get(q, frozenset())], set()
+        while todo:
+            q = todo.pop()
+            if q in seen: continue
+            seen.add(q)
+            b, i = q
+            on = [(b, i + 1)] if i < len(body.steps(b)) else [(m, 0) for m in body.edges(b)]
+            for n in on:
+                if loans & force.get(n, frozenset()): todo.append(n)
+                elif i < len(body.steps(b)): ends.add(q)
+        if how == "Used":
+            tests = [self.p.find(body, h, line)[0] for h in names(by)]
+            # (`match v.get(2) { Some(third) => …`: third keeps it once the arm is there.)
+            keep = {k for q in seen for i in loans if i in force.get(q, ()) for k in until.keepers(body, i, q)}
+            if not all(tests) or not keep or any(v in {p[0] for p in ps} for ps in tests for _, v in keep): return Answer(OK)
+            if not any(n for n, _ in keep): return Answer(OPEN, "a hidden value keeps the borrow")
+            return Answer(NO, f"{until.told(keep)} keeps the borrow of {x}, not {by}", cause="holder")
+        if not ends: return Answer(OK)
+        # (`h = if c {`: h's old value goes where the statement begins for rustc, where it ends for a reader.)
+        for q in list(ends):
+            t = body.steps(q[0])[q[1]]["s"]
+            if any(lo[0] <= t[0] <= hi[0] and k == l for lo, hi, k in body.lets): return Answer(OK)
+        rows = {r for q in ends for r in [*self.lines(body, q), body.steps(q[0])[q[1]]["s"][2]]}
+        if l in rows: return Answer(OK)
+        return Answer(NO, f"this borrow of {x} ends on L{', L'.join(map(str, sorted(rows)))}, not on L{l}", cause="until")
 
     def apart(self, body, at, loans):
         states = self.states(body, at)
@@ -949,6 +981,10 @@ class Judge:
                 for side in (("S", "RS")[w.count != "loop":] if w.with_ == {"L"} else ("Z", "R")[w.count == "loop":][:1]):
                     b, theirs = ask(fork.view(u, side))
                     if b.v == OK: a, mine = b, theirs; break
+            if a.v == NO and self.p.src.rows[line:] and re.match(r"\s*}", self.p.src.rows[line]):
+                # (`break 'a &h; } &k };`: this way passes by the last row of the block; what holds there holds here.)
+                by = sorted({q for p, r, _, q, s, *_ in self.p.pairs(u) if r and r[1] < line < s[0] and u.tags[p] in w.with_ and u.tags[q] in w.with_}) if not any(u.tags[p] in w.with_ for p in self.p.all_points(u, line)[0]) else []
+                if by and ask(fork.view(u, w.with_), way=by)[0].v == OK: a = Answer(OPEN, f"true of the way that passes by L{line}")
             if a.v == OK and w.without:
                 b, theirs = ask(fork.view(u, w.without), strict="1")
                 # (`if c { f(a) } else { f(b) }`: the other side's call is another call.)

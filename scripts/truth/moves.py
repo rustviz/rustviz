@@ -315,6 +315,13 @@ class Moves:
             if parts: return self.open(f"only parts of {x} are used on this line")
             # (`let (t, n) = loop { … break (line, 1); … };`: told where t gets it.)
             if any(d[0] == "var" and any(overlap(d[1], p) for p in ps) and (not want or d[2] == want) for at, _ in self.writes(body, k["y"], line)[1] for d in origin(body, at, whole=True)): return self.yes()
+            # (`take('blk: { if c { break 'blk f; } g })`: on f's arrow the page tells all that goes into the call.)
+            src, dst = c.k.get("mark") or (None, None)
+            if dst and src != x:
+                for b in body.real:
+                    t = body.blocks[b]["t"]
+                    if t["k"] != "call" or tail(t["f"]) != tail(k["y"]) or not t["s"][0] <= line <= t["s"][2]: continue
+                    if any(self.move_moves(c.bare(mark=None), body, l).v == self.OK for l in range(t["s"][0], t["s"][2] + 1) if l != line): return self.yes()
             return self.open(f"rustc's code does nothing with {x} on L{line}") if self.elsewhere(body, x, line) else self.no(f"nothing is done with {x} on L{line}", "act")
         seen = set()
         for at, _, _, p in got: seen |= follow(body, at, via=p[0]); self.hit.add(at)

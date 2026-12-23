@@ -220,6 +220,10 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
         of = loans_of(body, ps, how)
         ls = {l for at in here for l in force.get(at, ()) if l in of}
         ls |= {l for l in of if any(q in here for q in body.spots[l])}
+        if c.k["why"] == "value" and own and written_on(body, own, line):
+            # (`r = &t;` where r pointed to t before: the borrow of the old value ends, whatever the new one borrows.)
+            before = {l for l in ls if any(l in force.get(at, ()) and not made_before(body, l, at) for at in here)} - {l for l in ls if all(body.steps(q[0])[q[1]]["s"][0] == line for q in body.spots[l])}
+            if before or any(on_jump(J.p, body, l, line) for l in of): ls = before
         if c.k["why"] == "old":
             start = min([a[0] for a, _, k in body.lets if k == line], default=line)
             # (Rustc writes the drop of the old value where the statement begins.)
