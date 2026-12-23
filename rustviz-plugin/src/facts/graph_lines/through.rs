@@ -4,6 +4,7 @@
 //! a reference that a new value holds.
 //! From MIR alone: back from each store into a column to the places its value
 //! was taken from.
+use super::states::Guards;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, CallSource, Location, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -199,7 +200,7 @@ pub(super) fn ways(body: &Body<'_>, flows: &[Flow]) -> Vec<Way> {
 }
 
 /// Every value's way, from each place where one ends up back to where it was.
-pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>) -> Vec<Flow> {
+pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>, guards: &Guards) -> Vec<Flow> {
     // The column a place is in: its own, or that of the smallest whole.
     let column = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(|w| drawn(w));
     // (What `?` binds its value to is a variable of its own, without a column.)
@@ -220,6 +221,7 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
         let mut open: Vec<(Taken, bool, Vec<Location>, Location)> = start.into_iter().map(|t| { let on = if t.how.lends() && !t.here { vec![into] } else { Vec::new() }; (t, false, on, into) }).collect();
         let mut met = BTreeSet::new();
         while let Some((Taken { place, how, here, within, listed, copied, again }, out_of, on, read)) = open.pop() {
+            let place = guards.stands_for(place);
             let to = goes_to(&within);
             // (What a call made is what arrives of it.)
             let arrives = whole.map_or_else(|| place.clone(), |w| PlaceId { local: w.local, projection: [&w.projection[..], &within].concat() });

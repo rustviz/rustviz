@@ -71,6 +71,12 @@ pub(super) struct Guards {
 }
 
 impl Guards {
+    /// What a place is that a guard names: the binding, if it reads through its
+    /// own reference to it.
+    pub(super) fn stands_for(&self, p: PlaceId) -> PlaceId {
+        match (self.names.get(&p.local), p.projection.split_first()) { (Some(&local), Some((EndProjection::Deref, rest))) => PlaceId { local, projection: rest.to_vec() }, _ => p }
+    }
+
     pub(super) fn new(body: &Body<'_>) -> Guards {
         let names: BTreeMap<Local, Local> = body.local_decls.iter_enumerated().filter_map(|(l, d)| match d.local_info() {
             LocalInfo::User(BindingForm::RefForGuard(of)) => Some((l, *of)),

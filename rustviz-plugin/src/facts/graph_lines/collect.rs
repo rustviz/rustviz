@@ -291,7 +291,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
-    let flows = super::through::flows(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn, &all);
+    let flows = super::through::flows(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn, &all, &guards);
     let ways = super::through::ways(body, &flows);
     // A loan that a column holds as a part of its value ends with that value.
     let column_of = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(&drawn);
