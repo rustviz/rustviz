@@ -12,18 +12,22 @@ const MOVED: &str = "s moves to t. You can’t use s after this.";
 /// The plugin's output for `SRC` in a file of this name, with one more
 /// variable in its environment.
 fn plugin(file: &str, set: Option<&str>) -> serde_json::Value {
+    let out = run(SRC, file, set);
+    assert!(out.status.success(), "{file} {set:?} {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn run(src: &str, file: &str, set: Option<&str>) -> std::process::Output {
     let temp = tempfile::tempdir().unwrap();
     let dir: &Path = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    fs::write(dir.join("src").join(file), SRC).unwrap();
+    fs::write(dir.join("src").join(file), src).unwrap();
     fs::write(dir.join("Cargo.toml"), "[package]\nname='user-code'\nversion='0.1.0'\nedition='2024'\n").unwrap();
     fs::write(dir.join("rust-toolchain.toml"), rustviz_lib::TOOLCHAIN).unwrap();
     let mut cmd = Command::new("cargo");
     cmd.arg("rv-plugin").current_dir(dir).env_remove("CARGO_TARGET_DIR").env_remove("RV_CLAIMS").env_remove("RV3_FACTS");
     if let Some(name) = set { cmd.env(name, "1"); }
-    let out = cmd.output().expect("run cargo rv-plugin");
-    assert!(out.status.success(), "{file} {set:?} {}", String::from_utf8_lossy(&out.stderr));
-    serde_json::from_slice(&out.stdout).unwrap()
+    cmd.output().expect("run cargo rv-plugin")
 }
 
 fn arrow_text(timeline: &str) -> String {
@@ -52,4 +56,30 @@ fn the_library_hands_over_the_same_page() {
     let rv = Rustviz::new(SRC).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(arrow_text(&rv.timeline_panel_string()), MOVED);
     assert!(rv.claims().is_none() && rv.notes().is_empty() && rv.warnings().is_empty());
+}
+
+/// The plugin learns from rustc's lint `unused_mut` which `mut` nothing needs.
+/// It must learn that whatever the program says about the lint, and the
+/// program's author must hear of the lint what they would without the plugin.
+#[test]
+fn an_unused_mut_is_known_and_told_only_where_the_program_asks() {
+    const BODY: &str = "fn main() {\n    let mut a = 1;\n    let mut b = 2;\n    b += a;\n    println!(\"{b}\");\n}\n";
+    const LINT: &str = "does not need to be mutable";
+    let name = |page: &str, var: &str| {
+        let doc = roxmltree::Document::parse(page).unwrap();
+        let head = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(&format!("hdr:{var}"))).expect("the variable's name");
+        head.attribute("data-tooltip-text").unwrap_or("").to_owned()
+    };
+    for level in ["", "#[allow(unused_mut)]", "#[expect(unused_mut)]", "#![allow(warnings)]", "#![allow(unused_mut)]"] {
+        let out = run(&format!("{level}{BODY}"), "main.rs", None);
+        let told = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && !told.contains(LINT), "{level}: {told}");
+        let page: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let (a, b) = (name(page["timeline_panel"].as_str().unwrap(), "a"), name(page["timeline_panel"].as_str().unwrap(), "b"));
+        assert!(b.contains("b must be mut: L4 "), "{level}: {b}");
+        assert!(a.starts_with("a is an i32") && !a.contains(" mut"), "{level}: nothing needs this mut, and it is there: {a}");
+    }
+    let denied = run(&format!("#![deny(unused_mut)]{BODY}"), "main.rs", None);
+    let told = String::from_utf8_lossy(&denied.stderr);
+    assert!(!denied.status.success() && told.matches(LINT).count() == 1, "{told}");
 }

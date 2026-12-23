@@ -128,19 +128,35 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
     for n in doc.descendants().filter(|n| n.attribute("data-tooltip-text").is_some_and(|t| !t.is_empty())) {
         let (id, kind) = (n.attribute("data-rv-id").unwrap_or(""), n.attribute("data-rv-kind").unwrap_or(""));
         let mark = if claims.contains_key(id) { id } else { id.rsplit_once('/').map_or(id, |(mark, _)| mark) };
-        // (A header and a call's sign show a name; a static's note and a
-        // closure's frame are the page's own.)
+        // (A header without a claim and a call's sign show a name; a
+        // static's note and a closure's frame are the page's own.)
         for name in leaks(n.attribute("data-tooltip-text").unwrap_or(""), &src) { found("name", id, format!("a name no source has: {name}")); }
         if claims.contains_key(mark) { told.insert(mark); }
-        else if !matches!(kind, "header" | "fn" | "note" | "closure_frame") { found("text", id, format!("from no claim: {}", n.attribute("data-tooltip-text").unwrap_or(""))); }
+        else if kind == "header" && n.attribute("data-rv-label").or(n.attribute("data-rv-var")) != n.attribute("data-tooltip-text") {
+            found("text", id, format!("a name that says more than itself, from no claim: {}", n.attribute("data-tooltip-text").unwrap_or("")));
+        } else if !matches!(kind, "header" | "fn" | "note" | "closure_frame") { found("text", id, format!("from no claim: {}", n.attribute("data-tooltip-text").unwrap_or(""))); }
     }
     for id in claims.keys().filter(|id| *id != "repaired" && !told.contains(id.as_str())) { found("text", id, "a claim that isn't on the page".into()); }
     for n in doc.descendants() {
         let (Some(id), Some(said)) = (n.attribute("data-rv-id"), n.attribute("data-rv-id").and_then(|id| claims.get(id))) else { continue };
         if let Some(what) = n.attribute("data-rv-state").and_then(|s| against(s, said)) { found("line", id, what.into()); }
+        if n.attribute("data-rv-kind") == Some("header") { for what in name_against(said, n.attribute("data-tooltip-text").unwrap_or("")) { found("name", id, what); } }
         let nothing = facts::kinds(said).iter().any(|k| k == "ItMovedOut" || k == "NothingLeft");
         if n.attribute("data-rv-drop") == Some("true") && nothing && !facts::holds(said, &Fact::Drops("")) && !facts::holds(said, &Fact::MayDrop("")) { found("drop", id, "the drop mark, and the text says nothing is dropped".into()); }
     }
+}
+
+/// What a variable's name must not say: two answers to one question, or more
+/// than a reader takes in at a glance.
+fn name_against(said: &serde_json::Value, text: &str) -> Vec<String> {
+    let kinds = facts::kinds(said);
+    let of = |all: &[&str]| kinds.iter().filter(|k| all.contains(&k.as_str())).count();
+    let mut out = vec![];
+    if of(&["Assigning", "LetMoves", "StaysIn", "Is"]) > 1 { out.push("says twice what assigning it does".into()); }
+    if of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 1 { out.push("says twice whether it is mut".into()); }
+    let words = text.split("<br>").next().unwrap_or(text).split_whitespace().count();
+    if words > 30 { out.push(format!("{words} words")); }
+    out
 }
 
 fn known(names: &BTreeSet<&str>) -> BTreeSet<[String; 3]> {
@@ -189,6 +205,16 @@ fn a_line_that_contradicts_its_text_is_found() {
     assert!(against("revoked_privilege", &free).is_some() && against("full_privilege", &free).is_none());
     assert!(against("full_privilege", &moved).is_some() && against("full_privilege_uninit", &moved).is_none());
     assert!(against("full_privilege_gray", &says(serde_json::json!({ "Skips": { "from": 3, "to": 4, "tested": false } }))).is_none());
+}
+
+#[test]
+fn a_name_that_says_too_much_is_found() {
+    let v = serde_json::json!({ "text": "v" });
+    let (moves, isnt) = (serde_json::json!({ "claim": { "Assigning": { "what": v, "noun": "String", "copies": false } } }), serde_json::json!({ "claim": { "IsntMut": { "what": v } } }));
+    let must = serde_json::json!({ "claim": { "MustBeMut": { "what": v, "by": "Changes", "line": 2 } } });
+    assert!(name_against(&serde_json::json!([moves, must]), "v is a String").is_empty());
+    assert_eq!(name_against(&serde_json::json!([moves, isnt, must]), "v").len(), 1);
+    assert_eq!(name_against(&serde_json::json!([moves, moves]), &"word ".repeat(31)).len(), 2);
 }
 
 #[test]

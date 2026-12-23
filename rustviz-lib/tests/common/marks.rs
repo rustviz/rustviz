@@ -343,9 +343,14 @@ pub fn marks(svg: &str) -> Vec<Mark> {
 /// name) adds no constraint. After a stroke, a `#n` suffix is dropped and the
 /// rest is the `data-rv-state`.
 ///
+/// `x:name` is the variable's name at the head of its line.
+///
 /// `None` when the prefix is not of this form (the caller then falls back to
 /// the id prefix).
 pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
+    if let Some(var) = prefix.strip_suffix(":name").filter(|v| !v.is_empty()) {
+        return Some(marks(svg).into_iter().filter(|m| m.kind == "header" && m.label == var).collect());
+    }
     let (head, rest) = prefix.split_once("@L")?;
     let (var, to) = match head.split_once('>') {
         Some((v, t)) if !t.is_empty() => (v, Some(t)),
