@@ -10,7 +10,7 @@ fn with(fixture: &str, test: impl FnOnce(&Table) + Send) {
 }
 
 fn dump(t: &Table) {
-    eprintln!("--- {}", t.name);
+    eprintln!("--- {} L{}-L{} {:?}", t.name, t.source.first, t.source.last, t.source.arms);
     for (s, v) in t.vars.iter().enumerate() {
         eprintln!(" {s}: {} {:?} {:?} {:?}",v.label,v.key,v.storage,v.ty.regions);
     }
@@ -18,8 +18,8 @@ fn dump(t: &Table) {
     for (n, node) in t.graph.nodes.iter().enumerate() {
         let a = &t.steps[n];
         let legs: Vec<_> = node.after.iter().map(|&e| t.graph.edges[e].to).collect();
-        eprintln!(" {n} {:?} L{} {:?} {} {:?} -> {:?} {:?} has {:?} gains {:?} invalidates {:?} drop {:?}",
-            node.at,node.row,a.form,a.call.as_ref().map(|c| &*c.name).unwrap_or(""),a.uses,legs,t.flow.borrows[n],t.relations.kept[n],t.relations.assigned[n],t.relations.invalidates[n],t.destruction.get(&n));
+        eprintln!(" {n} {:?} L{} {:?} {:?} {} {:?} -> {:?} {:?} has {:?} gains {:?} invalidates {:?} drop {:?}",
+            node.at,node.row,t.source.sites[n],a.form,a.call.as_ref().map(|c| &*c.name).unwrap_or(""),a.uses,legs,t.flow.borrows[n],t.relations.kept[n],t.relations.assigned[n],t.relations.invalidates[n],t.destruction.get(&n));
     }
     eprintln!("ends {:?}",t.relations.ends);
 }
@@ -339,4 +339,39 @@ fn each_live_origin_has_a_region_path_on_the_debate_pages() {
             }
         });
     }
+}
+
+#[test]
+fn the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins() {
+    use rustviz_words::Case;
+    debate("join",|t| {
+        let c = t.steps.iter().position(|a| a.form == Form::Branch).unwrap();
+        let outs: Vec<_> = t.graph.nodes[c].after.iter().map(|&e|
+            t.source.case(&t.source.edges[e],2)).collect();
+        for yes in [false,true] {
+            assert!(outs.contains(&Some(Case::When { test: "c".into(),yes })),"{outs:?}");
+        }
+        let drop = t.steps.iter().position(|a| a.call.as_ref().is_some_and(|c| c.name=="drop")).unwrap();
+        let arm = &t.source.sites[drop].arms;
+        assert!(!arm.is_empty());
+        assert_eq!(t.source.case(arm,3),None);
+        let replace = t.steps.iter().position(|a| a.form == Form::Replace).unwrap();
+        assert!(t.source.sites[replace].arms.is_empty(),"{:?}",t.source.sites[replace]);
+    });
+    debate("method",|t| {
+        let early = t.steps.iter().position(|a| a.call.as_ref().is_some_and(|c| c.name=="from_residual")).unwrap();
+        let x = stores(t,var(t,"x")).next().unwrap();
+        assert_eq!(t.source.case(&t.source.sites[early].arms,4),Some(Case::Early));
+        assert_eq!(t.source.case(&t.source.sites[x].arms,4),Some(Case::Success));
+    });
+    debate("elements", |t| {
+        assert!(t.source.sites.iter().all(|s| s.jump!=Some(Jump::Break)));
+        assert!(t.source.sites.iter().filter(|s| s.row==3).all(|s| t.source.case(&s.arms,3).is_none()));
+    });
+    debate("arrows", |t| {
+        if t.name!="f" { return; }
+        let call = t.steps.iter().position(|a| a.call.is_some()).unwrap();
+        assert_eq!(t.source.sites[call].arms.len(),2);
+        assert_eq!(t.source.case(&t.source.sites[call].arms,3),Some(Case::When { test:"b".into(),yes:true }));
+    });
 }

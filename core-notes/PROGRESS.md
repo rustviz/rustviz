@@ -18,3 +18,6 @@
 2026-12-23T22:55:01Z Index common borrow ends, last named carriers and limits per incoming edge
 2026-12-23T22:55:02Z 9900f602ffd23d659c8816d4ee170114302ab91e Index common borrow ends, last named carriers and limits per incoming edge
 2026-12-23T22:58:41Z Record region chains and signature ties separately from addresses
+2026-12-23T22:58:41Z 19ee081488c7f3dcadcfcfb1e231ea3ce91c285b Record region chains and signature ties separately from addresses
+2026-12-23T23:02:05Z 07 received. Replacing earlier 28 and 30 with the new 26 and fields exclusively. The pinned outside set is ready. Early whole-program inventory mode first, which will count unknowns/26 as recommended. Ten debate programs have already passed location inventory.
+2026-12-23T23:02:05Z Place events by source binding and branch, qualify only ambiguous rows
