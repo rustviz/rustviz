@@ -40,7 +40,7 @@ pub(super) fn render_with(
             end_ys: arrows.end_ys,
             arm_tracks: arrows.arm_tracks,
             instances: arrows.instances,
-            drops: rs.pending_dots.iter().filter(|d| d.drop).map(|d| (d.x, d.y)).collect(),
+            drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),
             dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
             strokes: rs.strokes,
         });

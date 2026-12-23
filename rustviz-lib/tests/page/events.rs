@@ -2,6 +2,7 @@
 //! drop its triangle, and each value that comes from another column its arrow?
 
 use super::list::{Kind, Mark, Point};
+use super::read::Triangle;
 use super::rustc::{Act, At, Body, Place, Step};
 use super::shape::near;
 use super::values::{has, Has, Track};
@@ -13,7 +14,9 @@ pub const RULES: &[Rule] = &[
     Rule { name: "dot-without-event", says: "a dot tells an event that rustc doesn't have there", look: dot_without_event },
     Rule { name: "dot-on-another-row", says: "a dot tells an event of another row", look: dot_on_another_row },
     Rule { name: "triangle-false", says: "a triangle where nothing is dropped", look: triangle_false },
-    Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no triangle", look: triangle_missing },
+    Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no filled triangle", look: triangle_missing },
+    Rule { name: "triangle-too-sure", says: "a filled triangle, and on a way that comes here nothing is left to drop", look: triangle_too_sure },
+    Rule { name: "maybe-unsaid", says: "a value is dropped on some of the ways that come here, and there is no triangle", look: maybe_unsaid },
     Rule { name: "arrival-unsaid", says: "a value comes from another column, and no arrow leads from there", look: arrival_unsaid },
 ];
 
@@ -94,13 +97,13 @@ fn drops(p: &Program, hash: u64) -> Vec<Drop> {
     out
 }
 
-/// The dots of a column, whether each has a triangle (in it, or at the end of
-/// its tick), and the drops it tells of.
-fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, bool, BTreeSet<At>)> {
+/// The dots of a column, the triangle of each (in it, or at the end of its
+/// tick), and the drops it tells of.
+fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<At>)> {
     let page = &p.page;
     page.dots.iter().filter(|d| d.said.hash == hash).map(|d| {
         let events = p.mark(&d.said.id).into_iter().flat_map(|m| &m.events).filter(|e| e.role == "Drop").map(|e| e.at).collect();
-        (d, d.triangle || page.ticks.iter().any(|t| t.triangle && t.hash == hash && near(t.from, d.at)), events)
+        (d, page.ticks.iter().filter(|t| t.hash == hash && near(t.from, d.at)).map(|t| t.triangle).max().unwrap_or_default().max(d.triangle), events)
     }).collect()
 }
 
@@ -108,7 +111,7 @@ fn triangle_false(p: &Program) -> Vec<Found> {
     let mut out = Vec::new();
     for (hash, _, body) in p.columns() {
         let drops = drops(p, hash);
-        for (d, _, _) in drop_dots(p, hash).into_iter().filter(|d| d.1) {
+        for (d, _, _) in drop_dots(p, hash).into_iter().filter(|d| d.1 > Triangle::None) {
             let row = d.said.line;
             let here = drops.iter().filter(|x| body.may_stand_on(x.at).contains(&row));
             // (A `panic!`, or a call that never returns: the drops are on its way out.)
@@ -132,8 +135,8 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
             let rows = body.may_stand_on(l);
             // Its own dots; or any on a row it can stand on.
             let its: Vec<_> = dots.iter().filter(|d| d.2.contains(&l)).collect();
-            if its.is_empty() && dots.iter().any(|d| d.1 && rows.contains(&d.0.said.line)) { continue }
-            let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| !d.1).map(|d| d.0.said.line).collect() };
+            if its.is_empty() && dots.iter().any(|d| d.1 == Triangle::Filled && rows.contains(&d.0.said.line)) { continue }
+            let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| d.1 < Triangle::Filled).map(|d| d.0.said.line).collect() };
             // (A dot of several ways has a triangle only if all of them drop.)
             let track = Track { body, places: vec![p.follow(body, &left)] };
             let Some(row) = bare.into_iter().find(|r| body.always(*r, l, |a, b| track.at(Point::Edge(a, b)).contains(&Has::All), &ends)) else { continue };
@@ -142,6 +145,28 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
         }
     }
     out
+}
+
+/// What the ways bring to the drops a dot stands for. (None: it stands for
+/// none that is known, or for one of a part.)
+fn brought(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<Has>)> {
+    let drops = drops(p, hash);
+    drop_dots(p, hash).into_iter().map(|(d, t, at)| (d, t, drops.iter().filter(|x| at.contains(&x.at)).flat_map(|x| x.ways.iter().copied()).collect())).collect()
+}
+
+/// The dots to which some ways bring a value to drop, and others nothing.
+pub fn unsure(p: &Program) -> BTreeSet<String> {
+    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, _, ways)| ways.contains(&Has::All) && ways.first().is_some_and(|w| *w <= Has::Emptied)).map(|(d, ..)| d.said.id.clone()).collect()
+}
+
+fn triangle_too_sure(p: &Program) -> Vec<Found> {
+    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, t, ways)| *t == Triangle::Filled && ways.first().is_some_and(|w| *w <= Has::Emptied))
+        .map(|(d, _, ways)| found(&d.said.id, format!("the ways bring {ways:?}: {}", p.text(d.said.line)))).collect()
+}
+
+fn maybe_unsaid(p: &Program) -> Vec<Found> {
+    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, t, ways)| *t == Triangle::None && ways.contains(&Has::All))
+        .map(|(d, _, ways)| found(&d.said.id, format!("the ways bring {ways:?}: {}", p.text(d.said.line)))).collect()
 }
 
 /// The columns whose value, or a loan of it, an assignment at `l` puts into

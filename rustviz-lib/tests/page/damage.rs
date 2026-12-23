@@ -6,7 +6,7 @@
 
 use super::arrows::{held, variable, AT_DOT};
 use super::list::{Kind, Shows};
-use super::read::{far, Arrow, Dot, Stroke, Xy};
+use super::read::{far, Arrow, Dot, Stroke, Triangle, Xy};
 use super::rustc::Act;
 use super::shape::near;
 use super::values::{loop_reads, owns, soon, ways, Has, Track};
@@ -290,7 +290,7 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
         .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
-    Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle)
+    Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None)
         .map(|(i, _)| hurt(move |r| { edit_tick(&mut r.timeline, i, true, |_| String::new()); edit_tick(&mut r.timeline, i, false, |_| String::new()); })).collect() },
     Damage { rule: "loop-line-short", what: "a line ends inside a loop whose next pass reads the value", hurt: |p| loop_reads(p).into_iter().map(|(hash, end)| hurt(move |r| {
         let on = |m: &super::list::Mark| m.rows.is_some_and(|x| (x.0..=x.1).contains(&end));
@@ -309,7 +309,7 @@ pub const DAMAGES: &[Damage] = &[
         |r, d| mark(r, &d.said.id)["events"][0]["role"] = json!("Drop")) },
     Damage { rule: "dot-on-another-row", what: "a dot is three rows too low", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.events.iter().any(|e| ["Move", "Borrow"].contains(&e.role.as_str()))
         && m.events.iter().all(|e| m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.may_stand_on(e.at).contains(&(d.said.line + 3))))), |r, d| mark(r, &d.said.id)["rows"] = json!([d.said.line + 3, d.said.line + 3])) },
-    Damage { rule: "triangle-false", what: "a triangle where a value is only lent or made", hurt: |p| dots(p, |d| !d.triangle && !["}", "panic", "exit", "return", "?"].iter().any(|w| p.text(d.said.line).contains(w))
+    Damage { rule: "triangle-false", what: "a triangle where a value is only lent or made", hurt: |p| dots(p, |d| d.triangle == Triangle::None && !["}", "panic", "exit", "return", "?"].iter().any(|w| p.text(d.said.line).contains(w))
         && p.mark(&d.said.id).is_some_and(|m| m.on.is_some_and(|h| p.columns().any(|(x, ..)| x == h)) && !m.events.is_empty() && m.events.iter().all(|e| e.role == "Borrow" || e.role == "Init" && e.to.is_none())
             && m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.instructions().any(|l| b.may_stand_on(l).contains(&d.said.line) && b.does(l).any(|x| x.act == Act::Drop)))),
         |r, d| edit(&mut r.timeline, &d.said.id, |e| format!("<g {}><circle cx=\"{x}\" cy=\"{y}\" r=\"5\"/><polygon points=\"{},{} {},{} {x},{}\"/></g>", e.split_once(" data-hash").map(|(_, a)| format!("data-hash{}", a.trim_end_matches("/>"))).unwrap(),
@@ -317,8 +317,12 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "triangle-missing", what: "the triangle of a drop is missing", hurt: |p|
         // (Not what a panic's way out drops, which no rule follows, nor where
         // the value can only be a `None`, which has nothing to drop.)
-        dots(p, |d| d.triangle && p.columns().find(|(h, ..)| *h == d.said.hash).zip(p.mark(&d.said.id)).is_some_and(|((_, c, b), m)|
+        dots(p, |d| d.triangle == Triangle::Filled && p.columns().find(|(h, ..)| *h == d.said.hash).zip(p.mark(&d.said.id)).is_some_and(|((_, c, b), m)|
             m.events.iter().any(|e| e.role == "Drop" && b.runs(e.at) && !c.places.iter().any(|x| b.is_empty(x, e.at) || b.may_be_empty(x, e.at)))), |r, d| edit(&mut r.timeline, &d.said.id, |e| { let (a, b) = (e.find("<polygon").unwrap(), e.rfind("</g>").unwrap()); format!("{}{}", &e[..a], &e[b..]) })) },
+    Damage { rule: "triangle-too-sure", what: "a hollow triangle is filled", hurt: |p| { let unsure = super::events::unsure(p);
+        dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace("fill: none; stroke: var(--rv-drop-notch)", "fill: var(--rv-drop-notch); stroke: none"))) } },
+    Damage { rule: "maybe-unsaid", what: "a hollow triangle is missing", hurt: |p| { let unsure = super::events::unsure(p);
+        dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| { let (a, b) = (e.find("<polygon").unwrap(), e.rfind("</g>").unwrap()); format!("{}{}", &e[..a], &e[b..]) })) } },
     Damage { rule: "arrival-unsaid", what: "an arrow leads to another column than the value", hurt: |p| {
         let named = |h: u64| { let (body, local) = variable(p, h); p.body(body).is_some_and(|b| b.is_named(local)) };
         let arrivals = super::events::arrivals(p);

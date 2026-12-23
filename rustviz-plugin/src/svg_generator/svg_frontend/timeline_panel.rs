@@ -2,6 +2,7 @@ extern crate handlebars;
 use crate::row_space::{SvgRow, SvgRows};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, LineState, ResourceAccessPoint, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE};
+use crate::facts::graph_lines::lines::Falls;
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
@@ -50,8 +51,6 @@ struct PendingDot {
     /// set for a lend to a function (`f(&s)`), so the call's own line
     /// ("f reads from s") can go right after it.
     lines: Vec<(Option<usize>, super::statement::Statement)>,
-    /// Some event here drops a resource: draw the drop triangle.
-    drop: bool,
     /// An event dot is drawn here (not just a function call).
     event: bool,
     /// A function-call icon (`f`) is drawn here.
@@ -154,8 +153,8 @@ pub(super) struct Tick {
     owner_key: i64,
     is_member: bool,
     at: (f64, f64),
-    /// What the way holds is dropped there: at the tick's end, not on the line.
-    drops: bool,
+    /// Whether what the way holds is dropped there: at the tick's end, not on the line.
+    drops: Falls,
 }
 
 /// The row whose dots are at a y (`get_y_axis_pos`).
@@ -278,17 +277,29 @@ fn paint_ticks(ticks: &[Tick], shafts: &[Piece], strokes: &[&[Piece]], output: &
         let free = [1.0, -1.0].into_iter().find(|&s| !meets(s, shafts) && (s > 0.0 || clear(s)));
         let (dx, dy) = free.map_or((0.8, 0.8), |side| (side, 0.0));
         let hash = t.hash;
-        let far = if t.drops { 10.0 } else { 11.0 };
+        let drops = t.drops != Falls::Never;
+        let far = if drops { 10.0 } else { 11.0 };
         let (bx, by) = (-5.0 * dy, 5.0 * dx);
-        let bar = if t.drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
+        let bar = if drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
         let mut ink = format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {x} {y} l {} {}{bar}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n", dx * far, dy * far);
-        if t.drops {
-            let (ex, ey) = (x + dx * 14.0, y + dy * 14.0);
-            ink.push_str(&format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"true\" style=\"pointer-events: none;\"><circle cx=\"{ex}\" cy=\"{ey}\" r=\"5\"/><polygon points=\"{},{} {},{} {ex},{}\" style=\"fill: var(--rv-drop-notch); stroke: none;\"/></g>\n",
-                ex - 3.0, ey - 1.0, ex + 3.0, ey - 1.0, ey + 3.0));
+        if let Some(said) = rv_attrs::drop_word(t.drops) {
+            let (r, triangle) = triangle(t.drops, x + dx * 14.0, y + dy * 14.0);
+            ink.push_str(&format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"{said}\" style=\"pointer-events: none;\"><circle cx=\"{}\" cy=\"{}\" r=\"{r}\"/>{triangle}</g>\n", x + dx * 14.0, y + dy * 14.0));
         }
         let entry = ensure_owner_entry(output, t.owner_key);
         if t.is_member { &mut entry.1 } else { &mut entry.0 }.timelines.push_str(&ink);
+    }
+}
+
+/// The triangle in a dot at which a value is dropped, and how large the dot is:
+/// filled if that is so on every way that comes there, hollow if on some there
+/// is nothing left to drop. (Two shapes, whatever the size and the color.)
+fn triangle(drops: Falls, x: f64, y: f64) -> (u8, String) {
+    let shape = |w: f64, top: f64, tip: f64, style: &str| format!("<polygon points=\"{},{} {},{} {x},{}\" style=\"{style} pointer-events: none;\"/>", x - w, y - top, x + w, y - top, y + tip);
+    match drops {
+        Falls::Never => (5, String::new()),
+        Falls::Always => (5, shape(3.0, 1.0, 3.0, "fill: var(--rv-drop-notch); stroke: none;")),
+        Falls::Sometimes => (6, shape(3.7, 1.9, 3.9, "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px;")),
     }
 }
 
@@ -300,7 +311,7 @@ pub(super) struct PaintedGlyph {
     y: i64,
     owner_key: i64,
     is_member: bool,
-    drop: bool,
+    drop: Falls,
     title: String,
     rv: String,
 }
@@ -321,7 +332,7 @@ impl DotLayer {
             dots.push(PendingDot {
                 hash, x, y, owner_key, is_member,
                 lines: Vec::new(),
-                drop: false, event: false, call: false,
+                event: false, call: false,
                 var: column.name.clone(), row, events: Vec::new(), operation_ids: Vec::new(), projected_access: false, notes: Vec::new(),
             });
             dots.len() - 1
@@ -480,7 +491,7 @@ fn pending_dot_rv(dot: &PendingDot, segs: &[super::statement::Seg], ctx: &Render
         let ids: Vec<usize> = dot.operation_ids.iter().copied().chain(dot.lines.iter().filter_map(|(lend, _)| *lend)).collect();
         Identity::merge(ids.into_iter().map(|id| ctx.arrows.arrow_identity(id)))
     };
-    let rv = Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).drop(dot.drop).identity(&identity);
+    let rv = Rv::new(kind).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).identity(&identity);
     ctx.drawing.slot(if dot.event { rv } else { rv.stmts(segs, ctx.contract.enabled()) })
 }
 
@@ -494,32 +505,20 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, raised: bool, ctx
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
     }
     if !dot.call {
-        if dot.drop {
-            let data = DropDotData {
-                hash: dot.hash, dot_x: cx, dot_y: cy, title,
-                p1x: cx - 3, p1y: cy - 1,
-                p2x: cx + 3, p2y: cy - 1,
-                p3x: cx,     p3y: cy + 3,
-            };
-            return registry.render("drop_dot_template", &WithRv { data: &data, rv }).unwrap();
-        }
         let data = EventDotData { hash: dot.hash, dot_x: cx, dot_y: cy, title };
         return registry.render("dot_template", &WithRv { data: &data, rv }).unwrap();
     }
     // D42.1: the ƒ on its dot, as rv3 draws it.
-    call_on_dot_svg(&title, &rv, dot.hash, cx, cy, dot.drop, raised)
+    call_on_dot_svg(&title, &rv, dot.hash, cx, cy, raised)
 }
 
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
     // `glyph.title` is already serialized via `statement::serialize_tooltip_tagged` in `single.rs`.
     let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, glyph.title.clone(), glyph.rv.clone());
-    if glyph.drop {
-        let data = DropDotData {
-            hash, dot_x: x, dot_y: y, title,
-            p1x: x - 3, p1y: y - 1, p2x: x + 3, p2y: y - 1, p3x: x, p3y: y + 3,
-        };
-        registry.render("drop_dot_template", &WithRv { data: &data, rv }).unwrap()
+    if glyph.drop != Falls::Never {
+        let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
+        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
     } else {
         let data = EventDotData { hash, dot_x: x, dot_y: y, title };
         registry.render("dot_template", &WithRv { data: &data, rv }).unwrap()
@@ -533,7 +532,7 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
 /// icon's glyph is the icon's hover target, so the rest of the dot is
 /// still the dot's (rv3 merged the two texts into one target).
 fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
-    let y = if raised || glyph.drop { glyph.y - 14 } else { glyph.y };
+    let y = if raised || glyph.drop != Falls::Never { glyph.y - 14 } else { glyph.y };
     let (title, segs) = pending_dot_title(call);
     let data = FunctionDotData { hash: call.hash, x: glyph.x, y, title };
     let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
@@ -544,20 +543,11 @@ fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Hand
 /// both, drawn as rv3 draws it: the icon over the dot's centre, or 14 px
 /// above it where an arrow's head lands on the dot (`raised`) or the drop
 /// notch is drawn in it.
-fn call_on_dot_svg(title: &str, rv: &str, hash: u64, cx: i64, cy: i64, drop: bool, raised: bool) -> String {
-    let icon_y = if raised || drop { cy - 14 } else { cy };
-    let notch = if drop {
-        format!(
-            "            <polygon points=\"{},{} {},{} {},{}\" style=\"fill: var(--rv-drop-notch); stroke: none; pointer-events: none;\"/>\n",
-            cx - 3, cy - 1, cx + 3, cy - 1, cx, cy + 3,
-        )
-    } else {
-        String::new()
-    };
+fn call_on_dot_svg(title: &str, rv: &str, hash: u64, cx: i64, cy: i64, raised: bool) -> String {
+    let icon_y = if raised { cy - 14 } else { cy };
     format!(
         "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
          \x20           <circle cx=\"{cx}\" cy=\"{cy}\" r=\"5\" data-hash=\"{hash}\"/>\n\
-         {notch}\
          \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{icon_y}\"/>\n\
          \x20       </g>\n",
     )
@@ -609,22 +599,6 @@ struct EventDotData {
 }
 
 // Variant of EventDotData carrying the inner-triangle vertices for the
-// drop-dot visual (rendered when an owner goes out of scope while still
-// holding its resource). Computed at render time from the dot's center
-// so the triangle fits cleanly inside the 5px-radius circle.
-#[derive(Serialize)]
-struct DropDotData {
-    hash: u64,
-    dot_x: i64,
-    dot_y: i64,
-    title: String,
-    p1x: i64,
-    p1y: i64,
-    p2x: i64,
-    p2y: i64,
-    p3x: i64,
-    p3y: i64,
-}
 
 #[derive(Serialize)]
 struct FunctionDotData {
@@ -856,16 +830,6 @@ fn prepare_registry(registry: &mut Handlebars) {
         "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
     let dot_template =
         "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
-    // Used for Owner end-of-scope dots when the owner is still
-    // holding the resource at that point — i.e. the resource is
-    // dropped here. The visual is a normal dot with a small white
-    // down-pointing triangle inside, so users can see that a drop
-    // happened without having to hover for the tooltip. The
-    // surrounding <g> carries the same hash + tooltip metadata as a
-    // regular dot so existing UI behavior (highlighting on hash
-    // hover, tooltip text) is unchanged.
-    let drop_dot_template =
-        "        <g data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\"/>\n            <polygon points=\"{{p1x}},{{p1y}} {{p2x}},{{p2y}} {{p3x}},{{p3y}}\" style=\"fill: var(--rv-drop-notch); stroke: none; pointer-events: none;\"/>\n        </g>\n";
     let function_dot_template =    
         "        <use xlink:href=\"#functionDot\" data-hash=\"{{hash}}\" x=\"{{x}}\" y=\"{{y}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
     let function_logo_template =
@@ -931,9 +895,6 @@ fn prepare_registry(registry: &mut Handlebars) {
     );
     assert!(
         registry.register_template_string("dot_template", dot_template).is_ok()
-    );
-    assert!(
-        registry.register_template_string("drop_dot_template", drop_dot_template).is_ok()
     );
     assert!(
         registry.register_template_string("arrow_template", arrow_template).is_ok()
@@ -1600,7 +1561,7 @@ pub(super) fn render_given_arrows(
     };
     ctx.arrows.start_budget();
 
-    let notched = glyphs.iter().filter(|g| g.drop).map(|g| (g.x, g.y)).collect();
+    let notched = glyphs.iter().filter(|g| g.drop != Falls::Never).map(|g| (g.x, g.y)).collect();
     let mut dots = DotLayer { positions, notched, legs, branch_cols, cols, brackets, 
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);

@@ -2,7 +2,7 @@
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
-use crate::facts::graph_lines::lines::{seen, Falls, NOTHING};
+use crate::facts::graph_lines::lines::{seen, NOTHING};
 use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
 use crate::svg_generator::svg_frontend::statement::LogoNote;
 use crate::facts::marks::{Mark, MarkKind, Shows};
@@ -121,7 +121,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
         rs.painted.brackets.extend([(p, q), (r, s)]);
     }
     rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {
-        hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls == Falls::Always }));
+        hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls }));
     if !rs.plan_only {
         let entry = ensure_owner_entry(rs.output, owner_key);
         let panel = if is_member { &mut entry.1 } else { &mut entry.0 };
@@ -145,7 +145,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
             body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns), lines: Vec::new(), keys: Vec::new(), metas: Vec::new(),
-            drop: dot.falls == Falls::Always, notes: Vec::new(), dead: dot.unrun,
+            drop: dot.falls, notes: Vec::new(), dead: dot.unrun,
             identity,
             mark: Some(mark.clone()),
         });

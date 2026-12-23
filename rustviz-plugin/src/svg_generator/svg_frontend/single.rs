@@ -29,6 +29,7 @@
 use crate::facts::draw_model::{BranchId, Leg};
 use crate::facts::schema::{BodyKind, DropHow, FactBorrowKind, LoanSource};
 use rustc_middle::mir::Location;
+use crate::facts::graph_lines::lines::Falls;
 use crate::row_space::{ModelRow, RowOf, SvgRow, SvgRows};
 use std::collections::{BTreeMap, BTreeSet};
 use crate::facts::claims::fam2::{point as flow_point, Relation, P as FlowClaim};
@@ -5232,7 +5233,7 @@ struct SingleDot {
     keys: Vec<Option<LineKey>>,
     /// S4: structured exit & drop metadata parallel to `lines`.
     metas: Vec<LineMeta>,
-    drop: bool,
+    drop: Falls,
     notes: Vec<titles::DotNote>,
     /// Its row is in a region that never runs (N2): it describes the
     /// checked path only.

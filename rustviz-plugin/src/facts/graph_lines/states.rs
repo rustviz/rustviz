@@ -211,6 +211,10 @@ pub(super) struct States<'a, 'tcx> {
     left: Vec<Parts>,
     counted: Vec<Parts>,
     first: Parts,
+    /// The blocks that run, each with those after it; and what each way brings
+    /// of a variable.
+    after: BTreeMap<BasicBlock, Vec<BasicBlock>>,
+    each: RefCell<BTreeMap<Local, crate::facts::left::Each>>,
     exists: BTreeMap<Local, BTreeSet<Location>>,
     reads: BTreeSet<(Local, Location)>,
     loans: Vec<Vec<(usize, PlaceId, bool)>>,
@@ -257,6 +261,8 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         States {
             left: points.iter().zip(&counted).map(|(p, all)| if unrun(p) { all.clone() } else { on(&runs, p) }).collect(),
             counted,
+            after: body.basic_blocks.indices().filter(|b| !dead.contains(b)).map(|b| (b, next(b).into_iter().filter(|to| !dead.contains(to)).collect())).collect(),
+            each: RefCell::default(),
             first: runs.before(Location::START),
             walk: runs,
             tcx, body, accesses, guards, before, made, barred, drops,
@@ -327,8 +333,22 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         self.moved.iter().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(&here)).map(|(g, _)| g.clone()).collect()
     }
 
-    /// What a drop of the place finds at an edge.
-    pub(super) fn to_drop(&self, place: &PlaceId, edge: usize) -> ToDrop { self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)) }
+    /// Whether a place surely holds a `None` before an instruction.
+    pub(super) fn empty_before(&self, place: &PlaceId, at: Location) -> bool {
+        self.walk.empty_before(place, at, &|b| self.after.iter().filter(|(_, to)| to.contains(&b)).map(|(a, _)| *a).collect())
+    }
+
+    /// What a drop of the place finds at an edge, on each way that comes there.
+    pub(super) fn to_drop(&self, place: &PlaceId, edge: usize, point: Option<Point>) -> BTreeSet<(ToDrop, bool)> {
+        let together = || BTreeSet::from([(self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)), true)]);
+        let Some(point) = point else { return together() };
+        let at = point.during.map_or(point.at, SegmentPoint::Before);
+        // (On code that never runs no way comes.)
+        let block = match at { SegmentPoint::Edge { from, .. } => from.block, SegmentPoint::Before(l) | SegmentPoint::After(l) => l.block };
+        if !self.after.contains_key(&block) { return together(); }
+        let next = |b: BasicBlock| self.after.get(&b).cloned().unwrap_or_default();
+        self.walk.finds(place, self.each.borrow_mut().entry(place.local).or_insert_with(|| self.walk.each(place.local, &next)), at)
+    }
 
     /// What a place shows on an edge. `-`: nothing.
     pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {

@@ -5,10 +5,11 @@
 //! value is another variant.) What a drop finds is asked here too, by the
 //! drawing for all ways together and by the texts for each way.
 use super::schema::{EndProjection, PlaceId};
+use super::SegmentPoint;
 use super::type_parts::field_ty;
 use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_index::IndexVec;
-use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 use rustc_mir_dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
 use rustc_mir_dataflow::{drop_flag_effects_for_function_entry, drop_flag_effects_for_location, on_all_children_bits, on_lookup_result_bits, DropFlagState};
@@ -34,6 +35,25 @@ pub(crate) enum ToDrop {
     Whole,
 }
 
+/// One answer for several ways, each with whether something moved out on it. (If
+/// nothing ever did, a `None` on one way is dropped like the others' `Some`.)
+pub(crate) fn together(ways: &BTreeSet<(ToDrop, bool)>) -> ToDrop {
+    if ways.iter().all(|w| !w.1) { return ways.last().map_or(ToDrop::Nothing, |w| w.0); }
+    let all: BTreeSet<ToDrop> = ways.iter().map(|w| w.0).collect();
+    match (all.first(), all.last()) {
+        (None | Some(ToDrop::Nothing), None | Some(ToDrop::Nothing)) => ToDrop::Nothing,
+        (Some(ToDrop::Nothing | ToDrop::Perhaps), _) => ToDrop::Perhaps,
+        (Some(least), _) => *least,
+        (None, _) => ToDrop::Nothing,
+    }
+}
+
+/// How many ways of one variable are told apart.
+const MANY: usize = 64;
+
+/// What each way brings of one variable, by block (`Left::each`).
+pub(crate) struct Each { only: Vec<bool>, entry: BTreeMap<BasicBlock, BTreeSet<Vec<u8>>> }
+
 pub(crate) struct Left<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
@@ -58,6 +78,40 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
             }
         }
         left
+    }
+
+    /// What each way brings to every block, for one variable alone: not all of
+    /// them together. (On one way `a.0` moved out, on the other `a.1`: something
+    /// is left on both.) If there are too many to tell apart, they are one.
+    pub(crate) fn each(&self, local: Local, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> Each {
+        let mine: Vec<bool> = self.moves.move_paths.iter().map(|m| m.place.local == local).collect();
+        let only = |mut p: Parts| { for (x, mine) in p.iter_mut().zip(&mine) { if !mine { *x = 0; } } p };
+        let mut entry: BTreeMap<BasicBlock, BTreeSet<Vec<u8>>> = BTreeMap::new();
+        let first = only(self.start());
+        let mut work = vec![(START_BLOCK, first)];
+        while let Some((b, parts)) = work.pop() {
+            let have = entry.entry(b).or_default();
+            if !have.insert(parts.raw.clone()) { continue; }
+            if have.len() > MANY { let entry = self.entry.iter().map(|(b, p)| (*b, BTreeSet::from([only(p.clone()).raw]))).collect(); return Each { only: mine, entry }; }
+            let end = self.body.terminator_loc(b);
+            let mut out = parts;
+            for statement_index in 0..=end.statement_index { self.pass(Location { block: b, statement_index }, &mut out); }
+            for to in next(b) { let mut there = out.clone(); self.edge(end, to, &mut there); work.push((to, only(there))); }
+        }
+        Each { only: mine, entry }
+    }
+
+    /// What a drop of the place finds at a point, on all the ways that come there.
+    pub(crate) fn finds(&self, place: &PlaceId, each: &Each, point: SegmentPoint) -> BTreeSet<(ToDrop, bool)> {
+        let (block, to) = match point { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) };
+        let of: Vec<MovePathIndex> = self.paths.iter().filter(|(p, _)| is_part(p, place) || is_part(place, p)).map(|(_, &i)| i).collect();
+        each.entry.get(&block.block).into_iter().flatten().map(|way| {
+            let mut parts = Parts::from_raw(way.clone());
+            for statement_index in 0..block.statement_index { self.pass(Location { statement_index, ..block }, &mut parts); }
+            if let Some(to) = to { self.pass(block, &mut parts); if to != block.successor_within_block() { self.edge(block, to.block, &mut parts); } }
+            for (x, mine) in parts.iter_mut().zip(&each.only) { if !mine { *x = 0; } }
+            (self.to_drop(place, &parts), of.iter().any(|&i| parts[i] & GONE != 0))
+        }).collect()
     }
 
     /// Where the function begins: its arguments are there.
@@ -191,6 +245,73 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         if can.peek().is_none() { return ToDrop::Nothing; }
         if can.all(|p| p.0 & GONE != 0) { return ToDrop::Perhaps; }
         if parts.iter().any(|p| p.0 & GONE != 0) { ToDrop::Rest } else { ToDrop::Whole }
+    }
+
+    /// On every way here the place got a variant without fields last (`None`):
+    /// written, or left by `take` or `replace`.
+    pub(crate) fn empty_before(&self, p: &PlaceId, at: Location, preds: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> bool {
+        let bare = |v: &Rvalue<'tcx>| matches!(v, Rvalue::Aggregate(k, ops) if ops.is_empty() && matches!(**k, AggregateKind::Adt(d, ..) if self.tcx.adt_def(d).is_enum()));
+        let mut seen = BTreeSet::new();
+        let mut work = vec![(at.block, at.statement_index)];
+        let mut found = false;
+        while let Some((b, before)) = work.pop() {
+            let mut told = None;
+            for (i, s) in self.body[b].statements.iter().enumerate().take(before).rev() {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let to = PlaceId::new(self.tcx, a.0);
+                if to == *p { told = Some(bare(&a.1)); break; }
+                if is_part(p, &to) || is_part(&to, p) { told = Some(false); break; }
+                if let Rvalue::Ref(_, BorrowKind::Mut { .. }, of) = &a.1 {
+                    let of = PlaceId::new(self.tcx, *of);
+                    if of != *p { if is_part(p, &of) || is_part(&of, p) { told = Some(false); break; } continue; }
+                    // (The call it goes to, at the end of this block.)
+                    let mut carried = vec![a.0.local];
+                    for s in &self.body[b].statements[i + 1..] {
+                        if let StatementKind::Assign(a) = &s.kind { if matches!(&a.1, Rvalue::Ref(_, _, q) | Rvalue::Use(Operand::Move(q) | Operand::Copy(q)) if carried.contains(&q.local)) { carried.push(a.0.local); } }
+                    }
+                    let TerminatorKind::Call { func, args, .. } = &self.body[b].terminator().kind else { told = Some(false); break };
+                    let mine = args.first().and_then(|a| a.node.place()).is_some_and(|q| carried.contains(&q.local));
+                    let name = func.const_fn_def().map(|(d, _)| (self.tcx.item_name(d), d.is_local()));
+                    told = Some(mine && match name {
+                        Some((n, false)) if n.as_str() == "take" => type_of(self.tcx, self.body, p).and_then(|t| t.ty_adt_def()).is_some_and(|d| self.tcx.is_diagnostic_item(rustc_span::sym::Option, d.did())),
+                        Some((n, false)) if n.as_str() == "replace" => args.get(1).and_then(|a| a.node.place()).is_some_and(|q| self.body[b].statements.iter().any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0 == q && bare(&a.1)))),
+                        _ => false,
+                    });
+                    break;
+                }
+            }
+            match told {
+                Some(true) => { found = true; continue; }
+                Some(false) => return false,
+                None => {}
+            }
+            let before = preds(b);
+            if before.is_empty() { return false; }
+            for q in before {
+                // (`None => slot = …`: the test has just found the variant without fields.)
+                if self.found_empty(p, q, b) { found = true; continue; }
+                if seen.insert(q) { work.push((q, self.body[q].statements.len())); }
+            }
+        }
+        found
+    }
+    /// On this edge a test has found that the place holds a variant without fields.
+    fn found_empty(&self, p: &PlaceId, from: BasicBlock, to: BasicBlock) -> bool {
+        let TerminatorKind::SwitchInt { discr, targets } = &self.body[from].terminator().kind else { return false };
+        let Some(d) = discr.place().and_then(|d| d.as_local()) else { return false };
+        let assigned = |v: Local| self.body.basic_blocks.iter().filter(|d| !d.is_cleanup).flat_map(|d| &d.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) if a.0.as_local() == Some(v) => Some(&a.1), _ => None }).collect::<Vec<_>>();
+        let [Rvalue::Discriminant(of)] = assigned(d)[..] else { return false };
+        let mut q = PlaceId::new(self.tcx, *of);
+        // (`match &mut self.weapon`: through the match's own reference.)
+        if q.projection == [EndProjection::Deref] && !self.body.local_decls[q.local].is_user_variable() {
+            let [Rvalue::Ref(_, _, r)] = assigned(q.local)[..] else { return false };
+            q = PlaceId::new(self.tcx, *r);
+        }
+        if q != *p { return false; }
+        let Some(def) = type_of(self.tcx, self.body, p).and_then(|t| t.ty_adt_def()).filter(|d| d.is_enum()) else { return false };
+        let named: Vec<u128> = targets.iter().filter(|(_, b)| *b == to).map(|(v, _)| v).collect();
+        let mut here = def.discriminants(self.tcx).filter(|(_, x)| named.contains(&x.val) || targets.otherwise() == to && !targets.iter().any(|(v, _)| v == x.val)).peekable();
+        here.peek().is_some() && here.all(|(v, _)| def.variant(v).fields.is_empty())
     }
 
     fn set(&self, place: Place<'tcx>, to: u8, parts: &mut Parts) {

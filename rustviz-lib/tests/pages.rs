@@ -142,7 +142,11 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         if let Some(what) = n.attribute("data-rv-state").and_then(|s| against(s, said)) { found("line", id, what.into()); }
         if n.attribute("data-rv-kind") == Some("header") { for what in name_against(id, said, n.attribute("data-tooltip-text").unwrap_or("")) { found("name", id, what); } }
         let nothing = facts::kinds(said).iter().any(|k| k == "ItMovedOut" || k == "NothingLeft");
-        if n.attribute("data-rv-drop") == Some("true") && nothing && !facts::holds(said, &Fact::Drops("")) && !facts::holds(said, &Fact::MayDrop("")) { found("drop", id, "the drop mark, and the text says nothing is dropped".into()); }
+        // (Filled: dropped on every way that comes there; hollow: on some.)
+        let (drops, may) = (facts::holds(said, &Fact::Drops("")), facts::holds(said, &Fact::MayDrop("")));
+        let mark = n.attribute("data-rv-drop");
+        if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
+        if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }
     }
 }
 

@@ -14,7 +14,7 @@ use super::through::{Flow, Goal, How, Source};
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
-use rustc_middle::mir::Location;
+use rustc_middle::mir::{BasicBlock, Location};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An end of an arrow: a dot (its column's place in `Lines::columns`, and its
@@ -33,6 +33,9 @@ pub(crate) struct Arrow {
     /// Where it leaves and where it arrives: each instruction it stands for.
     pub at: BTreeSet<(Location, Location)>,
     pub loans: BTreeSet<usize>,
+    /// It stands for what arrives, not for what leaves: something on the way
+    /// takes it out of that, or it arrives on every pass of a loop.
+    pub arrives: bool,
     /// What of the program it stands for.
     pub events: Vec<EffectId>,
 }
@@ -64,7 +67,7 @@ impl List<'_> {
     fn row(&self, t: Tip) -> usize { if let Tip::Dot(c, d) = t { self.lines.columns[c].drawn.dots[d].row } else { 0 } }
 
     fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location), loan: Option<usize>) {
-        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), events: Vec::new() };
+        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), arrives: false, events: Vec::new() };
         let a = self.of.entry((from, to, what)).or_insert_with(new);
         a.at.insert(at);
         a.loans.extend(loan);
@@ -81,8 +84,11 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
         if let Some(d) = first { list.add(Tip::Caller, Tip::Dot(c, d), What::Move, (Location::START, Location::START), None); }
     }
     for f in flows {
+        // (From the last dot of its column that borrows it on.)
+        let again = if let Source::Column(p) = &f.from { f.on.iter().find_map(|&l| Some((list.dot(p, l, Role::Does)?, l))) } else { None };
+        let out = again.map_or(f.out, |a| a.1);
         let from = match &f.from {
-            Source::Column(p) => list.dot(p, f.out, Role::Does),
+            Source::Column(p) => list.dot(p, out, Role::Does),
             Source::Call => called(f.out).filter(|s| s.result).map(|s| Tip::Call(s.at)),
             Source::Listed => continue,
         };
@@ -95,10 +101,14 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
         if matches!((from, to), (Tip::Call(_), Tip::Call(_))) { continue; }
         if let (Tip::Dot(a, _), Tip::Dot(b, _)) = (from, to) { if a == b { continue; } }
         let what = match f.how { How::Move => What::Move, How::Copy => What::Copy, How::Shared => What::Lend { mutable: false }, How::Mut => What::Lend { mutable: true } };
-        list.add(from, to, what, (f.out, f.into), if f.how.lends() { loan(f.out) } else { None });
+        list.add(from, to, what, (out, f.into), if f.how.lends() { loan(f.out) } else { None });
+        if let Some(a) = list.of.get_mut(&(from, to, what)) { a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..))); }
     }
-    // A loan goes back from who has it last.
-    for e in back {
+    // A loan goes back from who has it last: not from one that passes it on
+    // there, to one that gives it back.
+    let passes_on = |e: &End| flows.iter().filter(|f| f.out == e.by && matches!(&f.from, Source::Column(p) if *p == e.holder))
+        .any(|f| matches!(&f.to, Goal::Column(to) if back.iter().any(|o| o.loan == e.loan && o.at == e.at && o.holder == *to && *to != e.holder)));
+    for e in back.iter().filter(|e| !passes_on(e)) {
         let (Some(from), Some(to)) = (list.dot(&e.holder, e.by, Role::Does), list.dot(&e.lender, e.at, Role::Back)) else { continue };
         list.add(from, to, What::Back { mutable: e.mutable }, (e.by, e.at), Some(e.loan));
     }
@@ -179,14 +189,23 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
 
 /// Gives each arrow the events it stands for. (`all`: a body's, each with its
 /// place.)
-pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId, Option<PlaceId>)]) {
+pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId, Option<PlaceId>)], next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) {
+    // Whether a way leads around to an instruction again, and not by another.
+    let again = |at: Location, by: Location| {
+        let (mut met, mut open) = (BTreeSet::from([by.block]), next(at.block));
+        while let Some(b) = open.pop() { if b == at.block { return b != by.block; } if met.insert(b) { open.extend(next(b)); } }
+        false
+    };
     for a in list {
+        a.arrives |= matches!((a.what, a.to), (What::Lend { .. } | What::Copy | What::Move, Tip::Dot(..))) && matches!(a.from, Tip::Dot(..)) && a.at.iter().all(|&(from, to)| again(to, from));
         let of = |t: Tip, p: &Option<PlaceId>| match (t, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q) || is_part(q, p)), _ => false };
+        let gets = |p: &Option<PlaceId>| match (a.to, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q)), _ => false };
         let lent = |e: &EffectId| matches!(&e.slot, EffectSlot::Loan(l) if a.loans.contains(&l.loan));
         let (from, to): (BTreeSet<Location>, BTreeSet<Location>) = a.at.iter().copied().unzip();
         a.events = all.iter().filter(|(e, p)| match a.what {
+            What::Move | What::Copy | What::Lend { .. } if a.arrives => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
             What::Move | What::Copy if matches!(a.from, Tip::Dot(..)) => matches!(e.role, EffectKind::Move | EffectKind::Copy) && from.contains(&e.occurrence.at) && of(a.from, p),
-            What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && of(a.to, p),
+            What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
             What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.loans.is_empty() && from.contains(&e.occurrence.at) && of(a.from, p)),
             What::Back { .. } => matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) && to.contains(&e.occurrence.at) && lent(e),
         }).map(|(e, _)| e.clone()).collect();
