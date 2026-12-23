@@ -31,11 +31,7 @@
 //!   with its state and title, and what painting them needs besides.
 //! * [`BracketInput`]: a reference's bracket over one span of rows.
 
-
 use crate::row_space::SvgRows;
-use handlebars::Handlebars;
-use serde::Serialize;
-
 use crate::svg_generator::data::{ResourceAccessPoint, State, LineState, FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::hover_messages;
 use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_styles, OwnerLine};
@@ -54,166 +50,11 @@ pub(crate) fn get_y_axis_pos(line_number : usize) -> i64 {
 /// Horizontal distance between neighbouring arms, per width unit.
 pub(crate) const BRANCH_WEIGHT: i64 = 25;
 
-/// A conditional on a column: its arms.
-pub(crate) struct BranchTree {
-    pub arms: Vec<ArmTree>,
-    /// geo7a2: an exit fork's lone stub (`cells::EXIT_FORK`), placed left
-    /// of the line it leaves, as a `?`'s is (a lone arm otherwise sits to
-    /// its right, where the line's return arrows go).
-    pub stub_left: bool,
-    /// geo9: an exit fork's stubs that each leave on a row of their own
-    /// (a `match`'s `break` arm and `continue` arm): one above the other,
-    /// at a lone stub's x.
-    pub stacked: bool,
-}
-
-impl BranchTree {
-    /// Each arm's centre, `branch_centers`, with a lone exit stub mirrored
-    /// to the left (`stub_left`); stacked stubs all at the first's.
-    fn centers(&self) -> Vec<i64> {
-        let mut centers = if self.stacked { vec![branch_centers(&self.arms[..1])[0]; self.arms.len()] } else { branch_centers(&self.arms) };
-        if self.stub_left && (centers.len() == 1 || self.stacked) { for c in &mut centers { *c = -*c; } }
-        centers
-    }
-}
-
-/// One arm of a conditional: the conditionals nested in it, in the order
-/// the column meets them, and the width they need.
-pub(crate) struct ArmTree {
-    /// The room the arm reserves on the side towards the parent. It does
-    /// NOT include the padding between arms at the same level.
-    width: usize,
-    pub nested: Vec<BranchTree>,
-}
-
-impl ArmTree {
-    pub(crate) fn new(nested: Vec<BranchTree>) -> Self {
-        Self { width: column_width(&nested), nested }
-    }
-}
-
-// computes a width coefficient for a resource, considering branches
-fn column_width(branches: &[BranchTree]) -> usize {
-    let mut max_width = 0;
-    for branch in branches {
-        // (Stacked stubs take one arm's room.)
-        let arms = if branch.stacked { &branch.arms[..1] } else { &branch.arms[..] };
-        let mut b_width = 0;
-        for arm in arms {
-            b_width += arm.width;
-        }
-        let padding = (arms.len() - 1) * 2;
-        b_width += padding;
-        max_width = max_width.max(b_width);
-    }
-    max_width
-}
-
-// Centre x of each arm of a branch, in BRANCH_WEIGHT units relative to
-// the parent column. Shared by `extent` (column reservation) and
-// `arm_xs` (actual placement) so the two can't drift.
-//
-// Even N: arms `[0, N/2)` fan out to the left of the parent and
-// `[N/2, N)` to the right, each pair of neighbours 2 units apart plus
-// the outer arm's width (2 arms: -1, +1; 4 arms: -3, -1, +1, +3).
-// Odd N >= 3: the middle arm sits on the parent's centreline and the
-// others fan out from its left/right extent the same way (3 arms: -2, 0,
-// +2), so the layout is symmetric (#119). A lone arm (`if` without
-// `else`) stays offset to the right (+1) so it doesn't sit on top of the
-// parent.
-pub(crate) fn branch_centers(arms: &[ArmTree]) -> Vec<i64> {
-    let n = arms.len();
-    let halfway = n / 2;
-    let mut centers: Vec<i64> = vec![0; n];
-    // Where each side starts, which arm is first on the right, and the
-    // extra unit of clearance the arms next to the parent get when no
-    // middle arm sits between them.
-    let (mut left_run, mut right_run, right_start, inner_pad) = if n % 2 == 1 && n > 1 {
-        let (mid_left, mid_right) = extent(&arms[halfway].nested);
-        (-mid_left - 2, mid_right + 2, halfway + 1, 0)
-    } else {
-        (0, 0, halfway, 1)
-    };
-    // `width` reserves an arm's room on the side towards the parent, but
-    // a nested branch's arms fan out on both sides of the arm, and one
-    // that cascades towards the parent (an `else if` chain in a left
-    // arm) can reach past that room onto the other side's legs (#1539).
-    // So an arm also keeps its whole reach (`extent`) clear of
-    // what is already placed nearer the parent: of the parent's centre
-    // line for the two arms next to it, of a middle arm's reach, and of
-    // the neighbouring arm's reach, by at least one unit. Where `width`
-    // already leaves that room (every layout without such a cascade)
-    // nothing moves.
-    let reach = |i: usize| extent(&arms[i].nested);
-    // How far left of the parent's centre the arms placed so far reach
-    // (left side), and how far right (right side).
-    let (mut left_edge, mut right_edge) = if n % 2 == 1 && n > 1 {
-        let (mid_left, mid_right) = extent(&arms[halfway].nested);
-        (-mid_left, mid_right)
-    } else {
-        (0, 0)
-    };
-    for i in (0..halfway).rev() {
-        let padding = if i + 1 == halfway { inner_pad } else { 0 };
-        left_run -= arms[i].width as i64 + padding;
-        let (arm_left, arm_right) = reach(i);
-        left_run = left_run.min(left_edge - 1 - arm_right);
-        centers[i] = left_run;
-        left_edge = left_run - arm_left;
-        left_run -= 2;
-    }
-    for i in right_start..n {
-        let padding = if i == right_start { inner_pad } else { 0 };
-        right_run += arms[i].width as i64 + padding;
-        let (arm_left, arm_right) = reach(i);
-        right_run = right_run.max(right_edge + 1 + arm_left);
-        centers[i] = right_run;
-        right_edge = right_run + arm_right;
-        right_run += 2;
-    }
-    centers
-}
-
-// Returns (max_left, max_right) extent in BRANCH_WEIGHT units that any
-// nested branch leaf reaches from the timeline's center x. Uses the
-// placement in `branch_centers`, then walks each branch's recursive
-// extent and maxes both sides separately.
-//
-// `column_width` returns a single sum-of-children value that's adequate
-// when the layout is symmetric, but nesting (e.g. an inner if/else inside
-// the outer if's if-arm) cascades placement leftward without contributing
-// proportionally to the rightward sum, leaving the column-layout reservation
-// short on one side and the leftmost leaf intruding into the code panel.
-// Tracking left/right separately fixes that.
-pub(crate) fn extent(branches: &[BranchTree]) -> (i64, i64) {
-    let mut max_left: i64 = 0;
-    let mut max_right: i64 = 0;
-    for branch in branches {
-        let centers = branch.centers();
-        for (i, center) in centers.iter().enumerate() {
-            let (cl, cr) = extent(&branch.arms[i].nested);
-            let left_leaf = -center + cl;
-            let right_leaf = center + cr;
-            if left_leaf > max_left { max_left = left_leaf; }
-            if right_leaf > max_right { max_right = right_leaf; }
-        }
-    }
-    (max_left, max_right)
-}
-
-/// The x of each arm of `branch`, on a column whose parent stroke is at
-/// `parent_x`. Every `BranchType` uses the same fanned-out layout (for
-/// two arms it is the old `if` layout).
-pub(crate) fn arm_xs(branch: &BranchTree, parent_x: i64) -> Vec<i64> {
-    branch.centers().iter().map(|center| parent_x + center * BRANCH_WEIGHT).collect()
-}
-
 // ── Fork, join and event anchors ───────────────────────────────────
 
 /// The rows where a borrow of a field of what the `&mut` reference
 /// `rap` points to starts or ends (`self.items` in `for e in
 // ── An arm's geometry and its painted runs ─────────────────────────
-
 
 /// Half-width of a hollow strip — matches `compute_hollow_line_data`'s
 /// `w = 3.5 / 2`, so branch strips share endpoint coordinates with
@@ -687,123 +528,10 @@ pub(crate) fn paint_arm(paint: &ArmPaint, segs: &[BranchSeg], group_attrs: &str,
 
 // ── Stop bars ──────────────────────────────────────────────────────
 
-/// Half the length of a stop bar.
-pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
-
-/// A stop bar across the column at `(x, y)`: the arm on `row` never
-/// reaches the join. Its hover polygon covers the bar's rows
-/// (`STOP_BAR_HOVER_HALF_H`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &rv_attrs::Identity, column_ids: &std::collections::BTreeMap<u64, String>, drawing: &rv_attrs::Drawing) -> String {
-    let title = super::statement::serialize_plain(title);
-    let rv = Rv::new(rv_attrs::STOP_BAR).var_for(hash, name, column_ids).row(row).at(format!("stop {x} {y}")).identity(identity);
-    format!(
-        "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
-        x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, drawing.slot(rv.clone()),
-        x - STOP_BAR_HALF_W, y - STOP_BAR_HOVER_HALF_H, x + STOP_BAR_HALF_W, y - STOP_BAR_HOVER_HALF_H,
-        x + STOP_BAR_HALF_W, y + STOP_BAR_HOVER_HALF_H, x - STOP_BAR_HALF_W, y + STOP_BAR_HOVER_HALF_H,
-        drawing.slot(rv.part("hit")),
-    )
-}
-
 // ── Reference brackets ─────────────────────────────────────────────
-
-/// How far right of its column a reference's bracket reaches.
-const BRACKET_DX: i64 = 15;
-
-/// A reference's bracket over one span of its live rows.
-pub(crate) struct BracketInput<'a> {
-    pub hash: u64,
-    /// The column's name, for `data-rv-var`.
-    pub name: &'a str,
-    /// A `&mut` reference's bracket is solid, a `&` reference's dashed.
-    pub mutable: bool,
-    /// The first and last row of the span.
-    pub rows: (usize, usize),
-    /// The column's x, and the span's first and last y.
-    pub x: i64,
-    pub ys: (i64, i64),
-    pub state: &'a State,
-    pub title: String,
-    /// Task A: the single renderer's identity attributes (`Rv::identity`).
-    pub identity: &'a rv_attrs::Identity,
-    /// The page's elements (`RenderCtx::drawing`).
-    pub drawing: &'a rv_attrs::Drawing,
-    /// Figure-local column serialization aliases (`RenderCtx::column_ids`).
-    pub column_ids: &'a std::collections::BTreeMap<u64, String>,
-}
-
-#[derive(Serialize, Clone)]
-struct RefLineData {
-    line_class: String,
-    hash: u64,
-    x1: i64,
-    x2: i64,
-    y1: i64,
-    y2: i64,
-    dx: i64,
-    dy: i64,
-    v: i64,
-    title: String,
-    rv: String,
-}
-
-/// The bracket's SVG, and its two slanted ends: a head lengthened off a
-/// column (#1488) mustn't lie along one.
-pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) -> (String, [Piece; 2]) {
-    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity, drawing, column_ids } = bracket;
-    let dy = (y2 - y1) / 5;
-    let dx = BRACKET_DX;
-    let data = RefLineData {
-        line_class: "solid".to_owned(),
-        hash,
-        x1: x,
-        x2: x,
-        y1,
-        y2,
-        v: y2 - y1 - 2 * dy,
-        dx,
-        dy,
-        title: super::statement::serialize_plain(&title),
-        rv: drawing.slot(Rv::new(rv_attrs::BRACKET).state(state).var_for(hash, name, column_ids).rows(start, end).identity(identity)),
-    };
-    let ends = [
-        ((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)),
-        (((x + dx) as f64, (y2 - dy) as f64), (x as f64, y2 as f64)),
-    ];
-    let template = if mutable { "solid_ref_line_template" } else { "hollow_ref_line_template" };
-    (registry.render(template, &data).unwrap(), ends)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn leaves(n: usize) -> Vec<BranchTree> {
-        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect(), stub_left: false, stacked: false }]
-    }
-
-    #[test]
-    fn arms_are_placed_symmetrically() {
-        // A lone arm (`if` without `else`) sits to the right.
-        assert_eq!(branch_centers(&leaves(1)[0].arms), vec![1]);
-        assert_eq!(branch_centers(&leaves(2)[0].arms), vec![-1, 1]);
-        // Odd counts used to skew right: [-1, 1, 3] (#119).
-        assert_eq!(branch_centers(&leaves(3)[0].arms), vec![-2, 0, 2]);
-        assert_eq!(branch_centers(&leaves(4)[0].arms), vec![-3, -1, 1, 3]);
-        assert_eq!(branch_centers(&leaves(5)[0].arms), vec![-4, -2, 0, 2, 4]);
-        assert_eq!(extent(&leaves(3)), (2, 2));
-        assert_eq!(extent(&leaves(5)), (4, 4));
-    }
-
-    #[test]
-    fn middle_arm_with_nested_branch_pushes_neighbours_out() {
-        // 3 arms, the middle one holding an if/else (leaves at -1, +1
-        // around it): the outer arms clear its leaves by 2 units.
-        let branches = vec![BranchTree { arms: vec![
-            ArmTree::new(Vec::new()), ArmTree::new(leaves(2)), ArmTree::new(Vec::new()),
-        ], stub_left: false, stacked: false }];
-        assert_eq!(branch_centers(&branches[0].arms), vec![-3, 0, 3]);
-        assert_eq!(extent(&branches), (3, 3));
-    }
 }

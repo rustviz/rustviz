@@ -42,61 +42,6 @@ pub(crate) struct Liveness<'mir, 'tcx> {
     /// reaches a read before a kill: computed once, as every boundary of
     /// the body asks.
     field_readable: std::collections::HashMap<Place<'tcx>, std::collections::BTreeSet<Location>>,
-    /// `later_read_arms`: the paths its walks take, interned, shared by
-    /// every walk of the body.
-    arm_paths: ArmPaths,
-    /// `later_read_arms`' result per (local, read, limit): several ends ask
-    /// for the same holder's last read.
-    later_reads: std::collections::BTreeMap<(Local, Location, usize), Option<Vec<Vec<(crate::facts::draw_model::BranchId, usize)>>>>,
-}
-
-/// intR59: `Liveness::later_read_arms`' paths, by the arms each took
-/// (the latest arm per branch), interned (path 0 is the empty path), with
-/// the arms each block enters (`arms_of`, which walks HIR) and the path
-/// entering a block from a path gives, each computed once per body.
-#[derive(Default)]
-struct ArmPaths {
-    /// Each path as (branch, arm) pairs sorted by the branch's number.
-    paths: Vec<Vec<(u32, usize)>>,
-    /// Looked up only, never iterated: a hash map's order can't reach the output.
-    ids: rustc_data_structures::fx::FxHashMap<Vec<(u32, usize)>, usize>,
-    block_arms: std::collections::BTreeMap<rustc_middle::mir::BasicBlock, Vec<(crate::facts::draw_model::BranchId, usize)>>,
-    /// Looked up only, never iterated.
-    next: rustc_data_structures::fx::FxHashMap<(usize, rustc_middle::mir::BasicBlock), usize>,
-}
-
-impl ArmPaths {
-    fn intern(&mut self, p: Vec<(u32, usize)>) -> usize {
-        if let Some(&id) = self.ids.get(&p) { return id; }
-        self.paths.push(p.clone());
-        self.ids.insert(p, self.paths.len() - 1);
-        self.paths.len() - 1
-    }
-
-    /// The path after entering block `b` on path `path`: the block's arms
-    /// replace the path's arm of the same branch.
-    fn enter(&mut self, path: usize, b: rustc_middle::mir::BasicBlock,
-        arms_of: &dyn Fn(rustc_middle::mir::BasicBlock) -> Vec<(crate::facts::draw_model::BranchId, usize)>) -> usize {
-        if self.paths.is_empty() { self.intern(Vec::new()); }
-        if let Some(&id) = self.next.get(&(path, b)) { return id; }
-        let mut p = self.paths[path].clone();
-        for (branch, index) in self.block_arms.entry(b).or_insert_with(|| arms_of(b)).iter() {
-            match p.binary_search_by_key(&branch.0, |&(k, _)| k) {
-                Ok(at) => p[at].1 = *index,
-                Err(at) => p.insert(at, (branch.0, *index)),
-            }
-        }
-        let id = self.intern(p);
-        self.next.insert((path, b), id);
-        id
-    }
-
-    /// Path `path` as (branch, arm) pairs in the branches' order.
-    fn key(&self, path: usize) -> Vec<(crate::facts::draw_model::BranchId, usize)> {
-        let mut key: Vec<_> = self.paths[path].iter().map(|&(b, i)| (crate::facts::draw_model::BranchId(b), i)).collect();
-        key.sort_by(|a, b| a.0.cmp(&b.0));
-        key
-    }
 }
 
 impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
@@ -114,8 +59,8 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                 && !matches!(borrow.kind(), rustc_middle::mir::BorrowKind::Fake(_))
                 && !body.local_decls[borrow.assigned_place().local].is_ref_for_guard()).collect(),
             field_readable: Default::default(),
-            arm_paths: ArmPaths::default(),
-            later_reads: Default::default(),
+            
+            
         }
     }
 
@@ -182,123 +127,6 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             work.extend(next(l));
         }
         false
-    }
-
-    /// sp2: the paths on which the local's value is read again after `read`,
-    /// each by the source arms it went through (`arms_of` a block it
-    /// enters; the latest arm per branch), up to a store of a new value
-    /// into the whole local. MIR reads it there: a copy or move of it, a
-    /// borrow of it or through it, a write through it, a drop. `let m =
-    /// &mut *s; if c { let Some(x) = o else { println!("{}", s); return; };
-    /// … }`: s is read again on the path through the `if` and the
-    /// let-else's `else`. A drawn leg a path's arms agree with is one on
-    /// which `read` isn't the last use. (`None` past `limit` states.)
-    pub(crate) fn later_read_arms(&mut self, local: Local, read: Location,
-        arms_of: &dyn Fn(rustc_middle::mir::BasicBlock) -> Vec<(crate::facts::draw_model::BranchId, usize)>, limit: usize)
-        -> Option<Vec<Vec<(crate::facts::draw_model::BranchId, usize)>>> {
-        if let Some(done) = self.later_reads.get(&(local, read, limit)) { return done.clone(); }
-        let out = self.later_read_arms_walk(local, read, arms_of, limit);
-        self.later_reads.insert((local, read, limit), out.clone());
-        out
-    }
-
-    fn later_read_arms_walk(&mut self, local: Local, read: Location,
-        arms_of: &dyn Fn(rustc_middle::mir::BasicBlock) -> Vec<(crate::facts::draw_model::BranchId, usize)>, limit: usize)
-        -> Option<Vec<Vec<(crate::facts::draw_model::BranchId, usize)>>> {
-        type B = crate::facts::draw_model::BranchId;
-        use rustc_middle::mir::visit::{MutatingUseContext as M, PlaceContext, Visitor};
-        struct Access { local: Local, read: bool, killed: bool }
-        impl<'tcx> Visitor<'tcx> for Access {
-            fn visit_place(&mut self, place: &Place<'tcx>, ctx: PlaceContext, _: Location) {
-                if place.local != self.local { return; }
-                match ctx {
-                    PlaceContext::NonUse(_) => {}
-                    PlaceContext::MutatingUse(M::Store | M::Call | M::AsmOutput) if place.projection.is_empty() => self.killed = true,
-                    _ => self.read = true,
-                }
-            }
-        }
-        use rustc_middle::mir::BasicBlock;
-        let body = self.body;
-        let ap = &mut self.arm_paths;
-        if ap.paths.is_empty() { ap.intern(Vec::new()); }
-        // (intR59: the same walk as sp2's, over the same states (location,
-        // path), with the same `limit` on how many it visits, so the same
-        // result: `None` when more than `limit` states are reachable, else
-        // the paths at the reads. sp2's walk had made cr_p27_big render 15
-        // -> 22 CPU s, over its 18 s budget. Paths are interned per body
-        // (`ArmPaths`); since the walk runs through a block's statements one
-        // after another, a block is scanned as a range: to its first
-        // statement that reads or overwrites the local (cached per block),
-        // or to the first state already visited, whose ranges are kept per
-        // (block, path).)
-        let access = |l: Location| {
-            let mut a = Access { local, read: false, killed: false };
-            let data = &body[l.block];
-            match data.statements.get(l.statement_index) {
-                Some(st) => a.visit_statement(st, l),
-                None => a.visit_terminator(data.terminator(), l),
-            }
-            a
-        };
-        // The first index at or after `from` (the terminator's is
-        // `statements.len()`) where the local is read or overwritten.
-        let mut touch_cache: Vec<Option<Option<(usize, bool)>>> = vec![None; body.basic_blocks.len()];
-        let mut touch = |bb: BasicBlock, from: usize| -> Option<(usize, bool)> {
-            let scan = |from: usize| (from..=body[bb].statements.len()).find_map(|i| {
-                let a = access(Location { block: bb, statement_index: i });
-                (a.read || a.killed).then_some((i, a.read))
-            });
-            if from == 0 { *touch_cache[bb.index()].get_or_insert_with(|| scan(0)) } else { scan(from) }
-        };
-        // The states visited, as ranges of statement indices per (block,
-        // path). Every range starts at 0 (a block is entered at its start, and
-        // a later entry stops at index 0, already visited), except the
-        // first one, after `read` in its block on the empty path (`partial`).
-        // (Looked up only, never iterated: a hash map's order can't reach the output.)
-        let mut seen: rustc_data_structures::fx::FxHashMap<(BasicBlock, usize), usize> = Default::default();
-        let mut partial: Option<(usize, usize)> = None;
-        let mut visited = 0usize;
-        let mut found: Vec<Vec<(B, usize)>> = Vec::new();
-        let mut work: Vec<(Location, usize)> = Vec::new();
-        let exits = |ap: &mut ArmPaths, work: &mut Vec<(Location, usize)>, bb: BasicBlock, path: usize| {
-            for b in crate::facts::graph::View::CheckedNormal.successors(body, bb).into_iter() {
-                work.push((b.start_location(), ap.enter(path, b, arms_of)));
-            }
-        };
-        if read.statement_index < body[read.block].statements.len() { work.push((read.successor_within_block(), 0)); }
-        else { exits(ap, &mut work, read.block, 0); }
-        while let Some((l, path)) = work.pop() {
-            let (bb, from) = (l.block, l.statement_index);
-            // The first state of this block and path at or after `from` already visited.
-            let whole = seen.get(&(bb, path)).copied();
-            let part = partial.filter(|_| bb == read.block && path == 0);
-            let stop_seen = [whole.map(|hi| (0, hi)), part].into_iter().flatten()
-                .filter(|&(_, hi)| hi >= from).map(|(lo, _)| lo.max(from)).min();
-            let stop_touch = touch(bb, from);
-            let (last, outcome) = match (stop_seen, stop_touch) {
-                (Some(s), Some((t, _))) if s <= t => (s, None),
-                (Some(s), None) => (s, None),
-                (_, Some((t, read))) => (t + 1, Some(read)),
-                (None, None) => (body[bb].statements.len() + 1, Some(false)),
-            };
-            // States `from..last` are visited now.
-            if last > from {
-                if from == 0 { seen.insert((bb, path), last - 1); } else { partial = Some((from, last - 1)); }
-                visited += last - from;
-            }
-            if visited > limit { return None; }
-            match outcome {
-                None => {}
-                Some(true) => {
-                    let key: Vec<(B, usize)> = ap.key(path);
-                    if !found.contains(&key) { found.push(key); }
-                }
-                Some(false) if stop_touch.is_some() => {}
-                Some(false) => exits(ap, &mut work, bb, path),
-            }
-        }
-        Some(found)
     }
 
     /// The local's current value is read later on some path from the

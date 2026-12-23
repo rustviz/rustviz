@@ -9,8 +9,6 @@ pub(crate) struct ReturnPath {
     pub at: Location,
     pub row: usize,
     pub leg: Leg,
-    #[serde(skip)]
-    pub arguments: BTreeSet<Option<Local>>,
     /// agg4: the path is the store's own sample's, not the block's next
     /// sample's (`returns`' fallback). Only a path of its own qualifies a
     /// return arrow's title; the fallback's leg can be a loop's exit, which
@@ -51,7 +49,7 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
                 let mut arms = sample.leg.clone();
                 arms.sort_by_key(|arm| tcx.hir_parent_id_iter(arm.branch)
                     .filter(|id| sample.leg.iter().any(|a| a.branch == *id)).count());
-                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&arms), arguments: arguments.clone(), own: mine });
+                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&arms),  own: mine });
             }
         }
     }

@@ -149,11 +149,8 @@ pub(crate) struct ValueFlow {
 #[derive(Clone, Debug)]
 pub(crate) struct ReferenceWrite {
     pub site: Site,
-    /// Simple MIR staging reads that feed this store before a replacement drop.
-    pub inputs: BTreeSet<Location>,
     pub local: Local,
     pub column: String,
-    pub reference: String,
     pub place: String,
     pub referent: Option<String>,
     /// A definite whole local, from the slot contents at this store.
@@ -161,25 +158,8 @@ pub(crate) struct ReferenceWrite {
     pub target_local: Option<Local>,
     /// The resolved place is reached through an incoming reference parameter.
     pub caller_referent: bool,
-    /// The resolved place lies behind a nested incoming reference parameter
-    /// (`**slot` for `slot: &mut &mut i32`), whose inner slot may be overwritten
-    /// while this reborrow survives (`txfix11` C041).
-    pub caller_nested_ref: bool,
-    /// The parameter whose incoming referent the store reaches, when that
-    /// parameter no longer holds it (`old = &mut *slot; slot = next;
-    /// old.left += 2` changes the caller's value passed as slot), and
-    /// whether it was repointed (rather than moved out).
-    pub passed_as: Option<(String, bool)>,
     pub whole_referent: bool,
-    pub update: bool,
     pub drops_old: bool,
-    /// vfix5 (NC4): the store goes through two references or more (`**r`
-    /// with `r` from `slot.as_mut()` of an `Option<&mut i32>`, `***r` of a
-    /// `&mut Box<&mut i32>`): it lands behind the reference the writer's own
-    /// borrow reaches, so the place that borrow borrows (`slot`, which
-    /// stores that reference) is not written; what the stored reference
-    /// points to is. By the MIR place's dereferences of reference types.
-    pub through_stored_reference: bool,
 }
 
 impl ValueFlow {
@@ -674,11 +654,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             !self.moved_slots.contains(&p.local)
                 && self.flow.value(Place::from(p.local), at, super::flow::Stop::Contents).definite()
                     .is_some_and(|t| t.origin == super::flow::Origin::Place(Place::from(p.local))));
-        // (Not named by the slot, then, but by the argument it was passed.)
-        let passed_as = resolved.filter(|_| caller_referent && !current_parameter)
-            .and_then(|p| self.names.name(tcx, body, Place::from(p.local)).map(|name| (name, !self.moved_slots.contains(&p.local))));
-        let caller_nested_ref = caller_referent && resolved.is_some_and(|p|
-            p != normalized && p.projection.iter().filter(|step| *step == ProjectionElem::Deref).count() > 1);
         let referent = resolved.filter(|p| current_parameter
                 // Incoming nested reference slots can be overwritten
                 // through their outer reference while a reborrow of the
@@ -726,25 +701,11 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             if !self.dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
             input_at = *defined;
         }
-        // (vfix5, NC4: the dereferences of references or raw pointers on
-        // the way to the written place, through the compiler temporaries
-        // MIR copies an inner reference into, `_42 = copy (*_10); (*_42) =
-        // …` for `**r = …`.)
-        let reference_derefs = |p: Place<'tcx>| p.iter_projections().filter(|(base, step)| *step == ProjectionElem::Deref
-            && { let ty = base.ty(body, tcx).ty; ty.is_ref() || ty.is_raw_ptr() }).count();
-        let mut derefs = reference_derefs(destination);
-        let mut staged = destination.local;
-        let mut seen_staged = BTreeSet::new();
-        while let Some([(_, Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p)))]) = self.definitions.get(&staged).map(Vec::as_slice) {
-            if !seen_staged.insert(staged) || self.names.root(Place::from(staged)).is_some() || p.projection.is_empty() { break; }
-            derefs += reference_derefs(*p);
-            staged = p.local;
-        }
-        Some(ReferenceWrite { site: self.site(at, 0), inputs, local: written.local, column: written.column,
-            reference, place, referent, caller_referent, caller_nested_ref, passed_as,
+        Some(ReferenceWrite { site: self.site(at, 0),  local: written.local, column: written.column,
+             place, referent, caller_referent,  
             target_local: resolved.filter(|_| !indexed && !caller_referent).and_then(|p| p.as_local()),
-            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old,
-            through_stored_reference: derefs >= 2 })
+            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref],  drops_old,
+            })
     }
 
     fn read(&self, op: &Operand<'tcx>, at: Location, operand: usize) -> Option<Read> {

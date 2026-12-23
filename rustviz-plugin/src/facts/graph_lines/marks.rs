@@ -5,7 +5,7 @@ use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING};
 use super::strokes::stretches;
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Marks, Path, Shows, Without};
+use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 use rustc_middle::mir::Location;
@@ -114,20 +114,3 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     Lines { columns, rows }
 }
 
-/// The list alone, where no page is drawn: each mark under a name of its own.
-pub(crate) fn list(columns: &[Shown]) -> Marks {
-    let mut out = Marks::default();
-    for c in columns {
-        let label = display_text(&c.drawn.name);
-        let lines = c.lines.iter().zip(&c.drawn.pieces).flat_map(|(ms, p)| ms.iter().map(move |m| (m, format!("line:{}", p.state))));
-        let dots = c.dots.iter().zip(&c.drawn.dots).map(|(Dot { mark: m, .. }, d)| (m, if d.what.is_empty() { "dot".to_owned() } else { format!("dot:{}", d.what.iter().cloned().collect::<Vec<_>>().join("+")) }));
-        for (m, name) in lines.chain(dots) {
-            let (a, b) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
-            let id = format!("{label}@{}:{name}", if a == b { format!("L{a}") } else { format!("L{a}-{b}") });
-            let same = out.elements.iter().filter(|(x, _)| x.split('#').next() == Some(&id)).count();
-            out.elements.push((if same == 0 { id } else { format!("{id}#{}", same + 1) }, out.list.len()));
-            out.list.push(m.clone());
-        }
-    }
-    out
-}

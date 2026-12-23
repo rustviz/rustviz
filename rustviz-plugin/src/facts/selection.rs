@@ -52,13 +52,7 @@ pub(crate) struct Write {
     pub at: Location,
     pub until: usize,
     pub holder: Local,
-    pub target: Local,
-    pub mutable: bool,
-    pub some: bool,
-    pub suffix: String,
-    pub via: Option<Local>,
     pub previous: Option<Local>,
-    pub change: Change,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,25 +289,17 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         } else {
             t.is_mutable_ptr()
         };
-        let via = self
-            .named
-            .iter()
-            .find(|&&l| {
-                self.body.local_decls[l].ty.is_mutable_ptr()
-                    && self.memory.get(&l).and_then(Origin::slot).as_ref() == Some(s)
-            })
-            .copied();
         self.result.writes.push(Write {
             at,
             until: usize::MAX,
             holder: s.0,
-            target,
-            mutable,
-            some,
-            suffix,
-            via,
+            
+            
+            
+            
+            
             previous: self.get(s).referent(),
-            change,
+            
         });
         Some(())
     }

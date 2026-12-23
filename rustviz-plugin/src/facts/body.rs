@@ -637,64 +637,6 @@ fn is_residual_conversion<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool
     })
 }
 
-#[cfg(test)]
-#[test]
-fn both_macro_residuals_keep_their_expansion_identities() {
-    struct Check;
-    impl rustc_driver::Callbacks for Check {
-        fn config(&mut self, config: &mut rustc_interface::Config) {
-            config.override_queries = Some(crate::portable::override_queries);
-        }
-
-        fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
-            let id = tcx.hir_body_owners().find(|id| tcx.def_path_str(*id) == "expanded_residuals").unwrap();
-            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
-            let bindings = crate::expr_visitor_utils::BindingNameCache::new();
-            let facts = body_facts(tcx, bwf, "expanded_residuals".into(), &bindings);
-            let mut sites = bwf.body.basic_blocks.iter().filter_map(|data| {
-                let term = data.terminator();
-                let TerminatorKind::Call { func, .. } = &term.kind else { return None };
-                is_residual_conversion(tcx, func).then_some(term.source_info.span.with_parent(None))
-            }).collect::<Vec<_>>();
-            sites.sort_by_key(|site| site.lo());
-            let [skipped, live] = sites.as_slice() else { panic!("expected two residual conversions: {sites:?}") };
-            // The literal test still has an edge to the first residual.
-            // Both macro expansions have their own drop site.
-            assert_eq!(skipped.source_callsite(), live.source_callsite());
-            assert_ne!(skipped, live);
-            for &site in &sites {
-                assert!(!facts.skipped_residuals.contains(&site));
-                assert!(facts.residual_drops.iter().any(|drop| drop.site == site && drop.path.as_deref() == Some("owner")));
-            }
-            rustc_driver::Compilation::Stop
-        }
-    }
-
-    let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/checked_only_macro_residual_1929.rs");
-    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
-        "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
-    rustc_driver::run_compiler(&args, &mut Check);
-}
-
-/// A MIR Drop of the whole value can dispatch to a variant with no drop
-/// glue. Use the instantiated place type to describe what it can drop.
-fn staged_drop_kind<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>) -> StagedDrop {
-    use super::value_flow::always_needs_drop;
-    if always_needs_drop(tcx, ty, env) { return StagedDrop::Resource; }
-    let TyKind::Adt(def, args) = *ty.kind() else { return StagedDrop::Value };
-    if !def.is_enum() { return StagedDrop::Value; }
-    let mut fields = def.variants().iter().flat_map(|variant|
-        variant.fields.iter().map(move |field| (variant.name, crate::facts::type_parts::field_ty(tcx, env, field, args))))
-        .filter(|(_, ty)| ty.needs_drop(tcx, env));
-    let Some((variant, payload_ty)) = fields.next() else { return StagedDrop::Value };
-    if fields.next().is_some() || !always_needs_drop(tcx, payload_ty, env) { return StagedDrop::Value; }
-    let TyKind::Adt(payload, args) = *payload_ty.kind() else { return StagedDrop::Value };
-    // Keep the full type in the column's drop note for generic payloads.
-    if !args.is_empty() { return StagedDrop::Value; }
-    StagedDrop::VariantPayload { variant: variant.to_string(), payload: tcx.item_name(payload.did()).to_string() }
-}
-
 fn called_closure<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<&'tcx Body<'tcx>> {
     let (method, args) = func.const_fn_def()?;
     let trait_id = tcx.trait_of_assoc(method)?;
@@ -1964,7 +1906,6 @@ pub fn body_facts<'tcx>(
             executes: &rb.executes,
             move_data: &move_data, rt_md: &rt_md,
 
-
         };
 
         // Stage 2: Polonius analysis (tracked & untracked) and holder sets.
@@ -2071,10 +2012,10 @@ pub fn body_facts<'tcx>(
         legs: arms.legs,
         leg_census: extras.leg_census,
         projected_columns,
-        residual_drops: events_data.residual_drops,
+        
         #[cfg(test)]
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
-        drop_holders,
+        
         short_circuit_branches: cols.short_circuit_branches,
         switches,
         bindings: cx.names.bindings.into(),
@@ -2110,7 +2051,7 @@ pub fn body_facts<'tcx>(
         columns: cols.column_info,
         uniform_option_refs,
         loans,
-        closure_captures,
+        
         payload_holders,
         closure_capture_list,
         iterators: for_loops,
@@ -2120,15 +2061,15 @@ pub fn body_facts<'tcx>(
         notes,
         dead_lines: rows_dead.dead_lines,
         dead_regions: rows_dead.dead_regions,
-        partly_dead: rows_dead.partly_dead,
+        
         run_lines: rows_dead.run_lines,
         dead_blocks: rows_dead.dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),
         capture: cx.rows.capture.clone(),
         row_exit_paths: cx.rows.exit_site.iter().map(|(l, at)| (*l, BTreeSet::from([*at])))
             .chain(cx.rows.shared_exits.iter().map(|(l, ats)| (*l, ats.iter().map(|(_, at)| *at).collect()))).collect(),
-        normal_end_dead: rows_dead.normal_end_dead,
-        checked_joins: extras.checked_joins,
+        
+        
         let_else_stores: rows_dead.let_else_stores,
         dead_arms: rows_dead.dead_arms,
     }
@@ -2494,7 +2435,6 @@ fn reference_slot_can_change(body: &Body<'_>, alias: Local, init: Location) -> b
     uses.can_change
 }
 
-
 #[cfg(test)]
 mod owner_segment_tests {
     use super::*;
@@ -2617,11 +2557,6 @@ fn constant_ref_locals<'tcx>(body: &Body<'tcx>) -> BTreeSet<Local> {
         if tainted.len() == before { break; }
     }
     tainted
-}
-
-/// CR13: `place` is reached through the dereference of a raw pointer.
-fn through_raw_pointer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> bool {
-    place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_raw_ptr())
 }
 
 /// CR12: for each two-phase loan (`LoanInfo::reserved_uses`), the uses of

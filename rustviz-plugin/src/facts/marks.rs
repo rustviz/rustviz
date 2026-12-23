@@ -182,10 +182,4 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
-    /// Another body's marks.
-    pub(crate) fn add(&mut self, more: Marks) {
-        let n = self.list.len();
-        self.list.extend(more.list);
-        self.elements.extend(more.elements.into_iter().map(|(id, m)| (id, m + n)));
-    }
 }

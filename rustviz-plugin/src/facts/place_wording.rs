@@ -84,7 +84,6 @@ impl PlacePhrase {
     pub(crate) fn try_operator() -> Self { Self::plain("the ").with_code("?").with_plain(" operator") }
     pub(crate) fn for_loop() -> Self { Self::plain("the ").with_code("for").with_plain(" loop") }
     pub(crate) fn for_loop_over(iter: PlacePhrase) -> Self { Self::plain("the ").with_code("for").with_plain(" loop over ").with(iter) }
-    pub(crate) fn if_let() -> Self { Self::plain("the ").with_code("if let") }
     pub(crate) fn ref_to(mutable: bool, target: PlacePhrase) -> Self { Self::lead(if mutable { "a mutable reference to " } else { "a shared reference to " }, target) }
     pub(crate) fn taken_from(source: PlacePhrase) -> Self { Self::lead("the value previously taken from ", source) }
     pub(crate) fn converted_to(input: PlacePhrase, ty: String) -> Self { Self::lead("the value obtained by converting ", input).with_plain(" to ").with_code(ty) }
@@ -95,7 +94,6 @@ impl PlacePhrase {
     pub(crate) fn try_continue_payload(variant: &'static str, input: PlacePhrase) -> Self {
         Self::plain("the ").with_code(variant).with_plain(" payload of ").with(input).with_plain(" on the successful `?` path")
     }
-    pub(crate) fn closure_passed_to(call: impl Into<String>) -> Self { Self::plain("the closure passed to ").with_code(call) }
 
     pub(crate) fn from_backticks(s: &str) -> Self {
         let mut out = Self::default();

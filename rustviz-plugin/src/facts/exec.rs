@@ -86,8 +86,6 @@ pub(crate) struct NaturalLoop {
     pub body_locs: BTreeSet<Location>,
     pub exits: BTreeSet<BasicBlock>,
     pub exit_at: BTreeSet<Location>,
-    /// Entry test whose other real arm can leave before the first pass.
-    pub entry_bypass: Option<Location>,
 }
 
 /// geo6 (a) & S8 (CR50): the execution order and CFG relations of a body.
@@ -169,37 +167,6 @@ pub(crate) fn location_successors(body: &Body<'_>, at: Location) -> Vec<Location
     real_successors(body, at.block).into_iter().map(|b| b.start_location()).collect()
 }
 
-// Use the real MIR graph, never the drawing DAG (which gives every
-// block an edge to the exit). Follow the entry code up to the first
-// decision. Its exit arm may contain a falseEdge shim, but must reach
-// the exit without another decision or a trip around the loop.
-fn entry_bypass(body: &Body<'_>, head: BasicBlock, exits: &BTreeSet<BasicBlock>) -> Option<Location> {
-    let mut seen = BTreeSet::new();
-    let mut bb = head;
-    while seen.insert(bb) && !exits.contains(&bb) {
-        let successors = real_successors(body, bb);
-        if let [next] = successors.as_slice() {
-            bb = *next;
-            continue;
-        }
-        if !matches!(body[bb].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
-        for mut arm in successors {
-            let mut path = BTreeSet::new();
-            while path.insert(arm) && !seen.contains(&arm) {
-                if exits.contains(&arm) { return Some(body.terminator_loc(bb)); }
-                let data = &body[arm];
-                if !data.statements.is_empty() { break; }
-                match data.terminator().kind {
-                    TerminatorKind::Goto { target } | TerminatorKind::FalseEdge { real_target: target, .. } => arm = target,
-                    _ => break,
-                }
-            }
-        }
-        break;
-    }
-    None
-}
-
 impl ExecOrder {
     /// Build execution order from a MIR body when HIR `LoopSpan`s aren't
     /// available yet (for example in `facts::body`): natural loops are
@@ -266,8 +233,7 @@ impl ExecOrder {
             // (A block the loop's last code shares with the code after it
             // is the code after it's.)
             blocks.retain(|b| !exits.contains(b));
-            let entry_bypass = lp.test_exit.and_then(|_| entry_bypass(body, head, &exits));
-            drawn.push(NaturalLoop { head, blocks, body_locs, exits, exit_at, entry_bypass });
+            drawn.push(NaturalLoop { head, blocks, body_locs, exits, exit_at, });
         }
         let loops = drawn;
         // D13: a loop's exits run after its last pass.
@@ -347,12 +313,6 @@ impl ExecOrder {
             statement: pos.at.statement_index,
             phase: pos.phase,
         }
-    }
-
-    /// Statement-level position in the acyclic drawing-DAG execution order
-    /// (ignoring `Before`/`After`/`Edge` phase).
-    pub(crate) fn location_key(&self, at: Location) -> (u32, usize) {
-        (self.topo(at.block).unwrap_or(u32::MAX), at.statement_index)
     }
 
     /// Whether `a` precedes `b` in the acyclic drawing-DAG execution order
@@ -539,7 +499,7 @@ mod tests {
             body_locs: BTreeSet::from([loc(1, 0), loc(2, 0)]),
             exits: BTreeSet::from([BasicBlock::from_usize(3)]),
             exit_at: BTreeSet::from([loc(3, 0)]),
-            entry_bypass: Some(loc(1, 0)),
+            
         };
         let order = from_graph(
             4,

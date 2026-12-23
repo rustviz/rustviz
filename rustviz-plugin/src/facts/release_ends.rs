@@ -55,9 +55,6 @@ pub(crate) struct EndHolder {
     /// v.iter()`: the iterator it points to holds v's loan), not as the
     /// reference the loan made or one derived from it.
     pub through_referent: bool,
-    /// An indirect store reaches this iterator item's reference slot.
-    #[serde(skip)]
-    pub item_written: bool,
     /// mf7: a store every path to the end runs gave the holder another
     /// reference (`Fact::Repoint`), and no fact proves it holds this loan.
     pub repointed_away: bool,
@@ -93,13 +90,6 @@ pub(crate) struct EndHolder {
     /// for the end (`let mut cur = list;` then `match cur`).
     #[serde(skip)]
     pub superseded: bool,
-    /// txfix15 C076: some assignment to the holder's slot in this body
-    /// leaves it carrying this loan, by MIR value flow (`x = &b;` before
-    /// `x = y;`): "x held this borrow" is true of it even where it refers
-    /// elsewhere by the end. False for a holder the loan only reaches by
-    /// its lifetime (`pair.left` of `swapped(&a, &b)`, which holds `&b`).
-    #[serde(skip)]
-    pub ever_carried: bool,
     /// r57k2 B1: by MIR value flow, the holder's values at the end are all
     /// traced, and some carry this loan while others don't
     /// (`Flow::carries_on_some_paths`): `let mut r = &t; if c { r = &s; }`
@@ -107,20 +97,6 @@ pub(crate) struct EndHolder {
     /// the paths whose value carries it.
     #[serde(skip)]
     pub carried_on_some_paths: bool,
-    /// r57k2 B1: MIR reads the holder's value again after its last read
-    /// before this end (`last_at`), on a path that doesn't reach the end
-    /// (by liveness after that read: `let r = &*m; if c { drop(m); return;
-    /// }`): that read is its last use on the end's paths only.
-    #[serde(skip)]
-    pub read_on_other_paths: bool,
-    /// sp2: the paths on which MIR reads the holder's value again after its
-    /// last read before this end (`last_at`), each by the arms it takes
-    /// (`Liveness::later_read_arms`; `None`: not traced). A drawn leg one of
-    /// them agrees with names a path on which that read isn't the holder's
-    /// last use: a `let … else`'s `else` that reads it and returns is on the
-    /// `if`'s path of an end after the let-else's join.
-    #[serde(skip)]
-    pub later_read_arms: Option<Vec<Vec<(BranchId, usize)>>>,
     /// r57k2: a loan of the holder itself (`let rd2 = &rd;`, `let g = ||
     /// f();` capturing f by reference) is in scope after its last read
     /// (`last_at`): what holds that loan reads the holder's reference
@@ -478,24 +454,6 @@ pub(crate) fn guard_binding_loan(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location,
     Some((name, code_snippet(tcx, guard.span)))
 }
 
-/// r57k3 F8: a match guard's `RefForGuard` local (`guard_binding_loan`)
-/// that the guard never reads, `Some(ref s) if n > 2`: the borrow MIR makes
-/// for it ends where it is made (NLL's region `{bb5[3]}`), so nothing is
-/// borrowed while the guard runs.
-pub(crate) fn guard_binding_unread(body: &Body<'_>, assigned: rustc_middle::mir::Place<'_>) -> bool {
-    struct Reads { local: rustc_middle::mir::Local, found: bool }
-    impl<'tcx> Visitor<'tcx> for Reads {
-        fn visit_local(&mut self, local: rustc_middle::mir::Local, context: PlaceContext, _: Location) {
-            if local == self.local && context.is_use() && !context.is_place_assignment() && !context.is_storage_marker()
-                && !matches!(context, PlaceContext::MutatingUse(MutatingUseContext::Drop)) { self.found = true; }
-        }
-    }
-    if !assigned.projection.is_empty() || !body.local_decls[assigned.local].is_ref_for_guard() { return false; }
-    let mut reads = Reads { local: assigned.local, found: false };
-    reads.visit_body(body);
-    !reads.found
-}
-
 /// The path of a written branch's arm (an `if`/`else`, an `if let`, a
 /// `match` arm, a `?`'s outcome).
 pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {
@@ -668,88 +626,6 @@ fn let_chain_words(tcx: TyCtxt<'_>, e: &rustc_hir::Expr<'_>) -> Option<String> {
     }
 }
 
-/// s4fix1 (Class 1): for a pattern binding declared in a `let`-chain condition
-/// or guarded `match` arm, the condition under which the binding WAS bound and
-/// then goes out of scope because a later part of the condition / guard failed.
-/// Returns `(words, is_guard_false)`.
-pub(crate) fn binding_chain_condition<'tcx>(tcx: TyCtxt<'tcx>, pat_hir: rustc_hir::HirId) -> Option<(String, bool)> {
-    use rustc_hir::{BinOpKind, ExprKind, Node, PatKind};
-    fn flatten_and<'tcx>(e: &'tcx rustc_hir::Expr<'tcx>, out: &mut Vec<&'tcx rustc_hir::Expr<'tcx>>) {
-        if let ExprKind::Binary(op, lhs, rhs) = e.kind {
-            if op.node == BinOpKind::And {
-                flatten_and(lhs, out);
-                flatten_and(rhs, out);
-                return;
-            }
-        }
-        out.push(e);
-    }
-
-    let mut let_expr_id: Option<rustc_hir::HirId> = None;
-    let mut chain_root: Option<&rustc_hir::Expr<'tcx>> = None;
-    let mut child = pat_hir;
-    for (parent, node) in tcx.hir_parent_iter(pat_hir) {
-        match node {
-            Node::Expr(e) => match e.kind {
-                ExprKind::Closure(..) => break,
-                ExprKind::Let(_) if let_expr_id.is_none() => {
-                    let_expr_id = Some(e.hir_id);
-                    chain_root = Some(e);
-                }
-                ExprKind::Binary(op, ..) if op.node == BinOpKind::And && let_expr_id.is_some() => {
-                    chain_root = Some(e);
-                }
-                ExprKind::If(cond, ..) if chain_root.is_some_and(|r| r.hir_id == cond.hir_id) => {
-                    let let_id = let_expr_id?;
-                    let mut parts = Vec::new();
-                    flatten_and(cond, &mut parts);
-                    let idx = parts.iter().position(|p| p.hir_id == let_id)?;
-                    if idx + 1 >= parts.len() { return None; }
-                    let prefix: Vec<String> = parts[..=idx].iter().map(|p| let_chain_words(tcx, p)).collect::<Option<_>>()?;
-                    return Some((format!("{} and a later part of the condition is false", prefix.join(" and ")), false));
-                }
-                _ if chain_root.is_some() => break,
-                _ => {}
-            },
-            Node::Arm(arm) => {
-                if let Some(guard) = arm.guard {
-                    if let (Some(let_id), Some(root)) = (let_expr_id, chain_root) {
-                        if root.hir_id == guard.hir_id {
-                            let mut parts = Vec::new();
-                            flatten_and(guard, &mut parts);
-                            let idx = parts.iter().position(|p| p.hir_id == let_id)?;
-                            if idx + 1 >= parts.len() { return None; }
-                            let prefix: Vec<String> = parts[..=idx].iter().map(|p| let_chain_words(tcx, p)).collect::<Option<_>>()?;
-                            let arm_prefix = if !matches!(arm.pat.kind, PatKind::Wild) {
-                                let pat_s = code_snippet(tcx, arm.pat.span);
-                                let scrut_s = tcx.hir_parent_iter(parent).find_map(|(_, n)| match n {
-                                    Node::Expr(e) => match e.kind {
-                                        ExprKind::Match(scrut, ..) => code_snippet(tcx, scrut.span),
-                                        _ => None,
-                                    },
-                                    _ => None,
-                                });
-                                match (scrut_s, pat_s) {
-                                    (Some(s), Some(p)) => format!("`{s}` matches `{p}` and "),
-                                    _ => String::new(),
-                                }
-                            } else { String::new() };
-                            return Some((format!("{arm_prefix}{} and a later part of the guard is false", prefix.join(" and ")), false));
-                        }
-                    } else if child == arm.pat.hir_id {
-                        let g = code_snippet(tcx, guard.span)?;
-                        return Some((g, true));
-                    }
-                }
-                break;
-            }
-            _ => {}
-        }
-        child = parent;
-    }
-    None
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum EndEndpoint {
     Holder(EndPlace),
@@ -783,10 +659,6 @@ pub(crate) struct EndOccurrence {
     pub borrowed: Option<PlaceId>,
     /// None means no exact successor cell; it does not mean unrestricted.
     pub remaining: Option<Vec<crate::facts::schema::Lent>>,
-    /// txfix28 C039: some path into that successor cell skips issuing the
-    /// loans `remaining` lists (the cell's `may_lend`): they may be live.
-    #[serde(skip)]
-    pub remaining_maybe: bool,
     pub continuing: Vec<EndPlace>,
     /// The loan ends on this path but is lent again where it joins a path
     /// that still carries it: the carriers there (`edge_truth::continuations`).
@@ -794,10 +666,6 @@ pub(crate) struct EndOccurrence {
     /// Those joins: the row, and the written branch whose join it is.
     pub rejoins: Vec<Rejoin>,
     pub region_holder: Option<PlaceId>,
-    /// A whole-holder replacement drop separates this issue from the
-    /// later use. The previous value need not share its lifetime.
-    #[serde(skip)]
-    pub region_replaced: bool,
     pub fieldless: Option<EndPlace>,
     pub call_return: Option<String>,
     /// The fact's loop iterator keeps the loan live past this holder.
@@ -847,9 +715,6 @@ pub(crate) struct EndOccurrence {
     /// s.as_str() } else { "" };` ends s's loan where t is last used, on
     /// the paths that made it only.
     pub issued_on_some_paths: bool,
-    /// Some predecessor leaves the borrowck scope before this join.
-    #[serde(skip)]
-    pub ended_earlier: bool,
     /// A normal path from `info.issue` to this release leaves `info.trace.live`
     /// before reaching this release (without re-issuing). On such paths, saying
     /// "where this borrow was made" is false; say "where it is still live".
@@ -858,42 +723,6 @@ pub(crate) struct EndOccurrence {
     /// The issuing arm and the asserted end are incompatible.
     #[serde(skip)]
     pub excluded_issue: bool,
-    /// The successor call still needs the reference derived from this loan.
-    #[serde(skip)]
-    pub pending_argument: bool,
-    /// Fields of these Option locals may be absent on first entry.
-    #[serde(skip)]
-    pub empty_at_entry: BTreeSet<Local>,
-    /// Raw access invalidates a positive claim about the slot's contents.
-    #[serde(skip)]
-    pub raw_slots: BTreeSet<Local>,
-}
-
-/// Walk backwards up to the most recent issue. Borrowck's may-set
-/// can contain the loan again after a join even if a predecessor left
-/// scope. Check the intervening points, not just the release edge.
-fn earlier_end(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
-    let Some(issue) = info.issue else { return false };
-    if !info.trace.live.contains(&at) { return false; }
-    let mut todo = vec![at];
-    let mut seen = BTreeSet::new();
-    while let Some(end) = todo.pop() {
-        if !seen.insert(end.block) { continue; }
-        let first = if end.block == issue.block && issue.statement_index <= end.statement_index {
-            issue.statement_index + 1
-        } else { 0 };
-        if (first..=end.statement_index).any(|statement_index| !info.trace.live.contains(&Location { statement_index, ..end })) {
-            return true;
-        }
-        if first != 0 { continue; }
-        for &pred in crate::facts::graph::incoming(body, end.block) {
-            if !runs.contains(&pred) || body[pred].is_cleanup { continue; }
-            if matches!(body[pred].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
-                | TerminatorKind::FalseUnwind { real_target, .. } if real_target != end.block) { continue; }
-            todo.push(body.terminator_loc(pred));
-        }
-    }
-    false
 }
 
 /// Forward reachability from `info.issue` to `at`: true iff some normal path
@@ -956,19 +785,6 @@ fn opposite_retest(body: &Body<'_>, issue: Location, edge: Occurrence) -> Option
         if seen.insert(bb) { todo.extend(crate::facts::graph::borrow_edges(body[bb].terminator())); }
     }
     Some(true)
-}
-
-/// A coercion borrows a slot, then immediately reborrows through
-/// that temporary for a call. Only the first loan ends at this edge.
-fn pending_argument(body: &Body<'_>, issue: Location, at: Location) -> bool {
-    use rustc_middle::mir::{Rvalue, StatementKind};
-    if issue.block != at.block || issue.statement_index + 1 != at.statement_index
-        || at.statement_index + 1 != body[at.block].statements.len() { return false; }
-    let StatementKind::Assign(first) = &body[issue.block].statements[issue.statement_index].kind else { return false };
-    let StatementKind::Assign(arg) = &body[at.block].statements[at.statement_index].kind else { return false };
-    matches!(arg.1, Rvalue::Ref(_, _, p) if p.is_indirect() && first.0.as_local() == Some(p.local))
-        && matches!(&body[at.block].terminator().kind, TerminatorKind::Call { args, .. }
-            if args.iter().any(|a| a.node.place() == Some(arg.0)))
 }
 
 /// fubatch3 item 3: whether a two-phase loan's end at `at` is on a path that
@@ -1529,12 +1345,6 @@ fn evaluate_end_holder<'tcx>(
         && mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).is_some_and(|slot|
             ctx.flow.flow.definitions_at(slot, SegmentPoint::Before(at)).is_ok_and(|defs|
                 defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
-    let ever_carried = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })).is_some_and(|(issue, slot)|
-        body.basic_blocks.iter_enumerated().any(|(block, data)| data.statements.iter().enumerate().any(|(i, st)|
-            matches!(&st.kind, StatementKind::Assign(a) if a.0.local == slot.local)
-                && { let after = Location { block, statement_index: i + 1 };
-                    ctx.flow.flow.carries(slot, after, issue, crate::facts::flow::Stop::Contents)
-                        || ctx.flow.flow.always_carries(slot, after, issue, crate::facts::flow::Stop::Contents) })));
     // (txfix16 C012: a field holder given other references on every path,
     // `if flag { h.r = pick(&b, &c, flag) } else { h.r = &a }` after `h.r
     // = pick(&a, &b, flag)`: by MIR value flow no value h.r can hold here
@@ -1558,26 +1368,15 @@ fn evaluate_end_holder<'tcx>(
     // is a reborrow's, not a replacement.)
     let not_carried = not_carried && !stored_once(body, local);
     let rewritten = rewritten || not_carried;
-    let read_on_other_paths = last.is_some_and(|read| read != at && if place.projection.is_empty() {
-        live.read_later(local, &[read], true, None)
-    } else {
-        mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }).is_some_and(|slot| live.field_read_later(slot, &[read], true, None))
-    });
-    let later_read_arms = (place.projection.is_empty() && read_on_other_paths).then(|| last.and_then(|read|
-        live.later_read_arms(local, read, &|bb| crate::facts::location_arms(tcx, body, facts, bb.start_location()).into_iter()
-            .map(|a| (crate::facts::draw_model::branch_key(a.branch), a.index)).collect(), 20_000))).flatten();
     let lent_itself_after = place.projection.is_empty() && last.is_some_and(|read|
         live.lent_itself_beyond(local, read, at, ev.occurrence.successor,
             ev.occurrence.successor.is_some() && at == body.terminator_loc(at.block) && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }),
             &|l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0));
     let carried_on_some_paths = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
         .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.carries_on_some_paths(slot, at, issue, crate::facts::flow::Stop::Contents));
-    let item_written = ev.continuing_iterator.is_some() && place.projection.is_empty()
-        && ctx.flow.flow.definitions_at(Place::from(local), SegmentPoint::Before(at)).is_ok_and(|defs|
-            defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through));
-    EndHolder { place, proofs, item_written, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
+    EndHolder { place, proofs,  live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, contents, rewritten, superseded: false, ever_carried, carried_on_some_paths, read_on_other_paths, later_read_arms, lent_itself_after }
+        unused_store: false, contents, rewritten, superseded: false,  carried_on_some_paths,   lent_itself_after }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,
@@ -1867,7 +1666,6 @@ pub(super) fn resolve<'tcx>(
         }
         _ => (None, None),
     };
-    let remaining_maybe = remaining_maybe.unwrap_or(false);
 
     let EndCandidates { candidates, unused_coholders, through_result } = collect_end_candidates(&ctx, live);
 
@@ -1955,7 +1753,7 @@ pub(super) fn resolve<'tcx>(
 
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), endpoint, lender,
         borrowed: borrowed.map(|p| PlaceId::new(tcx, p)),
-        remaining, remaining_maybe, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
+        remaining,  continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
         rejoins: continuation.map(|c| c.at.iter().map(|&point| {
             let join = facts.joins.iter().find(|(_, j)| j.at == point);
             Rejoin {
@@ -1966,53 +1764,17 @@ pub(super) fn resolve<'tcx>(
             }
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
-        region_replaced: info.issue.zip(info.region_holder.as_ref().map(|p| p.local)
-            .or_else(|| why_holders.iter().find(|h| h.rewritten).map(|h| Local::from_usize(h.place.local))))
-            .is_some_and(|(issue, holder)| {
-            let dom = body.basic_blocks.dominators();
-            body.basic_blocks.iter_enumerated().any(|(bb, block)| {
-                let TerminatorKind::Drop { place, target, replace: true, .. } = block.terminator().kind else { return false };
-                place.as_local() == Some(holder)
-                    && dom.dominates(issue.block, bb) && dom.dominates(bb, at.block)
-                    && dom.dominates(target, at.block) && at.block != bb
-            })
-        }),
+        
         fieldless: ev.fieldless_operand.clone(), call_return: written_call.or(call_return),
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
-        ended_earlier: earlier_end(body, info, at, runs),
+        
         released_after_issue: released_after_issue(body, info, at, runs),
         excluded_issue: info.issue.and_then(|issue| opposite_retest(body, issue, ev.occurrence)).unwrap_or(false),
-        pending_argument: info.issue.is_some_and(|issue| pending_argument(body, issue, at)),
-        empty_at_entry: if info.source == LoanSource::Untracked {
-            let bb = rustc_middle::mir::START_BLOCK;
-            body[bb].statements.iter().enumerate().filter_map(|(statement_index, s)| {
-                let rustc_middle::mir::StatementKind::Assign(a) = &s.kind else { return None };
-                let l = a.0.as_local()?;
-                crate::facts::body::assigned_none(tcx, body, Location { block: bb, statement_index }, a.0, &a.1).then_some(l)
-            }).collect()
-        } else { BTreeSet::new() },
-        raw_slots: holders.iter().filter_map(|h| {
-            let local = h.place.id().local;
-            if !body.local_decls[local].ty.is_ref() { return None; }
-            // A write through the raw address can repoint the slot
-            // without a new MIR definition of the slot itself. Limit
-            // the caveat to the interval ending at this observation.
-            let issue = info.issue?;
-            if issue.block != at.block || issue.statement_index >= at.statement_index { return None; }
-            let mut pointers = BTreeSet::new();
-            for (i, stmt) in body[at.block].statements.iter().take(at.statement_index).enumerate() {
-                use rustc_middle::mir::{Rvalue, StatementKind};
-                let StatementKind::Assign(a) = &stmt.kind else { continue };
-                if a.0.is_indirect() && pointers.contains(&a.0.local) && i > issue.statement_index { return Some(local); }
-                if let Some(l) = a.0.as_local() {
-                    pointers.remove(&l);
-                    if matches!(a.1, Rvalue::RawPtr(_, p) if p.as_local() == Some(local)) { pointers.insert(l); }
-                }
-            }
-            None
-        }).collect(),
+        
+        
+        
         holders, reserved_only: reserved_only(body, info, ev.occurrence.at),
         issued_on_some_paths: issued_on_some_paths(body, info, ev.occurrence.at, ctx.runs) })
 }

@@ -17,7 +17,7 @@
 
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg, SpanSites};
+use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg};
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
 use crate::facts::PlaceId;
 use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
@@ -140,21 +140,6 @@ fn add<T: PartialEq + Clone>(to: &mut Vec<T>, from: &[T]) {
 }
 
 impl Identity {
-    /// A stroke's identity: the sites its run is drawn from, and the
-    /// planner rules that placed it. A stroke no site bounds (an arm's
-    /// untouched stretch between rows with no observation of the place)
-    /// says so: its origin is its rules.
-    pub(crate) fn span(body: u32, sites: &SpanSites) -> Self {
-        let unbound = sites.from.is_none() && sites.to.is_none() && sites.through.is_empty();
-        Identity {
-            from: sites.from.iter().map(|s| (body, *s)).collect(),
-            to: sites.to.iter().map(|s| (body, *s)).collect(),
-            sites: sites.through.iter().map(|s| (body, *s)).collect(),
-            origins: if unbound { vec![Origin::UnboundStroke(sites.rules.clone())] } else { Vec::new() },
-            rules: sites.rules.clone(),
-            ..Default::default()
-        }
-    }
 
     /// One more attribute for today's text stage or the contract check.
     pub(crate) fn also(&mut self, name: &'static str, value: impl std::fmt::Display) {
@@ -174,12 +159,6 @@ impl Identity {
             Some((_, have)) => have.extend(tokens),
             None => self.also.push((name, tokens.collect())),
         }
-    }
-
-    /// The mark's contract handle (`contract::MarkHandle`), where one is
-    /// recorded.
-    pub(crate) fn marked(self, handle: &Option<super::timeline_panel::single::contract::MarkHandle>) -> Self {
-        match handle { Some(h) => self.with("mark", h.token()), None => self }
     }
 
     /// Its effects, as `data-rv-effect` prints them.
@@ -265,13 +244,6 @@ pub(crate) struct Provenance {
 }
 
 impl Provenance {
-    pub(crate) fn lane(leg: &Leg) -> Self {
-        Provenance { leg: leg.clone(), ..Default::default() }
-    }
-
-    pub(crate) fn of(leg: &Leg, identity: Identity) -> Self {
-        Provenance { leg: leg.clone(), incoming: false, identity }
-    }
 
     /// Its attributes, beside the segment's `Rv` (`Rv::apart`).
     pub(crate) fn attrs(&self) -> String {
@@ -374,14 +346,6 @@ impl Rv {
         self.identity = identity.clone();
         self
     }
-
-    /// The lane it is on.
-    pub(crate) fn leg(mut self, leg: &Leg) -> Self {
-        self.leg = leg.clone();
-        self
-    }
-
-    pub(crate) fn identity_mut(&mut self) -> &mut Identity { &mut self.identity }
 
     /// What it stands for, printed elsewhere in the element's text
     /// (`Provenance::attrs`).

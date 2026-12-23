@@ -204,7 +204,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         let (mut direct, direct_elem, direct_place, _, mut direct_dest, direct_raw) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
         let written_in = cx.macro_at(*loc);
         let in_macro = macro_taking(body, written_in.clone(), &direct_dest);
-        let in_macro_arg = in_macro.is_none() && written_in.is_some();
         if direct_elem && direct == "<temp>" {
             direct = "<temporary Vec>".into();
         }
@@ -335,21 +334,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         });
         let reference_phrase = cx.names.phrase(tcx, body, written);
         let path = issuance_path(*loc);
-        let option_tests = path.iter().filter_map(|edge| {
-            let block = &body[edge.switch.block];
-            let TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind else { return None };
-            let StatementKind::Assign(tag) = &block.statements.last()?.kind else { return None };
-            if discr.place()? != tag.0 { return None; }
-            let Rvalue::Discriminant(place) = tag.1 else { return None };
-            let [ProjectionElem::Field(field, ty)] = place.projection.as_slice() else { return None };
-            let TyKind::Adt(adt, _) = ty.kind() else { return None };
-            if place.local != bp.local || !matches!(body.local_decls[bp.local].ty.kind(), TyKind::Tuple(_))
-                || Some(adt.did()) != tcx.lang_items().option_type() { return None; }
-            let mut selected = adt.variants().iter_enumerated()
-                .filter(|(v, _)| targets.target_for_value(adt.discriminant_for_variant(tcx, *v).val) == edge.successor);
-            let (_, v) = selected.next()?;
-            selected.next().is_none().then_some((field.index(), Some(v.def_id) == tcx.lang_items().option_some_variant()))
-        }).collect();
         loans.push(LoanInfo {
             trace: Default::default(),
             place_words: BTreeMap::new(),
@@ -358,10 +342,10 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             borrow_target: Some(crate::facts::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
             issued_on: cx.rows.edge_at(*loc),
-            issuance_path: path, option_tests,
+            issuance_path: path, 
             lender_local: Some(bp.local),
             lender_place: Some(PlaceId::new(tcx, written)),
-            reference_label: reference_phrase.as_ref().map(crate::facts::place_wording::PlacePhrase::to_plain),
+            
             reference_phrase,
             deref_coercion: written != bp,
             by_value_argument: false,
@@ -370,7 +354,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             region_holder: None,
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
                 .map(|(_, p, _)| PlaceId::new(tcx, *p)).collect(),
-            part_behind_reference: crate::facts::semantics::part_behind_reference(body, bp),
+            
             reference_targets: reference_slots.iter().filter_map(|(slot, _, _)| {
                 let target = if place_under(*slot, bp) {
                     if !place_under(bp, *slot) { ReferenceTarget::Ancestor }
@@ -403,8 +387,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             payload: cx.names.payload(tcx, body, bp),
             temp_borrow: bp.as_local().filter(|_| source == LoanSource::Temporary)
                 .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, ty_info(bp.ty(body, tcx).ty).1)),
-            temp_fields: (source == LoanSource::Temporary && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
-                .then(|| cx.names.name_in_temp(body, bp, String::new())),
+            
             columns: cols,
             whole,
             direct_holder: cx.name(bd.assigned_place()).map(|_| PlaceId::new(tcx, bd.assigned_place())),
@@ -415,14 +398,14 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             reserved_uses: None,
             reserved_repoint: None,
             activation: None,
-            through_raw: through_raw_pointer(tcx, body, bp),
+            
             to_raw_ptr,
             through: cx.names.through(tcx, body, bp),
             holders,
             initial_holder,
             to_call,
             in_macro,
-            in_macro_arg,
+            
             end_lines: Vec::new(),
             source,
             made_through: Vec::new(),
@@ -435,7 +418,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             outlives_call: outlives_call_loans.contains(&idx),
             lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: crate::facts::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
-            guard_unread: crate::facts::draw_model::guard_binding_unread(body, assigned),
+            
         });
     }
 
@@ -566,10 +549,10 @@ pub(super) fn collect_untracked_loans<'tcx>(
             issue: u.at,
             issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
-            option_tests: Default::default(),
+            
             lender_local: u.place.map(|p| p.local).or(u.param),
             lender_place: u.place.map(|p| PlaceId::new(tcx, p)),
-            reference_label: reference_phrase.as_ref().map(crate::facts::place_wording::PlacePhrase::to_plain),
+            
             reference_phrase,
             deref_coercion: u.place.is_some_and(|p| crate::facts::place_wording::coerced_from(tcx, body, p).is_some()
                 && u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at))),
@@ -578,7 +561,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             inherited_holders: BTreeSet::new(),
             region_holder: None,
             reference_targets: BTreeMap::new(),
-            part_behind_reference: u.place.and_then(|p| crate::facts::semantics::part_behind_reference(body, p)),
+            
             private_fields: BTreeSet::new(),
             loan: id,
             line,
@@ -586,7 +569,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             lender: u.lender.clone(),
             box_payload: u.place.is_some_and(|p| p.iter_projections().last().is_some_and(|(base, step)|
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())),
-            temp_fields: None, temp_borrow: None,
+             temp_borrow: None,
             projected: u.place.and_then(|p| cx.names.projected(tcx, body, p)),
             payload: u.place.and_then(|p| cx.names.payload(tcx, body, p)),
             // (lfR, R4/R5: the reborrow lane. A shared reborrow of all a
@@ -613,14 +596,14 @@ pub(super) fn collect_untracked_loans<'tcx>(
             reserved_uses: None,
             reserved_repoint: None,
             activation: None,
-            through_raw: u.place.is_some_and(|bp| through_raw_pointer(tcx, body, bp)),
+            
             to_raw_ptr,
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
             initial_holder,
             to_call,
             in_macro,
-            in_macro_arg,
+            
             end_lines: Vec::new(),
             source: u.source,
             made_through: Vec::new(),
@@ -633,7 +616,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             outlives_call: false,
             lender_reassigned_while_live: false,
             guard: None,
-            guard_unread: false,
+            
         });
     }
     // CR12: where a two-phase borrow's place is used while the borrow is

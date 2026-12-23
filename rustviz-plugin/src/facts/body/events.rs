@@ -12,7 +12,6 @@ use super::setup::{BodyEnv, CallAndLenderFlags, ColumnsData, FlowCursors};
 pub(super) struct EventsData<'tcx> {
     pub(super) scope_partials: BTreeMap<usize, Vec<(Option<Span>, PlaceId, PartialDrop)>>,
     pub(super) binding_sources: Vec<BindingSource>,
-    pub(super) residual_drops: Vec<ResidualDrop>,
     pub(super) scope_ends: ScopeEnds,
     pub(super) storage_entries: Vec<Location>,
     pub(super) temps: Vec<TempInfo>,
@@ -260,7 +259,6 @@ fn record_residual<'bwf, 'tcx>(
 ) {
     let tcx = env.tcx;
     let body = env.body;
-    let typing_env = env.typing_env;
     let cx = env.cx;
     let rt_md = env.rt_md;
     let columns = &cols.columns;
@@ -275,8 +273,8 @@ fn record_residual<'bwf, 'tcx>(
     if at.is_empty() { return; }
     let how = rest_how(rt, &at, after, root);
     residual_drops.push(ResidualDrop {
-        local: place.local, site, path: cx.is_user(place).then(|| cx.name(place)).flatten(),
-        how, staged: None, staged_temp: None,
+          
+          
     });
     if !cx.is_user(place) {
         // Some arguments already own the moved operand when a later
@@ -284,10 +282,9 @@ fn record_residual<'bwf, 'tcx>(
         // is described on the source column.
         if how == DropHow::Drops {
             for (source, staging) in staged_sources(place) {
-                let ty = tcx.erase_and_anonymize_regions(source.ty(&body.local_decls, tcx).ty);
                 residual_drops.push(ResidualDrop {
-                    local: source.local, site, path: cx.name(source), how,
-                    staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))), staged_temp: Some(place.local),
+                       
+                     
                 });
             }
         }
@@ -313,7 +310,7 @@ fn record_residual<'bwf, 'tcx>(
             }
             LookupResult::Parent(None) => continue,
         };
-        residual_drops.push(ResidualDrop { local: place.local, site, path: Some(path.clone()), how: field_how, staged: None, staged_temp: None });
+        residual_drops.push(ResidualDrop {      });
     }
 
 }
@@ -1676,7 +1673,7 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
     EventsData {
         scope_partials: accum.scope_partials,
         binding_sources: accum.binding_sources,
-        residual_drops: accum.residual_drops,
+        
         scope_ends: accum.scope_ends,
         storage_entries: lookups.storage_entries,
         temps,

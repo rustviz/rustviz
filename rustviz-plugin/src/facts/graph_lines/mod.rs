@@ -25,6 +25,3 @@ pub(crate) mod svg;
 pub(crate) mod strokes;
 pub(crate) use collect::columns;
 
-pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "1" || v == "only")
-}

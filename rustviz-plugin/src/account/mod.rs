@@ -13,6 +13,8 @@ use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
+pub(crate) use page::write;
+pub(crate) use page::{texts, Texts};
 
 mod page;
 mod keepers;
@@ -21,8 +23,6 @@ mod place;
 mod points;
 mod say;
 mod ways;
-pub(crate) use page::write;
-pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")

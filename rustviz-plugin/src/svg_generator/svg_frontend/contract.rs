@@ -28,9 +28,7 @@ use crate::facts::draw_model::{BranchId, Leg};
 use rustc_middle::mir::Location;
 use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::Serialize;
-
 use super::*;
 use crate::facts::permission::Permission;
 use crate::facts::effects::EffectKind as Fx;
@@ -38,13 +36,16 @@ use crate::facts::draw_model::{Arrow, ArrowRecord, EndEndpoint, EndReason, Lende
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
 use crate::svg_generator::hover_messages as hm;
+pub(crate) use marks::{ArrowRef, MarkHandle};
+use crate::facts::draw_model::sites::{note_stmt, scope_stmt};
+
+
 
 #[path = "contract_evidence.rs"]
 mod evidence;
 
 #[path = "contract_marks.rs"]
 mod marks;
-pub(crate) use marks::{ArrowRef, MarkHandle};
 
 /// The contract's rules, by id: (id, mark kind, what it asks).
 pub(crate) const RULES: &[(&str, &str, &str)] = &[
@@ -523,12 +524,6 @@ pub(crate) fn enabled(&self) -> bool {
         && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
 }
 
-/// geo7c: one drawn place's cell check, judged by `cells_from_svg`
-/// (contract mode only).
-pub(crate) fn push_cell_check(&mut self, check: PendingCells) {
-    if self.enabled() { self.pending_cells.push(check); }
-}
-
 /// geo7c: judges each pending cell check against the strokes `svg` (the
 /// final timeline) draws for its column (`marks::drawn_strokes`),
 /// and records its report.
@@ -674,20 +669,6 @@ fn with_index<R>(&self, def_id: rustc_hir::def_id::DefId, f: impl FnOnce(&BodyIn
 fn push_mark(&mut self, mark: Mark) {
     self.out.marks.push(mark);
 }
-}
-
-/// A tooltip sentence as the student reads it: no markup, entities
-/// decoded, whitespace collapsed.
-pub(crate) fn plain_text(html: &str) -> String {
-    let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
-    let html = unescape(html);
-    let mut out = String::new();
-    let mut tag = false;
-    for c in html.chars() {
-        match c { '<' => tag = true, '>' if tag => tag = false, _ if !tag => out.push(c), _ => {} }
-    }
-    let out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// tr2: a role requirement, with what a drawn arrow of the effect itself
@@ -2969,7 +2950,6 @@ fn result_stmt(body: &SingleBody, arrow: &Arrow) -> Option<String> {
     crate::facts::draw_model::sites::result_stmt(body.function.body.index.as_u32(), &body.model.arrow_records, arrow)
 }
 
-use crate::facts::draw_model::sites::{note_stmt, scope_stmt};
 
 /// D46.2: whether a transport runs (a store in code that never runs, or
 /// past a call that never returns, is no runtime transfer), by its fact
@@ -3038,7 +3018,6 @@ pub(super) fn stores(&mut self, body: &SingleBody, panel: &dyn Fn(usize) -> Opti
         self.push_census(c);
     }
 }
-
 
 /// The drop census and the note requirements for one body: every drop
 /// that drops something must be stated on its place's marks at its row

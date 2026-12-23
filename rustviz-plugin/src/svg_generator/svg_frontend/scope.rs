@@ -1,14 +1,10 @@
 //! Drop wording inputs for the single renderer. Identities and outcomes
 //! come from MIR occurrences and drop elaboration, not the drawn state.
 
-use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
-
 use rustc_middle::mir::{Body, Local, Location};
-use rustc_middle::ty::{TyCtxt, TypeVisitableExt};
-
-use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, ScopeEnd, ScopeEnds};
-use crate::facts::draw_model::ModelBoundary;
+use rustc_middle::ty::{TyCtxt};
+use crate::facts::schema::{BodyFacts, DropRoute, Fact, };
 
 /// A move into a call's operand temporary (`_5 = move f` for `f(arg?)`)
 /// on a path where the call doesn't run: the temporary, not the call,
@@ -17,25 +13,6 @@ use crate::facts::draw_model::ModelBoundary;
 struct Staged { dropped: Option<usize> }
 
 pub(crate) struct DropFacts {
-    ends: ScopeEnds,
-    facts: Vec<(usize, Ev)>,
-    generic: BTreeSet<Local>,
-    moves: BTreeMap<(Local, String, Location), (usize, String, Option<Staged>, bool)>,
-    /// txfix19: the moves (by place) whose MIR statement builds a struct,
-    /// tuple, array or enum value from the moved operand (`take(Some(m2))`,
-    /// `Tag { label: s }` returned): the value becomes part of what the call
-    /// or the caller gets, never that value itself.
-    into_aggregate: BTreeSet<(Local, String)>,
-    /// txfix29: the moves into a closure's captures or a `match`'s
-    /// scrutinee (`into_built`).
-    into_built: BTreeMap<(Local, String), IntoBuilt>,
-    preparing: BTreeSet<(Local, String)>,
-    named_columns: BTreeSet<(Local, String)>,
-    /// The bindings that share a display name (`same_name_bindings`).
-    same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
-    exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
-    pub(super) scope_notes: Vec<(Local, String, crate::facts::PlaceId, ScopeEnd)>,
-    residuals: Vec<Residual>,
     /// The temporaries each temporary is moved into (`TempMove::into`) or
     /// is an operand of (an aggregate, `[x; 1]`), for `temp_chain`.
     next: BTreeMap<Local, BTreeSet<Local>>,
@@ -43,15 +20,6 @@ pub(crate) struct DropFacts {
     /// into, by location.
     assigned: BTreeMap<Location, Local>,
     temps: BTreeSet<Local>,
-    /// txfix20: the moves into a call's argument temporary (`_3 = move s`
-    /// for `take(s, bar()?)`) that a path drops whole on a normal route
-    /// (the `?`'s early return) instead of passing it to the call, by the
-    /// move's location: there the call never starts.
-    call_skipped: BTreeSet<Location>,
-    /// r57k1 A1: the reads whose value reaches a call as the whole
-    /// argument (value flow), even through an aggregate MIR builds and
-    /// takes apart, `drop((left, right).0)`, by the read's location.
-    whole_arguments: BTreeSet<Location>,
 }
 
 /// D49 (lfG2): a value moved into a staged temporary (a tuple, struct,
@@ -59,15 +27,6 @@ pub(crate) struct DropFacts {
 /// and from it into each one that encloses it, that an early exit drops
 /// before the value it was staged for exists (the exit's `TempDrop`).
 pub(super) struct Residual {
-    pub source: Local,
-    pub name: String,
-    /// The `TempDrop`'s row and exit.
-    pub row: usize,
-    pub exit: Location,
-    /// The temporary dropped there.
-    pub temp: Local,
-    /// Every value of the source's type owns a resource (G2's noun).
-    pub resource: bool,
 }
 
 /// txfix19: whether the value moved at `at` goes into a struct, tuple, array
@@ -366,43 +325,29 @@ impl DropFacts {
             let aggregate = matches!(assign.1, rustc_middle::mir::Rvalue::Aggregate(..) | rustc_middle::mir::Rvalue::Repeat(..));
             let chain: BTreeSet<Local> = temp_chain(&next, first).into_iter().collect();
             if !aggregate && chain.len() == 1 || chain.iter().any(|t| borrowed.contains(t)) { continue; }
-            let ty = tcx.erase_and_anonymize_regions(body.local_decls[source].ty);
-            let resource = crate::facts::value_flow::always_needs_drop(tcx, ty, body.typing_env(tcx));
             for &(row, exit, temp) in temp_drops.iter().filter(|(_, exit, temp)| chain.contains(temp)
                 && dominators.is_reachable(exit.block) && dominators.dominates(at.block, exit.block)) {
-                residuals.push(Residual { source, name: path.clone(), row, exit, temp, resource });
+                residuals.push(Residual {      });
             }
         }
         Self {
-            residuals,
-            call_skipped,
-            whole_arguments,
+            
+            
+            
             next,
             assigned,
             temps,
-            ends: facts.scope_ends.clone(),
-            facts: facts.rows.iter().flat_map(|r| r.facts.iter()
-                .filter(|ev| ev.drop_route != DropRoute::Unwind && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. }))
-                .map(move |ev| (r.line, ev.clone()))).collect(),
-            generic: body.local_decls.iter_enumerated().filter_map(|(l, d)| {
-                let ty = tcx.erase_and_anonymize_regions(d.ty);
-                ty.has_non_region_param().then_some(l)
-            }).collect(),
-            moves: known_moves,
-            preparing,
-            into_aggregate,
-            into_built: into_built_moves,
-            named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
-            same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
-            exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
-                let at = ev.occurrence.exit?;
-                let span = body.source_info(at).span.source_callsite();
-                let (row, col) = tcx.start_of(span);
-                Some((ev.occurrence, (row.0, col)))
-            }).collect(),
-            scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
-                .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some())
-                .map(move |end| (c.local, c.name.clone(), c.place.clone(), end.clone()))).collect(),
+            
+            
+            
+            
+            
+            
+            
+            
+            
+            
+            
         }
     }
 
@@ -419,143 +364,21 @@ impl DropFacts {
         self.temps.contains(&local)
     }
 
-    /// The staged temporaries holding `name`'s moved value that an exit
-    /// drops (`Residual`).
-    pub(super) fn residuals_of<'a>(&'a self, local: Local, name: &'a str) -> impl Iterator<Item = &'a Residual> + 'a {
-        self.residuals.iter().filter(move |r| r.source == local && r.name == name)
-    }
-
-    /// Whether `at` is on an exit that drops a staged temporary holding
-    /// `name`'s moved value: there, the value it was staged for is never
-    /// built.
-    fn staged_on_exit(&self, local: Local, name: &str, at: Location) -> bool {
-        self.residuals.iter().any(|r| r.source == local && r.name == name && self.facts.iter()
-            .any(|(_, ev)| ev.occurrence.at == at && ev.occurrence.exit == Some(r.exit)))
-    }
-
-    pub(super) fn generic(&self, local: Option<Local>) -> bool {
-        local.is_some_and(|l| self.generic.contains(&l))
-    }
-
-    pub(super) fn exit_position_of(&self, occurrence: crate::facts::Occurrence) -> Option<(usize, usize)> {
-        self.exit_positions.get(&occurrence).copied()
-    }
-
-    /// The panel row of the place's one known move site (`moved_site`).
-    pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
-        let (row, ..) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
-        source_to_panel.get(row).copied()
-    }
-
-    /// txfix20: the move at `at` is into a call's argument that some
-    /// normal route drops before the call starts (`call_skipped`).
-    pub(super) fn call_may_not_start(&self, at: Location) -> bool {
-        self.call_skipped.contains(&at)
-    }
-
-    /// r57k1 A1: the value read at `at` reaches its call as the whole
-    /// argument, `drop((left, right).0)` (`whole_arguments`).
-    pub(super) fn whole_argument(&self, at: Location) -> bool {
-        self.whole_arguments.contains(&at)
-    }
-
-    /// `moved`, when the place's one move site is known.
-    pub(super) fn moved_site(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<String> {
-        use crate::svg_generator::hover_messages::styled_name_html;
-        let (row, to, staged, before_store) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
-        let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
-        // (On an exit that drops the temporary it was staged in, the value
-        // it was moved toward is never built: no destination is named. It
-        // went into the temporary, as cx-rv3-lfL's K5 says.)
-        let staged_exit = local.zip(at).is_some_and(|(l, at)| self.staged_on_exit(l, name, at));
-        let reason = if staged_exit {
-            format!("its value was moved into a temporary{line}")
-        } else if let Some(staged) = staged {
-            let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
-                .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();
-            format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
-        } else if let Some(IntoBuilt::Scrutinee(built)) = local.and_then(|l| self.into_built.get(&(l, name.to_owned())))
-            .filter(|_| self.named_columns.iter().any(|(_, name)| name == to)) {
-            // (txfix29 C005: the scrutinee holds it, not the one arm's
-            // binding the facts followed it to; what each arm binds out of
-            // it differs, as the move's own dot says.)
-            format!("its value was moved into {built}{line}")
-        } else if let Some(call) = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)
-            && local.is_some_and(|l| matches!(self.into_built.get(&(l, name.to_owned())), Some(IntoBuilt::Closure)))) {
-            // (txfix29 C007, C051: into the captures of a closure passed to a
-            // call, as the move's arrow says; the call gets the closure.)
-            format!("its value was moved into the closure passed to {}{line}", styled_name_html(call))
-        } else if to == "<return>" && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned()))) {
-            format!("its value became part of the value returned to the caller{line}")
-        } else if to == "<return>" {
-            format!("its value was moved to the caller{line}")
-        } else if to == crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER
-            || to == "the call to `into_iter` for the `for` loop" {
-            format!("its value was moved into {to}{line}")
-        } else if let Some(expression) = crate::facts::draw_model::operator_written(to) {
-            format!("its value was moved into {}{line}", styled_name_html(expression))
-        } else if self.named_columns.iter().any(|(_, name)| name == to) || to.ends_with("()") {
-            // (Into another binding of the same name: told apart.)
-            let told = (crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name))
-                .then(|| crate::facts::draw_model::told_apart_at(&self.same_names, to, None, &local.into_iter().collect())).flatten();
-            // (bkfix2 10: a call by its name, as the move arrow names it,
-            // "moved to `push` at L4", not `push()`; a closure called
-            // through a binding of that name keeps its call, `f()`.)
-            let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)).unwrap_or(to);
-            let part = to.ends_with("()") && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned())));
-            match told {
-                None if !part && (*before_store || local.is_some_and(|l| self.preparing.contains(&(l, name.to_owned())))) =>
-                    format!("its value was moved into the value being prepared for {}{line}", styled_name_html(shown)),
-                _ if part => format!("its value became part of the value passed to {}{line}", styled_name_html(shown)),
-                Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(shown)),
-                None => format!("its value was moved to {}{line}", styled_name_html(shown)),
-            }
-        } else {
-            format!("its value was moved out{line}")
-        };
-        Some(format!(": {reason}"))
-    }
-
-    pub(super) fn end(&self, local: Option<Local>, name: &str, at: Option<Location>) -> Option<ScopeEnd> {
-        let at = at?;
-        let ends: Vec<_> = self.ends.for_place(local?, name).iter().filter(|end| {
-            end.inputs.iter().any(|input| match input {
-                crate::facts::schema::ScopeInput::Normal { effect, .. } => effect.at == at,
-                crate::facts::schema::ScopeInput::Exit(point) => match point {
-                    crate::facts::schema::SegmentPoint::Before(l) | crate::facts::schema::SegmentPoint::After(l) => *l == at,
-                    crate::facts::schema::SegmentPoint::Edge { from, .. } => *from == at,
-                },
-                crate::facts::schema::ScopeInput::Unlocated => false,
-            })
-        }).collect();
-        ScopeEnd::across(&ends)
-    }
-
-    pub(super) fn how(&self, local: Option<Local>, name: &str, boundary: &ModelBoundary) -> Option<crate::facts::schema::DropHow> {
-        let local = local?;
-        let at = boundary.at?;
-        let how: BTreeSet<_> = self.facts.iter().filter_map(|(_, ev)| {
-            if ev.changed_local() != Some(local) || ![Some(ev.occurrence.at), ev.occurrence.exit, ev.occurrence.successor].contains(&Some(at)) { return None; }
-            match &ev.fact { Fact::Drop { path, how, .. } if path == name => Some(*how), _ => None }
-        }).collect();
-        how.first().copied().filter(|_| how.len() == 1)
-    }
-
 }
 
-pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
-    use crate::facts::schema::ScopeDrop;
-    use crate::svg_generator::hover_messages::styled_name_html;
-    let n = styled_name_html(name);
-    let mut text = match end.effect {
-        ScopeDrop::Whole => format!("{n}'s value is dropped here"),
-        ScopeDrop::Remaining => format!("The initialized parts remaining in {n} are dropped here"),
-        _ => format!("Any initialized value still held by {n} is dropped here"),
-    };
-    if generic { text.push_str(" if its concrete type needs drop"); }
-    if end.box_has_allocation { text.push_str("; any Box allocation it still owns is freed"); }
-    text.push('.');
-    text
+/// `first`, then each temporary its value goes on into (`next`: moved
+/// into, or an operand of an aggregate), breadth first: the nearest
+/// enclosing value before the outer ones.
+fn temp_chain(next: &BTreeMap<Local, BTreeSet<Local>>, first: Local) -> Vec<Local> {
+    let mut chain = vec![first];
+    let mut i = 0;
+    while let Some(&t) = chain.get(i) {
+        for &n in next.get(&t).into_iter().flatten() {
+            if !chain.contains(&n) { chain.push(n); }
+        }
+        i += 1;
+    }
+    chain
 }
 
 /// Describe the value on this cleanup edge, after drop elaboration.
@@ -575,182 +398,4 @@ pub(super) enum ScopeDetail {
     WithSemicolon,
     /// `"{n} goes out of scope here. ..."` (period-separated detail).
     WithPeriod,
-}
-
-/// S4: structured result of `exit_text` so callers never parse English back
-/// for "goes out of scope here", "is dropped here", or "drop flag".
-pub(super) struct ExitText {
-    pub text: String,
-    pub clauses: Vec<crate::svg_generator::svg_frontend::statement::Clause>,
-    pub drops: bool,
-    pub scope_here: bool,
-    pub scope_detail: ScopeDetail,
-    pub definite_drop_here: bool,
-    pub has_drop_flag: bool,
-}
-
-/// Wording for a place's scope end at an early exit (`return`, `break`,
-/// `continue`, `?`), plus whether its drop runs (`drops`) and structured
-/// scope/drop flags. `moved`: where the value was moved to, when that is
-/// known (`DropFacts::moved_site`). Shared by the exit's dot and its note.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn exit_text(
-    name: &str,
-    res: &str,
-    note: &crate::svg_generator::hover_messages::DropNote,
-    end: &crate::facts::ScopeEnd,
-    needs_drop: bool,
-    generic: bool,
-    moved: Option<String>,
-    temp_creator: Option<&str>,
-) -> ExitText {
-    use crate::facts::ScopeDrop;
-    use crate::svg_generator::hover_messages::{scope_end_lead, styled_name_html};
-    use crate::svg_generator::svg_frontend::statement::{render_clauses, Clause, ClauseTag};
-    let n = styled_name_html(name);
-    let scope = scope_end_lead(name, temp_creator, true);
-    let simple = |text: String, tag: ClauseTag, drops: bool, scope_here: bool, scope_detail: ScopeDetail, definite_drop_here: bool, has_drop_flag: bool| {
-        let clauses = vec![Clause::tagged(text.clone(), tag)];
-        ExitText { text, clauses, drops, scope_here, scope_detail, definite_drop_here, has_drop_flag }
-    };
-    if !needs_drop {
-        return simple(scope, ClauseTag::Normal, false, true, ScopeDetail::Bare, false, false);
-    }
-    if end.fieldless_on_exit {
-        return simple(format!("{scope}; no payload remains to drop (the selected variant has no fields)"), ClauseTag::NoPayloadRemains, false, true, ScopeDetail::WithSemicolon, false, false);
-    }
-    if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
-        if let Some(partial) = &end.partial {
-            let scope_here = end.effect == ScopeDrop::Empty && end.has_value;
-            let (lead, lead_tag) = if scope_here {
-                (format!("{scope}; no payload remains to drop"), ClauseTag::NoPayloadRemains)
-            } else {
-                (scope_end_lead(name, temp_creator, false), ClauseTag::Normal)
-            };
-            let clauses = crate::svg_generator::hover_messages::event_dot_partial_scope_drop_clauses(
-                &name.to_owned(), &lead, lead_tag, partial, false, end.box_contents_need_drop.is_some().then_some(end.box_has_allocation));
-            let text = render_clauses(&clauses);
-            let has_drop_flag = end.flag || !partial.conditional.is_empty();
-            let scope_detail = if scope_here { ScopeDetail::WithSemicolon } else { ScopeDetail::None };
-            return ExitText { text, clauses, drops: end.effect.runs(), scope_here, scope_detail, definite_drop_here: false, has_drop_flag };
-        }
-    }
-    if generic && end.effect.runs() {
-        let held = match end.effect {
-            ScopeDrop::Remaining => format!("any initialized part remaining in {n}"),
-            _ => format!("any value still held by {n}"),
-        };
-        let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
-        return simple(format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), ClauseTag::Normal, true, true, ScopeDetail::WithSemicolon, !end.flag, end.flag);
-    }
-    // (A Box whose contents left earlier, `return *b;`: the Box itself
-    // wasn't moved; only its allocation is freed, F024. Never the drop
-    // note's "(including the String it holds)": that String was moved.)
-    if end.payload_moved && end.effect.runs() && end.box_contents_need_drop.is_some() {
-        let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(end.box_has_allocation);
-        return simple(format!("{scope}. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation{hedge} is freed"), ClauseTag::Normal, true, true, ScopeDetail::WithPeriod, false, false);
-    }
-    let (holds, rest) = (note.holds.as_str(), note.after.as_str());
-    let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
-    let (detail, tag, scope_detail, definite_drop_here, has_drop_flag) = match end.effect {
-        ScopeDrop::Whole if end.may_have_empty_variant && res == "value" =>
-            (format!("{scope}. Any value{holds} in its active variant is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithPeriod, true, false),
-        ScopeDrop::Conditional if res == "value" && !holds.is_empty() =>
-            (format!("{scope}. Its value{holds} is dropped here if initialized{flag}{rest}"), ClauseTag::Normal, ScopeDetail::WithPeriod, !end.flag, end.flag),
-        ScopeDrop::Whole if end.may_have_empty_variant => (format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Whole => (format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Conditional => (format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized{flag}{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, !end.flag, end.flag),
-        // (Only what is left: the drop note's "(including …)" names the
-        // whole value, and part of it is gone.)
-        ScopeDrop::Remaining => (format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::ByPath => (format!("{scope}; any initialized {res}{holds} still held by {n} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
-        ScopeDrop::Empty if end.unassigned => (format!("{scope}; no {res} is dropped because it has no initialized value"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Empty if end.moved && res == "value" => (match moved {
-            Some(reason) => format!("{scope}. No value is dropped{reason}"),
-            None => format!("{scope}. No value is dropped because its value was moved out"),
-        }, ClauseTag::Normal, ScopeDetail::WithPeriod, false, false),
-        ScopeDrop::Empty if end.moved => (match moved {
-            Some(reason) => format!("{scope}; no {res} is dropped{reason}"),
-            None => format!("{scope}; no {res} is dropped because its value was moved out"),
-        }, ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Empty => (format!("{scope}; no payload remains to drop"), ClauseTag::NoPayloadRemains, ScopeDetail::WithSemicolon, false, false),
-        ScopeDrop::Storage => (scope, ClauseTag::Normal, ScopeDetail::Bare, false, false),
-    };
-    simple(detail, tag, end.effect.runs(), true, scope_detail, definite_drop_here, has_drop_flag)
-}
-
-/// A scope input and an effect occurrence (an `EffectId`'s, task A)
-/// describe the same compiler occurrence. Sharing a source row is
-/// insufficient (two exits may be on that row).
-pub(super) fn same_occurrence_at(end: &ScopeEnd, occurrence: &crate::facts::Occurrence) -> bool {
-    use crate::facts::schema::{ScopeInput, SegmentPoint};
-    end.inputs.iter().any(|input| match input {
-        ScopeInput::Normal { effect, .. } => occurrence.exit.is_none() && effect.at == occurrence.at,
-        ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => occurrence.exit == Some(*at),
-        ScopeInput::Exit(SegmentPoint::Edge { from, to }) => occurrence.exit == Some(*from) && occurrence.successor == Some(*to),
-        ScopeInput::Unlocated => false,
-    })
-}
-
-pub(super) fn iterator_remainder_text(drop: &crate::facts::draw_model::DropRecord) -> Option<String> {
-    if drop.generic || drop.route == DropRoute::Unwind || drop.id.occurrence.exit.is_some() { return None; }
-    let fields = drop.iterator_rest.as_ref()?;
-    let names: Vec<_> = fields.iter().map(|f| format!("`{f}`")).collect();
-    let (last, rest) = names.split_last()?;
-    let names_joined = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
-    let (verb, object) = if names.len() == 1 { ("is", "it") } else { ("are", "them") };
-    Some(format!("At the end of each pass, the {} of that pass's element {verb} dropped: the pattern doesn't move {object} out.",
-        names_joined))
-}
-
-/// Wording for one model drop; its type and route belong to the projected
-/// value, never to the column that carries the explanation.
-pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
-    use crate::svg_generator::hover_messages::styled_name_html;
-    let n = drop.label_phrase.as_ref().map_or_else(|| styled_name_html(&drop.label), crate::facts::place_wording::PlacePhrase::to_html);
-    let value = if drop.at_reassign { format!("the previous value of {n}") } else { n };
-    use crate::facts::schema::DropHow;
-    let mut text = if let Some(has_allocation) = drop.box_emptied {
-        // (txfix4 item 2: a Box whose contents were moved out on every
-        // path here: only its allocation is freed.)
-        let hedge = crate::svg_generator::hover_messages::box_allocation_hedge(has_allocation);
-        if drop.at_reassign { format!("The Box allocation{hedge} of {value} is freed here; its contents were moved out earlier") }
-        else { format!("{value}'s Box allocation{hedge} is freed here; its contents were moved out earlier") }
-    } else {
-        let mut text = match drop.how {
-            DropHow::NothingToDrop => return String::new(),
-            DropHow::DropsRest => format!("The initialized parts remaining in {value} are dropped here"),
-            DropHow::DropsIfInit => format!("Any initialized parts still held in {value} are dropped here"),
-            DropHow::Drops if drop.temporary => format!("{value} is dropped here"),
-            DropHow::Drops => format!("The value held in {value} is dropped here"),
-        };
-        if drop.generic { text.push_str(" if its concrete type needs drop"); }
-        if drop.flag && drop.how == DropHow::DropsIfInit { text.push_str(" (a runtime drop flag decides)"); }
-        if drop.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
-        text
-    };
-    text.push('.');
-    if drop.extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
-    if drop.route == DropRoute::Unwind {
-        let mut chars = text.chars();
-        let text = chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect());
-        format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
-    } else if let Some(rest) = iterator_remainder_text(drop) {
-        format!("{rest} {text}")
-    } else { text }
-}
-
-/// `first`, then each temporary its value goes on into (`next`: moved
-/// into, or an operand of an aggregate), breadth first: the nearest
-/// enclosing value before the outer ones.
-fn temp_chain(next: &BTreeMap<Local, BTreeSet<Local>>, first: Local) -> Vec<Local> {
-    let mut chain = vec![first];
-    let mut i = 0;
-    while let Some(&t) = chain.get(i) {
-        for &n in next.get(&t).into_iter().flatten() {
-            if !chain.contains(&n) { chain.push(n); }
-        }
-        i += 1;
-    }
-    chain
 }
