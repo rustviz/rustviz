@@ -417,7 +417,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     // Their loans end where the value that holds them is used last: the one
     // it went into first, or one it was handed on to.
     let handed: Vec<(u64, u64)> = st.out.iter().filter_map(|(_, e)| { let (f, t) = e.endpoints(); (!matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. })).then_some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect();
-    for (at, holder, lender, loan) in &body.graph.back {
+    for crate::facts::graph_lines::ends::End { at, by, holder, lender, loan } in &body.graph.back {
         let (from, to) = (place(holder), place(lender));
         let Some(head) = end(bctx, st, &to, *at, super::Does::GetsBack) else { continue };
         let mut holds: Vec<u64> = bctx.dot_key_ep(st.vd, st.body_cols, &from).map(|n| n.1).into_iter().collect();
@@ -428,11 +428,11 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
             i += 1;
         }
         let used = holds.iter().find_map(|h| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == *h)
-            .find_map(|(k, all)| all.iter().find(|d| d.0 == *at && d.3 == super::Does::Something).map(|d| (k.1.0, (*h, (d.1, d.2))))));
+            .find_map(|(k, all)| all.iter().find(|d| d.0 == *by && d.3 == super::Does::Something).map(|d| (k.1.0, (*h, (d.1, d.2))))));
         let Some((from, tail)) = used.and_then(|(ix, tail)| Some((place(body.model.sites.places[ix.0 as usize].typed.first()?), tail))) else { continue };
         let Some(&row) = body.graph.rows.get(at) else { continue };
         if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
-        bctx.way = Some((*at, *at, None));
+        bctx.way = Some((*by, *at, None));
         process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
         bctx.way = None;
     }

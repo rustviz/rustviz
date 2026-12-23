@@ -24,6 +24,50 @@ fn next(body: &Body<'_>, at: Location) -> Vec<Location> {
     View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location()).collect()
 }
 
+/// The origins in each variable's type.
+pub(super) fn origins(bwf: &BodyWithBorrowckFacts<'_>, variables: &BTreeSet<Local>) -> BTreeMap<Local, BTreeSet<usize>> {
+    let mut origins: BTreeMap<Local, BTreeSet<usize>> = BTreeMap::new();
+    for &(l, o) in bwf.input_facts.iter().flat_map(|f| &f.use_of_var_derefs_origin) { if variables.contains(&l) { origins.entry(l).or_default().insert(o.as_usize()); } }
+    origins
+}
+
+/// Which origins flow into which.
+pub(super) fn flows(bwf: &BodyWithBorrowckFacts<'_>) -> BTreeMap<usize, BTreeSet<usize>> {
+    let mut flows: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for &(from, to, _) in bwf.input_facts.iter().flat_map(|f| &f.subset_base) { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
+    flows
+}
+
+/// The origins a loan made with one can flow into.
+pub(super) fn reached(flows: &BTreeMap<usize, BTreeSet<usize>>, from: usize) -> BTreeSet<usize> {
+    let mut reached = BTreeSet::new();
+    let mut work = vec![from];
+    while let Some(o) = work.pop() { if reached.insert(o) { work.extend(flows.get(&o).into_iter().flatten()); } }
+    reached
+}
+
+/// Per loan, where rustc lets it end though nothing happened to it: the last
+/// point it is live at, and the one after that.
+pub(super) fn live_ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>) -> BTreeMap<usize, BTreeSet<(Location, Location)>> {
+    let body = &bwf.body;
+    let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+    let mut ends: BTreeMap<usize, BTreeSet<(Location, Location)>> = BTreeMap::new();
+    for (block, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+        for statement_index in 0..=data.statements.len() {
+            let p = Location { block, statement_index };
+            on.seek_after_primary_effect(p);
+            let after: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
+            if after.is_empty() { continue; }
+            for q in next(body, p) {
+                on.seek_before_primary_effect(q);
+                let still: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
+                for &l in after.difference(&still) { ends.entry(l).or_default().insert((p, q)); }
+            }
+        }
+    }
+    ends
+}
+
 pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, variables: &BTreeSet<Local>) -> Barred {
     let mut out = Barred::new();
     let (Some(facts), Some(table)) = (bwf.input_facts.as_ref(), bwf.location_table.as_ref()) else { return out };
@@ -31,10 +75,7 @@ pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
     let at = |p| match table.to_rich_location(p) { RichLocation::Start(l) | RichLocation::Mid(l) => l };
 
     // Which loans can flow into which variable's type.
-    let mut flows: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for &(from, to, _) in &facts.subset_base { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
-    let mut origins: BTreeMap<Local, BTreeSet<usize>> = BTreeMap::new();
-    for &(l, o) in &facts.use_of_var_derefs_origin { if variables.contains(&l) { origins.entry(l).or_default().insert(o.as_usize()); } }
+    let origins = origins(bwf, variables);
     if origins.is_empty() { return out; }
     let mut conflicts: BTreeSet<(usize, Location)> = BTreeSet::new();
     for &(p, loan) in &facts.loan_invalidated_at { conflicts.insert((loan.index(), at(p))); }
@@ -52,31 +93,15 @@ pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
         }
     }
 
-    let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
-    // Per loan, where rustc lets it end though nothing happened to it.
-    let mut ends: BTreeMap<usize, BTreeSet<Location>> = BTreeMap::new();
-    for (block, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
-        for statement_index in 0..=data.statements.len() {
-            let p = Location { block, statement_index };
-            on.seek_after_primary_effect(p);
-            let after: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-            if after.is_empty() { continue; }
-            for q in next(body, p) {
-                on.seek_before_primary_effect(q);
-                let still: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-                for &l in after.difference(&still) { ends.entry(l).or_default().insert(q); }
-            }
-        }
-    }
+    let ends = live_ends(tcx, bwf);
+    let flows = flows(bwf);
 
     for (&loan, from) in &ends {
-        let mut reached = BTreeSet::new();
-        let mut work = vec![bwf.borrow_set.location_map()[loan].region().as_usize()];
-        while let Some(o) = work.pop() { if reached.insert(o) { work.extend(flows.get(&o).into_iter().flatten()); } }
+        let reached = reached(&flows, bwf.borrow_set.location_map()[loan].region().as_usize());
         for (&variable, own) in &origins {
             if own.is_disjoint(&reached) { continue; }
             let mut seen: BTreeSet<(Location, bool)> = BTreeSet::new();
-            let mut work: Vec<(Location, bool)> = from.iter().map(|&p| (p, false)).collect();
+            let mut work: Vec<(Location, bool)> = from.iter().map(|&(_, p)| (p, false)).collect();
             while let Some((p, mut refused)) = work.pop() {
                 if !seen.insert((p, refused)) { continue; }
                 refused |= conflicts.contains(&(loan, p));

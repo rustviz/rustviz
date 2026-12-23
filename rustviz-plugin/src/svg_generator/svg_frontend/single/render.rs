@@ -54,6 +54,7 @@ pub(super) fn render_with(
             arm_tracks: arrows.arm_tracks,
             instances: arrows.instances,
             dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
+            strokes: rs.strokes,
         });
         return (0, rs.width);
     }

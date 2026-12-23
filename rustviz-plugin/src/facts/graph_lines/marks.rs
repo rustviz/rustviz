@@ -25,7 +25,7 @@ pub(super) struct Meaning {
     pub ways: Vec<super::through::Way>,
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
-    pub back: Vec<(Location, PlaceId, PlaceId, usize)>,
+    pub back: Vec<super::ends::End>,
 }
 
 /// One column as the page draws it.
@@ -58,7 +58,7 @@ pub(crate) struct Lines {
     pub rows: std::collections::BTreeMap<Location, usize>,
     /// The values that go from column to column through what has none.
     pub ways: Vec<super::through::Way>,
-    pub back: Vec<(Location, PlaceId, PlaceId, usize)>,
+    pub back: Vec<super::ends::End>,
 }
 
 impl Meaning {

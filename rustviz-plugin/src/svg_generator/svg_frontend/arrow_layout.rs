@@ -64,6 +64,10 @@ mod cost {
     pub const POINTS: f64 = 30.0;
     /// ... leaves or reaches a dot right beside another arrow,
     pub const CLOSE: f64 = 35.0;
+    /// ... runs along a line that slants away from a fork, or puts its head on
+    /// another arrow's at the same dot,
+    pub const ALONG: f64 = 28.0;
+    pub const HEADS: f64 = 24.0;
     /// ... needs a blank row,
     pub const BLANK: f64 = 30.0;
     /// ... hops over a dot on its row,
@@ -182,10 +186,34 @@ impl Table<'_> {
             let h = (b - t) / 2.0;
             if points.iter().any(|p| p.0 > l + 3.0 && p.0 < r + 2.0 && (p.1 - mid).abs() < h) { sum += cost::SIGN; }
         }
+        // (Level ones only cross.)
+        for &(a, b) in &self.scene.lines {
+            if (a.1 - b.1).abs() < 1.0 { continue; }
+            let line = ((a.0, self.at(a.1)), (b.0, self.at(b.1)));
+            // (At its own dot: it leaves or arrives at less than 30 degrees
+            // off. Beside an upright one only its head hides something.)
+            let upright = (a.0 - b.0).abs() < 1.0;
+            let (ends, near) = if upright { (&[(head, route[route.len() - 2])][..], 0.35) } else { (&[(tail, route[1]), (head, route[route.len() - 2])][..], 0.5) };
+            let beside = ends.iter().any(|&(at, next)| {
+                let Some((from, to)) = [line, (line.1, line.0)].into_iter().find(|l| dist(l.0, at) < 8.0) else { return false };
+                let ((x, y), (u, v)) = ((next.0 - at.0, next.1 - at.1), (to.0 - from.0, to.1 - from.1));
+                let long = x.hypot(y) * u.hypot(v);
+                x * u + y * v > 0.0 && (x * v - y * u).abs() < near * long
+            });
+            if beside || !upright && points.iter().filter(|&&p| !mine(p) && dist(p, tail) > 6.0 && dist(p, head) > 6.0 && off(p, line) < 4.0).count() > 3 { sum += cost::ALONG; }
+        }
         for other in &self.placed {
             let other = self.points(other);
             if other.iter().all(|p| p.1 < top - 12.0) || other.iter().all(|p| p.1 > end + 12.0) { continue; }
             sum += stretches(&route).map(|a| stretches(&other).filter(|&b| cross(a, b)).count()).sum::<usize>() as f64 * cost::CROSS;
+            // (Two at one dot from nearly the same direction, a head among them.)
+            let away = |p: &[P], at: P| if dist(p[0], at) < 1.0 { Some((p[1], false)) } else if dist(p[p.len() - 1], at) < 1.0 { Some((p[p.len() - 2], true)) } else { None };
+            for at in [tail, head] {
+                if let (Some((a, x)), Some((b, y))) = (away(&route, at), away(&other, at)) {
+                    let turn = ((a.1 - at.1).atan2(a.0 - at.0) - (b.1 - at.1).atan2(b.0 - at.0)).abs();
+                    if (x || y) && turn.min(std::f64::consts::TAU - turn) < 0.55 { sum += cost::HEADS; }
+                }
+            }
             // (Where both start or end at one dot they are close for a bit.)
             let shared: Vec<P> = [tail, head].into_iter().filter(|&p| [other[0], other[other.len() - 1]].iter().any(|&q| dist(p, q) < 1.0)).collect();
             let gap = |p: P| stretches(&other).map(|s| off(p, s)).fold(f64::MAX, f64::min);

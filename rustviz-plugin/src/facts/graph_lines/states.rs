@@ -104,7 +104,7 @@ impl Guards {
 /// The references no one named, each with the one place it is made from. What
 /// is reached through one is that place. (`match &self.from { File(p) => .. }`
 /// borrows from `self.from` in the arm, through the reference it tests.)
-fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceId> {
+pub(super) fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceId> {
     let mut made: BTreeMap<Local, Vec<Option<PlaceId>>> = BTreeMap::new();
     for data in body.basic_blocks.iter() {
         for s in &data.statements {
@@ -125,6 +125,17 @@ fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceI
         if let TerminatorKind::Call { destination, .. } = &data.terminator().kind { if let Some(l) = destination.as_local() { made.entry(l).or_default().push(None); } }
     }
     made.into_iter().filter_map(|(l, m)| match m.as_slice() { [Some(p)] => Some((l, p.clone())), _ => None }).collect()
+}
+
+/// A place with the references no one named followed.
+pub(super) fn behind(names: &BTreeMap<Local, PlaceId>, place: PlaceId) -> PlaceId {
+    let mut place = place;
+    // (In a loop they can be made from each other.)
+    for _ in 0..16 {
+        let (Some(EndProjection::Deref), Some(of)) = (place.projection.first(), names.get(&place.local)) else { break };
+        place = PlaceId { local: of.local, projection: [&of.projection, &place.projection[1..]].concat() };
+    }
+    place
 }
 
 /// What a `match` with several arms looks at, where it is written. (The
@@ -160,12 +171,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
             _ => None,
         };
         if let Some(act) = act {
-            let mut place = PlaceId::new(self.tcx, *place);
-            while let (Some(from), Some(EndProjection::Deref)) = (self.unnamed.get(&place.local), place.projection.first()) {
-                let mut whole = from.clone();
-                whole.projection.extend(place.projection.drain(1..));
-                place = whole;
-            }
+            let mut place = behind(&self.unnamed, PlaceId::new(self.tcx, *place));
             // (What a guard reads through its name for a binding is the binding.)
             if let (Some(&of), Some(EndProjection::Deref)) = (self.guards.names.get(&place.local), place.projection.first()) {
                 place = PlaceId { local: of, projection: place.projection.split_off(1) };
