@@ -211,7 +211,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (A `break` leaves in the middle of a pass.)
                 let body: Vec<BasicBlock> = self.body.basic_blocks.indices().filter(|s| !self.body[*s].is_cleanup && backs.iter().any(|b| b.1 == h && within(*s, *b))).collect();
                 let exits = body.iter().flat_map(|s| graph::executable(self.body, *s)).filter(|n| !body.contains(n)).collect::<BTreeSet<_>>();
-                if exits.len() != 1 { continue; }
+                // (A plain `loop` always runs: a `break` decides, no first test.)
+                if exits.len() != 1 || self.always_enters(h) { continue; }
                 use crate::row_space::RowOf;
                 let Some(l) = self.line(self.tcx.row_of(self.body[h].terminator().source_info.span.source_callsite()).0) else { continue };
                 (format!("When the loop on L{l} doesn’t run, "), format!("When the loop on L{l} runs, "))

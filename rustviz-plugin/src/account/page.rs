@@ -290,7 +290,12 @@ impl<'a> Account<'a, '_> {
         let mut sides = vec![short, far];
         if start.is_some() { sides.push(near); }
         if sides.iter().any(entered) { sides.retain(entered); }
-        let spot = if short == far && start.is_none() { short } else { sides.iter().copied().find(shown).unwrap_or(far) };
+        let spot = if short == far && start.is_none() && leg.is_none() { short } else {
+            // (A lane that leaves by a jump is drawn to the jump: what it shows
+            // is so before the way's own end of it.)
+            let over = leg.is_some() && column.first().is_some_and(|p| matches!(self.content(p, far, line), Some(super::ways::Told::One(super::ways::Content::Empty))));
+            sides.iter().copied().find(shown).or_else(|| if over { self.before(near, &mut |s| shown(s) && entered(s)) } else { None }).unwrap_or(far)
+        };
         // The one line of a variable that no arm touches runs beside a body its
         // own way skips: what it says has to hold there.
         let spot = if matches!(m.kind, MarkKind::Line { beside: false }) {
@@ -414,8 +419,9 @@ impl Account<'_, '_> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
         let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
+        let tested = rows.iter().any(|r| self.runs_before(*r, super::paths::arm(branch, own.index)));
         let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
-        Some(Claim::Skips { from: a, to: b })
+        Some(Claim::Skips { from: a, to: b, tested })
     }
 
     /// An arrow or a call: the events it stands for.

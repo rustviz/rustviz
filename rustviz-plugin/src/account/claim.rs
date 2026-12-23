@@ -312,7 +312,8 @@ pub(crate) enum Claim {
     OnlyReads { because: Name },
     NotMut { what: Name, cell: bool },
     // ---- a mark of the page
-    Skips { from: usize, to: usize },
+    /// `tested`: a guard on these rows can have run on this way as well.
+    Skips { from: usize, to: usize, tested: bool },
     FromLine { line: usize, claim: Box<Claim> },
     /// On these ways only.
     When { when: Case, claim: Box<Claim> },
@@ -564,7 +565,12 @@ impl Claim {
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut, so you can’t {}", if *cell { "assign to it" } else { "change it" }),
 
-            Claim::Skips { from, to } => if from == to { format!("This path skips L{from}") } else { format!("This path skips L{from} to L{to}") },
+            Claim::Skips { from, to, tested } => match (from == to, tested) {
+                (true, false) => format!("This path skips L{from}"),
+                (false, false) => format!("This path skips L{from} to L{to}"),
+                (true, true) => format!("This path doesn’t take the arm on L{from}"),
+                (false, true) => format!("This path doesn’t take an arm on L{from} to L{to}"),
+            },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::When { when, claim } => format!("{}{}", when.0, claim.long()),
             Claim::CallerGetsResult { of } => format!("The caller gets what {of} returns"),
