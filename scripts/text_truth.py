@@ -99,7 +99,8 @@ def named(path):
 
 
 def plugin():
-    """The plugin of this tree that was built last."""
+    """The plugin of this tree that was built last (RV_BIN: a folder with a copy of it, so that a build can run meanwhile)."""
+    if os.environ.get("RV_BIN"): return Path(os.environ["RV_BIN"]) / "cargo-rv-plugin"
     built = [p for p in (ROOT / "target" / k / "cargo-rv-plugin" for k in ("debug", "release")) if p.exists()]
     if not built: sys.exit("text_truth.py: no plugin in target/: cargo build -p rustviz-plugin")
     return max(built, key=lambda p: p.stat().st_mtime)

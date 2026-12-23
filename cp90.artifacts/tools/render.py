@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """render.py OUT FILE.rs... : draw each program (compile only) with the plugin in target/debug.
+(RV_BIN: another folder with the two programs, so that a build can run meanwhile.)
 Writes OUT/<name>.json (the plugin's answer), and with RV3_ACCOUNT=1 the trial's page OUT/<name>.txt."""
 import os, subprocess, sys, tempfile, shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
+bin_ = os.environ.get("RV_BIN", str(root / "target/debug"))
 out = Path(sys.argv[1]).resolve(); out.mkdir(parents=True, exist_ok=True)
 MAN = '[package]\nname = "user-code"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\n'
 work = Path(tempfile.mkdtemp(prefix="render-"))
@@ -15,10 +17,10 @@ def one(f):
     shutil.copy(root / "rust-toolchain.toml", d / "rust-toolchain.toml")
     shutil.copy(f, d / "src/lib.rs")
     env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_INCREMENTAL="0")
-    env["PATH"] = f"{root}/target/debug:" + env["PATH"]
+    env["PATH"] = f"{bin_}:" + env["PATH"]
     env["DYLD_LIBRARY_PATH"] = os.path.expanduser("~/.rustup/toolchains/nightly-2026-05-01-aarch64-apple-darwin/lib")
     env["RV3_ACCOUNT_OUT"] = str(out / (name + ".txt"))
-    r = subprocess.run([str(root / "target/debug/cargo-rv-plugin"), "rv-plugin"], cwd=d, env=env, capture_output=True, text=True)
+    r = subprocess.run([f"{bin_}/cargo-rv-plugin", "rv-plugin"], cwd=d, env=env, capture_output=True, text=True)
     (out / (name + ".json")).write_text(r.stdout)
     if r.returncode or not r.stdout.strip() or os.environ.get("KEEP_ERR"):
         (out / (name + ".err")).write_text(r.stderr)

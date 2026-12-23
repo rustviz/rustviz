@@ -413,6 +413,11 @@ impl Account<'_, '_> {
                     && matches!(t.slot, EffectSlot::Operand(_)) && EffectKind::of(&e.ev.fact) == t.role)).collect() } else { exact };
             for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
         }
+        // (Its ends say whose borrow it can tell.)
+        let ends: Vec<_> = [m.on.as_ref(), m.to.as_ref()].into_iter().flatten().filter_map(End::column).flat_map(|c| &c.places).map(|p| p.local).collect();
+        let starts = m.on.as_ref().and_then(End::column).is_some_and(|c| !c.places.is_empty());
+        let its = |loan: usize| !starts || self.loan(loan).and_then(|l| l.lender_place.as_ref()).is_none_or(|p| ends.contains(&p.local) || p.projection.contains(&crate::facts::EndProjection::Deref));
+        found.retain(|e| match &e.ev.fact { Fact::Borrow { loan, .. } => its(*loan), _ => true });
         found.sort_by_key(|e| e.order);
         let one = |e: &Event<'_>| {
             let p = match (&e.ev.place, &e.ev.fact) {
@@ -449,7 +454,7 @@ impl Account<'_, '_> {
         let text = self.tell(items, line);
         if !text.is_empty() { return text; }
         let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Borrow { loan, .. }
-            if self.loan(loan).is_some_and(|l| self.keeper(l).is_some_and(|k| k == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
+            if its(loan) && self.loan(loan).is_some_and(|l| self.keeper(l).is_some_and(|k| k == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
         let text = self.tell(items, line);
         if text.is_empty() && from_call { self.prepared(label, c, line).unwrap_or_default() } else { text }
     }

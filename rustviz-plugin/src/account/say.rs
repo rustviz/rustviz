@@ -697,7 +697,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 vec![match self.target(e, to) {
                     Some(t) if to != "<return>" => Claim::CopiedTo { what, to: t, into: call(to).is_some() || self.into_call(at).is_some() },
                     Some(_) if place.is_some_and(|p| self.is_ref(p)) => Claim::CopiedToCallerBorrowed { caller: self.caller(), what },
-                    Some(_) => Claim::CopiedToCaller { caller: self.caller(), what },
+                    Some(_) => Claim::CopiedToCaller { caller: self.caller(), what, into: self.wrapped(at) },
                     None if self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)))) || self.wrapped(at) => Claim::CopiedIntoNew { what, noun: self.wrap(at) },
                     None if self.events.iter().any(|i| i.row == e.row && matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place == e.ev.place) => Claim::Reads { what, only: false, also: true },
                     None => Claim::Reads { what, only: true, also: false },
@@ -1063,7 +1063,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             rustc_middle::mir::StatementKind::Assign(a) => match &a.1 { rustc_middle::mir::Rvalue::Aggregate(k, _) => Some((matches!(**k, rustc_middle::mir::AggregateKind::Closure(..)), a.0.local == rustc_middle::mir::RETURN_PLACE)), _ => None },
             _ => None,
         });
-        if to == "<return>" { let c = self.caller(); return match into { Some((true, _)) => Goal::ClosureForCaller(c), Some(_) => Goal::ValueForCaller(c), None => Goal::Caller(c) }; }
+        if to == "<return>" { let c = self.caller(); return match into { Some((true, _)) => Goal::ClosureForCaller(c), Some(_) => Goal::ValueForCaller(c), None if self.wrapped(e.ev.occurrence.at) => Goal::ValueForCaller(c), None => Goal::Caller(c) }; }
         let target = self.target(e, to);
         match (&e.ev.dest, target) {
             (Some(FactDest::ClosurePlace(_)), Some(t)) => Goal::Closure(Some(t)),

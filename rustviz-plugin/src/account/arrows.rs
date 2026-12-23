@@ -26,7 +26,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let to = ends[1].and_then(|c| Some(a.column_as(a.which(m, c)?, a.told(c)).text));
         let other = match (&m.to, &to) { (Some(End::Caller), _) => Other::Caller, (_, Some(to)) if ends[0].is_some() => Other::Column(to), _ => Other::Any };
         let at_an_end = |i: &usize| marks[*i].kind == MarkKind::Dot && marks[*i].rows.is_some_and(|r| r.0 == row || r.0 == last) && ends.iter().flatten().any(|e| marks[*i].column() == Some(e));
-        let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
+        // (The borrow of another place than the one it starts from is another arrow's.)
+        let of_it = |c: &Claim| match c { Claim::BorrowMade { what, .. } if ends[0].is_some_and(|e| !e.places.is_empty()) => what.place.as_ref().is_none_or(|p| p.projection.contains(&crate::facts::EndProjection::Deref) || ends.iter().flatten().any(|c| c.places.iter().any(|q| q.local == p.local))), _ => true };
+        let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim) && of_it(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
         let said = said(&other).or_else(|| Some(vec![a.back_to_lender(m, row.0)?])).or_else(|| said(&Other::Any)).or_else(|| Some(vec![a.passes_on(m)?.into()])).unwrap_or_default();
         texts[n] = said;
     }
@@ -72,6 +74,10 @@ impl Account<'_, '_> {
         let from = m.on.as_ref()?.column()?;
         let p = self.which(m, from)?;
         if m.kind != MarkKind::Arrow || m.events.iter().any(|e| matches!(e.role, EffectKind::Borrow | EffectKind::BorrowEnd | EffectKind::HoldEnd)) { return None; }
+        // (Between two variables: only what surely leaves the first one here.)
+        let row = m.rows?.0.0;
+        let leaves = self.events.iter().any(|e| e.row == row && matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local));
+        if matches!(m.to, Some(End::Column(_))) && !leaves && !from.label.starts_with("(temporary") { return None; }
         let (what, copies) = (self.in_words(p, self.told(from)), m.events.iter().any(|e| e.role == EffectKind::Copy));
         match m.to.as_ref()? {
             End::Column(c) => {
@@ -131,9 +137,13 @@ impl Account<'_, '_> {
             End::Column(c) => {
                 let (p, row) = (self.which(m, c)?, m.rows?.0.0);
                 // (`*self = …`: the reference stays, what it points to gets the value.)
-                let inits: Vec<&PlaceId> = self.events.iter().filter(|e| e.row == row && matches!(e.ev.fact, crate::facts::Fact::Init { .. })).filter_map(|e| e.ev.place.as_ref()).filter(|q| p.contains(q)).collect();
-                let behind = self.is_ref(p) && !inits.is_empty() && inits.iter().all(|q| q.projection.get(p.projection.len()) == Some(&crate::facts::EndProjection::Deref));
-                Claim::GetsFromResult { what: self.column_as(p, &format!("{}{}", if behind { "*" } else { "" }, self.told(c))), of }
+                let inits: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == row && matches!(e.ev.fact, crate::facts::Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q))).collect();
+                let behind = |q: &PlaceId| q.projection.get(p.projection.len()) == Some(&crate::facts::EndProjection::Deref);
+                let what = match &inits[..] {
+                    [e, ..] if self.is_ref(p) && inits.iter().all(|e| e.ev.place.as_ref().is_some_and(behind)) => self.named(e.ev.place.as_ref()?, e.ev.occurrence.at),
+                    _ => self.column_as(p, self.told(c)),
+                };
+                Claim::GetsFromResult { what, of }
             }
             _ => return None,
         })

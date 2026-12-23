@@ -29,7 +29,7 @@ impl Claim {
             Claim::OnlyTheReference => "Only the reference ends".into(),
             Claim::CantUseAfter { what, whole, until_new } => format!("{what} can’t be used{} after this{}", if *whole { " as a whole" } else { "" }, if *until_new { " until it gets a new value" } else { "" }),
             Claim::CopiedTo { what, to, into } => format!("Copy of {what} {} {to}", if *into { "into" } else { "to" }),
-            Claim::CopiedToCaller { caller, what } => format!("Copy of {what} to {caller}"),
+            Claim::CopiedToCaller { caller, what, .. } => format!("Copy of {what} to {caller}"),
             Claim::CopiedToCallerBorrowed { caller, what } => format!("Copy of {what} to {caller}; what {what} points to stays borrowed while the result is used"),
             Claim::CopiedIntoNew { what, noun } => format!("Copy of {what} into {}", new(noun)),
             Claim::CopiedIntoClosure { what, to } => match to {

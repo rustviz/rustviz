@@ -237,7 +237,8 @@ pub(crate) enum Claim {
     OnlyTheReference,
     CantUseAfter { what: Name, whole: bool, until_new: bool },
     CopiedTo { what: Name, to: Name, into: bool },
-    CopiedToCaller { caller: Caller, what: Name },
+    /// `into`: into a tuple, struct or variant that goes there.
+    CopiedToCaller { caller: Caller, what: Name, into: bool },
     CopiedToCallerBorrowed { caller: Caller, what: Name },
     CopiedIntoNew { what: Name, noun: Option<String> },
     /// `v[i]`, `v[i..]`
@@ -469,7 +470,8 @@ impl Claim {
             Claim::OnlyTheReference => "That ends only the reference, not the value it points to".into(),
             Claim::CantUseAfter { what, whole, until_new } => format!("You can’t use {what}{} after this{}", if *whole { " as a whole" } else { "" }, if *until_new { " until it gets a new value" } else { "" }),
             Claim::CopiedTo { what, to, into } => format!("{what} is copied {} {to}", if *into { "into" } else { "to" }),
-            Claim::CopiedToCaller { caller, what } => format!("{what} is copied to {caller}"),
+            Claim::CopiedToCaller { caller, what, into: false } => format!("{what} is copied to {caller}"),
+            Claim::CopiedToCaller { caller, what, into: true } => format!("{what} is copied into the value that {caller} gets"),
             Claim::CopiedToCallerBorrowed { caller, what } => format!("{what} is copied to {caller}, so what {what} points to stays borrowed while the result is used"),
             Claim::Indexes { what } => format!("{what} is copied for the indexing"),
             Claim::CopiedIntoClosure { what, to } => match to {

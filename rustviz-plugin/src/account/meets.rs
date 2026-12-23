@@ -56,7 +56,7 @@ fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m 
 }
 
 impl Account<'_, '_> {
-    /// What broke the loans its value would need, as the mark has it: the last
+    /// What broke the loans its value would need, as the mark has it: the first
     /// thing done to what it borrows before this row's end.
     pub(super) fn broken_by(&self, because: &[crate::facts::marks::Because], p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for b in because { eprintln!("ACCOUNT broken {name} {row} {b:?} lender {:?} there {:?}", self.loan(b.loan).map(|l| (&l.lender_place, l.source)), self.events.iter().filter(|e| Some(e.ev.occurrence.at) == b.against).map(|e| (e.row, &e.ev.place)).collect::<Vec<_>>()); } }
@@ -67,7 +67,7 @@ impl Account<'_, '_> {
             let row = self.events.iter().find(near).map_or_else(|| self.row_at(by), |e| e.row);
             Some((row, l, self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
         });
-        let (at, l, does) = done.max_by_key(|d| d.0)?;
+        let (at, l, does) = done.min_by_key(|d| d.0)?;
         let lender = self.named(l.lender_place.as_ref()?, l.issue?);
         let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
         Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
@@ -305,7 +305,9 @@ impl Account<'_, '_> {
         let shared: BTreeSet<Location> = reached.iter().skip(1).fold(reached.first().cloned().unwrap_or_default(), |a, b| a.intersection(b).copied().collect());
         // (A row above comes only on the next pass of a loop.)
         let touches: Vec<(&Event<'_>, Next)> = self.events.iter().filter(|e| e.row > row || tests.iter().any(|t| self.body.basic_blocks.dominators().dominates(*t, e.ev.occurrence.at.block)))
-            .filter_map(|e| Some((e, self.next(e, p)?))).collect();
+            .filter_map(|e| Some((e, self.next(e, p)?)))
+            // (A loop's variable is a new one on the next pass.)
+            .filter(|(e, does)| !(*does == Next::Gets && e.row <= row && matches!(e.ev.fact, Fact::Init { reassign: false, .. }))).collect();
         let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
         let mut found: BTreeMap<(usize, Next), (Location, Vec<&Event<'_>>)> = BTreeMap::new();
         for from in on.iter().filter(|l| !shared.contains(*l)) {
