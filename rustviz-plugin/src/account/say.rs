@@ -2,7 +2,7 @@
 //! of event (`event`) and state (`state`), and hands them on as claims. The
 //! words are in `claim`.
 use super::*;
-use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Either, Held, How, Lacks, Rows, Limits, Name, Names, OldOne, Sure, Then, To as Goal, Unclear, Until, While, Why};
+use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Either, How, Lacks, Limits, Name, Names, OldOne, Sure, Then, To as Goal, Unclear, Until, While, Why};
 use super::paths::Point;
 use super::ways::{Case, Content, Span, Spot, Told};
 use super::points::To;
@@ -1715,7 +1715,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         // One path's holders. (A value nobody can look into may hold another one.)
-        let who_at = |v: &BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>, holders: &[PlaceId], spot: Spot| {
+        type Ways = BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>;
+        // (Has it on some way: on the others it hasn't.)
+        let had = |ways: &[&Ways]| -> BTreeSet<usize> { ways.iter().flat_map(|w| w.iter()).flat_map(|v| v.1.iter().chain(&v.2)).copied().collect() };
+        let who_at = |v: &Ways, had: &BTreeSet<usize>, holders: &[PlaceId], spot: Spot| {
             let mut names: Vec<Name> = vec![];
             for (place, to, tied) in v {
                 let mut mine: Vec<Name> = vec![];
@@ -1733,7 +1736,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     if self.loop_has(&[infos[*l].loan], spot) { continue; }
                     let k = self.named_keepers(infos[*l].loan, spot);
                     if to.iter().chain(tied).any(|i| k.contains(&holders[*i].local) && mine.contains(&self.root(&holders[*i]))) { continue; }
-                    for v in k { let n = self.var(v); if v != p.local && holders.iter().any(|h| h.local == v) && !mine.contains(&n) { mine.push(n); } }
+                    for v in k { let n = self.var(v); if v != p.local && holders.iter().position(|h| h.local == v).is_some_and(|i| !had.contains(&i)) && !mine.contains(&n) { mine.push(n); } }
                 }
                 if mine.is_empty() {
                     for l in live.iter().filter(|l| lenders[**l] == *place) {
@@ -1757,7 +1760,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             names
         };
-        let who = |v: &BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>| who_at(v, &holders, spot);
+        let who = |v: &Ways| who_at(v, &had(&told.any()), &holders, spot);
         // Who has it on every way: that is so whatever way is taken.
         let mut what: Vec<Name> = vec![];
         let mut ends = BTreeSet::new();
@@ -1814,7 +1817,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if !always.is_empty() { names = always; }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = Either::No;
-        let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
+        let borrowed = |sure: Sure, by: Names, more: Vec<Name>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
         let mut longer: Vec<Name> = vec![];
         let mut first: Vec<Claim> = match &told {
             _ if every => {
@@ -1832,13 +1835,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     let Some(s) = self.next_of((at, None)).first().map(|l| (*l, None)) else { continue };
                     if !live.iter().any(|i| self.in_force(infos[*i].loan, s)) { continue; }
                     let have = self.holders_of(&ids, p.local, s);
-                    let there: Vec<Vec<Name>> = self.held(&spans, &lenders, &have, s, r).map(|t| t.any().into_iter().filter(|v| !v.is_empty()).map(|v| looped(s, who_at(v, &have, s))).collect()).unwrap_or_default();
+                    let there: Vec<Vec<Name>> = self.held(&spans, &lenders, &have, s, r).map(|t| { let has = had(&t.any()); t.any().into_iter().filter(|v| !v.is_empty()).map(|v| looped(s, who_at(v, &has, &have, s))).collect() }).unwrap_or_default();
                     let (mut sure, open) = split(&there);
                     // (rustc knows one lifetime per variable: a later value's.)
                     if sure.is_empty() && open.is_empty() { sure = looped(s, have.iter().map(|v| self.root(v)).collect()); }
                     if sure.is_empty() && open.is_empty() { for l in &ids { for v in self.rule_keepers(*l, s) { let n = self.var(v); if v != p.local && !sure.contains(&n) { sure.push(n); } } } }
                     if !sure.is_empty() || !open.is_empty() { rows.push((r, sure, open)); }
                 }
+                if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT holders {col} {row}-{end} {rows:?}"); }
                 // (Nobody's value says it: whoever ends it, if rustc says it has it already.)
                 if rows[0].1.is_empty() { for v in last.iter().flatten() {
                     let n = self.var(*v);
@@ -1846,39 +1850,21 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 } }
                 names = rows[0].1.clone();
                 let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();
-                // The others, and all of them if nobody has it all along, with
-                // the rows they surely have it on.
-                let mut perhaps: Vec<Name> = vec![];
-                for n in rows.iter().flat_map(|r| &r.2) { if !all.contains(n) && !perhaps.contains(n) && (one || !names.contains(n)) { perhaps.push(n.clone()); } }
-                let mut on: Vec<(Name, usize, usize)> = vec![];
-                for (i, (r, there, _)) in rows.iter().enumerate() {
-                    let next = rows.get(i + 1).map_or(end, |n| n.0);
-                    for n in there.iter().filter(|n| !all.contains(n) && !perhaps.contains(n)) { match on.iter_mut().find(|o| o.0 == *n && o.2 == *r) { Some(o) => o.2 = next, None => on.push((n.clone(), *r, next)) } }
-                }
+                // Whoever else has it on some row or way: from when to when, their own
+                // marks say. (Nobody all along: one of them at a time.)
+                let mut others: Vec<Name> = vec![];
+                for n in rows.iter().flat_map(|r| r.1.iter().chain(&r.2)) { if !all.contains(n) && !others.contains(n) { others.push(n.clone()); } }
                 // (Somebody else can have it behind the loop.)
                 if let ([one], [end_row]) = (&all[..], &ends.iter().flatten().map(|e| e.0).collect::<Vec<_>>()[..]) {
                     if one.text == "the loop" && closes.is_some_and(|o| o < *end_row && o >= row) {
-                        longer = after.iter().map(|v| self.var(*v)).filter(|n| !perhaps.contains(n) && !on.iter().any(|o| o.0 == *n)).collect();
+                        longer = after.iter().map(|v| self.var(*v)).filter(|n| !others.contains(n)).collect();
                     }
                 }
-                // (Those with the same rows are one group; more than two groups say
-                // only that they are there.)
-                let mut groups: Vec<(Vec<Name>, usize, usize)> = vec![];
-                for (n, from, to) in on { match groups.iter_mut().find(|g| (g.1.min(end), g.2.min(end)) == (from.min(end), to.min(end))) { Some(g) => if !g.0.contains(&n) { g.0.push(n) }, None => groups.push((vec![n], from, to)) } }
-                if !all.is_empty() { names = all.clone(); }
-                let few = all.is_empty() || groups.len() < 3;
-                let mut more: Vec<Held> = if few { groups.into_iter().filter_map(|(by, from, to)| Some(Held { by,
-                    on: match (from == row, to == end) { (true, _) => Rows::Until(self.line(to)?), (_, true) => Rows::From(self.line(from)?), _ => Rows::Between(self.line(from)?, self.line(to)?) } })).collect() }
-                    else { vec![Held { by: groups.into_iter().flat_map(|g| g.0).fold(vec![], |mut v, n| { if !v.contains(&n) { v.push(n); } v }), on: Rows::Some }] };
-                if !names.is_empty() {
-                    // (What it perhaps has from an earlier pass it surely has once this one gave it.)
-                    let since = |n: &Name| { let k = rows.iter().rposition(|r| !r.1.contains(n)).map_or(0, |i| i + 1); rows.get(k).filter(|_| k > 0).and_then(|r| self.line(r.0)) };
-                    let mut open: Vec<Held> = vec![];
-                    for n in perhaps { let on = Rows::Perhaps { sure: since(&n) }; match open.iter_mut().find(|h| h.on == on) { Some(h) => h.by.push(n), None => open.push(Held { by: vec![n], on }) } }
-                    more.extend(open);
-                }
-                if more.is_empty() || names.is_empty() || reads { vec![borrowed(Sure::Is, if one { Names::All(names.clone()) } else { Names::One(names.clone()) }, vec![])] }
-                else { vec![borrowed(Sure::Is, Names::All(all), more)] }
+                names = all;
+                let mut sure = Sure::Is;
+                // (Only one can have it at all: that one keeps it.)
+                if names.is_empty() { if others.len() > 1 { sure = Sure::InTurn; } names = std::mem::take(&mut others); }
+                vec![borrowed(sure, Names::All(names.clone()), if reads { vec![] } else { others })]
             }
             Told::Split(cases) => {
                 either = if cases.iter().any(|c| c.0.0.starts_with("On ")) { Either::Pass } else { Either::Way };
