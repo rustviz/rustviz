@@ -167,6 +167,11 @@ fn reach(pieces: &[Piece], out: &Out, from: usize, by: &dyn Fn(&Piece) -> bool) 
     seen
 }
 
+impl Piece {
+    /// In the place of one that is gone.
+    const NONE: Piece = Piece { from: 0, to: 0, state: State::NOTHING, rows: BTreeSet::new(), edges: BTreeSet::new(), lane: 0 };
+}
+
 /// The pieces that leave each node, in their order.
 struct Out(BTreeMap<usize, Vec<usize>>);
 impl Out {
@@ -180,16 +185,18 @@ impl Out {
 
 /// Another way from a piece's start to its end, all in its state. (A path
 /// that runs can stand for one that never does, not the other way round.)
-fn other_way(pieces: &[Piece], out: &Out, i: usize) -> Option<Vec<usize>> {
+fn other_way(pieces: &[Piece], out: &Out, row: &dyn Fn(usize) -> usize, i: usize) -> Option<Vec<usize>> {
     let p = &pieces[i];
     // (Nothing else leaves its start.)
     if out.from(p.from).len() < 2 { return None; }
+    // (Every piece goes down: nothing below its end leads there.)
+    let end = row(p.to);
     let mut by: BTreeMap<usize, usize> = BTreeMap::new();
     let mut work = vec![p.from];
     while let Some(n) = work.pop() {
         for &j in out.from(n) {
             let q = &pieces[j];
-            if j == i || q.state != p.state && q.state != *seen(&p.state) || by.contains_key(&q.to) { continue; }
+            if j == i || q.to != p.to && row(q.to) >= end || q.state != p.state && q.state != *seen(&p.state) || by.contains_key(&q.to) { continue; }
             by.insert(q.to, j);
             work.push(q.to);
         }
@@ -209,16 +216,28 @@ fn share(pieces: &mut Vec<Piece>, start: usize, row: &dyn Fn(usize) -> usize) {
     let sort = |pieces: &mut Vec<Piece>| pieces.sort_by_cached_key(|p| (std::cmp::Reverse(row(p.to) - row(p.from)), p.rows.len(), p.from, p.to));
     loop {
         sort(pieces);
-        let out = Out::of(pieces);
-        if let Some((i, way)) = (0..pieces.len()).find_map(|i| Some((i, other_way(pieces, &out, i)?))) {
+        let mut out = Out::of(pieces);
+        let mut gone = vec![false; pieces.len()];
+        // (One that has no other way gets none when another piece goes.)
+        for i in 0..pieces.len() {
+            let Some(way) = other_way(pieces, &out, row, i) else { continue };
             // What it stood for, the other way stands for from now on.
-            let gone = pieces[i].clone();
+            let old = std::mem::replace(&mut pieces[i], Piece::NONE);
+            if let Some(l) = out.0.get_mut(&old.from) { l.retain(|&j| j != i); }
+            gone[i] = true;
+            let mut moved = false;
             for j in way {
-                let (a, b) = (row(pieces[j].from), row(pieces[j].to));
-                pieces[j].edges.extend(&gone.edges);
-                pieces[j].rows.extend(gone.rows.iter().filter(|r| a <= **r && **r <= b));
+                let (a, b, rows) = (row(pieces[j].from), row(pieces[j].to), pieces[j].rows.len());
+                pieces[j].edges.extend(&old.edges);
+                pieces[j].rows.extend(old.rows.iter().filter(|r| a <= **r && **r <= b));
+                moved |= pieces[j].rows.len() != rows;
             }
-            pieces.remove(i);
+            // (More rows: it has another place in the order now.)
+            if moved { break; }
+        }
+        if gone.contains(&true) {
+            let mut i = 0;
+            pieces.retain(|_| { i += 1; !gone[i - 1] });
             continue;
         }
         if join(pieces, start, &sort) { continue; }
@@ -246,7 +265,7 @@ fn join(pieces: &mut Vec<Piece>, start: usize, sort: &dyn Fn(&mut Vec<Piece>)) -
         // (Of two that are alike the order of before counts: `share` had
         // them sorted before each step.)
         if beside && any { break; }
-        let after = std::mem::replace(&mut pieces[b], Piece { from: 0, to: 0, state: State::NOTHING, rows: BTreeSet::new(), edges: BTreeSet::new(), lane: 0 });
+        let after = std::mem::replace(&mut pieces[b], Piece::NONE);
         pieces[a].to = after.to;
         pieces[a].rows.extend(after.rows);
         pieces[a].edges.extend(after.edges);
