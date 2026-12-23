@@ -409,12 +409,16 @@ impl Body {
 
     /// Whichever way came to `l`, the value is a variant like `None`, which
     /// has nothing to drop.
-    pub fn is_empty(&self, place: &Place, l: At) -> bool {
+    pub fn is_empty(&self, place: &Place, l: At) -> bool { self.empty(place, l, false) }
+    /// Or on that way what was in it was moved out.
+    pub fn is_empty_or_emptied(&self, place: &Place, l: At) -> bool { self.empty(place, l, true) }
+    fn empty(&self, place: &Place, l: At, moved: bool) -> bool {
         let (mut seen, mut work) = (BTreeSet::from([l]), vec![l]);
         while let Some(x) = work.pop() {
             let Some(from) = self.previous.get(&x) else { return false };
             for &a in from {
                 if self.empty_ways.get(&(a, x)) == Some(place) || self.empty_writes.get(&a) == Some(place) || self.taken_out(place, a) { continue }
+                if moved && matches!(self.after(&self.does(a).cloned().collect::<Vec<_>>(), place, Holds::All), Holds::Emptied(_)) { continue }
                 if self.does(a).any(|d| (d.act == Act::Write || d.act == Act::Borrow && !d.shared) && d.place.meets(place)) { return false }
                 if seen.insert(a) { work.push(a); }
             }

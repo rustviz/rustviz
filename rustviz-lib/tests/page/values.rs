@@ -162,18 +162,21 @@ fn goes_unsaid(p: &Program) -> Vec<Found> {
         let track = Track::of(p, c, body);
         let lines = p.lines(hash);
         let mut rows: BTreeMap<usize, (&str, At)> = BTreeMap::new();
+        // (A scope's end at which nothing falls needs no sign on a way out.)
+        let drops = super::events::drops(p, hash);
+        let falls = |r: usize, l: At| drops.iter().any(|d| d.at == l && d.finds(p, body, &super::events::ways_to(body, r, l)));
         for l in body.instructions() {
             let gives = body.does(l).find(|d| matches!(d.act, Act::Move | Act::Drop | Act::Dead) && !d.replaces && c.places.iter().any(|x| d.place.has(x)));
             let why = match (gives, body.never_returns(l)) {
-                (Some(d), _) if leaves_without(&track, l) => match d.act { Act::Move => "moved", Act::Drop => "dropped", _ => "its scope ends" },
-                (_, Some(_)) if !asserts(body, l) => "a call that never returns",
+                (Some(d), _) if leaves_without(&track, l) => match d.act { Act::Move => "moved", Act::Drop => "dropped", _ => continue },
+                (_, Some(_)) if !asserts(body, l) && !drops.is_empty() => "a call that never returns",
                 _ => continue,
             };
             // A scope's end is drawn where the scope ends, or where a jump leaves
             // it (several can share one end); the first is a line's own end.
             let at: Vec<usize> = if body.is_cleanup(l) { body.ran(l).into_iter().filter(|r| jumps(p.text(*r)) && body.exits(*r, l).iter().any(|(x, t)| had(&track.at(Point::Edge(*x, *t))))).collect() }
                 else { body.line(l).into_iter().filter(|_| had(&track.before(l))).collect() };
-            for r in at { rows.entry(r).or_insert((why, l)); }
+            for r in at.into_iter().filter(|r| why != "dropped" || falls(*r, l)) { rows.entry(r).or_insert((why, l)); }
         }
         for (r, (why, l)) in rows {
             let on: Vec<_> = lines.iter().filter(|(s, m)| !s.waits && !s.said.pale && m.rows.is_some_and(|x| x.0 <= r && r < x.1)).collect();

@@ -76,19 +76,32 @@ fn fed_by(body: &Body, l: At) -> BTreeSet<At> {
     out
 }
 
-struct Drop {
-    at: At,
+pub struct Drop {
+    pub at: At,
     /// What the ways bring to be dropped.
     ways: BTreeSet<Has>,
     /// What is surely there to be dropped, whichever way came: the column's
     /// own value, or a part of it that is left.
     left: Option<Place>,
     /// The column's own part of it, if it has anything a drop could find.
-    own: Option<Place>,
+    pub own: Option<Place>,
+    /// What of that part falls, if it is there: its innermost places with
+    /// something to drop.
+    falls: Vec<Place>,
+}
+
+impl Drop {
+    /// Something falls here that is there at one of `on`.
+    pub fn finds(&self, p: &Program, body: &Body, on: &[Point]) -> bool {
+        self.falls.iter().any(|g| { let f = p.follow(body, g); on.iter().any(|&o| {
+            let (at, ways) = match o { Point::Before(l) => (l, f.before.get(&l)), Point::After(l) => (l, f.after.get(&l)), Point::Edge(a, b) => (a, f.on.get(&(a, b))) };
+            ways.is_some_and(|w| w.iter().any(|w| has(w) > Has::Emptied)) && !body.is_empty_or_emptied(g, at)
+        }) })
+    }
 }
 
 /// The drops of a column's places, or of parts of them.
-fn drops(p: &Program, hash: u64) -> Vec<Drop> {
+pub fn drops(p: &Program, hash: u64) -> Vec<Drop> {
     let Some((c, body)) = p.list.columns.get(&hash).and_then(|c| Some((c, p.body(c.body?)?))) else { return Vec::new() };
     let mut out = Vec::new();
     for l in body.instructions() {
@@ -102,15 +115,28 @@ fn drops(p: &Program, hash: u64) -> Vec<Drop> {
             // (Nothing of a number has to be dropped, nor of a `None`.)
             // (A part that is written anew falls in the variable's column, if it has none of its own.)
             let part_of_it = d.replaces && !d.place.behind_pointer() && !p.columns().any(|(h, o, b)| h != hash && b.id == body.id && o.places.iter().any(|x| x.meets(&d.place) && !c.places.iter().any(|y| x.has(y))));
-            let own = (part_of_it || c.places.iter().any(|x| d.place.has(x) || body.owns_behind(x, &d.place.path))) && !body.type_of(d.place.local).starts_with("impl ") && !c.places.iter().any(|x| body.is_empty(x, l) || body.may_be_empty(x, l));
+            let own = (part_of_it || c.places.iter().any(|x| d.place.has(x) || body.owns_behind(x, &d.place.path))) && !body.type_of(d.place.local).starts_with("impl ") && !c.places.iter().any(|x| body.is_empty(x, l));
+            let falls = d.glue.iter().filter(|g| own && part.has(g) && !d.glue.iter().any(|h| h != *g && g.has(h))).cloned().collect();
+            let own = own && !c.places.iter().any(|x| body.may_be_empty(x, l));
             let mut parts = d.glue.iter().filter(|g| part.has(g) && !d.glue.iter().any(|h| h != *g && g.has(h)));
             let left = if !own || !d.glue.iter().any(|g| part.has(g)) { None } else if here.iter().eq([&Has::All]) { Some(part.clone()) }
                 else { parts.find(|g| !body.is_empty(g, l) && ways(g).is_some_and(|w| w.iter().eq([&Has::All]))).cloned() };
             let own = (own && d.glue.iter().any(|g| part.has(g))).then(|| part.clone());
-            out.push(Drop { at: l, ways: here, left, own });
+            out.push(Drop { at: l, ways: here, left, own, falls });
         }
     }
     out
+}
+
+/// Something falls on the way out that the tick stands for, as rustc has it.
+pub fn finds(p: &Program, t: &super::read::Tick) -> bool {
+    let Some(body) = p.list.columns.get(&t.hash).and_then(|c| p.body(c.body?)) else { return false };
+    p.page.dots.iter().filter(|d| d.said.hash == t.hash && near(t.from, d.at)).any(|d| drops(p, t.hash).iter().any(|x| x.finds(p, body, &ways_to(body, d.said.line, x.at))))
+}
+
+/// Where the ways that come from this row to a drop leave it.
+pub fn ways_to(body: &Body, row: usize, l: At) -> Vec<Point> {
+    if body.is_cleanup(l) { body.exits(row, l).iter().map(|(x, t)| Point::Edge(*x, *t)).collect() } else { vec![Point::Before(l)] }
 }
 
 /// The dots of a column, the triangle of each (in it, or at the end of its
@@ -189,7 +215,7 @@ fn doubtful(p: &Program) -> Vec<(&super::read::Dot, Triangle, Drop)> {
                 let one = |has: &[Has]| body.always(row, x.at, |a, b| { let w = track.at(Point::Edge(a, b)); !w.is_empty() && w.iter().all(|h| has.contains(h)) }, &ends);
                 // (A brace alone on its row: what the drop finds, if no way there jumped.)
                 let split = if body.has_code(row) { !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) } else { !body.ran(x.at).into_iter().any(|r| body.leaves(r)) };
-                if at.contains(&x.at) && body.line(x.at) == Some(row) && split { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
+                if at.contains(&x.at) && body.line(x.at) == Some(row) && split { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None, falls: Vec::new() })); }
             }
         }
     }

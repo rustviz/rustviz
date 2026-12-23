@@ -124,7 +124,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, Behind { places, events, which, gone, because }), column)| {
         let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: display_text(&d.name) }));
         let mark = |kind, (a, b): (usize, usize), events, path, state, asked, because, gone, without| Mark { kind, body, on: on.clone(), to: None,
-            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, asked, because, gone, without, falls: None };
+            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, asked, because, gone, without, goes: Vec::new(), falls: None };
         let cuts: Vec<_> = d.pieces.iter().map(|p| CutTable::new(p.edges.iter().map(|&e| meaning.cut(&d, p, e)).collect())).collect();
         let line = |(p, all): (&Piece, &std::rc::Rc<CutTable>)| {
             let edges: Vec<usize> = p.edges.iter().copied().collect();

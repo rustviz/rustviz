@@ -231,6 +231,17 @@ pub(crate) struct Because {
     pub against: Option<Location>,
 }
 
+/// A value that goes along an arrow: where it is before that (a temporary's
+/// place too), and the instruction that takes it from there. `part`: it
+/// becomes only a part of what the arrow leads to (`Some(String::from(..))`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Goes {
+    pub place: PlaceId,
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub at: Location,
+    pub part: bool,
+}
+
 /// What a dot shows that no statement of the MIR does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Without {
@@ -278,6 +289,8 @@ pub(crate) struct Mark {
     /// that reach this line on some way.
     pub gone: Vec<Gone>,
     pub without: Vec<Without>,
+    /// The values an arrow stands for. (A loan's: none.)
+    pub goes: Vec<Goes>,
     /// The triangle of a dot, or of its tick: whether what stands there drops
     /// the value on every way that comes, on some, or on none.
     pub falls: Option<super::graph_lines::lines::Falls>,

@@ -154,16 +154,14 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
     for body in rs.bodies.iter().filter(|b| b.is_fn) {
         let ix = body.function.body.index;
         let mut out: BTreeMap<usize, MarkIdentity> = BTreeMap::new();
-        for t in body.model.transfers.iter().filter(|t| t.returned && t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
-            let identity = out.entry(t.row).or_default();
-            for e in &t.proof.effects { identity.effect(e.clone()); }
-        }
         // (`Ok(x + y)`: built here, from what no variable holds. A closure on
         // one line of a function gives nothing at the function's edge.)
         let within = |b: &SingleBody| b.function.body != body.function.body && b.fn_line <= body.fn_line && body.closing_line <= b.closing_line;
         let aside = body.fn_line == body.closing_line && rs.bodies.iter().any(within);
         for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.to_caller.contains(&(ix, **at))) {
-            if let Some(&row) = body.graph.rows.get(at) { out.entry(row).or_default(); }
+            let Some(&row) = body.graph.rows.get(at) else { continue };
+            let identity = out.entry(row).or_default();
+            for e in body.model.transfers.iter().filter(|t| t.returned && t.at == *at).flat_map(|t| &t.proof.effects) { identity.effect(e.clone()); }
         }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
             // (On the row of the `?`, not on the first one of what it looks at.)

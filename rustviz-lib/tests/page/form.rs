@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 pub const RULES: &[Rule] = &[
     Rule { name: "id-wrong", says: "an element has no id, a wrong one or another's, or lacks what its kind needs (docs/element-ids.md)", look: id_wrong },
+    Rule { name: "same-head", says: "two columns of a function have the same name at their head", look: same_head },
     Rule { name: "colour-missing", says: "a column's number has no colour", look: colour_missing },
     Rule { name: "colour-fixed", says: "a colour that a theme can't change", look: |p| panels(p, |s| well_formed::palette_problems(s)) },
     Rule { name: "size-negative", says: "a browser doesn't draw an element of a size below nothing", look: |p| panels(p, sizes_negative) },
@@ -33,6 +34,12 @@ fn id_wrong(p: &Program) -> Vec<Found> {
     let mut out = panels(p, svg::rv_problems);
     out.extend(p.page.dots.iter().filter(|d| d.said.events.is_empty() && p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty())).map(|d| found(&d.said.id, "a dot that doesn't name its event")));
     out
+}
+
+fn same_head(p: &Program) -> Vec<Found> {
+    let mut of = std::collections::BTreeMap::<_, u32>::new();
+    for (_, c, b) in p.columns() { *of.entry((b.id, &c.label)).or_default() += 1; }
+    of.into_iter().filter(|(_, n)| *n > 1).map(|((_, l), n)| found(l.clone(), format!("{n} times"))).collect()
 }
 
 fn sizes_negative(svg: &str) -> Vec<String> {

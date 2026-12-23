@@ -305,7 +305,6 @@ pub const PROGRAMS: &[Program] = &[
         says: &[
             ("value@L15:dot", Ends("value", Mutable)),
             ("value@L23:dot", MayDrop("value")),
-            ("input@L53:dot", Scope("input")),
             ("input>saved@L81:arrow", Moves("input", "saved")),
         ],
         denies: &[("input@L53:dot", Drops("input")), ("value@L18:dot", Drops("value"))],

@@ -9,7 +9,7 @@ T = Path(os.environ.get("RUSTUP_HOME", Path.home()/".rustup"))/"toolchains"; T =
 bindir, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 trial = os.environ.get("TRIAL", "1") == "1"
 only = os.environ.get("GRAPHS") == "1"   # only the trial's graphs: page and events of an earlier run stay
-def ident(src): return src.stem if src.parent.name in ("book", "learner", "shapes", "tests", "programs", "src", "lanes", "unseen_c1", "unseen_c2", "unseen_c3") else f"{src.parent.name}__{src.stem}"
+def ident(src): return src.stem if src.parent.name in ("book", "learner", "shapes", "tests", "programs", "src", "lanes", "unseen_c1", "unseen_c2", "unseen_c3", "unseen_c4") else f"{src.parent.name}__{src.stem}"
 def one(src):
     src = Path(src).resolve(); d = out/ident(src); d.mkdir(parents=True, exist_ok=True)
     (d/"src").mkdir(exist_ok=True); (d/"src/lib.rs").write_bytes(src.read_bytes())

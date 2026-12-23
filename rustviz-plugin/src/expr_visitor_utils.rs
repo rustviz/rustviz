@@ -76,25 +76,20 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
 // here, and every place that registers or looks up a variable goes
 // through `binding_name` / `path_name` instead of the bare identifier.
 //
-// Within a fn body, a binding keeps the plain name (`s`) unless it
-// shadows: if k variables of the same name are still in scope where it's
-// declared, it is `s` with the subscript k+1 (`s₂`, `s₃`, …). Bindings
-// that shadow the same number of variables share a column: they are
-// never in scope together (sibling blocks, different arms of a `match`,
-// the two blocks of an `if`, the two `if let`s of an `else if let`
-// chain), so at most one of them exists at a time, unless they are
+// Within a function, its closures included, the first column of a name
+// keeps it (`s`); each further one has the next subscript (`s₂`, `s₃`, …),
+// in the order they are written: no two columns have the same head.
+// Bindings that shadow the same number of variables share a column: they
+// are never in scope together (sibling blocks, different arms of a
+// `match`, the two blocks of an `if`, the two `if let`s of an `else if
+// let` chain), so at most one of them exists at a time, unless they are
 // different kinds of value (see `ColumnKind` below, e.g. `(ref x, _) =>
-// …` in one `match` and `Ok(x) => …` in a later one, #598). Then the
-// later one gets a column of its own, under a name with `SCOPE_MARK`s
-// appended: it shadows nothing, so it is labelled `x` like the first,
-// and the marks are removed from the output (`display_text`); its
-// header says it is a different variable. Neither a subscript nor the
-// mark can be part of a Rust identifier, so these names never clash
-// with a real variable. (#173)
+// …` in one `match` and `Ok(x) => …` in a later one, #598). A subscript
+// can't be part of a Rust identifier, so these names never clash with a
+// real variable. (#173)
 
-/// Appended to the name of a column for a variable of the same name as
-/// another in a separate scope, which can't share its column (#598).
-/// A private-use character: invisible in the output, which drops it.
+/// A private-use character that a name can carry while the page is made:
+/// invisible in the output, which drops it.
 pub const SCOPE_MARK: char = '\u{E000}';
 
 /// `s` with the `SCOPE_MARK`s (see above) removed: what is shown.
@@ -116,7 +111,8 @@ pub struct BindingNames {
   pub by_hir: HashMap<HirId, String>,
   /// MIR consumers enter through the compiler local. HIR ids above are
   /// used only at the compiler's binding-to-local bridge and by HIR visitors.
-  by_local: std::cell::RefCell<std::collections::BTreeMap<rustc_middle::mir::Local, (HirId, String)>>,
+  /// (A closure's locals are numbered anew: by their body too.)
+  by_local: std::cell::RefCell<HashMap<(rustc_hir::def_id::DefId, rustc_middle::mir::Local), (HirId, String)>>,
   /// For each numbered column name (`s₂`, `s₃`, …): what to say about it
   /// in the column header's hover text (see `ShadowNote`).
   pub notes: HashMap<String, ShadowNote>,
@@ -124,7 +120,8 @@ pub struct BindingNames {
 
 impl BindingNames {
   pub(crate) fn local(&self, tcx: TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, local: rustc_middle::mir::Local) -> Option<(HirId, String)> {
-    if let Some(binding) = self.by_local.borrow().get(&local) { return Some(binding.clone()); }
+    let key = (body.source.def_id(), local);
+    if let Some(binding) = self.by_local.borrow().get(&key) { return Some(binding.clone()); }
     let root = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes)?;
     let pat = match tcx.hir_node(root) {
       rustc_hir::Node::Pat(p) => p,
@@ -133,7 +130,7 @@ impl BindingNames {
     };
     let rustc_hir::PatKind::Binding(_, id, ..) = pat.kind else { return None };
     let binding = (id, self.by_hir.get(&id)?.clone());
-    self.by_local.borrow_mut().insert(local, binding.clone());
+    self.by_local.borrow_mut().insert(key, binding.clone());
     Some(binding)
   }
 }
@@ -157,10 +154,11 @@ impl BindingNameCache {
   }
 
   pub(crate) fn body_binding_names(&self, tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> std::rc::Rc<BindingNames> {
+    let owner = tcx.typeck_root_def_id(owner.to_def_id()).expect_local();
     if let Some(t) = self.tables.borrow().get(&owner).cloned() {
       return t;
     }
-    let t = std::rc::Rc::new(collect_binding_names(tcx, owner, self));
+    let t = std::rc::Rc::new(collect_binding_names(tcx, owner));
     self.tables.borrow_mut().insert(owner, t.clone());
     t
   }
@@ -257,7 +255,8 @@ fn binding_scope(tcx: &TyCtxt, pat: HirId, body_span: Span) -> Option<(u32, u32)
   None
 }
 
-fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cache: &BindingNameCache) -> BindingNames {
+/// `owner`: a function, not a closure in it (whose variables are in its table).
+fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> BindingNames {
   use rustc_hir::intravisit::{self, Visitor};
 
   struct Binding {
@@ -270,16 +269,27 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
     scope: (u32, u32),
     // Declared `mut` (its binding mode, as the RAP's `is_mut` is).
     mutable: bool,
+    // The body it is written in: the function's or a closure's.
+    body: rustc_hir::def_id::LocalDefId,
   }
   struct Collector<'a, 'tcx> {
     tcx: &'a TyCtxt<'tcx>,
     typeck: Option<&'tcx TypeckResults<'tcx>>,
     body_span: Span,
+    body: rustc_hir::def_id::LocalDefId,
     out: Vec<Binding>,
   }
   impl<'v> Visitor<'v> for Collector<'_, '_> {
-    // Closure bodies are nested bodies, which the default visitor
-    // doesn't enter; the plugin doesn't draw their locals either.
+    // (Closure bodies are nested bodies, which the default visitor
+    // doesn't enter.)
+    fn visit_expr(&mut self, e: &'v rustc_hir::Expr<'v>) {
+      let ExprKind::Closure(c) = e.kind else { return intravisit::walk_expr(self, e) };
+      let body = self.tcx.hir_body(c.body);
+      let outer = (self.body, self.body_span);
+      (self.body, self.body_span) = (c.def_id, body.value.span);
+      self.visit_body(body);
+      (self.body, self.body_span) = outer;
+    }
     fn visit_pat(&mut self, p: &'v Pat<'v>) {
       match p.kind {
         PatKind::Binding(mode, hir_id, ident, sub) => {
@@ -298,7 +308,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
               .unwrap_or((ident.span.lo().0, self.body_span.hi().0));
             let kind = self.typeck.and_then(|t| t.node_type_opt(hir_id))
               .map(|ty| ColumnKind::of(*self.tcx, hir_id.owner, ty));
-            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), kind, scope, mutable: mode.1.is_mut() });
+            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), kind, scope, mutable: mode.1.is_mut(), body: self.body });
           }
           if let Some(sp) = sub {
             self.visit_pat(sp);
@@ -319,7 +329,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
   let mut names = BindingNames::default();
   let Some(body) = tcx.hir_maybe_body_owned_by(owner) else { return names };
   let typeck = tcx.has_typeck_results(owner).then(|| tcx.typeck(owner));
-  let mut c = Collector { tcx, typeck, body_span: body.value.span, out: Vec::new() };
+  let mut c = Collector { tcx, typeck, body_span: body.value.span, body: owner, out: Vec::new() };
   c.visit_body(body);
   c.out.sort_by_key(|b| (b.span.lo(), b.span.hi()));
 
@@ -366,38 +376,35 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
   let sm = tcx.sess.source_map();
   let rows = |b: &Binding| (sm.row_at(rustc_span::BytePos(b.scope.0.min(b.span.lo().0))).0,
     sm.row_at(rustc_span::BytePos(b.scope.1)).0);
-  let mut kinds_seen: HashMap<(&str, usize), Vec<(&Option<ColumnKind>, Option<usize>)>> = HashMap::new();
-  let mut members: HashMap<(&str, usize, usize), Vec<(usize, usize)>> = HashMap::new();
-  // The captured binding precedes the closure's own shadows. Number all
-  // locals once, in the same presentation table used for their HIR paths.
-  let mut captured = HashMap::new();
-  // The constructor captures the async function's argument and
-  // rustc rebinds it inside the coroutine. This is one written name.
-  let lowered_parameter=matches!(tcx.coroutine_kind(owner),
-    Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,rustc_hir::CoroutineSource::Fn)));
-  if tcx.is_closure_like(owner.to_def_id()) && !lowered_parameter {
-    for cap in tcx.closure_captures(owner) {
-      if cap.place.projections.is_empty() {
-        let name = cache.binding_name(tcx, cap.get_root_variable());
-        let (base, depth) = split_numbered_name(&name).unwrap_or((&name, 1));
-        captured.insert(base.to_owned(), depth);
-      }
-    }
-  }
+  type Key<'a> = (&'a str, usize, rustc_hir::def_id::LocalDefId);
+  let key_of = |i: usize| -> Key<'_> { (c.out[i].ident.as_str(), depth[i], c.out[i].body) };
+  let mut kinds_seen: HashMap<Key<'_>, Vec<(&Option<ColumnKind>, Option<usize>)>> = HashMap::new();
+  let mut members: HashMap<(Key<'_>, usize), Vec<(usize, usize)>> = HashMap::new();
+  // Each column of one name has a number of its own in the whole function,
+  // its closures included, in the order they are written.
+  let mut numbers: HashMap<(Key<'_>, usize), usize> = HashMap::new();
+  let mut used: HashMap<&str, usize> = HashMap::new();
   let mut col_names: Vec<String> = Vec::with_capacity(n);
   for i in 0..n {
+    // (An async function's coroutine binds its arguments anew: one variable,
+    // written once.)
+    if let Some(j) = (0..i).find(|&j| c.out[j].span == c.out[i].span && c.out[j].ident == c.out[i].ident) {
+      let name = col_names[j].clone();
+      col_names.push(name);
+      continue;
+    }
     let ident = c.out[i].ident.as_str();
-    let seen = kinds_seen.entry((ident, depth[i])).or_default();
+    let seen = kinds_seen.entry(key_of(i)).or_default();
     let key = (&c.out[i].kind, inside_init_of[i]);
     let (lo, hi) = rows(&c.out[i]);
-    let apart = |k: usize| members.get(&(ident, depth[i], k)).is_none_or(|m| m.iter().all(|&(l, h)| h < lo || hi < l));
+    let apart = |k: usize| members.get(&(key_of(i), k)).is_none_or(|m| m.iter().all(|&(l, h)| h < lo || hi < l));
     let k = match (0..seen.len()).find(|&k| seen[k] == key && apart(k)) {
       Some(k) => k,
       None => { seen.push(key); seen.len() - 1 }
     };
-    members.entry((ident, depth[i], k)).or_default().push((lo, hi));
-    let marked = format!("{}{}", ident, SCOPE_MARK.to_string().repeat(k));
-    col_names.push(numbered_name(&marked, captured.get(ident).copied().unwrap_or(0) + depth[i] + 1));
+    members.entry((key_of(i), k)).or_default().push((lo, hi));
+    let number = *numbers.entry((key_of(i), k)).or_insert_with(|| { let u = used.entry(ident).or_default(); *u += 1; *u });
+    col_names.push(numbered_name(ident, number));
   }
   // Second pass: names and header notes.
   let line_of = |i: usize| tcx.row_of(c.out[i].span).0;
@@ -417,7 +424,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
   }
   for i in 0..n {
     let name = col_names[i].clone();
-    let split = kinds_seen[&(c.out[i].ident.as_str(), depth[i])].len() > 1;
+    let split = kinds_seen.get(&key_of(i)).is_some_and(|k| k.len() > 1);
     if split_numbered_name(&name).is_some() || split {
       let note = names.notes.entry(name.clone())
         .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new(), mutability: Vec::new() });

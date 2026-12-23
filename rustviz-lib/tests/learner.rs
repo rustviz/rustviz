@@ -186,7 +186,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "box_list_push",
         note: "the move out of head runs on every pass of the while let",
-        says: &[("node@L10:dot", NoUse("node")), ("node@L13:dot", Gets("node"))],
+        says: &[("node@L10:dot", NoUse("node")), ("node₂@L13:dot", Gets("node₂"))],
         ..PROGRAM
     },
     Program {
@@ -686,7 +686,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "closures_take_log_as_argument",
         note: "IntoIter is the iterator's type, not something it owns",
-        says: &[("log@L4:dot", Borrows("*log", Mutable)), ("info@L10:dot", Ends("info", Shared))],
+        says: &[("log₂@L4:dot", Borrows("*log₂", Mutable)), ("info@L10:dot", Ends("info", Shared))],
         // Right: "The loop holds this iterator."
         lines: &[Usable("log", 3, 14), Usable("warn", 5, 14)],
         ..PROGRAM
@@ -2084,7 +2084,7 @@ const LEARNER: &[Program] = &[
             ("name@L5:dot", Moves("name", "entry")),
             ("users@L6-7:line", NoUse("*users")),
             ("slot@L7:dot", Borrows("slot", Mutable)),
-            ("slot@L11:dot", Moves("slot", "insert")),
+            ("slot₂@L11:dot", Moves("slot₂", "insert")),
         ],
         ..PROGRAM
     },
@@ -2930,7 +2930,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "methods_move_task_to_done",
-        says: &[("task@L11:dot", Moves("task", "push")), ("self.open@L8:dot", Ends("self.open", Shared))],
+        says: &[("task₂@L11:dot", Moves("task₂", "push")), ("self.open@L8:dot", Ends("self.open", Shared))],
         lines: &[Usable("self.done", 7, 15), Usable("index", 9, 12)],
         ..PROGRAM
     },
@@ -4164,7 +4164,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "shadow_arm_payload_twice",
         says: &[("value@L12-14:line", MayBeGone("value"))],
-        lines: &[Notch("value₂", 8), NoNotch("value", 14)],
+        lines: &[Notch("value₃", 8), NoNotch("value", 14)],
         ..PROGRAM
     },
     Program {
@@ -4742,7 +4742,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "threads_channel",
-        says: &[("owned@L9:dot", NoUse("owned")), ("word@L14:dot", NoUse("word")), ("handle@L16:dot", NoUse("handle"))],
+        says: &[("owned@L9:dot", NoUse("owned")), ("word₂@L14:dot", NoUse("word₂")), ("handle@L16:dot", NoUse("handle"))],
         ..PROGRAM
     },
     Program {
