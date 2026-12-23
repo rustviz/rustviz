@@ -127,8 +127,13 @@ fn adjustment(body: &Body<'_>, at: Location) -> bool {
     let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return false };
     let made = |l: Local| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count;
     match &a.1 {
-        Rvalue::Ref(_, _, p) => p.projection.len() == 1 && matches!(p.projection[0], ProjectionElem::Deref) && made(p.local) && made(a.0.local),
+        Rvalue::Ref(_, _, p) => p.projection.len() == 1 && matches!(p.projection[0], ProjectionElem::Deref) && made(p.local) && (made(a.0.local) || a.0.local == rustc_middle::mir::RETURN_PLACE),
         Rvalue::Cast(CastKind::PointerCoercion(..), op, _) => op.place().is_some_and(|p| made(p.local)),
         _ => false,
     }
+}
+
+/// Such a reborrow into what the function returns.
+pub(crate) fn given_anew(body: &Body<'_>, at: Location) -> bool {
+    adjustment(body, at) && matches!(&body[at.block].statements[at.statement_index].kind, StatementKind::Assign(a) if a.0.local == rustc_middle::mir::RETURN_PLACE)
 }

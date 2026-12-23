@@ -55,6 +55,7 @@ pub(super) fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &Place
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act { Copy, Move, Borrow, Store, Test }
 
+#[derive(Clone)]
 pub(super) struct Access { pub place: PlaceId, pub at: Location, pub act: Act }
 
 /// What a guard's own names stand for. While a guard runs, rustc has each

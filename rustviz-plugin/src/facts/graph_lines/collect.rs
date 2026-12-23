@@ -3,7 +3,7 @@ use super::lines::{Column, Graph, Mark, Node, State};
 use super::rows::Kind;
 use crate::facts::left::{is_part, together, type_of, ToDrop};
 use super::ends::End;
-use super::states::{accesses, until, writable, Act, Guards, Made, Point, States};
+use super::states::{accesses, until, writable, Access, Act, Guards, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use super::marks::{Behind, Meaning};
 use crate::facts::effects::{BodyId, EffectId};
@@ -351,7 +351,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         h.puts = h.puts.iter().flat_map(|(p, l)| each(*l).into_iter().map(move |l| (p.clone(), l))).collect();
         h.on = h.on.iter().flat_map(|(a, b, l)| each(*l).into_iter().map(move |l| (a.clone(), b.clone(), l))).collect();
     }
-    let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
+    // (What a function gives back is borrowed anew after its scopes have ended:
+    // it was used where it was written.)
+    let acts: Vec<Access> = accesses.iter().filter(|a| a.act != Act::Borrow || !crate::facts::rows::points::given_anew(body, a.at)).cloned().collect();
+    let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &acts, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
             .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
@@ -418,7 +421,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // to each of its parts. (Not to what a reference points to: that
         // stays where it is.)
         for (l, (p, _)) in &gathered.at { if let (true, Some(&node)) = (column.iter().any(|c| is_part(c, p)), at.get(l)) { mark(node, "init"); } }
-        for a in &accesses {
+        for a in &acts {
             if a.act == Act::Store && gathered.done.contains(&a.at) { continue; }
             let Some(&node) = at.get(&a.at) else { continue };
             for c in &column {
