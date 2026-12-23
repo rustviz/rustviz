@@ -180,7 +180,7 @@ fn every_run_in_the_same_crate_dir_renders_and_reads_the_env() {
         "main.rs",
         "fn main() {\n    let s = String::from(\"a\");\n    let r = std::panic::catch_unwind(|| {\n        let t = String::from(\"b\");\n        if t.len() > 10 { panic!(\"no\"); }\n        t.len()\n    });\n    println!(\"{:?} {}\", r.is_ok(), s);\n}\n",
     )]);
-    let runs: Vec<String> = [&[][..], &[], &[("RV_UNWIND_NOTES", "1")], &[]]
+    let runs: Vec<String> = [&[][..], &[], &[("RV_CLAIMS", "1")], &[]]
         .iter()
         .map(|env| {
             let out = rv_plugin(dir.path(), env);
@@ -190,7 +190,7 @@ fn every_run_in_the_same_crate_dir_renders_and_reads_the_env() {
         .collect();
     assert!(runs[0].contains("timeline_panel"), "first run: {}", runs[0]);
     assert_eq!(runs[1], runs[0], "an identical second run prints the same render");
-    assert!(runs[2].contains("timeline_panel") && runs[2] != runs[0], "RV_UNWIND_NOTES=1 must re-render with the unwind notes");
+    assert!(runs[2].contains("timeline_panel") && runs[2] != runs[0] && runs[2].contains("\"claims\""), "RV_CLAIMS=1 must re-render with the claims");
     assert_eq!(runs[3], runs[0], "unsetting it again renders without them");
 }
 

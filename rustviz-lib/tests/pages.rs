@@ -7,6 +7,7 @@
 //!   * `text`: every text on it comes from a claim, and every claim is on it.
 //!     (Once the arrows of all pages kept the words of a removed drawing;
 //!     whoever measured read the claims and not the page.)
+//!   * `name`: no text shows a name only the compiler knows (`_3`, `{closure@`).
 //!   * `gap`: no mark that needs a text is without one: the page would say so
 //!     in its notes.
 //!   * `line`: a piece of line and its text say the same about the value: free,
@@ -56,9 +57,57 @@ fn against(state: &str, claims: &serde_json::Value) -> Option<&'static str> {
     }
 }
 
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// MIR temporaries (`_3`) in `text` that `src` doesn't declare as a name.
+fn mir_temporaries(text: &str, src: &str) -> Vec<String> {
+    let words = |s: &str| -> Vec<String> {
+        let chars: Vec<char> = s.chars().collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let before_ok = i == 0 || !(is_ident_char(chars[i - 1]) || chars[i - 1] == '.' || chars[i - 1] == '$');
+            if chars[i] == '_' && before_ok && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j == chars.len() || !is_ident_char(chars[j]) {
+                    out.push(chars[i..j].iter().collect());
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    };
+    let declared = words(src);
+    words(text).into_iter().filter(|w| !declared.contains(w)).collect()
+}
+
+/// Internal names a tooltip must never show a student.
+fn leaks(line: &str, src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for needle in ["{closure@", ".rs:", "internal error", "Anonymous", "<cap"] {
+        if line.contains(needle) {
+            out.push(needle.to_owned());
+        }
+    }
+    let chars: Vec<char> = line.chars().collect();
+    if chars.windows(2).any(|w| w[0] == '%' && w[1].is_ascii_digit()) {
+        out.push("%N".to_owned());
+    }
+    out.extend(mir_temporaries(line, src).into_iter().map(|t| format!("MIR temporary {t}")));
+    out
+}
+
 fn check(program: &str, findings: &mut Vec<Finding>) {
     let mut found = |check: &str, mark: &str, what: String| findings.push([check.into(), program.into(), mark.into(), what]);
-    let page = match Rustviz::new(&read_corpus(program)) {
+    let src = read_corpus(program);
+    let page = match Rustviz::new(&src) {
         Ok(page) => page,
         Err(e) => return found("page", "", format!("does not draw: {}", e.to_string().lines().next().unwrap_or(""))),
     };
@@ -76,6 +125,7 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let mark = if claims.contains_key(id) { id } else { id.rsplit_once('/').map_or(id, |(mark, _)| mark) };
         // (A header and a call's sign show a name; a static's note and a
         // closure's frame are the page's own.)
+        for name in leaks(n.attribute("data-tooltip-text").unwrap_or(""), &src) { found("name", id, format!("a name no source has: {name}")); }
         if claims.contains_key(mark) { told.insert(mark); }
         else if !matches!(kind, "header" | "fn" | "note" | "closure_frame") { found("text", id, format!("from no claim: {}", n.attribute("data-tooltip-text").unwrap_or(""))); }
     }
@@ -134,4 +184,12 @@ fn a_line_that_contradicts_its_text_is_found() {
     assert!(against("revoked_privilege", &free).is_some() && against("full_privilege", &free).is_none());
     assert!(against("full_privilege", &moved).is_some() && against("full_privilege_uninit", &moved).is_none());
     assert!(against("full_privilege_gray", &says(serde_json::json!({ "Skips": { "from": 3, "to": 4, "tested": false } }))).is_none());
+}
+
+#[test]
+fn mir_temporary_check_spares_declared_names() {
+    assert_eq!(mir_temporaries("_1 is a shared reference to _0", "let _0 = 1; let _1 = &_0;"), Vec::<String>::new());
+    assert_eq!(mir_temporaries("Move from _3 to x", "let x = f();"), vec!["_3".to_owned()]);
+    assert_eq!(mir_temporaries("field t._1 and x_2", ""), Vec::<String>::new());
+    assert_eq!(leaks("rate 5%3", ""), vec!["%N".to_owned()]);
 }

@@ -2392,5 +2392,3 @@ pub fn derive_states(src: &str, extra: &[String], explicit: &[IssueProbe]) -> Re
 #[path = "permission.rs"]
 pub mod permission;
 
-#[path = "denials.rs"]
-pub mod denials;

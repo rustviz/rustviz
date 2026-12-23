@@ -186,6 +186,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == false,
             "GoesAlong" => (s.has("what", x) || s.has("from", x)) && (to.is_empty() || s.has("whole", to)) && s.of["copied"] == false,
             "GoesWithIt" => s.has("what", x),
+            "ClosureDoes" => s.has("what", x) && to.is_empty() && matches!(s.variant("does"), "Moves" | "Returns"),
             "Arrives" => s.of["copied"] == false && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "NextMoves" => x.is_empty() && s.goes(to),
             _ => false,
@@ -193,6 +194,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
+            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == true,
             "Arrives" => s.of["copied"] == true && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "CopiedFromInside" => s.has("of", x) && s.goes(to),
@@ -201,6 +203,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Gets(x) => match s.kind {
             "ComesFromOneOf" | "Gets" | "GetsNew" | "GetsNext" | "GetsResult" | "GetsFromResult" | "GetsValueOf" | "GetsAsPart" | "HoldsNow" | "HoldsClosure" | "PointsTo" | "NewReference" | "NextElement" | "OneMore"
                 | "Completed" | "ClosureAt" | "Changes" | "ChangesInside" | "ChangesThrough" => s.has("what", x),
+            // (What the body of a closure does, told on the variable around it.)
+            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "Changes" | "CanChange"),
             "OwnsNow" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
             "BorrowMade" => s.has("by", x) || s.has("then", x),
             "ChangesBehind" => s.has("through", x),
