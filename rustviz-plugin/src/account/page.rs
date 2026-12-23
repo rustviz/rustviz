@@ -531,6 +531,7 @@ pub(crate) fn texts<'tcx>(
         };
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
+    super::closures::tell(&accounts, &marks.list, &mut texts);
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 

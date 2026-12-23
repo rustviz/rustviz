@@ -5,6 +5,7 @@
 //! else it doesn't compile: so none can lose a holder or a line unnoticed.
 //!
 //! The same values go as data to whoever checks the texts (`Serialize`).
+use super::closures::Does;
 use super::ways::Case;
 use crate::facts::PlaceId;
 use serde::Serialize;
@@ -192,6 +193,9 @@ pub(crate) enum While { Line(usize), LoopOn(usize), Loop, Dropped(Name), Used(Na
 pub(crate) enum Limits { NoUse { what: Option<Names> }, NoMove, Read { what: Option<Names>, copy: bool } }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Either { No, Way, Pass }
+/// Which runs of a closure's body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Runs { Each(Name), Once(Name), Closure, ThisCall }
 /// What a closure does with a variable around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Catches { Owns(Name), Borrows(Name, How) }
@@ -311,6 +315,9 @@ pub(crate) enum Claim {
     CanChange { through: Option<Name> },
     OnlyReads { because: Name },
     NotMut { what: Name, cell: bool },
+    // ---- a closure's body, told outside of it
+    /// `sure`: on every run, or on every one with `when`. Else: on some.
+    ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
     // ---- a mark of the page
     Skips { from: usize, to: usize },
     FromLine { line: usize, claim: Box<Claim> },
@@ -564,6 +571,15 @@ impl Claim {
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut, so you can’t {}", if *cell { "assign to it" } else { "change it" }),
 
+            Claim::ClosureDoes { runs, does, what, when, sure } => {
+                let who = match runs { Runs::Each(f) => format!("Each call of {f}"), Runs::Once(f) => format!("The call of {f}"), Runs::Closure => "When the closure runs, it".into(), Runs::ThisCall => "This call".into() };
+                let (verb, end) = match does {
+                    Does::Changes => ("change", ""), Does::BorrowsMutably => ("borrow", " mutably"), Does::OnlyReads => ("only read", ""),
+                    Does::Returns => ("return", ""), Does::Moves => ("move", " out of the closure"), Does::Drops => ("drop", " at its end"),
+                };
+                let when = when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()));
+                if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
+            }
             Claim::Skips { from, to } => if from == to { format!("This path skips L{from}") } else { format!("This path skips L{from} to L{to}") },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.long())),

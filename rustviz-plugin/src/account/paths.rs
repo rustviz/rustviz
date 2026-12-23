@@ -570,7 +570,7 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(text)
     }
 
-    fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
+    pub(super) fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
         let tcx = self.tcx;
         let tested = self.test_row(step)?;
         let here = tested == row;
