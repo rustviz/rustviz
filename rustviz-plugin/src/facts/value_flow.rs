@@ -608,7 +608,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
     /// indirect `destination` at `at` as a `ReferenceWrite`, resolving its
     /// referent via `self.flow` and checking drop/update semantics.
     fn reference_write(&self, destination: Place<'tcx>, at: Location) -> Option<ReferenceWrite> {
-        let tcx = self.tcx;
         let body = self.body;
         let written = self.source(destination, at)?;
         if written.raw_pointer { return None; }
@@ -617,17 +616,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
-        // Syntax supplies only assignment-vs-update wording. The written
-        // place, reference, row and old-value drop all come from MIR.
-        let id = body.location_to_hir_id(at);
-        let update = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
-            let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
-            match expr.kind {
-                rustc_hir::ExprKind::AssignOp(..) => Some(true),
-                rustc_hir::ExprKind::Assign(..) | rustc_hir::ExprKind::Closure(..) => Some(false),
-                _ => None,
-            }
-        }).unwrap_or(false);
         let mut inputs = BTreeSet::from([at]);
         let mut input_at = at;
         while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {

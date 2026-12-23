@@ -1,7 +1,9 @@
 //! MIR edges and observations used by the row planner. A drawn arm uses
 //! its selected successor even when that successor is also a join block.
 
-use super::schema::{location, DropRoute, Fact, LoanInfo, Occurrence, Row, SegmentPoint, PlaceId};
+use super::schema::{Occurrence, SegmentPoint, PlaceId};
+#[cfg(test)]
+use super::schema::{Fact, Row};
 #[cfg(test)]
 use super::schema::ScopeEnds;
 #[cfg(test)]
@@ -14,41 +16,6 @@ use rustc_middle::mir::visit::{NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::mir::TerminatorKind;
 use rustc_middle::mir::{BasicBlock, Body, Local, Location, Operand, Place, Rvalue, StatementKind};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// An opt-in inventory of facts without a drawing boundary. Compiler
-/// coordinates are included so the reason can be checked against MIR.
-#[derive(Default, serde::Serialize)]
-pub(crate) struct Census {
-    pub totals: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
-    pub unmapped: Vec<Unmapped>,
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct Unmapped {
-    kind: &'static str,
-    reason: &'static str,
-    #[serde(serialize_with = "location")]
-    at: Location,
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "super::schema::optional_location")]
-    successor: Option<Location>,
-}
-
-impl Census {
-    pub(super) fn record(&mut self, kind: &'static str, effect: Occurrence, mapping: Result<Boundary, &'static str>) {
-        let key = match mapping {
-            Ok(Boundary::ArmEntry(_)) => "arm_entry",
-            Ok(Boundary::Row(_)) => "row",
-            Ok(Boundary::ArmExit(_)) => "arm_exit",
-            Ok(Boundary::Join(_)) => "join",
-            Ok(Boundary::Cleanup(_)) => "cleanup",
-            Err(reason) => {
-                self.unmapped.push(Unmapped { kind, reason, at: effect.at, successor: effect.successor });
-                reason
-            }
-        };
-        *self.totals.entry(kind).or_default().entry(key).or_default() += 1;
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Boundary {
@@ -198,13 +165,6 @@ impl LegFlow {
         }
     }
 
-    fn last_effect(&self, at: Location, after: bool, local: Local) -> Option<Location> {
-        let entry = at.block.start_location();
-        let end = Location { statement_index: at.statement_index + usize::from(after), ..at };
-        self.effects.changes.range(entry..end).rev()
-            .find_map(|(&at, slots)| slots.contains(&local).then_some(at))
-    }
-
     fn finish(&mut self, blocks: impl Iterator<Item = BasicBlock>) {
         let mut work: Vec<_> = blocks.collect();
         if work.is_empty() { return; }
@@ -292,54 +252,6 @@ impl<C> LegMap<C> {
         }
     }
 
-    pub(super) fn census(
-        &self, body: &Body<'_>, rows: &[Row], loans: &[LoanInfo],
-        has_column: impl Fn(Local) -> bool, has_synthetic_lender: impl Fn(usize) -> bool,
-        executes: impl Fn(BasicBlock) -> bool,
-    ) -> Census {
-        let mut census = Census::default();
-        let mut boundaries = BTreeMap::new();
-        for sample in &self.samples {
-            boundaries.insert(sample.output, sample.boundary);
-        }
-        for event in rows.iter().flat_map(|row| &row.facts) {
-            let (kind, visible, point) = match &event.fact {
-                Fact::Move { .. } => ("Move", event.changed_local().is_some_and(&has_column), SegmentPoint::After(event.occurrence.at)),
-                Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => {
-                    let borrow_end = matches!(event.fact, Fact::BorrowEnd { .. });
-                    let has_holder = event.end_places.iter().chain(&event.wording_end_places)
-                        .any(|place| has_column(Local::from_usize(place.local)));
-                    let has_lender = borrow_end && (has_synthetic_lender(*loan) || loans.iter().any(|info|
-                        info.loan == *loan && !info.columns.is_empty()));
-                    let at = event.occurrence.at;
-                    let point = event.occurrence.successor.map_or(SegmentPoint::After(at), |to| SegmentPoint::Edge { from: at, to });
-                    (if borrow_end { "BorrowEnd" } else { "HoldEnd" }, has_holder || has_lender, point)
-                }
-                _ => continue,
-            };
-            let mapping = if event.drop_route == DropRoute::Unwind { Err("unwind route") }
-                else if !visible { Err("no displayed compiler place") }
-                else if !executes(event.occurrence.at.block) { Err("checked-only or unreachable instruction") }
-                else { boundaries.get(&point).copied().ok_or("no executable boundary at occurrence") };
-            census.record(kind, event.occurrence, mapping);
-        }
-        for (block, data) in body.basic_blocks.iter_enumerated() {
-            for (statement_index, stmt) in data.statements.iter().enumerate() {
-                let StatementKind::StorageDead(local) = stmt.kind else { continue };
-                let at = Location { block, statement_index };
-                let effect = Occurrence { at, exit: None, successor: Some(at.successor_within_block()) };
-                let mapping = if data.is_cleanup { Err("unwind route") }
-                    else if !has_column(local) { Err("no displayed compiler place") }
-                    else if !executes(block) { Err("checked-only or unreachable instruction") }
-                    else if self.cleanup.contains_key(&at) || boundaries.contains_key(&SegmentPoint::Before(at)) {
-                        Ok(Boundary::Cleanup(at))
-                    } else { Err("no executable boundary at occurrence") };
-                census.record("StorageDead", effect, mapping);
-            }
-        }
-        census
-    }
-
     pub(super) fn map_cells<T>(&self, convert: impl Fn(&C) -> T) -> LegMap<T> {
         let mut flow = self.flow.clone();
         flow.finish(self.incoming.keys().copied());
@@ -365,52 +277,6 @@ impl<C> LegMap<C> {
                 if from == body.terminator_loc(from.block) && to == block.start_location()));
             self.incoming.insert(block, SharedTarget { histories });
         }
-    }
-
-    /// Trace the reaching observations of this place through all normal
-    /// predecessors. A place effect takes its compiler output as a new
-    /// observation. A later merge keeps each reaching observation until
-    /// the caller can prove agreement for the requested place.
-    pub(super) fn incoming_points(
-        &self, point: SegmentPoint, leg: &[SourceArm], local: Local,
-    ) -> Option<BTreeSet<SegmentPoint>> {
-        let at = match point {
-            SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => at,
-        };
-        if leg.is_empty() || !self.flow.reached_from_shared.contains(&at.block) { return None; }
-        let conflicts = |history: &Incoming| leg.iter().any(|selected|
-            history.leg.iter().any(|arm| arm.branch == selected.branch && arm != selected));
-        let selected = |history: &Incoming| leg.iter().all(|arm| history.leg.contains(arm));
-        let mut work = vec![point];
-        let mut visited = BTreeSet::new();
-        let mut points = BTreeSet::new();
-        let mut found_leg = false;
-        while let Some(point) = work.pop() {
-            if !visited.insert(point) { continue; }
-            let (at, after) = match point {
-                SegmentPoint::Before(at) => (at, false),
-                SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => (at, true),
-            };
-            if let Some(effect) = self.flow.last_effect(at, after, local) {
-                points.insert(if effect == at { point } else { SegmentPoint::After(effect) });
-                continue;
-            }
-            let to = at.block.start_location();
-            let incoming = self.incoming.get(&at.block)
-                .filter(|target| target.histories.iter().any(selected) && target.histories.iter().any(conflicts));
-            for &from in self.flow.predecessors.get(&at.block)? {
-                let edge = SegmentPoint::Edge { from, to };
-                let histories = incoming.into_iter().flat_map(|target| &target.histories)
-                    .filter(|history| history.edge == edge);
-                if histories.clone().any(selected) {
-                    points.insert(edge);
-                    found_leg = true;
-                } else if histories.clone().next().is_none() || !histories.into_iter().all(conflicts) {
-                    work.push(edge);
-                }
-            }
-        }
-        found_leg.then_some(points)
     }
 
     pub(super) fn branch(&mut self, branch: HirId) -> &mut Branch {

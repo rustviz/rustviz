@@ -41,64 +41,6 @@ pub(super) fn entries(segs: &[Seg]) -> Vec<String> {
     }
     add
 }
-fn decode(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some((before, after)) = rest.split_once('&') {
-        out.push_str(before);
-        if let Some((name, tail)) = after.split_once(';').filter(|(name, _)| name.len() <= 16) {
-            let c = match name {
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "amp" => Some('&'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                "nbsp" => Some('\u{a0}'),
-                _ => name
-                    .strip_prefix('#')
-                    .and_then(|n| {
-                        if let Some(hex) = n.strip_prefix(['x', 'X']) {
-                            u32::from_str_radix(hex, 16).ok()
-                        } else {
-                            n.parse().ok()
-                        }
-                    })
-                    .and_then(char::from_u32),
-            };
-            if let Some(c) = c {
-                out.push(c);
-                rest = tail;
-                continue;
-            }
-        }
-        out.push('&');
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-/// HTML subset emitted by the tooltip serializers. A br has no
-/// textContent. Decode references only *after* identifying markup.
-fn visible(html: &str) -> String {
-    let mut out = String::new();
-    let mut rest = html;
-    while let Some((prefix, after)) = rest.split_once('<') {
-        out.push_str(prefix);
-        if let Some((tag, tail)) = after.split_once('>') {
-            if tag.starts_with("span ") || matches!(tag, "span" | "/span" | "br" | "br/" | "br /") {
-                rest = tail;
-                continue;
-            }
-        }
-        out.push('<');
-        rest = after;
-    }
-    out.push_str(rest);
-    decode(&out)
-}
-pub(super) fn raw(s: &str) -> String {
-    visible(&decode(s))
-}
 
 #[cfg(test)]
 mod tests {

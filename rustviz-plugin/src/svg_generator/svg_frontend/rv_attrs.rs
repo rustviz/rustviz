@@ -80,20 +80,12 @@ pub struct Rv {
     on: Option<Party>,
     to: Option<Party>,
     rows: Option<(usize, usize)>,
-    part: Option<&'static str>,
     /// A dot drawn with the drop mark (the column's value is dropped
     /// here).
     drop: Falls,
-    /// Nodes with the same base id and the same `at` are parts of one
-    /// element (a branch segment's lines and its hover polygon), and
-    /// share its number when ids are made unique. Without it every node
-    /// is an element of its own.
-    at: Option<String>,
     /// Task A (single renderer only): what the element stands for.
     identity: Identity,
     leg: Leg,
-    /// The element's text already has the identity's attributes.
-    apart: bool,
     /// Its mark, where whoever draws it has it already.
     given: Option<Mark>,
 }
@@ -171,11 +163,6 @@ impl Identity {
 
     fn has(&self, name: &str) -> bool { self.also.iter().any(|(n, _)| *n == name) }
 
-    pub(crate) fn without(mut self, name: &str) -> Self {
-        self.also.retain(|(n, _)| *n != name);
-        self
-    }
-
     /// The segments of its text (`text_claims`).
     pub(crate) fn claims(&mut self, segs: &[super::statement::Seg]) {
         if !segs.is_empty() { self.push("claim", super::text_claims::entries(segs)); }
@@ -234,26 +221,6 @@ impl Identity {
 
     fn attrs(&self, names: &[&str]) -> String {
         names.iter().map(|n| (n, self.value(n))).filter(|(_, v)| !v.is_empty()).map(|(n, v)| format!(" data-rv-{n}=\"{v}\"")).collect()
-    }
-}
-
-/// What a segment of an arm's column stands for, and the lane it is on.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Provenance {
-    pub leg: Leg,
-    /// The slant into an arm from its fork.
-    pub incoming: bool,
-    pub identity: Identity,
-}
-
-impl Provenance {
-
-    /// Its attributes, beside the segment's `Rv` (`Rv::apart`).
-    pub(crate) fn attrs(&self) -> String {
-        let jump = if self.identity.jump { " data-rv-jump=\"true\"" } else { "" };
-        let incoming = if self.incoming { " data-rv-incoming=\"true\"" } else { "" };
-        format!(" data-rv-leg=\"{}\"{jump}{incoming}{}", self.leg,
-            self.identity.attrs(&["from-site", "to-site", "site", "origin", "rule", "mark", "claim", "stmt"]))
     }
 }
 
@@ -334,28 +301,9 @@ impl Rv {
         self
     }
 
-    pub fn part(mut self, p: &'static str) -> Self {
-        self.part = Some(p);
-        self
-    }
-
-    pub fn at(mut self, key: String) -> Self {
-        self.at = Some(key);
-        self
-    }
-
     /// What it stands for.
     pub(crate) fn identity(mut self, identity: &Identity) -> Self {
         self.identity = identity.clone();
-        self
-    }
-
-    /// What it stands for, printed elsewhere in the element's text
-    /// (`Provenance::attrs`).
-    pub(crate) fn apart(mut self, p: Provenance) -> Self {
-        self.identity = p.identity;
-        self.leg = p.leg;
-        self.apart = true;
         self
     }
 
@@ -365,12 +313,6 @@ impl Rv {
     pub fn stmts(mut self, segs: &[super::statement::Seg], contract_enabled: bool) -> Self {
         if self.identity.has("stmt") { self.identity.claims(segs); } else { self.identity.stmts(segs, contract_enabled); }
         self
-    }
-
-    /// The label alone, for a connector that stands for nothing.
-    pub(crate) fn label_attr(&self) -> String {
-        let label = self.on.as_ref().and_then(Party::label);
-        label.map(|l| format!(" data-rv-label=\"{}\"", escape(l))).unwrap_or_default()
     }
 
     fn mark(&self, rows: Option<&SvgRows>, page: &Page<'_>) -> Mark {
@@ -606,16 +548,14 @@ pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, r
 ///
 /// When several elements would get the same id, the second gets `#2`
 /// appended, the third `#3`, in document order (so the same program
-/// gives the same ids every time). A node that is part of an element
-/// (`data-rv-part`) gets `/<part>` after that.
+/// gives the same ids every time).
 pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, page: &Page<'_>) -> (String, Marks) {
     let drawing = drawing.0.borrow();
     let mut out = String::with_capacity(svg.len() + svg.len() / 2);
     let mut marks = Marks::default();
     let mut rest = svg;
-    // base id -> the elements (by `at` key) seen with it, in order, and
-    // the mark each one draws.
-    let mut seen: HashMap<String, Vec<(Option<String>, usize)>> = HashMap::new();
+    // base id -> how many elements have it so far.
+    let mut seen: HashMap<String, usize> = HashMap::new();
     while let Some(i) = rest.find(OPEN) {
         out.push_str(&rest[..i]);
         let slot = rest[i + 1..].split_once(CLOSE).and_then(|(n, after)| Some((drawing.get(n.parse::<usize>().ok()?)?, after)));
@@ -660,20 +600,11 @@ pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, pag
                 base.truncate(amp);
             }
         }
-        let elems = seen.entry(base.clone()).or_default();
-        let known = elems.iter().position(|(at, _)| at.is_some() && *at == rv.at);
-        let n = known.unwrap_or_else(|| {
-            elems.push((rv.at.clone(), marks.list.len()));
-            marks.list.push(rv.mark(rows, page));
-            elems.len() - 1
-        });
+        let n = seen.entry(base.clone()).or_default();
+        *n += 1;
         let mut id = base;
-        if n > 0 {
-            id.push_str(&format!("#{}", n + 1));
-        }
-        if let Some(p) = rv.part {
-            id.push('/');
-            id.push_str(p);
+        if *n > 1 {
+            id.push_str(&format!("#{n}"));
         }
         out.push_str(&format!(" data-rv-id=\"{}\" data-rv-kind=\"{}\"", id, kind));
         let label = |p: &Option<Party>| p.as_ref().and_then(Party::label).map(escape);
@@ -689,10 +620,10 @@ pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, pag
                 out.push_str(&format!(" data-rv-line-end=\"{}\"", e));
             }
         }
-        if let Some(p) = rv.part { out.push_str(&format!(" data-rv-part=\"{p}\"")); }
         if let Some(said) = drop_word(rv.drop) { out.push_str(&format!(" data-rv-drop=\"{said}\"")); }
-        if !rv.apart { out.push_str(&rv.identity.attrs(&IDENTITY_ATTRS)); }
-        marks.elements.push((unescape(&id), elems[n].1));
+        out.push_str(&rv.identity.attrs(&IDENTITY_ATTRS));
+        marks.elements.push((unescape(&id), marks.list.len()));
+        marks.list.push(rv.mark(rows, page));
     }
     out.push_str(rest);
     (out, marks)
@@ -737,9 +668,9 @@ mod tests {
             d.slot(Rv::new(DOT).event("move").on(Stands::Column(1), "s").row(2)),
             d.slot(Rv::new(DOT).event("move").on(Stands::Column(1), "s").row(2)),
             d.slot(Rv::new(ARROW).event("move").on(Stands::Column(1), "s").to(Stands::Column(2), "t<u>").row(3)),
-            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4).part("line").at("a".into())),
-            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4).at("a".into())),
-            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4).at("b".into())),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
             d.slot(Rv::new(HEADER).on(Stands::Column(1), "s")),
         );
         let out = finalize(&svg, &d, rows.as_ref(), &page()).0;
@@ -748,17 +679,16 @@ mod tests {
             "s@L2:dot:move",
             "s@L2:dot:move#2",
             "s>t&lt;u&gt;@L2:arrow:move",
-            "s@L1-3:branch_line:full_privilege_gray/line",
             "s@L1-3:branch_line:full_privilege_gray",
             "s@L1-3:branch_line:full_privilege_gray#2",
+            "s@L1-3:branch_line:full_privilege_gray#3",
             "hdr:s",
         ]);
-        assert!(out.contains(" data-rv-line=\"1\" data-rv-line-end=\"3\" data-rv-part=\"line\""));
+        assert!(out.contains(" data-rv-line=\"1\" data-rv-line-end=\"3\""));
         assert!(!out.contains("data-rv-row") && !out.contains("data-rv-at"));
     }
 
-    /// The list has a mark once, however many elements draw it, and only
-    /// what is on the page.
+    /// The list has only what is on the page.
     #[test]
     fn the_list_is_what_the_page_shows() {
         let rows = test_rows(&[None, Some(1), Some(2)]);
@@ -766,18 +696,13 @@ mod tests {
         let columns = BTreeMap::from([(7, (3, vec![PlaceId { local: rustc_middle::mir::Local::from_usize(2), projection: Vec::new() }]))]);
         let page = Page { columns: &columns, model: &|_| None };
         let names = BTreeMap::from([(7, "s@b3_p0".to_owned())]);
-        let line = |part| {
-            let rv = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2).at("a".into());
-            if let Some(part) = part { rv.part(part) } else { rv }
-        };
+        let line = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2);
         let _measured = d.slot(Rv::new(DOT).var_for(7, "s", &names).row(1));
-        let svg = format!("<line{}/><line{}/><polygon{}/><g{}/>", d.slot(line(Some("side1"))), d.slot(line(Some("side2"))), d.slot(line(None)),
+        let svg = format!("<line{}/><g{}/>", d.slot(line),
             d.slot(Rv::new(ARROW).event("move").var_for(7, "s", &names).to(Stands::Caller, "caller").row(2)));
         let (out, marks) = finalize(&svg, &d, rows.as_ref(), &page);
         assert!(!out.contains(OPEN) && !out.contains(CLOSE));
         assert_eq!(marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect::<Vec<_>>(), [
-            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray/side1", 0),
-            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray/side2", 0),
             ("s@b3_p0@L1-2:branch_line:partial_privilege_gray", 0),
             ("s@b3_p0>caller@L2:arrow:move", 1),
         ]);

@@ -41,8 +41,8 @@ pub(crate) struct Invocation {
 #[derive(Clone, Debug)]
 pub(crate) enum Change {
     Assign,
-    Via(Local),
-    Call(String),
+    Via(),
+    Call(),
     Swap,
     Destructor,
 }
@@ -283,12 +283,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         if !self.named.contains(&target) || target == s.0 {
             return None;
         }
-        let mutable = if some {
-            let ty::Adt(_, a) = t.kind() else { return None };
-            a.type_at(0).is_mutable_ptr()
-        } else {
-            t.is_mutable_ptr()
-        };
         self.result.writes.push(Write {
             at,
             until: usize::MAX,
@@ -367,7 +361,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                             }
                             continue;
                         };
-                        let change = if dst.is_indirect() { Change::Via(dst.local) } else { Change::Assign };
+                        let change = if dst.is_indirect() { Change::Via() } else { Change::Assign };
                         self.put(at, s, v, change);
                     }
                     StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => {

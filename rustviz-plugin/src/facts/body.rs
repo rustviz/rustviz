@@ -1764,7 +1764,6 @@ fn used_on_row(body: &Body<'_>, rows: &RowModel, loc: Location) -> Vec<Local> {
 
 mod history;
 mod initialization;
-pub(crate) use initialization::drop_input;
 use initialization::{Flow, InitState};
 
 /// What a `Drop` of a place does, from its init state where it runs:
@@ -1954,7 +1953,7 @@ pub fn body_facts<'tcx>(
         };
         let extras = legs_and_rows::finalize_body_facts(
             &env, &mut pol_data, &mut loans_data, &stores, &direct, &mut holders_data,
-            &mut events_data, &lookups, &arms, &mut rows_dead, &loops, &joins, &mut cursors.inscope,
+            &mut events_data, &lookups, &mut rows_dead, &loops, &mut cursors.inscope,
         );
         let projected_columns: BTreeMap<PlaceId, String> = cols.columns.iter().chain(&cols.synth)
             .filter(|(_, slot, _)| !slot.projection.is_empty())
@@ -1994,7 +1993,6 @@ pub fn body_facts<'tcx>(
     let _ = &residual_sites;
     BodyFacts {
         diverging_scope,
-        cfgs: if cfg!(test) { super::claims::freeze(tcx, body) } else { Default::default() },
         claim_guards: arms.guard_edges.iter().map(|&(e,b,_)| (e,super::draw_model::branch_key(b))).collect(),
         
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
@@ -2007,7 +2005,6 @@ pub fn body_facts<'tcx>(
         synthetic_cleanup: events_data.synthetic_cleanup,
         row_plan_points: boundary_points,
         legs: arms.legs,
-        leg_census: extras.leg_census,
         projected_columns,
         
         #[cfg(test)]
@@ -2063,8 +2060,6 @@ pub fn body_facts<'tcx>(
         dead_blocks: rows_dead.dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),
         capture: cx.rows.capture.clone(),
-        row_exit_paths: cx.rows.exit_site.iter().map(|(l, at)| (*l, BTreeSet::from([*at])))
-            .chain(cx.rows.shared_exits.iter().map(|(l, ats)| (*l, ats.iter().map(|(_, at)| *at).collect()))).collect(),
         
         
         let_else_stores: rows_dead.let_else_stores,

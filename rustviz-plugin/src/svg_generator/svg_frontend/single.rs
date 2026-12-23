@@ -54,8 +54,6 @@ use crate::svg_generator::svg_frontend::text_claims;
 mod render;
 #[path = "single/dot.rs"]
 mod dot;
-#[path = "single/joins.rs"]
-mod joins;
 
 /// clos1: closures drawn inline in the body they are written in.
 #[path = "closure_inline.rs"]
@@ -82,7 +80,6 @@ pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
     flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
     pub(crate) selection: crate::facts::selection::Selection,
-    variants: BTreeSet<rustc_middle::mir::Local>,
     named_shared_returns:BTreeSet<Location>,
     /// Places whose MIR type holds only shared references (at least one `&T` and
     /// zero `&mut T`, no `UnsafeCell`/generic/opaque escape hatches), e.g.
@@ -127,8 +124,6 @@ pub(crate) struct SingleBody {
     /// (a let-chain's else arm is entered from every failing test, also
     /// after the earlier tests' bindings moved a payload).
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
-    /// Exclusive arm entries, for identifying which arm executed a call folded onto a join.
-    pub committed: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
     /// Calls to the compiler's Try::branch lang item.
     pub try_calls: BTreeSet<Location>,
     /// lfO (#1884): per MIR location in a let-chain's part, the words of
@@ -471,13 +466,6 @@ pub(crate) fn index_stores(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span
     let mut v = V { tcx, out: BTreeMap::new() };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
     v.out.into_iter().filter_map(|(k, t)| Some((k, t?))).collect()
-}
-
-impl SingleBody {
-
-}
-
-impl SingleBody {
 }
 
 /// Each loan's kind by identity, including loans without a displayed Borrow fact.
@@ -1676,117 +1664,6 @@ fn call_occurrence(r: &crate::facts::draw_model::ArrowRecord) -> Option<Location
         .or_else(|| r.call.as_ref().and(r.at.clone()))
 }
 
-/// S4: a painted stroke buffered as structured data until homing finishes,
-/// so homing queries and annotates strokes directly without reading or
-/// splicing SVG strings (`stroke_tags` / `append_stroke_note` deleted).
-struct PendingLine {
-    hash: u64,
-    rap: ResourceAccessPoint,
-    data: TimelineColumnData,
-    state: State,
-    line: VerticalLineData,
-    display_rows: (usize, usize),
-    is_jump: bool,
-    kind: &'static str,
-    sites: (Option<SiteId>, Option<SiteId>),
-}
-
-struct PendingArmSeg {
-    seg: layout::BranchSeg,
-    is_jump: bool,
-    sites: (Option<SiteId>, Option<SiteId>),
-}
-
-struct PendingArm {
-    owner_key: i64,
-    is_member: bool,
-    hash: u64,
-    rap: ResourceAccessPoint,
-    branch: usize,
-    arm: usize,
-    own_y: Option<(f64, f64)>,
-    split_row: f64,
-    stop_at: Option<(f64, f64)>,
-    group_attrs: String,
-    segments: Vec<PendingArmSeg>,
-    /// geo7a2: an exit fork's stub (`layout::ArmPaint::decorative`).
-    decorative: bool,
-}
-
-enum PendingStroke {
-    Line(PendingLine),
-    Arm(PendingArm),
-}
-
-fn flush_pending_strokes(
-    strokes: Vec<PendingStroke>,
-    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    registry: &Handlebars,
-    svg_rows: &SvgRows,
-    column_ids: &BTreeMap<u64, String>,
-    drawing: &rv_attrs::Drawing,
-    dots: &[(u64, i64, i64, usize)],
-    plain_ends: &BTreeMap<usize, String>,
-) {
-    let mut trunk = joins::trunk(&strokes, dots);
-    let bridges = joins::bridges(&strokes, &mut trunk, dots);
-    for (index, stroke) in strokes.into_iter().enumerate() {
-        match stroke {
-            PendingStroke::Line(mut l) => {
-                append_line(&l.state, &mut l.line, &l.rap, &l.data, output, registry, trunk.get(index).copied().unwrap_or_default(), drawing);
-            }
-            PendingStroke::Arm(arm) => {
-                let mut ends = joins::arm(&arm, dots);
-                if let Some(links) = bridges.get(&index) {
-                    ends.resize(arm.segments.len(), layout::HollowEnds::default());
-                    for &(part, offset) in links { ends[part] = offset; }
-                }
-                // A live branch around an exit can change brush at a
-                // free corner. Both edges still form a single hollow
-                // rail. Match its sides even at the start of a dash.
-                if arm.decorative {
-                    if let [p,q]=arm.segments.as_slice() {
-                        let (a,b)=(&p.seg,&q.seg);
-                        if a.paint_only && b.paint_only && a.p2==b.p1 &&
-                            matches!(a.state,State::FullPrivilege{s:LineState::Full}) &&
-                            matches!(b.state,State::FullPrivilege{s:LineState::Uninit}) &&
-                            matches!(determine_owner_line_styles(&arm.rap,&a.state),OwnerLine::Hollow) &&
-                            matches!(determine_owner_line_styles(&arm.rap,&b.state),OwnerLine::Hollow) {
-                            if let Some(offset)=layout::hollow_turn(a.p1,a.p2,b.p2) {
-                                ends.resize(2,layout::HollowEnds::default());
-                                ends[0].end=Some(offset);
-                                ends[1].start=Some(offset);
-                            }
-                        }
-                    }
-                    // (A small arc over another lane is drawn in short pieces.)
-                    if arm.segments.len()>=8 {
-                        ends.resize(arm.segments.len(),layout::HollowEnds::default());
-                        for i in 1..arm.segments.len() {
-                            let (a,b)=(&arm.segments[i-1].seg,&arm.segments[i].seg);
-                            if a.p2!=b.p1 { continue; }
-                            if let Some(offset)=layout::hollow_turn(a.p1,a.p2,b.p2) {
-                                ends[i-1].end=Some(offset);
-                                ends[i].start=Some(offset);
-                            }
-                        }
-                    }
-                }
-                let segs: Vec<layout::BranchSeg> = arm.segments.into_iter().map(|ps| ps.seg).collect();
-                let paint = layout::ArmPaint {
-                    rap: &arm.rap, hash: arm.hash, branch: arm.branch, arm: arm.arm, own_y: arm.own_y,
-                    split_row: arm.split_row, rows: Some(svg_rows), stop_at: arm.stop_at, unreachable: false, decorative: arm.decorative, column_ids, drawing,
-                };
-                let cap = plain_ends.get(&index).map_or("", String::as_str);
-                let svg = layout::paint_arm(&paint, &segs, &arm.group_attrs, cap, &ends);
-                let entry = ensure_owner_entry(output, arm.owner_key);
-                let panel = if arm.is_member { &mut entry.1 } else { &mut entry.0 };
-                panel.timelines.push_str(&svg);
-            }
-        }
-    }
-}
-
 /// D41: unwind notes ("if this operation unwinds, x is dropped here") are
 /// off unless `RV_UNWIND_NOTES=1`, and then only in tooltips.
 pub(crate) fn unwind_notes() -> bool {
@@ -2068,8 +1945,6 @@ pub(crate) fn single_body<'tcx>(
         graph: Default::default(),
         selection: crate::facts::selection::Selection::collect(tcx, body),
         
-        variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
-        
         named_shared_returns: crate::facts::semantics::named_shared_returns(tcx,body),
         
         
@@ -2194,15 +2069,6 @@ pub(crate) fn single_body<'tcx>(
             .map(|(&bb, path)| (bb, crate::facts::draw_model::leg_label(path))).collect(),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
-        
-        // An incoming arm's transfer may be attached to a shared join
-        // dot. Only exclusive entry edges can identify it there.
-        committed: facts.switches.iter().filter_map(|s| {
-            let target = s.edge.successor;
-            let preds = crate::facts::graph::incoming(body, target);
-            (preds.len() == 1 && preds[0] == s.edge.switch.block)
-                .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
-        }).collect(),
         
         try_calls: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
             let rustc_middle::mir::TerminatorKind::Call { func, .. } = &data.terminator().kind else { return None };
@@ -2556,8 +2422,6 @@ impl AcquireKind {
     }
 }
 
-#[path = "single/concise.rs"]
-mod concise;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LineMeta {
@@ -3810,7 +3674,7 @@ fn transfer_title_meta(
                 FlowClaim::Moved { from:from.clone(), to, part:!from.projection.is_empty(), callee:None }
             };
             if component.is_some() {
-                meta.tokens.push(reg.flow(&body.model,p,from.local,stores,source.clone(),leg));
+                meta.tokens.push(reg.flow(&body.model,p,stores,source.clone(),leg));
             }
         }
     }
@@ -3858,7 +3722,7 @@ fn transfer_title_meta(
                 to: None,
                 callee: None,
             };
-            meta.tokens.push(reg.flow(&body.model, pred, from.local, [transfer.at], source.clone(), leg));
+            meta.tokens.push(reg.flow(&body.model, pred, [transfer.at], source.clone(), leg));
         }
     }
     if clauses.len() > 1 { meta.clauses = clauses; }
@@ -5438,139 +5302,6 @@ impl titles::ApproxDot for SingleDot {
     }
 }
 
-/// A store into a part of `name` (`part` as the model writes it: `grid[_][_]`,
-/// `*p`, `b.f`): that part gets the new value, the rest is unchanged.
-/// INIT.R2: "p acquires ownership of a new Point value holding s (moved
-/// in) and a copy of n": what was built (its constructor as written) and
-/// from what, each operand moved, copied, returned by a call, a constant or
-/// a reference. More than three operands: the first two, then a count.
-fn construction_title(name: &str, resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
-    let n = styled_name_html(name);
-    if resource {
-        format!("{n} acquires ownership of {}", construction_value(true, c))
-    } else {
-        format!("{n} is bound to {}", construction_description(false, c, true))
-    }
-}
-
-/// What `construction_title` says the binding gets: "a new Point value
-/// holding …", or "the value inside a new One value: …".
-fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
-    construction_description(resource, c, false)
-}
-
-fn construction_description(resource: bool, c: &crate::facts::draw_model::transfers::Construction, wrap: bool) -> String {
-    use crate::facts::draw_model::transfers::Built;
-    let new = match &c.built {
-        Built::Tuple => "a new tuple".to_owned(),
-        Built::Array => "a new array".to_owned(),
-        Built::Named(ctor) => format!("a new {} value", styled_name_html(ctor)),
-    };
-    // (A whole dereference reads as written, `*r`, not `(*r)`; `(*r).x`
-    // keeps its parentheses.)
-    let written = |phrase: &PlacePhrase| -> String {
-        use crate::facts::place_wording::{PhrasePart, PlacePhrase};
-        let mut clean = PlacePhrase::default();
-        for part in &phrase.parts {
-            match part {
-                PhrasePart::Plain(s) => clean.push_plain(s.clone()),
-                PhrasePart::Code(code) => {
-                    let mut out = code.clone();
-                    let mut from = 0;
-                    while let Some(start) = out[from..].find("(*").map(|i| from + i) {
-                        from = start + 2;
-                        let Some(len) = out[from..].find(')') else { break };
-                        let inner = out[from..from + len].to_owned();
-                        if inner.is_empty() || !inner.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
-                            || out[from + len + 1..].starts_with(['.', '[']) { continue; }
-                        out.replace_range(start..from + len + 1, &format!("*{inner}"));
-                    }
-                    clean.push_code(out);
-                }
-            }
-        }
-        clean.to_html()
-    };
-    // Split long descriptions at actual outer operand boundaries,
-    // never inside styled code, string literals or nested constructors.
-    let list = construction_list(&c.parts, &written, true, &c.fields, wrap && !c.inside);
-    if wrap && !c.inside {
-        if let Some(parts) = list.as_ref().filter(|l| text_claims::raw(&format!("{new} holding {l}")).split_whitespace().count() > 21) {
-            return format!("{new}. It holds {parts}");
-        }
-    }
-    // (A pattern's binding gets one operand of the new value.)
-    match (c.inside, list) {
-        (true, list) => format!("the {} inside {new}{}", if resource { "resource" } else { "value" }, list.map(|l| format!(": {l}")).unwrap_or_default()),
-        (false, Some(list)) => format!("{new} holding {list}"),
-        (false, None) => new,
-    }
-}
-
-/// INIT.R2 / D21: a construction's operands as a list ("v (moved in), a
-/// copy of x and 2 more values"): more than three, the first two and a
-/// count. A nested aggregate names one inner level, "a P value (which
-/// holds 6)"; below that its operands are counted, "(which holds 2
-/// values)". `None`: nothing nameable.
-fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], written: &dyn Fn(&PlacePhrase) -> String, outer: bool, fields: &[Option<String>], wrap: bool) -> Option<String> {
-    use crate::facts::draw_model::transfers::{Built, Part};
-    let noun = |built: &Built| built.noun_phrase().to_html();
-    let values = |n: usize| format!("{n} value{}", if n == 1 { "" } else { "s" });
-    let named: Vec<String> = parts.iter().filter_map(|part| Some(match part {
-        Part::Moved(place) => format!("{} (moved in)", written(place)),
-        Part::Copied(place) => format!("a copy of {}", written(place)),
-        // (D17: a callee as written, "returned by make"; a call described
-        // in words, "the inline closure call", says what it returns.)
-        Part::Returned { callee, resource } if callee.is_prose() =>
-            format!("the {} {} returns", if *resource { "resource" } else { "value" }, callee.to_html()),
-        Part::Returned { callee, resource } => crate::facts::draw_model::result_noun_words(
-            if *resource { "the resource" } else { "the value" }, &callee.to_plain(), &|n: &str| styled_name_html(n)),
-        Part::Constant(text) => styled_name_html(text),
-        Part::Empty(built) => match built {
-            Built::Named(_) => noun(built),
-            // (A nested tuple with no operands is the unit value `()`.)
-            Built::Tuple => "the unit value ()".to_owned(),
-            Built::Array => "an empty array".to_owned(),
-        },
-        Part::Nested { built, parts } => {
-            // (One inner level is named; deeper ones, or operands we can't
-            // name, are counted.)
-            let deeper = parts.iter().any(|p| matches!(p, Part::Nested { .. }) || !p.named());
-            let inner = if outer && !deeper { construction_list(parts, written, false, &[], false) } else { None };
-            // Count immediate members. A tuple in an array is one element.
-            if matches!(built, Built::Array) && matches!(parts.as_slice(), [Part::Nested { built: Built::Tuple, .. }]) {
-                "an array containing one tuple".to_owned()
-            } else {
-                format!("{} (which holds {})", noun(built), inner.unwrap_or_else(|| values(parts.len())))
-            }
-        }
-        Part::Other(label) => written(label),
-        Part::Unknown => return None,
-    })).collect();
-    // (lfE: two operands said alike, "the resource returned by
-    // `String::from`" twice, are told apart by the field each goes into.)
-    let alike = named.iter().enumerate().any(|(i, a)| named[i + 1..].contains(a));
-    let named: Vec<String> = if alike && fields.len() == parts.len() && !parts.iter().any(|p| matches!(p, Part::Unknown)) {
-        named.into_iter().zip(fields).map(|(text, field)| match field {
-            Some(f) if f.chars().all(|c| c.is_alphanumeric() || c == '_') && !f.chars().all(|c| c.is_ascii_digit()) => format!("{text} for field {}", styled_name_html(f)),
-            _ => text,
-        }).collect()
-    } else { named };
-    let total = parts.len();
-    let mut items: Vec<String> = if total > 3 { named.into_iter().take(2).collect() } else { named };
-    // (Nothing nameable: say what was built, not a bare count.)
-    let more = if items.is_empty() { 0 } else { total - items.len() };
-    if more > 0 { items.push(format!("{more} more {}", if more == 1 { "value" } else { "values" })); }
-    if wrap && text_claims::raw(&items.join(" and ")).split_whitespace().count() > 23 {
-        return Some(items.join(". It also holds "));
-    }
-    match items.as_slice() {
-        [] => None,
-        [one] => Some(one.clone()),
-        [init @ .., last] => Some(format!("{} and {last}", init.join(", "))),
-    }
-}
-
 fn arrow_row(arrow: &Arrow) -> usize {
     match arrow {
         Arrow::Move { row, .. } | Arrow::Copy { row, .. } | Arrow::Borrow { row, .. } | Arrow::Release { row, .. } | Arrow::Return { row, .. } => *row,
@@ -5636,7 +5367,7 @@ fn arrow_presentation_cmp(model: &crate::facts::draw_model::BodyModel, a: &Arrow
 /// units (`layout::extent` of its place's lane tree), for
 /// `compute_column_layout`: the tree `SiteLayout` places the lanes with,
 /// so the reserved width and the drawn lanes can't drift.
-pub(super) fn column_extents(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {
+pub(super) fn column_extents( bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {
     bodies.iter().flat_map(|b| &b.graph.columns).map(|c| (c.drawn.hash, (0, c.drawn.lanes.max(1) as i64 - 1))).collect()
 }
 

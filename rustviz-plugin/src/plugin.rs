@@ -131,7 +131,6 @@ pub(crate) fn render_crate(
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
-  // The marks of the trial's lines (`RV3_GRAPH_LINES`).
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
@@ -372,9 +371,6 @@ pub(crate) fn render_crate(
   }
 
   crate::working_on(None);
-  // (The trial's files are written: `only` leaves out today's page.)
-  if std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "only") { std::process::exit(0); }
-
   // (clos1: the capture marks' statement tags, from their closures' models.)
   crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
 

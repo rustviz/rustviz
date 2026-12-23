@@ -72,7 +72,7 @@ pub(super) fn build<'tcx>(
     build_temporary_models(&bctx, &st, &route_setup, &routes, &geom, &created_temps, &mut built_places);
 
     let finalized = finalize_arrows_and_records(&bctx, &mut st, &route_setup, &routes, &geom, &built_places);
-    attach_ends_and_boundary_effects(&bctx, &mut st, &route_setup, &routes, &geom, &mut built_places, &element_sources, &finalized.release_notes);
+    attach_ends_and_boundary_effects(&bctx, &mut st, &route_setup, &routes, &geom, &mut built_places, &element_sources);
     collect_source_stores_and_assemble_model(
         bctx,
         st,
@@ -4239,7 +4239,6 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
         if data.is_cleanup { continue; }
         let TerminatorKind::SwitchInt { .. } = data.terminator().kind else { continue };
         let at = body.terminator_loc(block);
-        let dbg = debug().model_dump.is_some();
         if facts.switches.iter().any(|s| s.edge.switch == at && s.branch.is_some()) { continue; }
         let hir = body.location_to_hir_id(at);
         let short = std::iter::once((hir, tcx.hir_node(hir))).chain(tcx.hir_parent_iter(hir)).take(4).find_map(|(_, node)| match node {
@@ -4247,7 +4246,6 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
                 if matches!(op.node, rustc_hir::BinOpKind::And | rustc_hir::BinOpKind::Or)) => Some(e.span),
             _ => None,
         });
-        if dbg { eprintln!("DUMP short {at:?} op {short:?}"); }
         let Some(span) = short.filter(|span| !span.from_expansion()) else { continue };
         let reach = |from: rustc_middle::mir::BasicBlock| {
             let (mut seen, mut queue) = (Vec::new(), vec![from]);
@@ -4259,9 +4257,9 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
             seen
         };
         let succ: Vec<_> = crate::facts::graph::borrow_edges(data.terminator()).collect();
-        let [a, b] = succ.as_slice() else { if dbg { eprintln!("DUMP short {at:?}: {} successors", succ.len()); } continue };
+        let [a, b] = succ.as_slice() else {  continue };
         let (ra, rb) = (reach(*a), reach(*b));
-        let Some(&join) = ra.iter().filter(|x| rb.contains(x)).min_by_key(|x| rpo[x.index()]) else { if dbg { eprintln!("DUMP short {at:?}: no join"); } continue };
+        let Some(&join) = ra.iter().filter(|x| rb.contains(x)).min_by_key(|x| rpo[x.index()]) else {  continue };
         // (Drawn where the operator expression ends.)
         let end_row = tcx.end_row_of(span).0;
         // (Only where the operands meet within the expression: in an
@@ -4269,7 +4267,6 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
         let join_data = &body.basic_blocks[join];
         let join_row = join_data.statements.first().map_or(join_data.terminator().source_info.span, |st| st.source_info.span);
         if join_row.from_expansion() || bctx.line_of(join_row) > end_row {
-            if dbg { eprintln!("DUMP short {at:?}: join row {} past {end_row}", bctx.line_of(join_row)); }
             continue;
         }
         // Each incoming path's last sampled point: in the join's
@@ -4291,10 +4288,8 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
             .filter(|s| point_locations(s.output).iter().chain(point_locations(s.input).iter()).any(|l| l.block == b))
             .map(|s| s.leg.clone()).min_by_key(Vec::len);
         let Some(leg) = in_block(join).or_else(|| in_block(block)) else {
-            if dbg { eprintln!("DUMP short {at:?}: no leg"); }
             continue
         };
-        if dbg { eprintln!("DUMP short merge {at:?} join {join:?} row {end_row} incoming {incoming:?}"); }
         short_merges.push((join.start_location(), end_row, leg, incoming));
     }
     let targets: Vec<_> = targets.iter().cloned().chain(short_merges).collect();
@@ -4737,20 +4732,12 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     let tcx = bctx.tcx;
     let body = bctx.body;
     let facts = bctx.facts;
-    let function = bctx.function;
     let decided = &bctx.prep.decided;
     let samples = &bctx.prep.samples[..];
     let runs = &bctx.scan.runs;
-    let body_name = &bctx.scan.body_name;
     let fork_rows = &route_setup.fork_rows;
-    let continuations = &route_setup.continuations;
-    let resumes = &route_setup.resumes;
     let exits = &route_setup.exits;
-    let nesting = &geom.nesting;
     let arm_rows = &geom.arm_rows;
-    let exit_paths = &geom.exit_paths;
-    let dominators = body.basic_blocks.dominators();
-    let after_join = |at: rustc_middle::mir::Location, join: rustc_middle::mir::Location| after_join_loc(dominators, at, join);
     let end_occurrences = &mut st.end_occurrences;
     // geo6 (b): the body's exit points and the routes its samples run on;
     // (a): the order its code runs in for drawing and the row plan read
@@ -4890,46 +4877,6 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     });
     for e in &mut exit_points {
         if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(drawn_rows::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
-    }
-    if debug().route_dump {
-        let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
-        let locs = |ls: &BTreeSet<rustc_middle::mir::Location>| ls.iter().map(loc).collect::<Vec<_>>().join(",");
-        eprintln!("RV3_ROUTE fn {body_name} line {} acyclic {} loops {}", function.line, exec_order.acyclic,
-            exec_order.loops.iter().map(|lp| format!("{:?}:{}->{:?}", lp.head, lp.blocks.len(), lp.exits)).collect::<Vec<_>>().join(" "));
-        for (arm, point) in facts.legs.entries() { eprintln!("RV3_ARM_ENTRY {} {point:?}", leg_label(&[arm])); }
-        for (arm, point) in facts.legs.exits() { eprintln!("RV3_ARM_EXIT {} {point:?}", leg_label(&[arm])); }
-        for sw in &facts.switches { eprintln!("RV3_SWITCH {:?}->{:?} branch {:?} arm {:?}", sw.edge.switch, sw.edge.successor, sw.branch.map(|b| b.local_id), sw.arm); }
-        for e in &exit_points {
-            eprintln!("RV3_EXIT {} {:?} L{}:{} row {} target {:?} route [{}] own [{}] departure [{}] samples {:?} tail [{}] stops [{}] code_stop {} hir {:?}",
-                e.id.0, e.kind, e.written.0, e.written.1, e.row, e.target, leg_label(&e.route), locs(&e.own),
-                e.departure.iter().map(|(f, t)| format!("{f:?}->{t:?}")).collect::<Vec<_>>().join(","), e.departure_samples,
-                locs(&e.tail), locs(&e.stops), e.stopped_at_code, e.hir.map(|h| h.local_id));
-        }
-        for (e, why) in &exits_unmapped {
-            eprintln!("{} {:?} L{}:{} {why}", if *why == "never runs" { "RV3_EXIT_DEAD" } else { "RV3_EXIT_UNMAPPED" }, e.kind, e.at.0, e.at.1);
-        }
-        // (Tails against rows.rs's rule 4: every location a `break`'s,
-        // `return`'s or `?`'s path runs there is on its exit's tail.)
-        for (at, owners) in &facts.row_exit_paths {
-            for x in owners {
-                let exit = exit_points.iter().filter(|e| e.own.contains(x) || e.departure.iter().any(|(f, _)| f == x)).min_by_key(|e| e.own.len());
-                let covered = exit.is_some_and(|e| e.tail.contains(at) || e.own.contains(at));
-                eprintln!("RV3_ROWEXIT {at:?} exit {x:?} {} {} covered {covered}", exit.map_or("none".to_owned(), |e| format!("{:?} {}", e.kind, e.id.0)),
-                    if normal_paths.contains(at) { "shared" } else { "own" });
-            }
-        }
-        for r in &routed {
-            let s = &samples[r.sample];
-            let key = drawn_rows::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
-            let old = canonical_sample_leg(s, r.sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
-            eprintln!("RV3_OBS {} {:?} {:?} topo {:?} raw [{}] route [{}] exit {} pref {} drawn {} old [{}]{}", r.sample, s.output, s.boundary, exec_order.key(s.output),
-                leg_label(&s.leg), leg_label(&r.route), r.exit.map_or("-".to_owned(), |e| e.0.to_string()), preferred_row(s),
-                drawn_rows.get(key).map_or("-".to_owned(), |r| r.to_string()), leg_label(&old),
-                if exit_paths.contains_key(&r.sample) { " exit_path" } else { "" });
-        }
-        for (route, a, ra, b, rb) in &drawn_rows.inversions {
-            eprintln!("RV3_ROW_ORDER [{route}] {} {:?} row {ra} then {} {:?} row {rb}", a.sample, a.exit, b.sample, b.exit);
-        }
     }
     routes.routed = routed.clone();
     routes.exit_points = exit_points.clone();
@@ -5195,9 +5142,6 @@ fn resolve_place_contents<'a, 'tcx>(
         };
         let mut contents: BTreeMap<_, _> = observations.iter().map(|(key, points)| {
             let (contents, targets, raw) = resolve(points, true);
-            if debug().flow_dump {
-                eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
-            }
             *identity.contents.entry(contents.as_ref().err().copied().unwrap_or("known").to_owned()).or_default() += 1;
             *identity.provenance.entry(raw.class()).or_default() += 1;
             *identity.reference_provenance.entry(targets.class()).or_default() += 1;
@@ -5832,7 +5776,6 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
     geom: &RegionGeometry,
     built: &mut BuiltPlaces,
     element_sources: &BTreeSet<PlaceId>,
-    release_notes: &[ReleaseNote],
 ) {
     let tcx = bctx.tcx;
     let body = bctx.body;
@@ -6048,17 +5991,6 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
     }
     writes.sort();
     writes.dedup();
-    if debug().arrow_dump {
-        for end in end_occurrences.iter() {
-            if let Ok(json) = serde_json::to_string(end) { eprintln!("END {json}"); }
-        }
-        for rec in arrow_records.iter() {
-            if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
-        }
-        for note in release_notes {
-            if let Ok(json) = serde_json::to_string(note) { eprintln!("RELEASE_NOTE {json}"); }
-        }
-    }
     // Boundaries the model adds with no fact of their own: the storage
     // end and function exit that end a place (D9: a Copy value's or a
     // reference's scope end, with no drop), a receipt, a liveness end.
@@ -6345,12 +6277,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &rpo);
     let record_exec = arrow_records.iter().map(|r| r.at
         .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
-    if debug().instance_dump {
-        for i in &arrow_instances {
-            let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
-            eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
-        }
-    }
     // D53: every runtime transfer, typed; a compiler temporary's
     // destination by where the MIR takes the value.
     let param_arrivals = transfer_census::param_arrivals(tcx, body, facts);
@@ -6456,7 +6382,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     BodyModel {
         
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
-        arrival_cfgs: facts.cfgs.clone(),
         
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,

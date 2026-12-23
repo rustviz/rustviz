@@ -52,7 +52,6 @@ pub(super) struct RowsAndDead {
 pub(super) struct FinalBodyExtras {
     pub(super) function_body_start: Option<(usize, usize)>,
     pub(super) value_flow: crate::facts::value_flow::ValueFlow,
-    pub(super) leg_census: Option<crate::facts::legs::Census>,
     pub(super) constant_ref_holders: BTreeSet<PlaceId>,
 }
 
@@ -2171,10 +2170,8 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     holders_data: &mut HoldersData<'tcx>,
     events_data: &mut EventsData<'tcx>,
     lookups: &super::state::StateLookups<'a, 'tcx>,
-    arms: &ArmsAndLegs<'tcx>,
     rows_dead: &mut RowsAndDead,
     loops: &rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, LoopState>,
-    joins: &rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, Join>,
     inscope: &mut ResultsCursor<'bwf, 'tcx, Borrows<'bwf, 'tcx>>,
 ) -> FinalBodyExtras {
     let tcx = env.tcx;
@@ -2209,7 +2206,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     let terminal_points = std::mem::take(&mut events_data.terminal_points);
     let item_moves = &lookups.item_moves;
     let synthetic_lenders = &lookups.synthetic_lenders;
-    let legs = &arms.legs;
     let out_rows = &mut rows_dead.out_rows;
     let _ = (typing_env, stores, direct, base, synthetic_locals, item_moves, synthetic_lenders);
     // NLL may have already released the old value at a later reassignment.
@@ -2439,10 +2435,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             }
         }
     }
-    let leg_census = std::env::var_os("RV3_LEG_CENSUS").is_some().then(|| legs.census(
-        body, &out_rows, &loans, |local| cx.names.locals.contains_key(&local) || synthetic_locals.contains(&local),
-        |loan| synthetic_lenders.contains_key(&loan), executes_at,
-    ));
     for loan in loans.iter_mut() {
         if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
         loan.region_holder = region_holders.remove(&loan.loan);
@@ -2464,7 +2456,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     FinalBodyExtras {
         function_body_start,
         value_flow,
-        leg_census,
         
         constant_ref_holders,
     }

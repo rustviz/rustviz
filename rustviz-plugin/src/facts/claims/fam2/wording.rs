@@ -4,48 +4,10 @@
 use super::*;
 
 impl Operands {
-    pub(crate) fn is_closure(&self, at: Location) -> bool {
-        self[&at].closure && !self[&at].cleanup
-    }
-    pub(crate) fn only_initialized(&self, l: Local) -> bool {
-        self.defs(l).any(|a| self.is_closure(a)) && !self.keys().any(|&a| self.moved(a, &PlaceId::local(l)))
-    }
-    pub(crate) fn alternative_copy(&self, l: Local, source: &PlaceId) -> bool {
-        self.defs(l).any(|at|matches!(self[&at].inputs.as_slice(),[(_,p,Kind::Copy,_)] if p.local==source.local && p!=source && !p.projection.is_empty()))
-    }
-    pub(crate) fn simple_source(&self, at: Location) -> bool {
-        let e = &self[&at];
-        !e.call && e.inputs.len() == 1 && e.aggregate.is_none()
-    }
-    pub(crate) fn restored(&self, l: Local) -> Option<Location> {
-        self.defs(l).find(|a| {
-            matches!(self[a].inputs.as_slice(),[(_,p,Kind::Move,_)] if
-            p.local!=l && self.forwarded(p.clone())==PlaceId::local(l))
-        })
-    }
-    pub(crate) fn constant(&self, at: Location) -> Option<bool> {
-        self.get(&at)?.constant
-    }
     pub(crate) fn borrow(&self, at: Location, src: &PlaceId, mutable: bool) -> bool {
         self.get(&at).is_some_and(|e|matches!(e.inputs.as_slice(), [(_,p,k,_)] if p==src && *k==if mutable {Kind::Mutable}else{Kind::Shared}))
     }
-    /// The nested binding read by this arm, with no intervening
-    /// move, projection, or call that could select a different value.
-    pub(crate) fn shared_copy(&self, at: Location, dest: Local) -> Option<&PlaceId> {
-        let e = self.get(&at)?;
-        let [(_, source, Kind::Copy, Some(false))] = e.inputs.as_slice() else { return None };
-        (!e.call && e.aggregate.is_none() && source.projection.is_empty()
-            && e.dest.as_ref() == Some(&PlaceId::local(dest))).then_some(source)
-    }
 
-    pub(crate) fn aggregate_move(&self, at: Location, src: &PlaceId) -> bool {
-        self.get(&at).is_some_and(|e| {
-            matches!(e.inputs.as_slice(),[(_,p,Kind::Move,_)] if p==src)
-                && self
-                    .values()
-                    .any(|a| a.aggregate.is_some() && a.inputs.iter().any(|(_, v, ..)| Some(v) == e.dest.as_ref()))
-        })
-    }
     pub(crate) fn moved(&self, at: Location, src: &PlaceId) -> bool {
         self.get(&at)
             .is_some_and(|e| e.inputs.iter().any(|(_, v, k, _)| v == src && *k == Kind::Move))
@@ -55,18 +17,6 @@ impl Operands {
             && self.defs(l).any(|at| {
                 at != read && at != call && m.exec_order.dominates(read, at) && m.exec_order.dominates(at, call)
             })
-    }
-    pub(crate) fn repointed(&self, m: &BodyModel, writer: Local, lender: Local, at: Location) -> bool {
-        let Some(issue) = self.unique(writer) else { return false };
-        let [(_, p, Kind::Mutable, _)] = self[&issue].inputs.as_slice() else {
-            return false;
-        };
-        p.local != lender && p.projection.first() == Some(&EndProjection::Deref) && self.defs(p.local).any(|a| {
-            m.exec_order.dominates(issue, a)
-                && m.exec_order.dominates(a, at)
-                && matches!(self[&a].inputs.as_slice(),[(_,tmp,Kind::Move,_)] if self.unique(tmp.local).is_some_and(|b|
-                    matches!(self[&b].inputs.as_slice(),[(_,v,Kind::Mutable,_)] if v.local==lender)))
-        })
     }
 
     pub(crate) fn defs(&self, l: Local) -> impl Iterator<Item = Location> + '_ {
@@ -124,13 +74,6 @@ impl Operands {
                 })
         })
     }
-    pub(crate) fn projected_copy(&self, at: Location, l: Local) -> Option<&PlaceId> {
-        let e = self.get(&at)?;
-        let [(_, p, Kind::Copy, _)] = e.inputs.as_slice() else {
-            return None;
-        };
-        (p.local == l && p.projection.last() == Some(&EndProjection::Deref)).then_some(p)
-    }
     // A field can be assigned the very call result whose loan ends
     // at that store. Follow the actual reborrows on both sides of the
     // call, so a second call with the same sources remains distinct.
@@ -142,22 +85,6 @@ impl Operands {
         let [(_, result, Kind::Mutable | Kind::Shared, _)] = self[&at].inputs.as_slice() else {return None};
         let call = self.unique(result.local)?;
         (result.projection == [EndProjection::Deref] && self[&call].call).then_some(call)
-    }
-
-    pub(crate) fn installs_call_loan(&self, store: Location, issue: Location) -> bool {
-        let Some(call) = self.installed_call(store) else {return false};
-        self[&call].inputs.iter().any(|(_, arg, ..)| {
-            self.unique(arg.local).is_some_and(|a| matches!(self[&a].inputs.as_slice(),
-                [(_, src, Kind::Mutable | Kind::Shared, _)] if src.projection == [EndProjection::Deref]
-                    && self.unique(src.local) == Some(issue)))
-        })
-    }
-
-    pub(crate) fn writes_deref_result(&self, call: Location) -> bool {
-        self.get(&call).and_then(|e| e.dest.as_ref()).is_some_and(|p| {
-            p.projection.is_empty() && self.values().any(|e| e.dest.as_ref().is_some_and(|dst|
-                dst.local == p.local && dst.projection == [EndProjection::Deref]))
-        })
     }
 
     pub(crate) fn indirect_store(&self, at: Location) -> bool {

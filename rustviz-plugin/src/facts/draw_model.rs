@@ -31,19 +31,11 @@ use sites::{EffectIx, FlowRole, Phase, DrawPlace, PlaceIx, SiteArena, SiteId, Si
 pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, guard_binding_loan};
 
 /// The model's debugging switches, read from the environment once (they
-/// were read inside the per-place and per-switch loops): `RV3_LANE_DEBUG`,
-/// `RV3_*_DUMP` and `RV3_*_CENSUS` print to stderr; `RV3_DRAW_MODEL_DUMP`
-/// names a place (`name`, or `name*`).
+/// were read inside the per-place loops): `RV3_SITE_CENSUS` and
+/// `RV3_SITE_DUMP` (`docs/element-ids.md`) print to stderr.
 pub(crate) struct DebugSwitches {
-    pub lane: bool,
     pub site_census: bool,
-    pub route_dump: bool,
-    pub flow_dump: bool,
-    pub arrow_dump: bool,
     pub site_dump: bool,
-    pub instance_dump: bool,
-    pub seam_census: bool,
-    pub model_dump: Option<String>,
 }
 
 pub(crate) fn debug() -> &'static DebugSwitches {
@@ -51,15 +43,8 @@ pub(crate) fn debug() -> &'static DebugSwitches {
     SWITCHES.get_or_init(|| {
         let on = |name: &str| std::env::var_os(name).is_some();
         DebugSwitches {
-            lane: on("RV3_LANE_DEBUG"),
             site_census: on("RV3_SITE_CENSUS"),
-            route_dump: on("RV3_ROUTE_DUMP"),
-            flow_dump: on("RV3_FLOW_DUMP"),
-            arrow_dump: on("RV3_ARROW_DUMP"),
             site_dump: on("RV3_SITE_DUMP"),
-            instance_dump: on("RV3_INSTANCE_DUMP"),
-            seam_census: on("RV3_SEAM_CENSUS"),
-            model_dump: std::env::var("RV3_DRAW_MODEL_DUMP").ok(),
         }
     })
 }
@@ -3665,9 +3650,6 @@ pub(crate) struct PlaceModel {
     /// same-leg propagation rule): per leg, each carried row and the row of
     /// the MIR cell (on that leg) whose state it carries.
     pub carried: BTreeMap<Leg, Vec<Carried>>,
-    /// The place's resolved layout contract (`PlacePlan`): which branches
-    /// divide it and the legs that own each stretch of rows.
-    pub plan: PlacePlan,
     /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
     /// the typed referents it can contain there, from the value-flow
     /// service's complete alternatives (`None`: not known). Loans borrowck
@@ -3743,23 +3725,6 @@ impl PlaceModel {
         boundary.rank = self.boundaries.iter().filter(|b| b.row == boundary.row && b.leg == boundary.leg).count();
         self.boundaries.push(boundary);
     }
-}
-
-/// The model's layout contract for one place (D11: the model alone
-/// selects state and topology; a renderer reads this, it doesn't rank).
-#[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct PlacePlan {
-    /// Per branch the place's legs pass through, by key.
-    pub branches: BTreeMap<BranchId, PlaceBranch>,
-    /// The cover: each leg's maximal intervals, cut where a branch that
-    /// divides the place owns the rows (its arms do) and at unobserved
-    /// ranges (never stroked through).
-    pub cover: Vec<CoverSpan>,
-    /// The drawn lanes (`lane_plan`), by label: the trunk `""` and one per
-    /// arm of each branch that divides the place. The model's drawn-leg
-    /// collapse and its resolved cover: which leg owns each row of each
-    /// lane, in which state, and how the value arrives there.
-    pub lanes: BTreeMap<Leg, PlaceLane>,
 }
 
 /// One branch as one place sees it.
@@ -3988,10 +3953,6 @@ pub(crate) fn plan_branches(
             || b.occurrences.iter().any(|o| o.id.role == EffectKind::Copy && writes_return(o.id.occurrence.at))));
         for rows in exit_departures.values_mut() { rows.retain(|&r| moves(r)); }
         exit_departures.retain(|_, rows| !rows.is_empty());
-    }
-    if std::env::var_os("RV3_EXIT_FORKS").is_some() {
-        for ((b, i), rows) in &exit_departures { eprintln!("RV3_EXIT_DEPARTS {b} {i} rows {rows:?} known {}", keys.contains(b)); }
-        for ((b, i), rows) in &edge_departures { eprintln!("RV3_EDGE_DEPARTS {b} {i} rows {rows:?} known {}", keys.contains(b)); }
     }
     for key in keys.iter().filter(|k| cells::exit_of_arm_key(k).is_none()).cloned() {
         let (fork, join) = branch_rows.get(&key).copied().unwrap_or((None, None));
@@ -4324,10 +4285,6 @@ fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
         let ends_of = |of: &BTreeMap<Leg, usize>| ways.iter().filter_map(|&e| of.get(&Leg(vec![(
             branch_key(routes.exits[e].0.arm?.branch), routes.exits[e].0.arm?.index)])).copied()).collect::<BTreeSet<usize>>();
         let (ends, rounds) = (ends_of(&routes.break_ends), ends_of(&routes.round_ends));
-        if std::env::var_os("RV3_NESTED_EXITS").is_some() {
-            eprintln!("RV3_NESTED_EXITS {key} {index} forks {} rows {:?} ends {ends:?} round {goes_round} returns {returns}",
-                out[&key].forks, ways.iter().map(|&e| routes.exits[e].0.row).collect::<Vec<_>>());
-        }
         let Some(arm) = out.get_mut(&key).and_then(|b| b.arms.iter_mut().find(|a| a.index == index)) else { continue };
         arm.exits = ways.iter().map(|&e| routes.exits[e].0.row).collect();
         arm.exits.sort_unstable();
@@ -4436,10 +4393,6 @@ pub(crate) struct LaneSpan {
 /// of that site are read at.
 #[derive(Clone, Debug)]
 pub(crate) struct SpanCell {
-}
-
-impl LaneSpan {
-
 }
 
 /// The sites one row of a lane is drawn from (`lane_plan`): the
@@ -5009,8 +4962,6 @@ pub(crate) struct InventoryTransfer {
 pub(crate) struct BodyModel {
     /// Compiler identity even for a body with no arrows or effects.
     pub body_id: BodyId,
-    /// Shared MIR topology for mapping per-place arrivals to join edges.
-    pub(crate) arrival_cfgs: [Option<super::claims::Cfg>; 4],
     pub(crate) place_words: BTreeMap<PlaceId, String>,
     pub(crate) place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase>,
     /// Static item names keyed by `DefId`.

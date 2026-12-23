@@ -33,9 +33,6 @@ pub(crate) struct RowInput {
 #[derive(Default, Debug)]
 pub(crate) struct DrawnRows {
     rows: BTreeMap<ObservationKey, usize>,
-    /// The observations, per route, in execution order whose drawn rows
-    /// went up and then down (A1's census, `RV3_ROW_ORDER`).
-    pub inversions: Vec<(Leg, ObservationKey, usize, ObservationKey, usize)>,
 }
 
 impl DrawnRows {
@@ -92,7 +89,7 @@ impl DrawnRows {
             }
             floor_out.insert(block, floor);
         }
-        DrawnRows { rows, inversions }
+        DrawnRows { rows}
     }
 
     pub(crate) fn get(&self, key: ObservationKey) -> Option<usize> {

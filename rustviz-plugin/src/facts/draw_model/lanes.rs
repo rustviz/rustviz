@@ -94,11 +94,7 @@ fn leaving_arm(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg, row: usize
 /// Stage 1 of `lane_plan`: assigns each dividing branch its parent lane (outer
 /// branches first) from `branches` and emits optional `RV3_LANE_DEBUG` traces.
 fn assign_branch_lanes(
-    per_leg: &BTreeMap<Leg, Vec<Observation>>,
-    dead_sites: &BTreeSet<SiteId>,
-    dead_rows: &BTreeSet<usize>,
     branches: &mut BTreeMap<BranchId, PlaceBranch>,
-    boundaries: &[ModelBoundary],
 ) -> Vec<(BranchId, Leg)> {
     // Each dividing branch's lane: its parent leg's lane at the fork (the
     // arms of the branches it forks before the join of), outer branches
@@ -121,22 +117,6 @@ fn assign_branch_lanes(
         }
         if let Some(b) = branches.get_mut(&key) { b.lane = Some(lane.clone()); }
         lanes_of.push((key, lane));
-    }
-    if debug().lane {
-        let st = |p: &Option<Permission>| p.as_ref().map_or("-".to_string(), |p| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
-            match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" }));
-        for (leg, points) in per_leg {
-            eprintln!("RV3_LEG [{leg}] {}", points.iter().map(|o| format!("{}@{}={}", o.site.0, o.row, st(&o.state))).collect::<Vec<_>>().join(" "));
-        }
-        for b in boundaries {
-            eprintln!("RV3_BOUNDARY [{}] row {} {:?} {:?} {} sites {:?} route {:?}", b.leg, b.row, b.selection, b.effects, b.structure, b.sites.iter().map(|s| s.0).collect::<Vec<_>>(),
-                b.route.as_ref().map(|r| (r.kind, r.leaves_fn, r.site.map(|s| s.from_expansion()))));
-        }
-        eprintln!("RV3_DEAD sites {:?} rows {:?}", dead_sites.iter().map(|s| s.0).collect::<Vec<_>>(), dead_rows);
-        for (k, b) in branches.iter() {
-            eprintln!("RV3_BRANCH {k} forks {} ({}) fork {:?} join {:?} cjoin {:?} lane {:?} arms {:?}", b.forks, b.why, b.fork, b.join, b.compiler_join, b.lane,
-                b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to)).collect::<Vec<_>>());
-        }
     }
     lanes_of
 }
@@ -926,14 +906,6 @@ fn resolve_lane_rows(
         }
         let tied: Vec<usize> = held_by.iter().copied().filter(|&i| rank(i, *row, held_by) == best).collect();
         let chosen = tied.iter().copied().find(|&i| held.get(lane).is_some_and(|&h| runs[h].leg == runs[i].leg)).unwrap_or(tied[0]);
-        if debug().lane {
-            let st = |p: &Permission| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
-                match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" });
-            let r = &runs[chosen];
-            eprintln!("RV3_LANE_HELD lane {lane:?} row {row} {:?} {:?} {}..{} {} claims {:?} next {:?}", r.leg, r.kind, r.from, r.to, st(&r.state),
-                held_by.iter().map(|&i| format!("{}:{:?}:{}:{}", runs[i].leg, runs[i].kind, st(&runs[i].state), runs[i].from)).collect::<Vec<_>>(),
-                claims.get(&(lane.clone(), row + 1)).map(|c| c.iter().map(|&i| format!("{}:{:?}:{}", runs[i].leg, runs[i].kind, st(&runs[i].state))).collect::<Vec<_>>()));
-        }
         held.insert(lane.clone(), chosen);
         held_by_run.insert((lane.clone(), *row), chosen);
         let run = &runs[chosen];
@@ -1112,7 +1084,7 @@ pub(crate) fn lane_plan(
     stops: &BTreeSet<usize>, merge_sites: &BTreeSet<SiteId>, site_loans: &BTreeMap<SiteId, BTreeSet<(usize, bool)>>,
     past: &dyn Fn(&Observation, usize) -> bool, dropped_at: &dyn Fn(&Observation, usize) -> Option<SiteId>, while_tests: &BTreeSet<BranchId>,
 ) -> BTreeMap<Leg, PlaceLane> {
-    let lanes_of = assign_branch_lanes(per_leg, dead_sites, dead_rows, branches, boundaries);
+    let lanes_of = assign_branch_lanes( branches);
     let branches: &BTreeMap<BranchId, PlaceBranch> = branches;
     let per_leg_owned = normalize_leg_observations(per_leg, branches, boundaries);
 

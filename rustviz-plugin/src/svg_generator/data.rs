@@ -523,19 +523,6 @@ impl GivenArrow {
         }
     }
 
-    pub fn is_param_value_line(arrows: &[GivenArrow]) -> bool {
-        let evs: Vec<&GivenArrow> = arrows.iter().filter(|e| !matches!(e, Self::InitParam { .. })
-            && !matches!(e.endpoints().1, ResourceTy::Value(r) if r.is_fn())).collect();
-        !evs.is_empty() && evs.iter().all(|e| {
-            matches!(e, Self::StaticBorrow { .. } | Self::MutableBorrow { .. }
-                | Self::StaticDie { .. } | Self::MutableDie { .. })
-                && {
-                    let (from, to) = e.endpoints();
-                    let is_col = |t: &ResourceTy| matches!(t, ResourceTy::Value(r) if matches!(r, ResourceAccessPoint::Owner(_)) && r.name().starts_with("(parameter"));
-                    is_col(from) || is_col(to)
-                }
-        })
-    }
 }
 
 /// Is `evs` a line of arrows that all run between a `(parameter)` column
@@ -1207,9 +1194,6 @@ pub(crate) fn holds_copy_value(rty: &ResourceTy) -> bool {
 // owner of a Copy type or one with nothing to drop.
 pub(crate) fn lender_holds_value(rty: &ResourceTy) -> bool {
     matches!(rty, ResourceTy::Value(r) if r.holds_value())
-}
-
-impl State {
 }
 
 impl PartialEq for State {

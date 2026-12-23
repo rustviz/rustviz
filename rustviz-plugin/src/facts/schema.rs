@@ -374,9 +374,6 @@ pub struct BodyFacts {
     /// ladder may omit the entire object, or only one variant.
     #[serde(skip)]
     pub(crate) checked_drops:BTreeSet<(Location,PlaceId)>,
-    /// MIR control flow retained for the claim layer, indexed by claims::View.
-    #[serde(skip)]
-    pub cfgs: [Option<super::claims::Cfg>; 4],
     #[serde(skip)]
     pub(crate) claim_guards: Vec<(SwitchEdge,super::draw_model::BranchId)>,
     /// The MIR result can carry a non-static lifetime back to the caller.
@@ -413,8 +410,6 @@ pub struct BodyFacts {
     /// Compiler samples and the edges of the drawn control-flow legs.
     #[serde(skip)]
     pub(crate) legs: super::legs::LegMap<State>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) leg_census: Option<super::legs::Census>,
     /// Executable inputs to a shared destructor, keyed by the dropped
     /// place and the compiler edge that enters its common cleanup (read by
     /// the shared-cleanup unit test, `scope_tests`).
@@ -534,11 +529,6 @@ pub struct BodyFacts {
     pub(crate) floor_exempt: BTreeSet<Location>,
     #[serde(skip)]
     pub(crate) capture: BTreeSet<Location>,
-    /// geo6 (b): rule 4's exit paths, each location an early exit's path
-    /// runs with the exits' own locations (`RowModel::exit_site` and
-    /// `shared_exits`), for the route census (`RV3_ROUTE_DUMP`).
-    #[serde(skip)]
-    pub(crate) row_exit_paths: BTreeMap<Location, BTreeSet<Location>>,
     /// Each `let … else` binding's store that runs (`notes`).
     #[serde(skip)]
     pub(crate) let_else_stores: Vec<super::notes::LetElseStore>,

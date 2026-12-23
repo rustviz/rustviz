@@ -144,14 +144,11 @@ fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, names: &BTreeMap<Lo
 
 #[derive(Clone, Debug)]
 pub(crate) enum ParamPart {
-    Field(String),
-    Element(u64),
+    Field(),
+    Element(),
     LastElement,
-    ElementsRange(u64, u64),
-    ElementsFrom(u64),
-}
-
-impl ParamPart {
+    ElementsRange(),
+    ElementsFrom(),
 }
 
 /// A parameter's value arriving from the caller where the student's
@@ -193,13 +190,13 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
             for elem in place.projection.iter() {
                 let words = match elem {
                     ProjectionElem::Field(field, _) => match ty.ty.kind() {
-                        rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(ParamPart::Field(def.non_enum_variant().fields[field].name.to_string())),
-                        _ => Some(ParamPart::Field(field.index().to_string())),
+                        rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(ParamPart::Field()),
+                        _ => Some(ParamPart::Field()),
                     },
-                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(ParamPart::Element(offset)),
+                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(ParamPart::Element()),
                     ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => Some(ParamPart::LastElement),
-                    ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(ParamPart::ElementsRange(from, to - 1)),
-                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(ParamPart::ElementsFrom(from)),
+                    ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(ParamPart::ElementsRange()),
+                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(ParamPart::ElementsFrom()),
                     ProjectionElem::Deref => None,
                     // (A part these words can't name: say less, no arrival.)
                     _ => { part.clear(); break; }

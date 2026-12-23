@@ -6,7 +6,6 @@ use rustc_middle::mir::{
     StatementKind as St, TerminatorKind as Term,
 };
 use std::collections::BTreeMap;
-use BranchValue::*;
 #[derive(Default)]
 pub(crate) struct Access {
     pub(super) span: Option<rustc_span::Span>,
@@ -122,84 +121,4 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
         }
     }
     map
-}
-/// Does this local have another MIR read before replacement or storage
-/// death? Also track direct holders of &local (C2205). No transitive
-/// alias, drop glue, or loan-liveness claims.
-pub(super) struct Used<'a>(pub(super) &'a Accesses, pub(super) Local);
-impl Monitor for Used<'_> {
-    type S = (BTreeSet<Local>, Option<(Location, bool)>, Option<(Location, Local)>);
-    fn needs_via(&self, s: &Self::S) -> bool {
-        s.1.is_some()
-    }
-    fn init(&self) -> Self::S {
-        (BTreeSet::new(), None, None)
-    }
-    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
-        let Cut::At(at) = cut else {
-            return Step::Continue(s.clone());
-        };
-        let mut aliases = s.0.clone();
-        // Call destinations are written only on the return edge.
-        if let Some((prev, active)) = s.1 {
-            if matches!(via, Some((_, Normal | Asm(_)))) {
-                let a = &self.0[&prev];
-                for l in a.write.into_iter().chain(a.outputs.iter().copied()) {
-                    if active && l == self.1 {
-                        return Step::No;
-                    }
-                    aliases.remove(&l);
-                }
-            }
-        }
-        let e = &self.0[&at];
-        // Lowering a reborrow, format argument or closure capture can
-        // consume its own fresh holder. Exempt only that operand on
-        // its first consumption. Other arguments may be prepared in
-        // between. Never cross a terminator or a redefinition.
-        let handoff = s.2.and_then(|(prev, l)| {
-            if at.block != prev.block {
-                return None;
-            }
-            let origin = self.0[&prev].span?;
-            let consumer = e.span?;
-            // A formatting expansion packs its borrowed arguments into
-            // a tuple. Its generated instruction points into the macro
-            // definition, while the borrow points to the argument.
-            let packed = e.aggregate
-                && e.moved.contains(&l)
-                && consumer.from_expansion()
-                && consumer.source_callsite().contains(origin);
-            (!origin.is_dummy() && (at == prev.successor_within_block() && origin == consumer || packed)).then_some(l)
-        });
-        if ph == Phase::After
-            && (e.reads.contains(&self.1) || e.reads.intersection(&aliases).any(|&l| Some(l) != handoff))
-        {
-            return Step::Yes;
-        }
-        if e.call {
-            return Step::Continue((
-                aliases,
-                (e.write.is_some() || !e.outputs.is_empty()).then_some((at, ph != Phase::Before)),
-                None,
-            ));
-        }
-        if let Some(l) = e.write.or(e.dead) {
-            if l == self.1 && ph != Phase::Before {
-                return Step::No;
-            }
-            aliases.remove(&l);
-            if e.address == Some(self.1) {
-                aliases.insert(l);
-            }
-        }
-        let handoff = e.write.filter(|_| ph == Phase::Inside && e.temporary && e.address == Some(self.1));
-        let pending = s.2.filter(|&(prev, l)| {
-            prev.block == at.block && !e.reads.contains(&l) && e.write != Some(l) && e.dead != Some(l)
-        });
-        Step::Continue((aliases, None, handoff.map(|l| (at, l)).or(pending)))
-    }
-    fn at_end(&self, _: &Self::S) -> bool {
-        false
-    }
 }

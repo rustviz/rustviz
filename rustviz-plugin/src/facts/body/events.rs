@@ -253,7 +253,6 @@ fn record_residual<'bwf, 'tcx>(
     residual_drops: &mut Vec<ResidualDrop>,
     rt: &mut Flow<'_, '_, 'tcx>,
     place: Place<'tcx>,
-    site: Span,
     at: Location,
     after: bool,
 ) {
@@ -296,20 +295,6 @@ fn record_residual<'bwf, 'tcx>(
             && p.projection[place.projection.len()..].iter().all(|p| matches!(p, ProjectionElem::Field(..) | ProjectionElem::Deref))
     }) {
         if !ty_info(field.ty(&body.local_decls, tcx).ty).1 { continue; }
-        let field_how = match rt_md.rev_lookup.find(field.as_ref()) {
-            LookupResult::Exact(path) => rest_how(rt, &at, after, path),
-            LookupResult::Parent(Some(parent)) => {
-                // An untracked field holds a value exactly when its
-                // nearest tracked parent is initialized.
-                let state = rt.state(&at, after, parent);
-                match (state.may_init, state.may_uninit) {
-                    (true, false) => DropHow::Drops,
-                    (true, true) => DropHow::DropsIfInit,
-                    _ => DropHow::NothingToDrop,
-                }
-            }
-            LookupResult::Parent(None) => continue,
-        };
         residual_drops.push(ResidualDrop {      });
     }
 
@@ -1374,7 +1359,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         ..
     } = accum;
     let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, site: Span, at: Location, after: bool| {
-        record_residual(env, cols, drop_ctx, lookups, residual_drops, rt, place, site, at, after);
+        record_residual(env, cols, drop_ctx, lookups, residual_drops, rt, place, at, after);
     };
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
         record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);

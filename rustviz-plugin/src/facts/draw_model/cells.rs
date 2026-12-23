@@ -145,21 +145,6 @@ impl PlaceCells {
 
 }
 
-/// `RV3_CELLS_DUMP=<place or *>`: the place's cells, one line each.
-pub(crate) fn dump(name: &str, cells: &PlaceCells) {
-    let Ok(want) = std::env::var("RV3_CELLS_DUMP") else { return };
-    if want != "*" && want != name { return; }
-    let st = |p: &Option<Permission>| p.as_ref().map_or("-".to_owned(), |p| format!("{}{}{}{}", p.init,
-        if p.partial { "+part" } else { "" }, if p.mutable { "+mut" } else if p.shared { "+shr" } else { "" },
-        if p.reference_live == Some(false) { "+dead" } else { "" }));
-    for ((path, row), cell) in &cells.cells {
-        eprintln!("RV3_CELL\t{name}\t{row}\t{path}\t{}\t{}\t{:?}", st(&cell.before), st(&cell.after), cell.samples);
-    }
-    for (id, e) in &cells.exits {
-        eprintln!("RV3_CELL_EXIT\t{name}\t{}\t{:?}\tL{}:{}\trow {}", id.0, e.kind, e.written.0, e.written.1, e.row);
-    }
-}
-
 /// `PlaceBranch::why` of a fork drawn only because an exit departs with the
 /// place in another state than the path that goes on (D48, geo7a): no
 /// state division, so the exit wording reads through it.
@@ -432,5 +417,3 @@ pub(crate) struct CellReport {
     pub accepted: BTreeMap<&'static str, usize>,
 }
 
-impl CellReport {
-}

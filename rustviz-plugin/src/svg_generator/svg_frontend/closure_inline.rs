@@ -112,7 +112,7 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
             use crate::facts::claims::fam2::{P,Relation};
             let wrapped=b.flow.variant(stores[0]).is_some();
             let pred=if wrapped {P::Derived{producer:None,to:0,relation:Relation::Wrapped}}else{P::Returned{producer:None,to:0}};
-            let token = b.claims.as_ref().map(|reg|reg.flow(&b.model,pred,place.local,stores,String::new(),&Default::default()));
+            let token = b.claims.as_ref().map(|reg|reg.flow(&b.model,pred,stores,String::new(),&Default::default()));
             returns.insert((key(b.function.body),at),(wrapped,token));
         }
     }

@@ -72,7 +72,6 @@ struct RenderState<'a> {
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
-    pending_strokes: Vec<PendingStroke>,
     strokes: Vec<((f64, f64), (f64, f64))>,
     /// d46r1: the marks made for statements whose subject has no column
     /// and whose call or return the drawing has no mark of
@@ -111,7 +110,6 @@ impl<'a> RenderState<'a> {
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
             tips: BTreeMap::new(),
-            pending_strokes: Vec::new(),
             
             
             
@@ -137,7 +135,7 @@ fn finalize_dots_and_render_arrows(
     let RenderState {
         bodies, output, vd, layout, registry, width, plan_only: _,
         svg_rows, source_to_panel, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, pending_strokes, strokes, own_marks, ..
+        col_lanes: _, arrow_lanes, mut pending_dots, strokes, own_marks, ..
     } = rs;
     // A statement about the binding receiving a static reference
     // belongs on its dot. Other static operations have no local home.
@@ -237,7 +235,6 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
-    let plain_ends = BTreeMap::new();
     // tr2, S5: each sentence a dot states, tagged with the effects it
     // states: a line keyed to an effect's MIR occurrence (`LineKey`) with
     // that dot's effects there, any other with the dot's effects. The tags
@@ -303,12 +300,6 @@ fn finalize_dots_and_render_arrows(
             let (raw_lines, (raw_keys, raw_metas)): (Vec<String>, (Vec<Option<LineKey>>, Vec<LineMeta>)) =
                 raw.into_iter().map(|(l, k, m)| (l, (k, m))).unzip();
             let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
-            let mut lines = lines;
-            if !dot.dead && lines.len() > 1 {
-                if let Some(body) = bodies.iter().find(|b| b.function.body.index == dot.body) {
-                    concise::fold(body, &dot.var, &dot.at, &dot.locals, dot.events.contains(&"branch_join"), &mut lines);
-                }
-            }
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
         let mut identity = dot.identity.identity(dot.body.as_u32());
@@ -343,7 +334,6 @@ fn finalize_dots_and_render_arrows(
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
-    flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &rctx.drawing, &painted.dots, &plain_ends);
     if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &[]); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
