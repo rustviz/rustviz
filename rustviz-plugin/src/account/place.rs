@@ -38,14 +38,15 @@ impl Account<'_, '_> {
     pub(super) fn exact_place(&self, p: &PlaceId, at: Location) -> Site {
         let front = |i: usize| PlaceId { local: p.local, projection: p.projection[..i].to_vec() };
         let written = |q: &PlaceId| self.body.var_debug_info.iter().find_map(|v| match v.value {
-            VarDebugInfoContents::Place(x) if PlaceId::new(self.tcx, x) == *q => Some(v.name.to_string()),
+            VarDebugInfoContents::Place(x) if PlaceId::new(self.tcx, x) == *q => Some(if self.facts.kind == crate::facts::BodyKind::Closure { v.name.as_str().replace("__", ".") } else { v.name.to_string() }),
             _ => None,
         });
         // (All a closure captured lies in its first local: each part has a name.)
         let captured = (self.facts.kind == crate::facts::BodyKind::Closure && p.local.as_usize() == 1).then(|| (0..=p.projection.len()).rev().find_map(|i| Some((written(&front(i))?, i)))).flatten();
         let (base, from) = if self.hidden(p.local) { (Base::HandedOn, 0) }
             else if let Some((n, i)) = captured { (Base::Variable(n), i) }
-            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((self.facts.column(&front(i)).filter(|c| c.place == front(i))?.name.clone(), i))) { (Base::Variable(self.told_as(p.local, &n)), i) }
+            else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| // (A Box's column stands for its content too: that is `*b`.)
+                Some((self.facts.column(&front(i)).filter(|c| c.place == front(i) && (i == 0 || p.projection[i - 1] != P::Deref || c.name.starts_with('*')))?.name.clone(), i))) { (Base::Variable(self.told_as(p.local, &n)), i) }
             else if let Some(n) = self.column_name(p.local) { (Base::Variable(self.told_as(p.local, n)), 0) }
             else if let Some((n, i)) = (0..=p.projection.len()).rev().find_map(|i| Some((written(&front(i))?, i))) { (Base::Variable(self.told_as(p.local, &n)), i) }
             else if p.local == RETURN_PLACE { (Base::Returned, 0) }

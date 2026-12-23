@@ -21,6 +21,8 @@ pub(crate) enum To {
     /// collection may have given this reference away.
     Tied,
     Unknown,
+    /// A literal or a static: nothing here is borrowed.
+    Literal,
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum K { Field(usize), Variant(usize), Element(u64), Any, Own }
@@ -99,8 +101,10 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// Everything the references in a value point to, by their place in it.
     fn value(&self, m: &Map, op: &Operand<'tcx>) -> Vec<(Vec<K>, BTreeSet<To>)> {
-        if !refers(op.ty(&self.body.local_decls, self.tcx)) { return vec![]; }
-        let Some(p) = op.place() else { return vec![(vec![], BTreeSet::from([To::Unknown]))] };
+        let ty = op.ty(&self.body.local_decls, self.tcx);
+        // (A function's name has lifetimes in its type, and no reference.)
+        if !refers(ty) || op.place().is_none() && matches!(ty.kind(), TyKind::FnDef(..) | TyKind::FnPtr(..) | TyKind::Closure(..)) { return vec![]; }
+        let Some(p) = op.place() else { return vec![(vec![], BTreeSet::from([To::Literal]))] };
         let p = self.fixed(p);
         let mut out = vec![];
         for t in self.resolve(m, &p) {
@@ -275,7 +279,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 // (`iter.next()`: not into the iterator, into what that one goes over.)
                 let s: BTreeSet<To> = s.into_iter().flat_map(|x| match &x {
                     To::At(q) if t.is_ref() && !self.collection(q) && self.ty(q).is_some_and(refers) => {
-                        let inner: BTreeSet<To> = self.contents(m, q).into_iter().flatten().collect();
+                        let inner: BTreeSet<To> = self.contents(m, q).into_iter().flatten().filter(|t| *t != To::Literal).collect();
                         if inner.is_empty() { BTreeSet::from([x]) } else { inner }
                     }
                     _ => BTreeSet::from([x]),
@@ -303,6 +307,8 @@ impl<'tcx> Account<'_, 'tcx> {
                     let StatementKind::Assign(a) = &st.kind else { continue };
                     // (What goes in through a mutable reference comes this way.)
                     if matches!(&a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if s.contains(&p.local) && refers(p.ty(&self.body.local_decls, self.tcx).ty)) { s.insert(a.0.local); }
+                    // (What a closure captured to change it, its call changes.)
+                    if let Rvalue::Aggregate(k, ops) = &a.1 { if matches!(**k, AggregateKind::Closure(..)) && ops.iter().any(|o| o.place().is_some_and(|p| s.contains(&p.local)) && o.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut())) { s.insert(a.0.local); } }
                     if !s.contains(&a.0.local) { continue; }
                     let mut take = |op: &Operand<'tcx>| if let Some(p) = op.place() { if refers(op.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } };
                     match &a.1 {

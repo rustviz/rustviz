@@ -190,6 +190,9 @@ impl<'a> Account<'a, '_> {
                         let ends = self.body.basic_blocks.predecessors()[b].iter().filter(|p| !self.body[**p].is_cleanup).any(|p| self.arms_on(self.body.terminator_loc(*p), b).iter().any(|a| there.iter().any(|t| t.branch == a.branch && t.index != a.index)));
                         // (Nor if the line has entered its arm already.)
                         let entered = from.1.is_some_and(|n| self.facts.entered(from.0, Some(n.start_location())).is_some());
+                        // (The piece beside the first line of a `loop` is in the loop: it holds on
+                        // every pass.)
+                        if head && !ends && self.loop_begins(line) && self.always_enters(b) { best = (b.start_location(), None); now = best; continue; }
                         if head || ends || entered || there.is_empty() || !arms(from.0).iter().all(|a| there.contains(a)) { return best; }
                         best = (b.start_location(), None);
                     }
@@ -269,7 +272,8 @@ impl<'a> Account<'a, '_> {
         // the next pass of a loop is on another way. A lane's points lie on its
         // arm's way, wherever the next piece begins.)
         let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
-        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
+        let guarded = leg.is_some_and(|l| self.guard_below(l.branch, l.index, line));
+        let entered = |s: &Spot| guarded || leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         // (An end on a loop's way out lies behind the loop.)
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
         let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
@@ -334,6 +338,12 @@ impl<'a> Account<'a, '_> {
         let early = short != far && leg.is_none() && { let at = short.1.map_or(short.0, |b| b.start_location()); let behind = far.1.map_or(far.0, |b| b.start_location());
             self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
         let mut sides = if early { vec![far, short] } else { vec![short, far] };
+        // (`else` after `a && let Some(x) = b`: from the place on where all the ways into it have met.)
+        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs)) && self.before_next_pass(near.1.map_or(near.0, |b| b.start_location()), *p)) {
+            let met = (met, None);
+            sides.insert(0, met);
+            sides.insert(0, self.behind_row(met, line, to, leg, column, &stop));
+        }
         if start.is_some() { sides.push(near); }
         if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
             // (The piece ends before the test: its arm begins on the test's own way out.)
@@ -461,6 +471,14 @@ impl Account<'_, '_> {
             });
             if !same { return text(self.plainly(p)); }
         }
+        // A `let` can end beside the line.
+        if let [Claim::NotInScope { what, .. }] = &claims[..] {
+            if let Some((r, n)) = self.let_ends(p.local).filter(|r| *r < end).and_then(|r| Some((r, self.line(r)?))) {
+                let behind = self.points.get(&r).and_then(|l| l.last()).and_then(|l| self.next_of((*l, None)).first().copied());
+                let then = behind.and_then(|l| self.state(state, p, name, r, Some((l, None)), end)).unwrap_or_default();
+                return std::iter::once(Claim::NotInScope { what: what.clone(), line: n }).chain(then.into_iter().enumerate().map(|(i, c)| if i == 0 { Claim::FromLine { line: n, claim: Box::new(c) } } else { c })).map(Sentence::from).collect();
+            }
+        }
         // Further down the same line a part of the value can point elsewhere,
         // or be gone.
         let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::HoldsBorrowing { .. } | Claim::PartsMovedOut { .. }));
@@ -551,8 +569,8 @@ impl Account<'_, '_> {
                 use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
                 let whole = self.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
                     if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| self.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
-                let of = label.to_owned();
-                return vec![if whole { Claim::CallerGetsResult { of } } else { Claim::ResultGoesOn { of } }.into()];
+                let of = self.function(label);
+                return vec![if whole { Claim::CallerGetsResult { caller: self.caller(), of } } else { Claim::ResultGoesOn { caller: self.caller(), of } }.into()];
             }
             if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return vec![Claim::ResultIsTemporary { of: label.to_owned() }.into()]; }
         }

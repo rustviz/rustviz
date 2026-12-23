@@ -9,7 +9,7 @@ stands = gone = 0
 for f in sys.argv[2:]:
     for r in csv.DictReader(open(f), delimiter="\t", quoting=csv.QUOTE_NONE):
         v = r.get("version") or ""
-        if v not in ("FREEZE 3", "new"): continue
+        if v and v not in ("FREEZE 3", "FREEZE 4", "new"): continue
         name = r["program"].split("/")[-1]; p = pages / (name + ".txt")
         if not p.exists(): print("NOPAGE", name); continue
         first = int(re.match(r"\d+", r["line"] or "0")[0] if re.match(r"\d+", r["line"] or "") else 0)
