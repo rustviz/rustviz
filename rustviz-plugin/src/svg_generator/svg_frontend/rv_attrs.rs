@@ -397,7 +397,6 @@ impl Rv {
                 .or_else(|| i.effects.first().map(|e| e.body.def_index()))
                 .or_else(|| to.as_ref().and_then(End::column).and_then(|c| c.body)),
             on, to,
-            why: None,
             rows: self.rows.zip(rows).map(|((a, b), rows)| (rows.model_row(SvgRow(a)), rows.model_row(SvgRow(b)))),
             events: i.effects.clone(),
             path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from), on: cuts(&i.sites), to: cuts(&i.to) },
@@ -576,7 +575,7 @@ pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, r
     for (&row, line) in &code.0 {
         let Some(number) = printed.get(&row) else { continue };
         let mark = |kind, on: Option<End>| Mark { kind, body: on.as_ref().and_then(End::column).and_then(|c| c.body), on, to: None,
-            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, why: None, without: Vec::new() };
+            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, without: Vec::new() };
         marks.elements.push((code_line_id(*number), marks.list.len()));
         marks.list.push(mark(MarkKind::CodeLine, None));
         for w in &line.words {

@@ -15,9 +15,8 @@ use rustc_mir_dataflow::Analysis;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The points after which no use of a variable is accepted any more. (Asked
-/// after the point's own effect.) With each, the loans it would need and what
-/// broke them.
-pub(super) type Barred = BTreeMap<Local, BTreeMap<Location, BTreeSet<(usize, Location)>>>;
+/// after the point's own effect.)
+pub(super) type Barred = BTreeMap<Local, BTreeSet<Location>>;
 
 fn next(body: &Body<'_>, at: Location) -> Vec<Location> {
     let data = &body[at.block];
@@ -101,13 +100,13 @@ pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
         let reached = reached(&flows, bwf.borrow_set.location_map()[loan].region().as_usize());
         for (&variable, own) in &origins {
             if own.is_disjoint(&reached) { continue; }
-            let mut seen: BTreeSet<(Location, Option<Location>)> = BTreeSet::new();
-            let mut work: Vec<(Location, Option<Location>)> = from.iter().map(|&(_, p)| (p, None)).collect();
+            let mut seen: BTreeSet<(Location, bool)> = BTreeSet::new();
+            let mut work: Vec<(Location, bool)> = from.iter().map(|&(_, p)| (p, false)).collect();
             while let Some((p, mut refused)) = work.pop() {
                 if !seen.insert((p, refused)) { continue; }
-                if refused.is_none() && conflicts.contains(&(loan, p)) { refused = Some(p); }
-                if renewed.contains(&(variable, p)) || refused.is_none() && killed.contains(&(loan, p)) { continue; }
-                if let Some(by) = refused { out.entry(variable).or_default().entry(p).or_default().insert((loan, by)); }
+                refused |= conflicts.contains(&(loan, p));
+                if renewed.contains(&(variable, p)) || !refused && killed.contains(&(loan, p)) { continue; }
+                if refused { out.entry(variable).or_default().insert(p); }
                 work.extend(next(body, p).into_iter().map(|q| (q, refused)));
             }
         }
