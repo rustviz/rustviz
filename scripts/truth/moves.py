@@ -79,7 +79,7 @@ def steps(body, line, wide=True, every=False):
             for i, st in enumerate(body.steps(b)):
                 s = st["s"]
                 f = st.get("fs", s)
-                if st["k"] in ("dead", "drop"):      # (a scope ends where its span ends, or where the way leaves)
+                if st["k"] == "dead" or st["k"] == "drop" and not st["replace"]:      # (a scope ends where its span ends, or where the way leaves)
                     if body.prog.ends_on(body, (b, i), line): out.append(((b, i), st))
                     continue
                 if s[0] <= line <= s[2] if wide else f[0] <= line <= f[2] and s[0] <= line <= s[2] and (st["k"] in ("goto", "return", "switch") or body.row(st)): out.append(((b, i), st))
@@ -573,20 +573,26 @@ class Moves:
                 todo.append(((q[0], q[1] + 1), (*body._fate(s[:2], body.steps(q[0])[q[1]], q, p), s[2])))
         return out
 
-    def drop_scope(self, c, body, line):
+    def drop_scope(self, c, body, line, dropped=False):
         x = c.k["x"]
         ps, ends, _ = self.ending(body, x, line)
         if not ps: return self.open(f"{x} is no variable here")
         if c.k.get("z"):
             zs = self.find(body, c.k["z"], line)
             if zs and not any(prefix(z, p) or z[0] == p[0] for z in zs for p in ps): return self.no(f"{x} is no part of {c.k['z']}", "part")
-        if ends or body.view is None and any(st["k"] == "dead" and st["l"] in {p[0] for p in ps} and st["s"][2] == line for bl in body.blocks for st in bl["st"]): return self.yes()      # (also if every way leaves before)
+        if ends or not dropped and any(st["k"] == "dead" and st["l"] in {p[0] for p in ps} and st["s"][2] == line for b, bl in enumerate(body.blocks) if b in body.real and body.sees((b, 0)) for st in bl["st"]): return self.yes()      # (also if every way leaves before: rustc's own end of the scope)
         if body.name in self.p.nested and any(p[0] == 1 for p in ps): return self.open("a captured variable")
         if any(st["k"] == "call" and not body.edges(at[0]) for at, st in steps(body, line)): return self.open("this line panics: what it drops isn't in rustc's code of the ways a program takes")
         if all(1 <= p[0] <= body.args for p in ps) and body.view is None and line != body.hi: return self.no(f"the parameter {x} ends with the function, on L{body.hi}", "scope")
         if not any(st["k"] == "dead" and st["l"] in {p[0] for p in ps} for bl in body.blocks for st in bl["st"]): return self.open(f"rustc's code has no end for {x}")
+        if body.view is not None and any(l > line for _, l in self.ways_end(body, ps, line)): return self.open("on this way its scope ends further down")
         rows = sorted({st["s"][2] for bl in body.blocks for st in bl["st"] if st["k"] == "dead" and st["l"] in {p[0] for p in ps}})
         return self.no(f"{x}'s scope ends on L{', L'.join(map(str, rows))}, not on L{line}", "scope")
+
+    def ways_end(self, body, ps, line):
+        """[(step, row)]: where the scope of ps ends on the ways shown."""
+        return [((b, i), l) for b in sorted(body.real) for i, st in enumerate(body.steps(b)) if st["k"] == "dead" and st["l"] in {p[0] for p in ps} and body.sees((b, i))
+                for l in ({l for l, _ in self.p.exits(body).get((b, i), ())} or {st["s"][2]})]
 
     def left(self, body, p, state):
         """Of a value in this state (see `Body.fates`): "all", "none", "part"
@@ -607,7 +613,7 @@ class Moves:
         x = x or c.k["x"]
         ps, ends, drops = self.ending(body, x, line)
         if not ps: return self.open(f"{x} is no variable here")
-        if not ends: return self.drop_scope(c.bare(x=x, z=""), body, line)
+        if not ends: return self.drop_scope(c.bare(x=x, z=""), body, line, True)
         l = self.local(body, ps)
         if "impl " in l["ety"]: return self.open("what the hidden type holds isn't written")
         if not ps[0][1] and not l["drop"]: return self.no(f"a `{kind_of(l['ety'])}` needs no drop", "drop")
@@ -830,7 +836,7 @@ class Moves:
 
     # -- what a line does --------------------------------------------------
     def reason_reads(self, c, body, line):
-        seen = False
+        seen = written = False
         for x in names(c.k["x"]):
             ps = self.find(body, x, line)
             if not ps: return self.open(f"{x} is no variable here")
@@ -840,7 +846,8 @@ class Moves:
                     if m == "mut" and "*" not in p[1] or m == "mut" and body.locals[p[0]]["ref"] != "shared": return self.no(f"{x} is lent mutably on L{line}", "act")
                     if m == "move" and any(prefix(q, p) for q in ps): return self.no(f"{x} moves on L{line}", "mode")
                     seen = True
-                if st.get("to") and any((prefix(tup(st["to"]), q) and "*" not in q[1][len(st["to"][1]):] or prefix(q, tup(st["to"]))) and any(s[0] == "init" for s in body.status(q).get(at, ())) for q in ps) and st["k"] in ("assign", "call"): return self.no(f"{x} is written on L{line}", "act")
+                if st.get("to") and any((prefix(tup(st["to"]), q) and "*" not in q[1][len(st["to"][1]):] or prefix(q, tup(st["to"]))) and any(s[0] == "init" for s in body.status(q).get(at, ())) for q in ps) and st["k"] in ("assign", "call"): written = x
+        if written and not (seen and c.k.get("also")): return self.no(f"{written} is written on L{line}", "act")
         return self.yes() if seen else self.open("rustc's code reads it nowhere on this line")
 
     def reason_calls(self, c, body, line):

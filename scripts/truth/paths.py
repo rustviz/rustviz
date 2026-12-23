@@ -109,7 +109,7 @@ def _next(J, A, c, body, line):
         return Answer(NO, f"{x} {DOES[want].replace('is ', 'isn’t ', 1) if want not in ('Moves', 'Gets') else {'Moves': 'doesn’t move', 'Gets': 'gets no new value'}[want]}" + (f" on L{l}" if l else ""), cause="act")
     if l is None and any(q in on for q, _ in moves.steps(body, line, False)): return Answer(OK)
     ways = until.after(body, at)
-    if not on & ways and l in (None, line):
+    if not on & ways and (l in (None, line) or any(a[0] <= line < k == l for a, _, k in body.lets)):
         # ("s is dropped", told of this very row)
         at = sorted(until.entering(J.p, body, line)) or at
         ways = until.after(body, at)

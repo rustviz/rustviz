@@ -141,7 +141,7 @@ def one(t, v, ctx):
     if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"), into=ctx.get("into"))
     if t == "OnlyTheReference": return q("reason", "onlyref", x=ctx.get("moved"))
     if t == "CantUseAfter": return q("state", "gonewhole" if v["whole"] else "gone", x=n("what"))
-    if t == "Reads": return q("reason", "reads", x=n("what"), only=v["only"])
+    if t == "Reads": return q("reason", "reads", x=n("what"), only=v["only"], also=v.get("also"))
     if t == "NotUsedAfter": return q("reason", "unused", x=n("what"))
     # ---- a value arrives
     if t == "Arrives": return q("move", "inside", v=v["inside"], y=n("to"), how="copied" if v["copied"] else "moves", t=v["noun"])
@@ -164,9 +164,10 @@ def one(t, v, ctx):
     if t == "KeepsBorrowed": return q("holder", "it", h=ctx.get("who"), of=several(v["what"]))
     if t == "HolderBorrows": ctx["who"], ctx["lent"] = n("who"), borrows(v["borrows"])["of"]; return q("holder", "has", h=n("who"), **borrows(v["borrows"]))
     if t == "ItBorrows": return q("holder", "it", h=n("who"), **borrows(v["borrows"]))
-    if t == "GetsNew": return q("move", "newvalue", y=n("what"), t=v["noun"])
+    if t == "GetsNew": ctx["anew"] = n("what"); return q("move", "newvalue", y=n("what"), t=v["noun"])
     if t == "Old":
         t, v = tagged(v)
+        if ctx.get("anew"): base, q = q, lambda *a, **k: base(*a, **{**k, "x": ctx["anew"]})      # ("p.a gets a new String. The old one …": of p.a, on p's mark too)
         return {"Dropped": lambda: q("drop", "old"), "IfAny": lambda: q("drop", "oldmaybe"), "Rest": lambda: q("drop", "oldrest"), "MovedOut": lambda: q("drop", "oldmoved", l=v["line"]),
                 "HadNone": lambda: q("drop", "oldmoved"), "PartsMoved": lambda: q("drop", "oldparts", parts=several(v["parts"])), "NoNeed": lambda: q("drop", "oldnone")}[t]()
     if t == "HoldsNow": return q("move", "now", y=n("what"), t=v["noun"], owns=v["owns"])

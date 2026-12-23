@@ -138,7 +138,10 @@ def on_jump(prog, body, loan, n):
     force = body.loans_before()
     past = body.view is not None and "Y" not in body.view and any(prog.src.clean.count("\n", 0, z - 1) + 1 == n for _, z in body.way.yes)      # (past a body, also an empty one)
     jumped = lambda a: past or any(re.search(r"\w", l) for l in prog.src.clean.split("\n")[a:n - 1])      # (rows with code between: else the borrow just ended one row up)
-    return any(p and r[1] < n <= s[0] and jumped(r[1]) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in prog.pairs(body))
+    pairs = prog.pairs(body)
+    # (`if c {⏎ r = &t;`: c's row keeps it for the other way, this way loses it.)
+    kept = {p for p, _, _, q, *_ in pairs if loan in force.get(q, ())}
+    return any(p and r[1] < n <= s[0] and (jumped(r[1]) or p in kept) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in pairs)
 
 
 def part_of(body, v, roots):
@@ -171,6 +174,10 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
     Answer, OK, NO, OPEN = A
     how = c.k["how"]
     points, split = J.p.points(body, line)
+    if not points and c.k["why"] == "gone":
+        # (`} else {`: all this row has on this way is the end of a scope.)
+        drops = [(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] in ("dead", "drop") and body.prog.ends_on(body, (b, i), line) and body.sees((b, i))]
+        points = [q for b, i in drops for q in ([(b, i + 1)] if i + 1 < len(body.steps(b)) else [(m, 0) for m in body.edges(b)])]
     if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
     force = body.loans_before()
     come = entering(J.p, body, line, c.k.get("strict"))

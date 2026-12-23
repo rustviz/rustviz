@@ -337,6 +337,13 @@ def unfold(prog, body, way):
     if key in body._unfolded: return body._unfolded[key]
     inside = lambda o, rs: any(a <= o < b for a, b in rs)
     kinds = {}
+    # (`1 => continue,`: an arm whose jump rustc writes at no place; the step that chooses the arm stands at its pattern.)
+    jumps = {}
+    for x in tests(prog.src):
+        if x.kind != "match": continue
+        for a in x.arms:
+            side = next((k for k, rs in (("Y", way.yes), ("N", way.no)) if tuple(a[3]) in [tuple(r) for r in rs]), None)
+            if side and re.fullmatch(r"\{?\s*(return|break|continue)\b[^;{}()]*;?\s*\}?,?\s*", prog.src.clean[a[3][0]:a[3][1]]): jumps[a[0]] = side
     def cls(at):
         st = body.steps(at[0])[at[1]]
         if st["k"] in STILL:
@@ -346,6 +353,7 @@ def unfold(prog, body, way):
             # (A name of the pattern comes into being: the test is made anew.)
             if st["k"] == "live" and way.test[0] <= o < way.test[1] and prog.src.offset(s[2], s[3]) <= way.test[1]: return "T"
             if st["k"] != "goto" or way.steps or s[0] != s[2]: return None
+            if o in jumps and s[:2] != s[2:4]: return jumps[o]
             return next((k for k, rs in (("Y", way.yes), ("N", way.no)) if any(a <= o and prog.src.offset(s[2], s[3]) <= b and (o, prog.src.offset(s[2], s[3])) != (b - 1, b) for a, b in rs)), None)
         if way.steps:
             if st["k"] == "call" and re.search("from_residual|residual_into_try_type", st["f"]) and tuple(st["s"][:4]) == way.steps: return "N"

@@ -194,7 +194,8 @@ class Program:
             seen.add(x)
             if at[1] >= len(body.steps(at[0])): todo += [((m, 0), away) for m in body.edges(at[0])]; continue
             st, k = body.steps(at[0])[at[1]], (at[0], at[1] + 1)
-            if st["k"] in ("dead", "drop"):
+            if st["k"] == "drop" and st["replace"]: pass      # (an old value goes: no scope ends)
+            elif st["k"] in ("dead", "drop"):
                 end = src.offset(st["s"][2], st["s"][3])
                 out[at].add((away[0] if away[0] and (away[1] < 0 or end <= away[1] + 1) else st["s"][2], away[2]))
             elif st["k"] not in ("nop", "live", "fake", "switch", "assert", "return", "unreachable"):
@@ -346,6 +347,19 @@ class Program:
             body._flow[key] = good
         got = [x for x in body._flow[key] if x[1][1] <= n and (n < x[4][1] or x[6])] or [x for x in body._flow[key] if x[1][0] <= n < x[4][1]]
         return sorted({x[2] or x[3] for x in got if body.sees(x[2] or x[3])})
+
+    def closing(self, body, n):
+        """A dot on the row that closes a loop may tell of the end of a pass, or
+        of what is behind the loop, ways out by a `break` too: the points of each."""
+        for x in fork.tests(self.src):
+            if x.kind not in ("for", "while", "loop") or not x.body or self.src.clean.count("\n", 0, x.body[1] - 1) + 1 != n: continue
+            within = lambda at: at is not None and x.at <= self.off(body, at) < x.body[1]
+            pairs = [p for p in self.pairs(body) if within(p[0])]
+            last = {(p[2] or p[3]) for p in pairs if p[6] and x.body[0] <= self.off(body, p[0])}
+            out = {(p[2] or p[3]) for p in pairs if not within(p[3]) and not p[5]} or {(p[2] or p[3]) for p in pairs if not within(p[3])}
+            for got in (last, out):
+                got = sorted(q for q in got if body.sees(q))
+                if got: yield got
 
     def pruned(self, body):
         """The body without the ways a constant test shuts (`if false { … }`), or None."""
@@ -753,7 +767,7 @@ class Judge:
             return "; ".join(sorted({word.get(s[0]) or "is partly moved out" for s in ss if not has(s)}))
         f = c.form
         # (What moved out is told of the ways a program takes, not of those only rustc follows.)
-        if f in ("partly", "gone", "moved") and real: never = real
+        if f in ("partly", "gone", "moved", "none") and real: never = real
         bare = all(has(s) for s in never)
         if f == "value":
             if not bare and not c.k.get("beside"):
@@ -908,7 +922,7 @@ class Judge:
                 here = lambda side: {(u.orig[p[0]], p[1]) for p in (until.entering(self.p, fork.view(u, side), line) if c.form == "ends" else self.p.points(fork.view(u, side), line)[0])}
                 a.both = b.v == OK and b.why != until.JUMP and bool(mine & theirs if mine or theirs else here(w.with_) & here(w.without)) and not self.own_ends(c, u, w, line) and not w.count
                 if c.kind in ("move", "drop") and not mine & theirs: a.both = False
-                if a.both and not c.paired and not getattr(c, "told", False) and not self.goes_on(c, w, line) and c.form not in ("back", "late"): a.also = True      # (see `only`)
+                if a.both and not c.paired and not getattr(c, "told", False) and not self.goes_on(c, w, line) and c.form not in ("back", "late", "ends"): a.also = True      # (see `only`)
             elif a.v == NO:
                 b = w.without and tell(c.bare(), fork.view(u, w.without))
                 a = Answer(NO, a.why + ("; it is true the other way round" if b and b.v == OK else ""), a.way, "condition" if b and b.v == OK else a.cause)
@@ -947,15 +961,21 @@ class Judge:
             u = fork.unfold(self.p, body, w)
             for side, word in ((w.with_, "with"), (w.without, "without")):
                 b = side and self.event(c.bare(), fork.view(u, side), line)
+                if b and b.v == NO and c.form == "now" and len(names(c.k.get("of"))) > 1:
+                    # ("Either way, a points to s1 or s2": on each side to one of them.)
+                    each = [self.event(c.bare(of=x), fork.view(u, side), line) for x in names(c.k["of"])]
+                    b = next((e for e in each if e.v == OK), None) or next((e for e in each if e.v == OPEN), None) or b
+                if b and b.v == NO and c.form == "ended" and b.cause == "until": continue      # (over already on this side: "not borrowed any more" is true there)
                 if b and (b.v == NO or "no way passes" in b.why): return Answer(NO, f"not {word} the condition: {b.why}", cause="condition")
         return a
 
     @staticmethod
     def only(parts):
-        """The claims of one sentence: if each holds without the condition too,
-        the condition says nothing."""
+        """The claims of one sentence: if each holds without the condition too, a
+        note says so. (No contradiction: the sentence is true, and whether its
+        condition adds something for a reader isn't rustc's to say.)"""
         if parts and all(a.v == OK and getattr(a, "also", False) for a in parts):
-            parts[0].v, parts[0].cause, parts[0].why = NO, "only", "true without this condition too"
+            parts[0].cause, parts[0].why = "only", "holds without this condition too"
 
     # -- a borrow told as an event ----------------------------------------
     def ends(self, c, body, line):
@@ -1052,6 +1072,10 @@ class Judge:
             flows = lambda r: not body.flows(r).isdisjoint(result)
             if any(flows(r) for p in ps for r in body.locals[p[0]]["regions"]): continue
             if any(flows(body.loans[l]["region"]) for l in loans_of(body, ps)): continue
+            # `out.push(x)`, `h.r = Some(x)`: it leaves in what another parameter points to.
+            mine = {p[0] for p in ps}
+            others = {r for i in range(1, body.args + 1) if i not in mine and (body.locals[i]["ety"].startswith("&mut ") or "<" in body.locals[i]["ety"]) for r in body.locals[i]["regions"]}
+            if not ref and c.said == "GoesOnInCaller" and any(not body.flows(r).isdisjoint(others) for r in {r for p in ps for r in body.locals[p[0]]["regions"]} | {body.loans[l]["region"] for l in loans_of(body, ps)}): continue
             return Answer(NO, f"by the types, nothing of {x} is in the result", cause="holder") if result or "impl" not in t else Answer(OPEN, "what the result holds isn't written in its type")
         return Answer(OK)
 
@@ -1214,6 +1238,12 @@ class Judge:
             return Answer(OPEN, f"several ways lead from L{lane[0]} to L{lane[1]}, and it isn't true of all" if got else f"rustc's code has no way of its own from L{lane[0]} to L{lane[1]}")
         a = self.at_points(c, body, line)
         row = c.k.get("rows")
+        if not row and (a.v == NO or a.why.startswith("no way passes here")):
+            for ways in self.p.closing(body, line):
+                c.k["way"] = ways
+                b = self.at_points(c, body, line)
+                del c.k["way"]
+                if b.v == OK: return b
         if a.v == NO and row and c.kind not in ("path",) and c.form != "never":
             # (The line leads from its first row to its last: what turns off between isn't on it.)
             got = []
