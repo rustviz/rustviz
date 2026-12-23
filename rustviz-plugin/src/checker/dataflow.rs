@@ -183,7 +183,16 @@ pub(super) fn analyze<'tcx>(
         // domain (it asserts that shared dereferences have no tracked loan).
         if !l.tracked { return BTreeSet::new(); }
         let q = p.raw[l.place];
+        // The one shared dereference tracked by BorrowSet is the
+        // compiler's reference to a thread-local. Comparing an access to
+        // that reference itself with a loan of its pointee is outside
+        // places_conflict's domain too. Copying it cannot touch the
+        // thread-local. Compare all actual accesses to the pointee.
+        let decl = &b.local_decls[q.local];
+        let tls = decl.is_ref_to_thread_local() && matches!(decl.ty.kind(), ty::Ref(_, _, mir::Mutability::Not))
+            && q.projection.first() == Some(&mir::ProjectionElem::Deref);
         family[q.local.index()].iter().copied().filter(|&s|
+            (!tls || !p.raw[s].projection.is_empty()) &&
             places_conflict(tcx, b, q, p.raw[s], PlaceConflictBias::Overlap)
         ).collect()
     }).collect();

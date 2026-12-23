@@ -375,3 +375,27 @@ fn the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins() {
         assert_eq!(t.source.case(&t.source.sites[call].arms,3),Some(Case::When { test:"b".into(),yes:true }));
     });
 }
+
+#[test]
+fn thread_local_access_and_synthetic_suspend_fields() {
+    let found = std::sync::Mutex::new((false,false));
+    debate("synthetic", |t| {
+        for b in &t.borrows {
+            let s = &t.vars[b.place];
+            if b.tracked && t.vars[s.root()].label == "TEXT" {
+                assert!(!t.flow.conflicts(s.root(),b.id));
+                assert!(t.flow.conflicts(b.place,b.id));
+                found.lock().unwrap().0 = true;
+            }
+        }
+        for s in &t.saved {
+            assert_eq!(s.suspension, Suspension::Yield);
+            assert_ne!(s.origin, SavedOrigin::Unknown);
+            if s.origin == SavedOrigin::DropFlag {
+                assert!(s.place.is_none());
+                found.lock().unwrap().1 = true;
+            }
+        }
+    });
+    assert_eq!(*found.lock().unwrap(), (true,true));
+}

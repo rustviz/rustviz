@@ -56,7 +56,9 @@ impl Inventory {
         for d in t.destruction.values() { self.one(&format!("drop.{:?}",d.frequency)); }
         for s in &t.saved {
             self.one("saved");
-            if s.at.is_none() || s.place.is_none() {
+            self.one(&format!("saved.{:?}",s.origin));
+            self.one(&format!("suspend.{:?}",s.suspension));
+            if s.suspension == Suspension::Unknown || s.origin == SavedOrigin::Unknown {
                 self.unknown.push((t.name.clone(),format!("saved field {} of variant {}",s.field,s.variant)));
             }
         }

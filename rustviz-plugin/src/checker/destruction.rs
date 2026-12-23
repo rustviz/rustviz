@@ -18,8 +18,17 @@ pub(crate) struct Destruction {
     pub blocks: Vec<usize>,
 }
 
+/// Drop elaboration precedes StateTransform. Its drop flags and futures
+/// can be live across suspension even though no such local was borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum SavedOrigin { Local, DropFlag, DropFuture, Unknown }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Suspension { Yield, AsyncDrop, Unknown }
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Saved {
+    pub origin: SavedOrigin,
+    pub suspension: Suspension,
     pub variant: usize,
     pub field: usize,
     pub at: Option<Point>,
@@ -81,11 +90,25 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
     if let Some(layout) = lowered.coroutine_layout_raw() {
         for (variant,fields) in layout.variant_fields.iter_enumerated() {
             let info = layout.variant_source_info[variant];
+            let at = suspends.get(&info.scope.index()).and_then(|&loc| g.id(loc));
+            let base = saved.len();
             for &field in fields {
-                let place = locals.get(&layout.field_tys[field].source_info.scope.index()).copied();
-                let at = suspends.get(&info.scope.index()).and_then(|&loc| g.id(loc));
-                saved.push(Saved { variant: variant.index(), field: field.index(), at, place,
+                let decl = &layout.field_tys[field];
+                let place = locals.get(&decl.source_info.scope.index()).copied();
+                let origin = if place.is_some() { SavedOrigin::Local }
+                    else if decl.ty.is_bool() { SavedOrigin::DropFlag }
+                    else if matches!(decl.ty.kind(), ty::Alias(a)
+                        if tcx.lang_items().async_drop_in_place_fn().is_some_and(|f| Some(f) == tcx.opt_parent(a.kind.def_id()))) {
+                        SavedOrigin::DropFuture
+                    } else { SavedOrigin::Unknown };
+                let suspension = if at.is_some() { Suspension::Yield } else { Suspension::Unknown };
+                saved.push(Saved { origin, suspension, variant: variant.index(), field: field.index(), at, place,
                     name: layout.field_names[field].map(|n| n.to_string()), row: tcx.row_of(info.span.source_callsite()).0 });
+            }
+            // expand_async_drops inserts Yield points after borrow
+            // checking. They suspend with the drop future in the layout.
+            if at.is_none() && saved[base..].iter().any(|s| s.origin == SavedOrigin::DropFuture) {
+                for s in &mut saved[base..] { s.suspension = Suspension::AsyncDrop; }
             }
         }
     }
