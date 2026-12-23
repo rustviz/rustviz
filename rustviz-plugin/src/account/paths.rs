@@ -574,13 +574,12 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn arms_on(&self, at: Location, to: BasicBlock) -> Vec<SourceArm> {
         self.steps(at, Some(to.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
     }
-    /// Some code of this row runs on a way to this arm: a guard above it.
-    pub(super) fn runs_before(&self, row: usize, own: SourceArm) -> bool {
-        let backs: Vec<Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
-        let entries: Vec<Location> = self.facts.switches.iter().filter(|s| s.branch == Some(own.branch) && s.arm == Some(own.index)).map(|s| s.edge.successor.start_location()).collect();
-        let tests: Vec<Location> = self.facts.switches.iter().filter(|s| s.branch == Some(own.branch)).map(|s| s.edge.switch).collect();
-        self.points.get(&row).into_iter().flatten().filter(|l| !tests.contains(l) && tests.iter().any(|t| self.goes_on((*t, None), **l, &backs)))
-            .any(|l| entries.iter().any(|e| self.goes_on((*l, None), *e, &backs)))
+    /// A guard of the match stands on this row: other ways than its arm's can
+    /// have run it.
+    pub(super) fn guard_on(&self, branch: HirId, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        matches!(self.tcx.hir_node(branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, _) if arms.iter().filter_map(|a| a.guard)
+            .any(|g| (self.tcx.row_of(g.span.source_callsite()).0..=self.tcx.end_row_of(g.span.source_callsite()).0).contains(&row))))
     }
     /// The nearest place before this one on its only way here that fits.
     pub(super) fn before(&self, from: super::ways::Spot, fits: &mut dyn FnMut(&super::ways::Spot) -> bool) -> Option<super::ways::Spot> {
@@ -763,5 +762,3 @@ impl<'h> rustc_hir::intravisit::Visitor<'h> for Jumps {
         rustc_hir::intravisit::walk_expr(self, e);
     }
 }
-/// One arm of a branch.
-pub(super) fn arm(branch: HirId, index: usize) -> SourceArm { SourceArm { branch, index } }

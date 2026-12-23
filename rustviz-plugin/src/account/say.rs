@@ -696,6 +696,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let v = *last.iter().find(|v| here.iter().any(|i| i.ev.place.as_ref().is_some_and(|p| p.local == **v) && !matches!(i.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }))).or(last.first())?;
         Some((v, self.fate(v, e, Some(l))?))
     }
+    /// These ends of one loan have one reason.
+    pub(super) fn same_end(&self, all: &[&Event<'_>]) -> bool {
+        let why = |e: &Event<'_>| match e.ev.fact { Fact::BorrowEnd { loan, .. } => self.loan(loan).and_then(|l| self.ending_by(e, l)), _ => None };
+        let first = why(all[0]);
+        first.is_some() && all.iter().all(|e| why(e) == first)
+    }
     fn fate(&self, v: rustc_middle::mir::Local, e: &Event<'_>, l: Option<&LoanInfo>) -> Option<Fate> {
         if !self.exists_at(v, e.ev) { return Some(Fate::Elsewhere); }
         let at = e.ev.occurrence.at;
@@ -1546,6 +1552,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         let strong = !strong.is_empty();
         let how = if strong { How::Mutable } else { How::Shared };
+        // The rows the line goes on over, on its own way; and the first of them
+        // behind which nothing of the borrow is left.
+        let here = spot.1.map_or(spot.0, |b| b.start_location());
+        let backs: Vec<Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs))?))).collect();
+        let over = further.iter().find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) }).map(|r| r.0);
         // On a row of the closure that holds it, the closure's code runs.
         if let [one] = live[..] {
             if let Some((from, to)) = self.captured_in(infos[one]) {
@@ -1569,7 +1581,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // The line goes on over further rows, and who keeps the borrow is
                 // a set at each of them. Whoever is in all of them says it.
                 let mut rows: Vec<(usize, Vec<Name>)> = vec![(row, names.clone())];
-                for (r, at) in self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.last()?))) {
+                for (r, at) in further.iter().copied() {
                     let Some(s) = self.next_of((at, None)).first().map(|l| (*l, None)) else { continue };
                     if !live.iter().any(|i| self.in_force(infos[*i].loan, s)) { continue; }
                     let mut there: Vec<Name> = self.holders_of(&ids, p.local, s).iter().map(|v| self.root(v)).collect();
@@ -1600,14 +1612,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         };
         // The variables whose last uses end it, if that is all there is to it.
         let last: Vec<Name> = last.filter(|l| l.iter().all(|v| self.exists(*v, spot.0, spot.1.map(|b| b.start_location())))).into_iter().flatten().map(|v| self.var(v)).collect();
-        let during = match (ends.len(), ends.first().copied().flatten().and_then(|(r, on)| Some((self.line(r)?, on)))) {
+        let during = match over.and_then(|r| self.line(r)) { Some(n) => While::Line(n), None => match (ends.len(), ends.first().copied().flatten().and_then(|(r, on)| Some((self.line(r)?, on)))) {
             (1, Some((n, false))) => While::Line(n),
             (1, Some((n, true))) => While::LoopOn(n),
             _ if matches!(&names[..], [n] if n.text == "the loop") => While::Loop,
             _ if last.is_empty() && dropped.len() == 1 => While::Dropped(self.var(*dropped.first()?)),
             _ if last.is_empty() => While::Open,
             _ => While::Used(Names::One(last)),
-        };
+        } };
         Some(Some(first.into_iter().chain([Claim::Restricted { what: x, during, limits, either }]).collect()))
     }
 

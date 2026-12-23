@@ -35,30 +35,23 @@ impl Account<'_, '_> {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
         // A borrow that ends on every way over the row, on each for its own
-        // reason, ends once.
-        for i in 0..groups.len() {
-            let Some((Said::End { how, of, when: When::Every, .. }, _)) = groups.get(i) else { continue };
-            let (how, of) = (*how, of.clone());
-            let same = |s: &Said| matches!(s, Said::End { how: h, of: o, when: When::Every, .. } if *h == how && *o == of);
-            if groups.iter().filter(|g| same(&g.0)).count() < 2 { continue; }
-            // (Of one loan, and no way has two of its ends.)
-            let loans: std::collections::BTreeSet<usize> = groups.iter().filter(|g| same(&g.0)).flat_map(|g| &g.1).filter_map(|e| match e.ev.fact { Fact::BorrowEnd { loan, .. } => Some(loan), _ => None }).collect();
-            if loans.len() != 1 || groups.iter().filter(|g| same(&g.0)).any(|g| self.heading(&g.1, line).as_deref() == Some("")) { continue; }
-            let all: Vec<&Event<'_>> = groups.iter().filter(|g| same(&g.0)).flat_map(|g| g.1.iter().copied()).collect();
-            if self.heading(&all, line).as_deref() != Some("") { continue; }
-            let whys: Vec<_> = groups.iter().filter(|g| same(&g.0)).map(|g| match &g.0 { Said::End { why, .. } => why.clone(), _ => None }).collect();
-            let why = whys[0].clone().filter(|w| whys.iter().all(|o| o.as_ref() == Some(w)));
-            groups[i] = (Said::End { why, how, of: of.clone(), still: vec![], when: When::Every }, all);
-            let mut n = 0;
-            groups.retain(|g| { n += 1; n <= i + 1 || !same(&g.0) });
+        // reason, ends here whatever way is taken, on each of the marks.
+        let mut everywhere = vec![false; groups.len()];
+        for (i, (s, es)) in groups.iter_mut().enumerate() {
+            let (Said::End { why, still, when: When::Every, .. }, Fact::BorrowEnd { loan, .. }) = (s, &es[0].ev.fact) else { continue };
+            if !es.iter().all(|e| matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)) || self.heading(es, line).as_deref() == Some("") { continue; }
+            let all: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == es[0].row && matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)).collect();
+            if all.len() < 2 || self.heading(&all, line).as_deref() != Some("") { continue; }
+            if !self.same_end(&all) { *why = None; still.clear(); }
+            everywhere[i] = true;
         }
         let mut told: Vec<(String, Said)> = vec![];
-        for (s, es) in groups {
+        for ((s, es), everywhere) in groups.into_iter().zip(everywhere) {
             if es.iter().all(|e| self.never_comes(e)) {
                 if !told.iter().any(|t| t.1 == Claim::WayNeverRuns.into()) { told.push((String::new(), Claim::WayNeverRuns.into())); }
                 continue;
             }
-            let Some(mut head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            let Some(mut head) = (if everywhere { Some(String::new()) } else { self.heading(&es, line) }) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
             if let Said::End { when, .. } = &mut s {
@@ -502,7 +495,7 @@ impl Account<'_, '_> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
         let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
-        let tested = rows.iter().any(|r| self.runs_before(*r, super::paths::arm(branch, own.index)));
+        let tested = rows.iter().any(|r| self.guard_on(branch, *r));
         let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
         Some(Claim::Skips { from: a, to: b, tested })
     }
