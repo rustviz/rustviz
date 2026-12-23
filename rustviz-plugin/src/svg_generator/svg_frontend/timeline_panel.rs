@@ -391,18 +391,7 @@ impl DotLayer {
         // (The first glyph at a spot, if two share one.)
         let glyph_of: BTreeMap<(u64, i64, i64), &PaintedGlyph> = glyphs.iter().rev().map(|g| ((g.hash, g.x, g.y), g)).collect();
         let mut icons: BTreeMap<(i64, bool), String> = BTreeMap::new();
-        for mut dot in dots {
-            // Two calls sharing a glyph can be registered in borrow-kind
-            // order. Keep the operation IDs paired with the physical mark,
-            // but read their statements in MIR order (test before arm).
-            if dot.call && !dot.event && dot.lines.len() > 1
-                && dot.lines.len() == dot.operation_ids.len() && dot.lines.iter().all(|(l, _)| l.is_none()) {
-                if let Some(mut order) = dot.operation_ids.iter().enumerate()
-                    .map(|(i, id)| Some((ctx.arrows.exec.get(id)?.exec?, i))).collect::<Option<Vec<_>>>() {
-                    order.sort();
-                    dot.lines = order.into_iter().map(|(_, i)| dot.lines[i].clone()).collect();
-                }
-            }
+        for dot in dots {
             let spot = (dot.hash, dot.x, dot.y);
             match glyph_of.get(&spot) {
                 Some(glyph) if dot.call && !dot.event => icons.entry((glyph.owner_key, glyph.is_member)).or_default()
@@ -1308,33 +1297,14 @@ pub(crate) struct ArrowPass {
     bundles: Bundles,
     /// D59: the given arrows' probes, row by row (`ArrowBudget`).
     budget: std::cell::RefCell<Option<ArrowBudget>>,
-    /// A given arrow's title from its model record.
-    titles: BTreeMap<usize, String>,
-    /// tr3: a given call icon's title from its model record.
-    call_titles: BTreeMap<usize, String>,
-    call_claims: BTreeMap<usize, String>,
-    /// gd1: a given call's effect on its reference argument and destination.
-    reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
-    call_store_notes: BTreeMap<usize, String>,
     /// D43: what the logo of a given arrow out of a call says of calls into it.
     logo_notes: BTreeMap<usize, Vec<super::statement::LogoNote>>,
-    /// Loan id(s) of each given release arrow (`Arrow::Release`).
-    loans: BTreeMap<usize, Vec<usize>>,
-    /// Whether a given release arrow's holder definitely holds the released loan.
-    named_ends: BTreeMap<usize, bool>,
     /// A given arrow's end on a dot that isn't on its row's line: that dot's y.
     end_ys: BTreeMap<(usize, u64), i64>,
-    /// Book c10_06: an arrow to the caller's sub-row on its row, where its
-    /// arm and another return on one line (`single::one_line_arm_returns`).
-    arm_tracks: BTreeMap<usize, i64>,
     /// The lane x's each column draws (its own and its arms').
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     /// Task A: a given arrow's identity attributes, by event id.
     identity: BTreeMap<usize, Identity>,
-    /// G3: a given release arrow's path qualifier, by event id.
-    paths: BTreeMap<usize, String>,
-    /// nrfix5: where each given arrow runs (`InstanceKey`), by event id.
-    exec: BTreeMap<usize, InstanceKey>,
     /// nrfix5: the painter's dots by row, `(column hash, x)`, for `row_order`.
     row_dots: BTreeMap<usize, Vec<(u64, i64)>>,
     /// d46r1: the marks of statements whose subject has no column and
@@ -1484,19 +1454,9 @@ pub(super) fn render_given_arrows(
     registry: &Handlebars,
     events: Vec<(usize, GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
-    titles: BTreeMap<usize, String>,
-    call_titles: BTreeMap<usize, String>,
-    call_claims: BTreeMap<usize, String>,
-    reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
-    call_store_notes: BTreeMap<usize, String>,
     logo_notes: BTreeMap<usize, Vec<super::statement::LogoNote>>,
-    instances: &BTreeMap<usize, InstanceKey>,
-    loans: BTreeMap<usize, Vec<usize>>,
-    named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
-    arm_tracks: BTreeMap<usize, i64>,
     identities: BTreeMap<usize, Identity>,
-    paths: BTreeMap<usize, String>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     marks: PaintedMarks,
     width: i32,
@@ -1538,20 +1498,10 @@ pub(super) fn render_given_arrows(
         ends,
         bundles,
         budget: std::cell::RefCell::new(None),
-        titles,
-        call_titles,
-        call_claims,
-        reference_arguments,
-        call_store_notes,
         logo_notes,
-        loans,
-        named_ends,
         end_ys,
-        arm_tracks,
         lanes,
         identity: identities,
-        paths,
-        exec: instances.clone(),
         row_dots,
         own_marks,
     };
@@ -1612,8 +1562,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
         ends,
         bundles,
         end_ys: planned.end_ys,
-        arm_tracks: planned.arm_tracks,
-        exec: planned.instances,
         row_dots: row_dots_map,
         ..ArrowPass::default()
     };
@@ -2191,7 +2139,7 @@ fn arrow_order_of(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> i64 {
     let rows_of = |x: &GivenArrow| arrows.bundle_members(x.id()).map_or(1, |(_, m)| m.len().div_ceil(2));
     let order = line_map.get(&row)
         .and_then(|evs| {
-            let before: Vec<&GivenArrow> = row_order(row, evs, arrows).into_iter().filter(|x| !later_instance(x) && (at(x) || tracked(x))).collect();
+            let before: Vec<&GivenArrow> = row_order(evs).into_iter().filter(|x| !later_instance(x) && (at(x) || tracked(x))).collect();
             let k = before.iter().position(|x| at(x))?;
             Some(before[..k].iter().map(|x| rows_of(x)).sum::<usize>())
         })
@@ -2203,34 +2151,8 @@ fn arrow_order_of(row: usize, ev: &GivenArrow, arrows: &ArrowPass) -> i64 {
     }
 }
 
-fn row_order<'a>(row: usize, evs: &'a [GivenArrow], arrows: &ArrowPass) -> Vec<&'a GivenArrow> {
-    let mut out: Vec<&GivenArrow> = evs.iter().collect();
-    let exec = |x: &GivenArrow| arrows.exec.get(&x.id()).and_then(|k| Some((k.body, k.exec?)));
-    let column = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
-    let ends = |x: &GivenArrow| { let (f, t) = x.endpoints(); (column(f), column(t)) };
-    let x = |id: usize, hash: u64| arrows.ends.get(&(id, hash)).map(|c| c.x_val);
-    let one_way = |first: &GivenArrow, (p, q): (u64, u64), second: &GivenArrow, r: u64| {
-        let (Some(xp), Some(xq), Some(xq2), Some(xr)) = (x(first.id(), p), x(first.id(), q), x(second.id(), q), x(second.id(), r)) else { return false };
-        let clear = |a: i64, b: i64| !arrows.row_dots.get(&row).is_some_and(|dots| dots.iter()
-            .any(|&(h, x)| h != p && h != q && h != r && x > a.min(b) && x < a.max(b)));
-        xq == xq2 && (xp < xq && xq < xr || xp > xq && xq > xr) && clear(xp, xq) && clear(xq, xr)
-    };
-    let earlier = |a: &GivenArrow, b: &GivenArrow| {
-        let ((Some(af), Some(at)), (Some(bf), Some(bt))) = (ends(a), ends(b)) else { return false };
-        let chained = at == bf && af != bt && one_way(a, (af, at), b, bt) || bt == af && bf != at && one_way(b, (bf, bt), a, at);
-        chained && af != at && bf != bt && matches!((exec(a), exec(b)), (Some((ab, ae)), Some((bb, be))) if ab == bb && be < ae)
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for j in 1..out.len() {
-            if let Some(i) = (0..j).find(|&i| earlier(out[i], out[j])) {
-                out.swap(i, j);
-                changed = true;
-            }
-        }
-    }
-    out
+fn row_order(evs: &[GivenArrow]) -> Vec<&GivenArrow> {
+    evs.iter().collect()
 }
 
 /// `#624`: a row whose arrows (ignoring in-dot call-reference icons) are
@@ -2352,63 +2274,14 @@ fn render_generic_arrow(
     if arrow_is_undrawn(arrow, from, to) {
         return;
     }
-    let option_ref = matches!(arrow, GivenArrow::StaticBorrow { via: Some(_), .. } | GivenArrow::MutableBorrow { via: Some(_), .. })
-        && to.extract_rap().is_some_and(|rap| option_ref_copy(visualization_data, rap.hash(), rap.name(), Some(*line_number)).is_some());
     let id = arrow.id();
-    let mut title = match arrow {
-        GivenArrow::StaticDie { of_ref_var, .. } | GivenArrow::MutableDie { of_ref_var, .. } => {
-            let table = &visualization_data.state_table;
-            let lookup = |id| table.loan(*visualization_data.fn_source_lines.get(from.hash())?, id);
-            let given_ids = ctx.arrows.loans.get(&id).cloned();
-            let ids = given_ids.as_deref().unwrap_or_default();
-            let loan = match ids { [loan] => lookup(*loan), _ => None };
-            let kind_of = |id| lookup(id).and_then(hover_messages::loan_kind_word);
-            let kind = ids.first().and_then(|id| kind_of(*id)).filter(|k| ids.iter().all(|id| kind_of(*id) == Some(*k)));
-            let endpoint_places = |endpoint: &ResourceTy| endpoint.extract_rap()
-                .and_then(|rap| visualization_data.fn_source_lines.get(rap.hash()).map(|start|
-                    visualization_data.places(start.body, rap))).unwrap_or_default();
-            let from_places = endpoint_places(from);
-            let to_places = endpoint_places(to);
-            let named_end = ctx.arrows.named_ends.get(&id).copied();
-            if named_end == Some(false) {
-                let mut t = hover_messages::arrow_end_title(from, to, *of_ref_var, None, kind,
-                    None, Some(false), &from_places, &to_places);
-                if !*of_ref_var && loan.is_some_and(|l| l.runs && to_places.iter().any(|p| l.whole.contains(p))) {
-                    let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
-                    t.push_str(&format!(". Ending the borrow doesn't move the {value}"));
-                }
-                t
-            } else {
-                hover_messages::arrow_end_title(from, to, *of_ref_var, loan, kind,
-                    None, named_end, &from_places, &to_places)
-            }
-        }
-        _ => hover_messages::arrow_full_title(arrow, from, to, option_ref),
-    };
-    if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
-    // (G3: the release's path, in place of a bare "On this path".)
-    if let Some(words) = ctx.arrows.paths.get(&id).cloned() {
-        let bare = title.strip_prefix("On this path, ").unwrap_or(&title);
-        // (bkfix2 9: no words, a holder that exists only on the path its
-        // loan was taken on: no "On this path" either.)
-        title = if words.is_empty() {
-            let mut c = bare.chars();
-            c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-        } else { format!("{words}: {bare}") };
-    }
-    let involved = || [from.extract_rap(), to.extract_rap()].into_iter().flatten();
-    let unreachable = involved().find_map(|rap| unreachable_binding(visualization_data, rap));
-    if let Some(checked) = unreachable {
-        title = unreachable_title(checked, &title);
-    }
-
     let event_name = rv_attrs::given_arrow_event_name(arrow);
     // order of points is to -> from
     let mut data = ArrowData {
         coordinates: Vec::new(),
         coordinates_hbs: String::new(),
         head_points: String::new(),
-        title: title,
+        title: String::new(),
         rv: ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(event_name)
             .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
             .identity(&ctx.arrows.arrow_identity(id))),
@@ -2509,64 +2382,10 @@ fn render_generic_arrow(
         | (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(function)), GivenArrow::PassByMutableReference { .. }) => {
             let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
 
-            let given_effect = ctx.arrows.reference_arguments.get(&id).cloned();
-            let effect = given_effect.as_ref().map(|(e, _)| *e);
-            let given = ctx.arrows.call_titles.get(&id).cloned();
-            let mut clauses = match given {
-                Some(g) => vec![super::statement::Clause::new(g)],
-                None => hover_messages::arrow_call_title_clauses(arrow, function, from_variable, false),
-            };
-            if let Some(note) = ctx.arrows.call_store_notes.get(&id).cloned() {
-                clauses.push(super::statement::Clause::new(note));
-            }
-            if let Some(effect) = effect {
-                let destination = given_effect.as_ref().and_then(|(_, d)| d.as_deref());
-                let mut part = hover_messages::mem_transfer(effect, destination).to_owned();
-                if let Some(destination) = destination {
-                    part.push_str(destination);
-                    part.push('.');
-                }
-                clauses.push(super::statement::Clause::new(part));
-            }
-            // Choose the closure's call description before appending
-            // its statements, including a successful `?` argument.
-            if function.name == from_variable.name().as_str() {
-                let mutable = matches!(arrow, GivenArrow::PassByMutableReference { .. });
-                clauses = vec![super::statement::Clause::new(format!(
-                    "{n} is called here. The call {} {n} through a {} reference",
-                    if mutable { "may read or write" } else { "may read" },
-                    if mutable { "mutable" } else { "shared" },
-                    n = styled_name_html(&function.name),
-                ))];
-            }
-            if let (Some(token), Some(main)) = (ctx.arrows.call_claims.get(&id), clauses.first_mut()) {
-                main.tokens.0.push(token.clone());
-            }
-            if let Some(notes) = ctx.arrows.logo_notes.get(&id).cloned() {
-                for note in notes {
-                    let mut clause = super::statement::Clause::new(note.text);
-                    clause.tokens = super::statement::StmtTokens(note.tokens);
-                    clauses.push(clause);
-                }
-            }
-            if let Some(checked) = unreachable {
-                let raw = super::statement::render_clauses(&clauses);
-                clauses = vec![super::statement::Clause::new(unreachable_title(checked, &raw))];
-            }
             if dots.lanes.recording || dots.lanes.probing {
                 return;
             }
-
-            let mut stmt = super::statement::Statement::from_clauses(clauses, super::statement::StmtKind::Plain);
-            if let Some(words) = ctx.arrows.paths.get(&id).cloned()
-                .filter(|w| w.starts_with("If ") && !stmt.clauses.first().is_some_and(|c| c.text.starts_with("If "))) {
-                let plain = super::statement::strip_html_spans(&words);
-                stmt.qualifiers.push(super::statement::PathQualifier::phrase(words, plain, false));
-            } else if let Some(words) = ctx.arrows.paths.get(&id).cloned().filter(|w| w.starts_with("On ")) {
-                // (txfix25 C094: the arm a call's argument was made on.)
-                let plain = super::statement::strip_html_spans(&words);
-                stmt.qualifiers.push(super::statement::PathQualifier::branch_on(words, plain, false));
-            }
+            let stmt = super::statement::Statement::from_clauses(Vec::new(), super::statement::StmtKind::Plain);
             dots.add_call(
                 from_variable.hash().to_owned() as u64,
                 from_timeline.x_val,
@@ -2745,7 +2564,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             bot_v1.0, bot_v1.1, bot_v2.0, bot_v2.1, bot_v3.0, bot_v3.1,
-            title = super::statement::serialize_plain(&title),
+            title = "",
             rv = rv,
             polyline_pts = polyline_pts,
         );
@@ -2760,15 +2579,6 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         } else {
             output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
         }
-}
-
-/// Both kinds of return arrows can carry the producing occurrence's path.
-fn qualified_return_title(ctx: &RenderCtx, id: usize, title: String) -> String {
-    match ctx.arrows.paths.get(&id).filter(|w| (w.starts_with("If ") || w.starts_with("On "))
-        && !title.starts_with("If ") && !title.starts_with("On ")) {
-        Some(words) => format!("{words}: {title}"),
-        None => title,
-    }
 }
 
 /// `render_arrow` for a call's result handed to the caller (#783): the
@@ -2788,37 +2598,6 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
         let source_x = logo_x + 16.0;
         let head_end_y = row_y - 5.0;
         let tip: f64 = 12.75;
-        let styled_fn = styled_name_html(&f.name);
-        let last = f.name.rsplit("::").next().unwrap_or(&f.name);
-        let named_call = !last.starts_with(|c: char| c.is_uppercase()) && !f.name.ends_with('!');
-        let mut title = if f.mir_result && matches!(arrow, GivenArrow::Copy { .. }) {
-            let inside = match arrow {
-                GivenArrow::Copy { into_ctor: Some(name), .. } => Some(hover_messages::ctor_value_phrase(name)),
-                _ => None,
-            };
-            let result = hover_messages::function_result_value(f);
-            match inside {
-                Some(value) => format!("The caller receives {value} holding {result}"),
-                None => format!("The caller receives {result}"),
-            }
-        } else if f.callable_result && matches!(arrow, GivenArrow::Move { .. }) {
-            hover_messages::arrow_callable_result(f, "the caller")
-        } else { hover_messages::arrow_fn_return_title(matches!(arrow, GivenArrow::Copy { .. }), named_call, &styled_fn, f) };
-        if f.callable_result {
-            let alt = match arrow {
-                GivenArrow::Move { break_alt, .. } | GivenArrow::Copy { break_alt, .. } => break_alt.as_ref(),
-                _ => None,
-            };
-            if let Some(alt) = alt {
-                if let Some(skipped) = hover_messages::skipped_break_alt(alt) {
-                    title = skipped;
-                } else {
-                    title.push_str(&hover_messages::break_alt_if_suffix(alt));
-                }
-            }
-        }
-        if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
-        title = qualified_return_title(ctx, id, title);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
             .identity(&ctx.arrows.arrow_identity(id)));
@@ -2828,7 +2607,7 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
-            title = super::statement::serialize_plain(&title),
+            title = "",
         );
         let logo = FunctionLogoData {
             x: logo_x as i64,
@@ -2882,7 +2661,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         }
         let vertical_line: f64 = leg / 2.0;
         let track = ctx.arrows.given_track(*id)
-            .map_or_else(|| ctx.arrows.arm_tracks.get(id).copied().unwrap_or(0), |(track, _)| track);
+            .map_or(0, |(track, _)| track);
         let track = corner.map_or(track, |c| c.1);
         let track_y = cy + (track * LANE_STEP) as f64;
         bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
@@ -2902,41 +2681,6 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         let head_v2 = (bend_x, head_end_y - arrow_tip_protrusion);
         let head_v3 = (bend_x + 6.0, head_end_y);
 
-        let ptc = rap.points_to_copy();
-        let message: Box<dyn Fn(&String) -> String> = match arrow {
-            GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::StaticRef(_)), .. } =>
-                Box::new(hover_messages::event_dot_copy_ref_to_caller),
-            GivenArrow::Copy { .. } => Box::new(hover_messages::event_dot_copy_to_caller),
-            GivenArrow::Move { from: ResourceTy::Value(ResourceAccessPoint::MutRef(_)), .. } =>
-                Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, ptc, true)),
-            _ => { let v = rap.holds_value(); Box::new(move |name: &String| hover_messages::event_dot_move_to_caller(name, v)) }
-        };
-        let title = match arrow {
-            GivenArrow::Move { carried_with: Some((parent, _)), .. } =>
-                hover_messages::event_dot_copy_field_returned(rap.name(), parent),
-            GivenArrow::Move { via_try: Some(kind), .. } =>
-                hover_messages::event_dot_move_into_try(rap.name(), Some("the caller"), *kind, rap.holds_value(), false),
-            _ => message(&rap.name().to_string()),
-        };
-
-        let alt = match arrow {
-            GivenArrow::Move { break_alt, .. } | GivenArrow::Copy { break_alt, .. } => break_alt.as_ref(),
-            _ => None,
-        };
-        let title = if let Some(skipped) = alt.and_then(hover_messages::skipped_break_alt) {
-            skipped
-        } else {
-            let mut title = title;
-            if let Some(alt) = alt { title.push_str(&hover_messages::break_alt_if_suffix(alt)); }
-            title
-        };
-        let title = ctx.arrows.titles.get(id).cloned().unwrap_or(title);
-        // (txfix27 C015/C100: a return from the right side of `&&`/`||`,
-        // `e && l`, happens only where the left side lets it run, MIR
-        // `switchInt(e)` before `_0 = copy l`: "If `e` is true: l's value
-        // is copied to the caller", as the dot says.)
-        let title = qualified_return_title(ctx, *id, title);
-        let title = ctx.arrows.with_logo_notes(title, *id);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev)
             .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to(Stands::Caller, "caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id))
@@ -2953,7 +2697,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
             head_v1.0, head_v1.1, head_v2.0, head_v2.1, head_v3.0, head_v3.1,
-            title = super::statement::serialize_plain(&title),
+            title = "",
             rv = rv,
             polyline_pts = polyline_pts,
         );
@@ -3593,7 +3337,7 @@ fn render_own_mark(mark: &super::statement::OwnMark, output: &mut BTreeMap<i64, 
                     \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                     \x20       </g>\n",
                 bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
-                title = super::statement::serialize_plain(&title),
+                title = "",
             );
             dots.lanes.capture(Drawn {
                 key,  effect: String::new(),   

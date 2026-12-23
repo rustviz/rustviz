@@ -3223,65 +3223,18 @@ fn ann_matches_callee(ann: &BodyAnnotation, callee_name: Option<&str>) -> bool {
     !has_callee
 }
 
-/// An arrow's records can refer to a different call from the one its
-/// logo depicts. A receiver borrow can go through Deref, a `?` can
-/// forward a payload, and a synthetic result arrow has no records.
-struct LogoSites {
-    records: BTreeSet<Location>,
-    endpoint: Option<Location>,
-    /// sp1 F6: a reference passed into the call is drawn as a call icon
-    /// on the lending column (`println!("{} {}", r, lit(..))`: r's icon),
-    /// not as the call's own ƒ. That column's name: the icon is that
-    /// column's mark, never the home of a statement about another value.
-    column: Option<String>,
-}
-
 #[derive(Default)]
 struct ModelArrows {
+    /// Each with its row; where its ends stand (by its id and the column); and
+    /// their height, where that isn't the row's.
+    events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
+    ends: BTreeMap<(usize, u64), i64>,
+    end_ys: BTreeMap<(usize, u64), i64>,
+    /// What each stands for.
+    identities: BTreeMap<usize, Identity>,
     /// Where something is handed to the caller, and the rows it leaves on.
     to_caller: BTreeSet<(rustc_hir::def_id::DefIndex, Location)>,
     caller_rows: BTreeSet<(rustc_hir::def_id::DefIndex, usize)>,
-    events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
-    ends: BTreeMap<(usize, u64), i64>,
-    titles: BTreeMap<usize, String>,
-    call_titles: BTreeMap<usize, String>,
-    call_claims: BTreeMap<usize, String>,
-    reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
-    call_store_notes: BTreeMap<usize, String>,
-    /// D59 (lanerev §3.2): each arrow's instance (`ArrowInstance`), by
-    /// arrow id: every arrow is one distinct effect, and its bundle draws
-    /// it in its execution order (`render_given_arrows`).
-    instances: BTreeMap<usize, InstanceKey>,
-    loans: BTreeMap<usize, Vec<usize>>,
-    named_ends: BTreeMap<usize, bool>,
-    end_ys: BTreeMap<(usize, u64), i64>,
-    /// Book c10_06: an arrow to the caller's sub-row on its row, by arrow
-    /// id (`one_line_arm_returns`).
-    arm_tracks: BTreeMap<usize, i64>,
-    /// Task A: each arrow's identity attributes (its effects, loans, and
-    /// the sites of its two columns at those effects), by arrow id.
-    identities: BTreeMap<usize, Identity>,
-    /// G3: a release arrow's path qualifier (`end_path_words`), when every
-    /// end it draws is on that one path, by arrow id.
-    paths: BTreeMap<usize, String>,
-    /// D46: the calls drawn with a mark of their own (the logo on a call's
-    /// arrow into a column, the icon beside a column a call takes): body,
-    /// source row, arrow id, and the call's MIR locations.
-    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, LogoSites)>,
-    /// d46r1: the logos (by arrow id) of a call's result handed to the
-    /// caller: a return's own mark.
-    returns: BTreeSet<usize>,
-    /// d46r1: each column's arrow to the caller: body, row, arrow id, the
-    /// MIR locations of its records, and its column.
-    caller_arrows: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>, String)>,
-    /// D43: what each call mark says about the calls whose results went
-    /// into it, by arrow id (set for the arrow pass once D46 has added
-    /// its statements).
-    logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
-    /// RV3_CONTRACT: each body's drawn model arrows and why each other one
-    /// isn't, for the censuses, which run once every statement has its
-    /// home.
-    census: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)>,
 }
 
 /// bkfix 4: the second hop of a value a staging temporary took, "the value
@@ -5739,8 +5692,6 @@ pub(super) struct PlannedArrows {
     pub(super) events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     pub(super) ends: BTreeMap<(usize, u64), i64>,
     pub(super) end_ys: BTreeMap<(usize, u64), i64>,
-    pub(super) arm_tracks: BTreeMap<usize, i64>,
-    pub(super) instances: BTreeMap<usize, InstanceKey>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
     /// Where a triangle says that a value is dropped.
     pub(super) drops: BTreeSet<(i64, i64)>,

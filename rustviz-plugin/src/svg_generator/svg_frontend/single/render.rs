@@ -32,21 +32,19 @@ pub(super) fn render_with(
     let mut rs = RenderState::new(bodies, output, vd, layout, registry, width, plan_only, rctx);
     graph_page::draw(&mut rs);
     let place = |row: usize| rs.display.range(ModelRow(row)..).next().or_else(|| rs.display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
-    let mut arrows = listed::arrows(rs.bodies, rs.vd, &rs.tips, &place);
+    let arrows = listed::arrows(rs.bodies, rs.vd, &rs.tips, &place);
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
             ends: arrows.ends,
             end_ys: arrows.end_ys,
-            arm_tracks: arrows.arm_tracks,
-            instances: arrows.instances,
             drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),
             dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
             strokes: rs.strokes,
         });
         return (0, rs.width);
     }
-    let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
+    let mut logo_notes = BTreeMap::new();
     graph_page::ways_out(&mut rs, &arrows, &mut logo_notes);
     finalize_dots_and_render_arrows(rs, arrows, logo_notes)
 }
@@ -346,7 +344,7 @@ fn finalize_dots_and_render_arrows(
             is_member: dot.is_member, drop: dot.drop, title, rv });
     }
     flush_pending_strokes(pending_strokes, output, registry, svg_rows, &rctx.column_ids, &rctx.drawing, &painted.dots, &plain_ends);
-    if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &arrows.census); }
+    if rctx.contract.enabled() { run_censuses(&mut rctx.contract, bodies, vd, &[]); }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
@@ -387,13 +385,7 @@ fn finalize_dots_and_render_arrows(
     // describe earlier calls, and a per-column macro icon only
     // stands for its own argument.
     let call_key = |body: u32, at: Location| format!("{body}:{}:{}", at.block.as_u32(), at.statement_index);
-    let mut identities = arrows.identities;
-    for (body, _, id, sites) in &arrows.logos {
-        if let Some(at) = sites.endpoint.filter(|_| sites.column.is_none()) {
-            identities.entry(*id).or_default().also("v2-call", call_key(body.as_u32(),at));
-        }
-    }
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, identities, arrows.paths, arrow_lanes, painted, width, rctx,
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, logo_notes, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, at, _, m, id)| {
             let mut identity = id.identity(b.as_u32());
             if let Some(at) = at {

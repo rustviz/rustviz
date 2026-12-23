@@ -30,7 +30,7 @@ The plugin only writes these attributes. It records and sends nothing.
 | `data-rv-line` | all but `header` | The source line, as numbered in the code panel's gutter. For a segment, its first line. |
 | `data-rv-line-end` | segments covering several lines | The segment's last line. |
 | `data-rv-part` | some nodes of a `branch_line` or `stop_bar` | The node is part of an element drawn as several nodes. See [Parts](#parts). |
-| `data-rv-drop` | `dot` | `true` on a dot drawn with the drop mark: the column's value is dropped there. |
+| `data-rv-drop` | `dot` | `true` on a dot with a filled triangle: the column's value is dropped there on every way that comes there. `maybe` on one with a hollow triangle: on some ways it is, on others there is nothing left to drop. |
 | `data-rv-fact-boundary` | the timeline's root `<svg>` | Exact receipt or transfer marks whose MIR points could not resolve the displayed place, as `var@L<line>:receipt` or `var@L<line>:transfer`. |
 
 Values are XML-escaped like any attribute (`String::from<T>` is written
