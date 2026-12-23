@@ -1067,6 +1067,8 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
         entries.entry(crate::facts::draw_model::branch_key(branch)).or_default().entry(arm).or_default().insert(switch.edge.successor);
     }
+    let mut into = rustc_index::IndexVec::from_elem(Vec::new(), &body.basic_blocks);
+    for (b, data) in body.basic_blocks.iter_enumerated() { for n in crate::facts::graph::borrow_edges(data.terminator()) { into[n].push(b); } }
     let mut out = BTreeMap::new();
     for (key, arms) in entries {
         let all: BTreeSet<BasicBlock> = arms.values().flatten().copied().collect();
@@ -1078,13 +1080,11 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
             work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[block].terminator()));
         }
         for (arm, entry) in &arms {
-            let mut reaches: BTreeSet<BasicBlock> = pre.iter().copied()
-                .filter(|&b| crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()).any(|n| entry.contains(&n))).collect();
-            loop {
-                let more: Vec<_> = pre.iter().copied().filter(|b| !reaches.contains(b)
-                    && crate::facts::graph::borrow_edges(body.basic_blocks[*b].terminator()).any(|n| reaches.contains(&n))).collect();
-                if more.is_empty() { break; }
-                reaches.extend(more);
+            // (Back from the arm's entries.)
+            let mut reaches: BTreeSet<BasicBlock> = BTreeSet::new();
+            let mut work: Vec<BasicBlock> = entry.iter().copied().collect();
+            while let Some(block) = work.pop() {
+                for &b in &into[block] { if pre.contains(&b) && reaches.insert(b) { work.push(b); } }
             }
             out.insert((key.clone(), *arm), reaches);
         }
