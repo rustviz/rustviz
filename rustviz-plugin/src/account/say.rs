@@ -251,7 +251,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) = &a.1 else { return None };
         Some(PlaceId::new(self.tcx, *p))
     }
-    fn is_copy(&self, p: &PlaceId) -> bool {
+    pub(super) fn is_copy(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| self.tcx.type_is_copy_modulo_regions(self.body.typing_env(self.tcx), t))
     }
     /// Its content can change behind an immutable reference (`Cell`, `RefCell`).

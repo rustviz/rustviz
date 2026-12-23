@@ -156,7 +156,7 @@ impl Account<'_, '_> {
 
 
 impl<'a> Account<'a, '_> {
-    fn cut_point(&self, c: SegmentPoint) -> super::paths::Point {
+    pub(super) fn cut_point(&self, c: SegmentPoint) -> super::paths::Point {
         match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => { let (l, n) = self.edge(from, to); if n.is_some() { (l, n) } else { (from, None) } } }
     }
     /// (An edge can also lead to the next statement of the same block.)
