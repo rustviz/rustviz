@@ -35,6 +35,12 @@ pub(super) struct Meaning {
     /// Per column.
     pub columns: Vec<Behind>,
     pub ways: Vec<super::through::Way>,
+    pub flows: Vec<super::through::Flow>,
+    pub held: Vec<super::ends::Held>,
+    /// The loan made at an instruction.
+    pub loans: BTreeMap<Location, usize>,
+    /// The parameters that aren't references.
+    pub given: Vec<PlaceId>,
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
     pub back: Vec<super::ends::End>,
@@ -72,6 +78,7 @@ pub(crate) struct Lines {
     /// The values that go from column to column through what has none.
     pub ways: Vec<super::through::Way>,
     pub back: Vec<super::ends::End>,
+    pub arrows: Vec<super::arrows::Arrow>,
     /// From each block to the next ones, but for the loops' ways round.
     pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
 }
@@ -161,6 +168,6 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: BTreeMap::new() }
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), arrows: Vec::new(), onward: BTreeMap::new() }
 }
 

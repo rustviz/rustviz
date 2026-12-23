@@ -359,7 +359,9 @@ pub(crate) fn render_crate(
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
       single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &single_body.model.loan_ends(), &single_body.model.unheld_ends(), &|b| single_body.required_arms.get(&b).into_iter()
-        .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(), &drawing_columns);
+        .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(),
+        &|l| { let at = single_body.model.macro_sites.get(&l).copied().unwrap_or(l); single_body.model.calls.get(&at).filter(|c| !c.name.is_empty() && matches!(c.protocol, None | Some("closure-call" | "index"))).map(|_| crate::facts::graph_lines::arrows::Sign { at, result: !single_body.model.macro_sites.contains_key(&l) && single_body.model.calls[&at].protocol != Some("index") }) },
+        &|l| single_body.model.calls.get(&l).map_or(String::new(), |c| c.name.clone()), &drawing_columns);
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
       approx_notes.extend(notes);

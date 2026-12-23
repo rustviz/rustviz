@@ -8,6 +8,7 @@
 //! - `rows`: the rows, carried down along the graph (with
 //!   `facts::rows::points`, the one map from points to rows).
 //! - `lines`: the rules (`cp90.report.md` numbers them). Standard library only.
+//! - `arrows`: every arrow, from dot to dot.
 //! - `ends`: where each loan ends, and the column that used it last.
 //! - `through`: a value's way through temporaries without a column.
 //! - `strokes`: pieces as strokes, in the page's own x and y.
@@ -17,6 +18,7 @@
 //! `RV3_GRAPH_LINES_OUT=DIR` says where the files go (default: the current
 //! directory): `NAME.graph` (the input of `lines`), `NAME.lines` and
 //! `NAME.svg` per body.
+pub(crate) mod arrows;
 mod barred;
 mod carried;
 mod collect;
