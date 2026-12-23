@@ -5752,6 +5752,8 @@ pub(super) struct PlannedArrows {
     pub(super) arm_tracks: BTreeMap<usize, i64>,
     pub(super) instances: BTreeMap<usize, InstanceKey>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
+    /// Where a triangle says that a value is dropped.
+    pub(super) drops: BTreeSet<(i64, i64)>,
     /// The columns' own lines.
     pub(super) strokes: Vec<((f64, f64), (f64, f64))>,
 }
