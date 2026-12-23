@@ -10,13 +10,14 @@ use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_middle::mir::visit::{PlaceContext, Visitor};
-use rustc_middle::mir::{Body, Location, Place, PlaceElem};
+use rustc_middle::mir::{Body, BorrowKind, Location, Place, PlaceElem};
 use rustc_middle::ty::TyCtxt;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The end of one loan at a column that holds it. (`by`: the holder's last use.)
+/// The end of one loan at a column that holds it. (`by`: the holder's last
+/// use. `made`: where the loan starts. `held`: every column that can hold it.)
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct End { pub at: Location, pub by: Location, pub holder: PlaceId, pub lender: PlaceId, pub loan: usize }
+pub(crate) struct End { pub made: Location, pub mutable: bool, pub at: Location, pub by: Location, pub holder: PlaceId, pub lender: PlaceId, pub loan: usize, pub held: BTreeSet<PlaceId> }
 
 /// Whether one instruction comes before another within a few blocks.
 fn leads(bwf: &BodyWithBorrowckFacts<'_>, from: Location, to: Location) -> bool {
@@ -56,11 +57,12 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, a
         let borrow = &bwf.borrow_set.location_map()[loan];
         let Some(lender) = column(&PlaceId::new(tcx, borrow.borrowed_place())) else { continue };
         let into = reached(&flows, borrow.region().as_usize());
+        let all: BTreeSet<PlaceId> = accesses.iter().map(|a| &a.place).collect::<BTreeSet<_>>().into_iter().filter_map(|p| column(&holder(p, &into)?)).filter(|h| !is_part(h, &lender) && !is_part(&lender, h)).collect();
         for at in points.into_iter().map(|p| p.0) {
             let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|a| a.at == at || leads(bwf, a.at, at));
             for a in on_row {
                 let Some(holder) = holder(&a.place, &into).and_then(|p| column(&p)) else { continue };
-                if !is_part(&holder, &lender) && !is_part(&lender, &holder) { out.insert(End { at, by: a.at, holder, lender: lender.clone(), loan }); }
+                if !is_part(&holder, &lender) && !is_part(&lender, &holder) { out.insert(End { made: borrow.reserve_location(), mutable: matches!(borrow.kind(), BorrowKind::Mut { .. }), at, by: a.at, holder, lender: lender.clone(), loan, held: all.clone() }); }
             }
         }
     }

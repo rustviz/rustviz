@@ -285,7 +285,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let names = unnamed(tcx, body);
     let back: Vec<End> = super::ends::ends(tcx, bwf, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
-            .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan }) } else { None }))).collect();
+            .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {

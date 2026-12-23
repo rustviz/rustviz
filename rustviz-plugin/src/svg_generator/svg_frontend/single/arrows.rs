@@ -358,6 +358,7 @@ fn collect_body_arrows(body: &SingleBody, st: &mut ArrowEmitState<'_>) {
 /// to the dot that gets it, where no arrow takes it on already.
 fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>) {
     use crate::facts::graph_lines::through::{How, Source};
+    use crate::facts::left::is_part;
     let body = bctx.body;
     let ix = body.function.body.index;
     let body_cols = st.body_cols;
@@ -417,7 +418,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     // Their loans end where the value that holds them is used last: the one
     // it went into first, or one it was handed on to.
     let handed: Vec<(u64, u64)> = st.out.iter().filter_map(|(_, e)| { let (f, t) = e.endpoints(); (!matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. })).then_some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect();
-    for crate::facts::graph_lines::ends::End { at, by, holder, lender, loan } in &body.graph.back {
+    for crate::facts::graph_lines::ends::End { at, by, holder, lender, loan, .. } in &body.graph.back {
         let (from, to) = (place(holder), place(lender));
         let Some(head) = end(bctx, st, &to, *at, super::Does::GetsBack) else { continue };
         let mut holds: Vec<u64> = bctx.dot_key_ep(st.vd, st.body_cols, &from).map(|n| n.1).into_iter().collect();
@@ -435,6 +436,36 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         bctx.way = Some((*by, *at, None));
         process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
         bctx.way = None;
+    }
+    // Who gives a loan back has got it. Where no arrow leads from the lender to
+    // the holder, one goes from where the loan starts to who gets it on that
+    // row, and if no one does, to where the holder itself gets it.
+    let arrows = |st: &ArrowEmitState<'_>, back: bool| -> BTreeSet<(u64, u64)> { st.out.iter().filter(|(_, e)| matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }) == back)
+        .filter_map(|(_, e)| { let (f, t) = e.endpoints(); Some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect() };
+    let returned = arrows(st, true);
+    let hash = |bctx: &BodyArrowCtx<'_>, st: &ArrowEmitState<'_>, p: &PlaceId| bctx.dot_key_ep(st.vd, st.body_cols, &place(p)).map(|n| n.1);
+    for own_row in [true, false] {
+        for e in &body.graph.back {
+            let Some(tail) = end(bctx, st, &place(&e.lender), e.made, super::Does::Something) else { continue };
+            if !hash(bctx, st, &e.holder).is_some_and(|h| returned.contains(&(h, tail.0))) { continue; }
+            for holder in e.held.iter().filter(|h| own_row || **h == e.holder) {
+                let Some(to) = hash(bctx, st, holder) else { continue };
+                let on = arrows(st, false);
+                let mut met = vec![tail.0];
+                let mut i = 0;
+                while i < met.len() { let from = met[i]; met.extend(on.iter().filter(|x| x.0 == from && !met.contains(&x.1)).map(|x| x.1).collect::<BTreeSet<_>>()); i += 1; }
+                // (Or to a part of it, or to what it is a part of.)
+                if e.held.iter().filter(|p| is_part(p, holder) || is_part(holder, p)).chain([holder]).any(|p| hash(bctx, st, p).is_some_and(|h| met.contains(&h))) { continue; }
+                // (The first it gets from there on: `*x += 1` further down
+                // changes what it points to.)
+                let into = st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == to).flat_map(|(_, all)| all)
+                    .filter(|d| d.3 == super::Does::Gets && d.2 >= tail.1.1).min_by_key(|d| (d.2, d.1, d.0)).filter(|d| !own_row || d.2 == tail.1.1).map(|d| d.0);
+                let Some((into, &row)) = into.and_then(|l| Some((l, body.graph.rows.get(&l)?))) else { continue };
+                bctx.way = Some((e.made, into, None));
+                process_arrow_instance(bctx, st, &Arrow::Borrow { lender: place(&e.lender), holder: place(holder), kind: if e.mutable { "mut" } else { "shared" }, row }, &[], false, None);
+                bctx.way = None;
+            }
+        }
     }
 }
 
