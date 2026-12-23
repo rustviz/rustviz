@@ -24,7 +24,19 @@ JUMP = "the way to this line has just lost it"
 def keepers(body, loan, at):
     """Variables that keep the loan alive here: {(name or None, local)}."""
     rs = body.flows(body.loans[loan]["region"])
-    return {(body.shown((v, ())), v) for v in body.live_before(True).get(at, ()) if not rs.isdisjoint(body.locals[v]["regions"])}
+    read = body.live_before(True, False).get(at, ())
+    return {(body.shown((v, ())), v) for v in body.live_before(True).get(at, ()) if not rs.isdisjoint(body.locals[v]["regions"]) and (v in read or minds(body, loan, v))}
+
+
+def minds(body, loan, v):
+    """Dropping v needs the borrow. (Dropping a `Vec<&T>` doesn't look at what
+    its references point to: rustc lets the borrow end before.)"""
+    key = ("minds", loan, v)
+    if key not in body._flow:
+        force = body.loans_before()
+        at = [(b, i) for b in body.counted for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["p"][0] == v]
+        body._flow[key] = not at or any(loan in force.get(q, ()) for q in at)
+    return body._flow[key]
 
 
 def made_before(body, l, at):

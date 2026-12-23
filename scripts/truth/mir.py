@@ -177,9 +177,9 @@ class Body:
         if k in ("dead", "live"): w.add(st["l"])
         return u, w
 
-    def live_before(self, never=False):
-        """(block, index) -> locals that are read later on some path."""
-        if never in self._live: return self._live[never]
+    def live_before(self, never=False, drops=True):
+        """(block, index) -> locals that are read later on some path (or dropped)."""
+        if (never, drops) in self._live: return self._live[never, drops]
         entry, out = collections.defaultdict(frozenset), {}
         back = collections.defaultdict(list)
         blocks = self.counted if never else self.real
@@ -194,11 +194,12 @@ class Body:
             out[b, len(steps)] = frozenset(s)
             for i in range(len(steps) - 1, -1, -1):
                 u, w = self._uses(steps[i])
+                if not drops and steps[i]["k"] == "drop": u = set()
                 s = (s - w) | u
                 out[b, i] = frozenset(s)
             if frozenset(s) != entry[b] or b not in entry:
                 entry[b] = frozenset(s); todo += back[b]
-        self._live[never] = out
+        self._live[never, drops] = out
         return out
 
     # -- who holds which loan, path by path --------------------------------

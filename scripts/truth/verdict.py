@@ -957,6 +957,7 @@ class Judge:
                 a = Answer(NO, a.why + ("; it is true the other way round" if b and b.v == OK else ""), a.way, "condition" if b and b.v == OK else a.cause)
             elif a.why.startswith("no way passes here") and any(u.tags[p] not in (None, "T") for p in self.p.all_points(u, line)[0]):
                 a = Answer(NO, "no way with this condition comes here", cause="condition")
+                if c.said == "GivenBack": a.v = OPEN      # ("it has a value again only when c is true", told on the way without it)
                 if c.form == "scope" and w.loop and any(self.p.src.clean.count("\n", 0, z - 1) + 1 == line for _, z in w.yes): return tell(c.bare(), body)      # (every pass goes on before)
             elif w.without and not c.paired and c.form != "back" and tell(c.bare(strict="1"), fork.view(u, w.without)).v == OK:
                 # (Not to be seen with the condition, but true without it.)
@@ -1277,6 +1278,7 @@ class Judge:
             if got and all(a.v == OK for a in got): return got[0]
             sure = got and on(self.p.way(body, lane[0], lane[1], line, True))
             if sure and all(a.v == OK for a in sure): return sure[0]
+            if c.k.get("gray") and not past and not self.p.way(body, lane[0], lane[1], line, "past"): return Answer(OPEN, f"no program passes by the rows between L{lane[0]} and L{lane[1]}") if not got or any(a.v == NO for a in got) else got[0]
             a = self.at_points(c, body, line)
             if a.v == OK and c.k.get("leg"): return a
             if got and all(b.v == NO for b in [*got, *(past or []), a]): return (past or got)[0]

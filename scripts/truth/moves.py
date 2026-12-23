@@ -1005,6 +1005,10 @@ def goes(body, b):
         if v in ("const true", "const false"):
             to = next((n for x, n in t["vals"] if str(x) == ("1" if v == "const true" else "0")), t.get("otherwise"))
             if to in go: return [to]
+        # (Every variant told: the `otherwise` way is there for no value.)
+        read = next((st["v"] for st in reversed(body.blocks[b]["st"]) if t["on"][0] != "const" and st["k"] == "assign" and st["to"] == t["on"][1] and st["v"]["r"] == "read"), None)
+        rest = t.get("otherwise")
+        if read and read.get("variants") and {str(x) for x, _ in read["variants"]} <= {str(x) for x, _ in t["vals"]} and rest not in [n for _, n in t["vals"]]: return [n for n in go if n != rest] or go
     return go
 
 

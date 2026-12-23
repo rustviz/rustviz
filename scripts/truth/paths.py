@@ -103,7 +103,8 @@ def _next(J, A, c, body, line):
     at = go or J.p.points(body, line)[0] or J.p.onward(body, line) or J.p.all_points(body, line)[0]
     if not at: return Answer(OPEN, "no way passes here")
     rows = [l] if l else range(body.lo, body.hi + 1)
-    on = {q for n in rows for q, st in moves.steps(body, n) if want in does(J, body, ps, st)}
+    # (In a loop the way with this condition may come to it on a later pass, with another outcome.)
+    on = {q for n in rows for q, st in moves.steps(body, n, every=True) if want in does(J, body, ps, st)}
     # (`continue`: the way leaves here, and rustc itself says "dropped here" at the brace.)
     if want == "Dropped" and l: on |= {(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["s"][2] == l and body.sees((b, i)) and want in does(J, body, ps, st)}
     if not on:
