@@ -126,7 +126,7 @@ fn too_large_function_is_left_out() {
 }
 fn small(n: u32) -> u32 { n }
 ";
-    let names = |v: &serde_json::Value| ["Move from s to a", "Copy from n to the return value"]
+    let names = |v: &serde_json::Value| ["s moves to a. ", "n is copied to the caller."]
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
     let all = drive(SRC, &[]);
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
