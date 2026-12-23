@@ -9,8 +9,8 @@ use std::rc::Rc;
 /// one for each column on each edge.)
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct State(u8);
-const STATES: [&str; 28] = [NOTHING, "soon", "read+shared", "barred", "counted", "own", "own+shared", "own+mut", "partly", "partly+shared", "partly+mut", "maybe", "maybe+shared", "maybe+mut",
-    "!-", "!soon", "!read+shared", "!barred", "!counted", "!own", "!own+shared", "!own+mut", "!partly", "!partly+shared", "!partly+mut", "!maybe", "!maybe+shared", "!maybe+mut"];
+const STATES: [&str; 30] = [NOTHING, "soon", "read+shared", "barred", "counted", "own", "own+shared", "own+mut", "partly", "partly+shared", "partly+mut", "maybe", "maybe+shared", "maybe+mut",
+    "moved", "!-", "!soon", "!read+shared", "!barred", "!counted", "!own", "!own+shared", "!own+mut", "!partly", "!partly+shared", "!partly+mut", "!maybe", "!maybe+shared", "!maybe+mut", "!moved"];
 impl State {
     pub(crate) const NOTHING: State = State(0);
     pub(crate) fn of(name: &str) -> State { State(STATES.iter().position(|s| *s == name).unwrap_or_else(|| panic!("no state of a line: {name}")) as u8) }
@@ -617,11 +617,6 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let mut marks: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut spurs: BTreeSet<usize> = BTreeSet::new();
     let mut leaves_by: BTreeSet<usize> = BTreeSet::new();
-    // (An empty slot's end is no event: a scope's end after a move. What
-    // comes and goes within a row still is one.)
-    let mut held = vec![false; u.nodes.len()];
-    for (e, _) in u.edges.iter().zip(&states).filter(|(_, s)| **s != State::NOTHING) { (held[e.0], held[e.1]) = (true, true); }
-    let ever = held.contains(&true);
     // (What a loop's test does is told where it is written, not again at the
     // loop's end.)
     let again = |n: usize| u.copies.contains(&n);
@@ -631,8 +626,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     for (i, m) in c.marks.iter().enumerate() {
         // (Not the entry, which only stands for the way in.)
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
-            let gone = !held[n] && (matches!(m.what.as_str(), "scope" | "gives" | "never" | "test") || m.what.starts_with("drop") && ever);
-            if gone || again(n) { continue; }
+            if again(n) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             of.entry(group[n]).or_default().insert(i);
             if !matches!(m.what.as_str(), "scope" | "gives") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
@@ -737,8 +731,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
             .filter(|p| at(p.from) < at(n) && at(n) < at(p.to) && p.rows.contains(&at(n))).map(|p| p.lane).min())
             .or_else(|| kept.iter().filter(|p| at(p.from) < at(n) && at(n) < at(p.to)).map(|p| p.lane).min());
         let structure = kept.iter().any(|p| p.from == n || p.to == n);
-        let scope_only = what.iter().all(|w| w == "scope" || w == "gives");
-        if !structure && (scope_only || what.is_empty()) { continue; }
+        if !structure && what.is_empty() { continue; }
         let lane = on_line.unwrap_or(0);
         // (Its own lane goes on past the row on which that path ends.)
         // (And no line of its own waits for it: a value that moved away has its
@@ -758,7 +751,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         let gone = ["move", "part"].iter().any(|w| what.contains(*w)) || c.needs_drop && what.contains("never");
         let leaves = gone || falls(g, u, common, group, &states, c, n, true).1 != Falls::Never || alone();
         let spur = spurs.contains(&n) && leaves && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
-        if !structure && !spur && what.iter().all(|w| matches!(w.as_str(), "scope" | "gives" | "end")) { continue; }
+        if !structure && !spur && what.iter().all(|w| w=="end") { continue; }
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !common.run.contains(&n);
         let (falls, tick_falls) = falls(g, u, common, group, &states, c, n, spur);

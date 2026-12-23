@@ -14,12 +14,31 @@ pub(crate) struct Mark {
 impl Mark {
     pub(crate) fn text(&self) -> Text {
         let mut out = vec![];
+        let mut groups:Vec<Text>=vec![];
         for reason in &self.causes {
             for sentence in &reason.text {
-                if !out.contains(sentence) { out.push(sentence.clone()); }
+                if let Some(group) = groups.iter_mut().find(|g|g[0].when==sentence.when) {
+                    if !group.contains(sentence) { group.push(sentence.clone()); }
+                } else { groups.push(vec![sentence.clone()]); }
             }
         }
+        for group in groups { out.extend(group); }
         out
+    }
+    /// If all incident edges support the very same state, its
+    /// condition is the common enclosing source arm. Only a distinct
+    /// restriction on a shared row needs its own condition.
+    fn conditions(&mut self,t:&Table,row:usize) {
+        let mut common=self.causes.first().map(|r|r.arms.clone()).unwrap_or_default();
+        let same=self.causes.windows(2).all(|p|
+            p[0].text.iter().map(|s|&s.claim).eq(p[1].text.iter().map(|s|&s.claim)));
+        if same {
+            for r in &self.causes { common.retain(|a|r.arms.contains(a)); }
+        }
+        for r in &mut self.causes {
+            let case=t.source.case(if same { &common } else { &r.arms },row);
+            for s in &mut r.text { s.when=case.clone(); }
+        }
     }
     fn add(&mut self, reason:Reason) {
         if !self.causes.contains(&reason) { self.causes.push(reason); }
@@ -53,6 +72,7 @@ pub(crate) struct Picture {
     pub columns:Vec<Shown>,
     pub arrows:Vec<Arrow>,
     pub hidden:hide::Counts,
+    pub unpaired:Vec<Fact>,
 }
 
 pub(crate) struct Plan {
@@ -65,12 +85,13 @@ pub(crate) struct Plan {
     column:Vec<Option<usize>>,
 }
 
-fn state(i:&Interval) -> l::State {
+fn state(i:&Interval, waiting:bool) -> l::State {
     let a = &i.state;
     let v = a.value;
     if !v.stored { return l::State::NOTHING; }
     if v.absent && !v.present {
-        return if !v.ever && a.lost.is_empty() { l::State::of("soon") }
+        return if !a.lost.is_empty() { l::State::of("moved") }
+            else if waiting && !v.ever { l::State::of("soon") }
             else { l::State::NOTHING };
     }
     if !v.present { return l::State::NOTHING; }
@@ -126,7 +147,8 @@ pub(crate) fn project(t:&Table) -> Plan {
     for e in ledger.entries.iter().filter(|e| e.hidden.is_none()) {
         for p in &e.pins {
             let s = owner(t,p.slot);
-            if t.vars[s].storage!=Storage::Return { slots.insert(s); }
+            let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
+            if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") { slots.insert(s); }
         }
     }
     let mut slots: Vec<_> = slots.into_iter().collect();
@@ -139,7 +161,8 @@ pub(crate) fn project(t:&Table) -> Plan {
         ids.insert(s,c);
         let v = &t.vars[s];
         let on = t.intervals(s);
-        let mut states:Vec<_> = on.iter().map(state).collect();
+        let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
+        let mut states:Vec<_> = on.iter().map(|i|state(i,waiting)).collect();
         let given = matches!(v.storage,Storage::Argument|Storage::Static|Storage::Capture);
         let enters = if given { l::State::of("own") } else { l::State::NOTHING };
         states.push(enters);
@@ -196,6 +219,7 @@ impl Plan {
             }
             mark.add(r);
         }
+        mark.conditions(t,a);
         assert!(!mark.causes.is_empty(),"unidentified stroke for {} place {s} at {a}..{b}",t.name);
         mark
     }
@@ -227,6 +251,7 @@ impl Plan {
                     for e in incoming { mark.add(self.boundary(t,c,e)); }
                 }
             }
+            if dot.marks.is_empty() { mark.conditions(t,dot.row); }
             mark.causes.sort_by_key(|r| match r.text.first().map(|s| &s.claim) {
                 Some(Claim::OutOfScope { .. }) => 1,
                 Some(Claim::ItsDropped { .. }|Claim::DroppedIfThere|Claim::ItMovedOut { .. }) => 2,
@@ -258,14 +283,15 @@ impl Plan {
             Tip::Caller => Some(End::Caller),
         };
         let mut arrows = Vec::new();
+        let mut unpaired = Vec::new();
         for e in self.ledger.entries.iter().filter(|e| e.hidden.is_none()) {
             let Some(a)=&e.link else { continue };
             if let (Some(from),Some(to)) = (resolve(a.from),resolve(a.to)) {
                 if from!=to {
                     arrows.push(Arrow { from,to,what:a.what,at:a.why.at,via:a.via.clone(),mark:Mark { causes:vec![a.why.clone()] } });
                 }
-            }
+            } else { unpaired.push(e.fact); }
         }
-        Picture { columns,arrows,hidden:self.hidden.clone() }
+        Picture { columns,arrows,hidden:self.hidden.clone(),unpaired }
     }
 }

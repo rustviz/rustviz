@@ -45,7 +45,7 @@ pub(crate) fn stretches(d: &Drawn, p: &Piece) -> Vec<(usize, usize)> {
 
 fn brush(d: &Drawn, state: &str) -> Brush {
     if state.starts_with("partly") { return Brush::Part; }
-    if matches!(state, NOTHING | "soon" | "barred" | "counted") || state.starts_with("maybe") { return Brush::Unusable; }
+    if matches!(state, NOTHING | "soon" | "moved" | "barred" | "counted") || state.starts_with("maybe") { return Brush::Unusable; }
     if state.ends_with("+mut") { Brush::Lent } else if state.ends_with("+shared") || !d.writable { Brush::Hollow } else { Brush::Solid }
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
 /// its lanes. Dashed for `&`, unbroken for `&mut`.
 pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
     if d.reference == "own" { return Vec::new(); }
-    let live = |p: &&Piece| !matches!(seen(&p.state), NOTHING | "soon" | "barred" | "counted");
+    let live = |p: &&Piece| !matches!(seen(&p.state), NOTHING | "soon" | "moved" | "barred" | "counted");
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();
     spans.sort_unstable();
     let mut whole: Vec<(usize, usize, usize)> = Vec::new();

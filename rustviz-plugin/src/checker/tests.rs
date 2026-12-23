@@ -468,3 +468,25 @@ fn a_refill_on_all_ways_is_a_bound_on_not_having_the_value() {
         assert!(s.iter().any(|i| !i.state.lost.is_empty() && !i.until_new));
     });
 }
+
+#[test]
+fn restriction_continues_through_a_loop_and_a_change_of_holder() {
+    debate("../blind/04_longest", |t| {
+        let words=var(t,"words");
+        let limits=t.intervals(words);
+        let get=stores(t,var(t,"longest")).next().unwrap();
+        let e=t.graph.nodes[get].after[0];
+        assert_eq!(limits[e].until,Some(9));
+        assert!(t.detached.iter().any(|d| !d.cleanup && d.step.form==Form::Diverge));
+    });
+}
+
+#[test]
+fn open_drop_still_deallocates_the_box_after_its_value_was_moved() {
+    debate("../special/box_move_out", |t| {
+        let b=var(t,"b");
+        let (_,d)=t.destruction.iter().find(|(_,d)|d.place==b).unwrap();
+        assert_eq!(d.frequency,Frequency::Always);
+        assert!(d.destructor && d.parts.is_empty());
+    });
+}

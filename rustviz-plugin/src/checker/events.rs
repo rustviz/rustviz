@@ -43,6 +43,7 @@ pub(crate) struct Step {
     pub unlisted: Option<Outside>,
 }
 impl Step {
+    pub fn check(&self) -> bool { matches!(self.form,Form::Check|Form::Assert) }
     pub fn dest(&self) -> Option<Slot> {
         self.uses.iter().find(|u| u.op == Operation::Store).map(|u| u.slot)
     }

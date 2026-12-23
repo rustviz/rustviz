@@ -53,6 +53,7 @@ pub(crate) struct Binding {
     pub id: hir::HirId,
     pub span: Span,
     pub let_end: usize,
+    pub uninitialized: bool,
     pub name: String,
 }
 
@@ -86,6 +87,7 @@ struct Surface<'tcx> {
     jumps: Vec<(Span,Jump)>,
     loops: Vec<Span>,
     let_end: usize,
+    uninitialized: bool,
 }
 
 fn size(span: Span) -> u32 { span.hi().0.saturating_sub(span.lo().0) }
@@ -125,14 +127,17 @@ impl Surface<'_> {
 impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         let end = self.let_end;
+        let prev = self.uninitialized;
+        self.uninitialized = l.init.is_none();
         self.let_end = self.end(l.span);
         intravisit::walk_local(self,l);
         self.let_end = end;
+        self.uninitialized = prev;
     }
     fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
         if let PatKind::Binding(_,id,ident,_) = p.kind {
             self.bindings.push(Binding { id, name: ident.name.to_string(), span: ident.span,
-                let_end: self.let_end.max(self.start(ident.span)) });
+                uninitialized:self.uninitialized,let_end: self.let_end.max(self.start(ident.span)) });
         }
         intravisit::walk_pat(self,p);
     }
@@ -248,7 +253,7 @@ impl Surface<'_> {
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, arms: vec![], jumps: vec![], loops: vec![], bindings: vec![], let_end: 0 };
+    let mut syntax = Surface { tcx, arms: vec![], jumps: vec![], loops: vec![], bindings: vec![], let_end: 0, uninitialized:false };
     let body = tcx.hir_body_owned_by(d);
     syntax.visit_body(body);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -257,10 +262,18 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
     let span = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d)).source_callsite();
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
-    let bindings = vars.iter().enumerate().filter(|(_,v)| v.parent.is_none() &&
+    let bindings:BTreeMap<_,_> = vars.iter().enumerate().filter(|(_,v)| v.parent.is_none() &&
         matches!(v.storage,Storage::Binding|Storage::Argument|Storage::Generated))
         .filter_map(|(s,v)| Some((s,syntax.find_binding(v,b)?))).collect();
     let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(g,steps,n)).collect();
+    for (n,step) in steps.iter().enumerate() {
+        for u in &step.uses {
+            if u.op==Operation::Begin && bindings.get(&u.slot).is_some_and(|b| b.uninitialized) {
+                sites[n].position = Position::Code;
+                sites[n].row = vars[u.slot].row;
+            }
+        }
+    }
     let append = |arms: &mut Vec<usize>, id: usize| {
         if !arms.iter().any(|&a| syntax.arms[a].group == syntax.arms[id].group) { arms.push(id); }
     };

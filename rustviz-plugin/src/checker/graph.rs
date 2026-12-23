@@ -38,6 +38,19 @@ fn normal<'tcx>(body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
         Term::Yield { resume, .. } => vec![*resume],
         _ => term.successors().filter(|&target| !body[target].is_cleanup).collect(),
     };
+    // Exhaustive discriminant tests have a compiler-only default
+    // block. Its fake read and unreachable terminator remain in the
+    // detached inventory. It cannot end a loan on a third source arm.
+    if let Term::SwitchInt { targets,.. } = &term.kind {
+        let other=targets.otherwise();
+        let data=&body[other];
+        if matches!(data.terminator().kind,Term::Unreachable) &&
+            data.statements.iter().all(|s| matches!(s.kind,
+                mir::StatementKind::FakeRead(_)|mir::StatementKind::PlaceMention(_)|
+                mir::StatementKind::Coverage(_)|mir::StatementKind::Nop)) {
+            out.retain(|&bb|bb!=other);
+        }
+    }
     out.sort_unstable();
     out.dedup();
     out

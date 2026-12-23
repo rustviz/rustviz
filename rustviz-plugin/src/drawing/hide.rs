@@ -15,7 +15,7 @@ fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     }
     let step = &t.steps[e.at];
     if let Fact::Access(i) = e.fact {
-        if step.form==Form::Check || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
+        if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
         }
     }

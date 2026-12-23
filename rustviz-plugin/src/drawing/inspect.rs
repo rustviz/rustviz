@@ -33,6 +33,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             }
         }
         let picture=p.draw(&t);
+        for fact in &picture.unpaired { unknown.push((t.name.clone(),format!("missing endpoint {fact:?}"))); }
         for (r,&n) in &picture.hidden.by { *counts.entry(format!("hidden.{r:?}")).or_default()+=n; }
         let mut marks=vec![];
         let mut record = |label:String,kind:&str,first:usize,last:usize,mark:&Mark| {

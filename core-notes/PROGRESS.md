@@ -43,3 +43,5 @@
 2026-12-23T23:25:19Z ec4e9fb6521637291d694f46f7d7a5b21a6cbe30 Compute continuous restrictions and guaranteed refills by edge
 2026-12-23T23:38:08Z First new graph projections only, with captions and a separate list of arrows: 35/35 accepted debate, blind, special and extra programs, 8 refused twins, zero missing mark texts, 154 resolved arrows, 20 unresolved (16 across an unnamed intermediate, 4 at an ending). 360 dots, 363 strokes, 88 headers with text. Looking at the pictures found early uninitialized lines, a stale borrowing claim and a scope/dropped end absent after a move. Fixing, then full page integration.
 2026-12-23T23:38:08Z Project operands, drops and edge states to captions before the graph is laid out
+2026-12-23T23:38:09Z d84c41feed9e28a16d9237effe1e760bd4c1bb2f Project operands, drops and edge states to captions before the graph is laid out
+2026-12-23T23:46:46Z Trace projected operands through temporaries and keep scope and drop ends distinct

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 fn destination(t:&Table, r:&Route) -> (To,Option<Tip>) {
     let n = r.via.last().unwrap().at;
     match r.to {
+        Sink::Value(s) => (To::New { noun:t.vars[s].ty.noun.clone() },None),
         Sink::Caller => (To::Place("the caller".into()),Some(Tip::Caller)),
         Sink::Call(f) => (To::Into(call_name(t,f)),Some(Tip::Call(f))),
         Sink::Place(s) => (To::Place(name(t,s)),Some(Tip::Column(s,n))),
@@ -39,7 +40,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> Claim {
         Sink::Call(n) if t.source.sites[n].generated==Written::For => By::ForLoop,
         Sink::Call(n) => {
             let by = By::Call(call_name(t,n));
-            if b.two_phase && b.activation.is_some() && t.vars[b.place].ty.regions.is_empty() {
+            if b.two_phase && b.activation.is_some() && t.vars[b.place].behind_ref.is_none() && t.vars[b.place].ty.regions.is_empty() {
                 return Claim::Reserved { by,loan };
             }
             if call_only(t,b,n) { then = Then::OnlyHere; }
@@ -148,7 +149,7 @@ fn destruction(t:&Table,n:Point,d:&Destruction,e:&mut Entry) {
     match how {
         Frequency::Always => {
             let part = d.parts.first().copied().filter(|_| d.parts.len()==1).unwrap_or(s);
-            let noun = if v.ty.is_box && !t.flow.value(&t.graph,s,At::Before(n)).whole() {
+            let noun = if d.destructor && v.ty.is_box && d.parts.is_empty() {
                 "allocation".into()
             } else { noun(&t.vars[part]) };
             e.dot(t,"drop",Claim::ItsDropped { noun });
@@ -170,11 +171,10 @@ fn access(t:&Table,i:Input) -> Entry {
     let s = u.slot;
     let v = &t.vars[s];
     let mut e = Entry::new(Fact::Access(i),n,s);
-    if step.form==Form::Check { return e; }
+    if step.check() { return e; }
     match u.op {
         Operation::Begin => {
-            if t.source.bindings.get(&s).is_some_and(|b|
-                !t.routes.uses[s].stores.iter().any(|&n| t.source.sites[n].row<=b.let_end)) {
+            if t.source.bindings.get(&s).is_some_and(|b| b.uninitialized) {
                 e.dot(t,"declare",Claim::NoValue { what:name(t,s),may:false });
             }
         }
@@ -222,7 +222,7 @@ pub(super) fn collect(t:&Table) -> Ledger {
     let mut entries = vec![];
     let mut arguments = BTreeSet::new();
     for (s,v) in t.vars.iter().enumerate() {
-        if v.parent.is_none() && matches!(v.storage,Storage::Argument|Storage::Static) || v.captured==Some(s) {
+        if v.parent.is_none() && matches!(v.storage,Storage::Argument|Storage::Static|Storage::Capture) || v.captured==Some(s) {
             let mut e = Entry::new(Fact::Entry(s),0,s);
             let mut why = e.reason(t);
             why.row = t.source.first;

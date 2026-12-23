@@ -16,6 +16,7 @@ pub(crate) struct Destruction {
     pub parts: Vec<Slot>,
     /// Post-elaboration blocks, for comparison with rustc's MIR.
     pub blocks: Vec<usize>,
+    pub destructor: bool,
 }
 
 /// Drop elaboration precedes StateTransform. Its drop flags and futures
@@ -45,7 +46,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         if node.at == b.terminator_loc(node.at.block) {
             if let Term::Drop { place, replace, .. } = b[node.at.block].terminator().kind {
                 result.insert(n, Destruction { place: p.intern(place), replaced: replace,
-                    frequency: Frequency::Never, parts: vec![], blocks: vec![] });
+                    destructor:false, frequency: Frequency::Never, parts: vec![], blocks: vec![] });
             }
         }
     }
@@ -120,8 +121,17 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         let term = data.terminator();
         let Some(&n) = tag.get(&term.source_info.scope.index()) else { continue };
         levels.entry(n).or_default().push(bb);
-        let Term::Drop { place, .. } = term.kind else { continue };
         let record = result.get_mut(&n).unwrap();
+        // Open drops can end in a call to Drop::drop. For a Box whose
+        // contents moved, this is the only destruction still required.
+        if let Term::Call { ref func,.. } = term.kind {
+            let destructor = tcx.lang_items().drop_trait().and_then(|d|tcx.associated_item_def_ids(d).first().copied());
+            if func.const_fn_def().is_some_and(|(id,_)|Some(id)==destructor) {
+                record.blocks.push(bb.index());
+                record.destructor = true;
+            }
+        }
+        let Term::Drop { place, .. } = term.kind else { continue };
         record.blocks.push(bb.index());
         // A packed field or dereference of a Box can be moved into a
         // freshly generated local before destruction. Its source identity

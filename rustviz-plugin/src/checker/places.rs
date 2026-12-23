@@ -170,6 +170,19 @@ impl<'tcx> Places<'tcx> {
             });
             debug_assert_eq!(id, local.index());
         }
+        // Debug projections and analysis MIR can carry distinct
+        // inference-region identities. Intern both through PlaceId.
+        let captures = p.debug.clone();
+        for (q,label) in captures {
+            if p.vars[q.local.index()].storage != Storage::Capture { continue; }
+            let id = p.intern(q);
+            let v = &mut p.vars[id];
+            v.captured=Some(id);
+            v.name.text=label.clone();
+            v.label=label.clone();
+            v.name.var=Some(label);
+            v.field=false;
+        }
         p
     }
     fn ty(&mut self, t: Ty<'tcx>) -> Rc<Type> {
@@ -270,15 +283,6 @@ impl<'tcx> Places<'tcx> {
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
-            if v.storage == Storage::Capture {
-                if let Some(label) = self.debug.get(&current) {
-                    v.name.text = label.clone();
-                    v.label = label.clone();
-                    v.name.var = Some(label.clone());
-                    v.captured = Some(self.vars.len());
-                    v.field = false;
-                }
-            }
             v.name.place = Some(v.key.source());
             v.ty = ty;
             slot = self.add(current, v);

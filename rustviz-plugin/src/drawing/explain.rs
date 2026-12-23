@@ -82,20 +82,20 @@ fn keepers(t:&Table,n:Point,limits:&[&Limit]) -> Vec<Keeper> {
     names
 }
 
-fn resource(t:&Table,s:Slot,state:&State) -> Claim {
+fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Claim {
     let v = &t.vars[s];
-    if let (Some(how),Some(dst)) = (v.ty.reference,state.target) {
+    if let (Some(how),Some(dst)) = (v.ty.reference,state.target.filter(|&s| !t.vars[s].temporary())) {
         return Claim::IsReference { what:name(t,s),how,to:name(t,dst) };
     }
     let mut borrows: Vec<Loan> = vec![];
     for &id in &state.carries {
         let b = &t.borrows[id];
-        if b.source != Source::Reference || b.place==s || t.vars[b.place].temporary() { continue; }
+        if !t.relations.holders(n,id).any(|h| h==v.root()) || b.source != Source::Reference || b.place==s || t.vars[b.place].temporary() { continue; }
         if let Some(loan) = b.words(name(t,b.place)) {
             if !borrows.iter().any(|l| l.what()==loan.what()) { borrows.push(loan); }
         }
     }
-    if !borrows.is_empty() {
+    if !borrows.is_empty() && (v.ty.reference.is_none() || borrows.len()==1) {
         return Claim::IsBorrowing { what:Keeper(name(t,s)), noun:noun(v),borrows };
     }
     Claim::Holds { what:name(t,s),owns:!v.ty.copy && v.ty.reference.is_none(),noun:noun(v) }
@@ -155,6 +155,6 @@ pub(super) fn edge(t:&Table,s:Slot,e:Way,interval:&Interval) -> Vec<Claim> {
             _ => {}
         }
     }
-    if why.is_empty() { why.push(resource(t,s,state)); }
+    if why.is_empty() { why.push(resource(t,s,state,at)); }
     why
 }
