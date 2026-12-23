@@ -316,12 +316,17 @@ def check(path, pages=None, asking=True, text=None, extra=None):
                         a = live(c, body, lambda b: tell(c, b))
                         if getattr(c, "either", None) and a.v != "contradicted": a = judge.both(c, body, w[1], a)
                         for b in others.get(id(c), ()):      # (a closure's capture: a borrow in the outer function)
-                            if a.v == "contradicted" or a.v == "undecided" and (c.kind in ("move", "drop", "reason") or "behind a shared reference" in a.why):
+                            if a.v == "contradicted" or a.v == "undecided" and (c.kind in ("move", "drop", "reason") or "behind a shared reference" in a.why or a.why.startswith("no way passes here")):
                                 n = tell(c, b)
                                 if a.v == "contradicted" or n.v == "confirmed" or n.v == "contradicted" and body.name in prog.nested and judge.captured(body, c, w[1]): a = n
                     except RecursionError: a = verdict.Answer("undecided", "too deep")
                 else:
                     got = [(g, live(c, body, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
+                    # (A closure's row: no way of the closure stands there, one of the function around it does.)
+                    if all(a.why.startswith("no way passes here") for _, a in got):
+                        for b in others.get(id(c), ()):
+                            n = [(g, live(c, b, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
+                            if any(a.v == "confirmed" for _, a in n) and not any(a.v == "contradicted" for _, a in n): got = n; break
                     no = [(g, a) for g, a in got if a.v == "contradicted"]
                     # (`x.map(|x| …)`: beside the closure's `x` runs the line of the outer one.)
                     if no and body.name in prog.nested and others.get(id(c)) and not judge.captured(body, c, no[0][0]) and w[1] < body.lo + 1 and all(judge.at_gap(c, b, g).v != "contradicted" for b in others[id(c)] for g, _ in no):

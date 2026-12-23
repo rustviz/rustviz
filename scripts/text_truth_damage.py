@@ -290,7 +290,7 @@ def main():
     ap.add_argument("--seed", default="1"); ap.add_argument("--jobs", type=int, default=int(os.environ.get("STEVEDORE_THREADS", 4)))
     a = ap.parse_args()
     text_truth.driver()
-    with ProcessPoolExecutor(a.jobs) as pool: res = [x for r in pool.map(run, [(p, Path(a.pages) / (Path(p).stem + ".txt"), a.seed) for p in a.programs]) for x in r]
+    with ProcessPoolExecutor(a.jobs) as pool: res = [x for r in pool.map(run, [(p, a.pages, a.seed) for p in a.programs]) for x in r]
     rng, by = random.Random(a.seed), collections.defaultdict(list)
     for x in sorted(res): by[x[1]].append(x)
     lines, total = [], collections.Counter()
