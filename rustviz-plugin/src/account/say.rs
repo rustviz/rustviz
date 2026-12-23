@@ -2,7 +2,7 @@
 //! of event (`event`) and state (`state`), and hands them on as claims. The
 //! words are in `claim`.
 use super::*;
-use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Either, How, Lacks, Limits, Name, Names, OldOne, Sure, Then, To as Goal, Unclear, Until, While, Why};
+use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Either, Held, How, Lacks, Rows, Limits, Name, Names, OldOne, Sure, Then, To as Goal, Unclear, Until, While, Why};
 use super::paths::Point;
 use super::ways::{Case, Content, Span, Spot, Told};
 use super::points::To;
@@ -1817,7 +1817,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if !always.is_empty() { names = always; }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = Either::No;
-        let borrowed = |sure: Sure, by: Names, more: Vec<Name>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
+        let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
         let mut longer: Vec<Name> = vec![];
         let mut first: Vec<Claim> = match &told {
             _ if every => {
@@ -1850,10 +1850,33 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 } }
                 names = rows[0].1.clone();
                 let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();
-                // Whoever else has it on some row or way: from when to when, their own
-                // marks say. (Nobody all along: one of them at a time.)
+                // Whoever else has it. A row is only told if something happens on it:
+                // the last use, or the value that brings the borrow. Who has it on some
+                // ways or from an earlier pass has it perhaps.
+                let gets = |n: &Name| -> Option<usize> { n.place.as_ref().and_then(|q| self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. }) && (row..end).contains(&e.row) && e.ev.place.as_ref().is_some_and(|w| w.local == q.local)).map(|e| e.row).min()) };
                 let mut others: Vec<Name> = vec![];
                 for n in rows.iter().flat_map(|r| r.1.iter().chain(&r.2)) { if !all.contains(n) && !others.contains(n) { others.push(n.clone()); } }
+                let mut more: Vec<Held> = vec![];
+                for n in &others {
+                    let on: Vec<bool> = rows.iter().map(|r| r.1.contains(n)).collect();
+                    let (a, z) = (on.iter().position(|x| *x), on.iter().rposition(|x| *x));
+                    let whole = a.zip(z).is_some_and(|(a, z)| on[a..=z].iter().all(|x| *x)) && !rows.iter().any(|r| r.2.contains(n));
+                    let to = z.and_then(|z| rows.get(z + 1)).map(|r| r.0);
+                    let from = a.filter(|a| *a > 0).map(|_| gets(n));
+                    let on = match (whole, from, to) {
+                        (true, None, Some(b)) => self.line(b).map(Rows::Until),
+                        // (Bound on the piece's own first row: there from the start.)
+                        (true, Some(Some(g)), Some(b)) if g == row => self.line(b).map(Rows::Until),
+                        (true, Some(Some(g)), None) if g == row => Some(Rows::All),
+                        (true, Some(Some(g)), None) => self.line(g).map(Rows::From),
+                        (true, Some(Some(g)), Some(b)) => self.line(g).zip(self.line(b)).map(|(g, b)| Rows::Between(g, b)),
+                        _ => None,
+                    }.unwrap_or(Rows::Perhaps);
+                    match more.iter_mut().find(|h| h.on == on) { Some(h) => h.by.push(n.clone()), None => more.push(Held { by: vec![n.clone()], on }) }
+                }
+                let mut all = all;
+                if let Some(i) = more.iter().position(|h| h.on == Rows::All) { all.extend(more.remove(i).by); }
+                more.sort_by_key(|h| h.on == Rows::Perhaps);
                 // (Somebody else can have it behind the loop.)
                 if let ([one], [end_row]) = (&all[..], &ends.iter().flatten().map(|e| e.0).collect::<Vec<_>>()[..]) {
                     if one.text == "the loop" && closes.is_some_and(|o| o < *end_row && o >= row) {
@@ -1862,9 +1885,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
                 names = all;
                 let mut sure = Sure::Is;
-                // (Only one can have it at all: that one keeps it.)
-                if names.is_empty() { if others.len() > 1 { sure = Sure::InTurn; } names = std::mem::take(&mut others); }
-                vec![borrowed(sure, Names::All(names.clone()), if reads { vec![] } else { others })]
+                // (Nobody all along, and not sure when each has it: one of them at a time.)
+                if names.is_empty() && (others.len() == 1 || more.iter().any(|h| h.on == Rows::Perhaps)) { if others.len() > 1 { sure = Sure::InTurn; } names = others; more.clear(); }
+                vec![borrowed(sure, Names::All(names.clone()), if reads { vec![] } else { more })]
             }
             Told::Split(cases) => {
                 either = if cases.iter().any(|c| c.0.0.starts_with("On ")) { Either::Pass } else { Either::Way };
