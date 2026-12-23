@@ -32,3 +32,5 @@
 2026-12-23T23:13:46Z Track drop flags and futures saved by rustc and compare thread-local pointees
 2026-12-23T23:13:46Z 3afe9b9433f13f533645cb1dc18de047ab325d29 Track drop flags and futures saved by rustc and compare thread-local pointees
 2026-12-23T23:16:14Z Keep all 57 wordings in the stable crate and exercise every template from typed claims
+2026-12-23T23:16:14Z 54f61d0efc1f54e690625d8d6c5dede0b86a0160 Keep all 57 wordings in the stable crate and exercise every template from typed claims
+2026-12-23T23:18:20Z Separate graph layout from the old facts without changing its geometry

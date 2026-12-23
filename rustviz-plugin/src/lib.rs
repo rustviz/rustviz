@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod checker;
+pub(crate) mod drawing;
 pub(crate) mod facts;
 mod rustc_events;
 pub(crate) mod utils;

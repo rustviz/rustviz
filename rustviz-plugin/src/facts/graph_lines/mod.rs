@@ -25,10 +25,7 @@ mod collect;
 pub(crate) mod ends;
 pub(crate) mod marks;
 pub(crate) mod states;
-pub(crate) mod lines;
-pub(crate) mod rows;
-pub(crate) mod svg;
-pub(crate) mod strokes;
+pub(crate) use crate::drawing::graph_lines::{lines,rows,svg,strokes};
 pub(crate) mod through;
 pub(crate) use collect::columns;
 

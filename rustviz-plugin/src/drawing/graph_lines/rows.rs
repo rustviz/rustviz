@@ -1,5 +1,5 @@
 //! The rows of a body's points, carried down along its graph: the second half
-//! of the map from points to rows (`facts::rows::points` has the first). Every
+//! of the map from points to rows (`checker::source` has the first). Every
 //! edge goes down. Standard library only.
 use super::lines::Graph;
 use std::collections::{BTreeMap, BTreeSet};
