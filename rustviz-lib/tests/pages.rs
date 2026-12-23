@@ -140,20 +140,23 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
     for n in doc.descendants() {
         let (Some(id), Some(said)) = (n.attribute("data-rv-id"), n.attribute("data-rv-id").and_then(|id| claims.get(id))) else { continue };
         if let Some(what) = n.attribute("data-rv-state").and_then(|s| against(s, said)) { found("line", id, what.into()); }
-        if n.attribute("data-rv-kind") == Some("header") { for what in name_against(said, n.attribute("data-tooltip-text").unwrap_or("")) { found("name", id, what); } }
+        if n.attribute("data-rv-kind") == Some("header") { for what in name_against(id, said, n.attribute("data-tooltip-text").unwrap_or("")) { found("name", id, what); } }
         let nothing = facts::kinds(said).iter().any(|k| k == "ItMovedOut" || k == "NothingLeft");
         if n.attribute("data-rv-drop") == Some("true") && nothing && !facts::holds(said, &Fact::Drops("")) && !facts::holds(said, &Fact::MayDrop("")) { found("drop", id, "the drop mark, and the text says nothing is dropped".into()); }
     }
 }
 
-/// What a variable's name must not say: two answers to one question, or more
-/// than a reader takes in at a glance.
-fn name_against(said: &serde_json::Value, text: &str) -> Vec<String> {
+/// What a variable's name must not say: two answers to one question, more than
+/// a reader takes in at a glance, or `mut` of what isn't declared (a field, an
+/// element, a temporary, what is behind a reference).
+fn name_against(id: &str, said: &serde_json::Value, text: &str) -> Vec<String> {
     let kinds = facts::kinds(said);
     let of = |all: &[&str]| kinds.iter().filter(|k| all.contains(&k.as_str())).count();
     let mut out = vec![];
     if of(&["Assigning", "LetMoves", "StaysIn", "Is"]) > 1 { out.push("says twice what assigning it does".into()); }
     if of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 1 { out.push("says twice whether it is mut".into()); }
+    let part = id.trim_start_matches("hdr:").contains(['.', '[', '*', '(']);
+    if part && of(&["MustBeMut", "IsntMut", "OnlyHoldsMut"]) > 0 { out.push("says mut of what isn't declared".into()); }
     let words = text.split("<br>").next().unwrap_or(text).split_whitespace().count();
     if words > 30 { out.push(format!("{words} words")); }
     out
@@ -212,9 +215,10 @@ fn a_name_that_says_too_much_is_found() {
     let v = serde_json::json!({ "text": "v" });
     let (moves, isnt) = (serde_json::json!({ "claim": { "Assigning": { "what": v, "noun": "String", "copies": false } } }), serde_json::json!({ "claim": { "IsntMut": { "what": v } } }));
     let must = serde_json::json!({ "claim": { "MustBeMut": { "what": v, "by": "Changes", "line": 2 } } });
-    assert!(name_against(&serde_json::json!([moves, must]), "v is a String").is_empty());
-    assert_eq!(name_against(&serde_json::json!([moves, isnt, must]), "v").len(), 1);
-    assert_eq!(name_against(&serde_json::json!([moves, moves]), &"word ".repeat(31)).len(), 2);
+    assert!(name_against("hdr:v", &serde_json::json!([moves, must]), "v is a String").is_empty());
+    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, isnt, must]), "v").len(), 1);
+    assert_eq!(name_against("hdr:v", &serde_json::json!([moves, moves]), &"word ".repeat(31)).len(), 2);
+    assert_eq!(name_against("hdr:p@b3_p0.x", &serde_json::json!([moves, isnt]), "p.x").len(), 1);
 }
 
 #[test]
