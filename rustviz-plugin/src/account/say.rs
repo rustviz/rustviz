@@ -328,7 +328,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let some: BTreeSet<usize> = ways.iter().flatten().copied().filter(|i| !all.contains(i)).collect();
         let one = some.len() > 1 && ways.iter().all(|w| w.difference(&all).count() == 1);
         let names = |v: &BTreeSet<usize>| v.iter().map(|i| of[*i].1.clone()).collect::<Vec<_>>();
-        (!all.is_empty() || !some.is_empty()).then(|| Borrows { sure: names(&all), open: names(&some), one })
+        // (`if c { Some((&a, &b)) } else { None }`: both of them, or neither.)
+        let together = some.len() > 1 && ways.iter().all(|w| w.is_disjoint(&some) || w.is_superset(&some));
+        (!all.is_empty() || !some.is_empty()).then(|| Borrows { sure: names(&all), open: names(&some), one, together })
     }
     /// The reference is a call's result, and its signature ties it to several
     /// of these: on every path here one of them.
@@ -1686,6 +1688,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Content::Parts(q) => Some(Lacks::Parts(self.parts(q, spot.0))),
         };
         let what = x.clone();
+        let left = told.any().into_iter().find_map(|c| if let Content::Moved(r) = c { Some(*r) } else { None });
         Some(match &told {
             // (Only code that never runs empties it: borrow checking counts that too.)
             Told::One(Content::Has) if matches!(init, Init::Maybe) && st.is_some_and(|st| st.cause.get(col) == Some(&crate::facts::availability::EmptyCause::Imaginary) || st.borrowck_maybe.contains(col)) => Some(vec![Claim::DeadCodeCounts { what }]),
@@ -1699,19 +1702,23 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 Some(vec![Claim::MovedOut { what, line: self.line(*r) }, Claim::CantUse { what: x, until_new: later }])
             }
             Told::One(Content::Parts(q)) => {
+                // (By a pattern's other alternative, or code that never runs.)
+                // (Asked where the row ends: the alternatives of its pattern may meet only there.)
+                let ends: Vec<Spot> = std::iter::once(spot).chain(self.points.range(row..=row + 1).flat_map(|r| r.1).filter(|l| self.reaches_always(spot.1.map_or(spot.0, |b| b.start_location()), &[(**l, None)])).map(|l| (*l, None))).collect();
+                let refused = |c: &PlaceId| ends.iter().any(|s| self.refused_by_rustc(c, *s));
                 let left: Vec<Name> = self.facts.columns.iter().filter(|c| p.contains(&c.place) && c.place.projection.len() == p.projection.len() + 1)
                     // (A pattern moves it on another way: rustc can count that here too.)
                     .filter(|c| !self.events.iter().any(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.row == row && e.ev.place.as_ref().is_some_and(|m| m.contains(&c.place) || c.place.contains(m)) && !self.can_reach(e.ev.occurrence.at, spot.0)))
-                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.is_none_or(|st| st.lent.get(&c.name).is_none_or(Vec::is_empty) && !st.borrowck_maybe.contains(&c.name)) && !self.by_hand(&c.place)).map(|c| self.column_as(&c.place, &c.name)).collect();
+                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.is_none_or(|st| st.lent.get(&c.name).is_none_or(Vec::is_empty) && !st.borrowck_maybe.contains(&c.name)) && !self.by_hand(&c.place) && !refused(&c.place)).map(|c| self.column_as(&c.place, &c.name)).collect();
                 let rest = (!left.is_empty()).then_some(Claim::StillUsable { what: left });
                 Some(std::iter::once(Claim::PartsMovedOut { parts: self.parts(q, spot.0), whole: x }).chain(rest).collect())
             }
-            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && cases.len() == 2 && self.given_back(p, spot) => {
+            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && cases.len() == 2 && self.given_back(p, spot, left) => {
                 let gone = cases.iter().find_map(|c| lacks(&c.1))?;
                 let when = cases.iter().find(|c| c.1 == Content::Has)?.0.clone();
                 Some(vec![Claim::GivenBack { what, gone, when }])
             }
-            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && self.given_back(p, spot) => Some(vec![Claim::WholeOnly { what, when: cases.iter().find(|c| c.1 == Content::Has)?.0.clone() }]),
+            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && self.given_back(p, spot, left) => Some(vec![Claim::WholeOnly { what, when: cases.iter().find(|c| c.1 == Content::Has)?.0.clone() }]),
             Told::Split(cases) if cases.iter().any(|c| c.1 == Content::Has) => Some(vec![Claim::LacksWhen { what,
                 ways: cases.iter().filter_map(|(c, v)| Some((lacks(v)?, c.clone()))).collect(), whole: cases.iter().any(|c| matches!(c.1, Content::Parts(_))) }]),
             // (All paths have something missing, not the same.)
@@ -1729,6 +1736,27 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         })
     }
 
+    /// Something moves a part of this place out on a way rustc counts and no
+    /// run takes: another alternative of a pattern, code that never runs.
+    fn refused_by_rustc(&self, p: &PlaceId, spot: Spot) -> bool {
+        use rustc_middle::mir::TerminatorKind;
+        // (On an edge: the block it leaves. Other ways into the next one aren't this one.)
+        let to = spot.0.block;
+        self.moves.moves.iter().filter(|m| !self.body[m.source.block].is_cleanup).filter(|m| { let q = PlaceId::new(self.tcx, self.moves.move_paths[m.path].place); q.contains(p) || p.contains(&q) }).any(|m| {
+            // (What a real way does, the content of the place says already; what comes only later doesn't count.)
+            if !self.facts.dead_blocks.contains(&m.source.block) && (self.can_reach(m.source, spot.0) || self.can_reach(spot.0, m.source)) { return false; }
+            // (In the same block it comes before, or not at all.)
+            if m.source.block == to { return m.source.statement_index < spot.0.statement_index; }
+            let (mut seen, mut work) = (BTreeSet::new(), vec![m.source.block]);
+            while let Some(b) = work.pop() {
+                if b == to { return true; }
+                if !seen.insert(b) { continue; }
+                let t = &self.body[b].terminator().kind;
+                match t { TerminatorKind::FalseEdge { real_target, imaginary_target } => work.extend([*real_target, *imaginary_target]), _ => work.extend(t.successors().filter(|n| !self.body[*n].is_cleanup)) }
+            }
+            false
+        })
+    }
     /// Who borrows a place, on every path here. `None`: nobody.
     fn borrowed_line(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Spot, end: usize) -> Option<Option<Vec<Claim>>> {
         let x = Name::of(p, self.told_as(p.local, col));
@@ -2084,7 +2112,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let anew = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { reassign: true, .. }) && i.ev.place.as_ref() == Some(&PlaceId::local(p.local)) && self.can_reach(spot.0, i.ev.occurrence.at));
             return Some(vec![Claim::NotUsedAnyMore { what: self.root(p), anew }]);
         }
-        let can = if mutable && !behind { Some(Claim::CanChange { through: None }) }
+        // (`_: String`: nothing in the body can name it.)
+        let can = if (1..=self.body.arg_count).contains(&p.local.as_usize()) && !self.declared.contains_key(&p.local) { None } else if mutable && !behind { Some(Claim::CanChange { through: None }) }
             else if behind { match self.through(p) {
                 Some((r, true)) => Some(Claim::CanChange { through: Some(r) }),
                 Some((r, false)) if !self.has_cell(p) => Some(Claim::OnlyReads { because: r }),

@@ -55,11 +55,13 @@ pub(crate) struct Borrows {
     /// On some of the ways. `one`: on each way one of them.
     pub open: Vec<Name>,
     pub one: bool,
+    /// All of the open ones on the same ways.
+    pub together: bool,
 }
 impl std::fmt::Display for Borrows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Borrows { sure, open, one } = self;
-        let rest = if *one { format!("either {}", list(open, "or")) } else { list(open, "or") };
+        let Borrows { sure, open, one, together } = self;
+        let rest = if *one { format!("either {}", list(open, "or")) } else { list(open, if *together { "and" } else { "or" }) };
         match (sure.is_empty(), open.is_empty()) {
             (_, true) => write!(f, "borrows {}", list(sure, "and")),
             (true, _) if *one => write!(f, "borrows {rest}"),

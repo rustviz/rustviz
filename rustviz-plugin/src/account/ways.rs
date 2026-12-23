@@ -358,11 +358,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The part that is missing here left on every way, and only some of the
     /// ways gave it back: the ways that did.
-    pub(super) fn given_back(&self, p: &PlaceId, spot: Spot) -> bool {
+    /// `left`: the row it left on last, if one is told: only a value from after
+    /// that gives it back.
+    pub(super) fn given_back(&self, p: &PlaceId, spot: Spot, left: Option<usize>) -> bool {
         let inside = |q: &PlaceId| q.contains(p) || p.contains(q);
         let gone: Vec<Point> = self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(inside)).map(|e| self.point(e.ev)).collect();
+        let told: Vec<Point> = self.events.iter().filter(|e| left.is_none_or(|r| r == e.row) && matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(inside)).map(|e| self.point(e.ev)).collect();
         let back = self.events.iter().any(|e| matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(inside)
-            && gone.iter().any(|g| self.goes_on(*g, e.ev.occurrence.at, &[])) && self.can_reach(e.ev.occurrence.at, spot.0));
+            && told.iter().any(|g| self.goes_on(*g, e.ev.occurrence.at, &[])) && self.can_reach(e.ev.occurrence.at, spot.0));
         let to = spot.1.map_or(spot.0, |b| b.start_location());
         back && self.passed(to, &gone)
     }

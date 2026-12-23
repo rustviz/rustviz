@@ -130,7 +130,8 @@ impl<'tcx> Account<'_, 'tcx> {
             _ => vec![],
         }
     }
-    /// `if let P = x && …`: one `let` of the chain, by its own outcome.
+    /// `if let P = x && …`: one `let` of the chain, by its own outcome. Empty if
+    /// this test doesn't decide it alone (`(Some(_), Some(r))`).
     fn let_in_chain(&self, b: BasicBlock, to: BasicBlock, here: bool, on: &str) -> Option<String> {
         let at = self.body.location_to_hir_id(self.body.terminator_loc(b));
         let (l, chain) = std::iter::once((at, self.tcx.hir_node(at))).chain(self.tcx.hir_parent_iter(at)).take(8).find_map(|(id, n)| match n {
@@ -144,14 +145,26 @@ impl<'tcx> Account<'_, 'tcx> {
         let mut at = to;
         // (An edge into the body has matched, one into `else` hasn't.)
         let arm = self.facts.entered(self.body.terminator_loc(b), Some(to.start_location())).filter(|a| a.branch == e.hir_id).map(|a| a.index == 0);
-        let mut matched = arm.unwrap_or(false);
+        // Every way from here goes into what the match lets through, or none does.
+        // (In between, other parts of the pattern are still to be tested.)
+        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let behind = || self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup).flat_map(|(b, d)| (0..=d.statements.len()).map(move |i| Location { block: b, statement_index: i })).filter(|l| goes_on(*l)).collect::<Vec<_>>();
         for _ in 0..if arm.is_some() { 0 } else { 8 } {
-            let end = self.body.terminator_loc(at);
             // (The bindings are part of the match.)
-            if (0..=end.statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { matched = true; break; }
+            let end = self.body.terminator_loc(at);
+            if (0..=end.statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { break; }
             let [one] = self.executable(at)[..] else { break };
             at = one;
         }
+        let matched = match arm {
+            Some(m) => m,
+            None => {
+                let inside = behind();
+                if (0..=self.body.terminator_loc(at).statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { true }
+                else if inside.iter().any(|l| self.slips(at.start_location(), *l, &backs)) { return Some(String::new()); }
+                else { false }
+            }
+        };
         let verb = if matched { "matches" } else { "doesn’t match" };
         Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
             (Some(init), Some(pat)) if here => format!("When {init} {verb} {pat}, "),
@@ -872,7 +885,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 // The way on from a `for` loop's hidden test that has an element.
                 if self.facts.switches.iter().any(|s| s.edge.switch.block == b && s.edge.successor != to
                     && s.branch.zip(s.arm).is_some_and(|(branch, index)| self.no_more(SourceArm { branch, index }))) { return Some("On each pass, ".into()); }
-                if let Some(s) = self.let_in_chain(b, to, here, &on) { return Some(s); }
+                if let Some(s) = self.let_in_chain(b, to, here, &on) { return Some(s).filter(|s| !s.is_empty()); }
                 // (A pattern's test isn't a condition: `(x, false)` says nothing by itself.)
                 let test = tcx.hir_node(self.body.location_to_hir_id(self.body.terminator_loc(b)));
                 if !matches!(test, Node::Expr(x) if x.span == self.body[b].terminator().source_info.span && tcx.typeck(x.hir_id.owner.def_id).expr_ty_opt(x).is_some_and(|t| t.is_bool())) { return None; }
