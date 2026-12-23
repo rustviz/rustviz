@@ -249,6 +249,20 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
     /// Where each of them gets it.
     pub(super) fn puts(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> { self.into(&self.goes(loan), &self.holders(loan, column), column) }
 
+    /// From one holder to another, and where: the reference of the one went
+    /// into the other, not only both have one.
+    pub(super) fn passes_on(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, PlaceId, Location)> {
+        self.on(&self.goes(loan), &self.holders(loan, column), column)
+    }
+
+    fn on(&self, goes: &Goes, by: &BTreeSet<PlaceId>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, PlaceId, Location)> {
+        if by.len() < 2 { return Vec::new(); }
+        goes.places.iter().filter_map(|(p, l)| Some((p, column(&self.part(goes, p)?).filter(|c| by.contains(c))?, l))).flat_map(|(p, c, l)| l.iter().map(move |&l| (p, c.clone(), l))).flat_map(|(p, from, l)| {
+            let next = Goes { places: self.carried.from(p.clone(), l, &goes.into, None), into: goes.into.clone() };
+            self.into(&next, by, column).into_iter().filter(|(to, at)| *to != from && *at != l).map(|(to, at)| (from.clone(), to, at)).collect::<Vec<_>>()
+        }).collect()
+    }
+
     fn into(&self, goes: &Goes, by: &BTreeSet<PlaceId>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> {
         goes.places.iter().filter_map(|(p, l)| Some((column(&self.part(goes, p)?).filter(|c| by.contains(c))?, l))).flat_map(|(c, l)| l.iter().map(move |&l| (c.clone(), l))).collect()
     }
@@ -270,7 +284,7 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
             if !self.carried.can_hold(&s.to, &into) { return None; }
             let goes = Goes { places: self.carried.from(s.to.clone(), made, &into, Some(&lender)), into };
             let by = self.of(&goes, &lender, column);
-            Some(Held { loan: None, made, mutable: false, puts: self.into(&goes, &by, column), by, lender })
+            Some(Held { loan: None, made, mutable: false, puts: self.into(&goes, &by, column), on: self.on(&goes, &by, column), by, lender })
         }).collect()
     }
 

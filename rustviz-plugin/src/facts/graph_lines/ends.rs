@@ -21,14 +21,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct End { pub made: Location, pub mutable: bool, pub at: Location, pub by: Location, pub holder: PlaceId, pub lender: PlaceId, pub loan: usize, pub held: BTreeSet<PlaceId> }
 
 /// A loan from a column, and every column that ever holds it. (`puts`: where
-/// each gets it.)
+/// each gets it. `on`: from one of these to another, where that one has it from it.)
 #[derive(Clone, Debug)]
-pub(crate) struct Held { pub loan: Option<usize>, pub made: Location, pub mutable: bool, pub lender: PlaceId, pub by: BTreeSet<PlaceId>, pub puts: Vec<(PlaceId, Location)> }
+pub(crate) struct Held { pub on: Vec<(PlaceId, PlaceId, Location)>, pub loan: Option<usize>, pub made: Location, pub mutable: bool, pub lender: PlaceId, pub by: BTreeSet<PlaceId>, pub puts: Vec<(PlaceId, Location)> }
 
 /// Every loan of a column that another one holds; and every `&` in a column that
 /// is passed on, which is no loan of it.
 pub(super) fn held(count: usize, loans: &Loans<'_, '_>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<Held> {
-    (0..count).filter_map(|loan| Some(Held { loan: Some(loan), made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lender: column(&loans.lent(loan))?, by: loans.holders(loan, column), puts: loans.puts(loan, column) })).chain(loans.passed(column)).filter(|h| !h.by.is_empty()).collect()
+    (0..count).filter_map(|loan| Some(Held { loan: Some(loan), made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lender: column(&loans.lent(loan))?, by: loans.holders(loan, column), puts: loans.puts(loan, column), on: loans.passes_on(loan, column) })).chain(loans.passed(column)).filter(|h| !h.by.is_empty()).collect()
 }
 
 /// From each block to the next ones, but for the loops' ways round.
