@@ -4,7 +4,7 @@
 //! `mut`: only if the borrow checker counts the `mut` as used
 //! (`portable::uses_its_mut`), with the first line that needs it, found
 //! by the borrow checker's own rule (`Needs`).
-use super::claim::{Claim, Keeps, Needed};
+use super::claim::{Claim, Name, Needed};
 use super::*;
 use crate::facts::marks::Column;
 use crate::facts::EndProjection as P;
@@ -22,17 +22,16 @@ fn words(claims: &[Claim]) -> usize { claims.iter().map(|c| c.long().split_white
 pub(super) enum Root { Local(Local), Caught(usize) }
 
 /// One place that needs it.
-pub(super) struct Need { root: Root, at: Location, by: Needed }
+/// (`caught`: a closure takes it along by value, and changes its own.)
+pub(super) struct Need { root: Root, at: Location, by: Needed, caught: bool }
 
 impl<'tcx> Account<'_, 'tcx> {
     /// What the name at the head of a column says.
     pub(super) fn head(&self, column: &Column) -> Vec<Claim> {
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for p in &column.places { self.where_declared(column.hash, p); } }
         // The name with its line and the type with what is in it, if there is room.
-        let mut said = [(true, true), (false, true), (false, false)].into_iter().map(|(line, inside)| self.heads(column, line, inside))
-            .reduce(|best, next| if words(&best) > MOST { next } else { best }).unwrap_or_default();
-        if words(&said) > MOST { for c in &mut said { if let Claim::Assigning { short, .. } = c { *short = true; } } }
-        said
+        [(true, true), (false, true), (false, false)].into_iter().map(|(line, inside)| self.heads(column, line, inside))
+            .reduce(|best, next| if words(&best) > MOST { next } else { best }).unwrap_or_default()
     }
 
     /// (`n` of two loops can share a column: only what holds for both.)
@@ -69,8 +68,11 @@ impl<'tcx> Account<'_, 'tcx> {
         let mut out = vec![];
         if not_mut && to_change { out.push(Claim::OnlyHoldsMut { what: what.clone() }); }
         match self.stays_in(p) {
-            Some(None) if to_change => out.push(Claim::LetMoves { what: what.clone(), told: not_mut }),
-            Some(None) => out.push(Claim::Assigning { what: what.clone(), noun: noun(), copies: self.is_copy(p), short: false }),
+            Some(None) if to_change => {
+                if !not_mut { out.push(Claim::Is { what: what.clone(), noun: "mutable reference".into() }); }
+                out.push(Claim::LetMoves { what: what.clone() });
+            }
+            Some(None) => out.push(Claim::Assigning { what: what.clone(), noun: noun(), copies: self.is_copy(p) }),
             Some(Some(because)) => out.push(Claim::StaysIn { what: what.clone(), noun: noun(), because }),
             None => {}
         }
@@ -78,9 +80,11 @@ impl<'tcx> Account<'_, 'tcx> {
         if not_mut && !to_change { out.push(Claim::IsntMut { what: bare }); }
         else if crate::portable::uses_its_mut(self.body, p.local) == Some(true) {
             let first = self.memo.needs.get_or_init(|| self.needs(self.body)).iter().filter(|n| n.root == Root::Local(p.local)).filter_map(|n| Some((self.line(self.row_in(self.body, n.at))?, n)))
-                .min_by_key(|(line, _)| *line).map(|(line, n)| (line, n.by.clone()));
+                .min_by_key(|(line, _)| *line).map(|(line, n)| (line, n.caught, n.by.clone()));
             match first {
-                Some((line, by)) => out.push(Claim::MustBeMut { what: bare, by, line }),
+                // (Of a closure's own copy no plain sentence is true.)
+                Some((_, true, _)) => {}
+                Some((line, false, by)) => out.push(Claim::MustBeMut { what: bare, by, line }),
                 None if std::env::var_os("RV3_ACCOUNT_WHY").is_some() => eprintln!("ACCOUNT no line needs the mut of {bare}"),
                 None => {}
             }
@@ -98,7 +102,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// What `let other = p;` does is a matter of `Copy` alone (`Some(None)`),
     /// or rustc refuses it: the value isn't `Copy` and can't move out of where
     /// it is. (`None`: not an expression one can write, or neither is sure.)
-    fn stays_in(&self, p: &PlaceId) -> Option<Option<Keeps>> {
+    fn stays_in(&self, p: &PlaceId) -> Option<Option<Name>> {
         let ty = self.ty(p)?;
         if ty.is_never() || !ty.is_sized(self.tcx, self.body.typing_env(self.tcx)) { return None; }
         let copy = self.is_copy(p);
@@ -108,11 +112,11 @@ impl<'tcx> Account<'_, 'tcx> {
             let of = self.ty(&front)?;
             match (&p.projection[i], of.kind()) {
                 (P::Field(_), TyKind::Adt(d, _)) if !d.is_union() && !d.is_enum() =>
-                    if !copy && self.tcx.adt_destructor(d.did()).is_some() { keeps.get_or_insert(Keeps::Drop { noun: self.adt_name(*d) }); },
+                    if !copy && self.tcx.adt_destructor(d.did()).is_some() { return None; },
                 (P::Field(_), TyKind::Tuple(_)) => {}
                 (P::Deref, _) if of.is_box() => {}
                 // (Of a reference in a field the name would be a guess.)
-                (P::Deref, TyKind::Ref(..)) => if !copy { if i > 0 { return None; } keeps = Some(Keeps::Reference(self.root(p))); },
+                (P::Deref, TyKind::Ref(..)) => if !copy { if i > 0 { return None; } keeps = Some(self.root(p)); },
                 _ => return None,
             }
         }
@@ -164,7 +168,7 @@ impl<'tcx> Account<'_, 'tcx> {
             if let Some(root) = self.whose(body, place.as_ref()) {
                 // (Of a reference one also says "changes" of what it points to.)
                 let points = whole.is_some_and(|l| body.local_decls[l].ty.is_ref());
-                out.push(Need { root, at, by: if points { Needed::Assigns } else { Needed::Changes } });
+                out.push(Need { root, at, by: if points { Needed::Assigns } else { Needed::Changes }, caught: false });
             }
         };
         for (block, data) in traversal::reverse_postorder(body) {
@@ -174,9 +178,9 @@ impl<'tcx> Account<'_, 'tcx> {
                 wrote(&a.0, at, &mut out);
                 match &a.1 {
                     Rvalue::Ref(_, BorrowKind::Mut { kind: MutBorrowKind::Default | MutBorrowKind::TwoPhaseBorrow }, q) =>
-                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: a.0.as_local().map_or(Needed::Borrows, |t| self.for_whom(body, t, at)) }); },
+                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: a.0.as_local().map_or(Needed::Borrows, |t| self.for_whom(body, t, at)), caught: false }); },
                     Rvalue::RawPtr(k, q) if k.to_mutbl_lossy().is_mut() =>
-                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: Needed::RawPointer }); },
+                        if let Some(root) = self.whose(body, q.as_ref()) { out.push(Need { root, at, by: Needed::Borrows, caught: false }); },
                     Rvalue::Aggregate(kind, operands) => {
                         let AggregateKind::Closure(id, _) = **kind else { continue };
                         let Some(id) = id.as_local() else { continue };
@@ -188,9 +192,7 @@ impl<'tcx> Account<'_, 'tcx> {
                             if op.ty(body, self.tcx).ty.is_mutable_ptr() && self.tcx.closure_captures(id)[field].is_by_ref() { continue; }
                             let from = op.as_local().filter(|l| !body.local_decls[*l].is_user_variable()).and_then(|l| source_of(body, l)).unwrap_or(op);
                             let Some(root) = self.whose(body, from.as_ref()) else { continue };
-                            let copied = matches!(operands.iter().nth(field), Some(Operand::Copy(_))) || op.ty(body, self.tcx).ty.is_ref() || self.tcx.type_is_copy_modulo_regions(body.typing_env(self.tcx), self.tcx.erase_and_anonymize_regions(op.ty(body, self.tcx).ty));
-                            let changes = matches!(n.by, Needed::Changes | Needed::Assigns | Needed::Closure { changes: true, .. });
-                            out.push(Need { root, at, by: Needed::Closure { changes, copied } });
+                            out.push(Need { root, at, by: n.by, caught: true });
                         }
                     }
                     _ => {}
@@ -236,7 +238,7 @@ impl<'tcx> Account<'_, 'tcx> {
                     let from = match &a.1 {
                         Rvalue::Ref(_, BorrowKind::Mut { .. }, q) if q.projection.first() == Some(&ProjectionElem::Deref) => q.local,
                         Rvalue::Use(Operand::Move(q)) | Rvalue::Cast(_, Operand::Move(q), _) if q.projection.is_empty() => q.local,
-                        Rvalue::Aggregate(k, ops) if matches!(**k, AggregateKind::Closure(..)) && ops.iter().any(|o| o.place().and_then(|p| p.as_local()) == Some(t)) => return Needed::ClosureBorrows,
+                        Rvalue::Aggregate(k, ops) if matches!(**k, AggregateKind::Closure(..)) && ops.iter().any(|o| o.place().and_then(|p| p.as_local()) == Some(t)) => return Needed::Borrows,
                         _ => continue,
                     };
                     if from == t { next = a.0.as_local().map(|l| (l, here)); break 'found; }
@@ -248,7 +250,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 let name = func.const_fn_def().map(|(d, _)| self.tcx.item_name(d));
                 // (Steps the source doesn't write: go on with what they give.)
                 if name.is_some_and(|n| matches!(n.as_str(), "deref_mut" | "index_mut")) && !self.is_method(body, here) { next = destination.as_local().map(|l| (l, here)); break 'found; }
-                return match self.method(body, here) { Some(m) => Needed::Method(m), None if name.is_some_and(|n| n.as_str() == "call_mut") => Needed::Call, None => Needed::Borrows };
+                return match self.method(body, here) { Some(m) => Needed::Method(m), None => Needed::Borrows };
             }
             let Some((l, here)) = next else { return Needed::Borrows };
             (t, at) = (l, here);

@@ -23,6 +23,8 @@ impl Case {
     pub fn on_line(line: usize, more: Option<&Case>) -> Self { Case(format!("On L{line}, {}", more.filter(|w| !w.0.starts_with("In this arm")).map_or(String::new(), |w| format!("{}, ", w.clause())))) }
     #[cfg(test)]
     pub fn of_a_test(words: &str) -> Self { Case(words.to_owned()) }
+    /// Once the loop asks for no more: what ends there ends for good.
+    pub fn after_a_loop(&self) -> bool { self.0.starts_with("After the l") }
     /// For the middle of a sentence.
     pub fn clause(&self) -> String {
         let s = self.0.trim_end_matches(", ");

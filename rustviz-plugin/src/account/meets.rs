@@ -4,7 +4,7 @@
 use super::claim::{Claim, How, Next, Text};
 use super::*;
 use crate::facts::marks::{Mark, MarkKind, Shows};
-use crate::facts::{graph, Fact, FactBorrowKind, SegmentPoint};
+use crate::facts::{graph, Fact, FactBorrowKind};
 use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
 use std::collections::BTreeSet;
 
@@ -18,24 +18,16 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let same = |l: &&Mark| shows(l) == shows(m) && l.body == m.body && l.column() == m.column();
         let mut from = row.0;
         while let Some(up) = marks.iter().filter(same).filter_map(|l| l.rows).find(|r| r.1.0 == from && r.0.0 < from) { from = up.0.0; }
-        if text.iter().any(|s| matches!(s.claim, Claim::CantUse { .. } | Claim::DeadCodeCounts { .. })) { continue; }
-        if shows(m) == Some(Shows::CountedGone) { *text = vec![Claim::DeadCodeCounts { what: a.column_as(p, a.told(c)) }.into()]; }
+        if shows(m) == Some(Shows::CountedGone) { *text = vec![Claim::cant_use(a.column_as(p, a.told(c))).into()]; }
         else if let Some(b) = a.broken_by(&m.because, p, a.told(c), usize::MAX).or_else(|| a.barred(p, a.told(c), from, false)) { *text = vec![b.into()]; }
     }
-    // A piece that stands only for code that never runs.
-    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
-        let Some(a) = m.body.and_then(|b| accounts.get(&b)) else { continue };
-        let mut at = m.path.from.iter().chain(m.path.on.iter()).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
-        let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
-        if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
-    }
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| m.kind == MarkKind::Header && t.is_empty()) {
-        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { *text = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); }
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { *text = super::page::of_a_static(name); }
     }
-    let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
+    let open = |t: &Text| t.is_empty();
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
         let m = &marks[n];
-        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { texts[n] = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); continue; }
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { texts[n] = super::page::of_a_static(name); continue; }
         let (Some(a), Some((row, _)), Some(_)) = (m.body.and_then(|b| accounts.get(&b)), m.rows, m.column()) else { continue };
         // The pieces of its line that end here, and those that start here.
         let lines = |here: &dyn Fn(&Mark) -> bool| (0..marks.len()).filter(|&i| matches!(marks[i].kind, MarkKind::Line { .. }) && marks[i].body == m.body && marks[i].column() == m.column() && here(&marks[i])).collect::<Vec<_>>();

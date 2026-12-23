@@ -1001,7 +1001,11 @@ class Judge:
             return Answer(OK)
         if f == "limit":
             if mut: return self.during(c, body, x, at, mut, line)
-            if not bare: return Answer(OK if c.k.get("whole") else OPEN, "not usable for another reason")
+            # (Since 23.12. the page says the same of what has moved, or may have, all of it or this part: rustc refuses any use.)
+            if not all(has(t) for t in (never | real)): return Answer(OK)
+            for p in ps:
+                whole = [t for q in at for t in body.status((p[0], ()), True).get(q, set())]
+                if any(t[0] != "init" or any(overlap(m[0], p) for m in t[1]) for t in whole): return Answer(OK)
             return Answer(NO, f"no mutable borrow of {x} is in force: it can be used", cause="state")
         if f in ("readonly", "pinned"):
             # (`v.push(match o { … })`: until `push` runs, v can still be read.)
@@ -1026,6 +1030,7 @@ class Judge:
             if not any(has(s) for s in never): return Answer(NO, f"{x} {off(never)} on every way: no \"may\"", cause="paths")
             if c.k["ls"] and ls and not set(c.k["ls"]) & ls: return Answer(NO, "the move is on another line", cause="place")
         if f == "mayhave": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if any(s[0] == "moved" or s[1] or has(s) for s in never) else Answer(NO, f"{x} {off(never)}", cause="paths")
+        if f == "gone" and c.k.get("refused") and any(not has(t) for t in never): return Answer(OK)      # ("You can't use s after this": moved on one way is enough for rustc)
         if f in ("moved", "gone"):
             if all(s[0] in ("moved", "gone") for s in never) or f == "gone" and all(not has(s) for s in never):
                 l = c.k.get("l")

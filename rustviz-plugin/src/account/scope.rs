@@ -8,15 +8,14 @@ use super::claim::{Claim, Text};
 /// run, that something is read, or a guess beyond the fact beside it.
 fn beside_the_point(c: &Claim) -> bool {
     match c {
-        Claim::FromLine { claim, .. } => beside_the_point(claim),
         Claim::Holds { owns, .. } => !owns,
-        Claim::Reads { .. } | Claim::Is { .. } | Claim::ThisIs { .. } | Claim::LoopItems | Claim::PathEnds | Claim::CallerGetsThis { .. } => true,
+        Claim::Reads { .. } | Claim::Is { .. } | Claim::LoopItems | Claim::CallerGetsThis { .. } => true,
         _ => false,
     }
 }
 /// It speaks of "it": of what the sentence before named.
 fn says_it(c: &Claim) -> bool {
-    matches!(c, Claim::ItBorrows { .. } | Claim::StillBorrows { .. } | Claim::KeepsBorrowed { .. } | Claim::CanChange { .. } | Claim::OnlyReads { .. })
+    matches!(c, Claim::ItBorrows { .. } | Claim::CanChange { .. } | Claim::OnlyReads { .. })
 }
 /// A condition never goes alone: what is true on a way without a name goes
 /// with it. What is beside the point stays only where nothing else is said, and

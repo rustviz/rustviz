@@ -140,8 +140,40 @@ def caller(j):
 BY = {"ThisCall": "this call", "ThisLine": "this line", "ForLoop": "the for loop", "Nobody": None}
 
 
+def fuller(t, v):
+    """A claim of the short list (23.12.: options that hardly occur are gone) with the options it had before."""
+    if not isinstance(v, dict): return ("Old", "Dropped") if t == "OldDropped" else (t, v)
+    v = dict(v)
+    has = lambda l: {"sure": l, "open": [], "one": False, "together": False}
+    if t == "Moves":
+        k, w = tagged(v["to"])
+        if k == "Into": v["to"] = {"Closure": None} if w == "the closure" else "Match" if w == "the match" else {"Call": w}
+        elif k == "New": v["to"] = {"New": w["noun"]}
+        elif w["text"].startswith("the ") and w["text"].endswith("caller"): v["to"] = {"Caller": "OfFunction"}
+    elif t == "CopiedTo" and v["to"]["text"].endswith("’s caller"): v["to"] = {"text": "the caller"}
+    elif t == "Reads": v.setdefault("only", False)
+    elif t == "Changes": v["needs_mut"] = None
+    elif t == "ChangesThrough" and "inside" not in v: v.update(what=[v["what"]], inside=False)
+    elif t == "ItBorrows" and "what" in v: v["borrows"] = has(v.pop("what"))
+    elif t == "IsBorrowing" and isinstance(v["borrows"], list): v["borrows"] = has(v["borrows"])
+    elif t == "BorrowMade" and isinstance(v["then"], dict) and isinstance(v["then"].get("For"), list):
+        v["then"] = "Made" if v["then"]["For"][0]["text"] == "the for loop" else {"For": {"All": v["then"]["For"]}}      # (until when, it doesn't say)
+    elif t == "BorrowEnds" and "last" in v: v.update(why=v["last"] and {"LastUse": {"of": v["last"], "anew": False}}, line=None)
+    elif t == "Borrowed" and "sure" not in v: v.update(what=[v["what"]], sure="Is", by={"All": v["by"]}, more=[])
+    elif t == "Restricted" and "line" in v:
+        v.update(during={"Line": v["line"]} if v["line"] else "Open", limits={"NoUse": {"what": None}} if v["limits"] == "NoUse" else {"Read": {"what": None, "copy": False}})
+    elif t == "IsReference" and "text" in v["to"]: v["to"] = [v["to"]]
+    elif t == "NotMut": v.setdefault("cell", False)
+    elif t == "PartDropped": v.setdefault("left", "All")
+    elif t == "TemporaryDropped": v.setdefault("rest", False); v.setdefault("when", None)
+    elif t == "Is" and v["what"]["text"] == "this temporary value": return "ThisIs", {"noun": v["noun"]}
+    elif t == "Is" and v["noun"] == "static": return "Static", {"name": v["what"]["text"], "outside": False}
+    return t, v
+
+
 def one(t, v, ctx):
     """[(kind, form, parts)] of one claim. ctx: what the claims before it were about."""
+    t, v = fuller(t, v)
     n = lambda f: name(v[f])
     q = lambda kind, form, **k: [(kind, form, {a: b for a, b in k.items() if b is not None and b is not False})]
     how = HOW.get(v.get("how")) if isinstance(v, dict) else None
@@ -165,7 +197,7 @@ def one(t, v, ctx):
     if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"), into=n("whole"))
     if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"), into=ctx.get("into"))
     if t == "OnlyTheReference": return q("reason", "onlyref", x=ctx.get("moved"))
-    if t == "CantUseAfter": return q("state", "gonewhole" if v["whole"] else "gone", x=n("what"))
+    if t == "CantUseAfter": return q("state", "gonewhole" if v["whole"] else "gone", x=n("what"), refused=True)
     if t == "Reads": return q("reason", "reads", x=n("what"), only=v["only"], also=v.get("also"))
     if t == "NotUsedAfter": return q("reason", "unused", x=n("what"))
     # ---- a value arrives

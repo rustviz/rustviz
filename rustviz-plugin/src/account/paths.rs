@@ -438,14 +438,6 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
-    /// The last row of the innermost loop around this place.
-    pub(super) fn loop_closes(&self, at: Location) -> Option<usize> {
-        use crate::row_space::RowOf;
-        *self.memo.closes.borrow_mut().entry(at).or_insert_with(|| {
-            let id = self.body.location_to_hir_id(at);
-            std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n { Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => Some(self.tcx.end_row_of(e.span.source_callsite()).0), _ => None })
-        })
-    }
     /// The loop with this head is a plain `loop`.
     pub(super) fn always_enters(&self, head: BasicBlock) -> bool {
         let backs: Vec<BasicBlock> = self.backs().iter().filter(|b| b.1 == head).map(|b| b.0).collect();
@@ -644,23 +636,6 @@ impl<'tcx> Account<'_, 'tcx> {
             Node::Expr(e) => matches!(e.kind, ExprKind::Match(_, arms, MatchSource::Normal) if arms.iter().filter_map(|a| a.guard).any(|g| self.tcx.row_of(g.span.source_callsite()).0 == row && g.span.source_callsite().contains(span) && !matches!(g.kind, ExprKind::Binary(op, ..) if op.node.is_lazy()))),
             _ => false,
         })
-    }
-    /// The variants whose `match` arms these variables belong to, as written: `Some`, `Shape::Circle`.
-    pub(super) fn arms_of(&self, locals: &[rustc_middle::mir::Local]) -> Vec<String> {
-        let mut out: Vec<(usize, String)> = vec![];
-        for l in locals {
-            let name = self.declared.get(l).and_then(|id| {
-                let arm = self.tcx.hir_parent_iter(*id).find_map(|(p, n)| match n { Node::Arm(a) => Some((p, a)), _ => None })?;
-                let (_, Node::Expr(e)) = self.tcx.hir_parent_iter(arm.0).next()? else { return None };
-                let ExprKind::Match(_, _, MatchSource::Normal) = e.kind else { return None };
-                let text = self.tcx.sess.source_map().span_to_snippet(arm.1.pat.span).ok()?;
-                let head = text.split(['(', '{']).next()?.trim().to_owned();
-                (!text.contains('|') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then_some((arm.0.local_id.as_usize(), head))
-            });
-            let Some(name) = name else { return vec![] };
-            if !out.contains(&name) { out.push(name); }
-        }
-        out.into_iter().map(|x| x.1).collect()
     }
     /// The test whose pattern binds this variable, in words.
     pub(super) fn tested_by(&self, local: rustc_middle::mir::Local) -> &'static str {
