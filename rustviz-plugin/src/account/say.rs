@@ -405,9 +405,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             // (A two-phase borrow counts from its call on.)
             let Some(mut s) = self.span(o) else { continue };
             if let Some(at) = self.facts.activation_sites.get(&o.loan) { s.made = (*at, None); }
-            if !matches!(self.lent(&[s], spot, e.row), Some(Told::One(true))) { continue; }
             // (Whoever gets it only later on this row doesn't have it yet.)
             let now = self.behind(e).map(|s| self.named_keepers(o.loan, s)).unwrap_or_default();
+            if self.named_keepers(o.loan, spot).is_disjoint(&now) || !matches!(self.lent(&[s], spot, e.row), Some(Told::One(true))) { continue; }
             for v in self.named_keepers(o.loan, spot).intersection(&now).copied().collect::<Vec<_>>() { let n = self.var(v); if v != p.local && !names.contains(&n) && self.declared_before(v, e) { names.push(n); } }
         }
         if names.is_empty() { vec![] } else { vec![Claim::StaysBorrowed { what: self.root(p), through: names }] }

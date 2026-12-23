@@ -629,13 +629,15 @@ impl<'tcx> Account<'_, 'tcx> {
     /// The arms whose own code this place is in, by the source. (Code from a
     /// macro has no other tie to it.)
     pub(super) fn bodies_around(&self, l: Location) -> Vec<SourceArm> {
+        let all = self.memo.bodies.get_or_init(|| {
+            let mut branches: Vec<HirId> = vec![];
+            for b in self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup) {
+                for (id, _) in self.tcx.hir_parent_iter(self.body.location_to_hir_id(self.body.terminator_loc(b))) { if !branches.contains(&id) { branches.push(id); } }
+            }
+            branches.into_iter().flat_map(|branch| self.bodies(SourceArm { branch, index: 0 }).into_iter().enumerate().map(move |(index, b)| (b.span.source_callsite(), SourceArm { branch, index }))).collect()
+        });
         let span = self.body.source_info(l).span.source_callsite();
-        let mut branches: Vec<HirId> = vec![];
-        for b in self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup) {
-            for (id, _) in self.tcx.hir_parent_iter(self.body.location_to_hir_id(self.body.terminator_loc(b))) { if !branches.contains(&id) { branches.push(id); } }
-        }
-        branches.into_iter().flat_map(|branch| self.bodies(SourceArm { branch, index: 0 }).into_iter().enumerate()
-            .filter(|(_, b)| b.span.source_callsite().contains(span)).map(move |(index, _)| SourceArm { branch, index }).collect::<Vec<_>>()).collect()
+        all.iter().filter(|b| b.0.contains(span)).map(|b| b.1).collect()
     }
     /// The rows below lie in one arm of a test, and this place is on another
     /// way of it: where that arm's code is.

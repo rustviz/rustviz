@@ -46,6 +46,8 @@ struct Memo {
     backs: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock)>>,
     /// The blocks that can come behind each; and before a loop's next pass.
     reach: std::cell::OnceCell<[Vec<DenseBitSet<BasicBlock>>; 2]>,
+    /// The code of every arm.
+    bodies: std::cell::OnceCell<Vec<(rustc_span::Span, SourceArm)>>,
     steps: std::cell::RefCell<BTreeMap<(Location, Option<Location>), Vec<paths::Step>>>,
     keepers: std::cell::RefCell<BTreeMap<(usize, ways::Spot, bool), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
     content: std::cell::RefCell<BTreeMap<(PlaceId, ways::Spot, usize), Option<ways::Told<ways::Content>>>>,

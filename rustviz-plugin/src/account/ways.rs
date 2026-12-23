@@ -340,6 +340,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let to = spot.1.map_or(spot.0, |b| b.start_location());
         back && self.passed(to, &gone)
     }
+    /// Is one of these loans there on some path?
+    pub(super) fn somewhere(&self, of: &[Span], spot: Spot) -> bool {
+        of.iter().any(|s| if s.made == spot { false } else { match spot {
+            (l, None) => self.goes_on(s.made, l, &s.ends),
+            // (On the way out of a block: behind its last instruction.)
+            (l, Some(_)) => (s.made == (l, None) || self.goes_on(s.made, l, &s.ends)) && !s.ends.contains(&(l, None)) && !s.ends.contains(&spot),
+        } } || s.made == spot && spot.1.is_some())
+    }
     /// Is one of these loans there?
     pub(super) fn lent(&self, of: &[Span], spot: Spot, row: usize) -> Option<Told<bool>> {
         if of.len() > 60 { return None; }

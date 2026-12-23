@@ -212,7 +212,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The loan is alive somewhere on a later row.
     pub(super) fn alive_below(&self, span: &Span, row: usize) -> bool {
-        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l|
-            self.lent(std::slice::from_ref(span), (*l, None), row).is_some_and(|t| t.any().into_iter().any(|x| *x)))
+        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l| self.somewhere(std::slice::from_ref(span), (*l, None)))
     }
 }
