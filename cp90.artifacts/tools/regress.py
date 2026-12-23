@@ -10,6 +10,10 @@ lists = [l.strip() for f in sorted((root / "cp90.artifacts").glob("*.txt")) for 
 files = {}
 for l in lists: files.setdefault(Path(l).stem, l)
 names = [f.stem for f in sorted(new.glob("*.txt")) if (old / f.name).exists() and f.read_text() != (old / f.name).read_text() and f.stem in files]
+# ONLY=names.txt / NOT=names.txt: a choice of programs.
+import os
+if os.environ.get("ONLY"): only = set(Path(os.environ["ONLY"]).read_text().split()); names = [n for n in names if n in only]
+if os.environ.get("NOT"): no = set(Path(os.environ["NOT"]).read_text().split()); names = [n for n in names if n not in no]
 def pages(d):
     r, name = collections.defaultdict(list), None
     for i in range(0, len(names), 60):

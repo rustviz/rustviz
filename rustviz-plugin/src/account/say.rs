@@ -1361,16 +1361,17 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn gets(&self, e: &Event<'_>, p: &PlaceId, path: &str, from: &str, reassign: bool) -> Option<Vec<Claim>> {
         let at = e.ev.occurrence.at;
         if let Some((r, to, how)) = self.written_through(e) {
+            let old = matches!(self.replaced(e), Some(DropHow::Drops)).then_some(Claim::Old(OldOne::Value));
             let element = to.iter().all(|(_, w)| w.starts_with("an element of "));
             if how == "borrowed" && !to.is_empty() && !element {
                 let holder = how_holder(p)?;
                 let b = self.borrows(&holder, &to, Some((at, None)), e.row).map(|borrows| Claim::HolderBorrows { who: r.clone(), borrows });
-                return Some(std::iter::once(Claim::ChangesBehind { through: r }).chain(b).collect());
+                return Some(std::iter::once(Claim::ChangesBehind { through: r }).chain(old).chain(b).collect());
             }
             // (`*n` for an `n` nobody can follow.)
-            if to.is_empty() && p.projection.last() == Some(&EndProjection::Deref) && p.projection.len() == 1 { return Some(vec![Claim::ChangesBehind { through: r }]); }
+            if to.is_empty() && p.projection.last() == Some(&EndProjection::Deref) && p.projection.len() == 1 { return Some(std::iter::once(Claim::ChangesBehind { through: r }).chain(old).collect()); }
             let (what, inside) = if to.is_empty() { (vec![self.place(Some(p), path, at)], false) } else { (names(&to), how == "inside") };
-            return Some(vec![Claim::ChangesThrough { what: Names::One(what), inside, through: r }]);
+            return Some(std::iter::once(Claim::ChangesThrough { what: Names::One(what), inside, through: r }).chain(old).collect());
         }
         let x = self.place(Some(p), path, at);
         let t = self.noun(p).unwrap_or("value".into());

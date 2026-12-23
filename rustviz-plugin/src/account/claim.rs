@@ -177,7 +177,7 @@ pub(crate) enum Then {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Drops { Nothing, Value, Noun(String), With(Name) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum OldOne { Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
+pub(crate) enum OldOne { Value, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
 /// What a place lacks on one way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Lacks { Value, MovedOut { line: Option<usize> }, Parts(Vec<Name>) }
@@ -463,6 +463,7 @@ impl Claim {
             Claim::GetsNew { what, noun } => format!("{what} gets {}", new(noun)),
             Claim::Old(o) => match o {
                 OldOne::Dropped => "The old one is dropped".into(),
+                OldOne::Value => "The old value is dropped".into(),
                 OldOne::IfAny => "If it still had its old one, that is dropped".into(),
                 OldOne::Rest => "What was left of the old one is dropped".into(),
                 OldOne::MovedOut { line } => format!("The old one moved out{}, so there is nothing to drop", on(line)),
