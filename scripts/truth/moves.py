@@ -269,6 +269,7 @@ class Moves:
         if y == "the closure": return "closure" in kinds or any(re.search(r"::call(_mut|_once)?$", d[1]) for d in calls)
         if y in ("the for loop", "the loop"): return any("into_iter" in d[1] for d in calls) or ("var" in kinds and None)
         if y == "this call": return bool(calls)
+        if y == "indexing": return kinds & {"op", "built"} != set() or any(re.search(r"::(index|index_mut|get_unchecked\w*|new)$", re.sub(r"::<.*?>", "", d[1])) for d in calls) or None
         if y == "the ?": return any(tail(d[1]) == "branch" for d in calls)
         if re.match(r"the \S+ operator$", y): return "op" in kinds or any(re.search(OPS, d[1]) for d in calls)
         ps = self.find(body, y, line) if re.match(r"[*(A-Za-z_]", y) and "::" not in y and not y.endswith("!") else []
@@ -701,6 +702,19 @@ class Moves:
         if left == {"all"}: return self.no(f"all of {x} is there: it is dropped as a whole", "drop") if not c.k.get("when") and body.view is None else self.yes("all of it is left")
         return self.open("what is left of it isn't clear")
 
+    def drop_always(self, c, body, line):
+        """"Its String is dropped here, but when c is true only what was left of it"."""
+        x = c.k["x"]
+        ps, ends, drops = self.ending(body, x, line)
+        if not ps or not drops: return self.open("rustc's code has no drop step here")
+        left = {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)} - {"empty"}
+        if None in left: return self.open("what is left of it isn't clear")
+        if "none" in left: return self.no(f"on a path here nothing of {x} is left", "paths")
+        if left == {"all"}: return self.no(f"all of {x} is there on every way", "drop")
+        if left == {"part"}: return self.no(f"on no way all of {x} is there", "drop")
+        if c.k.get("t") and self.typed(body, ps, c.k["t"], line) is False: return self.no(f"{x} is a `{kind_of(self.local(body, ps)['ety'])}`, not a {c.k['t']}", "type")
+        return self.yes()
+
     def old_state(self, c, body, line, lineno=None):
         """The value a line overwrites: `drop` with a new value behind it."""
         x = c.k["x"]
@@ -727,6 +741,20 @@ class Moves:
         if left == {"none"}: return self.no(f"{c.k['x']} moved out before: there is no old value", "drop")
         if "none" in left: return self.no(f"on a path here {c.k['x']} has no old value", "paths")
         return self.open("what is left of it isn't clear")
+
+    def drop_oldbehind(self, c, body, line):
+        """"This line changes *r through r. The old value is dropped"."""
+        r = c.k.get("r")
+        ps = self.find(body, r, line) if r else []
+        put = [(at, st) for at, st in steps(body, line) if st.get("replace") and st["k"] == "drop" and "*" in st["p"][1]]
+        mine = [x for x in put if any(prefix(p, tup(x[1]["p"])) for p in ps)] or put
+        if mine:
+            left = {self.left(body, tup(st["p"]), s) for at, st in mine for s in self.states(body, tup(st["p"]), [at])}
+            self.hit |= {at for at, _ in mine}
+            return self.no("what it points to moved out before: there is no old value", "drop") if left and left <= {"none"} else self.yes()
+        wrote = [st for _, st in steps(body, line) if st["k"] in ("assign", "call") and st.get("to") and "*" in st["to"][1]]
+        if wrote: return self.no(f"rustc's code drops no old value on L{line}", "drop")
+        return self.open("no write through a reference in rustc's code here")
 
     def drop_oldmoved(self, c, body, line):
         ps, ats, left = self.overwritten(body, c.k["x"], line)

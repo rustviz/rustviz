@@ -35,8 +35,24 @@ def held(J, body, at):
     return [d[1] for d in moves.onward(body, tup(body.steps(at[0])[at[1]]["to"]), at) if d[0] == "var"] if not body.shown(tup(body.steps(at[0])[at[1]]["to"])) else [tup(body.steps(at[0])[at[1]]["to"])]
 
 
+def caller(J, A, c, line):
+    """"The closure's caller", or the function the closure is written for."""
+    Answer, OK, NO, OPEN = A
+    mine = [b for b in J.p.bodies_at(line) if b.name in J.p.nested]
+    if not mine: return Answer(NO, f"no closure runs on L{line}: the function's caller is meant", cause="scope")
+    f = c.k.get("f")
+    if not f: return Answer(OK)
+    seen = set()
+    for b in J.p.bodies:
+        for at, st, _ in made(J, b):
+            if st["v"].get("def") in {m.name for m in mine}: seen |= {moves.tail(d[1]) for d in moves.follow(b, at) if d[0] == "call"}
+    if not seen: return Answer(OPEN, "where the closure goes isn't clear")
+    return Answer(OK) if moves.tail(f) in seen else Answer(NO, f"the closure goes into {', '.join(sorted(seen))}, not into {f}", cause="dest")
+
+
 def tell(J, A, c, body, line):
     Answer, OK, NO, OPEN = A
+    if c.form == "caller": return caller(J, A, c, line)
     here = [m for m in made(J, body) if m[1]["s"][0] <= line <= m[1]["s"][2]]
     if not here:
         # (The name was found inside the closure: the function that makes it is around it.)

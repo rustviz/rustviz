@@ -114,6 +114,13 @@ def to(j):
             "ClosureForCaller": lambda: "the closure", "ValueForCaller": lambda: "the caller"}[t]()
 
 
+def caller(j):
+    """Who calls the body on this line, a question of its own: "the closure's caller",
+    or the function a closure is written for."""
+    t, v = tagged(j)
+    return [] if t == "OfFunction" else [("closure", "caller", {"f": v} if t == "Function" else {})]
+
+
 BY = {"ThisCall": "this call", "ThisLine": "this line", "ForLoop": "the for loop", "Nobody": None}
 
 
@@ -135,6 +142,7 @@ def one(t, v, ctx):
         ctx["moved"] = n("what")
         y = "the caller" if "Caller" in t else "the closure" if t == "CopiedIntoClosure" else n("to")
         return q("move", "moves", x=n("what"), y=y, how="copied")
+    if t == "Indexes": ctx["moved"] = n("what"); return q("move", "moves", x=n("what"), y="indexing", how="copied")
     if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied")
     if t == "Goes": ctx["moved"], ctx["into"] = n("what"), n("to"); return q("move", "moves", x=n("what"), y=n("to"), how="copied" if v["copied"] else "moves")
     if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"), into=n("whole"))
@@ -158,7 +166,7 @@ def one(t, v, ctx):
     if t == "ChangesBehind": return q("reason", "changesthat", r=n("through"))
     if t == "Changes": return q("reason", "mustmut", x=n("what"), y=name(v["needs_mut"])) if v["needs_mut"] else q("reason", "changes", x=n("what"))
     if t == "ChangesInside": return q("reason", "changes", x=n("what"))
-    if t == "ChangesThrough": return q("reason", "changes", x=several(v["what"]), r=n("through"), inside=v["inside"])
+    if t == "ChangesThrough": ctx["through"] = n("through"); return q("reason", "changes", x=several(v["what"]), r=n("through"), inside=v["inside"])
     if t == "PointsTo": return q("holder", "now", h=n("what"), of=several(v["to"]), into=v["into"])
     if t == "NewReference": return q("move", "newvalue", y=n("what"), t="reference")
     if t == "KeepsBorrowed": return q("holder", "it", h=ctx.get("who"), of=several(v["what"]))
@@ -167,6 +175,7 @@ def one(t, v, ctx):
     if t == "GetsNew": ctx["anew"] = n("what"); return q("move", "newvalue", y=n("what"), t=v["noun"])
     if t == "Old":
         t, v = tagged(v)
+        if t == "Value": return q("drop", "oldbehind", r=ctx.get("through"))      # ("This line changes *r through r. The old value is dropped")
         if ctx.get("anew"): base, q = q, lambda *a, **k: base(*a, **{**k, "x": ctx["anew"]})      # ("p.a gets a new String. The old one …": of p.a, on p's mark too)
         return {"Dropped": lambda: q("drop", "old"), "IfAny": lambda: q("drop", "oldmaybe"), "Rest": lambda: q("drop", "oldrest"), "MovedOut": lambda: q("drop", "oldmoved", l=v["line"]),
                 "HadNone": lambda: q("drop", "oldmoved"), "PartsMoved": lambda: q("drop", "oldparts", parts=several(v["parts"])), "NoNeed": lambda: q("drop", "oldnone")}[t]()
@@ -184,7 +193,7 @@ def one(t, v, ctx):
             out += q("closure", "owns", x=name(w), h=t == "HoldsClosure" and n("what") or None) if c == "Owns" else q("closure", "borrows", x=name(w[0]), how=HOW[w[1]], h=t == "HoldsClosure" and n("what") or None)
         return out or q("closure", "made")
     if t == "RunsWhenCalled": return q("reason", "lazybody", x=n("what"))
-    if t == "Passed": return q("move", "param", y=n("to"), t=v["noun"], how="moves" if v["moves"] else "passes", closure=v["closure"])
+    if t == "Passed": return q("move", "param", y=n("to"), t=v["noun"], how="moves" if v["moves"] else "passes", closure=tagged(v["caller"])[0] != "OfFunction")
     # ---- a borrow
     if t == "BorrowMade":
         x, (b, w), (then, u) = n("what"), tagged(v["by"]), tagged(v["then"])
@@ -202,7 +211,8 @@ def one(t, v, ctx):
     if t == "LoopKeeps": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h=v["by"], keep="the for loop")
     if t == "MayComeFrom": return q("until", "stretches", h=n("who"), of=several([v["what"]]), **until(v["until"])) if v["until"] else q("until", "stretches", h=n("who"), of=several([v["what"]]))
     if t == "ArmGets": return q("until", "stretches", h=n("who"), of=several([v["what"]]), l=v["line"])
-    if t == "IfMatches": return q("until", "keeps", h=n("who"))
+    if t == "CanKeep": return q("holder", "cankeep", h=several(v["who"]), x=ctx.get("lent"))
+    if t == "IfMatches": return sum((q("until", "keeps", h=x) for x in several(v["who"]).items), [])
     if t == "BorrowLasts": return q("until", "stretches", of_x=ctx.get("lent"), **until(v))
     if t == "GoesOnInCaller": return q("holder", "back", x=ctx.get("lent"))
     if t == "ForResult": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h="this line")
@@ -241,6 +251,7 @@ def one(t, v, ctx):
     if t == "DroppedIfNeeded": return q("drop", "generic")
     if t == "DroppedIfThere": return q("drop", "stillmaybe")
     if t == "DroppedWhen": return q("drop", "dropped", t=v["noun"], when=v["when"], x=ctx.get("scope"))
+    if t == "OnlyRestWhen": return q("drop", "rest", when=v["when"], x=ctx.get("scope")) + q("drop", "always", t=v["noun"], x=ctx.get("scope"))
     if t in ("LeftDroppedWhen", "LeftDropped"): return q("drop", "rest", when=v.get("when"))
     if t == "RestDropped": return q("drop", "rest", x=n("of"))
     if t == "LeftDroppedIfAny": return q("drop", "leftmaybe")
@@ -263,6 +274,7 @@ def one(t, v, ctx):
     if t == "StillUsable": return q("state", "still", x=several(v["what"]))
     if t == "LacksWhen": return sum((q("state", x=n("what"), when=c, **lacks(l)) for l, c in v["ways"]), []) + q("state", "mayhave", x=n("what"))
     if t == "GivenBack": return q("state", "value", x=n("what"), when=v["when"]) + q("state", "mayhave", x=n("what"))
+    if t == "WholeOnly": return q("state", "value", x=n("what"), when=v["when"]) + q("state", "mayhave", x=n("what"))
     if t == "Unclear":
         return {"PartMoved": lambda: q("state", "partly", x=n("what"), some=True), "PartGone": lambda: q("state", "partly", x=n("what")), "AllOrPart": lambda: q("state", "gonewhole", x=n("what")),
                 "Nothing": lambda: q("state", "none", x=n("what"), here=True), "MayHaveMoved": lambda: q("state", "mayhave", x=n("what")), "OnSomeWays": lambda: q("state", "some", x=n("what"))}[v["why"]]()
@@ -270,7 +282,8 @@ def one(t, v, ctx):
     if t == "Borrowed":
         by = several(v["by"])
         out = q("holder", "borrowed" if v["sure"] == "Is" else "maybe", x=several(v["what"]), how=how, by=by or None)
-        return out + sum((q("holder", "also", x=several(v["what"]), how=how, by=name(m["by"]), a=m["from"], b=m["to"]) for m in v["more"]), [])
+        return out + sum((q("holder", "also", x=several(v["what"]), how=how, by=several(m["by"]), a=m["from"], b=m["to"], some=m["from"] is None and m["to"] is None) for m in v["more"]), [])
+    if t == "Reserved": return q("state", "reserved", x=n("what"))
     if t == "Restricted":
         limit, l = tagged(v["limits"])
         during, d = tagged(v["during"])
@@ -359,11 +372,11 @@ def read(line, text=""):
         if when: tested = heads[0] if len(heads) == 1 else None
         if t == "OutOfScope": ctx["scope"] = name(v["what"])
         if isinstance(v, dict) and isinstance(v.get("what"), dict) and "text" in v["what"]: ctx["about"] = name(v["what"])      # ("s owns a String. You can read and change it")
-        for kind, form, k in one(t, v, ctx):
+        for kind, form, k in one(t, v, ctx) + (caller(v["caller"]) if isinstance(v, dict) and "caller" in v else []):
             w = k.pop("when", None)
             if kind == "closure" and w: k["when"], w = cut(w), None      # (a test in the closure's body)
             q = Claim(kind, form, words, heads + (cut(w) if w else []), **k)
-            q.said, q.either, q.line = t, either if kind not in ("path", "closure") and not q.heads else None, at
+            q.said, q.either, q.line = {"WholeOnly": "GivenBack"}.get(t, t), either if kind not in ("path", "closure") and not q.heads else None, at
             q.n = len(out)
             out.append(q)
     for c in out:

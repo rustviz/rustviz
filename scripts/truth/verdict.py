@@ -872,6 +872,11 @@ class Judge:
             if bare or not any(s[0] != "init" for s in never) and not any(prefix(m[0], q) or prefix(q, m[0]) for s in never for m in s[1] for q in ps):
                 return Answer(NO, f"{x} is borrowed mutably", cause="state") if mut else Answer(OK)
             return Answer(NO, f"{x} {off(never)}", cause="paths" if any(has(s) for s in never) else "state")
+        if f == "reserved":
+            # "Until the call starts, you can still read v": every mutable borrow here only waits for its call.
+            if not bare: return Answer(NO, f"{x} {off(never)}", cause="paths" if any(has(s) for s in never) else "state")
+            if any(not self.reserved(body, l, at) for l in mut): return Answer(NO, f"{x} is borrowed mutably, and the call has it already", cause="state")
+            return Answer(OK) if mut else Answer(NO, f"no mutable borrow of {x} is in force", cause="state")
         if f == "notmut":
             simple = [p for p in ps if not p[1]]
             if len(simple) == len(ps): return Answer(NO, f"{x} is declared mut", cause="state") if any(body.locals[p[0]]["mut"] for p in ps) else Answer(OK)
@@ -924,7 +929,7 @@ class Judge:
     # -- asking ------------------------------------------------------------
     USES = {"value": [("read", True)], "change": [("read", True), ("write", True)], "onlyread": [("read", True), ("write", False)], "limit": [("read", False)],
             "readonly": [("read", True), ("write", False)], "pinned": [("read", True), ("move", False)], "some": [("read", False)], "none": [("read", False)],
-            "moved": [("read", False)], "gone": [("read", False)], "partly": [("read", False)], "gonewhole": [("read", False)], "mayhave": [("read", False)], "still": [("read", True)], "notmut": [("write", False)], "dead": [("read", False)]}
+            "moved": [("read", False)], "gone": [("read", False)], "partly": [("read", False)], "gonewhole": [("read", False)], "mayhave": [("read", False)], "still": [("read", True)], "reserved": [("read", True)], "notmut": [("write", False)], "dead": [("read", False)]}
 
     def questions(self, c, body, x, line):
         """What an inserted use can tell: [(question, accepted?)]"""
@@ -1118,7 +1123,7 @@ class Judge:
                     if self.state(c, body, c.k["x"], line, ways).v == OK: return Answer(OK)
             return a
         if c.form in ("ended", "stretches", "keeps"): return getattr(until, c.form)(self, A, loans_of, behind_shared, c, body, line)
-        if c.form in ("going", "back"): return getattr(self, c.form)(c, body, line)
+        if c.form in ("going", "back", "cankeep"): return getattr(self, c.form)(c, body, line)
         if any(b is not body and b.name in self.p.nested and n[0] == c.k.get("h") and n[2] == line for b in self.p.bodies_at(line) for n in b.names):
             return Answer(OPEN, f"{c.k['h']} is a variable of the closure on this line")
         a = self.event_at(c, body, line, self.p.points(body, line)[0])
@@ -1176,6 +1181,19 @@ class Judge:
             if tests is None or body.holders() is None or body.too_many: return Answer(OPEN, f"{c.k['by']} not found")
             if any(l in right and any(f(body.shown(h), h) for _, f in tests) for ss in body.holders().values() for s in ss for h, l in s): found = True
         return Answer(OK) if found else Answer(OPEN, f"no borrow is traced into {c.k['by']}")
+
+    def cankeep(self, c, body, line):
+        """"The for loop borrows v immutably. x can keep it longer": by the types, the
+        loop's borrow may flow into x."""
+        ps, why = self.p.find(body, names(c.k.get("x") or c.k["mark"][0])[0], line)
+        if not ps: return Answer(OPEN, why)
+        here = {l for l in loans_of(body, ps) if any(self.spans(body, q, line) for q in body.spots[l])}
+        if not here: return Answer(OPEN, "rustc keeps no loan for this borrow")
+        for h in names(c.k["h"]):
+            hs = {q[0] for n, q, *_ in body.names if n == re.sub("[₀-₉]+| from L.*", "", h)} | {p[0] for p in self.p.find(body, h, line)[0]}
+            if not hs: return Answer(OPEN, f"{h} is no variable here")
+            if not any(not body.flows(body.loans[l]["region"]).isdisjoint(body.locals[v]["regions"]) for l in here for v in hs): return Answer(NO, f"by its type {h} gets nothing of this borrow", cause="holder")
+        return Answer(OK)
 
     def back(self, c, body, line):
         """"The caller gets back a reference into s": it leaves in the result."""
@@ -1363,7 +1381,7 @@ class Judge:
             # (Beside a closure's body: the closures around this row, the innermost last.)
             got = [closures.tell(self, (Answer, OK, NO, OPEN), c, b, line) for b in self.p.bodies for m in closures.made(self, b) if m[1]["s"][0] <= line <= m[1]["s"][2]]
             if got: return next((a for a in got if a.v == OK), next((a for a in got if a.v == OPEN), got[0]))
-        if c.kind == "until" or c.form in ("lend", "from", "going", "back"): return self.event(c, body, line)
+        if c.kind == "until" or c.form in ("lend", "from", "going", "back", "cankeep"): return self.event(c, body, line)
         if c.kind in ("move", "drop"):
             # ("This is a temporary tuple", told beside its line.)
             a = self.moves.tell(c, body, line)

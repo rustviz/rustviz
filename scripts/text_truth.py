@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """text_truth.py [options] PROGRAM.rs... : a second opinion on RustViz's texts.
 
-Every claim of a finished page (the `claims:` lines of the measuring file,
-RV3_ACCOUNT_OUT) is confirmed, contradicted (with rustc's answer) or undecided
-(with the reason). Nothing is shared with the code that makes the claims:
+Every claim of a finished page (what the plugin prints with RV_CLAIMS=1: the
+drawing with its texts, and beside it what each mark says as data) is confirmed,
+contradicted (with rustc's answer) or undecided (with the reason). Nothing is shared with the code that makes the claims:
 `scripts/truth/facts.rs` dumps rustc's own MIR and loans, `scripts/truth/`
 reasons about them and asks rustc about inserted uses.
 
-  --pages DIR   finished pages DIR/<program>.txt; without it they are drawn
+  --pages DIR   finished pages, DIR/book__x.json.gz for tests/book/x.rs; those that
+                aren't there are drawn and kept there
   --out FILE    all verdicts as a table (tab separated)
   --all         print confirmed and undecided sentences too
   --no-ask      only read, insert nothing
@@ -23,6 +24,7 @@ With --gate: 1 as above, else 2 if a program couldn't be checked."""
 import argparse, collections, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from xml.etree import ElementTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 from truth import ask, claims, fork, verdict
@@ -82,27 +84,65 @@ def dump_now(path, text):
     return [json.loads(l) for l in r.stdout.split("\n") if l.startswith("{")], r.stderr
 
 
-def draw(path, work):
+def named(path):
+    """A program's name: its path in the tests' folder without `.rs`, as the tests call it."""
+    path, home = Path(path).resolve(), ROOT / "rustviz-plugin/tests"
+    return path.relative_to(home).with_suffix("").as_posix() if path.is_relative_to(home) else path.stem
+
+
+def plugin():
+    """The plugin of this tree that was built last."""
+    built = [p for p in (ROOT / "target" / k / "cargo-rv-plugin" for k in ("debug", "release")) if p.exists()]
+    if not built: sys.exit("text_truth.py: no plugin in target/: cargo build -p rustviz-plugin")
+    return max(built, key=lambda p: p.stat().st_mtime)
+
+
+def draw(path, work, keep=None):
+    """The finished page: what the plugin prints."""
     d = work / "user-code"
     (d / "src").mkdir(parents=True)
     (d / "Cargo.toml").write_text('[package]\nname = "user-code"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\n')
     shutil.copy(ROOT / "rust-toolchain.toml", d)
     shutil.copy(path, d / "src/lib.rs")
-    env = dict(os.environ, RV3_ACCOUNT="1", RV3_ACCOUNT_OUT=str(work / "page.txt"), CARGO_INCREMENTAL="0", LD_LIBRARY_PATH=str(ask.home() / "lib"), DYLD_LIBRARY_PATH=str(ask.home() / "lib"))
-    exe = ROOT / "target/debug/cargo-rv-plugin"
+    env = dict(os.environ, RV_CLAIMS="1", CARGO_INCREMENTAL="0", LD_LIBRARY_PATH=str(ask.home() / "lib"), DYLD_LIBRARY_PATH=str(ask.home() / "lib"))
+    # (A cargo home of its own: cargo locks the shared one, and all programs would queue.)
+    (work / "cargo-home").mkdir()
+    env["CARGO_HOME"] = str(work / "cargo-home")
+    exe = plugin()
     env["PATH"] = f"{exe.parent}:{env['PATH']}:{Path.home() / '.cargo/bin'}"
-    subprocess.run([str(exe), "rv-plugin"], cwd=d, env=env, capture_output=True)
-    return work / "page.txt"
+    r = subprocess.run([str(exe), "rv-plugin"], cwd=d, env=env, capture_output=True, text=True)
+    try: page = json.loads(r.stdout)
+    except ValueError: return None
+    page = {k: page.get(k) for k in ("timeline_panel", "claims")}
+    if keep:
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        new = keep.with_suffix(f".{os.getpid()}")
+        new.write_bytes(gzip.compress(json.dumps(page).encode(), 1)); new.replace(keep)
+    return page
+
+
+def load(path, pages, work):
+    """The page of a program: from `pages` if it is there, else drawn."""
+    if pages:
+        kept = Path(pages) / (named(path).replace("/", "__") + ".json.gz")
+        if kept.exists(): return json.loads(gzip.decompress(kept.read_bytes()))
+    return draw(path, work, pages and kept)
+
+
+MARKS = ("dot", "line", "branch_line", "arrow", "call", "fn", "bracket")
 
 
 def marks(page):
-    """(id, state, text, claims) of each mark."""
-    for b in page.read_text().split("## ")[1:]:
-        l = b.split("\n")
-        m = re.match(r"(.*) \[(.*)\]$", l[0])
-        said = next((x[8:] for x in l if x.startswith("claims: ")), None)
+    """(id, state, text, claims) of each mark, in the order of the drawing."""
+    said, out = page["claims"] or {}, []
+    for n in ElementTree.fromstring(page["timeline_panel"]).iter():
+        i = n.get("data-rv-id")
+        if i is None or n.get("data-rv-kind") not in MARKS: continue
+        c = said.get(i)
         # (U+E000 keeps columns of one name apart; the drawn page drops it.)
-        if m: yield m[1].replace("\ue000", ""), m[2], l[2][7:].replace("\ue000", ""), said and said.replace("\ue000", "")
+        clean = lambda s: s.replace("\ue000", "")
+        out.append((clean(i), n.get("data-rv-state") or "", clean(n.get("data-tooltip-text") or "").replace("\n", " "), clean(json.dumps(c, ensure_ascii=False)) if c else None))
+    return out
 
 
 def moved_rows(j, to):
@@ -131,7 +171,7 @@ def lanes(page):
     """Which arm's lane a `branch_line` is: {id: (arm, number of arms)}. The page
     lists one arm's lane from top to bottom, then the next arm's."""
     out, groups, last = {}, [], {}
-    for i, st, *_ in marks(page):
+    for i, *_ in page:
         m = re.match(r"(.+?)@L(\d+)(?:-(\d+))?:branch_line", i)
         if not m or "/" in i.split(":branch_line")[1]: continue
         v, a, b = m[1], int(m[2]), int(m[3] or m[2])
@@ -146,7 +186,7 @@ def lanes(page):
     return out
 
 
-def check(path, page=None, asking=True, text=None, extra=None):
+def check(path, pages=None, asking=True, text=None, extra=None):
     """All verdicts of one program: (id, sentence, kind, form, answer)."""
     path, t0 = Path(path), time.time()
     stats = collections.Counter()
@@ -155,15 +195,15 @@ def check(path, page=None, asking=True, text=None, extra=None):
         src = path.read_text()
         dumped, err = dump(path, src)
         text = src
-        page = page or draw(path, work)
-        if not dumped or not page.exists(): return [], {"failed": 1, "why": err[-300:] if not dumped else "no page"}
+        page = load(path, pages, work) if dumped else None
+        if not page: return [], {"failed": 1, "why": "no page" if dumped else err[-300:]}
+        found = marks(page)
         prog = verdict.Program(Source(src), [Body(d, path.stem) for d in dumped])
         # `// rustviz: hide` moves the page's line numbers: judged by the file's, told by the page's.
         at = shown(src) if re.search(r"rustviz\s*:\s*hide", src) else {}
         back = {b: a for a, b in at.items()}
         number = lambda s, to: re.sub(r"\bL(\d+)(?:-(\d+))?", lambda m: "L" + "-".join(str(to.get(int(g), int(g))) for g in m.groups() if g), s) if to else s
-        items, wanted, legs = [], set(), {i: (n, k, at.get(l, l)) for i, (n, k, l) in lanes(page).items()}
-        found = list(marks(page))
+        items, wanted, legs = [], set(), {i: (n, k, at.get(l, l)) for i, (n, k, l) in lanes(found).items()}
         if any(t for *_, t, _ in found) and not any(said for *_, said in found): return [], {"failed": 1, "why": "the page lists no claims (it is older than they are)"}
         for i, st, text, said in found:
             w = where(i)
@@ -286,6 +326,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                     if no and body.name in prog.nested and others.get(id(c)) and not judge.captured(body, c, no[0][0]) and w[1] < body.lo + 1 and all(judge.at_gap(c, b, g).v != "contradicted" for b in others[id(c)] for g, _ in no):
                         no, got = [], [(g, a if a.v != "contradicted" else verdict.Answer("undecided", "a variable of this name in the closure and one outside")) for g, a in got]
                     ok = [(g, a) for g, a in got if a.v == "confirmed"]
+                    if c.k.get("some") and c.form == "also" and len(no) < len(got): no = []      # ("on some of these lines also by t")
                     # (Right behind the head of a `match`, beside another arm: the arms haven't parted yet, and nothing can stand there.)
                     if no and w[3] == "branch_line" and all(g == w[1] for g, _ in no) and len(got) > 1 and any(x.kind == "match" and prog.src.clean.count("\n", 0, x.body[0]) + 1 == w[1] for x in fork.tests(prog.src)): a = verdict.Answer("undecided", f"only between the match's head and its first arm: {no[0][1].why}")
                     elif no:
@@ -316,8 +357,8 @@ def check(path, page=None, asking=True, text=None, extra=None):
 
 
 def run(job):
-    path, page, asking = job
-    try: return path, *check(path, page, asking)
+    path, pages, asking = job
+    try: return path, *check(path, pages, asking)
     except Exception as e:
         import traceback
         return path, [], {"failed": 1, "why": traceback.format_exc()[-600:]}
@@ -331,18 +372,18 @@ def main():
     if a.gate and a.no_ask: ap.error("--gate needs rustc's answers: not with --no-ask")
     driver()
     t0 = time.time()
-    jobs = [(p, Path(a.pages) / (Path(p).stem + ".txt") if a.pages else None, not a.no_ask) for p in a.programs]
+    jobs = [(p, a.pages, not a.no_ask) for p in a.programs]
     with ProcessPoolExecutor(a.jobs) as pool: res = list(pool.map(run, jobs))
     count, total, table = collections.defaultdict(collections.Counter), collections.Counter(), []
     for path, rows, stats in res:
-        if stats.get("failed"): print(f"{Path(path).stem}: NOT CHECKED: {stats['why']}"); total["failed"] += 1; continue
+        if stats.get("failed"): print(f"{named(path)}: NOT CHECKED: {stats['why']}"); total["failed"] += 1; continue
         total.update({k: stats[k] for k in ("compiles", "questions", "ms") if k in stats})
         for i, s, kind, form, x in rows:
             count[kind][x.v] += 1
-            table.append("\t".join((Path(path).stem, i, x.v, kind, form, x.way if x.v in ("confirmed", "contradicted") else "", x.cause or "" if x.v == "contradicted" else "", s, x.why)))
+            table.append("\t".join((named(path), i, x.v, kind, form, x.way if x.v in ("confirmed", "contradicted") else "", x.cause or "" if x.v == "contradicted" else "", s, x.why)))
             look = a.gate and x.v == "contradicted" and kind not in STOPS and x.way not in ("asked", "both")
             total["stops" if x.v == "contradicted" and not look else "looks" if look else "fine"] += 1
-            if x.v == "contradicted" or a.all: print(f"{Path(path).stem} {i}\n    {'to look at' if look else x.v} [{x.cause or x.way}] {s}\n    {x.why}")
+            if x.v == "contradicted" or a.all: print(f"{named(path)} {i}\n    {'to look at' if look else x.v} [{x.cause or x.way}] {s}\n    {x.why}")
     if a.out: Path(a.out).write_text("program\tmark\tverdict\tkind\tform\tway\tcause\tsentence\treason\n" + "\n".join(table) + "\n")
     print(f"\n{len(jobs)} programs ({total['failed']} not checked), {total['questions']} questions in {total['compiles']} compiles, {time.time() - t0:.0f} s")
     for k in KINDS:
