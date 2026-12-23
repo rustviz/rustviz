@@ -235,7 +235,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "OutOfScope" => s.variant("drops") == "Nothing" && s.has("what", x),
             "PartOutOfScope" | "PartMovedBefore" | "BelongsTo" => s.has("what", x),
             "NothingLeft" | "ItMovedOut" | "OnlyBoxes" => about(i, x),
-            "Old" => matches!(s.of.as_str(), Some("HadNone" | "NoNeed")) || s.variant_of("MovedOut") || s.variant_of("PartsMoved"),
+            "Old" => matches!(s.of.as_str(), Some("HadNone" | "NoNeed" | "WasEmpty")) || s.variant_of("MovedOut") || s.variant_of("PartsMoved"),
             _ => false,
         },
         Scope(x) => matches!(s.kind, "OutOfScope" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),

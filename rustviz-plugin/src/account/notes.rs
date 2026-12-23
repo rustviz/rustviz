@@ -40,7 +40,7 @@ mod tests {
 
     fn mark(kind: MarkKind, row: usize) -> Mark {
         let on = Some(End::Column(Column { hash: 1, body: Some(1), places: vec![], label: "x".into() }));
-        Mark { kind, body: Some(1), on, to: None, rows: Some((ModelRow(row), ModelRow(row))), events: vec![], path: Path::default(), state: None, without: vec![] }
+        Mark { kind, body: Some(1), on, to: None, rows: Some((ModelRow(row), ModelRow(row))), events: vec![], path: Path::default(), state: None, without: vec![], asked: None, because: vec![] }
     }
 
     #[test]
