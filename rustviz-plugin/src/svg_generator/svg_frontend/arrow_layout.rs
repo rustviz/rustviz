@@ -192,11 +192,62 @@ impl Table<'_> {
             // (So they are where one passes the other's dot.)
             let met: Vec<P> = [tail, head].into_iter().filter(|&p| gap(p) < 1.0)
                 .chain([other[0], other[other.len() - 1]].into_iter().filter(|&q| stretches(&route).any(|s| off(q, s) < 1.0))).collect();
-            let (inner, outer): (Vec<P>, Vec<P>) = points.iter().copied().partition(|&p| met.iter().any(|&q| dist(p, q) < 26.0));
+            let (inner, outer): (Vec<P>, Vec<P>) = points.iter().copied().partition(|&p| met.iter().any(|&q| dist(p, q) < if shared.iter().any(|&s| dist(s, q) < 1.0) { 26.0 } else { 12.0 }));
             if outer.iter().filter(|&&p| gap(p) < 7.0).count() > 8 { sum += cost::SAME; }
             if inner.iter().filter(|&&p| shared.iter().all(|&q| dist(p, q) > 13.0) && gap(p) < 3.0).count() > 2 { sum += cost::CLOSE; }
         }
         sum
+    }
+}
+
+/// An arrow on one of its ways.
+#[derive(Clone)]
+struct Placed { key: Key, n: usize, way: Way }
+
+/// The blank rows the ways ask for, by the row above.
+fn need(placed: &[Placed], tails: &BTreeMap<Key, i64>) -> BTreeMap<i64, usize> {
+    let mut blank: BTreeMap<i64, usize> = BTreeMap::new();
+    for p in placed { if let Some(n) = p.way.blank { let b = blank.entry(tails[&p.key]).or_default(); *b = (*b).max(n as usize); } }
+    blank
+}
+
+impl Table<'_> {
+    /// Each of these once; then, with all in place, each once more, as long as
+    /// one finds a better way: the first ones couldn't know what came after
+    /// them, and a blank row one of them asked for can be gone again. (`set`:
+    /// the way one has already.)
+    fn settle(&mut self, these: &[&Between], tails: &BTreeMap<Key, i64>, chosen: &mut Vec<Placed>, set: &dyn Fn(&Between) -> Option<usize>) {
+        for _ in 0..5 {
+            let mut moved = false;
+            for a in these {
+                let had = chosen.iter().position(|c| c.key == a.key).map(|i| chosen.remove(i));
+                let fixed = set(a);
+                if let (Some(had), Some(_)) = (&had, fixed) { chosen.push(had.clone()); continue; }
+                self.placed = chosen.iter().map(|c| c.way.corners.clone()).collect();
+                let mut best: Option<(f64, Placed)> = None;
+                for (n, way) in ways(a, &self.scene.blank).into_iter().enumerate().filter(|(n, _)| fixed.is_none_or(|t| t == *n)) {
+                    chosen.push(Placed { key: a.key, n, way });
+                    self.blank = need(chosen, tails);
+                    let Some(this) = chosen.pop() else { continue };
+                    // (What it has it keeps, unless another is better.)
+                    let price = self.price(&this.way) - if had.as_ref().is_some_and(|h| h.n == n) { 1.0 } else { 0.0 };
+                    if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, this)); }
+                }
+                let Some((_, this)) = best else { continue };
+                moved |= had.is_none_or(|h| h.n != this.n);
+                chosen.push(this);
+            }
+            if !moved { break; }
+        }
+    }
+
+    /// What some of them cost together, each among all others.
+    fn sum(&mut self, chosen: &[Placed], tails: &BTreeMap<Key, i64>, near: &[Key]) -> f64 {
+        self.blank = need(chosen, tails);
+        (0..chosen.len()).filter(|&i| near.contains(&chosen[i].key)).map(|i| {
+            self.placed = chosen.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| c.way.corners.clone()).collect();
+            self.price(&chosen[i].way)
+        }).sum()
     }
 }
 
@@ -210,39 +261,35 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
         let size = |x: &Between| ((x.tail.1 - x.head.1).abs(), (x.tail.0 - x.head.0).abs());
         size(a).partial_cmp(&size(b)).unwrap_or(std::cmp::Ordering::Equal).then(a.key.cmp(&b.key))
     });
-    let mut chosen: Vec<(Key, Way)> = Vec::new();
-    let mut laid = Laid::default();
-    let need = |ways: &[(Key, Way)], tails: &BTreeMap<Key, i64>| {
-        let mut blank: BTreeMap<i64, usize> = BTreeMap::new();
-        for (key, way) in ways { if let Some(n) = way.blank { let b = blank.entry(tails[key]).or_default(); *b = (*b).max(n as usize); } }
-        blank
-    };
     let tails: BTreeMap<Key, i64> = order.iter().map(|a| (a.key, a.tail.1.round() as i64)).collect();
-    // Each once; then, with all in place, each once more, as long as one finds
-    // a better way: the first ones couldn't know what came after them, and a
-    // blank row one of them asked for can be gone again.
-    for round in 0..5 {
-        let before = laid.taken.clone();
-        for a in &order {
-            let mine = chosen.iter().position(|c| c.0 == a.key);
-            if round > 0 && taken.contains_key(&a.key.0) { continue; }
-            let had = mine.map(|i| chosen.remove(i));
-            table.placed = chosen.iter().map(|c| c.1.corners.clone()).collect();
-            let mut best: Option<(f64, usize, Way)> = None;
-            for (n, way) in ways(a, &scene.blank).into_iter().enumerate().filter(|(n, _)| taken.get(&a.key.0).is_none_or(|t| t == n)) {
-                chosen.push((a.key, way));
-                table.blank = need(&chosen, &tails);
-                let Some((_, way)) = chosen.pop() else { continue };
-                // (What it has it keeps, unless another is better.)
-                let price = table.price(&way) - if had.is_some() && laid.taken.get(&a.key.0) == Some(&n) { 1.0 } else { 0.0 };
-                if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, n, way)); }
+    let mut chosen: Vec<Placed> = Vec::new();
+    table.settle(&order, &tails, &mut chosen, &|a| taken.get(&a.key.0).copied());
+    // Where two still cross, more than one has to give way at once: one of them
+    // takes another of its ways, and those around it settle anew. That stays if
+    // it is better for all of them.
+    for _ in 0..4 {
+        let routes: Vec<Vec<P>> = { table.blank = need(&chosen, &tails); chosen.iter().map(|c| table.points(&c.way.corners)).collect() };
+        let crossed: Vec<Key> = (0..chosen.len()).filter(|&i| !taken.contains_key(&chosen[i].key.0) && (0..chosen.len()).any(|j| i != j && stretches(&routes[i]).any(|a| stretches(&routes[j]).any(|b| cross(a, b))))).map(|i| chosen[i].key).collect();
+        let mut better = false;
+        for key in crossed.into_iter().take(12) {
+            let Some(a) = order.iter().find(|a| a.key == key) else { continue };
+            let (top, end) = (a.tail.1.min(a.head.1) - 2.0 * ROW, a.tail.1.max(a.head.1) + 2.0 * ROW);
+            let around: Vec<&Between> = order.iter().copied().filter(|b| b.tail.1.min(b.head.1) <= end && b.tail.1.max(b.head.1) >= top).collect();
+            let near: Vec<Key> = around.iter().map(|b| b.key).collect();
+            let mut best = (table.sum(&chosen, &tails, &near) - 1.0, None);
+            for (n, way) in ways(a, &scene.blank).into_iter().enumerate() {
+                if chosen.iter().any(|c| c.key == key && c.n == n) { continue; }
+                let mut other = chosen.clone();
+                for c in &mut other { if c.key == key { *c = Placed { key, n, way: way.clone() }; } }
+                table.settle(&around, &tails, &mut other, &|b| if b.key == key { Some(n) } else { taken.get(&b.key.0).copied() });
+                let sum = table.sum(&other, &tails, &near);
+                if sum < best.0 { best = (sum, Some(other)); }
             }
-            let Some((_, n, way)) = best else { continue };
-            laid.taken.insert(a.key.0, n);
-            chosen.push((a.key, way));
+            if let Some(other) = best.1 { chosen = other; better = true; }
         }
-        if before == laid.taken { break; }
+        if !better { break; }
     }
+    let mut laid = Laid { taken: chosen.iter().map(|c| (c.key.0, c.n)).collect(), ..Laid::default() };
     table.blank = need(&chosen, &tails);
     // The signs beside their dots, around the arrows.
     let mut boxes: Vec<(f64, f64, f64, f64)> = scene.fixed.iter().map(|b| { let d = table.at((b.1 + b.3) / 2.0) - (b.1 + b.3) / 2.0; (b.0, b.1 + d, b.2, b.3 + d) }).collect();
@@ -250,7 +297,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
     // point.
     let marks: Vec<P> = scene.dots.iter().copied().chain(beside.iter().filter(|s| !s.turns).map(|s| ((s.likes.0 + s.likes.1) / 2.0 + if s.likes.0 > s.dot.0 { 9.0 } else { -9.0 }, s.dot.1))).collect();
     let mut tips: Vec<P> = Vec::new();
-    let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.1.corners)).collect();
+    let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.way.corners)).collect();
     for s in beside {
         let y = table.at(s.dot.1);
         let mut best: Option<(f64, bool, f64)> = None;
@@ -287,7 +334,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
         boxes.push((l, y + d - up, r, y + d + down));
         laid.sides.insert(s.key, (other, d));
     }
-    laid.routes = chosen.iter().map(|c| c.0).zip(routes).collect();
+    laid.routes = chosen.iter().map(|c| c.key).zip(routes).collect();
     laid.extra = table.blank.into_iter().filter(|b| b.1 > 0).collect();
     laid
 }
@@ -366,6 +413,18 @@ mod tests {
         assert_eq!(laid.extra.keys().copied().collect::<Vec<_>>(), [65]);
         let ys: std::collections::BTreeSet<i64> = laid.routes.values().map(|r| r[1].1 as i64).collect();
         assert_eq!(ys.len(), 4);
+    }
+
+    #[test]
+    fn three_give_way_together_where_two_cross() {
+        // (`match (&left, &right) { (Some(a), Some(b)) .. }`: two lent on one
+        // row to names on the next, and given back there.)
+        let (l, r, a, b) = (100.0, 200.0, 400.0, 500.0);
+        let dots = vec![(l, 65.0), (r, 65.0), (l, 95.0), (r, 95.0), (a, 95.0), (b, 95.0)];
+        let all = [arrow(1, (l, 65.0), (a, 95.0)), arrow(2, (r, 65.0), (b, 95.0)), arrow(3, (a, 95.0), (l, 95.0)), arrow(4, (b, 95.0), (r, 95.0))];
+        let laid = lay(&Scene { dots, ..Default::default() }, &all, &[], &BTreeMap::new());
+        let routes: Vec<&Vec<P>> = laid.routes.values().collect();
+        for i in 0..4 { for j in 0..i { assert!(!stretches(routes[i]).any(|p| stretches(routes[j]).any(|q| cross(p, q))), "{:?} {:?}", routes[i], routes[j]); } }
     }
 
     #[test]

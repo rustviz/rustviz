@@ -2993,6 +2993,8 @@ impl ArrowLanes {
                 .chain(d.logo.map(|(_, y)| y + 3.0))
                 .fold(self.painted_bottom, f64::max);
             self.painted_shafts.extend(&d.pieces);
+            // (Its head too: a tick isn't drawn under it.)
+            if let [a, tip, b] = d.tri[..] { self.painted_shafts.push((((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), tip)); }
         }
     }
 
