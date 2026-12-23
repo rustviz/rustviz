@@ -458,16 +458,22 @@ impl<'a> Account<'a, '_> {
     /// The temporaries whose drop a dot stands for. 22
     pub(super) fn temporary_text(&self, events: &[&Event<'_>], line: usize) -> Text {
         let mut out: Text = vec![];
-        for e in events {
-            let Fact::TempDrop { place, .. } = &e.ev.fact else { continue };
+        // (All ends of one temporary at once: on every way over the line it is one sentence.)
+        let mut own: Vec<(&PlaceId, Vec<&Event<'_>>)> = vec![];
+        for e in events { if let Fact::TempDrop { place, .. } = &e.ev.fact { match own.iter_mut().find(|o| o.0 == place) { Some(o) => o.1.push(*e), None => own.push((place, vec![*e])) } } }
+        for (place, ends) in own {
             let noun = self.noun(place).filter(|n| !matches!(n.as_str(), "array" | "closure")).unwrap_or_else(|| "value".into());
-            let left: BTreeSet<ToDrop> = self.to_drop(place, e.ev.occurrence.at, e.ev.occurrence.exit, e.row).map(|t| t.any().into_iter().map(|w| w.0).collect()).unwrap_or_default();
-            let made = matches!(self.made(place.local, self.point(e.ev).0, e.row), None | Some(Told::One(true)));
-            let some = !made || left.contains(&ToDrop::Nothing) && left.len() > 1 || left.contains(&ToDrop::Perhaps);
-            if left == BTreeSet::from([ToDrop::Nothing]) { refuse(e, "a temporary of which nothing is left"); continue; }
-            let claim = if some { Claim::TemporaryLeft { noun } } else { Claim::TemporaryDropped { noun, rest: left.contains(&ToDrop::Rest), when: None } };
-            let s = match self.ways_of(&[*e], line) { Ways::All => claim.into(), Ways::On(when) => Sentence { when: Some(when), claim }, Ways::May | Ways::Never => Claim::TemporaryLeft { noun: match claim { Claim::TemporaryLeft { noun } | Claim::TemporaryDropped { noun, .. } => noun, _ => continue } }.into() };
-            if !out.contains(&s) { out.push(s); }
+            let all = if ends.len() > 1 && self.ways_of(&ends, line) == Ways::All { vec![ends] } else { ends.into_iter().map(|e| vec![e]).collect() };
+            for hits in all {
+                let left: BTreeSet<ToDrop> = hits.iter().filter_map(|e| self.to_drop(place, e.ev.occurrence.at, e.ev.occurrence.exit, e.row)).flat_map(|t| t.any().into_iter().map(|w| w.0).collect::<Vec<_>>()).collect();
+                let made = hits.iter().all(|e| matches!(self.made(place.local, self.point(e.ev).0, e.row), None | Some(Told::One(true))));
+                let some = !made || left.contains(&ToDrop::Nothing) && left.len() > 1 || left.contains(&ToDrop::Perhaps);
+                if left == BTreeSet::from([ToDrop::Nothing]) { refuse(hits[0], "a temporary of which nothing is left"); continue; }
+                let sure = Claim::TemporaryDropped { noun: noun.clone(), rest: left.contains(&ToDrop::Rest), when: None };
+                let perhaps = Claim::TemporaryLeft { noun: noun.clone() };
+                let s: Sentence = match self.ways_of(&hits, line) { Ways::Never => continue, Ways::May => perhaps.into(), _ if some => perhaps.into(), Ways::All => sure.into(), Ways::On(when) => Sentence { when: Some(when), claim: sure } };
+                if !out.contains(&s) { out.push(s); }
+            }
         }
         // (It is borrowed, or holds a borrow.)
         if out.is_empty() { out = self.compose(events.iter().map(|event| Found { event, claims: match &event.ev.fact { Fact::Move { .. } | Fact::Copy { .. } => event.ev.place.as_ref().map(|p| self.goes_out(event, p).into_iter().take(1).collect()).unwrap_or_default(), _ => self.lends(event) } }).collect(), line); }

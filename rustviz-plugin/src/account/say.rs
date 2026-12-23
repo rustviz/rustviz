@@ -859,7 +859,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The loop that kept this loan can't ask for another element any more.
     fn loop_over(&self, l: &LoanInfo, e: &Event<'_>) -> bool {
         let from = e.ev.occurrence.successor.unwrap_or(e.ev.occurrence.at);
-        self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && !self.can_reach(from, i.next))
+        self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && !self.can_reach(from, i.next)
+            // (It had begun: a way that never comes to the loop ends no loop.)
+            && self.can_reach(i.next, e.ev.occurrence.at))
     }
     /// A `for` loop's hidden iterator keeps this loan until the loop ends.
     pub(super) fn looped(&self, l: &LoanInfo) -> bool {
@@ -1323,6 +1325,7 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
         let then = match (holder, self.end_row(l.loan).filter(|r| *r > row).and_then(|r| self.line(r))) {
             (Some(rustc_middle::mir::RETURN_PLACE), _) => Then::CallerGets(self.caller()),
             (Some(v), _) => Then::For(Names::All(vec![self.var(v)])),
+            (None, None) if !self.bound_from(calls.last().map(|c| c.0)).is_empty() => Then::For(Names::All(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.var(v)).collect())),
             (None, None) if self.the_test_holds(l).is_some() => Then::For(Names::All(vec![self.the_test_holds(l).unwrap().into()])),
             (None, Some(line)) => Then::Lasts(Until::Line(line)),
             (None, None) if !calls.is_empty() => self.the_calls_own(l),

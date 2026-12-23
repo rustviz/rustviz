@@ -99,8 +99,8 @@ impl<'tcx> Account<'_, 'tcx> {
             Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
                 Some(f) if f.ends_with('!') && shown(*a).as_ref() == Some(&f) => Then::OnlyHere,
                 Some(f) => Then::ResultKeeps(f),
-                None if self.the_test_holds(l).is_some() => Then::For(super::claim::Names::All(vec![self.the_test_holds(l).unwrap().into()])),
                 None if holder.is_none() && !self.bound_from(calls.last().map(|c| c.0)).is_empty() => Then::For(super::claim::Names::All(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect())),
+                None if self.the_test_holds(l).is_some() => Then::For(super::claim::Names::All(vec![self.the_test_holds(l).unwrap().into()])),
                 // (Through a reference rustc follows no borrow: that nothing has it any more, nobody knows.)
                 None if holder.is_none() && !self.is_tracked(l.loan) => Then::For(super::claim::Names::All(vec!["something else".into()])),
                 None => match holder { Some(RETURN_PLACE) => Then::CallerGets(self.caller()), Some(v) => Then::For(super::claim::Names::All(vec![self.root(&PlaceId::local(v))])), None => Then::ResultOver },
@@ -164,7 +164,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     /// The variables a pattern makes of what this call gives (`let Some(x) = f(y) else …`).
-    fn bound_from(&self, call: Option<Location>) -> BTreeSet<Local> {
+    pub(super) fn bound_from(&self, call: Option<Location>) -> BTreeSet<Local> {
         let Some(TerminatorKind::Call { destination, .. }) = call.map(|c| &self.body[c.block].terminator().kind) else { return BTreeSet::new() };
         // (Through what `?` and a pattern take apart, step by step.)
         let assigns: Vec<_> = self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) => Some(a), _ => None }).collect();
