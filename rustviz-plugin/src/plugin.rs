@@ -132,7 +132,6 @@ pub(crate) fn render_crate(
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
   // The marks of the trial's lines (`RV3_GRAPH_LINES`).
-  let mut graph_marks = crate::facts::marks::Marks::default();
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
@@ -142,7 +141,7 @@ pub(crate) fn render_crate(
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
   crate::rustc_events::dump(tcx, &in_target);
-  let mut crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
+  let crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
   // A body the fact layer failed on would be drawn without its facts (or
   // not at all): fail the render instead, naming it.
   if let Some(failure) = crate_facts.errors.first() {
@@ -354,7 +353,7 @@ pub(crate) fn render_crate(
         }
         single_body
       }));
-      let single_body = match built {
+      let mut single_body = match built {
         Ok(sb) => sb,
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
       };
@@ -363,11 +362,8 @@ pub(crate) fn render_crate(
         def_id, fn_start_line, &mut rap_hash_num,
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
-      if crate::facts::graph_lines::enabled() {
-        let lines = crate::facts::graph_lines::write(tcx, bwf, facts, &state_table, crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line },
-          &single_body.model.exit_points, &drawing_columns);
-        graph_marks.add(lines);
-      }
+      single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &|b| single_body.required_arms.get(&b).into_iter()
+        .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(), &drawing_columns);
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
       approx_notes.extend(notes);
@@ -492,41 +488,11 @@ pub(crate) fn render_crate(
     Ok(mut rv) => {
       rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {
-        // Rendering has released its temporary Rc. Only materialize
-        // graphs for drawn bodies that actually produced requests.
-        // The borrowck bodies are still in this compiler session.
-        for body in std::rc::Rc::get_mut(&mut ctx.bodies).expect("finished rendering") {
-          if v2 || body.claims.as_ref().is_some_and(|r| r.requested()) {
-            let id = body.function.body;
-            let f = crate_facts.bodies.iter_mut().find(|f| f.def_id == id).unwrap();
-            let mir = &portable::get_body_with_borrowck_facts(tcx, id.expect_local()).body;
-            f.cfgs = crate::facts::claims::freeze(tcx, mir);
-            body.model.arrival_cfgs.clone_from(&f.cfgs);
-          }
-        }
-        if v2 {
-          let export = ctx.contract.enabled();
-          let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
-          if export { facts["tooltip_v2"] = audit; }
-          if crate::account::enabled() {
-            let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
-            crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
-            // (The same texts on the trial's lines.)
-            if crate::facts::graph_lines::enabled() { crate::account::write(tcx, None, &graph_marks, &bodies, &crate_facts, ctx.rows.as_ref(), ".lines"); }
-          }
-          if let Some(warning) = warning {
-            // The driver runs with `--allow warnings`, which drops a plain `warn`.
-            rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::ForceWarning, warning.clone()).emit();
-            rv.warnings.push(warning);
-          }
-        } else {
-          let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))
-              .filter_map(|b| crate::holders::Body::read(tcx,b.function.body.expect_local())).collect();
-          let checker = crate::text_oracle::Checker::new(&compiler);
-          let side = crate::svg_generator::svg_frontend::text_claims::finish(
-              &mut rv.code_panel, &mut rv.timeline_panel, &ctx.bodies, &crate_facts, &checker);
-          if crate::facts::claims::export() { facts["text_claims"] = side; }
+        let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
+        let texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
+        if crate::account::enabled() {
+          crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
         }
         crate::facts::write_dump(facts);
       }

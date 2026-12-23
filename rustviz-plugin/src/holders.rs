@@ -3,10 +3,10 @@
 use rustc_hir::def_id::LocalDefId;
 use rustc_middle::{mir::Location, ty::TyCtxt};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use operands::alias::Exposures;
 
 #[path = "text_oracle/operands.rs"]
 mod operands;
-pub(crate) use operands::alias::Exposures;
 pub mod typed {
     use super::Loc;
     use std::collections::{BTreeMap, BTreeSet};
@@ -52,9 +52,6 @@ impl Body {
             .iter()
             .filter_map(|(&l, os)| (!os.is_disjoint(&seen)).then_some(l))
             .collect()
-    }
-    pub fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Option<Self> {
-        Self::read_regions(tcx, id, false)
     }
     pub fn read_regions(tcx: TyCtxt<'_>, id: LocalDefId, include_reborrows: bool) -> Option<Self> {
         let mut b = Self::default();

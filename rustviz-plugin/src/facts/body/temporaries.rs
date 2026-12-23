@@ -686,8 +686,6 @@ pub(crate) struct ComponentDest {
     /// The operand's column and this part's (`u`, `u.0`).
     pub source: String,
     pub part: String,
-    /// The aggregate as written (`(s, u)`) and whether it is a tuple.
-    pub what: String,
     pub tuple: bool,
     /// The bindings that take this part, at runtime.
     pub dests: Vec<String>,
@@ -703,7 +701,6 @@ pub(crate) struct ComponentDest {
 
 pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ComponentDest> {
     let running = crate::facts::draw_model::running_blocks(tcx, body);
-    let sm = tcx.sess.source_map();
     let user = |l: Local| facts.bindings.locals.get(&l);
     // Every binding's move or copy out of a field path of a temporary, at
     // runtime. A path into an enum temporary's payload starts with its
@@ -743,7 +740,6 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
             let takes: Vec<(Local, &Vec<rustc_abi::FieldIdx>, &String)> = takes.iter()
                 .filter(|(l, v, ..)| *l == tmp && *v == variant).map(|(l, _, p, b)| (*l, p, b)).collect();
             let temp = facts.temps.iter().find(|t| t.local == tmp);
-            let what = temp.map(|t| t.what.clone()).unwrap_or_else(|| sm.span_to_snippet(st.source_info.span).unwrap_or_default());
             let residue_line = temp.and_then(|t| t.drop_lines.first().copied());
             for (field, op) in ops.iter_enumerated() {
                 let Operand::Move(operand) = op else { continue };
@@ -797,7 +793,7 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
                     let inside = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() > path.len() && p.starts_with(path));
                     out.push(ComponentDest {
                         at: Location { block: bb, statement_index: at }, source: root.clone(), part: name.clone(),
-                        what: what.clone(), tuple, dests: exact.clone(), through_part: inside,
+                         tuple, dests: exact.clone(), through_part: inside,
                         residue_line: (glue && exact.is_empty() && !around && !inside && !borrowed).then_some(residue_line).flatten(),
                         around,
                     });

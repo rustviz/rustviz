@@ -285,19 +285,6 @@ impl SiteArena {
         self.place_sites.get(&place).into_iter().flatten().map(|id| &self.sites[id.0 as usize])
     }
 
-    /// The place's sites at a `LegMap` sample (its input, effects and
-    /// output), in arena order.
-    pub(crate) fn sample_sites(&self, place: PlaceIx, sample: usize) -> &[SiteId] {
-        self.sample_index.get(&(place, sample)).map_or(&[], Vec::as_slice)
-    }
-
-    /// The place's existing site with this origin on this route (a
-    /// control or point site), if the model made one.
-    pub(crate) fn find(&self, place: PlaceIx, origin: SiteOrigin, route: &Route) -> Option<SiteId> {
-        let route = *self.route_index.get(route)?;
-        self.site_index.get(&(place, origin, route, 0)).copied()
-    }
-
     /// A site the planner derives from `of` (`SiteOrigin::Derived`), with
     /// its edge from `of`.
     pub(crate) fn derived(&mut self, place: PlaceIx, rule: &'static str, of: Option<SiteId>, route: RouteId, row: usize) -> SiteId {
@@ -424,13 +411,6 @@ pub(crate) fn place_token(p: &PlaceId) -> String {
     s
 }
 
-/// Sites as an attribute value: `{body}:{site}` each, space-separated (the
-/// body is the function's `DefIndex`, so a site token is exact across the
-/// figure).
-pub(crate) fn sites_token(body: u32, sites: &[SiteId]) -> String {
-    sites.iter().map(|s| format!("{body}:{}", s.0)).collect::<Vec<_>>().join(" ")
-}
-
 impl crate::facts::draw_model::BodyModel {
     /// The point of the graph a site stands at, and its row. A derived site
     /// stands where the one it was derived from does; an effect's site
@@ -525,9 +505,4 @@ mod tests {
         assert_ne!(original, arena.place(projection));
     }
 
-    #[test]
-    fn tokens_have_no_markup() {
-        assert_eq!(sites_token(4, &[SiteId(1), SiteId(12)]), "4:1 4:12");
-        assert_eq!(token("a \"b\" <c> &d"), "a_b__c>_d");
-    }
 }

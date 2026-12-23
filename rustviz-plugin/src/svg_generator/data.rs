@@ -6,12 +6,10 @@
 //! compute the State of a RAP at any point in the program (which allows us to determine what line 
 //! we should use when rendering it's respective timeline in the frontend).
 
-
 use std::collections::{HashMap, HashSet, BTreeMap};
 use std::vec::Vec;
 use std::fmt::Result;
 use std::hash::{Hash, Hasher};
-use crate::svg_generator::hover_messages;
 /*
  * Basic Data Structure Needed by Lifetime Visualization
  */
@@ -32,7 +30,6 @@ pub trait Visualizable {
     // if resource_access_point with hash is mutable
     fn is_mut(&self, hash: &u64) -> bool;
 }
-
 
 // Every object in Rust should belong in one of these catagories
 // A ResourceAccessPoint is either an Owner, a reference, or a Function that
@@ -119,23 +116,6 @@ pub struct Owner {
     /// True iff this owner's type is `MaybeUninit<T>`: like a
     /// `ManuallyDrop<T>`, it never drops the `T` inside it (#1146).
     pub is_maybe_uninit: bool,
-    /// True iff this owner isn't a reference but its value holds a
-    /// borrow of another variable: `let it = v.iter();` (an
-    /// `Iter<'_, i32>`), `let third = v.get(2);` (an `Option<&i32>`).
-    /// Such a column receives a borrow arrow from what it borrows and
-    /// gives it back at the borrow's end, like a reference, while
-    /// still owning its own value (#336).
-    pub holds_borrow: bool,
-    /// `Some` iff this owner's own type is `Rc<T>`, `Arc<T>` or one of
-    /// their `Weak<T>`s: dropping it lowers a count and frees the shared
-    /// value only if it was the last owner (#373).
-    pub rc: Option<RcKind>,
-    /// `Some(RcDrop::Inside { .. })` iff this owner's type only contains
-    /// `Rc`s / `Arc`s / `Weak`s inside std containers (#373).
-    pub rc_inside: Option<RcDrop>,
-    /// For a collection / `Option` / `Box` whose elements need drop: the
-    /// phrase a drop of it adds, e.g. `every String it holds` (#542).
-    pub holds: Option<String>,
     /// True iff this column is a `static` item the function uses (#690):
     /// it exists before the function runs and is never dropped.
     pub is_static: bool,
@@ -211,26 +191,6 @@ pub struct Struct {
     pub union_drop: bool,
     /// Same as Owner::is_maybe_uninit, for a `MaybeUninit<T>` field.
     pub is_maybe_uninit: bool,
-    /// `Some` iff this member's own type is `Rc<T>`, `Arc<T>` or one of
-    /// their `Weak<T>`s (same role as `Owner::rc`).
-    pub rc: Option<RcKind>,
-    /// `Some(k)` iff this is a struct whose every field that needs drop
-    /// is a `k`, and the struct has no `Drop` impl of its own: dropping
-    /// it only lowers counts (#373).
-    pub rc_fields: Option<RcKind>,
-    /// Same as `Owner::rc_inside`.
-    pub rc_inside: Option<RcDrop>,
-    /// Same as `Owner::holds`.
-    pub holds: Option<String>,
-    /// A `Box<T>` drawn as a group of `T`'s field columns (#602): a
-    /// field was moved out through the box, so the box is partially
-    /// moved. Whatever fields remain, and the box's own heap
-    /// allocation, are still freed when it goes out of scope.
-    pub is_box: bool,
-    /// Same as `Owner::holds_borrow`, for a member that isn't a
-    /// reference but whose value holds a borrow (`items: Vec<&'a str>`
-    /// initialised with `vec![w.as_str()]`, #1088).
-    pub holds_borrow: bool,
 }
 
 /// Several sibling declarations can share a drawn column. Keep the MIR
@@ -634,43 +594,6 @@ impl ResourceAccessPoint {
         }
     }
 
-    /// `Some` iff this RAP is an owner whose own type is `Rc` / `Arc` /
-    /// `Weak`.
-    pub fn rc_kind(&self) -> Option<RcKind> {
-        match self {
-            ResourceAccessPoint::Owner(Owner { rc, .. })
-            | ResourceAccessPoint::Struct(Struct { rc, .. }) => *rc,
-            _ => None,
-        }
-    }
-
-    /// What a drop of this RAP should say about reference counts, if
-    /// anything (#373): its own type is `Rc` / `Arc` / `Weak`, or it is a
-    /// struct whose drop only drops such fields.
-    pub fn rc_drop(&self) -> Option<RcDrop> {
-        match self {
-            ResourceAccessPoint::Struct(Struct { rc_fields: Some(k), .. }) => Some(RcDrop::Fields(*k)),
-            ResourceAccessPoint::Owner(Owner { rc_inside: Some(d), .. })
-            | ResourceAccessPoint::Struct(Struct { rc_inside: Some(d), .. }) => Some(*d),
-            _ => self.rc_kind().map(RcDrop::Own),
-        }
-    }
-
-    /// The parenthetical a drop of this RAP appends: the reference-count
-    /// note (#373) if it has one, else what its elements are (#542),
-    /// else empty.
-    pub fn drop_note(&self) -> hover_messages::DropNote {
-        if let Some(rc) = self.rc_drop() {
-            return hover_messages::DropNote::after(hover_messages::rc_drop_note(Some(rc)));
-        }
-        match self {
-            ResourceAccessPoint::Owner(Owner { holds: Some(h), .. })
-            | ResourceAccessPoint::Struct(Struct { holds: Some(h), .. }) =>
-                hover_messages::DropNote::holds(format!(" (including {})", hover_messages::escape_tooltip_name(h))),
-            _ => hover_messages::DropNote::default(),
-        }
-    }
-
     /// A copy of this function RAP marked as a call that clones or
     /// downgrades an `Rc` / `Arc`.
     pub fn with_rc_call(&self, call: RcCall) -> ResourceAccessPoint {
@@ -775,26 +698,12 @@ impl ResourceAccessPoint {
         matches!(self, ResourceAccessPoint::Owner(Owner { is_static: true, .. }))
     }
 
-    /// True iff this RAP is a non-reference owner, or a struct member
-    /// drawn as one column, whose value holds a borrow (see
-    /// `Owner::holds_borrow`, `Struct::holds_borrow`).
-    pub fn holds_borrow(&self) -> bool {
-        matches!(self, ResourceAccessPoint::Owner(Owner { holds_borrow: true, .. })
-            | ResourceAccessPoint::Struct(Struct { holds_borrow: true, .. }))
-    }
-
     /// True iff this RAP is an owner of a Copy type (i32 etc.). The
     /// "ownership" framing in tooltip text doesn't fit primitives —
     /// they're values, not heap resources — so this lets the tooltip
     /// dispatcher pick non-ownership wording where appropriate.
     pub fn has_interior_mut(&self) -> bool {
         self.interior_mut() == InteriorMut::Yes
-    }
-
-    /// Not known to be free of interior mutability: it has some, or
-    /// part of its type is opaque (see `InteriorMut::Unknown`).
-    pub fn may_have_interior_mut(&self) -> bool {
-        self.interior_mut() != InteriorMut::No
     }
 
     fn interior_mut(&self) -> InteriorMut {
@@ -1073,18 +982,6 @@ pub struct BorrowVia {
     pub passed_on: Vec<String>,
 }
 
-/// Direct reference parameters tied to this result lifetime.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TiedInputs {
-    pub reassigned: bool,
-    pub count: usize,
-    pub total: usize,
-    pub nested: bool,
-    /// txp2: the tied parameters' names, in the signature's order, where
-    /// each is a plain binding (`x`, `y` of `choose(x, y, f)`).
-    pub names: Vec<String>,
-}
-
 /// Which arguments of a call a returned reference's lifetime is tied
 /// to by the callee's signature. Positions count the receiver of a
 /// method call as position 0; it only shapes the tooltip wording.
@@ -1200,19 +1097,6 @@ pub enum FailPath {
     /// counts every later arm as one that may run after it, whatever
     /// its pattern.
     Guard(usize),
-}
-
-/// What can leave a `loop` that nothing breaks out of (#1057).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LoopExits {
-    /// A `return`, a `?` or a panic, which drop what is in scope.
-    Dropping,
-    /// None that drop anything: only `std::process::exit` / `abort`
-    /// (which drop nothing), or a panic in a call or arithmetic, which
-    /// isn't drawn.
-    Other,
-    /// Nothing: the loop never ends (`loop {}`).
-    None,
 }
 
 /// What a `for` loop does with a head it moves (`for s in v`, `for s
@@ -1365,7 +1249,6 @@ impl std::fmt::Display for State {
     }
 }
 
-
 // Whether `rty` is an owner (`i32`, a Copy struct or field, or a non-Copy
 // one with nothing to drop), whose tooltips say "value" rather than
 // "resource" (#274, #484).
@@ -1382,25 +1265,7 @@ pub(crate) fn lender_holds_value(rty: &ResourceTy) -> bool {
     matches!(rty, ResourceTy::Value(r) if r.holds_value())
 }
 
-
 impl State {
-    pub fn print_message_with_name(&self, my_name: &String) -> String {
-        match self {
-            State::FullPrivilege { s: LineState::Uninit } => {
-                hover_messages::state_uninitialized(my_name)
-            }
-            State::FullPrivilege {..}=> {
-                hover_messages::state_full_privilege(my_name)
-            }
-            State::PartialPrivilege { .. } => {
-                hover_messages::state_partial_privilege(my_name, false)
-            }
-            State::RevokedPrivilege => {
-                hover_messages::state_resource_revoked(my_name)
-            }
-            State::ManuallyTaken { .. } => hover_messages::state_manually_taken(my_name, "value", true, false),
-        }
-    }
 }
 
 impl PartialEq for State {
@@ -1417,7 +1282,6 @@ impl PartialEq for State {
 }
 
 impl Eq for State {}
-
 
 #[derive(Debug, Clone)]
 pub struct Timeline {
@@ -1584,7 +1448,6 @@ pub fn rc_call_of(from: &ResourceTy) -> Option<RcCall> {
 pub fn returned_closure(via: &Option<BorrowVia>) -> bool {
     matches!(via, Some(BorrowVia { carrier: ViaCarrier::ReturnedClosure { .. }, .. }))
 }
-
 
 impl Visualizable for VisualizationData {
     fn get_name_from_hash(&self, hash: &u64) -> Option<String> {

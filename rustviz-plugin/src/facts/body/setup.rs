@@ -30,7 +30,6 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) move_data: &'a MoveData<'tcx>,
     pub(super) rt_md: &'a MoveData<'tcx>,
 
-
 }
 
 /// Mutable MIR dataflow cursors shared across `body_facts` stages.
@@ -484,10 +483,6 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         let ty = tcx.erase_and_anonymize_regions(ty);
         (tcx.type_is_copy_modulo_regions(typing_env, ty), ty.needs_drop(tcx, typing_env), ty)
     };
-    let array_len = |place: Place<'tcx>| match place.ty(&body.local_decls, tcx).ty.kind() {
-        TyKind::Array(_, len) => len.try_to_target_usize(tcx).and_then(|n| usize::try_from(n).ok()),
-        _ => None,
-    };
     // Columns: move paths of user variables, their fields and Box payloads.
     let mut columns: Vec<(MovePathIndex, Place<'tcx>, String)> = Vec::new();
     let mut column_info: Vec<ColumnInfo> = Vec::new();
@@ -505,7 +500,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         } else {
             ColumnKind::Field
         };
-        column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), mp.place.ty(&body.local_decls, tcx).ty), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(),   hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -605,7 +600,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
             // D29: the first `p`'s `p.name` got no init or drop mark.)
             if !column_info.iter().any(|c| c.place == PlaceId::new(tcx, fp)) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: ColumnKind::Field, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), box_allocates: box_allocates(tcx, body.typing_env(tcx), fty), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: ColumnKind::Field, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(),   hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a

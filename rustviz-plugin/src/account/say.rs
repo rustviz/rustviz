@@ -227,6 +227,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
             }
         }
+        if named.is_none() && self.is_copy(p) && q.projection.last() == Some(&EndProjection::Deref) {
+            // `let first = v[0]`: what indexing gave a reference to.
+            let front = PlaceId { local: q.local, projection: q.projection[..q.projection.len() - 1].to_vec() };
+            if let Some(Told::One(sets)) = self.points(&front, (at, None), e.row) {
+                if let [To::In(v)] = &sets.iter().flatten().cloned().collect::<Vec<_>>()[..] {
+                    if self.facts.bindings.locals.contains_key(&v.local) { return Some(format!("A value inside {} is copied to {x}.", self.place(Some(v), "", at))); }
+                }
+            }
+        }
         if named.is_none() {
             // Out of a value without a name: `Some(top) = stack.pop()`.
             let i = q.projection.iter().rposition(|s| matches!(s, EndProjection::Downcast(_)))?;

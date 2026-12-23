@@ -17,6 +17,7 @@ use super::*;
 use crate::facts::permission::Permission;
 use crate::facts::draw_model::{BranchId, Leg};
 use rustc_middle::mir::{BasicBlock, Location};
+use crate::facts::availability::Init;
 
 /// What a mark stands for, by model identity (`data-rv-mark`, one token).
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +53,6 @@ pub(crate) enum MarkHandle {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ArrowRef { Model(usize), Move, Copy }
 
-use crate::facts::availability::Init;
 const INITS: [Init; 6] = [Init::Own, Init::Maybe, Init::Partly, Init::Moved, Init::Unassigned, Init::Departed];
 
 /// A handle field: percent-encoded, so a token has no space, `;`, `=`,
@@ -252,11 +252,6 @@ impl ContractState {
 pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodies: &[SingleBody]) {
     if !self.enabled() { return; }
     let body_cols = BodyColumns::from_registration(vd);
-    let svg_rows = vd.svg_rows();
-    let display = svg_rows.first_svg_rows();
-    let source_to_panel: BTreeMap<usize, usize> = display.iter().map(|(line, row)| (line.0, svg_rows.panel_line(*row).0)).collect();
-    let stated_cleanup: std::cell::RefCell<BTreeSet<EffectId>> = Default::default();
-    let stated_staged: std::cell::RefCell<StatedStaged> = Default::default();
     let mut unresolved = Vec::new();
     // (Each record's element, by its index in the records: the record is
     // that element's, keyed as the SVG shows it.)
@@ -310,9 +305,9 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                 let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
                 Some((typed_rap(rap, &vd.state_table, body, Some(place)), place))
             };
-            macro_rules! ctx { ($rap:expr, $place:expr) => { Ctx { body, table: &vd.state_table, rap: $rap, place: $place, source_to_panel: &source_to_panel,
-                stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(),
-                cols: &body_cols, stated_cleanup: &stated_cleanup, stated_staged: &stated_staged, part: Default::default() } } }
+            macro_rules! ctx { ($rap:expr, $place:expr) => { Ctx { body, table: &vd.state_table, rap: $rap, place: $place, 
+                   
+                cols: &body_cols,   } } }
             match handle {
                 MarkHandle::Dot { body: body_u32, hash, leg, row, members, at } => {
                     let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
@@ -459,7 +454,6 @@ fn scope_end_owed(m: &mut Mark) {
     if !m.required.contains(&q) { m.required.push(q); m.required.sort(); }
     m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope"));
 }
-
 
 /// S5e: the statement tags an element's `data-rv-stmt` carries (as written
 /// in the SVG: entities, then each segment's percent-encoded tokens).

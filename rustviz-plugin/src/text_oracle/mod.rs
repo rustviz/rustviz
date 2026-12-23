@@ -8,7 +8,6 @@ mod surface;
 pub(crate) use surface::Forks;
 mod witness;
 include!("claims.rs");
-pub(crate) use obligations::relations;
 
 // paths::fam1 is also compiled by the standalone corpus oracle.
 type VisitSet<T> = rustc_data_structures::fx::FxHashSet<T>;

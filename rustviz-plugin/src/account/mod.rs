@@ -17,6 +17,8 @@ use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
+pub(crate) use page::write;
+pub(crate) use page::{texts, Texts};
 
 mod brief;
 mod claim;

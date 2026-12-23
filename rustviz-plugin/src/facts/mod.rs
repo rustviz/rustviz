@@ -40,6 +40,7 @@ pub(crate) mod loops;
 pub(crate) mod permission;
 pub(crate) mod flow;
 pub(crate) mod graph_lines;
+pub(crate) mod left;
 pub(crate) mod marks;
 pub use control::SourceArm;
 pub(crate) use control::{enclosing_arms, guarded_arm_attempt, iterator_exhaustion, location_arms};

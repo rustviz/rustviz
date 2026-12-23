@@ -91,15 +91,12 @@ fn hide_source_lines(
 }
 
 /// Force a blank source line before each non-first fn that doesn't already
-/// have one, and around a conditional whose branches share lines. Returns
-/// the padded annotated and plain sources and the visual rows of the blanks
-/// inserted.
+/// have one: its column headers go there. Returns the padded annotated and
+/// plain sources and the visual rows of the blanks inserted.
 fn insert_blank_rows(
     annotated_src_str: &str,
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
-    visible_lines: &[usize],
-    bodies: &[timeline_panel::single::SingleBody],
 ) -> (String, String, HashSet<usize>) {
     let a_lines_orig: Vec<&str> = annotated_src_str.lines().collect();
     let s_lines_orig: Vec<&str> = source_rs_str.lines().collect();
@@ -124,64 +121,6 @@ fn insert_blank_rows(
             needs_blank_at.push(src_f);
         }
     }
-
-    // A conditional whose branches share lines gets a blank row above its first
-    // line and below its last, unless there already is one (#117).
-    let collapsed: Vec<(usize, usize)> = timeline_panel::single::collapsed_branches(visualization_data, bodies)
-        .into_iter()
-        .filter_map(|(split, merge)| {
-            let s = visible_lines.binary_search(&split).ok()? + 1;
-            let m = visible_lines.binary_search(&merge).ok()? + 1;
-            Some((s, m))
-        })
-        .collect();
-
-    let is_blank = |line: usize| {
-        a_lines_orig
-            .get(line.wrapping_sub(1))
-            .map_or(true, |s| s.trim().is_empty())
-    };
-    for &(split, merge) in &collapsed {
-        if split >= 2 && !is_blank(split - 1) {
-            needs_blank_at.push(split);
-        }
-        if merge < a_lines_orig.len() && !is_blank(merge + 1) {
-            needs_blank_at.push(merge + 1);
-        }
-    }
-    needs_blank_at.sort();
-    needs_blank_at.dedup();
-
-    // One whose split is on a fn's signature line forks on the row above the
-    // signature, where the fn's column headers are drawn (#1342): raise the
-    // headers a row higher (`raised_headers`) and reserve the needed blanks.
-    for for_split in sorted_fn_starts.iter().copied().filter(|&f| f >= 1) {
-        let first = sorted_fn_starts.first() == Some(&for_split);
-        let raised = collapsed.iter().any(|(split, _)| *split == for_split);
-        let blank_above = (1..for_split).rev().take_while(|&l| is_blank(l)).count();
-        let above = for_split - 1 - blank_above;
-        let join_above = above >= 1 && collapsed.iter().any(|(_, merge)| *merge == above);
-        let rows = if first {
-            usize::from(raised)
-        } else {
-            1 + usize::from(raised) + usize::from(join_above)
-        };
-        if raised {
-            #[expect(
-                clippy::disallowed_methods,
-                clippy::iter_over_hash_type,
-                reason = "collects into a set"
-            )]
-            for (hash, line) in visualization_data.fn_start_lines.iter() {
-                if *line == for_split {
-                    visualization_data.raised_headers.insert(*hash);
-                }
-            }
-        }
-        let have = blank_above + usize::from(needs_blank_at.contains(&for_split));
-        needs_blank_at.extend(std::iter::repeat_n(for_split, rows.saturating_sub(have)));
-    }
-    needs_blank_at.sort();
 
     let synthetic_blank_rows: HashSet<usize> = needs_blank_at
         .iter()
@@ -219,10 +158,9 @@ fn insert_blank_rows(
 }
 
 /// Reserve blank visual rows below source lines whose model arrows stack or
-/// form half-row bundles (`timeline_panel::plan_arrow_stack_rows`) or spread
-/// one-line conditionals (`single::line_arm_gap_rows`), absorbing into
-/// pre-existing blank lines below and shifting `fn_start_lines` into visual-row
-/// space.
+/// form half-row bundles (`timeline_panel::plan_arrow_stack_rows`), absorbing
+/// into pre-existing blank lines below and shifting `fn_start_lines` into
+/// visual-row space.
 fn compute_line_insertions(
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
@@ -232,47 +170,23 @@ fn compute_line_insertions(
 ) -> HashMap<usize, usize> {
     let lines: Vec<&str> = source_rs_str.lines().collect();
 
-    // Pass 1: compute arm-gap rows for spread one-line conditionals and build a
-    // provisional `SvgRows` so `timeline_panel::plan_arrow_stack_rows` can plan
-    // the exact arrows `model_arrow_events` draws on each source line.
-    let mut arm_gap_by_src: std::collections::BTreeMap<usize, usize> =
-        std::collections::BTreeMap::new();
+    // Pass 1: a provisional `SvgRows` so `timeline_panel::plan_arrow_stack_rows`
+    // can plan the exact arrows `model_arrow_events` draws on each source line.
     let mut provisional_row_lines: Vec<Option<usize>> = vec![None];
-    let mut provisional_extras: Vec<(usize, usize)> = Vec::new();
     let mut real_idx: usize = 0;
     for iter_idx in 1..=lines.len() {
         if synthetic_blank_rows.contains(&iter_idx) {
             provisional_row_lines.push(None);
             continue;
         }
-        let Some(&src_line) = visible_lines.get(real_idx) else {
+        if visible_lines.get(real_idx).is_none() {
             provisional_row_lines.push(None);
             continue;
-        };
+        }
         real_idx += 1;
         provisional_row_lines.push(Some(real_idx));
-        let arm_gap = timeline_panel::single::line_arm_gap_rows(visualization_data, src_line, &ctx.bodies);
-        if arm_gap > 0 {
-            arm_gap_by_src.insert(src_line, arm_gap);
-            provisional_extras.push((iter_idx, arm_gap));
-            provisional_row_lines.extend(std::iter::repeat_n(None, arm_gap));
-        }
     }
 
-    let orig_fn_start_lines = visualization_data.fn_start_lines.clone();
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::iter_over_hash_type,
-        reason = "updates each value on its own"
-    )]
-    for fn_line in visualization_data.fn_start_lines.values_mut() {
-        let extras_before: usize = provisional_extras
-            .iter()
-            .take_while(|&&(l, _)| l < *fn_line)
-            .map(|&(_, n)| n)
-            .sum();
-        *fn_line += extras_before;
-    }
     visualization_data.rows = SvgRows::new(
         provisional_row_lines
             .iter()
@@ -283,11 +197,9 @@ fn compute_line_insertions(
     );
     let stack_rows_by_src = timeline_panel::plan_arrow_stack_rows(visualization_data, ctx);
     visualization_data.rows = None;
-    visualization_data.fn_start_lines = orig_fn_start_lines;
 
-    // Pass 2: combine `arm_gap_rows` and exact `stack_rows`, absorbing
-    // `stack_rows` into pre-existing blank lines below and shifting
-    // `fn_start_lines` into final visual-row space.
+    // Pass 2: absorb `stack_rows` into pre-existing blank lines below and
+    // shift `fn_start_lines` into final visual-row space.
     let mut line_insertion_map: HashMap<usize, usize> = HashMap::new();
     let mut extras_at_post_blank: Vec<(usize, usize)> = Vec::new();
     let mut visual_row: usize = 1;
@@ -304,13 +216,12 @@ fn compute_line_insertions(
         };
         real_idx += 1;
         let stack_rows = stack_rows_by_src.get(&src_line).copied().unwrap_or(0);
-        let arm_gap_rows = arm_gap_by_src.get(&src_line).copied().unwrap_or(0);
-        let to_insert = if stack_rows > 0 || arm_gap_rows > 0 {
+        let to_insert = if stack_rows > 0 {
             let trailing_blanks = lines[iter_idx..]
                 .iter()
                 .take_while(|l| l.trim().is_empty())
                 .count();
-            arm_gap_rows.max(stack_rows.saturating_sub(trailing_blanks))
+            stack_rows.saturating_sub(trailing_blanks)
         } else {
             0
         };
@@ -355,8 +266,6 @@ pub(crate) fn render_svg(
         post_hide_a.as_str(),
         post_hide_s.as_str(),
         visualization_data,
-        &visible_lines,
-        &ctx.bodies,
     );
     let line_insertion_map = compute_line_insertions(
         new_s_str.as_str(),

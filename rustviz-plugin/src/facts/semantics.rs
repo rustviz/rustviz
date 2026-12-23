@@ -100,16 +100,6 @@ impl BorrowTarget {
     }
 }
 
-/// #2026: the reference local whose referent `place` is a part of: `*r`
-/// followed by a field, variant or element projection (`(*r).f`, `(*r as
-/// Cons).1`). `None` for the whole referent, a nested reference's referent
-/// (`**r`) or a place not reached through a reference local.
-pub(crate) fn part_behind_reference<'tcx>(body: &rustc_middle::mir::Body<'tcx>, place: rustc_middle::mir::Place<'tcx>) -> Option<rustc_middle::mir::Local> {
-    use rustc_middle::mir::ProjectionElem;
-    let [ProjectionElem::Deref, next, ..] = place.projection.as_slice() else { return None };
-    (body.local_decls[place.local].ty.is_ref() && *next != ProjectionElem::Deref).then_some(place.local)
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum CallKind { Function, Constructor, Unknown }
 impl CallKind {
@@ -225,7 +215,6 @@ pub(crate) fn closure_param_payload<'tcx>(
         .collect();
     match holders.as_slice() { [one] => Some(one.clone()), _ => None }
 }
-
 
 // An immutable reference returned by name is Copy. Borrowck can
 // express the lifetime adjustment as _0 = &(*_n). Preserve the

@@ -7,8 +7,8 @@ use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_style
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
 use super::RenderCtx;
 use super::layout::{
-    self, BracketInput, Piece,
-    BRANCH_HALF_W, BRANCH_WEIGHT, render_stop_bar,
+    self, Piece,
+    BRANCH_HALF_W, BRANCH_WEIGHT, 
 };
 pub(crate) use super::layout::get_y_axis_pos;
 use super::titles::{
@@ -20,15 +20,14 @@ use super::arrow_cost::{
 };
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde::Serialize;
+use std::cmp;
 
 /// The single-source renderer (round B2).
 #[path = "single.rs"]
 pub(crate) mod single;
 #[path = "source_fan.rs"]
 mod source_fan;
-use serde::Serialize;
-use std::cmp;
-
 
 /// Centres `(x, y)` of the event dots drawn so far. Ordered, so the
 /// SVG doesn't depend on hash iteration order.
@@ -149,6 +148,49 @@ pub(super) struct PaintedMarks {
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
     brackets: Vec<Piece>,
+    ticks: Vec<Tick>,
+}
+
+/// A way ends at a dot, and the line of the others goes on.
+pub(super) struct Tick {
+    hash: u64,
+    owner_key: i64,
+    is_member: bool,
+    at: (f64, f64),
+    /// What the way holds is dropped there: at the tick's end, not on the line.
+    drops: bool,
+}
+
+/// How far a tick reaches from its dot, a drop's circle included.
+const TICK: f64 = 19.0;
+
+/// Draws the ticks once all arrows stand: each on a side of its dot that no
+/// arrow uses, the right one first.
+fn paint_ticks(ticks: &[Tick], shafts: &[Piece], strokes: &[&[Piece]], output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>) {
+    for t in ticks {
+        let (x, y) = t.at;
+        let meets = |side: f64, pieces: &[Piece]| {
+            let (lo, hi) = (x.min(x + side * TICK) + 0.5, x.max(x + side * TICK) - 0.5);
+            pieces.iter().any(|&(p, q)| p.0.min(q.0) < hi && p.0.max(q.0) > lo && p.1.min(q.1) < y + 3.0 && p.1.max(q.1) > y - 3.0)
+        };
+        // (Its own column's lines start at the dot and lean away from it.)
+        let clear = |side: f64| !strokes.iter().any(|s| meets(side, &s.iter().copied().filter(|(p, q)| p != &t.at && q != &t.at).collect::<Vec<_>>()));
+        // (Where arrows use both, down to the right.)
+        let free = [1.0, -1.0].into_iter().find(|&s| !meets(s, shafts) && (s > 0.0 || clear(s)));
+        let (dx, dy) = free.map_or((0.8, 0.8), |side| (side, 0.0));
+        let hash = t.hash;
+        let far = if t.drops { 10.0 } else { 11.0 };
+        let (bx, by) = (-5.0 * dy, 5.0 * dx);
+        let bar = if t.drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
+        let mut ink = format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {x} {y} l {} {}{bar}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n", dx * far, dy * far);
+        if t.drops {
+            let (ex, ey) = (x + dx * 14.0, y + dy * 14.0);
+            ink.push_str(&format!("        <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"true\" style=\"pointer-events: none;\"><circle cx=\"{ex}\" cy=\"{ey}\" r=\"5\"/><polygon points=\"{},{} {},{} {ex},{}\" style=\"fill: var(--rv-drop-notch); stroke: none;\"/></g>\n",
+                ex - 3.0, ey - 1.0, ex + 3.0, ey - 1.0, ey + 3.0));
+        }
+        let entry = ensure_owner_entry(output, t.owner_key);
+        if t.is_member { &mut entry.1 } else { &mut entry.0 }.timelines.push_str(&ink);
+    }
 }
 
 /// A dot the model painter drew: its tooltip and `data-rv-*` attributes,
@@ -539,7 +581,6 @@ struct BoxData {
     h: i64,
     title: String
 }
-
 
 #[derive(Serialize, Clone)]
 struct VerticalLineData {
@@ -1129,7 +1170,6 @@ fn render_labels_string(
     }
 }
 
-
 fn unreachable_binding(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<bool> {
     let local = rap.scope_local()?;
     let body = vd.fn_source_lines.get(rap.hash())?.body;
@@ -1550,7 +1590,7 @@ pub(super) fn render_given_arrows(
     }
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
-    let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets } = marks;
+    let PaintedMarks { positions, dots: painted_dots, glyphs, bars, legs, branch_cols, cols, brackets, ticks } = marks;
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
@@ -1587,6 +1627,7 @@ pub(super) fn render_given_arrows(
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);
     let painted = dots.lanes.painted_bottom;
+    paint_ticks(&ticks, &dots.lanes.painted_shafts, &[&dots.legs, &dots.cols], output);
     let t = std::time::Instant::now();
     dots.flush(output, registry, ctx);
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING flush {:?} painted {painted}", t.elapsed()); }
@@ -2050,6 +2091,8 @@ struct ArrowLanes {
     drawn: Vec<Drawn>,
     /// Bottom edge of the arrows and standalone logos painted in the final pass.
     painted_bottom: f64,
+    /// Their shafts, in the final pass.
+    painted_shafts: Vec<Piece>,
     /// A probing pass draws a track's hops over dots (`track_hops`), as
     /// the final drawing always does (`untangle` searches both ways).
     probe_hops: bool,
@@ -2807,6 +2850,7 @@ impl ArrowLanes {
                 .chain(d.tri.iter().map(|p| p.1))
                 .chain(d.logo.map(|(_, y)| y + 3.0))
                 .fold(self.painted_bottom, f64::max);
+            self.painted_shafts.extend(&d.pieces);
         }
     }
 
@@ -6090,14 +6134,6 @@ impl ColumnIndex for VisualizationData {
                 && self.places(body, r).contains(place))
     }
 
-    fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
-        let mut roots = self.timelines.values().map(|t| &t.resource_access_point).filter(|r| {
-            r.is_temporary() && r.owner_local() == Some(local)
-                && self.fn_source_lines.get(r.hash()).is_some_and(|f| f.body == body)
-        });
-        let root = roots.next()?;
-        roots.next().is_none().then_some(root)
-    }
 }
 
 /// Whether the conditional `history[i]` (over several lines) has a
@@ -6105,47 +6141,6 @@ impl ColumnIndex for VisualizationData {
 /// line's row when no end-y override was recorded.
 fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64 {
     arrows.end_ys.get(&(id, *hash)).copied().unwrap_or_else(|| get_y_axis_pos(line))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn append_reference_bracket(
-    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    registry: &Handlebars,
-    brackets: &mut Vec<Piece>,
-    vd: &VisualizationData,
-    rap: &ResourceAccessPoint,
-    column: &TimelineColumnData,
-    (start, end): (usize, usize),
-    (y1, y2): (i64, i64),
-    state: &State,
-    token: Option<String>,
-    lender_title: Option<&str>,
-    mut identity: Identity,
-    ctx: &RenderCtx,
-) {
-    let column_ids = &ctx.column_ids;
-    let mutable = rap.is_mutref();
-    let styled = styled_name_html(rap.name());
-    let title = if mutable || matches!(state, State::FullPrivilege { .. }) {
-        hover_messages::ref_line_holds_reference(&styled, mutable)
-    } else {
-        hover_messages::ref_line_holds_immutable_reference(&styled)
-    };
-    let title = lender_title.map_or_else(|| title.clone(), |lender| format!("{title}. {lender}"));
-    let title = match unreachable_binding(vd, rap) {
-        Some(checked) => unreachable_title(checked, &title),
-        None => title,
-    };
-    if let Some(token) = token {
-        identity.claims(&[super::statement::Seg {
-            text: title.clone(), tokens: vec![token], qualifier: String::new(),
-        }]);
-    }
-    let (svg, ends) = layout::reference_bracket(registry, BracketInput {
-        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity: &identity, column_ids, drawing: &ctx.drawing,
-    });
-    brackets.extend(ends);
-    output.get_mut(&-1).unwrap().0.ref_line.push_str(&svg);
 }
 
 fn render_struct_box(
@@ -6192,7 +6187,6 @@ fn render_struct_box(
 mod tests {
     use super::*;
 
-
     /// The obstructions a repair weighs in a drawing (`route_hits`).
     fn hits(drawn: &[Drawn], dots: &DotLayer) -> BTreeSet<RouteHit> {
         route_hits(drawn, dots, &arrow_findings(drawn, dots))
@@ -6236,7 +6230,6 @@ mod tests {
         assert!(hits.contains(&RouteHit::Dot(key, 0)));
         assert!(hits.contains(&RouteHit::StopBar(key, 0)));
     }
-
 
     #[test]
     fn routing_counts_the_dots_stroke() {
