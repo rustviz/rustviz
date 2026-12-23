@@ -202,7 +202,8 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         let adt = self.tcx.adt_def(def);
         if !adt.is_enum() { return; }
         let ty = Ty::new_adt(self.tcx, adt, args);
-        let holds = (0..adt.variant(variant).fields.len()).any(|f| field(self.tcx, self.body, ty, variant, f)
+        // (With a `Drop` of its own there is always something to run.)
+        let holds = adt.has_dtor(self.tcx) || (0..adt.variant(variant).fields.len()).any(|f| field(self.tcx, self.body, ty, variant, f)
             .is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx))));
         if !holds { parts[p] = EMPTY; }
         let mut child = self.moves.move_paths[p].first_child;

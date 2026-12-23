@@ -4760,7 +4760,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     let diverging_at: Vec<(rustc_middle::mir::Location, usize)> = routes.diverging.iter().map(|(row, _, at, _)| (*at, *row)).collect();
     let exit_inputs = exits::ExitInputs { tcx, body, legs: &facts.legs, decided: &decided, exits: &exits, loops: &routes.loops,
         diverging: diverging_at, samples, order: &exec_order,
-        switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm))).collect() };
+        switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm, sw.edge.successor))).collect() };
     let (mut exit_points, exits_unmapped, normal_paths) = exits::exit_points(&exit_inputs);
     let routed = exits::route_samples(&exit_inputs, &mut exit_points);
     // R2 (lfD): which ends no later code can observe before an early exit.

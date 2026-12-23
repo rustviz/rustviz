@@ -164,6 +164,10 @@ pub fn memory() {
     if let Some(mb) = peak { eprintln!("at most {mb} MB of memory, {} workers", workers::limit()); }
 }
 
+/// What the plugin says of a program it won't draw, and the ones it says it of.
+const REFUSAL: &str = "can't visualize this program yet";
+const REFUSED: &[&str] = &["inline/corpus_let_chain_assigning_a_reference_variable_is_still_refused_1068", "inline/corpus_or_pattern_binding_from_different_places_refusals"];
+
 /// Checks `rules` on every program against the list of known flaws.
 pub fn hold(rules: &[Rule]) {
     let (names, whole) = programs();
@@ -174,11 +178,14 @@ pub fn hold(rules: &[Rule]) {
     memory();
     rows.sort();
     failed.sort();
+    let refused: Vec<String> = failed.extract_if(.., |e| e.contains(REFUSAL)).map(|e| e.split(": ").next().unwrap().to_owned()).collect();
     if let Some(path) = env::var_os("DRAWING_FINDINGS") {
         let clean = |s: &str| s.replace(['\t', '\n'], " ");
         let text: String = rows.iter().map(|r| format!("{}\t{}\t{}\t{}\n", r.rule, r.program, clean(&r.mark), clean(&r.message))).collect();
         fs::write(path, format!("rule\tprogram\tmark\tmessage\n{text}")).unwrap();
     }
     assert!(failed.is_empty(), "programs that could not be checked: {failed:#?}");
+    let expected: Vec<&str> = REFUSED.iter().copied().filter(|r| names.iter().any(|n| n == r)).collect();
+    assert_eq!(refused, expected, "the programs the plugin says it can't draw yet");
     known::compare(rules, &names, whole, &rows);
 }

@@ -2,22 +2,30 @@
 //! place to place, into a part of a new value, into a call and out of it, or
 //! into what a call has by `&mut` (`list.push(&x)`). Types only limit it: two
 //! fields of one lifetime can each hold the loan, but only one got it.
+use crate::facts::graph::View;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use super::barred::{flows, reached};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowData};
-use rustc_middle::mir::{AggregateKind, Body, BorrowKind, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::visit::Visitor;
+use rustc_middle::mir::{AggregateKind, Body, BorrowKind, Local, Location, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// One way a value goes. (`whole`: what arrives is made of what left, not the
-/// same value: a call's result, a reference.)
-struct Step { from: PlaceId, to: PlaceId, whole: bool }
+/// same value: a call's result, a reference. `at`: the instruction; none for
+/// two names of one place, where it is there as soon as it is in the other.)
+struct Step { from: PlaceId, to: PlaceId, whole: bool, at: Option<Location> }
+
+/// The places a loan's reference goes into, each with the instructions that
+/// put it there.
+type Places = BTreeMap<PlaceId, BTreeSet<Location>>;
 
 /// Where a body's values go, whatever the path.
-struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, origins: RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
+/// (`gone`: what each instruction writes anew or moves away, as a whole.)
+struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, gone: BTreeMap<Location, Vec<PlaceId>>, origins: RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
 
 /// (An element of a list is the list.)
 fn cut(mut p: PlaceId) -> PlaceId {
@@ -42,16 +50,21 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
         let id = |p: Place<'tcx>| cut(PlaceId::new(tcx, p));
         let of = |o: &Operand<'tcx>| o.place().map(id);
         let mut steps = Vec::new();
-        for data in body.basic_blocks.iter() {
-            for s in &data.statements {
+        let mut gone: BTreeMap<Location, Vec<PlaceId>> = BTreeMap::new();
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in data.statements.iter().enumerate() {
+                let l = Location { block, statement_index };
+                if let StatementKind::StorageDead(local) = s.kind { gone.entry(l).or_default().push(PlaceId { local, projection: Vec::new() }); }
                 let StatementKind::Assign(a) = &s.kind else { continue };
+                let at = Some(l);
                 let to = id(a.0);
+                gone.entry(l).or_default().push(PlaceId::new(tcx, a.0));
                 match &a.1 {
                     Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => {
                         let what = id(*p);
                         // (What is put in through the reference is in there.)
-                        steps.push(Step { from: below(&to, &[EndProjection::Deref]), to: what.clone(), whole: false });
-                        steps.push(Step { from: what, to, whole: true });
+                        steps.push(Step { from: below(&to, &[EndProjection::Deref]), to: what.clone(), whole: false, at: None });
+                        steps.push(Step { from: what, to, whole: true, at });
                     }
                     Rvalue::Aggregate(kind, parts) => for (i, from) in parts.iter().enumerate().filter_map(|(i, o)| Some((i, of(o)?))) {
                         let (to, whole) = match &**kind {
@@ -59,27 +72,34 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
                             AggregateKind::Adt(..) | AggregateKind::Tuple | AggregateKind::Closure(..) => (below(&to, &[EndProjection::Field(i)]), false),
                             _ => (to.clone(), true),
                         };
-                        steps.push(Step { from, to, whole });
+                        steps.push(Step { from, to, whole, at });
                     },
-                    Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) | Rvalue::Repeat(o, _) => if let Some(from) = of(o) { steps.push(Step { from, to, whole: false }); },
-                    Rvalue::CopyForDeref(p) => steps.push(Step { from: id(*p), to, whole: false }),
+                    Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) | Rvalue::Repeat(o, _) => if let Some(from) = of(o) { steps.push(Step { from, to, whole: false, at }); },
+                    Rvalue::CopyForDeref(p) => steps.push(Step { from: id(*p), to, whole: false, at }),
                     _ => {}
                 }
             }
             let TerminatorKind::Call { args, destination, .. } = &data.terminator().kind else { continue };
+            let at = Some(body.terminator_loc(block));
+            gone.entry(body.terminator_loc(block)).or_default().push(PlaceId::new(tcx, *destination));
             let args: Vec<PlaceId> = args.iter().filter_map(|a| of(&a.node)).collect();
             for (i, from) in args.iter().enumerate() {
-                steps.push(Step { from: from.clone(), to: id(*destination), whole: true });
+                steps.push(Step { from: from.clone(), to: id(*destination), whole: true, at });
                 for (_, by) in args.iter().enumerate().filter(|(j, _)| *j != i) {
-                    for to in reaches(tcx, body, by) { steps.push(Step { from: from.clone(), to, whole: true }); }
+                    for to in reaches(tcx, body, by) { steps.push(Step { from: from.clone(), to, whole: true, at }); }
                 }
             }
         }
         // (Two `&mut` one of which came from the other are to one place.)
         let same: Vec<Step> = steps.iter().filter(|s| !s.whole && type_of(tcx, body, &s.from).is_some_and(|t| t.is_mutable_ptr()))
-            .map(|s| Step { from: below(&s.to, &[EndProjection::Deref]), to: below(&s.from, &[EndProjection::Deref]), whole: false }).collect();
+            .map(|s| Step { from: below(&s.to, &[EndProjection::Deref]), to: below(&s.from, &[EndProjection::Deref]), whole: false, at: None }).collect();
         steps.extend(same);
-        Self { tcx, body, steps, origins: RefCell::default() }
+        struct Moves<'a, 'tcx> { tcx: TyCtxt<'tcx>, gone: &'a mut BTreeMap<Location, Vec<PlaceId>> }
+        impl<'tcx> Visitor<'tcx> for Moves<'_, 'tcx> {
+            fn visit_operand(&mut self, o: &Operand<'tcx>, at: Location) { if let Operand::Move(p) = o { self.gone.entry(at).or_default().push(PlaceId::new(self.tcx, *p)); } }
+        }
+        Moves { tcx, gone: &mut gone }.visit_body(body);
+        Self { tcx, body, steps, gone, origins: RefCell::default() }
     }
 
     /// Whether a place's type can hold a loan that flows into these origins.
@@ -92,32 +112,51 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
     }
 
     /// The places a reference goes into from the one it is stored in first.
-    fn from(&self, first: PlaceId, into: &BTreeSet<usize>) -> BTreeSet<PlaceId> {
-        let mut met = BTreeSet::from([cut(first)]);
+    fn from(&self, first: PlaceId, at: Location, into: &BTreeSet<usize>) -> Places {
+        let mut met: Places = BTreeMap::from([(cut(first), BTreeSet::from([at]))]);
         loop {
-            let mut new = Vec::new();
+            let mut new: Vec<(PlaceId, BTreeSet<Location>)> = Vec::new();
             for s in &self.steps {
-                for p in &met {
+                for (p, came) in &met {
                     let to = if is_part(&s.from, p) || s.whole && is_part(p, &s.from) { s.to.clone() }
                         else if is_part(p, &s.from) { below(&s.to, &p.projection[s.from.projection.len()..]) } else { continue };
-                    if to.projection.len() < 12 && !met.iter().any(|m| is_part(&to, m)) && self.can_hold(&to, into) { new.push(to); }
+                    let puts = s.at.map_or_else(|| came.clone(), |at| BTreeSet::from([at]));
+                    if to.projection.len() < 12 && !met.iter().any(|(m, have)| is_part(&to, m) && puts.is_subset(have)) && self.can_hold(&to, into) { new.push((to, puts)); }
                 }
             }
             if new.is_empty() { return met; }
-            met.extend(new);
+            for (to, puts) in new { met.entry(to).or_default().extend(puts); }
         }
+    }
+
+    /// The points before which a place has the reference: from where it is put
+    /// in to where the place is moved away or gets a new value.
+    fn lasts(&self, places: &Places, p: &PlaceId) -> BTreeSet<Location> {
+        let of = cut(p.clone());
+        let puts: BTreeSet<Location> = places.iter().filter(|(m, _)| is_part(m, &of) || is_part(&of, m)).flat_map(|(_, l)| l.iter().copied()).collect();
+        let next = |l: Location| -> Vec<Location> {
+            if l.statement_index < self.body[l.block].statements.len() { vec![l.successor_within_block()] }
+            else { View::CheckedNormal.successors(self.body, l.block).into_iter().map(|b| b.start_location()).collect() }
+        };
+        let (mut has, mut work) = (BTreeSet::new(), puts.iter().flat_map(|&l| next(l)).collect::<Vec<_>>());
+        while let Some(l) = work.pop() {
+            if !has.insert(l) { continue; }
+            if puts.contains(&l) || self.gone.get(&l).is_some_and(|g| g.iter().any(|w| is_part(p, w))) { continue; }
+            work.extend(next(l));
+        }
+        has
     }
 }
 
 /// Each loan of a body by its number, and where its reference goes.
-pub(super) struct Loans<'a, 'tcx> { bwf: &'a BodyWithBorrowckFacts<'tcx>, carried: Carried<'a, 'tcx>, flows: BTreeMap<usize, BTreeSet<usize>>, met: RefCell<BTreeMap<usize, Rc<Goes>>> }
+pub(super) struct Loans<'a, 'tcx> { bwf: &'a BodyWithBorrowckFacts<'tcx>, carried: Carried<'a, 'tcx>, flows: BTreeMap<usize, BTreeSet<usize>>, met: RefCell<BTreeMap<usize, Rc<Goes>>>, lasts: RefCell<BTreeMap<(usize, PlaceId), Rc<BTreeSet<Location>>>> }
 
 /// The origins a loan flows into, and the places its reference goes into.
-struct Goes { into: BTreeSet<usize>, places: BTreeSet<PlaceId> }
+struct Goes { into: BTreeSet<usize>, places: Places }
 
 impl<'a, 'tcx> Loans<'a, 'tcx> {
     pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>) -> Self {
-        Self { bwf, carried: Carried::new(tcx, &bwf.body), flows: flows(bwf), met: RefCell::default() }
+        Self { bwf, carried: Carried::new(tcx, &bwf.body), flows: flows(bwf), met: RefCell::default(), lasts: RefCell::default() }
     }
 
     pub(super) fn data(&self, loan: usize) -> &'a BorrowData<'tcx> { &self.bwf.borrow_set.location_map()[loan] }
@@ -130,7 +169,7 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
         if let Some(goes) = self.met.borrow().get(&loan) { return Rc::clone(goes); }
         let borrow = self.data(loan);
         let into = reached(&self.flows, borrow.region().as_usize());
-        let places = self.carried.from(PlaceId::new(self.carried.tcx, borrow.assigned_place()), &into);
+        let places = self.carried.from(PlaceId::new(self.carried.tcx, borrow.assigned_place()), borrow.reserve_location(), &into);
         let goes = Rc::new(Goes { into, places });
         self.met.borrow_mut().insert(loan, Rc::clone(&goes));
         goes
@@ -144,17 +183,30 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
             .find(|p| touches(&goes.places, p) && self.carried.can_hold(p, &goes.into))
     }
 
+    /// Whether a place has the loan's reference at a point, before what is done
+    /// there.
+    pub(super) fn has(&self, loan: usize, place: &PlaceId, at: Location) -> bool {
+        let goes = self.goes(loan);
+        Rc::clone(self.lasts.borrow_mut().entry((loan, place.clone())).or_insert_with(|| Rc::new(self.carried.lasts(&goes.places, place)))).contains(&at)
+    }
+
+    /// Whether an instruction puts the loan's reference into a place.
+    pub(super) fn gets(&self, loan: usize, place: &PlaceId, at: Location) -> bool {
+        let of = cut(place.clone());
+        self.goes(loan).places.iter().any(|(m, puts)| (is_part(m, &of) || is_part(&of, m)) && puts.contains(&at))
+    }
+
     /// The columns that hold the loan: the parts, not the whole as well.
     pub(super) fn holders(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> BTreeSet<PlaceId> {
         let lent = self.lent(loan);
-        let all: BTreeSet<PlaceId> = self.goes(loan).places.iter().filter_map(|p| column(&self.holder(loan, p)?)).filter(|h| !is_part(h, &lent) && !is_part(&lent, h)).collect();
+        let all: BTreeSet<PlaceId> = self.goes(loan).places.keys().filter_map(|p| column(&self.holder(loan, p)?)).filter(|h| !is_part(h, &lent) && !is_part(&lent, h)).collect();
         all.iter().filter(|h| !all.iter().any(|p| p != *h && is_part(p, h))).cloned().collect()
     }
 }
 
 /// Whether a place holds something of one of these, or is in one.
-fn touches(places: &BTreeSet<PlaceId>, p: &PlaceId) -> bool {
+fn touches(places: &Places, p: &PlaceId) -> bool {
     let p = cut(p.clone());
     let same = |l: Local| PlaceId { local: l, projection: Vec::new() }..;
-    places.range(same(p.local)).take_while(|m| m.local == p.local).any(|m| is_part(m, &p) || is_part(&p, m))
+    places.range(same(p.local)).map(|m| m.0).take_while(|m| m.local == p.local).any(|m| is_part(m, &p) || is_part(&p, m))
 }

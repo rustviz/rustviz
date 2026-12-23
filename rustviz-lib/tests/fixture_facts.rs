@@ -5526,7 +5526,7 @@ const FIXTURES: &[Program] = &[
             ("", Moves("base.bio", "")), ("", Gone("base.bio")), ("", Drops("base.name")),
             ("", Moves("p8.name", "")), ("", Borrows("a9", Shared)), ("", Moves("a12", "")),
             ("", Moves("a13", "")), ("", Moves("s18", "caller")), ("", Moves("s19", "caller")),
-            ("", Moves("s20", "caller")), ("", NoDrop("s20")), ("", Moves("s21", "caller")),
+            ("", Moves("s20", "caller")), ("", Moves("s21", "caller")),
         ],
         denies: &[
             ("", StillUsable("p8.name")), ("", Drops("a11")), ("", Drops("s20")), ("", Drops("p8")),

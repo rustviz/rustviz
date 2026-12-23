@@ -95,6 +95,8 @@ struct DotLayer {
     /// The dots the recording pass's heads land on (`incoming`, known
     /// before the arrows are painted).
     planned_incoming: DotPositions,
+    /// The dots with a drop's triangle.
+    notched: DotPositions,
     /// lfO (D63): the dots an arrow between two columns leaves from. A
     /// call icon on a dot that an arrow both lands on and leaves from (a
     /// lend or copy in and its release out, where rv3 drew two dots: the
@@ -170,10 +172,12 @@ impl DotLayer {
         let mut between: Vec<Between> = self.lanes.ends.iter().filter(|(_, (head, tail, _))| head != tail)
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
-        let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), signs: self.call_spots.iter().map(|&p| at(p)).collect(), ..Default::default() };
+        let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), settled: !taken.is_empty(), ..Default::default() };
+        scene.signs = self.call_spots.iter().map(|p| (p.0 as f64, p.1 as f64, if self.raised(p) { -RAISED_ICON as f64 } else { 0.0 })).collect();
         scene.lines = self.cols.iter().chain(self.branch_stretches().collect::<Vec<_>>().iter()).copied().collect();
         // (A call's ƒ away from its value's dot.)
-        scene.signs.extend(between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)));
+        let apart: Vec<_> = between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)).map(|t| (t.0, t.1, 0.0)).collect();
+        scene.signs.extend(apart);
         let mut sides = Vec::new();
         for it in &items {
             let y = it.y as f64;
@@ -341,11 +345,13 @@ impl DotLayer {
         if !self.lanes.probing { self.outgoing.insert((x, y)); }
     }
 
+    /// Whether a dot's call icon goes above it.
+    fn raised(&self, spot: &(i64, i64)) -> bool {
+        self.planned_incoming.contains(spot) && !self.outgoing.contains(spot) || self.notched.contains(spot)
+    }
+
     fn plan_raised_icons(&mut self) {
-        let notched: DotPositions = self.glyphs.iter().filter(|g| g.drop).map(|g| (g.x, g.y)).collect();
-        self.raised_icons = self.call_spots.iter()
-            .filter(|spot| self.planned_incoming.contains(spot) && !self.outgoing.contains(spot) || notched.contains(spot))
-            .map(|&(x, y)| (x, y - RAISED_ICON)).collect();
+        self.raised_icons = self.call_spots.iter().filter(|spot| self.raised(spot)).map(|&(x, y)| (x, y - RAISED_ICON)).collect();
     }
 
     /// The `f` icon of a call that borrows the variable (`f(&s)`), from
@@ -1594,7 +1600,8 @@ pub(super) fn render_given_arrows(
     };
     ctx.arrows.start_budget();
 
-    let mut dots = DotLayer { positions,  legs, branch_cols, cols, brackets, 
+    let notched = glyphs.iter().filter(|g| g.drop).map(|g| (g.x, g.y)).collect();
+    let mut dots = DotLayer { positions, notched, legs, branch_cols, cols, brackets, 
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);
     let painted = dots.lanes.painted_bottom;
@@ -1662,6 +1669,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     let mut dots = DotLayer {
         positions: planned.dots.iter().map(|&(_, x, y, _)| (x, y)).collect(),
         cols: planned.strokes,
+        notched: planned.drops,
         lanes: ArrowLanes {
             recording: true,
             rows: Some(vd.svg_rows().clone()),

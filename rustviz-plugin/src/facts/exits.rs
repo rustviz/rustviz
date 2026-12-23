@@ -20,7 +20,7 @@ use super::exec::{location_successors, ExecOrder};
 use super::loops::LoopSpan;
 use serde::Serialize;
 use rustc_hir::HirId;
-use rustc_middle::mir::{Body, Location, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,8 +189,8 @@ pub(crate) struct ExitInputs<'a, 'tcx, C> {
     pub samples: &'a [Sample],
     pub order: &'a ExecOrder,
     /// The switch facts (`BodyFacts::switches`): each test's location,
-    /// branch and the arm it commits to.
-    pub switches: Vec<(Location, HirId, Option<usize>)>,
+    /// branch, the arm it commits to and the block it goes to then.
+    pub switches: Vec<(Location, HirId, Option<usize>, BasicBlock)>,
 }
 
 /// The exit points of a body (`ExitPoint`): every written exit's, and
@@ -283,12 +283,27 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             let siblings = x.exits.iter().filter(|o| o.kind == ExitKind::Continue && o.target == e.target).count();
             if siblings > 1 {
                 let Some(arm) = e.arm else { unmapped.push((*e, "several continues, no arm")); continue };
-                let switch_of = |p: Location| x.switches.iter().any(|(sw, branch, _)| *sw == p && *branch == arm.branch);
-                departure.retain(|(p, _)| super::control::enclosing_arms(tcx, hir_of[p], false).contains(&arm) || switch_of(*p));
+                let switch_of = |p: Location| x.switches.iter().any(|(sw, branch, ..)| *sw == p && *branch == arm.branch);
+                // (An arm that only leaves has no MIR. A way out of the test
+                // itself is of the arm the test says; of a guard's own, if it
+                // holds; else of the one arm no other way is of.)
+                let taken = |p: Location, q: Location| -> Option<usize> {
+                    if let Some(a) = super::control::enclosing_arms(tcx, hir_of[&p], false).into_iter().find(|a| a.branch == arm.branch) { return Some(a.index); }
+                    if let Some(k) = x.switches.iter().find_map(|(sw, branch, k, to)| if *sw == p && *branch == arm.branch && *to == q.block { *k } else { None }) { return Some(k); }
+                    let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. }) = tcx.hir_node(arm.branch) else { return None };
+                    let is_test = p == body.terminator_loc(p.block) && matches!(body[p.block].terminator().kind, TerminatorKind::SwitchInt { .. });
+                    // (Its names get their values once its guard holds.)
+                    if !is_test { return arms.iter().position(|a| within(tcx, hir_of[&p], a.hir_id)); }
+                    let TerminatorKind::SwitchInt { targets, .. } = &body[p.block].terminator().kind else { return None };
+                    let holds = targets.iter().next().is_some_and(|(value, no)| value == 0 && no != q.block);
+                    arms.iter().position(|a| a.guard.is_some_and(|g| within(tcx, hir_of[&p], g.hir_id))).filter(|_| holds)
+                };
+                let sure: BTreeSet<usize> = departure.iter().filter_map(|&(p, q)| taken(p, q)).collect();
+                departure.retain(|&(p, q)| match taken(p, q) { Some(k) => k == arm.index, None => !sure.contains(&arm.index) && switch_of(p) });
             }
             departure_samples = x.samples.iter().enumerate()
                 .filter(|(_, s)| matches!(s.output, SegmentPoint::Edge { from, to } if departure.contains(&(from, to)))
-                    || point_locations(s.output).first().is_some_and(|l| departure.iter().any(|(p, _)| p == l) && !x.switches.iter().any(|(sw, _, _)| sw == l)))
+                    || point_locations(s.output).first().is_some_and(|l| departure.iter().any(|(p, _)| p == l) && !x.switches.iter().any(|(sw, ..)| sw == l)))
                 .map(|(i, _)| i).collect();
         }
         departure.sort();

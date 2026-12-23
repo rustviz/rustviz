@@ -6,6 +6,7 @@
 use super::barred::live_ends;
 use super::carried::Loans;
 use super::states::Access;
+use crate::facts::graph::View;
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
@@ -39,13 +40,23 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
     });
     let mut used: BTreeMap<usize, Vec<(PlaceId, Location)>> = BTreeMap::new();
     for (p, at) in accesses.iter().map(|a| (a.place.clone(), a.at)).chain(drops) { if let Some(r) = row(at) { used.entry(r).or_default().push((p, at)); } }
+    // The blocks from which the function still returns.
+    let mut returns: BTreeSet<BasicBlock> = bwf.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| b).collect();
+    loop {
+        let more: Vec<BasicBlock> = bwf.body.basic_blocks.indices().filter(|b| !returns.contains(b) && View::CheckedNormal.successors(&bwf.body, *b).iter().any(|s| returns.contains(s))).collect();
+        if more.is_empty() { break; }
+        returns.extend(more);
+    }
     let mut out = BTreeSet::new();
     for (loan, points) in live_ends(tcx, bwf) {
         let Some(lender) = column(&loans.lent(loan)) else { continue };
         let all = loans.holders(loan, column);
-        for at in points.into_iter().map(|p| p.0) {
+        // (None ends for the reader on the way into a panic: where an `assert!`
+        // fails, another way goes on.)
+        let on = |l: Location| View::CheckedNormal.successors(&bwf.body, l.block).into_iter().any(|b| returns.contains(&b));
+        for at in points.into_iter().filter(|(p, q)| returns.is_empty() || returns.contains(&p.block) && (returns.contains(&q.block) || !on(*p))).map(|p| p.0) {
             let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|(_, by)| *by == at || leads(onward, *by, at));
-            let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| Some((column(&loans.holder(loan, place)?)?, *by))).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
+            let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| { let holder = loans.holder(loan, place)?; (loans.has(loan, &holder, *by) || loans.gets(loan, &holder, *by)).then_some(())?; Some((column(&holder)?, *by)) }).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
             for (holder, by) in &holders {
                 // (The part gives it back, not the whole as well.)
                 if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) { continue; }
