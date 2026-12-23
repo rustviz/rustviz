@@ -105,6 +105,7 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, call
     let mut identity = MarkIdentity::default();
     for e in &a.events { identity.effect(e.clone()); }
     let mut identity = identity.identity(ix.as_u32());
+    identity.body = Some(ix.as_u32());
     for tip in [tail, head] { if let Tip::Call(l) = tip { identity.also("v2-call", format!("{}:{}:{}", ix.as_u32(), l.block.as_u32(), l.statement_index)); } }
     out.identities.insert(id, identity);
     if head == Tip::Caller { out.to_caller.extend(a.at.iter().map(|at| (ix, at.1))); out.caller_rows.insert((ix, row)); }

@@ -8,13 +8,13 @@
 //!
 //! Two arrows are one if they lead from the same end to the same end and say
 //! the same. Nothing here knows a name or a pixel.
-use super::ends::{leads, End, Held};
+use super::ends::{End, Held};
 use super::marks::Lines;
 use super::through::{Flow, Goal, How, Source};
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
-use rustc_middle::mir::Location;
+use rustc_middle::mir::{BasicBlock, Location};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An end of an arrow: a dot (its column's place in `Lines::columns`, and its
@@ -33,6 +33,9 @@ pub(crate) struct Arrow {
     /// Where it leaves and where it arrives: each instruction it stands for.
     pub at: BTreeSet<(Location, Location)>,
     pub loans: BTreeSet<usize>,
+    /// It stands for what arrives, not for what leaves: something on the way
+    /// takes it out of that, or it arrives on every pass of a loop.
+    pub arrives: bool,
     /// What of the program it stands for.
     pub events: Vec<EffectId>,
 }
@@ -50,7 +53,8 @@ pub(crate) type Called<'a> = &'a dyn Fn(Location) -> Option<Sign>;
 #[derive(Clone, Copy)]
 enum Role { Does, Gets, Back }
 
-struct List<'a> { lines: &'a Lines, places: Vec<&'a [PlaceId]>, of: BTreeMap<(Tip, Tip, What), Arrow> }
+/// (`on`: the calls whose result goes straight into another call.)
+struct List<'a> { lines: &'a Lines, places: Vec<&'a [PlaceId]>, of: BTreeMap<(Tip, Tip, What), Arrow>, on: BTreeSet<(Location, Location)> }
 
 impl List<'_> {
     fn column(&self, p: &PlaceId) -> Option<usize> { self.places.iter().position(|all| all.contains(p)) }
@@ -64,7 +68,7 @@ impl List<'_> {
     fn row(&self, t: Tip) -> usize { if let Tip::Dot(c, d) = t { self.lines.columns[c].drawn.dots[d].row } else { 0 } }
 
     fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location), loan: Option<usize>) {
-        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), events: Vec::new() };
+        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), arrives: false, events: Vec::new() };
         let a = self.of.entry((from, to, what)).or_insert_with(new);
         a.at.insert(at);
         a.loans.extend(loan);
@@ -74,15 +78,18 @@ impl List<'_> {
 /// `places`: each column's. `loan`: the one made at an instruction. `given`: the
 /// parameters that aren't references.
 pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], held: &[Held], back: &[End], called: Called<'_>, loan: &dyn Fn(Location) -> Option<usize>, given: &[PlaceId]) -> Vec<Arrow> {
-    let mut list = List { lines, places, of: BTreeMap::new() };
+    let mut list = List { lines, places, of: BTreeMap::new(), on: BTreeSet::new() };
     for p in given {
         let Some(c) = list.column(p) else { continue };
         let first = lines.columns[c].drawn.dots.iter().position(|d| d.what.contains("param"));
         if let Some(d) = first { list.add(Tip::Caller, Tip::Dot(c, d), What::Move, (Location::START, Location::START), None); }
     }
     for f in flows {
+        // (From the last dot of its column that borrows it on.)
+        let again = if let Source::Column(p) = &f.from { f.on.iter().find_map(|&l| Some((list.dot(p, l, Role::Does)?, l))) } else { None };
+        let out = again.map_or(f.out, |a| a.1);
         let from = match &f.from {
-            Source::Column(p) => list.dot(p, f.out, Role::Does),
+            Source::Column(p) => list.dot(p, out, Role::Does),
             Source::Call => called(f.out).filter(|s| s.result).map(|s| Tip::Call(s.at)),
             Source::Listed => continue,
         };
@@ -92,13 +99,17 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
             Goal::Caller => Some(Tip::Caller),
         };
         let (Some(from), Some(to)) = (from, to) else { continue };
-        if matches!((from, to), (Tip::Call(_), Tip::Call(_))) { continue; }
+        if let (Tip::Call(a), Tip::Call(b)) = (from, to) { list.on.insert((a, b)); continue; }
         if let (Tip::Dot(a, _), Tip::Dot(b, _)) = (from, to) { if a == b { continue; } }
         let what = match f.how { How::Move => What::Move, How::Copy => What::Copy, How::Shared => What::Lend { mutable: false }, How::Mut => What::Lend { mutable: true } };
-        list.add(from, to, what, (f.out, f.into), if f.how.lends() { loan(f.out) } else { None });
+        list.add(from, to, what, (out, f.into), if f.how.lends() { loan(f.out) } else { None });
+        if let Some(a) = list.of.get_mut(&(from, to, what)) { a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..))); }
     }
-    // A loan goes back from who has it last.
-    for e in back {
+    // A loan goes back from who has it last: not from one that passes it on
+    // there, to one that gives it back.
+    let passes_on = |e: &End| flows.iter().filter(|f| f.out == e.by && matches!(&f.from, Source::Column(p) if *p == e.holder))
+        .any(|f| matches!(&f.to, Goal::Column(to) if back.iter().any(|o| o.loan == e.loan && o.at == e.at && o.holder == *to && *to != e.holder)));
+    for e in back.iter().filter(|e| !passes_on(e)) {
         let (Some(from), Some(to)) = (list.dot(&e.holder, e.by, Role::Does), list.dot(&e.lender, e.at, Role::Back)) else { continue };
         list.add(from, to, What::Back { mutable: e.mutable }, (e.by, e.at), Some(e.loan));
     }
@@ -120,7 +131,7 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
             let Some(tail) = list.dot(&e.lender, e.made, Role::Does) else { continue };
             let Tip::Dot(lender, start) = tail else { continue };
             // (Where a call puts it into what it has by `&mut`, that is used there.)
-            let mut heads: Vec<(usize, usize, Location)> = e.puts.iter().filter(|(_, l)| leads(&lines.onward, e.made, *l)).filter_map(|(h, l)| {
+            let mut heads: Vec<(usize, usize, Location)> = e.puts.iter().filter(|(_, l)| lines.onward.leads(e.made, *l)).filter_map(|(h, l)| {
                 let c = list.column(h)?;
                 let by_call = || list.of.keys().find_map(|k| match *k { (Tip::Dot(a, d), Tip::Call(at), _) if a == c && at == *l => Some(d), _ => None });
                 let d = dots(c, Role::Gets).chain(dots(c, Role::Does)).find(|x| x.1 == *l).map(|x| x.0).or_else(by_call)?;
@@ -133,10 +144,10 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
                 if arrives(list, lender, tail, head) { continue; }
                 // (Not one that got it together with it.)
                 let before = e.by.iter().filter(|_| !own_row).filter_map(|p| list.column(p)).filter(|&c| c != to && c != lender)
-                    .filter(|&c| dots(c, Role::Gets).any(|(d2, l)| row(c, d2) < row(to, d) && leads(&lines.onward, e.made, l) && leads(&lines.onward, l, into)))
-                    .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && leads(&lines.onward, l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
+                    .filter(|&c| e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && lines.onward.leads(e.made, *l) && lines.onward.leads(*l, into)))
+                    .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && lines.onward.leads(l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
                 // (Or it had it itself.)
-                if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && leads(&lines.onward, e.made, l) && leads(&lines.onward, l, into)) { continue; }
+                if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && lines.onward.leads(e.made, l) && lines.onward.leads(l, into)) { continue; }
                 let (made, from) = before.map_or((e.made, tail), |(_, l, t)| (l, t));
                 if from != tail && arrives(list, lender, from, head) { continue; }
                 list.add(from, head, What::Lend { mutable: e.mutable }, (made, into), e.loan);
@@ -167,6 +178,7 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
             _ => on.push((a, *from, *to)),
         }
     }
+    on.extend(list.on.iter().map(|&(a, b)| (Step::Call(a), Tip::Call(a), Tip::Call(b))));
     let mut met: BTreeSet<Step> = BTreeSet::new();
     let mut open: Vec<Tip> = on.iter().filter(|x| step(tail).is_some_and(|s| meets(s, x.0)) && list.row(x.1) == list.row(tail)).map(|x| x.2).collect();
     while let Some(t) = open.pop() {
@@ -179,14 +191,23 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
 
 /// Gives each arrow the events it stands for. (`all`: a body's, each with its
 /// place.)
-pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId, Option<PlaceId>)]) {
+pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId, Option<PlaceId>)], next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) {
+    // Whether a way leads around to an instruction again, and not by another.
+    let again = |at: Location, by: Location| {
+        let (mut met, mut open) = (BTreeSet::from([by.block]), next(at.block));
+        while let Some(b) = open.pop() { if b == at.block { return b != by.block; } if met.insert(b) { open.extend(next(b)); } }
+        false
+    };
     for a in list {
+        a.arrives |= matches!((a.what, a.to), (What::Lend { .. } | What::Copy | What::Move, Tip::Dot(..))) && matches!(a.from, Tip::Dot(..)) && a.at.iter().all(|&(from, to)| again(to, from));
         let of = |t: Tip, p: &Option<PlaceId>| match (t, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q) || is_part(q, p)), _ => false };
+        let gets = |p: &Option<PlaceId>| match (a.to, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q)), _ => false };
         let lent = |e: &EffectId| matches!(&e.slot, EffectSlot::Loan(l) if a.loans.contains(&l.loan));
         let (from, to): (BTreeSet<Location>, BTreeSet<Location>) = a.at.iter().copied().unzip();
         a.events = all.iter().filter(|(e, p)| match a.what {
+            What::Move | What::Copy | What::Lend { .. } if a.arrives => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
             What::Move | What::Copy if matches!(a.from, Tip::Dot(..)) => matches!(e.role, EffectKind::Move | EffectKind::Copy) && from.contains(&e.occurrence.at) && of(a.from, p),
-            What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && of(a.to, p),
+            What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
             What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.loans.is_empty() && from.contains(&e.occurrence.at) && of(a.from, p)),
             What::Back { .. } => matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) && to.contains(&e.occurrence.at) && lent(e),
         }).map(|(e, _)| e.clone()).collect();

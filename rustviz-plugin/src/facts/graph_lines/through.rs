@@ -4,6 +4,7 @@
 //! a reference that a new value holds.
 //! From MIR alone: back from each store into a column to the places its value
 //! was taken from.
+use super::states::Guards;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, CallSource, Location, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -183,9 +184,11 @@ fn behind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: PlaceId) -> Option<
 pub(crate) enum Goal { Column(PlaceId), Call(Location), Caller }
 
 /// One value's way: from a column or a call, to where it ends up. (`lent`: it is
-/// stored through a reference made there.)
+/// stored through a reference made there. `taken_out`: something on the way took
+/// it out of what left: a `for`, a `?`. `on`: where it is borrowed again on its
+/// way, the last first.)
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Flow { pub from: Source, pub out: Location, pub to: Goal, pub into: Location, pub lent: Option<Location>, pub how: How }
+pub(crate) struct Flow { pub from: Source, pub out: Location, pub to: Goal, pub into: Location, pub lent: Option<Location>, pub how: How, pub taken_out: bool, pub on: Vec<Location> }
 
 /// The values a statement stores in a column, from another one or from a call,
 /// on their way through what has none.
@@ -197,7 +200,7 @@ pub(super) fn ways(body: &Body<'_>, flows: &[Flow]) -> Vec<Way> {
 }
 
 /// Every value's way, from each place where one ends up back to where it was.
-pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>) -> Vec<Flow> {
+pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>, guards: &Guards) -> Vec<Flow> {
     // The column a place is in: its own, or that of the smallest whole.
     let column = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(|w| drawn(w));
     // (What `?` binds its value to is a variable of its own, without a column.)
@@ -215,9 +218,10 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
     let empty = |p: &PlaceId| type_of(tcx, body, p).is_some_and(|t| t.is_unit());
     let mut out = BTreeSet::new();
     let mut trace = |start: Vec<Taken>, into: Location, lent: Option<Location>, whole: Option<&PlaceId>, goes_to: &dyn Fn(&[EndProjection]) -> Goal| {
-        let mut open: Vec<(Taken, Location)> = start.into_iter().map(|t| (t, into)).collect();
+        let mut open: Vec<(Taken, bool, Vec<Location>, Location)> = start.into_iter().map(|t| { let on = if t.how.lends() && !t.here { vec![into] } else { Vec::new() }; (t, false, on, into) }).collect();
         let mut met = BTreeSet::new();
-        while let Some((Taken { place, how, here, within, listed, copied, again }, read)) = open.pop() {
+        while let Some((Taken { place, how, here, within, listed, copied, again }, out_of, on, read)) = open.pop() {
+            let place = guards.stands_for(place);
             let to = goes_to(&within);
             // (What a call made is what arrives of it.)
             let arrives = whole.map_or_else(|| place.clone(), |w| PlaceId { local: w.local, projection: [&w.projection[..], &within].concat() });
@@ -228,7 +232,7 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
                 let how = if how == How::Move && copied.unwrap_or_else(|| copies(&place)) { How::Copy } else { how };
                 // (What a value without a name lends to a call needs no sign.)
                 if how.lends() && matches!(to, Goal::Call(_)) && unnamed(&from) && !body.local_decls[from.local].is_user_variable() { continue; }
-                if to != Goal::Column(from.clone()) { out.insert(Flow { from: Source::Column(from), out: read, to: to.clone(), into, lent, how }); }
+                if to != Goal::Column(from.clone()) { out.insert(Flow { from: Source::Column(from), out: read, to: to.clone(), into, lent, how, taken_out: out_of, on }); }
                 continue;
             }
             if here || !unnamed(&place) { continue; }
@@ -236,15 +240,15 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
             let mut back = before(read);
             while let Some(l) = back.pop() {
                 if !met.insert((l, place.clone(), within.clone())) { continue; }
-                let more = |part: &[EndProjection], of: &[EndProjection]| puts(tcx, body, l, part, &bare).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, l)).collect::<Vec<_>>();
+                let more = |part: &[EndProjection], of: &[EndProjection], inside: bool| puts(tcx, body, l, part, &bare).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, out_of || inside, l)).map(|(t, x, l)| { let mut on = on.clone(); if t.how.lends() && !t.here && !on.contains(&l) { on.push(l); } (t, x, on, l) }).collect::<Vec<_>>();
                 match writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place)) {
                     Some(w) if is_part(&place, &w) => {
-                        if l.statement_index == body[l.block].statements.len() && !empty(&arrives) { out.insert(Flow { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: if copies(&arrives) { How::Copy } else { How::Move } }); }
+                        if l.statement_index == body[l.block].statements.len() && !empty(&arrives) { out.insert(Flow { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: if copies(&arrives) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
                         let part = &place.projection[w.projection.len()..];
-                        open.extend(more(part, &[]));
+                        open.extend(more(part, &[], !part.is_empty() && l.statement_index == body[l.block].statements.len()));
                     }
                     // (Only a part of it: the rest came before.)
-                    Some(w) => { open.extend(more(&[], &w.projection[place.projection.len()..])); back.extend(before(l)); }
+                    Some(w) => { open.extend(more(&[], &w.projection[place.projection.len()..], false)); back.extend(before(l)); }
                     None => back.extend(before(l)),
                 }
             }
@@ -260,14 +264,14 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
                 let found = if column(&w).is_some() { Some((w.clone(), None)) } else if result(&w) { None } else { behind(tcx, body, w.clone()).filter(|(p, _)| column(p).is_some()) };
                 if let Some((whole, lent)) = found {
                     let goes_to = |within: &[EndProjection]| Goal::Column(column(&PlaceId { local: whole.local, projection: [&whole.projection, within].concat() }).unwrap_or_else(|| whole.clone()));
-                    if statement_index == body[block].statements.len() { direct.push(Flow { from: Source::Call, out: into, to: goes_to(&[]), into, lent, how: if copies(&whole) { How::Copy } else { How::Move } }); }
+                    if statement_index == body[block].statements.len() { direct.push(Flow { from: Source::Call, out: into, to: goes_to(&[]), into, lent, how: if copies(&whole) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
                     trace(puts(tcx, body, into, &[], &bare), into, lent, Some(&whole), &goes_to);
                     // (With a whole goes each part that has a column.)
                     for part in all.iter().filter(|p| **p != whole && is_part(p, &whole)) {
                         trace(puts(tcx, body, into, &part.projection[whole.projection.len()..], &bare), into, lent, Some(part), &|_| Goal::Column(part.clone()));
                     }
                 } else if result(&w) && !empty(&w) {
-                    if statement_index == body[block].statements.len() { direct.push(Flow { from: Source::Call, out: into, to: Goal::Caller, into, lent: None, how: if copies(&w) { How::Copy } else { How::Move } }); }
+                    if statement_index == body[block].statements.len() { direct.push(Flow { from: Source::Call, out: into, to: Goal::Caller, into, lent: None, how: if copies(&w) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
                     trace(puts(tcx, body, into, &[], &bare), into, None, Some(&w), &|_| Goal::Caller);
                 }
             }

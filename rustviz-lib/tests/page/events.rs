@@ -2,6 +2,7 @@
 //! drop its triangle, and each value that comes from another column its arrow?
 
 use super::list::{Kind, Mark, Point};
+use super::read::Triangle;
 use super::rustc::{Act, At, Body, Place, Step};
 use super::shape::near;
 use super::values::{has, Has, Track};
@@ -13,7 +14,10 @@ pub const RULES: &[Rule] = &[
     Rule { name: "dot-without-event", says: "a dot tells an event that rustc doesn't have there", look: dot_without_event },
     Rule { name: "dot-on-another-row", says: "a dot tells an event of another row", look: dot_on_another_row },
     Rule { name: "triangle-false", says: "a triangle where nothing is dropped", look: triangle_false },
-    Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no triangle", look: triangle_missing },
+    Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no filled triangle", look: triangle_missing },
+    Rule { name: "triangle-too-sure", says: "a filled triangle, and on a way that comes here nothing is left to drop", look: triangle_too_sure },
+    Rule { name: "maybe-unsaid", says: "a value is dropped on some of the ways that come here, and there is no triangle", look: maybe_unsaid },
+    Rule { name: "arms-on-one-line", says: "on one lane something happens on two ways that exclude each other", look: arms_on_one_line },
     Rule { name: "arrival-unsaid", says: "a value comes from another column, and no arrow leads from there", look: arrival_unsaid },
 ];
 
@@ -67,6 +71,8 @@ struct Drop {
     /// What is surely there to be dropped, whichever way came: the column's
     /// own value, or a part of it that is left.
     left: Option<Place>,
+    /// The column's own part of it, if it has anything a drop could find.
+    own: Option<Place>,
 }
 
 /// The drops of a column's places, or of parts of them.
@@ -88,19 +94,20 @@ fn drops(p: &Program, hash: u64) -> Vec<Drop> {
             let mut parts = d.glue.iter().filter(|g| part.has(g) && !d.glue.iter().any(|h| h != *g && g.has(h)));
             let left = if !own || !d.glue.iter().any(|g| part.has(g)) { None } else if here.iter().eq([&Has::All]) { Some(part.clone()) }
                 else { parts.find(|g| !body.is_empty(g, l) && ways(g).is_some_and(|w| w.iter().eq([&Has::All]))).cloned() };
-            out.push(Drop { at: l, ways: here, left });
+            let own = (own && d.glue.iter().any(|g| part.has(g))).then(|| part.clone());
+            out.push(Drop { at: l, ways: here, left, own });
         }
     }
     out
 }
 
-/// The dots of a column, whether each has a triangle (in it, or at the end of
-/// its tick), and the drops it tells of.
-fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, bool, BTreeSet<At>)> {
+/// The dots of a column, the triangle of each (in it, or at the end of its
+/// tick), and the drops it tells of.
+fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<At>)> {
     let page = &p.page;
     page.dots.iter().filter(|d| d.said.hash == hash).map(|d| {
         let events = p.mark(&d.said.id).into_iter().flat_map(|m| &m.events).filter(|e| e.role == "Drop").map(|e| e.at).collect();
-        (d, d.triangle || page.ticks.iter().any(|t| t.triangle && t.hash == hash && near(t.from, d.at)), events)
+        (d, page.ticks.iter().filter(|t| t.hash == hash && near(t.from, d.at)).map(|t| t.triangle).max().unwrap_or_default().max(d.triangle), events)
     }).collect()
 }
 
@@ -108,7 +115,7 @@ fn triangle_false(p: &Program) -> Vec<Found> {
     let mut out = Vec::new();
     for (hash, _, body) in p.columns() {
         let drops = drops(p, hash);
-        for (d, _, _) in drop_dots(p, hash).into_iter().filter(|d| d.1) {
+        for (d, _, _) in drop_dots(p, hash).into_iter().filter(|d| d.1 > Triangle::None) {
             let row = d.said.line;
             let here = drops.iter().filter(|x| body.may_stand_on(x.at).contains(&row));
             // (A `panic!`, or a call that never returns: the drops are on its way out.)
@@ -132,8 +139,8 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
             let rows = body.may_stand_on(l);
             // Its own dots; or any on a row it can stand on.
             let its: Vec<_> = dots.iter().filter(|d| d.2.contains(&l)).collect();
-            if its.is_empty() && dots.iter().any(|d| d.1 && rows.contains(&d.0.said.line)) { continue }
-            let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| !d.1).map(|d| d.0.said.line).collect() };
+            if its.is_empty() && dots.iter().any(|d| d.1 == Triangle::Filled && rows.contains(&d.0.said.line)) { continue }
+            let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| d.1 < Triangle::Filled).map(|d| d.0.said.line).collect() };
             // (A dot of several ways has a triangle only if all of them drop.)
             let track = Track { body, places: vec![p.follow(body, &left)] };
             let Some(row) = bare.into_iter().find(|r| body.always(*r, l, |a, b| track.at(Point::Edge(a, b)).contains(&Has::All), &ends)) else { continue };
@@ -142,6 +149,108 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
         }
     }
     out
+}
+
+/// The drops of a dot of which some way brings something and some nothing, and
+/// the triangle the dot has. (Several exits can share one drop: what the ways
+/// of the dot's own row bring counts.)
+fn doubtful(p: &Program) -> Vec<(&super::read::Dot, Triangle, Drop)> {
+    let mut out = Vec::new();
+    for (hash, _, body) in p.columns() {
+        let ends: BTreeSet<At> = drops(p, hash).iter().map(|d| d.at).collect();
+        for x in drops(p, hash) {
+            let Some(own) = &x.own else { continue };
+            if !x.ways.contains(&Has::All) || !x.ways.contains(&Has::Nothing) || body.line(x.at).is_none() { continue }
+            let track = Track { body, places: vec![p.follow(body, own)] };
+            for (d, t, at) in drop_dots(p, hash) {
+                let row = d.said.line;
+                let one = |has: &[Has]| body.always(row, x.at, |a, b| { let w = track.at(Point::Edge(a, b)); !w.is_empty() && w.iter().all(|h| has.contains(h)) }, &ends);
+                if at.contains(&x.at) && body.line(x.at) == Some(row) && !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
+            }
+        }
+    }
+    out
+}
+
+fn triangle_too_sure(p: &Program) -> Vec<Found> {
+    doubtful(p).into_iter().filter(|x| x.1 == Triangle::Filled).map(|(d, _, x)| found(&d.said.id, format!("the ways bring {:?}: {}", x.ways, p.text(d.said.line)))).collect()
+}
+
+fn maybe_unsaid(p: &Program) -> Vec<Found> {
+    doubtful(p).into_iter().filter(|x| x.1 == Triangle::None).map(|(d, _, x)| found(&d.said.id, format!("the ways bring {:?}: {}", x.ways, p.text(d.said.line)))).collect()
+}
+
+/// The hollow triangles, and that they are right.
+pub fn unsure(p: &Program) -> BTreeSet<String> { doubtful(p).into_iter().filter(|x| x.1 == Triangle::Hollow).map(|x| x.0.said.id.clone()).collect() }
+
+/// Pairs of dots on one lane whose events exclude each other: one run has the
+/// one or the other, or on several passes of a loop either first.
+fn arms_on_one_line(p: &Program) -> Vec<Found> {
+    let same_lane = |a: &super::read::Dot, b: &super::read::Dot| (a.at.0 - b.at.0).abs() < 1.0;
+    let mut out: BTreeMap<String, Found> = BTreeMap::new();
+    for (up, low) in excluding(p) {
+        if same_lane(up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }
+    }
+    out.into_values().collect()
+}
+
+/// The pairs of dots of a column whose events exclude each other, the upper
+/// one first.
+pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
+    let mut out = Vec::new();
+    for (hash, _, body) in p.columns() {
+        let ways = Ways::of(body);
+        let mut dots: Vec<(&super::read::Dot, BTreeSet<usize>)> = p.page.dots.iter().filter(|d| d.said.hash == hash).filter_map(|d| {
+            let at: BTreeSet<usize> = p.mark(&d.said.id)?.events.iter().filter(|e| ["Move", "Copy", "Borrow", "Init", "Read"].contains(&e.role.as_str())).map(|e| e.at.0).collect();
+            (!at.is_empty()).then_some((d, at))
+        }).collect();
+        dots.sort_by(|a, b| a.0.at.1.total_cmp(&b.0.at.1));
+        for (i, (low, l)) in dots.iter().enumerate() {
+            let above = dots[..i].iter().filter(|u| u.0.said.line != low.said.line);
+            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| l.iter().any(|&b| ways.in_order(a, b)))).map(|(up, _)| (*up, *low)));
+        }
+    }
+    out
+}
+
+/// The blocks of a body that run, and how they follow each other.
+struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>> }
+
+impl Ways {
+    fn of(body: &Body) -> Ways {
+        let next: BTreeMap<usize, BTreeSet<usize>> = body.instructions().filter(|&l| body.end(l.0) == l).map(|l| (l.0, body.next[&l].iter().map(|x| x.0).collect())).collect();
+        // The blocks every way to a block comes through.
+        let all: BTreeSet<usize> = next.keys().copied().collect();
+        let mut above: BTreeMap<usize, BTreeSet<usize>> = all.iter().map(|&b| (b, if b == 0 { BTreeSet::from([0]) } else { all.clone() })).collect();
+        loop {
+            let mut more = false;
+            for &b in all.iter().filter(|b| **b != 0) {
+                let mut new = next.iter().filter(|(_, to)| to.contains(&b)).map(|(a, _)| above[a].clone()).reduce(|a, b| &a & &b).unwrap_or_default();
+                new.insert(b);
+                if new != above[&b] { above.insert(b, new); more = true; }
+            }
+            if !more { break; }
+        }
+        Ways { next, above }
+    }
+
+    fn leads(&self, from: usize, to: usize, not: &BTreeSet<usize>) -> bool {
+        let (mut met, mut work) = (BTreeSet::new(), vec![from]);
+        while let Some(b) = work.pop() {
+            for &x in self.next.get(&b).into_iter().flatten() { if x == to { return true; } if !not.contains(&x) && met.insert(x) { work.push(x); } }
+        }
+        false
+    }
+
+    /// One surely comes before the other: within a pass (not back through what
+    /// both come from), or whatever pass it is.
+    fn in_order(&self, a: usize, b: usize) -> bool {
+        if a == b { return true; }
+        let (Some(x), Some(y)) = (self.above.get(&a), self.above.get(&b)) else { return true };
+        let both: BTreeSet<usize> = x & y;
+        let none = BTreeSet::new();
+        both.contains(&a) || both.contains(&b) || self.leads(a, b, &both) || self.leads(b, a, &both) || self.leads(a, b, &none) && !self.leads(b, a, &none)
+    }
 }
 
 /// The columns whose value, or a loan of it, an assignment at `l` puts into
