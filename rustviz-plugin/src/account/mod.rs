@@ -177,6 +177,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
                 (P::Index(_) | P::ConstantIndex { .. }, _) => ty.builtin_index()?,
                 (P::Subslice { .. }, _) => ty,
+                (P::OpaqueCast(t) | P::UnwrapUnsafeBinder(t), _) => crate::portable::opened(self.tcx, t)?,
                 _ => return None,
             };
             variant = None;

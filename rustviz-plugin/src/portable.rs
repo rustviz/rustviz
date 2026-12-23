@@ -51,6 +51,9 @@ struct CompilerSession {
   too_large: BTreeMap<u32, bool>,
   /// Functions left out of the page, and why (`leave_out`).
   left_out: BTreeMap<u32, WhyLeftOut>,
+  /// The types that a pattern opens an `impl Trait` as, by the name they have
+  /// in a `PlaceId` (`name_opened`).
+  opened: BTreeMap<String, ty::Ty<'static>>,
 }
 
 /// Why a function has no drawing though the others do.
@@ -82,6 +85,7 @@ thread_local! {
     unchecked: std::collections::BTreeSet::new(),
     too_large: BTreeMap::new(),
     left_out: BTreeMap::new(),
+    opened: BTreeMap::new(),
   }) };
 }
 
@@ -104,7 +108,29 @@ pub(crate) fn clear_session() {
     s.unchecked.clear();
     s.too_large.clear();
     s.left_out.clear();
+    s.opened.clear();
   });
+}
+
+/// `match foo { Some(x) => .. }` with `foo: impl Copy`: MIR has a step that
+/// says which type `foo` is looked at as from there on, and nothing else in
+/// the place says it. A `PlaceId` holds no compiler types; it gets a name for
+/// this one, and `opened` gives the type back.
+pub(crate) fn name_opened<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> String {
+  let ty = tcx.erase_and_anonymize_regions(ty);
+  let name = format!("{:032x}", tcx.type_id_hash(ty));
+  // SAFETY: as for the bodies in `mir_borrowck`: `opened` casts back within
+  // the session, and the map is cleared at its end.
+  let kept: ty::Ty<'static> = unsafe { std::mem::transmute(ty) };
+  SESSION.with(|s| { s.borrow_mut().opened.entry(name.clone()).or_insert(kept); });
+  name
+}
+
+/// The type `name_opened` gave this name.
+pub(crate) fn opened<'tcx>(_: TyCtxt<'tcx>, name: &str) -> Option<ty::Ty<'tcx>> {
+  let kept = SESSION.with(|s| s.borrow().opened.get(name).copied())?;
+  // SAFETY: it came from this session's `tcx` (`name_opened`).
+  Some(unsafe { std::mem::transmute::<ty::Ty<'static>, ty::Ty<'tcx>>(kept) })
 }
 
 #[cfg(test)]

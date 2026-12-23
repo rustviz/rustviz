@@ -4097,7 +4097,8 @@ pub(crate) fn mir_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &Plac
             EndProjection::Index(i) => p.project_deeper(&[ProjectionElem::Index(Local::from_usize(i))], tcx),
             EndProjection::ConstantIndex { offset, min_length, from_end } => p.project_deeper(&[ProjectionElem::ConstantIndex { offset, min_length, from_end }], tcx),
             EndProjection::Subslice { from, to, from_end } => p.project_deeper(&[ProjectionElem::Subslice { from, to, from_end }], tcx),
-            _ => return None,
+            EndProjection::OpaqueCast(ref t) => p.project_deeper(&[ProjectionElem::OpaqueCast(crate::portable::opened(tcx, t)?)], tcx),
+            EndProjection::UnwrapUnsafeBinder(ref t) => p.project_deeper(&[ProjectionElem::UnwrapUnsafeBinder(crate::portable::opened(tcx, t)?)], tcx),
         };
     }
     Some(p)
