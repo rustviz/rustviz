@@ -154,7 +154,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The variable is read on this row of the source.
     pub(super) fn read_on(&self, v: Local, row: usize) -> bool {
         use crate::row_space::RowOf;
-        self.touches(v, |reads, _| reads.iter().any(|r| { let s = self.body.source_info(*r).span.source_callsite(); (self.tcx.row_of(s).0..=self.tcx.end_row_of(s).0).contains(&row) }))
+        self.touches(v, |reads, _| reads.iter().any(|r| { let s = self.body.source_info(*r).span.source_callsite(); self.tcx.row_of(s).0 == row }))
     }
     pub(super) fn touches<R>(&self, v: Local, ask: impl FnOnce(&[Location], &[Point]) -> R) -> R {
         let mut touched = self.touched.borrow_mut();

@@ -1109,13 +1109,18 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn for_a_loop(&self, l: &LoanInfo) -> bool {
         self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) && l.issue.is_some_and(|at| i.site.source_callsite().contains(self.body.source_info(at).span.source_callsite())))
     }
-    /// One place in the code gives this variable its value.
-    fn given_once(&self, v: rustc_middle::mir::Local) -> bool {
-        use rustc_middle::mir::{StatementKind, TerminatorKind};
-        self.body.basic_blocks.iter().filter(|d| !d.is_cleanup).map(|d| {
-            d.statements.iter().filter(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0.as_local() == Some(v))).count()
-                + usize::from(matches!(&d.terminator().kind, TerminatorKind::Call { destination, .. } if destination.as_local() == Some(v)))
-        }).sum::<usize>() == 1
+    /// One place in the code gives this variable its value, and that value was
+    /// made in one place too (not `Some(if c { a } else { b })`).
+    fn given_once(&self, v: rustc_middle::mir::Local) -> bool { self.made_once(v, 6) }
+    fn made_once(&self, v: rustc_middle::mir::Local, deep: usize) -> bool {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind, TerminatorKind};
+        let blocks = || self.body.basic_blocks.iter().filter(|d| !d.is_cleanup);
+        let values: Vec<&Rvalue<'tcx>> = blocks().flat_map(|d| &d.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) if a.0.as_local() == Some(v) => Some(&a.1), _ => None }).collect();
+        let calls = blocks().filter(|d| matches!(&d.terminator().kind, TerminatorKind::Call { destination, .. } if destination.as_local() == Some(v))).count();
+        if values.len() + calls != 1 { return false; }
+        let of: Vec<&Operand<'tcx>> = match values.first() { Some(Rvalue::Use(o) | Rvalue::Cast(_, o, _)) => vec![o], Some(Rvalue::Aggregate(_, ops)) => ops.iter().collect(), _ => vec![] };
+        // (Only what has no name of its own: a variable is asked for itself.)
+        of.iter().filter_map(|o| o.place()).filter_map(|p| p.as_local()).filter(|l| !self.facts.bindings.locals.contains_key(l)).all(|l| deep == 0 || self.made_once(l, deep - 1))
     }
     /// Somewhere a variable keeps this loan that no loop hands out.
     fn kept_beside_loops(&self, loan: usize) -> bool {
@@ -1914,7 +1919,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 names = all;
                 let mut sure = Sure::Is;
                 // (Nobody all along, and not sure when each has it: one of them at a time.)
-                if names.is_empty() && (others.len() == 1 || more.iter().any(|h| h.on == Rows::Perhaps)) { if others.len() > 1 { sure = Sure::InTurn; } names = others; more.clear(); }
+                let together = rows.iter().any(|r| r.1.len() > 1);
+                if names.is_empty() && (others.len() == 1 || !together && more.iter().any(|h| h.on == Rows::Perhaps)) { if others.len() > 1 { sure = Sure::InTurn; } names = others; more.clear(); }
                 vec![borrowed(sure, Names::All(names.clone()), if reads { vec![] } else { more })]
             }
             Told::Split(cases) => {
