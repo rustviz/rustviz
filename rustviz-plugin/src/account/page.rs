@@ -457,10 +457,20 @@ impl Account<'_, '_> {
         text
     }
 
-    /// A piece of a line: what can be done with the value along it.
+    /// A piece of a line. One that goes by code its way doesn't run says which,
+    /// and what holds for the value if that isn't the ordinary state.
     fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> Text {
+        let by = m.state.filter(|s| s.waits).and_then(|_| self.waiting(m, line, end));
+        let ordinary = m.state.is_some_and(|s| s.shows == Shows::All);
+        match by {
+            Some(by) if ordinary => vec![by.into()],
+            by => by.map(Sentence::from).into_iter().chain(self.along_it(m, column, line, end)).collect(),
+        }
+    }
+
+    /// What can be done with the value along a piece of its line.
+    fn along_it(&self, m: &Mark, column: &Column, line: usize, end: usize) -> Text {
         let text = |claims: Option<Vec<Claim>>| claims.into_iter().flatten().map(Sentence::from).collect::<Text>();
-        if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return vec![w.into()]; } }
         let Some(p) = self.on_the_line(&column.places, line) else { return vec![] };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
         let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
@@ -541,14 +551,48 @@ impl Account<'_, '_> {
         Some(name.map(super::ways::Case))
     }
 
-    /// A line that goes on beside another arm's code: which rows it skips.
+    /// A line that goes on beside code its way doesn't run: which rows of it.
+    /// Not the row of the condition, pattern or loop head it has just passed,
+    /// nor one that runs once the ways are together again. None is left: then
+    /// nothing is said about rows.
     fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<Claim> {
-        let own = m.path.arms.last()?;
-        let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
-        let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
-        let tested = rows.iter().any(|r| self.guard_on(branch, *r));
-        let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
-        Some(Claim::Skips { from: a, to: b, tested })
+        // (A point of this very piece: `on` can name one before the ways part.)
+        let at: Vec<super::paths::Point> = m.asked.iter().map(|a| a.at).chain(m.path.from.iter().filter(|_| m.asked.is_none()).map(|c| c.at)).map(|c| self.cut_point(c)).collect();
+        if at.is_empty() { return None; }
+        let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        // (In this pass of a loop: what the next one runs is no news here.)
+        let before = |l: &Location| at.iter().any(|p| p.0 == *l || self.goes_on((*l, None), p.0, &backs));
+        let behind = |l: &Location| at.iter().any(|p| self.goes_on(*p, *l, &backs));
+        let (mut best, mut now): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+        for (row, code) in self.code_between(line, end) {
+            // (Where the arms are together again, the rest of their code can
+            // stand on an arm's own row.)
+            let left_out: Vec<&Location> = code.iter().filter(|l| !before(l) && !behind(l)).collect();
+            let skipped = !left_out.is_empty() && code.iter().all(|l| !before(l) && (!behind(l) || left_out.iter().any(|o| self.goes_on((**o, None), *l, &backs))));
+            if !skipped { now.clear(); } else { now.push(row); }
+            if now.len() > best.len() { best = now.clone(); }
+        }
+        // (The point can lie behind the place where the ways are together again,
+        // as at a `continue`: then by the arms, between the two dots.)
+        if let (true, Some(own)) = (best.is_empty(), m.path.arms.last()) {
+            let owner = self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner;
+            let arms = self.arm_rows(rustc_hir::HirId { owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) });
+            let of = |mine: bool| arms.iter().filter(move |(i, _)| (*i == own.index) == mine).flat_map(|(_, r)| r.clone()).collect::<std::collections::BTreeSet<usize>>();
+            let (ours, others) = (of(true), of(false));
+            let last = arms.iter().map(|(_, r)| *r.end()).max()?;
+            // (Behind the whole branch: what an arm that jumps away leaves out.)
+            let jumps = |r: &usize| *r > last && self.points.contains_key(r);
+            best = (line + 1..end).filter(|r| !ours.contains(r) && (others.contains(r) || jumps(r))).collect();
+            if best.last().zip(best.first()).is_some_and(|(b, a)| b - a + 1 != best.len()) { best.clear(); }
+        }
+        // (`if x { continue; }`: a jump alone has no code. The way that goes on
+        // past it doesn't jump.)
+        if best.is_empty() {
+            let jumps = self.jump_rows();
+            best = jumps.range(line + 1..end).copied().collect();
+            if (line + 1..end).any(|r| self.points.contains_key(&r) && !jumps.contains(&r)) { best.clear(); }
+        }
+        Some(Claim::Skips { from: self.line(*best.first()?)?, to: self.line(*best.last()?)?, tested: false })
     }
 
     /// An arrow or a call: the events it stands for.

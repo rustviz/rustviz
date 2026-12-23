@@ -263,6 +263,27 @@ impl<'tcx> Account<'_, 'tcx> {
         out
     }
 
+    /// The code of the rows from `line` to `end`.
+    pub(super) fn code_between(&self, line: usize, end: usize) -> BTreeMap<usize, &Vec<Location>> {
+        self.points.range(line..=end).map(|(r, l)| (*r, l)).collect()
+    }
+
+    /// The rows on which a `return`, `break` or `continue` stands.
+    pub(super) fn jump_rows(&self) -> std::collections::BTreeSet<usize> {
+        use crate::row_space::RowOf;
+        use rustc_hir::{intravisit::{walk_expr, Visitor}, Expr, ExprKind};
+        struct Jumps(Vec<rustc_span::Span>);
+        impl<'v> Visitor<'v> for Jumps {
+            fn visit_expr(&mut self, e: &'v Expr<'v>) {
+                if matches!(e.kind, ExprKind::Ret(_) | ExprKind::Break(..) | ExprKind::Continue(_)) && !e.span.from_expansion() { self.0.push(e.span); }
+                walk_expr(self, e);
+            }
+        }
+        let mut jumps = Jumps(vec![]);
+        if let Some(d) = self.facts.def_id.as_local() { if let Some(b) = self.tcx.hir_maybe_body_owned_by(d) { jumps.visit_expr(b.value); } }
+        jumps.0.into_iter().map(|s| self.tcx.row_of(s).0).collect()
+    }
+
     /// Can `to` be reached from `from` without passing one of `avoid`?
     pub(super) fn slips(&self, from: Location, to: Location, avoid: &[Point]) -> bool {
         // (The two questions asked most are known for all blocks.)

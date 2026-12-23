@@ -3,7 +3,7 @@
 //! (`RV_CLAIMS=1`). No program has expectations of its own here.
 //!
 //!   * `page`: it draws, both panels are well-formed and their attributes are
-//!     those of `rustviz-plugin/docs/element-ids.md`.
+//!     those of `rustviz-plugin/docs/element-ids.md`, and nothing lies outside.
 //!   * `text`: every text on it comes from a claim, and every claim is on it.
 //!     (Once the arrows of all pages kept the words of a removed drawing;
 //!     whoever measured read the claims and not the page.)
@@ -27,7 +27,7 @@ mod common;
 
 use common::facts::{self, Fact};
 use common::fixtures::{drawing_snippets, read_corpus};
-use common::{svg, workers};
+use common::{svg, well_formed, workers};
 use rustviz_lib::Rustviz;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -116,6 +116,7 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
     let (code, timeline) = (page.code_panel_string(), page.timeline_panel_string());
     for (panel, svg) in [("code", &code), ("timeline", &timeline)] {
         for problem in svg::xml_error(svg).into_iter().chain(svg::rv_problems(svg)) { found("page", panel, problem); }
+        for y in well_formed::off_canvas_ys(svg) { found("page", panel, format!("drawn outside the panel, where nobody sees it: {y}")); }
     }
     for note in page.notes().iter().filter(|n| n.contains("isn't complete")) { found("gap", "", note.split(" Please report").next().unwrap_or(note).into()); }
     let none = serde_json::Map::new();

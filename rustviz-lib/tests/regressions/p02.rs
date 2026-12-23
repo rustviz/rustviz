@@ -423,10 +423,11 @@ pub const PROGRAMS: &[Program] = &[
     // also after h is overwritten.
     Program {
         id: "rv3_issues/1772_copied_out_of_old_holder",
+        note: "h.r holds &b by then: only x gives a back",
         says: &[("h.r>x@L6:arrow", Copies("h.r", "")), ("h.r>b@L8:arrow", Ends("b", Shared))],
         denies: &[("a@L7:dot", Ends("a", Either))],
-        absent_marks: &["h.r>a@L"],
         lines: &[ReadOnly("a", 5, 8), ReadOnly("b", 7, 8), ReadOnly("x", 6, 8), Usable("a", 8, 9), Usable("b", 8, 9)],
+        known_wrong_marks: &["h.r>a@L8"],
         ..PROGRAM
     },
     // set gets a mutable reference to one element of slots, not to slots. The

@@ -704,7 +704,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.in_the_caller(*loan) && self.gives_back() { return None; }
                 if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
                 let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
-                if self.outlived(e, l) { return None; }
+                if self.outlived(e, l) || self.into_a_panic(e) { return None; }
                 // (The iterator of a `for` loop has it as well: only leaving the loop ends it.)
                 let left = self.loop_has(&[l.loan], (self.point(e.ev).0, None)) && !self.exhausted(e.ev);
                 let mut why = match self.ending_by(e, l) {
@@ -830,8 +830,17 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }))
     }
 
+    /// Only on the way of a failed assert, or of another call that never
+    /// returns, although the function does.
+    fn into_a_panic(&self, e: &Event<'_>) -> bool {
+        let (at, to) = self.point(e.ev);
+        self.no_way_back(to.map_or(at, |b| b.start_location())) && !self.no_way_back(Location::START)
+    }
+
     /// The end of a borrow, if it ends on every way here.
     pub(super) fn plain_end(&self, e: &Event<'_>, l: &LoanInfo) -> Option<Claim> {
+        // (On the way into a panic everything ends: no news about the borrow.)
+        if self.into_a_panic(e) { return None; }
         if !matches!(self.lent(&self.ending(l, e), (self.point(e.ev).0, None), e.row), None | Some(Told::One(true))) { return None; }
         let why = self.ending_by(e, l).map(|(v, f)| self.why(v, &f)).or_else(|| self.loop_over(l, e).then_some(Why::LoopOver));
         Some(Claim::BorrowEnds { why, how: how(l.kind), of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue?)], line: None })

@@ -266,7 +266,7 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
 pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &mut BTreeMap<usize, Vec<LogoNote>>) {
     use crate::facts::exits::{ExitKind, ExitTarget};
     use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
-    for body in rs.bodies {
+    for body in rs.bodies.iter().filter(|b| b.is_fn) {
         let ix = body.function.body.index;
         let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
         for t in body.model.transfers.iter().filter(|t| t.returned && t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {

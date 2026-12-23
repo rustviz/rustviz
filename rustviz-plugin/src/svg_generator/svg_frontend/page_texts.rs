@@ -24,9 +24,14 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
         let (Some(n), Some((from, to))) = (mark, value(TEXT)) else { out.push_str(tag); continue };
         let said = texts.of.get(n).filter(|t| !t.is_empty());
         if said.is_none() && matches!(marks.list[n].kind, MarkKind::Header | MarkKind::Function | MarkKind::Frame) { out.push_str(tag); continue; }
+        // (Nothing to say: nothing that answers the pointer.)
+        let Some(said) = said else {
+            out.push_str(&format!("{}{}", &tag[..from], &tag[to..]).replace("tooltip-trigger", "").replacen(' ', " pointer-events=\"none\" ", 1));
+            continue;
+        };
         out.push_str(&tag[..from]);
         // (Escaped twice: the page reads the value as HTML.)
-        out.push_str(&escape(&said.map_or("", String::as_str).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")));
+        out.push_str(&escape(&said.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")));
         out.push_str(&tag[to..]);
     }
     out.push_str(rest);
@@ -107,6 +112,6 @@ mod tests {
         // An id as the drawing writes it today, its `>` not escaped.
         let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0 });
         assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
-        assert_eq!(out, "<g><circle data-tooltip-text=\"v is a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>");
+        assert_eq!(out, "<g><circle data-tooltip-text=\"v is a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-tooltip-text=\"\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>");
     }
 }

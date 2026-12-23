@@ -138,7 +138,7 @@ impl Account<'_, '_> {
         // Paths that meet or part and show the same: nothing differs for the value.
         let shown = |l: &Mark| l.state.map(|s| s.shows);
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
-        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return None; }
+        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
             let one = Some(Case("On one of them, ".into()));
             let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
@@ -149,6 +149,9 @@ impl Account<'_, '_> {
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
+        // (Which rows its line goes by isn't what changes here.)
+        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
+        if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
@@ -165,7 +168,12 @@ impl Account<'_, '_> {
         // (A macro's own statements belong to no row: where the lines into the dot end.)
         let own = self.points.get(&row).filter(|all| !all.is_empty()).cloned();
         let from = own.unwrap_or_else(|| m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect());
-        !from.is_empty() && !from.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block)))
+        !from.is_empty() && from.iter().all(|l| self.no_way_back(*l))
+    }
+
+    /// Nothing from here on comes back to the caller.
+    pub(super) fn no_way_back(&self, from: Location) -> bool {
+        !self.reached(from, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block))
     }
 
     fn junction(&self, m: &Mark) -> Option<Text> {
