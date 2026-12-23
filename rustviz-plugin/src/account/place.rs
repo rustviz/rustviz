@@ -78,7 +78,7 @@ impl Account<'_, '_> {
                                 Some(n) if n.parse::<usize>().is_err() => Payload::Named(n.clone()),
                                 _ => {
                                     let nouns: Vec<Option<String>> = (0..fields.len()).map(|f| { let mut q = front(i); q.projection.push(P::Field(f)); self.noun(&q) }).collect();
-                                    match &nouns[*f] { Some(n) if n != "value" && nouns.iter().filter(|m| m.as_ref() == Some(n)).count() == 1 => Payload::Typed(n.clone()), _ => Payload::OneOf }
+                                    match nouns.get(*f) { Some(Some(n)) if n != "value" && nouns.iter().filter(|m| m.as_ref() == Some(n)).count() == 1 => Payload::Typed(n.clone()), _ => Payload::OneOf }
                                 }
                             }
                         }

@@ -9,7 +9,7 @@
 //! (`FieldDef::ty` is on clippy's list of disallowed methods), and `find`
 //! for something among the parts, which looks at each type once.
 
-use rustc_middle::mir::Body;
+use rustc_middle::mir::{Body, Place, PlaceElem, ProjectionElem};
 use rustc_middle::ty::{FieldDef, GenericArgsRef, Ty, TyCtxt, TyKind, TypeFoldable, TypeFolder, TypeSuperFoldable, TypeVisitableExt, TypingEnv, Unnormalized};
 use std::collections::HashSet;
 
@@ -52,6 +52,60 @@ impl<'tcx> TypeFolder<TyCtxt<'tcx>> for Resolve<'tcx> {
         }
         ty.super_fold_with(self)
     }
+}
+
+/// A part of one place, asked of another one that holds the same value.
+pub(crate) trait SamePart<'tcx> {
+    /// `self` with the steps that led from the other place to its part.
+    fn same_part(self, steps: &[PlaceElem<'tcx>], body: &Body<'tcx>, tcx: TyCtxt<'tcx>) -> Place<'tcx>;
+}
+impl<'tcx> SamePart<'tcx> for Place<'tcx> {
+    /// The two places can differ in type: after `let b: Box<_> = x` with
+    /// `x: impl Sized` the value in `b` has a `*b`, and `*x` is none that rustc
+    /// can type. MIR has a step for it, which looks at `x` as the type behind
+    /// the `impl`; it goes in where it is missing.
+    fn same_part(self, steps: &[PlaceElem<'tcx>], body: &Body<'tcx>, tcx: TyCtxt<'tcx>) -> Place<'tcx> {
+        if steps.is_empty() { return self; }
+        let mut ty = self.projection.iter().try_fold(body.local_decls[self.local].ty, |ty, step| type_after(ty, step));
+        let mut all = Vec::with_capacity(steps.len() + 1);
+        for &step in steps {
+            if !matches!(step, ProjectionElem::OpaqueCast(_)) {
+                if let Some(behind) = ty.and_then(|ty| behind_opaque(tcx, ty)) {
+                    all.push(ProjectionElem::OpaqueCast(behind));
+                    ty = Some(behind);
+                }
+            }
+            ty = ty.and_then(|ty| type_after(ty, step));
+            all.push(step);
+        }
+        self.project_deeper(&all, tcx)
+    }
+}
+
+/// The type one step into a place of type `ty`, or `None` where there is no
+/// such step (rustc's `projection_ty` stops the compiler there).
+fn type_after<'tcx>(ty: Ty<'tcx>, step: PlaceElem<'tcx>) -> Option<Ty<'tcx>> {
+    match step {
+        ProjectionElem::Deref => ty.builtin_deref(true),
+        ProjectionElem::Field(_, ty) | ProjectionElem::OpaqueCast(ty) | ProjectionElem::UnwrapUnsafeBinder(ty) => Some(ty),
+        ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => ty.builtin_index(),
+        // (Its length can change; what it is made of doesn't.)
+        ProjectionElem::Subslice { .. } | ProjectionElem::Downcast(..) => Some(ty),
+    }
+}
+
+/// The type an `impl Trait` of this crate stands for.
+fn behind_opaque<'tcx>(tcx: TyCtxt<'tcx>, mut ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
+    let mut found = None;
+    // (One can stand for another; rustc allows no circle.)
+    for _ in 0..32 {
+        let TyKind::Alias(alias) = ty.kind() else { break };
+        let rustc_middle::ty::AliasTyKind::Opaque { def_id } = alias.kind else { break };
+        if !def_id.is_local() { break; }
+        ty = tcx.erase_and_anonymize_regions(tcx.type_of(def_id).instantiate(tcx, alias.args).skip_norm_wip());
+        found = Some(ty);
+    }
+    found
 }
 
 /// Whether a value of type `ty` can't change behind a shared reference to it.

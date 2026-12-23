@@ -130,6 +130,18 @@ pub(crate) fn incoming<'a>(body: &'a Body<'_>, bb: BasicBlock) -> &'a [BasicBloc
     &body.basic_blocks.predecessors()[bb]
 }
 
+/// The blocks from which the function still returns, on a way that doesn't
+/// unwind.
+pub(crate) fn returning(body: &Body<'_>) -> BTreeSet<BasicBlock> {
+    let mut found = BTreeSet::new();
+    let mut todo: Vec<BasicBlock> = body.basic_blocks.iter_enumerated()
+        .filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| b).collect();
+    while let Some(b) = todo.pop() {
+        if !body[b].is_cleanup && found.insert(b) { todo.extend(incoming(body, b)); }
+    }
+    found
+}
+
 /// Borrow the cache across a walk. This does not build another CFG.
 pub(crate) struct Inputs<'a, 'tcx>(pub &'a Body<'tcx>);
 impl std::ops::Index<BasicBlock> for Inputs<'_, '_> {

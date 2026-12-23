@@ -376,6 +376,7 @@ pub(crate) fn walk<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId, 
             EndProjection::Deref => ty = ty.builtin_deref(true)?,
             EndProjection::Field(f) => ty = field(tcx, body, ty, variant, *f)?,
             EndProjection::Downcast(v) => { variant = VariantIdx::from_usize(*v); continue; }
+            EndProjection::OpaqueCast(t) | EndProjection::UnwrapUnsafeBinder(t) => ty = crate::portable::opened(tcx, t)?,
             _ => ty = ty.builtin_index()?,
         }
         variant = FIRST_VARIANT;

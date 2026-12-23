@@ -35,6 +35,8 @@ pub(crate) enum Work {
   Loans,
   /// A column's line at a point (`graph_lines`).
   Line,
+  /// A loan looked up in a lifetime (`PoloniusData`).
+  Holds,
   /// A leg compared with another.
   Legs,
 }
@@ -44,7 +46,7 @@ pub(crate) enum Work {
 /// times of those over half a second within a factor of 1.6.)
 const fn cost(kind: Work) -> u64 {
   match kind {
-    Work::Graph | Work::State | Work::Site | Work::Definitions => 10,
+    Work::Graph | Work::State | Work::Site | Work::Definitions | Work::Holds => 10,
     Work::Ahead => 35,
     Work::Origin => 90,
     Work::Ways => 3,

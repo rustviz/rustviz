@@ -51,6 +51,9 @@ struct CompilerSession {
   too_large: BTreeMap<u32, bool>,
   /// Functions left out of the page, and why (`leave_out`).
   left_out: BTreeMap<u32, WhyLeftOut>,
+  /// The types that a pattern opens an `impl Trait` as, by the name they have
+  /// in a `PlaceId` (`name_opened`).
+  opened: BTreeMap<String, ty::Ty<'static>>,
 }
 
 /// Why a function has no drawing though the others do.
@@ -82,6 +85,7 @@ thread_local! {
     unchecked: std::collections::BTreeSet::new(),
     too_large: BTreeMap::new(),
     left_out: BTreeMap::new(),
+    opened: BTreeMap::new(),
   }) };
 }
 
@@ -104,7 +108,29 @@ pub(crate) fn clear_session() {
     s.unchecked.clear();
     s.too_large.clear();
     s.left_out.clear();
+    s.opened.clear();
   });
+}
+
+/// `match foo { Some(x) => .. }` with `foo: impl Copy`: MIR has a step that
+/// says which type `foo` is looked at as from there on, and nothing else in
+/// the place says it. A `PlaceId` holds no compiler types; it gets a name for
+/// this one, and `opened` gives the type back.
+pub(crate) fn name_opened<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> String {
+  let ty = tcx.erase_and_anonymize_regions(ty);
+  let name = format!("{:032x}", tcx.type_id_hash(ty));
+  // SAFETY: as for the bodies in `mir_borrowck`: `opened` casts back within
+  // the session, and the map is cleared at its end.
+  let kept: ty::Ty<'static> = unsafe { std::mem::transmute(ty) };
+  SESSION.with(|s| { s.borrow_mut().opened.entry(name.clone()).or_insert(kept); });
+  name
+}
+
+/// The type `name_opened` gave this name.
+pub(crate) fn opened<'tcx>(_: TyCtxt<'tcx>, name: &str) -> Option<ty::Ty<'tcx>> {
+  let kept = SESSION.with(|s| s.borrow().opened.get(name).copied())?;
+  // SAFETY: it came from this session's `tcx` (`name_opened`).
+  Some(unsafe { std::mem::transmute::<ty::Ty<'static>, ty::Ty<'tcx>>(kept) })
 }
 
 #[cfg(test)]
@@ -145,10 +171,13 @@ fn mir_borrowck(
     SESSION.with(|s| s.borrow_mut().unchecked.insert(def_id.local_def_index.as_u32()));
     return (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_borrowck)(tcx, def_id);
   }
+  // The facts of a function of 1,000 lines can take 2 GB while rustc writes
+  // them down. One in another file is never drawn: of it only the MIR is read.
+  let options = if elsewhere(tcx, def_id) { ConsumerOptions::RegionInferenceContext } else { ConsumerOptions::PoloniusInputFacts };
   let (bodies_with_facts, caught) = crate::used_mut::catching(|| rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
     tcx,
     def_id,
-    ConsumerOptions::PoloniusInputFacts,
+    options,
   ));
   #[expect(clippy::iter_over_hash_type, reason = "inserting each distinct LocalDefId into a BTreeMap; order does not matter")]
   for (def_id, mut body_with_facts) in bodies_with_facts {
@@ -170,6 +199,16 @@ fn mir_borrowck(
   rustc_borrowck::provide(&mut providers.queries);
   // (Its `unused_mut` was told above.)
   crate::used_mut::catching(|| (providers.queries.mir_borrowck)(tcx, def_id)).0
+}
+
+/// The caller named the file to draw (`--file`).
+pub(crate) static ANY_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the function stands in another file than the one that is drawn. (One
+/// that a macro makes stands where the macro is called.)
+fn elsewhere(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let file = |span: rustc_span::Span| tcx.sess.source_map().lookup_byte_offset(span.source_callsite().lo()).sf.start_pos;
+  !ANY_FILE.load(std::sync::atomic::Ordering::Relaxed) && file(tcx.def_span(def_id)) != file(tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID))
 }
 
 /// Whether the borrow checker found a use for the `mut` of this variable.

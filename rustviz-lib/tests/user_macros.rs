@@ -1,7 +1,7 @@
 //! User macros that use a variable. Each use inside the macro must be told
-//! on the line that calls it. The one
-//! shape where a use would go unsaid, a closure or `async` block the macro
-//! itself makes, is refused.
+//! on the line that calls it. A
+//! closure or `async` block the macro itself makes has no lines on the page:
+//! what it takes is told, and a note says that what it does isn't.
 //!
 //! The expected uses are the operations on the variable in rustc's MIR
 //! (`-Zdump-mir=built`) of each program, not what the plugin printed.
@@ -65,23 +65,29 @@ fn every_use_in_a_user_macro_is_stated() {
 }
 
 #[test]
-fn a_closure_a_user_macro_makes_is_refused() {
+fn a_closure_a_user_macro_makes_has_a_note() {
     let whole = |rules: &str, call: &str| format!("macro_rules! act {{ {rules} }}\nfn main() {{\nlet mut s = String::from(\"a\");\ns.push('z');\n{call}\n}}\n");
-    let mut cases = vec![
-        whole("($e:expr) => { let f = || $e.len(); drop(f()); };", "act!(s);"),
-        // Changes and reads s; the figure would only say that s moves.
-        whole("($e:expr) => { let mut f = move || { $e.push('b'); $e.len() }; drop(f()); };", "act!(s);"),
-        whole("($e:expr) => { drop([1, 2].iter().filter(|n| **n > $e.len()).count()); };", "act!(s);"),
-        whole("($e:expr) => { let g = async move { drop($e.len()); }; drop(g); };", "act!(s);"),
-        whole("(@in $e:expr) => { let f = || $e.len(); drop(f()); }; ($e:expr) => { act!(@in $e); };", "act!(s);"),
+    let cases: Vec<(String, Fact)> = vec![
+        (whole("($e:expr) => { let f = || $e.len(); drop(f()); };", "act!(s);"), Borrows("s", Shared)),
+        // It borrows s mutably, though its first use only reads.
+        (whole("($e:expr) => { let mut f = || { drop($e.len()); $e.push('b') }; f(); };", "act!(s);"), Borrows("s", Mutable)),
+        // Changes and reads s, which it owns.
+        (whole("($e:expr) => { let mut f = move || { $e.push('b'); $e.len() }; drop(f()); };", "act!(s);"), Moves("s", "")),
+        (whole("($e:expr) => { drop([1, 2].iter().filter(|n| **n > $e.len()).count()); };", "act!(s);"), Borrows("s", Shared)),
+        (whole("($e:expr) => { let g = async move { drop($e.len()); }; drop(g); };", "act!(s);"), Moves("s", "")),
+        (whole("(@in $e:expr) => { let f = || $e.len(); drop(f()); }; ($e:expr) => { act!(@in $e); };", "act!(s);"), Borrows("s", Shared)),
+        // The macro names the variable itself.
+        ("fn main() {\nlet mut s = String::from(\"a\");\ns.push('z');\nmacro_rules! act { () => { let f = || s.len(); drop(f()); }; }\nact!();\n}\n".into(), Borrows("s", Shared)),
     ];
-    // The macro names the variable itself.
-    cases.push("fn main() {\nlet mut s = String::from(\"a\");\ns.push('z');\nmacro_rules! act { () => { let f = || s.len(); drop(f()); }; }\nact!();\n}\n".into());
-    for src in cases {
-        let Err(said) = render(&src) else { panic!("draws a figure that leaves out what the closure does with s:\n{src}") };
-        assert_eq!(said, "RustViz can't visualize this program yet: a closure or `async` block made by a user-defined macro that uses a variable \
-            (`s`, line 5) isn't supported yet (the use inside `act!` isn't visualized).", "{src}");
+    for (src, takes) in cases {
+        let rv = render(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let note = "RustViz doesn't draw what the closure or `async` block that `act!` makes on line 5 does with `s`.";
+        assert_eq!(rv.notes().iter().filter(|n| *n == note).count(), 1, "{src}\n{:?}", rv.notes());
+        assert!(states(&page_of(&rv), "s@L5:dot", &takes), "{src}\ns on L5 doesn't say {takes:?}");
     }
+    // One the reader writes has its lines, wherever it is handed.
+    let rv = render(&whole("($e:expr) => { let f = $e; drop(f()); };", "act!(|| s.len());")).unwrap();
+    assert!(!rv.notes().iter().any(|n| n.contains("closure")), "{:?}", rv.notes());
 }
 
 /// A function that a macro writes has its code in the macro: the page has no

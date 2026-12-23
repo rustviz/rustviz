@@ -2,6 +2,7 @@
 //! call write sources and strong stores, via-call holder chains and reborrow provenance,
 //! `end_provenance`, and drop/region holder attachment onto `BorrowEnd` events.
 
+use crate::facts::type_parts::SamePart as _;
 use super::*;
 use super::loans::LoansData;
 use super::polonius::PoloniusData;
@@ -486,7 +487,7 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 let issued = if id < base { bwf.borrow_set.location_map().get_index(id).map(|(l, _)| *l) }
                     else { untracked.get(id - base).and_then(|u| u.at) };
                 let newly_held = newly_held_at_call(body, loc, issued, before.contains(&id), after.contains(&id),
-                    |i| held_by_place(dest, t.start_index(i)).contains(&id));
+                    |i| pol_data.place_holds(env, dest, t.start_index(i), id));
                 let signature_tied = tied.contains(&(index + 1));
                 if !newly_held && !signature_tied { continue; }
                 let mut visited = BTreeSet::new();
@@ -561,7 +562,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
     let returned_reference_loans = &mut holders_data.returned_reference_loans;
     let closure_result_loans = &mut holders_data.closure_result_loans;
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
-    let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     if let Some(t) = env.bwf.location_table.as_ref() {
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -593,7 +593,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
             let slots = columns.iter().chain(synth).filter_map(|(_, place, name)| {
                 if place.local != holder.local { return None; }
                 let fields = place.projection.strip_prefix(holder.projection.as_slice())?;
-                let source = destination.project_deeper(fields, tcx);
+                let source = destination.same_part(fields, body, tcx);
                 let loans = held_in(&regions_of(decl_place_ty(tcx, body, source)), after)
                     .intersection(&published).copied().collect();
                 Some(CallHolderSlot { place: EndPlace::new(tcx, *place, name.clone()), loans })
@@ -731,10 +731,11 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                             }
                         })
                     };
-                    let gets = held_by(lhs.local, t.mid_index(loc)).contains(&l.loan);
+                    // (Asked last, only about what comes from a carrier.)
+                    let gets = || pol_data.holds(lhs.local, t.mid_index(loc), l.loan);
                     let carried = |how: &BTreeMap<Local, u8>, p: &Place<'tcx>| -> Option<u8> {
                         let k = *how.get(&p.local)?;
-                        (gets && k < 2 && no_deref(p) && held_by(p.local, t.start_index(loc)).contains(&l.loan)).then_some(k)
+                        (k < 2 && no_deref(p) && gets() && pol_data.holds(p.local, t.start_index(loc), l.loan)).then_some(k)
                     };
                     match rv {
                         // (A store through a reference, `*z = &c`, puts it in
@@ -746,8 +747,8 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                                 if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
                             } else if p.projection.first() == Some(&ProjectionElem::Deref)
                                 && !cx.names.locals.contains_key(&p.local)
-                                && gets
-                                && held_by(p.local, t.start_index(loc)).contains(&l.loan)
+                                && how.contains_key(&p.local) && gets()
+                                && pol_data.holds(p.local, t.start_index(loc), l.loan)
                             {
                                 // A reference copied out of a dereferenced call-result
                                 // temporary (`let r = refs[0];`, where `Index::index`
@@ -774,8 +775,8 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                                 set(&mut how, lhs.local, 2, t.mid_index(loc));
                             } else if p.projection.first() == Some(&ProjectionElem::Deref)
                                 && !cx.names.locals.contains_key(&p.local)
-                                && gets
-                                && held_by(p.local, t.start_index(loc)).contains(&l.loan)
+                                && how.contains_key(&p.local) && gets()
+                                && pol_data.holds(p.local, t.start_index(loc), l.loan)
                             {
                                 // A MIR temporary reborrowed to pass it on
                                 // (`holder(&*m)`'s argument) or a part of
@@ -794,12 +795,12 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                     let loc = Location { block: bb, statement_index: data.statements.len() };
                     let given = args.iter().any(|a| match &a.node {
                         Operand::Copy(p) | Operand::Move(p) => {
-                            how.contains_key(&p.local) && held_by(p.local, t.start_index(loc)).contains(&l.loan)
+                            how.contains_key(&p.local) && pol_data.holds(p.local, t.start_index(loc), l.loan)
                         }
                         _ => false,
                     });
                     let after = Location { block: *tb, statement_index: 0 };
-                    if given && held_by(destination.local, t.start_index(after)).contains(&l.loan) {
+                    if given && pol_data.holds(destination.local, t.start_index(after), l.loan) {
                         // A local callee may return the actual reference
                         // operand unchanged. Its signature alone would
                         // only establish that the result keeps the loan.
@@ -821,7 +822,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                                     && ty.is_ref() && tcx.erase_and_anonymize_regions(ty)
                                         == tcx.erase_and_anonymize_regions(src.ty(&body.local_decls, tcx).ty)
                                     && how.get(&src.local) == Some(&0)
-                                    && held_by(src.local, t.start_index(loc)).contains(&l.loan)
+                                    && pol_data.holds(src.local, t.start_index(loc), l.loan)
                             });
                         set(&mut how, destination.local, u8::from(!forwarded), t.start_index(after));
                         if direct_holders::std_deref_argument(tcx, body, loc).is_some() { deref_carried.insert(destination.local); }
@@ -842,8 +843,8 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                                 continue;
                             }
                             let u = target.local;
-                            if newly_held_at_call(body, loc, l.issue, held_by(u, t.start_index(loc)).contains(&l.loan),
-                                held_by(u, t.start_index(after)).contains(&l.loan), |i| held_by(u, t.start_index(i)).contains(&l.loan)) {
+                            if newly_held_at_call(body, loc, l.issue, pol_data.holds(u, t.start_index(loc), l.loan),
+                                pol_data.holds(u, t.start_index(after), l.loan), |i| pol_data.holds(u, t.start_index(i), l.loan)) {
                                 set(&mut how, u, 1, t.start_index(after));
                             }
                         }
@@ -856,7 +857,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
         let anon = how.iter().filter(|(local, k)| {
             **k == 1 && !cx.names.locals.contains_key(*local) && **local != RETURN_PLACE && {
                 let from = got_at.get(local).map(|p| cx.row_of(t.to_location(*p)));
-                cx.rows.row.iter().any(|(loc, row)| Some(*row) != from && held_by(**local, t.start_index(*loc)).contains(&l.loan))
+                cx.rows.row.iter().any(|(loc, row)| Some(*row) != from && pol_data.holds(**local, t.start_index(*loc), l.loan))
             }
         }).map(|(local, _)| PlaceId::local(*local));
         // (Also when a variable holds the loan too: the `for` loop's
@@ -947,7 +948,6 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
     let iterators = &holders_data.iterators;
     let tracked_children = &holders_data.tracked_children;
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
-    let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let caller_slot = bi.index().checked_sub(base).and_then(|id| untracked[id].param).and_then(|param| {
         // A mutable binding may already contain a different reference.
@@ -1019,7 +1019,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
                 .then_some(EndPlace::new(tcx, p, name))
         };
         let any_column = |p: Place<'tcx>| Some(EndPlace::new(tcx, p, cx.name(p)?));
-        let carries = |p, at| held_by_place(p, t.start_index(at)).contains(&bi.index());
+        let carries = |p, at| pol_data.place_holds(env, p, t.start_index(at), bi.index());
         let mut record = |trace: crate::facts::holder_path::Trace<'tcx>| {
             let mut path = trace.steps;
             if let Some(((input, slot), head)) = trace.head.zip(path.first()) {
@@ -1035,7 +1035,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
         };
         let holding = |place: Place<'tcx>| {
             let start = carries(place, loc);
-            let mid = held_by_place(place, t.mid_index(loc)).contains(&bi.index());
+            let mid = pol_data.place_holds(env, place, t.mid_index(loc), bi.index());
             (start || mid && loc.statement_index < body[loc.block].statements.len()).then_some(start)
         };
         // The loan's own slots and call results name its holders. When
@@ -1070,7 +1070,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
             if !inner.is_ref() { return false; }
             let Some(vid) = region_vid(*outer) else { return false };
             let pt = if start { t.start_index(loc) } else { t.mid_index(loc) };
-            !held_in(&[Origin::from(vid)], pt).contains(&bi.index())
+            !pol_data.holds_in(&[Origin::from(vid)], pt, bi.index())
         };
         let held: Vec<_> = if fallback {
             all.iter().filter(|(p, ..)| p.projection.is_empty() || !regions_of(decl_place_ty(tcx, body, *p)).is_empty())
@@ -1201,7 +1201,6 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
     let executes_at = |block| env.executes_at(block);
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
-    let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let collection_place = |loan: usize| pol_data.collection_place(env, loan);
     let mut evs = std::mem::take(&mut loans_data.evs);
     let (drop_origins, _) = {
@@ -1327,7 +1326,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
                     );
                 }
                 let carries_at_drop = || table.zip(drop_origins.get(&place.local)).is_some_and(|(t, origins)| {
-                    held_in(origins, t.start_index(at)).contains(loan)
+                    pol_data.holds_in(origins, t.start_index(at), *loan)
                 });
                 if *loan < base && executes_at(at.block) && drops_at_reassign(place, target)
                     && ty.needs_drop(tcx, typing_env) && carries_at_drop()
@@ -1367,7 +1366,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
                             let call = call_relationships.call(body.terminator_loc(*block))?;
                             let lender = call.return_lender.as_ref()?;
                             let t = table?;
-                            Some(lender.matches(tcx, borrowed?) && held_by_place(slot, t.start_index(next)).contains(loan))
+                            Some(lender.matches(tcx, borrowed?) && pol_data.place_holds(env, slot, t.start_index(next), *loan))
                         })() == Some(true)
                     }
                     TyKind::Closure(def, args) if named => call_relationships.captures.iter().any(|capture| {

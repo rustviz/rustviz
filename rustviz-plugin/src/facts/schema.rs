@@ -1786,8 +1786,8 @@ impl PlaceId {
             ConstantIndex { offset, min_length, from_end } => EndProjection::ConstantIndex { offset, min_length, from_end },
             Subslice { from, to, from_end } => EndProjection::Subslice { from, to, from_end },
             Downcast(_, v) => EndProjection::Downcast(v.index()),
-            OpaqueCast(ty) => EndProjection::OpaqueCast(format!("{:032x}", tcx.type_id_hash(ty))),
-            UnwrapUnsafeBinder(ty) => EndProjection::UnwrapUnsafeBinder(format!("{:032x}", tcx.type_id_hash(ty))),
+            OpaqueCast(ty) => EndProjection::OpaqueCast(crate::portable::name_opened(tcx, ty)),
+            UnwrapUnsafeBinder(ty) => EndProjection::UnwrapUnsafeBinder(crate::portable::name_opened(tcx, ty)),
         }).collect();
         Self { local: p.local, projection }
     }

@@ -88,6 +88,12 @@ struct Memo {
     /// Per loan, who keeps it first, and whether a loop does.
     keeper: std::cell::RefCell<BTreeMap<usize, Option<PlaceId>>>,
     looped: std::cell::RefCell<BTreeMap<usize, bool>>,
+    /// Whether a variable is read again from here on.
+    again: std::cell::RefCell<BTreeMap<(rustc_middle::mir::Local, ways::Spot), bool>>,
+    /// Per loan and straight piece, who keeps it last there; and per loan and
+    /// end (with its row), who keeps it then.
+    along: std::cell::RefCell<BTreeMap<(usize, usize), std::rc::Rc<Option<std::collections::BTreeSet<rustc_middle::mir::Local>>>>>,
+    last: std::cell::RefCell<BTreeMap<(usize, Location, usize), Option<std::collections::BTreeSet<rustc_middle::mir::Local>>>>,
     /// Every place that needs a `mut`.
     needs: std::cell::OnceCell<Vec<names::Need>>,
     /// Each variable with the rows its name can be meant on, and that name.
@@ -175,6 +181,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
                 (P::Index(_) | P::ConstantIndex { .. }, _) => ty.builtin_index()?,
                 (P::Subslice { .. }, _) => ty,
+                (P::OpaqueCast(t) | P::UnwrapUnsafeBinder(t), _) => crate::portable::opened(self.tcx, t)?,
                 _ => return None,
             };
             variant = None;

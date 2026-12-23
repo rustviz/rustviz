@@ -23,6 +23,7 @@
 //! subslice or a payload is never the whole returned value. A new value
 //! (an aggregate, an operator, a cast) is a new value, not its inputs.
 
+use crate::facts::type_parts::SamePart as _;
 use rustc_middle::mir::{
     BasicBlock, Body, BorrowKind, CastKind, Local, Location, Operand, Place, PlaceElem, ProjectionElem, Rvalue,
     StatementKind, TerminatorKind,
@@ -819,13 +820,13 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 Origin::Borrow { at: issued, referent, .. } => {
                     let issued = *issued;
                     let next = match &**referent {
-                        Origin::Place(p) | Origin::Temporary(p) if !place => self.value(p.project_deeper(rest, self.tcx), at, stop),
+                        Origin::Place(p) | Origin::Temporary(p) if !place => self.value(p.same_part(rest, self.body, self.tcx), at, stop),
                         // (The place the borrow was taken of is the one it
                         // named where it was issued: `old = &mut *slot; slot =
                         // next;` leaves old pointing where slot pointed then,
                         // cx-rv3-lfC W1.)
-                        Origin::Place(p) => self.place_of(p.project_deeper(rest, self.tcx), issued, stop),
-                        Origin::Temporary(p) => traced(Origin::Temporary(p.project_deeper(rest, self.tcx))),
+                        Origin::Place(p) => self.place_of(p.same_part(rest, self.body, self.tcx), issued, stop),
+                        Origin::Temporary(p) => traced(Origin::Temporary(p.same_part(rest, self.body, self.tcx))),
                         Origin::CallResult { call, projection } => {
                             let mut projection = projection.clone();
                             projection.extend_from_slice(rest);
@@ -845,7 +846,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     traced(Origin::CallResult { call: *call, projection })
                 }
                 // A source reference: its referent is named through it (`*r`).
-                Origin::Place(p) => traced(Origin::Place(p.project_deeper(&[ProjectionElem::Deref], self.tcx).project_deeper(rest, self.tcx))),
+                Origin::Place(p) => traced(Origin::Place(p.same_part(&[&[ProjectionElem::Deref], rest].concat(), self.body, self.tcx))),
                 // A constant reference (`"hi"`, a promoted `&5`): its data.
                 Origin::Constant { at: c } if place && rest.is_empty() => traced(Origin::Constant { at: *c }),
                 _ => Provenance::unknown(Unknown::Projection(at)),
@@ -882,13 +883,13 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             DefKind::Through => match def.from {
                 super::slot_writes::WriteFrom::Rvalue => {}
                 // (The other slot's value before the call: `at` is the call.)
-                super::slot_writes::WriteFrom::Slot(other) => return self.value(other.project_deeper(rest, self.tcx), at, stop),
+                super::slot_writes::WriteFrom::Slot(other) => return self.value(other.same_part(rest, self.body, self.tcx), at, stop),
                 super::slot_writes::WriteFrom::Argument(i) => {
                     let TerminatorKind::Call { args, .. } = &self.body.basic_blocks[at.block].terminator().kind
                         else { return Provenance::unknown(Unknown::Opaque(at)) };
                     return match args.get(i).map(|a| &a.node) {
-                        Some(Operand::Copy(p)) => self.value(p.project_deeper(rest, self.tcx), at, stop).map(|t| t.copied = true),
-                        Some(Operand::Move(p)) => self.value(p.project_deeper(rest, self.tcx), at, stop),
+                        Some(Operand::Copy(p)) => self.value(p.same_part(rest, self.body, self.tcx), at, stop).map(|t| t.copied = true),
+                        Some(Operand::Move(p)) => self.value(p.same_part(rest, self.body, self.tcx), at, stop),
                         Some(Operand::Constant(_)) if rest.is_empty() => traced(Origin::Constant { at }),
                         _ => Provenance::unknown(Unknown::Projection(at)),
                     };
@@ -898,8 +899,8 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let Some(StatementKind::Assign(assign)) = self.body.basic_blocks[at.block].statements.get(at.statement_index).map(|s| &s.kind)
             else { return Provenance::unknown(Unknown::Opaque(at)) };
         let operand = |op: &Operand<'tcx>, rest: &[PlaceElem<'tcx>]| match op {
-            Operand::Copy(p) => self.value(p.project_deeper(rest, self.tcx), at, stop).map(|t| t.copied = true),
-            Operand::Move(p) => self.value(p.project_deeper(rest, self.tcx), at, stop),
+            Operand::Copy(p) => self.value(p.same_part(rest, self.body, self.tcx), at, stop).map(|t| t.copied = true),
+            Operand::Move(p) => self.value(p.same_part(rest, self.body, self.tcx), at, stop),
             Operand::Constant(_) if rest.is_empty() => traced(Origin::Constant { at }),
             _ => Provenance::unknown(Unknown::Projection(at)),
         };
@@ -1081,7 +1082,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                         if target.within || suffix.contains(&ProjectionElem::Deref) {
                             return ReferenceTargets::unknown("projection through a view");
                         }
-                        target.place = target.place.project_deeper(suffix, self.tcx);
+                        target.place = target.place.same_part(suffix, self.body, self.tcx);
                     }
                 }
                 out
@@ -1114,7 +1115,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             return ReferenceTargets::unknown("not a call");
         };
         let Some((def, generics)) = func.const_fn_def() else { return ReferenceTargets::unknown("indirect call"); };
-        let result_ty = destination.project_deeper(path, tcx).ty(body, tcx).ty;
+        let result_ty = destination.same_part(path, body, tcx).ty(body, tcx).ty;
         let receiver = args.first().and_then(|a| a.node.place());
         let receiver_targets = |walk: &mut Walk| receiver.map_or_else(
             || ReferenceTargets::unknown("constant receiver"),
@@ -1226,7 +1227,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             if let Some(receiver) = receiver {
                 let steps = [Projection::Variant(1), Projection::Field(0)];
                 if let Some(payload) = super::call_relationships::project(tcx, body, receiver, &steps) {
-                    return self.reference_targets_inner(payload.project_deeper(path, tcx), call, calls, walk);
+                    return self.reference_targets_inner(payload.same_part(path, body, tcx), call, calls, walk);
                 }
             }
         }
@@ -1235,7 +1236,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             if let Some(receiver) = receiver {
                 let source = tcx.mk_place_deref(receiver);
                 if name.as_str() == "take" && !path.is_empty() {
-                    return self.reference_targets_inner(source.project_deeper(path, tcx), call, calls, walk);
+                    return self.reference_targets_inner(source.same_part(path, body, tcx), call, calls, walk);
                 }
                 if option_payload && matches!(name.as_str(), "as_ref" | "as_mut") {
                     let Some(payload) = super::call_relationships::project(tcx, body, source,

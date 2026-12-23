@@ -1,4 +1,5 @@
 //! Evidence for call operands and returned references used in tooltip text.
+use crate::facts::type_parts::SamePart as _;
 use super::BodyBindings;
 use rustc_middle::mir::{
     Body, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
@@ -137,7 +138,7 @@ pub(super) fn reaching_borrow<'tcx>(
                         _ => return None,
                     };
                     if source.is_indirect() { return None; }
-                    place = source.project_deeper(rest, tcx);
+                    place = source.same_part(rest, body, tcx);
                     if address_taken.iter().any(|&address| super::places::place_under(place, address)) {
                         return None;
                     }

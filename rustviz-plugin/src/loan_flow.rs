@@ -195,46 +195,98 @@ impl Outlives {
   /// The same lifetime, or one that has to outlive the other everywhere.
   fn reaches(&self, a: Origin, b: Origin) -> bool { a == b || self.place(a).zip(self.place(b)).is_some_and(|(a, b)| self.has(a, b)) }
   fn reached(&self, a: Origin) -> impl Iterator<Item = Origin> + '_ {
-    self.place(a).into_iter().flat_map(|a| self.row(a).iter().enumerate()).flat_map(|(w, bits)| {
-      let mut bits = *bits;
-      std::iter::from_fn(move || { if bits == 0 { return None; } let i = bits.trailing_zeros(); bits &= bits - 1; Some(w * 64 + i as usize) })
-    }).map(|i| self.of[i])
+    self.place(a).into_iter().flat_map(|a| ones(self.row(a))).map(|i| self.of[i])
   }
 }
 
-/// The pairs at one point beside those of the whole function, and which of
-/// them lead on to which.
-struct Added<'a> { whole: &'a Outlives, pairs: Vec<Pair>, on: Vec<Vec<usize>> }
+/// The pairs at one point beside those of the whole function, and how they lead
+/// on to each other. A way through some of them is told by where it ends: many
+/// pairs have the same second lifetime.
+struct Added<'a> {
+  whole: &'a Outlives,
+  /// The second lifetimes of the pairs, and where each is in `whole`.
+  ends: Vec<(Origin, Option<usize>)>,
+  /// Each first lifetime of a pair, and a bit for each of its ends.
+  starts: Vec<(Origin, Option<usize>, Vec<u64>)>,
+  /// Per end, all the ends of the ways on from there, itself too.
+  on: Vec<Vec<u64>>,
+}
 impl<'a> Added<'a> {
-  fn new(whole: &'a Outlives, pairs: Vec<Pair>) -> Self {
-    crate::work::work(crate::work::Work::Reach, pairs.len() * pairs.len());
-    let direct: Vec<Vec<usize>> = pairs.iter().map(|x| (0..pairs.len()).filter(|&j| whole.reaches(x.1, pairs[j].0)).collect()).collect();
-    let on = (0..pairs.len()).map(|i| {
-      let mut seen = vec![false; pairs.len()];
-      let mut work = vec![i];
-      seen[i] = true;
-      while let Some(i) = work.pop() { for &j in &direct[i] { if !std::mem::replace(&mut seen[j], true) { work.push(j); } } }
-      (0..pairs.len()).filter(|j| seen[*j]).collect()
+  /// (`pairs`: sorted.)
+  fn new(whole: &'a Outlives, pairs: &[Pair]) -> Self {
+    let of: Vec<Origin> = pairs.iter().map(|p| p.1).collect::<BTreeSet<_>>().into_iter().collect();
+    let words = of.len().div_ceil(64);
+    let starts: Vec<_> = pairs.chunk_by(|x, y| x.0 == y.0).map(|run| {
+      let mut to = vec![0u64; words];
+      for p in run { if let Ok(i) = of.binary_search(&p.1) { to[i / 64] |= 1 << (i % 64); } }
+      (run[0].0, whole.place(run[0].0), to)
     }).collect();
-    Added { whole, pairs, on }
+    let ends = of.into_iter().map(|o| (o, whole.place(o))).collect();
+    let mut added = Added { whole, ends, starts, on: vec![] };
+    let direct: Vec<Vec<u64>> = added.ends.iter().map(|e| added.first(e.0, e.1)).collect();
+    let mut steps = 0;
+    added.on = (0..direct.len()).map(|i| {
+      let (mut seen, mut work) = (vec![0u64; words], vec![i]);
+      seen[i / 64] |= 1 << (i % 64);
+      while let Some(i) = work.pop() {
+        steps += words;
+        for w in 0..words {
+          let new = direct[i][w] & !seen[w];
+          seen[w] |= new;
+          work.extend(bits(w, new));
+        }
+      }
+      seen
+    }).collect();
+    crate::work::work(crate::work::Work::Reach, pairs.len() + steps);
+    added
   }
-  /// The pairs that lie on a way from this lifetime.
-  fn from(&self, a: Origin) -> BTreeSet<usize> { (0..self.pairs.len()).filter(|&i| self.whole.reaches(a, self.pairs[i].0)).flat_map(|i| self.on[i].iter().copied()).collect() }
+  /// The ends of the pairs that this lifetime reaches by what holds in the
+  /// whole function.
+  fn first(&self, a: Origin, place: Option<usize>) -> Vec<u64> {
+    let mut out = vec![0; self.ends.len().div_ceil(64)];
+    for (o, at, to) in &self.starts {
+      if a == *o || place.zip(*at).is_some_and(|(a, b)| self.whole.has(a, b)) { for (x, y) in out.iter_mut().zip(to) { *x |= y; } }
+    }
+    out
+  }
+  /// The ends of all ways from this lifetime that take some of the pairs.
+  fn from(&self, a: Origin, place: Option<usize>) -> Vec<usize> {
+    let mut all = self.first(a, place);
+    for i in ones(&all.clone()) { for (x, y) in all.iter_mut().zip(&self.on[i]) { *x |= y; } }
+    ones(&all).collect()
+  }
   /// All that this lifetime has to outlive here.
   fn reached(&self, a: Origin) -> BTreeSet<Origin> {
-    self.whole.reached(a).chain(self.from(a).into_iter().flat_map(|i| std::iter::once(self.pairs[i].1).chain(self.whole.reached(self.pairs[i].1)))).collect()
+    self.whole.reached(a).chain(self.from(a, self.whole.place(a)).into_iter().flat_map(|i| std::iter::once(self.ends[i].0).chain(self.whole.reached(self.ends[i].0)))).collect()
   }
   /// The pairs that go on to a point where these lifetimes are live, but for
   /// those that are there anyway.
   fn among(&self, alive: &[Origin]) -> Vec<Pair> {
     let mut out = vec![];
-    for &a in alive {
-      let ways = self.from(a);
+    let at: Vec<Option<usize>> = alive.iter().map(|o| self.whole.place(*o)).collect();
+    for (&a, &here) in alive.iter().zip(&at) {
+      let ways = self.from(a, here);
       if ways.is_empty() { continue; }
-      for &b in alive { if a != b && !self.whole.reaches(a, b) && ways.iter().any(|&i| self.whole.reaches(self.pairs[i].1, b)) { out.push((a, b)); } }
+      crate::work::work(crate::work::Work::Reach, alive.len() + ways.len() * self.whole.words);
+      let mut row = vec![0u64; self.whole.words];
+      for p in ways.iter().filter_map(|&i| self.ends[i].1) { row[p / 64] |= 1 << (p % 64); for (x, y) in row.iter_mut().zip(self.whole.row(p)) { *x |= y; } }
+      for (&b, &there) in alive.iter().zip(&at) {
+        if a == b || here.zip(there).is_some_and(|(a, b)| self.whole.has(a, b)) { continue; }
+        let is = match there { Some(b) => row[b / 64] >> (b % 64) & 1 != 0, None => ways.binary_search_by_key(&b, |&i| self.ends[i].0).is_ok() };
+        if is { out.push((a, b)); }
+      }
     }
     out
   }
+}
+
+/// The places of the ones.
+fn ones(row: &[u64]) -> impl Iterator<Item = usize> + '_ { row.iter().enumerate().flat_map(|(w, row)| bits(w, *row)) }
+
+/// The places of the ones in word `w`.
+fn bits(w: usize, mut word: u64) -> impl Iterator<Item = usize> {
+  std::iter::from_fn(move || { if word == 0 { return None; } let i = word.trailing_zeros(); word &= word - 1; Some(w * 64 + i as usize) })
 }
 
 pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
@@ -306,7 +358,7 @@ pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
     let on: Vec<Rc<Vec<Pair>>> = before.of(p).iter().filter_map(|&q| {
       let q = q as usize;
       if said.of(q).is_empty() && kept[q].as_ref()?.iter().all(|(a, b)| is_alive(p, a) && is_alive(p, b)) { return kept[q].clone(); }
-      let on = Added::new(&whole, here(&kept[q], q)).among(&alive[p]);
+      let on = Added::new(&whole, &here(&kept[q], q)).among(&alive[p]);
       (!on.is_empty()).then(|| Rc::new(on))
     }).collect();
     let new = merge(&on.iter().collect::<Vec<_>>(), &[]);
@@ -339,7 +391,7 @@ pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
       for (o, l) in issued.of(p) { own.entry(*o).or_default().insert(*l); }
       let mut all = own.clone();
       if !own.is_empty() {
-        let added = Added::new(&whole, here(&kept[p], p));
+        let added = Added::new(&whole, &here(&kept[p], p));
         for (o, ls) in &own { for b in added.reached(*o) { if b != *o { all.entry(b).or_default().extend(ls.iter().copied()); } } }
       }
       match on.first() { Some((from, _)) if ***from == all => Some(Rc::clone(from)), _ => (!all.is_empty()).then(|| Rc::new(all)) }

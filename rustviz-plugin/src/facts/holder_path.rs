@@ -3,6 +3,7 @@
 //! same Polonius loan. In particular, do not search for a previously live
 //! binding once an unrelated call, overwrite or storage boundary is reached.
 
+use crate::facts::type_parts::SamePart as _;
 use super::schema::{EndPlace, HolderStep};
 use rustc_middle::mir::{
     AggregateKind, Body, Location, Operand, Place, PlaceElem, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
@@ -65,7 +66,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                 (op.place()?, &suffix[1..]),
             _ => return None,
         };
-        Some(source.project_deeper(remaining, self.tcx))
+        Some(source.same_part(remaining, self.body, self.tcx))
     }
 
     fn source(

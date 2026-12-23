@@ -623,15 +623,16 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         if sp.from_expansion() {
             return None;
         }
-        let text = self.tcx.sess.source_map().span_to_snippet(sp).unwrap_or_default();
-        let kw = |k: &str| text.strip_prefix(k).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-        if kw("return") {
-            Some(true)
-        } else if kw("break") || kw("continue") {
-            Some(false)
-        } else {
-            None
-        }
+        crate::utils::written_at(self.tcx, sp, |text| {
+            let kw = |k: &str| text.strip_prefix(k).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if kw("return") {
+                Some(true)
+            } else if kw("break") || kw("continue") {
+                Some(false)
+            } else {
+                None
+            }
+        }).flatten()
     }
 
     pub fn exit_span(&self, loc: Location) -> Span {
@@ -1039,6 +1040,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 ex.retain(|(l, _)| !leaves(l));
             }
         }
+        let mut on_row: BTreeMap<usize, Vec<Location>> = BTreeMap::new();
+        for (&l, &r) in row { on_row.entry(r).or_default().push(l); }
         let mut exits: BTreeMap<usize, Vec<Location>> = BTreeMap::new();
         for (r, ex) in &row_exits_all {
             let nxt = ex.iter().flat_map(|(_, rs)| rs.iter().copied()).filter(|x| x > r).min();
@@ -1051,7 +1054,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 // _ in v { s = .. }`, #1789). A row of code in the body
                 // keeps the back edge's state: the next iteration is its
                 // next row.
-                None if row.iter().filter(|(_, rr)| *rr == r).all(|(l, _)| {
+                None if on_row[r].iter().all(|l| {
                     let data = &self.body.basic_blocks[l.block];
                     self.is_quiet(*l)
                         || match data.statements.get(l.statement_index).map(|s| &s.kind) {

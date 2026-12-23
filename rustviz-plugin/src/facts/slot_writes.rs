@@ -25,6 +25,7 @@
 //! The value flow (`flow::Flow`) and the reference-slot stores
 //! (`repoints::IncomingStores`, `DirectHolders`) both read their indirect
 //! stores from here, so a swap (#1957) is one case of the rule.
+use crate::facts::type_parts::SamePart as _;
 use rustc_middle::mir::{Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,7 +186,7 @@ impl<'a, 'tcx> Pointers<'a, 'tcx> {
         // (A Box's contents are part of the Box's own place.)
         if !base.ty(self.body, self.tcx).ty.is_ref() { return None; }
         let pointee = self.pointer(base, depth + 1)?;
-        self.resolve(pointee.project_deeper(&place.projection[k + 1..], self.tcx), depth + 1)
+        self.resolve(pointee.same_part(&place.projection[k + 1..], self.body, self.tcx), depth + 1)
     }
 
     /// The place the mutable reference stored in `base` (no dereference)
@@ -199,7 +200,7 @@ impl<'a, 'tcx> Pointers<'a, 'tcx> {
         match value {
             Rvalue::Ref(_, BorrowKind::Mut { .. }, borrowed) if suffix.is_empty() => self.resolve(*borrowed, depth + 1),
             Rvalue::Use(Operand::Move(src) | Operand::Copy(src)) | Rvalue::CopyForDeref(src) if !src.is_indirect() =>
-                self.pointer(src.project_deeper(suffix, self.tcx), depth + 1),
+                self.pointer(src.same_part(suffix, self.body, self.tcx), depth + 1),
             Rvalue::Aggregate(kind, ops) => {
                 use rustc_middle::mir::AggregateKind;
                 let suffix = match (&**kind, suffix) {
@@ -212,7 +213,7 @@ impl<'a, 'tcx> Pointers<'a, 'tcx> {
                 let [ProjectionElem::Field(field, _), rest @ ..] = suffix else { return None };
                 let Some(Operand::Move(src) | Operand::Copy(src)) = ops.get(*field) else { return None };
                 if src.is_indirect() { return None; }
-                self.pointer(src.project_deeper(rest, self.tcx), depth + 1)
+                self.pointer(src.same_part(rest, self.body, self.tcx), depth + 1)
             }
             _ => None,
         }

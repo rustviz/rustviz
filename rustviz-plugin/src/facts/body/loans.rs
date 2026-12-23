@@ -1,6 +1,7 @@
 //! Stage 3 of `body_facts`: tracked loans, untracked loans, two-phase activations,
 //! CFG-edge borrow ends, and execution ordering.
 
+use crate::facts::type_parts::SamePart as _;
 use super::*;
 use super::polonius::PoloniusData;
 use super::setup::{BodyEnv, CallAndLenderFlags, ColumnsData, FlowCursors};
@@ -183,7 +184,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         {
             bwf.borrow_set.location_map().values()
                 .find(|b| b.assigned_place().as_local() == Some(raw_bp.local))
-                .map(|b| b.borrowed_place().project_deeper(&raw_bp.projection[1..], tcx))
+                .map(|b| b.borrowed_place().same_part(&raw_bp.projection[1..], body, tcx))
                 .unwrap_or(raw_bp)
         } else {
             raw_bp

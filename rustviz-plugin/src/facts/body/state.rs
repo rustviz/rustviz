@@ -194,6 +194,7 @@ impl<'a, 'tcx> StateLookups<'a, 'tcx> {
     let mut work: Vec<_> = locations.iter().map(|l| (*l, after)).collect();
     let mut seen = BTreeSet::new();
     while let Some((loc, inclusive)) = work.pop() {
+        crate::work::work(crate::work::Work::Graph, 1);
         if !can_walk_back(loc, imaginary) || !seen.insert((loc, inclusive)) {
             continue;
         }
@@ -967,7 +968,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let holders_at = |p: Point, loan: BorrowIndex| self.pol_data.holders_at(p, loan);
         let holder_label = |place: &PlaceId| env.holder_label(place);
         let untracked_at = |p: Point| self.pol_data.untracked_at(&self.loans_data.unused, p);
-        let held_by = |local: Local, p: Point| self.pol_data.held_by(local, p);
         let primary_holder = |l: &LoanInfo| LoansData::primary_holder(env, self.pol_data, l);
         let loan_holder = |l: &LoanInfo| LoansData::loan_holder(env, self.pol_data, l);
         let ldom = |a: Location, b: Location| env.ldom(a, b);
@@ -1149,7 +1149,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             let mut carrying = iterator_paths.iter().filter(|&&(local, path)| {
                 let holds_at = |&(at, after): &(Location, bool)| {
                     let point = if after { t.mid_index(at) } else { t.start_index(at) };
-                    held_by(local, point).contains(&l.loan) && flow.state(&[at], after, path).history() == Init::Own
+                    self.pol_data.holds(local, point, l.loan) && flow.state(&[at], after, path).history() == Init::Own
                 };
                 // An exit from the loop can end a shared loan on one
                 // edge while the iterator keeps it on the continuing edge.

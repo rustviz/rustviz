@@ -13,6 +13,7 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use crate::facts::type_parts::SamePart as _;
 use super::{exec, exits, loops::{body_loops, LoopSpan}, exits::{hir_exits, ExitKind, HirExit}, permission::{Drawn, Permission}, effects::{effect_slot, fact_transfer, BodyId, EffectId, EffectKind, EffectSlot}, schema::point_locations};
 use crate::facts::availability::EmptyCause;
 use crate::row_space::RowOf;
@@ -1856,11 +1857,12 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
         }
         return Some(item);
     }
-    let snippet = tcx.sess.source_map().span_to_snippet(fn_span).ok()?;
-    if let Some(symbol) = operator_symbol(&item).filter(|_| !snippet.contains(&format!("{item}("))) {
-        return Some(symbol.to_owned());
-    }
-    Some(written_callee(&snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or(item))
+    crate::utils::written_at(tcx, fn_span, |snippet| {
+        if let Some(symbol) = operator_symbol(&item).filter(|_| !snippet.contains(&format!("{item}("))) {
+            return symbol.to_owned();
+        }
+        written_callee(snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or_else(|| item.clone())
+    })
 }
 
 /// D17: the name a clause gives a call's result: its callee as the source
@@ -1883,11 +1885,12 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     if fn_span.from_expansion() {
         return callee_name(tcx, func, *fn_span).filter(|name| name.ends_with('!'));
     }
-    let snippet = sm.span_to_snippet(*fn_span).ok()?;
     // (A parenthesized call's span can include its parentheses,
     // `(String::from("ab"))`.)
-    let snippet = snippet.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
-    let head = without_generic_args(snippet.split('(').next()?.trim());
+    let head = crate::utils::written_at(tcx, *fn_span, |snippet| {
+        let snippet = snippet.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+        without_generic_args(snippet.split('(').next().unwrap_or_default().trim())
+    })?;
     let plain = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
     if head.is_empty() || !head.chars().all(plain) { return None; }
     // The written name must be the callee's own (`consume((a, b)) == p`
@@ -2025,7 +2028,7 @@ pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at:
         // trait but writes no operator: the comparison the pattern makes.)
         let pattern = matches!(method.as_str(), "eq" | "ne") && !fn_span.from_expansion()
             && tcx.trait_of_assoc(def).is_some_and(|t| tcx.def_path_str(t).ends_with("PartialEq"))
-            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| !s.contains(&format!("{method}(")) && !s.contains("=="));
+            && crate::utils::written_at(tcx, *fn_span, |s| !s.contains(&format!("{method}(")) && !s.contains("==")) == Some(true);
         return pattern.then(|| "the pattern comparison".to_owned());
     };
     Some(operator_phrase(&method, &expression))
@@ -2126,7 +2129,7 @@ pub(crate) fn written_call<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
         if let rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, name) = data.kind { written = Some(format!("{name}!")); }
         span = data.call_site;
     }
-    written.or_else(|| tcx.sess.source_map().span_to_snippet(fn_span).ok().and_then(|s| written_callee(&s)))
+    written.or_else(|| crate::utils::written_at(tcx, fn_span, written_callee).flatten())
         .or_else(|| callee_name(tcx, func, fn_span)).unwrap_or_else(|| "this call".to_owned())
 }
 
@@ -4097,7 +4100,8 @@ pub(crate) fn mir_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &Plac
             EndProjection::Index(i) => p.project_deeper(&[ProjectionElem::Index(Local::from_usize(i))], tcx),
             EndProjection::ConstantIndex { offset, min_length, from_end } => p.project_deeper(&[ProjectionElem::ConstantIndex { offset, min_length, from_end }], tcx),
             EndProjection::Subslice { from, to, from_end } => p.project_deeper(&[ProjectionElem::Subslice { from, to, from_end }], tcx),
-            _ => return None,
+            EndProjection::OpaqueCast(ref t) => p.project_deeper(&[ProjectionElem::OpaqueCast(crate::portable::opened(tcx, t)?)], tcx),
+            EndProjection::UnwrapUnsafeBinder(ref t) => p.project_deeper(&[ProjectionElem::UnwrapUnsafeBinder(crate::portable::opened(tcx, t)?)], tcx),
         };
     }
     Some(p)
@@ -4285,9 +4289,12 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> Leg {
 /// G3: the outcome of a boolean test (`switchInt` on a `bool` place with a
 /// written name) whose edge alone reaches `block`: the block's chain of
 /// sole predecessors starts at that edge. `None` where paths merge first.
-fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
+/// `known`: the answers so far, of all blocks on the way (a function of one
+/// long line of calls has thousands of them in a row).
+fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
+    known: &mut BTreeMap<rustc_middle::mir::BasicBlock, Option<(rustc_middle::mir::Location, String, bool)>>)
     -> Option<(rustc_middle::mir::Location, String, bool)> {
-    bool_test(tcx, body, facts, block, false)
+    bool_test_from(tcx, body, facts, block, false, known)
 }
 
 /// `bool_edge`, also through the temporary the test's block fills from the
@@ -4295,33 +4302,43 @@ fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bloc
 /// exit's scope ends (cx-rv3-lfC N8). (G3's arrow conditions keep
 /// `bool_edge`: new conditions there reorder the arrow records, which moves
 /// drawn arrows onto the wrong columns in `p4_one_row_boxes`; a follow-up.)
-pub(crate) fn bool_test<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
-    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
+fn bool_test_from<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock, through_temps: bool,
+    known: &mut BTreeMap<rustc_middle::mir::BasicBlock, Option<(rustc_middle::mir::Location, String, bool)>>) -> Option<(rustc_middle::mir::Location, String, bool)> {
     let mut at = block;
-    let mut seen = BTreeSet::new();
-    while seen.insert(at) {
+    let mut way = Vec::new();
+    let found = loop {
+        if let Some(found) = known.get(&at) { break found.clone(); }
+        // (What a circle finds when it is back here.)
+        known.insert(at, None);
+        way.push(at);
         let preds: Vec<_> = super::rows::real_predecessors(body, at).into_iter().filter(|p| !body[*p].is_cleanup).collect();
-        let [pred] = preds[..] else { return None };
-        if let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind {
-            let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
-            let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
-            if yes == no || at != yes && at != no { return None; }
-            // (The test's operand, a temporary the block fills from the
-            // place written, `_9 = copy _2` for `if d`.)
-            let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
-                StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
-                    Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
-                    _ => None,
-                },
-                _ => None,
-            })).filter(|p| p.ty(body, tcx).ty.is_bool());
-            let (name, _) = resolved_place_label(tcx, body, facts, place)
-                .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
-            return Some((body.terminator_loc(pred), name, at == yes));
-        }
+        let [pred] = preds[..] else { break None };
+        if matches!(body[pred].terminator().kind, TerminatorKind::SwitchInt { .. }) { break bool_test_at(tcx, body, facts, pred, at, through_temps); }
         at = pred;
-    }
-    None
+    };
+    for block in way { known.insert(block, found.clone()); }
+    found
+}
+
+/// The test at the end of `pred`, whose edge goes to `at`.
+fn bool_test_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, pred: rustc_middle::mir::BasicBlock, at: rustc_middle::mir::BasicBlock,
+    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
+    let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind else { return None };
+    let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
+    let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
+    if yes == no || at != yes && at != no { return None; }
+    // (The test's operand, a temporary the block fills from the
+    // place written, `_9 = copy _2` for `if d`.)
+    let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
+        StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+            Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
+            _ => None,
+        },
+        _ => None,
+    })).filter(|p| p.ty(body, tcx).ty.is_bool());
+    let (name, _) = resolved_place_label(tcx, body, facts, place)
+        .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
+    Some((body.terminator_loc(pred), name, at == yes))
 }
 
 /// Qualify an edge using compiler control identity, never source text.
@@ -4993,7 +5010,7 @@ fn traced_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         at: call, callee: callee_name(tcx, func, *fn_span)?, protocol: occurrence_protocol(tcx, body, call),
         target: *target, from_expansion: fn_span.from_expansion(),
         origin: CallResultOrigin { at: call, row: facts.call_relationships.call(call)?.row,
-            place: PlaceId::new(tcx, destination.project_deeper(&projection, tcx)),
+            place: PlaceId::new(tcx, destination.same_part(&projection, body, tcx)),
             projection: result_projection(tcx, body, call, &projection)?, borrow,
             part: describe_call_part(tcx, body, call, &projection) },
     })
@@ -5117,7 +5134,7 @@ fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &Model
         // The summary names the borrowed place itself, not a reference load.
         let reference = tcx.mk_place_deref(argument);
         let suffix = source.projection.strip_prefix(reference.projection.as_slice())?;
-        argument_referent(tcx, body, flow, argument, at).map(|p| p.project_deeper(suffix, tcx))
+        argument_referent(tcx, body, flow, argument, at).map(|p| p.same_part(suffix, body, tcx))
     } else { None }
 }
 
@@ -5307,7 +5324,7 @@ fn returned_from<'tcx>(
         let Some(source) = args.get(*index).and_then(|a| a.node.place())
             .and_then(|p| super::call_relationships::project(tcx, body, p, input)) else { continue };
         let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
-        let result_ty = tcx.erase_and_anonymize_regions(destination.project_deeper(projection, tcx).ty(body, tcx).ty);
+        let result_ty = tcx.erase_and_anonymize_regions(destination.same_part(projection, body, tcx).ty(body, tcx).ty);
         let next = if source_ty == result_ty { how }
             else if result_ty.builtin_deref(true) == Some(source_ty) {
                 if result_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" }

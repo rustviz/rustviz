@@ -663,6 +663,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         match (&e.ev.dest, target) {
             (Some(FactDest::ClosurePlace(_) | FactDest::ClosureCall(_)), _) => Goal::Into("the closure".into()),
             (Some(FactDest::Scrutinee(_)), _) => Goal::Into("the match".into()),
+            (Some(FactDest::Call(_) | FactDest::Temporary(_) | FactDest::Operand(_)) | None, _) if self.of_a_macro(e.ev.occurrence.at).is_some() => self.of_a_macro(e.ev.occurrence.at).unwrap(),
             (Some(FactDest::Call(_)), Some(_)) if into.is_some_and(|i| i.0) => Goal::Into("the closure".into()),
             (Some(FactDest::Call(_)), Some(_)) if self.wrapped(e.ev.occurrence.at) => new,
             (Some(FactDest::Call(_)), Some(t)) => Goal::Into(if t.trim_matches(['(', ')']) == x { "this call".into() } else { t.text }),
@@ -710,6 +711,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (b, i) = (next, 0);
         }
         None
+    }
+    /// The closure or `async` block a macro of the program's makes here.
+    fn of_a_macro(&self, at: Location) -> Option<Goal> {
+        use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
+        let s = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(a) = &s.kind else { return None };
+        let Rvalue::Aggregate(kind, _) = &a.1 else { return None };
+        let kind = match **kind { AggregateKind::Closure(..) => "closure", AggregateKind::Coroutine(..) => "`async` block", _ => return None };
+        crate::body_columns::own_macro(s.source_info.span).map(|_| Goal::Into(format!("the {kind}")))
     }
     /// The value goes into a tuple, struct or variant before the call.
     fn wrapped(&self, at: Location) -> bool {
@@ -937,6 +947,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let (Some(at), Some(name)) = (self.declared.get(&p.local), self.facts.bindings.locals.get(&p.local)) else { return false };
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let own = self.tcx.hir_span(*at);
+        if !self.body.local_decls.iter().any(|d| d.is_ref_for_guard() && d.source_info.span.source_callsite() == own.source_callsite()) { return false; }
         let made: Vec<(rustc_middle::mir::Local, Location)> = self.body.basic_blocks.iter_enumerated().flat_map(|(b, d)| d.statements.iter().enumerate().filter_map(move |(i, s)| match &s.kind {
             StatementKind::Assign(a) => a.0.as_local().map(|l| (l, Location { block: b, statement_index: i })), _ => None })).filter(|(l, _)| self.body.local_decls[*l].is_ref_for_guard()
                 && self.body.local_decls[*l].source_info.span.source_callsite() == own.source_callsite() && !name.is_empty()).collect();
