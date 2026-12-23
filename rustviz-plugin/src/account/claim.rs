@@ -188,10 +188,11 @@ pub(crate) enum Unclear { PartMoved, PartGone, AllOrPart, Nothing, MayHaveMoved,
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Held {
     pub by: Vec<Name>,
-    /// No row at all: on some of them.
-    pub from: Option<usize>,
-    pub to: Option<usize>,
+    pub on: Rows,
 }
+/// The rows somebody has a borrow on, besides those who have it all along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Rows { Until(usize), From(usize), Between(usize, usize), Some, Perhaps }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Sure { Is, MayStill }
 /// How long a line's limits hold.
@@ -594,12 +595,13 @@ impl Claim {
                 let is = match sure { Sure::Is => if what.len() == 1 && !what[0].text.starts_with(|c: char| c.is_ascii_digit()) { "is" } else { "are" }, Sure::MayStill => "may still be" };
                 let who = if by.is_empty() { String::new() } else if *reads { format!(", and {by} {} this borrow", if by.of().len() == 1 { "keeps" } else { "keep" }) } else { format!(" by {by}") };
                 let also = if by.is_empty() { "" } else { "also " };
-                let more = list(&more.iter().map(|Held { by, from, to }| (list(by, "and"), from, to)).map(|(by, from, to)| match (from, to) {
-                    (None, Some(b)) => format!("until L{b} {also}by {by}"),
-                    (Some(a), None) => format!("from L{a} on {also}by {by}"),
-                    (Some(a), Some(b)) => format!("from L{a} to L{b} {also}by {by}"),
-                    (None, None) => format!("on some of these lines {also}by {by}"),
-                }).collect::<Vec<_>>(), "and");
+                let more = list(&more.iter().map(|Held { by, on }| { let by = list(by, "and"); match on {
+                    Rows::Until(b) => format!("until L{b} {also}by {by}"),
+                    Rows::From(a) => format!("from L{a} on {also}by {by}"),
+                    Rows::Between(a, b) => format!("from L{a} to L{b} {also}by {by}"),
+                    Rows::Some => format!("on some of these lines {also}by {by}"),
+                    Rows::Perhaps => format!("perhaps {also}by {by}"),
+                } }).collect::<Vec<_>>(), "and");
                 format!("{} {is} borrowed {}{who}{}{more}", list(what, "and"), how.adverb(), if more.is_empty() { "" } else if by.is_empty() { " " } else { ", " })
             }
             Claim::Reserved { what } => format!("Until the call starts, you can still read {what}"),
@@ -722,7 +724,7 @@ mod tests {
         let is = |sure, by| Claim::Borrowed { what: vec![n("v")], how: How::Shared, sure, by, more: vec![], reads: false }.long();
         assert_eq!(is(Sure::Is, Names::All(vec![n("a"), n("b")])), "v is borrowed immutably by a and b");
         assert_eq!(is(Sure::MayStill, Names::One(vec![n("a"), n("b")])), "v may still be borrowed immutably by a or b");
-        let more = Held { by: vec![n("c")], from: Some(4), to: None };
+        let more = Held { by: vec![n("c")], on: Rows::From(4) };
         assert_eq!(Claim::Borrowed { what: vec![n("v")], how: How::Mutable, sure: Sure::Is, by: Names::All(vec![n("a")]), more: vec![more], reads: false }.long(),
             "v is borrowed mutably by a, from L4 on also by c");
     }
