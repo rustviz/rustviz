@@ -175,7 +175,9 @@ fn doubtful(p: &Program) -> Vec<(&super::read::Dot, Triangle, Drop)> {
             for (d, t, at) in drop_dots(p, hash) {
                 let row = d.said.line;
                 let one = |has: &[Has]| body.always(row, x.at, |a, b| { let w = track.at(Point::Edge(a, b)); !w.is_empty() && w.iter().all(|h| has.contains(h)) }, &ends);
-                if at.contains(&x.at) && body.line(x.at) == Some(row) && !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
+                // (A brace alone on its row: what the drop finds, if no way there jumped.)
+                let split = if body.has_code(row) { !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) } else { !body.ran(x.at).into_iter().any(|r| body.leaves(r)) };
+                if at.contains(&x.at) && body.line(x.at) == Some(row) && split { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
             }
         }
     }

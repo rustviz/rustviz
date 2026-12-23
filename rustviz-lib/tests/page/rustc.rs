@@ -272,6 +272,10 @@ impl Body {
         }
         true
     }
+    /// Whether anything of a row runs, but for the ends of scopes.
+    pub fn has_code(&self, row: usize) -> bool { self.instructions().any(|l| self.line(l) == Some(row) && !self.is_cleanup(l)) }
+    /// Whether a way can leave from the middle of a row.
+    pub fn leaves(&self, row: usize) -> bool { self.jumps(row) || self.text(row).contains("continue") }
     /// The macros its text was made by, outermost last.
     pub fn macros(&self, l: At) -> Vec<&str> { self.site(l)["macros"].as_array().into_iter().flatten().filter_map(|m| m[1].as_str()).collect() }
     pub fn runs(&self, l: At) -> bool { self.next.contains_key(&l) }
