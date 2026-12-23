@@ -2055,20 +2055,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(Some(first.into_iter().chain([Claim::Restricted { what: x, during, limits, either }]).collect()))
     }
 
-    /// What can be done with a place here, as a line shows it.
-    pub(super) fn permission(&self, p: &PlaceId, col: &str, spot: Spot, row: usize) -> crate::facts::marks::Shows {
-        use crate::facts::marks::Shows;
-        match self.content(p, spot, row) {
-            Some(Told::One(Content::Has)) | None => {}
-            Some(Told::One(Content::Parts(_))) => return Shows::Partly,
-            _ => return Shows::NoValue,
-        }
-        let mut kinds: Vec<(usize, bool)> = self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten())
-            .filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind.is_exclusive())).collect();
-        kinds.sort(); kinds.dedup();
-        kinds.retain(|(l, _)| self.in_force(*l, spot) && self.loan(*l).and_then(|l| self.span(l)).and_then(|s| self.lent(&[s], spot, row)).is_some_and(|t| t.any().into_iter().any(|x| *x)));
-        if kinds.iter().any(|k| k.1) { Shows::Lent } else if !kinds.is_empty() || self.ty(p).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not())) { Shows::ReadOnly } else { Shows::All }
-    }
     /// A parameter that is a reference: what it points to is the caller's.
     fn in_the_callers_hands(&self, l: rustc_middle::mir::Local) -> bool { (1..=self.body.arg_count).contains(&l.as_usize()) }
     /// Its value can have been dropped by hand: rustc doesn't know.

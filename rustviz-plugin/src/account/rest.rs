@@ -36,7 +36,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // the wrong point (behind the dot the piece ends at, or in another arm).
     for (n, (m, text)) in marks.iter().zip(&mut *texts).enumerate().filter(|(_, (m, _))| line(m)) {
         let (Some(a), Some(c), Some(state), Some((row, end))) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state, m.rows) else { continue };
-        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); }
+        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); if std::env::var_os("RV3_ACCOUNT_WHO").is_some() { eprintln!("REPAIRED {} {row:?} {:?} {}", c.label, state.shows, super::claim::print(text)); } }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
         let Some(p) = c.places.first() else { continue };

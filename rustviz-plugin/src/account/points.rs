@@ -372,23 +372,4 @@ impl<'tcx> Account<'_, 'tcx> {
             if (1..=self.body.arg_count).contains(&l.as_usize()) { unknown() } else { vec![] }
         }).collect()
     }
-    /// The type has room for one reference at most.
-    pub(super) fn single(&self, ty: Ty<'tcx>) -> bool {
-        fn room<'t>(tcx: TyCtxt<'t>, within: rustc_middle::ty::TypingEnv<'t>, ty: Ty<'t>, deep: usize) -> usize {
-            if deep > 5 { return 9; }
-            match ty.kind() {
-                TyKind::Ref(..) => 1,
-                TyKind::Tuple(f) => f.iter().map(|t| room(tcx, within, t, deep + 1)).sum(),
-                TyKind::Array(t, _) => 9 * room(tcx, within, *t, deep + 1),
-                TyKind::Adt(d, args) if d.did().is_local() || d.is_struct() && !args.types().any(refers) => {
-                    if !refers(ty) { return 0; }
-                    if !d.did().is_local() { return 1; }
-                    d.variants().iter().map(|v| v.fields.iter().map(|f| room(tcx, within, tcx.erase_and_anonymize_regions(field_ty(tcx, within, f, args)), deep + 1)).sum::<usize>()).max().unwrap_or(0)
-                }
-                TyKind::Adt(d, args) if d.is_enum() || d.is_box() => args.types().map(|t| room(tcx, within, t, deep + 1)).max().unwrap_or(0),
-                _ => if refers(ty) { 9 } else { 0 },
-            }
-        }
-        room(self.tcx, self.body.typing_env(self.tcx), ty, 0) <= 1
-    }
 }

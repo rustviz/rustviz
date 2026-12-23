@@ -173,103 +173,6 @@ impl<'a> Account<'a, '_> {
         let row = |p: &PlaceId| self.declared.get(&p.local).map(|id| { use crate::row_space::RowOf; self.tcx.row_of(self.tcx.hir_span(*id)).0 });
         places.iter().filter(|p| row(p).is_some_and(|r| r <= line)).max_by_key(|p| row(p)).or(places.first())
     }
-    /// A line from a row on starts behind all the row still does, as long
-    /// as there is one way on and no later row begins.
-    fn behind_row(&self, from: Spot, line: usize, to: usize, leg: Option<crate::facts::marks::Arm>, own: &[PlaceId], stop: &[Location]) -> Spot {
-        let mut best = from;
-        let mut now = from;
-        for _ in 0..400 {
-            let at = match now {
-                (_, Some(b)) => {
-                    // (Where ways meet, the line would stand for the others too.)
-                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| self.executable(**p).contains(&b)).count();
-                    if ways > 1 {
-                        // (Unless they meet where the line's own arm begins: `else` after `a && b`.)
-                        let arms = |l| self.bodies_around(l);
-                        let Some(first) = self.next_point(b.start_location(), line, to) else { return best };
-                        // Only if the ways meet inside the line's own arm. (At a loop's
-                        // head the other way is a later pass.)
-                        let there = arms(first);
-                        let head = self.body.basic_blocks.predecessors()[b].iter().any(|p| self.body.basic_blocks.dominators().dominates(b, *p));
-                        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT ways meet at {b:?} for {line}-{to}: head {head} first {first:?} in {there:?} from {:?}", arms(from.0)); }
-                        // (Not where another arm of the same test ends.)
-                        let ends = self.body.basic_blocks.predecessors()[b].iter().filter(|p| !self.body[**p].is_cleanup).any(|p| self.arms_on(self.body.terminator_loc(*p), b).iter().any(|a| there.iter().any(|t| t.branch == a.branch && t.index != a.index)));
-                        // (Nor if the line has entered its arm already.)
-                        let entered = from.1.is_some_and(|n| self.facts.entered(from.0, Some(n.start_location())).is_some());
-                        // (The piece beside the first line of a `loop` is in the loop: it holds on
-                        // every pass.)
-                        if head && !ends && self.loop_begins(line) && self.always_enters(b) { best = (b.start_location(), None); now = best; continue; }
-                        if head || ends || entered || there.is_empty() || !arms(from.0).iter().all(|a| there.contains(a)) { return best; }
-                        best = (b.start_location(), None);
-                    }
-                    b.start_location()
-                }
-                (l, None) => l,
-            };
-            // (Where the piece ends, the next one begins.)
-            if stop.contains(&at) { return best; }
-            let mut here = false;
-            // (Behind a `return` the variable is gone; the line ends before that.)
-            if let Some(rustc_middle::mir::StatementKind::StorageDead(l)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) { if own.iter().any(|p| p.local == *l) { return best; } }
-            for e in self.events.iter().filter(|e| self.point(e.ev) == (at, None)) {
-                if e.row > line {
-                    return best;
-                }
-                here |= e.row == line;
-            }
-            now = if at.statement_index < self.body[at.block].statements.len() { (at.successor_within_block(), None) } else {
-                match self.executable(at.block)[..] {
-                    [one] => {
-                        (at, Some(one))
-                    }
-                    // The line goes into a body: it stands for the way in.
-                    ref ways => {
-                        let next = |w: &rustc_middle::mir::BasicBlock| self.next_row(w.start_location(), line).filter(|r| *r <= to);
-                        let nearest = ways.iter().filter_map(next).min();
-                        let into: Vec<_> = ways.iter().filter(|w| nearest.is_some() && next(w) == nearest).collect();
-                        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT ways at {at:?} for {line}-{to}: {:?}", ways.iter().map(|w| (*w, self.next_row(w.start_location(), line))).collect::<Vec<_>>()); }
-                        // (A lane names its arm.)
-                        let own: Vec<_> = ways.iter().filter(|w| leg.is_some() && self.facts.entered(at, Some(w.start_location())).map(|a| crate::facts::marks::Arm { branch: a.branch.local_id.as_u32(), index: a.index }) == leg).collect();
-                        let one = match (&own[..], &into[..]) { ([one], _) => *one, (_, [one]) => *one, _ => return best };
-                        best = (at, Some(*one));
-                        // (A pattern's test goes into its arm through an empty block, from
-                        // where the borrow checker also sees the next arm.)
-                        while let (_, Some(b)) = best {
-                            if !self.body[b].statements.is_empty() || !matches!(self.body[b].terminator().kind, rustc_middle::mir::TerminatorKind::FalseEdge { .. }) { break; }
-                            let [real] = self.executable(b)[..] else { break };
-                            best = (self.body.terminator_loc(b), Some(real));
-                        }
-                        now = best;
-                        continue;
-                    }
-                }
-            };
-            if here { best = now; }
-        }
-        best
-    }
-    /// The first place on the straight way on that belongs to a row of the line.
-    fn next_point(&self, mut at: Location, line: usize, to: usize) -> Option<Location> {
-        for _ in 0..400 {
-            if self.points.range(line + 1..=to).any(|(_, l)| l.contains(&at)) { return Some(at); }
-            at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = self.executable(at.block)[..] else { return None };
-                one.start_location()
-            };
-        }
-        None
-    }
-    /// The first later row on the straight way on.
-    fn next_row(&self, mut at: Location, line: usize) -> Option<usize> {
-        for _ in 0..400 {
-            if let Some(r) = self.points.range(line + 1..).find(|(_, l)| l.contains(&at)).map(|p| *p.0) { return Some(r); }
-            at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = self.executable(at.block)[..] else { return None };
-                one.start_location()
-            };
-        }
-        None
-    }
     /// Of the edges a piece starts with, the one the others lead to: paths that
     /// meet on its first row have met there.
     fn last_of(&self, from: &[Cut]) -> Option<SegmentPoint> {
@@ -309,152 +212,10 @@ impl<'a> Account<'a, '_> {
             if does { best = now; }
         }
     }
-    /// The state along a line: read at the last observation of its run that
-    /// is not below the line's first row.
-    fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
-        // (One answer: the edge the drawing read the line's state on.)
-        if std::env::var_os("RV3_ONE").is_some() && m.asked.is_some() {
-            if let Some(at) = self.last_of(&m.path.from).or(m.asked.as_ref().map(|a| a.at)) {
-                let state = self.state_at(at).filter(|s| s.state.contains_key(name));
-                return (Some(self.where_drawn(at, line, column)), state);
-            }
-        }
-        let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
-        // (Of a line along one way: a point from which its end can come only on
-        // the next pass of a loop is on another way. A lane's points lie on its
-        // arm's way, wherever the next piece begins.)
-        let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
-        let guarded = leg.is_some_and(|l| self.guard_below(l.branch, l.index, line));
-        // (Between the parts of a condition: behind what the last one above has done.)
-        let between = leg.and_then(|l| self.between_tests(l.branch, l.index, line));
-        let entered = |s: &Spot| guarded || leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
-        // (An end on a loop's way out lies behind the loop.)
-        let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
-        let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
-        let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
-        for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
-            if row > line { continue; }
-            let p = self.cut_point(c);
-            let fits = leg.is_some() && entered(&p) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if again(p.0) { &backs } else { &[] }));
-            if !fits { continue; }
-            let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
-            let key = (row, at, after, c);
-            // The later one on the way: what the graph says, not the row.
-            let later = best.as_ref().is_none_or(|b| {
-                // (The line begins on this row: a point of it counts before one above.)
-                // (But not one in a loop that is closed on it: the line comes out of the loop.)
-                let straight = |p: Spot| !self.closed_by(p.0, line) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, &backs));
-                let rank = |c: SegmentPoint, r: usize| (straight(self.cut_point(c)), r == line);
-                let (mine, its) = (rank(c, row), rank(b.3, b.0));
-                if mine != its && (mine.1 || its.1) { return mine > its; }
-                if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
-                match (self.goes_on(self.cut_point(b.3), at, &[]), self.goes_on(self.cut_point(c), b.1, &[])) {
-                    (true, false) => true,
-                    // (In a loop: the line's own start comes first in the list.)
-                    (true, true) => key.0 > b.0,
-                    // (On another way, or before it: the line's start counts.)
-                    _ => false,
-                }
-            });
-            if later { best = Some(key); }
-        }
-        // (The column's own event on the line's first row, where no point was taken
-        // behind it: a value nobody reads.)
-        if best.as_ref().is_none_or(|b| b.0 < line) {
-            let mine = |e: &&Event<'_>| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| column.iter().any(|c| c.contains(p) || p.contains(c)));
-            if let Some(e) = self.events.iter().filter(mine).filter(|e| best.as_ref().is_none_or(|b| self.goes_on(self.cut_point(b.3), e.ev.occurrence.at, &backs)) && ends.iter().any(|to| self.goes_on(self.point(e.ev), *to, &backs))).last() {
-                if leg.is_none() && !ends.is_empty() { best = Some((line, e.ev.occurrence.at, 1, SegmentPoint::After(e.ev.occurrence.at))); }
-            }
-        }
-        // (Some samples hold only the columns they were taken for.)
-        let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
-        let first = rustc_middle::mir::START_BLOCK.start_location();
-        // (No observation of its own: only a parameter's first line is sure.)
-        let enters = line == self.facts.first_line && column.iter().any(|c| (1..=self.body.arg_count).contains(&c.local.as_usize()));
-        let start = m.path.to.first().map(|c| c.at).filter(|_| best.is_none() && !enters);
-        if best.is_none() && start.is_none() && !enters {
-            return (None, None);
-        }
-        // (A piece without a point of its own ends where the next begins.)
-        let cut = best.map(|b| b.3).or(start).unwrap_or(SegmentPoint::Before(first));
-        let near: Spot = match cut {
-            SegmentPoint::Before(l) => (l, None),
-            SegmentPoint::Edge { from, to } => self.edge(from, to),
-            SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
-            SegmentPoint::After(l) => {
-                // (Behind a test: the way that goes by this line's rows.)
-                let ways = self.executable(l.block);
-                let by = |r: &usize, b: &rustc_middle::mir::BasicBlock| self.points.get(r).into_iter().flatten().any(|p| self.goes_on((l, Some(*b)), *p, &backs));
-                let ends_by = |b: &rustc_middle::mir::BasicBlock| ends.iter().any(|e| self.goes_on((l, Some(*b)), *e, &backs));
-                (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
-            }
-        };
-        // (On the last row of a loop: where the way leaves it.)
-        let near = best.filter(|b| leg.is_none() && b.0 < line).and_then(|_| self.loop_exit(line, &ends)).filter(|x| self.goes_on(near, x.0, &backs)).unwrap_or(near);
-        // (The points of the row where this piece ends belong to the next one.)
-        let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.iter().filter(|c| c.row > line && c.row <= to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
-        let (short, far) = (self.behind_row(near, line, to, leg, column, &stop), self.behind_row(near, line, to, leg, column, &[]));
-        // (The row's own events can lie on either side of a point the drawing
-        // took: what the line shows says which side is meant.)
-        let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
-        // (What its first row still does comes before the line, wherever the
-        // drawing took its points.)
-        let early = short != far && leg.is_none() && { let at = short.1.map_or(short.0, |b| b.start_location()); let behind = far.1.map_or(far.0, |b| b.start_location());
-            self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
-        let mut sides = if early { vec![far, short] } else { vec![short, far] };
-        // (`else` after `a && let Some(x) = b`: from the place on where all the ways into it have met.)
-        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs) || self.goes_on((*e, None), *p, &backs)) && { let near = near.1.map_or(near.0, |b| b.start_location()); start.is_some() && self.goes_on((*p, None), near, &backs) || self.before_next_pass(near, *p) }) {
-            let met = (met, None);
-            sides.insert(0, met);
-            sides.insert(0, self.behind_row(met, line, to, leg, column, &stop));
-        }
-        if start.is_some() { sides.push(near); }
-        if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
-            // (The piece ends before the test: its arm begins on the test's own way out.)
-            let edges: Vec<Spot> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == l.branch) && s.arm == Some(l.index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
-            if !edges.is_empty() { sides = edges.into_iter().flat_map(|e| [self.behind_row(e, line, to, leg, column, &[]), e]).collect(); }
-        }
-        let spot = if let Some(b) = between { b } else if short == far && start.is_none() && leg.is_none() {
-            // (The end of a temporary's borrow can come after all the row's code.)
-            if shown(&short) { short } else { self.further_on(short, &ends, &mut |s| shown(s)).unwrap_or(short) }
-        } else {
-            // (A lane that leaves by a jump is drawn to the jump: what it shows
-            // is so before the way's own end of it.)
-            let over = leg.is_some() && column.first().is_some_and(|p| matches!(self.content(p, far, line), Some(super::ways::Told::One(super::ways::Content::Empty))));
-            sides.iter().copied().find(shown).or_else(|| if over { self.before(near, &mut |s| shown(s) && entered(s)) } else { None }).unwrap_or(far)
-        };
-        // The one line of a variable that no arm touches runs beside a body its
-        // own way skips: what it says has to hold there.
-        let spot = if matches!(m.kind, MarkKind::Line { beside: false }) {
-            // (Not where the variable itself is gone.)
-            self.beside(spot, line, to).filter(|s| column.first().is_some_and(|p| !matches!(self.content(p, *s, line), Some(super::ways::Told::One(super::ways::Content::Empty)) | None))).unwrap_or(spot)
-        } else { spot };
-        // What a line says holds between its rows. If its own point can't come
-        // to the next one (it lies where another way leaves), that row counts.
-        let below: Vec<Location> = self.points.range(line + 1..=to).flat_map(|(_, l)| l.iter().copied()).collect();
-        let spot = if matches!(m.kind, MarkKind::Line { beside: false }) && !below.is_empty() && !below.iter().any(|p| self.can_reach(spot.1.map_or(spot.0, |b| b.start_location()), *p)) {
-            below.first().map(|p| (*p, None)).filter(|s| column.first().is_some_and(|p| !matches!(self.content(p, *s, line), Some(super::ways::Told::One(super::ways::Content::Empty)) | None))).unwrap_or(spot)
-        } else { spot };
-        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT line {name} {line}-{to} near {near:?} spot {spot:?}"); }
-        // Walk on to the next sampled point, as long as nothing happens to the column.
-        if spot == near { if let Some(s) = sampled(cut) { return (Some(spot), Some(s)); } }
-        let mut at = match spot {
-            (from, Some(to)) => { if let Some(s) = sampled(SegmentPoint::Edge { from, to: to.start_location() }) { return (Some(spot), Some(s)); } to.start_location() }
-            (l, None) => l,
-        };
-        for _ in 0..200 {
-            if let Some(s) = sampled(SegmentPoint::Before(at)) { return (Some(spot), Some(s)); }
-            let touched = self.events.iter().any(|e| e.ev.occurrence.at == at && e.ev.place.as_ref().is_some_and(|p| self.rel(column, p).is_some())
-                && !matches!(e.ev.fact, Fact::Copy { .. }));
-            if touched { break; }
-            if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(spot), Some(s)); }
-            if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
-            let next = self.executable(at.block);
-            let [one] = next[..] else { break };
-            at = one.start_location();
-        }
-        let row = self.facts.rows.iter().find(|r| r.line == line).filter(|r| r.arms.is_empty() && r.after.state.contains_key(name));
-        (Some(spot), row.map(|r| &r.after))
+    /// The point a line's text is asked at, and the facts' own sample there.
+    fn along(&self, m: &Mark, line: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
+        let Some(at) = m.asked.as_ref().and_then(|a| self.last_of(&m.path.from).or(Some(a.at))) else { return (None, None) };
+        (Some(self.where_drawn(at, line, column)), self.state_at(at).filter(|s| s.state.contains_key(name)))
     }
 }
 
@@ -509,11 +270,11 @@ impl Account<'_, '_> {
         if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return vec![w.into()]; } }
         let Some(p) = self.on_the_line(&column.places, line) else { return vec![] };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
-        let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
+        let (at, state) = self.along(m, line, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
-        let one = std::env::var_os("RV3_ONE").is_some() && m.asked.is_some();
+        let one = m.asked.is_some();
         // (A column can stand for several variables of one name: the mark says which.)
         let p = m.asked.as_ref().filter(|_| one).map_or(p, |a| &a.place);
         let state = super::say::Seen { state, because: one.then_some(&m.because[..]), shows: m.state.map(|s| s.shows).filter(|_| one) };
@@ -677,13 +438,6 @@ pub(super) fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
     vec![Claim::Static { name: name.to_owned(), outside: own }.into()]
 }
 
-/// Two states a line shows are the same as far as both drawings tell them
-/// apart: the columns draw a value that lost a part, or that rustc refuses,
-/// like none.
-fn alike(a: Shows, b: Shows) -> bool {
-    let coarse = |s| if matches!(s, Shows::Partly | Shows::Refused) { Shows::NoValue } else { s };
-    a == b || coarse(a) == coarse(b)
-}
 
 /// An element's id without its state and number: `s@L4-5:branch_line/side1`.
 fn without_state(id: &str) -> String {
