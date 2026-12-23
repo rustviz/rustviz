@@ -156,7 +156,8 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
     }
 }
 
-/// Whether a way of arrows leads from one dot to another. (A call is one step.
+/// Whether a way of arrows leads from one dot, or one further down in its
+/// column, to another. (A call is one step.
 /// What it borrows mutably it can put something into: `list.push(x)`. What it
 /// makes from a holder has the loan from there; what it borrows from the
 /// `lender` itself gets an arrow of its own.)
@@ -180,7 +181,7 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
     }
     on.extend(list.on.iter().map(|&(a, b)| (Step::Call(a), Tip::Call(a), Tip::Call(b))));
     let mut met: BTreeSet<Step> = BTreeSet::new();
-    let mut open: Vec<Tip> = on.iter().filter(|x| step(tail).is_some_and(|s| meets(s, x.0)) && list.row(x.1) == list.row(tail)).map(|x| x.2).collect();
+    let mut open: Vec<Tip> = on.iter().filter(|x| step(tail).is_some_and(|s| meets(s, x.0)) && list.row(x.1) >= list.row(tail)).map(|x| x.2).collect();
     while let Some(t) = open.pop() {
         if t == head { return true; }
         let Some(s) = step(t).filter(|s| met.insert(*s)) else { continue };

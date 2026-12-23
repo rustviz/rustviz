@@ -30,6 +30,7 @@ pub const PROGRAMS: &[&str] = &[
     "book/c6_10_match_guard", "for_break_borrow_end", "learner/box_list_push_back", "learner/box_tree_contains", "learner/generics_cage_release",
     "learner/lets_else_tuple_moves_in_loop", "learner/match_ref_binding", "learner/methods_mut_call_before_condition", "learner/moves_array_of_structs",
     "learner/moves_field_on_early_return", "learner/moves_tuple_struct_flip", "learner/option_as_mut_kept", "learner/question_from_str",
+    "learner/jumps_break_block_value", "learner/lets_else_if_two_moves", "learner/moves_flush_buffer", "learner/lets_else_if_moves_second",
     "learner/question_leaves_loop_keeps_log", "learner/question_tries_backup", "learner/slices_pattern_swap_ends", "learner/y15", "learner/y36",
     "let_else_nested_exit_1500", "let_else_nested_part_899", "literal_elem_binding_1281", "one_line_diverging_arm_1295", "or_pattern_different_places",
     "or_pattern_let_reassign_holds", "rtfix1_rt33_early_return_inside_loop_partial_move", "rv3_1935_return_before_join", "rv3_segment_qualifiers",
