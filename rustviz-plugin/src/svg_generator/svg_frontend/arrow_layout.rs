@@ -36,6 +36,8 @@ pub(crate) struct Laid {
     pub sides: BTreeMap<Key, (bool, f64)>,
     /// Blank rows needed below a row, by the row's y.
     pub extra: BTreeMap<i64, usize>,
+    /// The way each arrow took.
+    pub taken: BTreeMap<usize, usize>,
 }
 
 /// The distance of two rows, and of two tracks between them.
@@ -169,7 +171,7 @@ impl Table<'_> {
         for &q in &self.scene.signs {
             let q = (q.0, self.at(q.1));
             if mine(q) { continue; }
-            if stretches(&route).any(|s| !(level(s) && s.0.1 == q.1) && (off((q.0 + 4.0, q.1 - 9.0), s) < 7.0 || off((q.0 - 3.0, q.1 + 6.0), s) < 7.0)) { sum += cost::SIGN; }
+            if stretches(&route).any(|s| !(level(s) && s.0.1 == q.1) && (off((q.0 + 4.0, q.1 - 9.0), s) < 5.0 || off((q.0 - 3.0, q.1 + 6.0), s) < 5.0)) { sum += cost::SIGN; }
         }
         for &(l, t, r, b) in &self.scene.fixed {
             let mid = self.at((t + b) / 2.0);
@@ -194,7 +196,9 @@ impl Table<'_> {
     }
 }
 
-pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side]) -> Laid {
+/// `taken`: the way each arrow (by its event) took when the rows were planned.
+/// It takes it again, now that the blank rows it asked for are there.
+pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &BTreeMap<usize, usize>) -> Laid {
     let mut table = Table { scene, blank: BTreeMap::new(), placed: Vec::new() };
     let mut order: Vec<&Between> = between.iter().collect();
     // Level ones first, the narrow before the wide, which then run around them.
@@ -203,22 +207,23 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side]) -> Laid {
         size(a).partial_cmp(&size(b)).unwrap_or(std::cmp::Ordering::Equal).then(a.key.cmp(&b.key))
     });
     let mut chosen: Vec<(Key, Vec<Corner>)> = Vec::new();
+    let mut laid = Laid::default();
     for a in order {
-        let mut best: Option<(f64, Way)> = None;
-        for way in ways(a, &scene.blank) {
+        let mut best: Option<(f64, usize, Way)> = None;
+        for (n, way) in ways(a, &scene.blank).into_iter().enumerate().filter(|(n, _)| taken.get(&a.key.0).is_none_or(|t| t == n)) {
             let before = table.blank.clone();
             if let Some(n) = way.blank { let b = table.blank.entry(a.tail.1.round() as i64).or_default(); *b = (*b).max(n as usize); }
             let price = table.price(&way);
             table.blank = before;
-            if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, way)); }
+            if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, n, way)); }
         }
-        let Some((_, way)) = best else { continue };
+        let Some((_, n, way)) = best else { continue };
+        laid.taken.insert(a.key.0, n);
         if let Some(n) = way.blank { let b = table.blank.entry(a.tail.1.round() as i64).or_default(); *b = (*b).max(n as usize); }
         table.placed.push(way.corners.clone());
         chosen.push((a.key, way.corners));
     }
     // The signs beside their dots, around the arrows.
-    let mut laid = Laid::default();
     let mut boxes: Vec<(f64, f64, f64, f64)> = scene.fixed.iter().map(|b| { let d = table.at((b.1 + b.3) / 2.0) - (b.1 + b.3) / 2.0; (b.0, b.1 + d, b.2, b.3 + d) }).collect();
     let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.1)).collect();
     for s in beside {
@@ -304,7 +309,7 @@ mod tests {
     #[test]
     fn two_arrows_between_two_dots_take_two_tracks() {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
-        let laid = lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0)), arrow(2, (200.0, 65.0), (100.0, 65.0))], &[]);
+        let laid = lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0)), arrow(2, (200.0, 65.0), (100.0, 65.0))], &[], &BTreeMap::new());
         assert_eq!(laid.routes[&(1, 0)], [(100.0, 65.0), (200.0, 65.0)]);
         assert_eq!(laid.routes[&(2, 0)], [(200.0, 65.0), (180.0, 80.0), (120.0, 80.0), (100.0, 65.0)]);
         assert!(laid.extra.is_empty());
@@ -313,7 +318,7 @@ mod tests {
     #[test]
     fn the_wide_one_runs_around_the_narrow_one() {
         let dots = vec![(100.0, 65.0), (200.0, 65.0), (300.0, 65.0), (400.0, 65.0)];
-        let laid = lay(&Scene { dots, ..Default::default() }, &[arrow(1, (100.0, 65.0), (400.0, 65.0)), arrow(2, (300.0, 65.0), (200.0, 65.0))], &[]);
+        let laid = lay(&Scene { dots, ..Default::default() }, &[arrow(1, (100.0, 65.0), (400.0, 65.0)), arrow(2, (300.0, 65.0), (200.0, 65.0))], &[], &BTreeMap::new());
         assert_eq!(laid.routes[&(2, 0)].len(), 2);
         assert_eq!(laid.routes[&(1, 0)].len(), 4);
     }
@@ -322,7 +327,7 @@ mod tests {
     fn a_blank_row_is_asked_for_only_where_every_track_is_taken() {
         let dots: Vec<P> = [65.0, 35.0, 95.0].into_iter().flat_map(|y| [100.0, 200.0, 300.0].map(|x| (x, y))).collect();
         let many: Vec<Between> = (0..4).map(|n| arrow(n, (100.0, 65.0), (300.0, 65.0))).collect();
-        let laid = lay(&Scene { dots, ..Default::default() }, &many, &[]);
+        let laid = lay(&Scene { dots, ..Default::default() }, &many, &[], &BTreeMap::new());
         assert_eq!(laid.extra.keys().copied().collect::<Vec<_>>(), [65]);
         let ys: std::collections::BTreeSet<i64> = laid.routes.values().map(|r| r[1].1 as i64).collect();
         assert_eq!(ys.len(), 4);
@@ -332,6 +337,6 @@ mod tests {
     fn a_sign_goes_to_the_free_side() {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
         let side = Side { key: (9, 0), dot: (100.0, 65.0), likes: (105.0, 135.0), other: (65.0, 95.0), turns: false };
-        assert_eq!(lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0))], &[side]).sides[&(9, 0)], (true, 0.0));
+        assert_eq!(lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0))], &[side], &BTreeMap::new()).sides[&(9, 0)], (true, 0.0));
     }
 }

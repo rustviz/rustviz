@@ -18,7 +18,7 @@
 mod barred;
 mod collect;
 pub(crate) mod marks;
-mod states;
+pub(crate) mod states;
 pub(crate) mod lines;
 pub(crate) mod rows;
 pub(crate) mod svg;

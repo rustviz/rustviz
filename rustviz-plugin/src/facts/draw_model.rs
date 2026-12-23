@@ -6925,10 +6925,12 @@ fn assigned_place<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Location) -> O
 }
 
 impl BodyModel {
-    /// Each loan that ends on a drawn place: where, and the place.
-    pub(crate) fn loan_ends(&self) -> Vec<(Location, PlaceId)> {
-        self.arrow_records.iter().filter(|r| matches!(r.arrow, Arrow::Release { lender: Some(_), .. }))
-            .filter_map(|r| Some((r.at?, &r.to_places))).flat_map(|(at, places)| places.iter().map(move |p| (at, p.clone()))).collect()
+    /// Each loan that ends: where, whose value it was, and who held it.
+    pub(crate) fn loan_ends(&self) -> Vec<(Location, PlaceId, PlaceId)> {
+        self.arrow_records.iter().filter_map(|r| {
+            let Arrow::Release { lender: Some(_), holder: Some(holder), .. } = &r.arrow else { return None };
+            Some((r.at?, holder.place()?, &r.to_places))
+        }).flat_map(|(at, holder, places)| places.iter().map(move |p| (at, p.clone(), holder.clone()))).collect()
     }
 
     pub(crate) fn endpoint_column<'a>(&'a self, endpoint: &'a Endpoint) -> Option<&'a PlaceId> {

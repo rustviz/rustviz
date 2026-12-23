@@ -168,7 +168,7 @@ fn row_at(y: i64) -> usize { ((y - get_y_axis_pos(0)) / LINE_SPACE) as usize }
 impl DotLayer {
     /// Lays every arrow out, once, from what the recording pass has: the ends
     /// of each, and what the others take. Gives the blank rows it needs.
-    fn lay_out(&mut self, signs: &BTreeSet<usize>) -> BTreeMap<i64, usize> {
+    fn lay_out(&mut self, signs: &BTreeSet<usize>, taken: &BTreeMap<usize, usize>) -> (BTreeMap<i64, usize>, BTreeMap<usize, usize>) {
         use super::arrow_layout::{lay, Between, Scene, Side};
         let at = |p: (i64, i64)| (p.0 as f64, p.1 as f64);
         self.lanes.recording = false;
@@ -204,7 +204,7 @@ impl DotLayer {
             }
         }
         sides.sort_by_key(|s| !s.turns);
-        let laid = lay(&scene, &between, &sides);
+        let laid = lay(&scene, &between, &sides, taken);
         for s in &sides {
             let Some(&(other, d)) = laid.sides.get(&s.key) else { continue };
             if s.turns { self.lanes.corners.insert(s.key, (if other { -1.0 } else { 1.0 }, (d / 15.0) as i64)); continue; }
@@ -213,7 +213,7 @@ impl DotLayer {
         }
         self.lanes.routes = laid.routes.into_iter().collect();
         self.lanes.lay_gutter(items, signs);
-        laid.extra
+        (laid.extra, laid.taken)
     }
 }
 
@@ -1803,7 +1803,9 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     if crate::facts::graph_lines::enabled() {
         ctx.arrows.clear();
         let rows = vd.svg_rows();
-        return dots.lay_out(&BTreeSet::new()).into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect();
+        let (extra, taken) = dots.lay_out(&BTreeSet::new(), &BTreeMap::new());
+        ctx.arrow_ways = taken;
+        return extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect();
     }
 
     let mut by_row: BTreeMap<usize, Vec<LaneItem>> = BTreeMap::new();
@@ -4990,7 +4992,7 @@ fn render_arrows_string_external_events_version(
     // (From the compiler's graph every dot stands by now: the arrows are laid
     // out once, and drawn.)
     if crate::facts::graph_lines::enabled() {
-        dots.lay_out(&ctx.arrows.own_marks.iter().filter(|m| matches!(m.kind, super::statement::OwnMarkKind::Call { .. })).map(|m| m.id).collect());
+        dots.lay_out(&ctx.arrows.own_marks.iter().filter(|m| matches!(m.kind, super::statement::OwnMarkKind::Call { .. })).map(|m| m.id).collect(), &ctx.arrow_ways);
         render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry, ctx);
         return;
     }

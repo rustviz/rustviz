@@ -87,6 +87,8 @@ pub(crate) struct Drawn {
     pub lanes: usize,
     /// The rows on which some path runs code.
     pub code: BTreeSet<usize>,
+    /// Per node a line starts at, the rows all of whose code ran before it.
+    pub before: BTreeMap<usize, BTreeSet<usize>>,
     /// Row of each row node.
     pub rows: BTreeMap<usize, usize>,
     /// The rows each edge of the graph leaves from as drawn. (Several: a
@@ -401,7 +403,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     for (i, m) in c.marks.iter().enumerate().filter(|(_, m)| known.contains(&m.node)) {
         // (Not the entry, which only stands for the way in.)
         for (n, &(orig, _)) in u.nodes.iter().enumerate().skip(1) {
-            let gone = !held.contains(&n) && (matches!(m.what.as_str(), "scope" | "never") || m.what.starts_with("drop") && !held.is_empty());
+            let gone = !held.contains(&n) && (matches!(m.what.as_str(), "scope" | "never" | "test") || m.what.starts_with("drop") && !held.is_empty());
             if orig != m.node || gone || again(n) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             of.entry(group[n]).or_default().insert(i);
@@ -462,10 +464,20 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         valued += 1;
         if !kept.iter().any(|p| p.edges.contains(&e) && seen(&p.state) == state) { unlined.push(format!("L{}-{} {state}", at(a), at(b))); }
     }
-    let code = u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect();
+    let code: BTreeSet<usize> = u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect();
+    // (A call over several rows starts above what it is made of.)
+    let before = kept.iter().map(|p| p.from).collect::<BTreeSet<_>>().into_iter().map(|from| {
+        let mut seen: BTreeSet<usize> = (0..group.len()).filter(|&n| group[n] == from).collect();
+        let mut work: Vec<usize> = seen.iter().copied().collect();
+        while let Some(n) = work.pop() { for &e in &u.into[n] { let p = u.edges[e].0; if seen.insert(p) { work.push(p); } } }
+        let is_code = |n: &usize| u.kinds[*n].1 == Kind::Code;
+        let mut rows: BTreeSet<usize> = seen.iter().filter(|n| is_code(n)).map(|&n| row[n]).collect();
+        for n in (0..group.len()).filter(|n| is_code(n) && !seen.contains(n)) { rows.remove(&row[n]); }
+        (from, rows)
+    }).collect();
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code, before, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves, valued, unlined }
 }
 
 /// What becomes of the value on the ways through a dot: each way that goes on
@@ -541,7 +553,9 @@ pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {
 
 /// Whether a path only waits between two rows it runs code on, one after the
 /// other: what runs in between is another path's.
-pub(crate) fn waits(d: &Drawn, above: usize, below: usize) -> bool { d.code.range(above + 1..below.max(above + 1)).next().is_some() }
+pub(crate) fn waits(d: &Drawn, from: usize, above: usize, below: usize) -> bool {
+    d.code.range(above + 1..below.max(above + 1)).any(|r| !d.before.get(&from).is_some_and(|b| b.contains(r)))
+}
 
 // ---------------------------------------------------------------- as text
 

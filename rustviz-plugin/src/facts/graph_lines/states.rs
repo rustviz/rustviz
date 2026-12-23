@@ -125,6 +125,14 @@ fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceI
     made.into_iter().filter_map(|(l, m)| match m.as_slice() { [Some(p)] => Some((l, p.clone())), _ => None }).collect()
 }
 
+/// What a `match` with several arms looks at, where it is written. (The
+/// comparisons can be written further down, at the arms.)
+pub(crate) fn looked_at<'tcx>(body: &Body<'tcx>, at: Location) -> Option<Place<'tcx>> {
+    let data = &body[at.block];
+    let Some(StatementKind::PlaceMention(place)) = data.statements.get(at.statement_index).map(|s| &s.kind) else { return None };
+    matches!(data.terminator().kind, TerminatorKind::SwitchInt { .. } | TerminatorKind::FalseEdge { .. }).then_some(**place)
+}
+
 struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, unnamed: BTreeMap<Local, PlaceId>, found: Vec<Access> }
 
 impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
@@ -135,6 +143,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
             if let (Some(of), Rvalue::Ref(_, _, p)) = (a.0.as_local().and_then(|l| self.guards.names.get(&l)), &a.1) { if p.as_local() == Some(*of) { return; } }
         }
         if matches!(s.kind, StatementKind::Assign(_) | StatementKind::Intrinsic(_)) { self.super_statement(s, at); }
+        if let Some(place) = looked_at(self.body, at) { self.visit_place(&place, PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect), at); }
     }
     fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, at: Location) {
         use NonMutatingUseContext as Read;
@@ -285,7 +294,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         // Each part as it is, and as the borrow checker counts it.
         let mut parts: Vec<(u8, u8)> = of(&self.left).into_iter().zip(of(&self.counted)).collect();
         // (A part of a variant it isn't says nothing about it.)
-        if parts.iter().any(|p| p.0 != OTHER) { parts.retain(|p| p.0 != OTHER); }
+        parts.retain(|p| p.0 != 0);
         let there = |p: &(u8, u8)| p.0 & (THERE | OTHER) != 0;
         // (What rustc counts as gone can't be used, there or not.)
         let gone = |p: &(u8, u8)| (p.0 | p.1) & GONE != 0;

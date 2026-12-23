@@ -21,7 +21,7 @@ use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A body's columns, ready to be drawn.
-pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
     let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, loan_ends, drawing);
     meaning.arms = meaning.points.iter().map(|p| match *p {
         SegmentPoint::Edge { from, to } => { let mut all = arms(from.block); for a in arms(to.block) { if !all.contains(&a) { all.push(a); } } all }
@@ -89,7 +89,7 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
     out
 }
 
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId)], drawing: &DrawingColumns) -> (Graph, Meaning) {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
     // (A function no path of which can run still begins: it has its
@@ -249,6 +249,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
 
     let guards = Guards::new(body);
     let accesses = accesses(tcx, body, &guards);
+    let drawn = |p: &PlaceId| shown.contains(p) || drawing.synthetic_places.values().any(|s| s == p);
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
@@ -287,7 +288,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
         // A loan of it ends, whatever others still hold. (Where it has no
         // line any more, there is nothing to give back to.)
-        for (l, _) in loan_ends.iter().filter(|(_, p)| column.contains(p)) {
+        for (l, ..) in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)) {
             let Some(&node) = at.get(l) else { continue };
             if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && s != "-" && s != "soon") { mark(node, "back"); }
         }

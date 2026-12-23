@@ -37,6 +37,8 @@ pub(crate) struct RenderCtx {
     pub(crate) marks: crate::facts::marks::Marks,
     /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).
     pub(crate) contract: ContractState,
+    /// The way each arrow took when the rows were planned (`arrow_layout`).
+    pub(crate) arrow_ways: BTreeMap<usize, usize>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
     /// S5e: the statements `single::render` left out on purpose (D46.4's no
