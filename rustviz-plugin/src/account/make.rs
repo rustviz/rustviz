@@ -5,24 +5,13 @@
 //! What a maker can't say stands in the table of refusals, with its reason.
 use super::claim::{By, Caller, Claim, How, Name, Names, OldOne, Sentence, Text, Then, To as Goal, Until};
 use super::say::Rel;
-use super::ways::{Case, Content, Told};
+use super::ways::{Case, Content, Told, Ways};
 use super::*;
 use crate::facts::graph_lines::lines::Falls;
 use crate::facts::left::ToDrop;
 use crate::facts::marks::{Column, End, Mark, MarkKind, Shows, Without};
 use crate::facts::{EndProjection, Fact, FactDest};
 use std::collections::BTreeSet;
-
-/// On which of the ways through a mark something holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Ways {
-    All,
-    /// They part on this line: the name of those that have it.
-    On(Case),
-    /// They have met before, or have no name.
-    May,
-    Never,
-}
 
 /// What happened, before anything is known of its ways.
 struct Found<'e> { event: &'e Event<'e>, claims: Vec<Claim> }
@@ -33,26 +22,6 @@ pub(super) fn refusals() -> Vec<String> { REFUSED.with_borrow_mut(std::mem::take
 fn refuse(e: &Event<'_>, why: &str) { REFUSED.with_borrow_mut(|r| r.push(format!("{}\t{:?}\t{why}", e.row, crate::facts::effects::EffectKind::of(&e.ev.fact)))); }
 
 impl<'a> Account<'a, '_> {
-    /// THE WAYS. Every sentence about something that happens gets the words in
-    /// front of it here: `hits` are all the places of one row where it happens.
-    pub(super) fn ways_of(&self, hits: &[&Event<'_>], line: usize) -> Ways {
-        let hits: Vec<&Event<'_>> = hits.iter().copied().filter(|e| !self.never_comes(e)).collect();
-        if hits.is_empty() { return Ways::Never; }
-        if hits.iter().all(|e| self.in_a_guard(e.ev, line)) { return Ways::All; }
-        let sites: Vec<_> = hits.iter().map(|e| (Self::site(e.ev), None)).collect();
-        match self.heading(&hits, line) {
-            Some(h) if h.is_empty() => Ways::All,
-            // (Their condition lies further up: only if nobody else comes to this line.)
-            Some(h) if super::meets::past(&h) => if self.whoever_comes(line, &sites) { Ways::All } else { if super::why() { eprintln!("ACCOUNT met {line} {h} {sites:?} points {:?}", self.points.get(&line)); } Ways::May },
-            Some(h) if self.guard_before(hits[0].ev, line).is_some_and(|g| h.to_lowercase().ends_with(&g.to_lowercase())) || self.guards_on(line).contains(&h) => Ways::On(Case("In this arm, ".into())),
-            // (The guard refused: which arm runs instead isn't what this line shows.)
-            Some(h) if h.contains(" arm on L") && hits.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { .. })) => Ways::May,
-            Some(h) => Ways::On(Case(h)),
-            None if hits.iter().all(|e| self.point(e.ev).1.is_none()) && self.whoever_comes(line, &sites) => Ways::All,
-            None => { if super::why() { eprintln!("ACCOUNT may {line} {sites:?} points {:?}", self.points.get(&line)); } Ways::May }
-        }
-    }
-
     /// What is found, as text: the same thing on several ways is one sentence.
     fn compose(&self, found: Vec<Found<'_>>, line: usize) -> Text {
         let mut groups: Vec<(Vec<Claim>, Vec<&Event<'_>>)> = vec![];
@@ -70,13 +39,13 @@ impl<'a> Account<'a, '_> {
             // (An arm's line: the others look at the next one, and have the borrow still.)
             if let (Ways::All, Fact::BorrowEnd { loan, .. }) = (&ways, &hits[0].ev.fact) { if let Some(c) = self.only_this_arm(*loan, hits[0]) { ways = Ways::On(c); } }
             // ("After the last pass" says the reason already.)
-            if let (Ways::On(w), Some(Claim::BorrowEnds { why: why @ Some(super::claim::Why::LoopOver), .. })) = (&ways, claims.first_mut()) { if w.0.starts_with("After the ") { *why = None; } }
+            if let (Ways::On(w), Some(Claim::BorrowEnds { why: why @ Some(super::claim::Why::LoopOver), .. })) = (&ways, claims.first_mut()) { if w.words().starts_with("After the ") { *why = None; } }
             let said: Vec<Sentence> = match ways {
                 Ways::Never => vec![Claim::WayNeverRuns.into()],
                 Ways::All => claims.into_iter().map(Sentence::from).collect(),
                 Ways::On(when) => {
                     // (What the pattern found goes on only if the guard lets it: "may", at the value it comes from.)
-                    let guard = when.0 == "In this arm, ";
+                    let guard = when.words() == "In this arm, ";
                     claims.into_iter().map(|c| if guard && binds(&c) { Claim::May(Box::new(c)).into() } else { Sentence { when: Some(when.clone()), claim: c } }).collect()
                 }
                 Ways::May => {
@@ -103,13 +72,6 @@ impl<'a> Account<'a, '_> {
         let reasons: Vec<(Option<Case>, How, Vec<Name>)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { why: Some(_), how, of, .. } => Some((s.when.clone(), *how, of.clone())), _ => None }).collect();
         out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { why: None, how, of, .. } if reasons.iter().any(|r| r.0 == s.when && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
         out
-    }
-
-    /// The arm of a `match` whose line this is, if the borrow goes on past it in another one.
-    fn only_this_arm(&self, loan: usize, e: &Event<'_>) -> Option<Case> {
-        let at = self.point(e.ev).0;
-        if !self.ends_of(loan).any(|o| o.row > e.row && !self.can_reach(at, self.point(o.ev).0)) { return None; }
-        self.steps(at, None).into_iter().rev().find_map(|s| self.name(s, e.row, at).filter(|n| n.starts_with("In the ") && !n.contains(" on L"))).map(Case)
     }
 
     // ---- a variable's scope ends: 21, 22, 24, 25 ----------------------
@@ -497,8 +459,7 @@ impl<'a> Account<'a, '_> {
         if row == line || text.is_empty() || !text.iter().all(|s| s.claim.is_done() || matches!(s.claim, Claim::CantUseAfter { .. } | Claim::Old(_) | Claim::ItBorrows { .. })) { return text; }
         let Some(l) = self.line(row) else { return text };
         text.into_iter().filter(|s| !matches!(s.claim, Claim::CantUseAfter { .. })).map(|s| {
-            let which = s.when.filter(|w| !w.0.starts_with("In this arm")).map_or(String::new(), |w| format!("{}, ", w.clause()));
-            Sentence { when: Some(Case(format!("On L{l}, {which}"))), claim: s.claim.unpointed() }
+            Sentence { when: Some(Case::on_line(l, s.when.as_ref())), claim: s.claim.unpointed() }
         }).collect()
     }
     /// The event between an arrow's two ends, where it names none.

@@ -15,8 +15,14 @@ pub(crate) type Spot = (Location, Option<BasicBlock>);
 
 /// Which of the paths: "When the condition on L4 is true, ".
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Case(pub String);
+pub(crate) struct Case(String);
 impl Case {
+    /// The words themselves. (Only this file can make them: see `ways_of`.)
+    pub fn words(&self) -> &str { &self.0 }
+    /// For a mark on another line than what happened: that line first.
+    pub fn on_line(line: usize, more: Option<&Case>) -> Self { Case(format!("On L{line}, {}", more.filter(|w| !w.0.starts_with("In this arm")).map_or(String::new(), |w| format!("{}, ", w.clause())))) }
+    #[cfg(test)]
+    pub fn of_a_test(words: &str) -> Self { Case(words.to_owned()) }
     /// For the middle of a sentence.
     pub fn clause(&self) -> String {
         let s = self.0.trim_end_matches(", ");
@@ -427,5 +433,61 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn held(&self, of: &[Span], lenders: &[PlaceId], holders: &[PlaceId], spot: Spot, row: usize) -> Option<Told<BTreeSet<(PlaceId, BTreeSet<usize>, BTreeSet<usize>)>>> {
         if of.len() > 60 { return None; }
         self.ask(&Held { account: self, of, lenders, holders, slice: self.slice_of(holders.iter().chain(lenders).map(|h| h.local)) }, spot, row)
+    }
+}
+
+/// On which of the ways through a mark something holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Ways {
+    All,
+    /// They part on this line: the name of those that have it.
+    On(Case),
+    /// They have met before, or have no name.
+    May,
+    Never,
+}
+
+impl Account<'_, '_> {
+    /// THE WAYS. Every sentence about something that happens gets the words in
+    /// front of it here: `hits` are all the places of one row where it happens.
+    pub(super) fn ways_of(&self, hits: &[&Event<'_>], line: usize) -> Ways {
+        let hits: Vec<&Event<'_>> = hits.iter().copied().filter(|e| !self.never_comes(e)).collect();
+        if hits.is_empty() { return Ways::Never; }
+        if hits.iter().all(|e| self.in_a_guard(e.ev, line)) { return Ways::All; }
+        let sites: Vec<_> = hits.iter().map(|e| (Self::site(e.ev), None)).collect();
+        match self.heading(&hits, line) {
+            Some(h) if h.is_empty() => Ways::All,
+            // (Their condition lies further up: only if nobody else comes to this line.)
+            Some(h) if super::meets::past(&h) => if self.whoever_comes(line, &sites) { Ways::All } else { if super::why() { eprintln!("ACCOUNT met {line} {h} {sites:?} points {:?}", self.points.get(&line)); } Ways::May },
+            Some(h) if self.guard_before(hits[0].ev, line).is_some_and(|g| h.to_lowercase().ends_with(&g.to_lowercase())) || self.guards_on(line).contains(&h) => Ways::On(Case("In this arm, ".into())),
+            // (The guard refused: which arm runs instead isn't what this line shows.)
+            Some(h) if h.contains(" arm on L") && hits.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { .. })) => Ways::May,
+            Some(h) => Ways::On(Case(h)),
+            None if hits.iter().all(|e| self.point(e.ev).1.is_none()) && self.whoever_comes(line, &sites) => Ways::All,
+            None => { if super::why() { eprintln!("ACCOUNT may {line} {sites:?} points {:?}", self.points.get(&line)); } Ways::May }
+        }
+    }
+
+    /// One of the ways over this row leaves the scope there, by the `else` of a
+    /// `let`, a `?` or an arm's `continue`: which.
+    pub(super) fn who_leaves(&self, p: &PlaceId, row: usize) -> Option<Case> {
+        if self.tries_on(row) { return Some(Case("When ? returns early, ".into())); }
+        let last = self.scope_rows(p.local).map_or(self.facts.last_line, |r| r.1);
+        let points = |rows: &dyn Fn(usize) -> bool| -> Vec<Location> { self.points.iter().filter(|(r, _)| rows(**r)).flat_map(|(_, l)| l.iter().copied()).collect() };
+        let (above, below) = (points(&|r| r < row).into_iter().map(|l| (l, None)).collect::<Vec<_>>(), points(&|r| r > row && r < last));
+        // (An `else { return }` has no code of its own: the way into it.)
+        let named = points(&|r| r == row).into_iter().flat_map(|l| {
+            let ways = if l == self.body.terminator_loc(l.block) { self.ways_on(l.block).to_vec() } else { vec![] };
+            if ways.len() < 2 { vec![(l, None)] } else { ways.into_iter().map(|b| (l, Some(b.start_location()))).collect() }
+        }).filter(|(l, to)| !below.iter().any(|b| self.slips(to.unwrap_or(*l), *b, &above)))
+            .find_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l)));
+        if !self.guards_on(row).is_empty() { return Some(Case("In this arm, ".into())); }
+        named.map(Case)
+    }
+    /// The arm of a `match` whose line this is, if the borrow goes on past it in another one.
+    pub(super) fn only_this_arm(&self, loan: usize, e: &Event<'_>) -> Option<Case> {
+        let at = self.point(e.ev).0;
+        if !self.ends_of(loan).any(|o| o.row > e.row && !self.can_reach(at, self.point(o.ev).0)) { return None; }
+        self.steps(at, None).into_iter().rev().find_map(|s| self.name(s, e.row, at).filter(|n| n.starts_with("In the ") && !n.contains(" on L"))).map(Case)
     }
 }

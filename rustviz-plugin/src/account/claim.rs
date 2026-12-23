@@ -712,7 +712,7 @@ pub(crate) struct Sentence {
     pub when: Option<Case>,
     pub claim: Claim,
 }
-impl Serialize for Case { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.0.trim_end_matches(", ")) } }
+impl Serialize for Case { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.words().trim_end_matches(", ")) } }
 impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when: None, claim } } }
 
 /// What a mark says, in the order it is told.
@@ -726,6 +726,10 @@ impl Claim {
             c => matches!(c, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::GetsNew { .. } | Claim::Changes { .. }),
         }
     }
+    /// Both say what one call borrows, each something else.
+    fn one_call(&self, other: &Self) -> bool {
+        matches!((self, other), (Claim::BorrowMade { by: By::Call(a), how: x, then: Then::OnlyHere, .. }, Claim::BorrowMade { by: By::Call(b), how: y, then: Then::OnlyHere, .. }) if a == b && x == y)
+    }
     /// Without "this line", for a mark on another one.
     pub(super) fn unpointed(self) -> Self {
         match self {
@@ -737,21 +741,27 @@ impl Claim {
 }
 
 /// A mark's text: what holds on the same ways is one sentence with them.
-pub(crate) fn print(text: &Text) -> String { join(text, Claim::long) }
-fn join(text: &Text, say: impl Fn(&Claim) -> String) -> String {
+pub(crate) fn print(text: &Text) -> String {
     let mut out = String::new();
     let mut now: Option<&Case> = None;
     let mut first = true;
-    for Sentence { when, claim } in text {
-        let s = say(claim);
+    let mut rest = &text[..];
+    while let [Sentence { when, claim }, ..] = rest {
+        // (One call that borrows several: `println!("{} {}", p.x, p.y)`.)
+        let with = rest.iter().take_while(|s| s.when == *when && claim.one_call(&s.claim)).count().max(1);
+        let s = match claim {
+            Claim::BorrowMade { by: By::Call(f), how, .. } if with > 1 => {
+                let all: Vec<String> = rest[..with].iter().filter_map(|s| match &s.claim { Claim::BorrowMade { what, .. } => { WORDING.set(true); let t = what.to_string(); WORDING.set(false); Some(t) }, _ => None }).collect();
+                up(format!("{f} borrows {} {} until it returns", list(&all, "and"), how.adverb()))
+            }
+            c => c.long(),
+        };
+        rest = &rest[with..];
         let same = !first && when.as_ref() == now;
         match when {
-            Some(c) if same => { out.pop(); out.push_str("; "); out.push_str(&low(&s)); let _ = c; }
-            Some(c) => { if !out.is_empty() { out.push(' '); } out.push_str(&c.0); out.push_str(&low(&s)); }
-            None => {
-                if !out.is_empty() { out.push(' '); }
-                out.push_str(&s);
-            }
+            Some(_) if same => { out.pop(); out.push_str("; "); out.push_str(&low(&s)); }
+            Some(c) => { if !out.is_empty() { out.push(' '); } out.push_str(c.words()); out.push_str(&low(&s)); }
+            None => { if !out.is_empty() { out.push(' '); } out.push_str(&s); }
         }
         out.push('.');
         now = when.as_ref();
@@ -776,7 +786,7 @@ mod tests {
 
     #[test]
     fn what_holds_on_the_same_ways_is_one_sentence() {
-        let when = Some(Case("When c is true, ".into()));
+        let when = Some(Case::of_a_test("When c is true, "));
         let out = |when: &Option<Case>, claim| Sentence { when: when.clone(), claim };
         let text = vec![
             out(&when, Claim::Moves { what: n("s"), to: To::Place(n("t")) }),
@@ -799,7 +809,7 @@ mod tests {
 
     #[test]
     fn a_claim_goes_out_as_data() {
-        let s = Sentence { when: Some(Case("On each pass, ".into())), claim: Claim::BorrowMade { by: By::Call("f".into()), what: n("v"), how: How::Shared, then: Then::Keeps { who: Names::All(vec![n("r")]), until: Until::Line(7) } } };
+        let s = Sentence { when: Some(Case::of_a_test("On each pass, ")), claim: Claim::BorrowMade { by: By::Call("f".into()), what: n("v"), how: How::Shared, then: Then::Keeps { who: Names::All(vec![n("r")]), until: Until::Line(7) } } };
         assert_eq!(serde_json::to_string(&s).unwrap(),
             r#"{"when":"On each pass","claim":{"BorrowMade":{"by":{"Call":"f"},"what":{"text":"v"},"how":"Shared","then":{"Keeps":{"who":{"All":[{"text":"r"}]},"until":{"Line":7}}}}}}"#);
     }

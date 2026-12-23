@@ -2,7 +2,6 @@
 //! paths meet or part there, or the line starts, ends or shows something else
 //! from there on. The dot says what differs. If nothing does it stays silent.
 use super::claim::{Claim, How, Next, Text};
-use super::ways::Case;
 use super::*;
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::{graph, Fact, FactBorrowKind, SegmentPoint};
@@ -120,23 +119,6 @@ impl Account<'_, '_> {
         use crate::row_space::RowOf;
         self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. })
             && b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) && self.tcx.row_of(b.terminator().source_info.span.source_callsite()).0 == row)
-    }
-
-    /// One of the ways over this row leaves the scope there, by the `else` of a
-    /// `let`, a `?` or an arm's `continue`: which.
-    pub(super) fn who_leaves(&self, p: &PlaceId, row: usize) -> Option<Case> {
-        if self.tries_on(row) { return Some(Case("When ? returns early, ".into())); }
-        let last = self.scope_rows(p.local).map_or(self.facts.last_line, |r| r.1);
-        let points = |rows: &dyn Fn(usize) -> bool| -> Vec<Location> { self.points.iter().filter(|(r, _)| rows(**r)).flat_map(|(_, l)| l.iter().copied()).collect() };
-        let (above, below) = (points(&|r| r < row).into_iter().map(|l| (l, None)).collect::<Vec<_>>(), points(&|r| r > row && r < last));
-        // (An `else { return }` has no code of its own: the way into it.)
-        let named = points(&|r| r == row).into_iter().flat_map(|l| {
-            let ways = if l == self.body.terminator_loc(l.block) { self.ways_on(l.block).to_vec() } else { vec![] };
-            if ways.len() < 2 { vec![(l, None)] } else { ways.into_iter().map(|b| (l, Some(b.start_location()))).collect() }
-        }).filter(|(l, to)| !below.iter().any(|b| self.slips(to.unwrap_or(*l), *b, &above)))
-            .find_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l)));
-        if !self.guards_on(row).is_empty() { return Some(Case("In this arm, ".into())); }
-        named.map(Case)
     }
 
     /// Nothing from here on comes back to the caller.
