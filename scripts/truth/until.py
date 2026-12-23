@@ -13,14 +13,31 @@ Causes, besides those of `verdict`:
   until   the borrow ends elsewhere, or by another variable's last use
   never   told to end by a new value, but it was never used with this one
 """
+import collections
 import re
+from .claims import names
 from .mir import overlap, prefix, tup
+
+
+JUMP = "the way to this line has just lost it"
 
 
 def keepers(body, loan, at):
     """Variables that keep the loan alive here: {(name or None, local)}."""
     rs = body.flows(body.loans[loan]["region"])
-    return {(body.shown((v, ())), v) for v in body.live_before(True).get(at, ()) if not rs.isdisjoint(body.locals[v]["regions"])}
+    read = body.live_before(True, False).get(at, ())
+    return {(body.shown((v, ())), v) for v in body.live_before(True).get(at, ()) if not rs.isdisjoint(body.locals[v]["regions"]) and (v in read or minds(body, loan, v))}
+
+
+def minds(body, loan, v):
+    """Dropping v needs the borrow. (Dropping a `Vec<&T>` doesn't look at what
+    its references point to: rustc lets the borrow end before.)"""
+    key = ("minds", loan, v)
+    if key not in body._flow:
+        force = body.loans_before()
+        at = [(b, i) for b in body.counted for i, st in enumerate(body.steps(b)) if st["k"] == "drop" and st["p"][0] == v]
+        body._flow[key] = not at or any(loan in force.get(q, ()) for q in at)
+    return body._flow[key]
 
 
 def made_before(body, l, at):
@@ -33,15 +50,17 @@ def told(ks): return ", ".join(sorted({n or "a hidden value" for n, _ in ks})) o
 
 def on_line(body, n, every=False):
     """Points on line n: before and after each of its steps."""
-    out = set()
-    for b in body.real:
-        for i, st in enumerate(body.steps(b)):
-            if st["k"] in ("dead", "drop"):
-                if body.prog.ends_on(body, (b, i), n) and (every or body.sees((b, i))): out.add((b, i))
-                continue
-            r = body.row(st)
-            if r and r[0] <= n <= r[1] and (every or body.sees((b, i))): out.add((b, i))
-    return out
+    if "on_line" not in body._flow:
+        by, ended = collections.defaultdict(set), body.prog.exits(body)
+        for b in body.real:
+            for i, st in enumerate(body.steps(b)):
+                if st["k"] in ("dead", "drop"):
+                    for l in {l for l, _ in ended.get((b, i), ())} or {st["s"][2]}: by[l].add((b, i))
+                    continue
+                r = body.row(st)
+                for l in range(r[0], r[1] + 1) if r else (): by[l].add((b, i))
+        body._flow["on_line"] = dict(by)
+    return {at for at in body._flow["on_line"].get(n, ()) if every or body.sees(at)}
 
 
 def entering(prog, body, n, strict=False):
@@ -52,7 +71,18 @@ def entering(prog, body, n, strict=False):
     for p, r, a, q, s, *_ in prog.pairs(body):
         if s[0] <= n <= s[1] and not (r and r[0] <= n <= r[1]): out.add(q)
         if p and (a in behind or q in behind): out.add(a if strict and a and r[1] < n else p)
-    return {x for x in out if body.sees(x)}
+    # (On the way into a pass: the loop's head, where the pass isn't begun yet.)
+    return {x for x in out if body.sees(x) or body.view is not None and body.way.count and body.tags[x] in ("T", "U") and body.view <= {"F", "L"}}
+
+
+def coming(prog, body, n):
+    """The first steps of line n, on ways the view shows or that lead into them."""
+    come = {q: s for p, r, a, q, s, *_ in prog.pairs(body) if s[0] <= n <= s[1] and not (r and r[0] <= n <= r[1])}
+    come = {q for q, s in come.items() if s == (n, n)} or set(come)      # (not the head of the `for` around it)
+    if body.view is None: return come
+    # ("When c is true, …" at the row of the test itself: from the test on.)
+    from . import fork
+    return {q for q in come if body.tags[q] in body.view} or fork.first_seen(body, come)
 
 
 def read_on(body, local, n):
@@ -67,17 +97,17 @@ def read_on(body, local, n):
     return local in given or any(st["k"] == "assign" and st["to"][0] in given and local in body._uses(st)[0] for b in body.real for st in body.steps(b))
 
 
-def places(st):
+def places(st, mention=True):
     """Places this step reads, borrows or writes into."""
     v = st.get("v") or {}
     out = [o[1] for o in list(v.get("ops", ())) + list(st.get("ops", ())) + [st[f] for f in ("on", "fop") if st.get(f)] if o[0] != "const"]
     if v.get("p"): out.append(v["p"])
-    if st["k"] == "fake" and st.get("why") == "mention": out.append(st["p"])
+    if mention and st["k"] == "fake" and st.get("why") == "mention": out.append(st["p"])
     if st.get("to") and "*" in st["to"][1]: out.append(st["to"])
     return [tup(p) for p in out]
 
 
-def used_again(body, p, starts, value, but=None):
+def used_again(body, p, starts, value, but=None, mention=True):
     """The line where place p is read again from here (`but`: not on this one);
     `value`: before it gets a new one."""
     seen, todo = set(), list(starts)
@@ -89,7 +119,7 @@ def used_again(body, p, starts, value, but=None):
         steps = body.steps(b)
         if i >= len(steps): todo += [(m, 0) for m in body.edges(b)]; continue
         st = steps[i]
-        if any(overlap(q, p) for q in places(st)) and (st["fs"] if st["k"] == "call" else st["s"])[0] != but: return (st["fs"] if st["k"] == "call" else st["s"])[0]
+        if any(overlap(q, p) for q in places(st, mention)) and (st["fs"] if st["k"] == "call" else st["s"])[0] != but: return (st["fs"] if st["k"] == "call" else st["s"])[0]
         if st["k"] in ("dead", "live") and st["l"] == p[0]: continue
         if value and st.get("to") and prefix(tup(st["to"]), p): continue
         todo.append((b, i + 1))
@@ -105,8 +135,8 @@ def written_on(body, ps, n):
     return False
 
 
-def after(body, starts):
-    """Every point a program can reach from these, in steps."""
+def after(body, starts, round=True):
+    """Every point a program can reach from these, in steps (round: also on the next pass of a loop)."""
     seen, todo = set(), list(starts)
     while todo:
         at = todo.pop()
@@ -114,7 +144,7 @@ def after(body, starts):
         seen.add(at)
         b, i = at
         if i < len(body.steps(b)): todo.append((b, i + 1))
-        else: todo += [(m, 0) for m in body.edges(b)]
+        else: todo += [(m, 0) for m in body.edges(b) if round or (b, m) not in body.back]
     return seen
 
 
@@ -123,7 +153,10 @@ def on_jump(prog, body, loan, n):
     force = body.loans_before()
     past = body.view is not None and "Y" not in body.view and any(prog.src.clean.count("\n", 0, z - 1) + 1 == n for _, z in body.way.yes)      # (past a body, also an empty one)
     jumped = lambda a: past or any(re.search(r"\w", l) for l in prog.src.clean.split("\n")[a:n - 1])      # (rows with code between: else the borrow just ended one row up)
-    return any(p and r[1] < n <= s[0] and jumped(r[1]) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in prog.pairs(body))
+    pairs = prog.pairs(body)
+    # (`if c {⏎ r = &t;`: c's row keeps it for the other way, this way loses it.)
+    kept = {r[1] for p, r, _, q, s, *_ in pairs if p and s[0] > r[1] and loan in force.get(q, ())}
+    return any(p and r[1] < n <= s[0] and (jumped(r[1]) or r[1] in kept) and body.sees(q) and any(loan in force.get(x, ()) for x in on_line(body, r[1], body.view is not None and body.way.loop)) and loan not in force.get(q, ()) for p, r, a, q, s, *_ in pairs)
 
 
 def part_of(body, v, roots):
@@ -154,9 +187,15 @@ def ends(J, A, loans_of, behind_shared, c, body, line):
 
 def ends_plain(J, A, loans_of, behind_shared, c, body, line):
     Answer, OK, NO, OPEN = A
-    from .claims import names
     how = c.k["how"]
     points, split = J.p.points(body, line)
+    if body.view is None and re.search(r"=>\s*\{?\s*return\b", J.p.src.clean.split("\n")[line - 1]):
+        # (`Ready(x) => return x,`: the only way over this row leaves the function.)
+        points = [(b, i + 1) for b in sorted(body.real) for i, st in enumerate(body.steps(b)) if st["s"][0] == st["s"][2] == line and st.get("to") and st["to"][0] == 0 and i + 1 < len(body.steps(b))] or points
+    if not points and c.k["why"] == "gone":
+        # (`} else {`: all this row has on this way is the end of a scope.)
+        drops = [(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] in ("dead", "drop") and body.prog.ends_on(body, (b, i), line) and body.sees((b, i))]
+        points = [q for b, i in drops for q in ([(b, i + 1)] if i + 1 < len(body.steps(b)) else [(m, 0) for m in body.edges(b)])]
     if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
     force = body.loans_before()
     come = entering(J.p, body, line, c.k.get("strict"))
@@ -174,15 +213,20 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
             again = [used_again(body, p, [at], c.k["why"] == "value", inside) for at in points for p in ps]
             if c.k["why"] == "value" and written_on(body, ps, line):
                 # ("with this value": the one it has before this line gives it another)
-                first = {q for p, r, a, q, s, *_ in J.p.pairs(body) if s[0] <= line <= s[1] and not (r and r[0] <= line <= r[1]) and body.sees(q)}
+                first = coming(J.p, body, line)
                 again = [used_again(body, p, first, True, line) for p in ps]
             if again and all(again): return Answer(NO, f"{h} is used again on L{again[0]}", cause="kept")
+    note = ""
     for x in names(c.k["x"]):
         ps, why = J.p.find(body, x, line)
         if not ps: return Answer(OPEN, why)
         of = loans_of(body, ps, how)
         ls = {l for at in here for l in force.get(at, ()) if l in of}
         ls |= {l for l in of if any(q in here for q in body.spots[l])}
+        if c.k["why"] == "value" and own and written_on(body, own, line):
+            # (`r = &t;` where r pointed to t before: the borrow of the old value ends, whatever the new one borrows.)
+            before = {l for l in ls if any(l in force.get(at, ()) and not made_before(body, l, at) for at in here)} - {l for l in ls if all(body.steps(q[0])[q[1]]["s"][0] == line for q in body.spots[l])}
+            if before or any(on_jump(J.p, body, l, line) for l in of): ls = before
         if c.k["why"] == "old":
             start = min([a[0] for a, _, k in body.lets if k == line], default=line)
             # (Rustc writes the drop of the old value where the statement begins.)
@@ -203,6 +247,7 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
                     if not any(n == h and lo <= line <= hi for n, _, _, (lo, hi), _ in body.names) and " from L" not in h:
                         return Answer(NO, f"on the way to L{line} there is no {h}: it never holds the borrow of {x} there", cause="paths")
                     if not any(v in hs for l in of for at in force if l in force[at] for _, v in keepers(body, l, at)): return Answer(OPEN, f"{h} doesn't keep this borrow")
+                note = JUMP
                 continue
             return Answer(NO, f"no borrow of {x} is in force on L{line}: it ended before", cause="until")
         if c.k["why"] == "new" and not any(l in force.get(at, ()) for l in ls for at in come if not made_before(body, l, at)):
@@ -234,17 +279,20 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
             who = {k for at in points if l in force.get(at, ()) for k in keepers(body, l, at)}
             if not any(n for n, _ in who): return Answer(OPEN, "a hidden value still keeps the borrow: it ends with the statement")
             return Answer(NO, f"behind L{line} the borrow of {x} is still in force: {told(who)} keeps it", cause="kept")
-    return Answer(OK)
+    return Answer(OK, note)
 
 
 def lasts(J, A, c, body, line, right):
     """The end a text gives for the loans `right`, made on this line."""
     Answer, OK, NO, OPEN = A
-    until = c.k.get("until") or ""
+    end, k = c.k.get("end"), c.k.get("end_line")
     force = body.loans_before()
-    m = re.search(r"until (.+?)’s last use on L(\d+)", until)
-    if m:
-        h, k = m[1], int(m[2])
+    if end == "use" and len(names(c.k["end_of"])) > 1:
+        # ("until a and b's last use on L9": each of them.)
+        got = [lasts(J, A, type(c)(c.kind, c.form, c.sentence, (), **{**c.k, "end_of": h}), body, line, right) for h in names(c.k["end_of"])]
+        return next((a for a in got if a.v == OK), got[0])
+    if end == "use":
+        h = c.k["end_of"]
         ps, why = J.p.find(body, h, k)
         if not ps:
             m = re.match(r"[A-Za-z_]\w*", h)
@@ -288,9 +336,8 @@ def lasts(J, A, c, body, line, right):
             if not any(n for n, _ in who): return Answer(OPEN, "a hidden value still keeps the borrow: it ends with the statement")
             return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
         return Answer(OK)
-    m = re.search(r"until (.+?) gets a new value on L(\d+)", until)
-    if m:
-        h, k = m[1], int(m[2])
+    if end == "new":
+        h = c.k["end_of"]
         ps, why = J.p.find(body, h, k)
         if not ps: return Answer(OPEN, why)
         if not written_on(body, ps, k): return Answer(NO, f"{h} gets no new value on L{k}", cause="until")
@@ -300,12 +347,21 @@ def lasts(J, A, c, body, line, right):
             who = {q for l in still for at in points for q in keepers(body, l, at)}
             if any(n for n, _ in who): return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
         return Answer(OK)
-    m = re.search(r"for as long as (.+?) uses it", until)
-    if m:
-        h = m[1]
-        ps, why = J.p.find(body, h, line)
-        if not ps: return Answer(OPEN, why)
-        same = {p[0] for p in ps} | {q[0] for n, q, *_ in body.names if n == h}
+    if end in ("line", "drop"):
+        # Over on this line: it was there until then, and isn't behind it.
+        on = {l for l in right if any(l in force.get(at, ()) for at in entering(J.p, body, k) | on_line(body, k))}
+        if not on: return Answer(NO, f"on L{k} this borrow is over already", cause="until")
+        points = J.p.points(body, k)[0]
+        if points and all(any(l in force.get(at, ()) for l in on) for at in points):
+            who = {q for l in on for at in points if l in force.get(at, ()) for q in keepers(body, l, at)}
+            if any(n for n, _ in who): return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
+        return Answer(OK)
+    if end == "used":
+        h, same = c.k["end_of"], set()
+        for x in names(h):
+            ps, why = J.p.find(body, x, line)
+            if not ps: return Answer(OPEN, why)
+            same |= {p[0] for p in ps} | {q[0] for n, q, *_ in body.names if n == x}
         for l in right:
             has = [at for at in force if l in force[at] and any(v in same for _, v in keepers(body, l, at))]
             for at in sorted(after(body, [q for q in body.spots[l] if body.sees(q)])):
@@ -323,7 +379,6 @@ def lasts(J, A, c, body, line, right):
 
 def ended(J, A, loans_of, behind_shared, c, body, line):
     """"s isn't borrowed any more after this"."""
-    from .claims import names
     Answer, OK, NO, OPEN = A
     points, _ = J.p.points(body, line)
     if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
@@ -345,24 +400,23 @@ def ended(J, A, loans_of, behind_shared, c, body, line):
 
 def stretches(J, A, loans_of, behind_shared, c, body, line):
     """"The borrow lasts until h's last use on L9", "r may come from s, so this borrow goes on …"."""
-    from .claims import names
     Answer, OK, NO, OPEN = A
     src, dst = c.k.get("mark", (None, None))
     points, _ = J.p.points(body, line)
     # ("f borrows b immutably for x.v. The borrow lasts until …": the one just told.)
     src = c.k.get("of_x", src)
     # ("v.items may come from a, so this borrow goes on": the borrow of a.)
-    if c.k.get("of") and src not in names_of(c.k["of"]) and any(J.p.find(body, x, line)[0] and loans_of(body, J.p.find(body, x, line)[0]) for x in names_of(c.k["of"])): src = c.k["of"]
+    if c.k.get("of") and src not in names(c.k["of"]) and any(J.p.find(body, x, line)[0] and loans_of(body, J.p.find(body, x, line)[0]) for x in names(c.k["of"])): src = c.k["of"]
     ps = [p for x in names(src) for p in J.p.find(body, x, line)[0]] if src else []
     if not points or not ps: return Answer(OPEN, "which borrow is meant isn't clear")
     force = body.loans_before()
     right = {l for l in loans_of(body, ps) if any(body.sees(q) and J.spans(body, q, line) for q in body.spots[l]) or any(l in force.get(at, ()) for at in points)}
     if c.k.get("h"):
-        a = J.targets(body, c.k["h"], names_of(c.k["of"]), None, line, points, False)
+        a = J.targets(body, c.k["h"], names(c.k["of"]), None, line, points, False)
         if a.v == NO:
             of, _ = J.p.find(body, c.k["h"], line)
             to = {r for p in of or [] for r in body.locals[p[0]]["regions"]}
-            for x in names_of(c.k["of"]):
+            for x in names(c.k["of"]):
                 xs = [p for p in J.p.find(body, x, line)[0] or [] if p[1][:1] == ("*",) and behind_shared(body, [p])]
                 if xs and any(not body.flows(r).isdisjoint(to) for p in xs for r in body.locals[p[0]]["regions"]): return Answer(OK)
         if a.v == NO: return a
@@ -386,6 +440,7 @@ def keeps(J, A, loans_of, behind_shared, c, body, line):
     # (`n if let Some(w) = words.last() => …`: a pattern in an arm's guard.)
     pats += [(x, g[1]) for x in fork.tests(src) if x.kind == "match" for a in x.arms if a[2] and row(a[2][0]) <= line <= row(a[2][1] - 1) for g in re.finditer(r"\blet\b([^=]*)=(?!=)", src.text[a[2][0]:a[2][1]])]
     pats = [(x, p) for x, p in pats if re.search(rf"\b{name}\b", p)]
+    if not pats and re.search(r"\bmatches!", J.p.src.rows[line - 1]): return Answer(OPEN, "a macro's pattern")
     if not pats: return Answer(NO, f"no pattern tested here binds {h}", cause="holder")
     ps = sorted({q for x, _ in pats for n, q, d, *_ in body.names if n == name and row(x.at) <= d <= row(x.end - 1)}) or J.p.find(body, h, line)[0]
     if not ps: return Answer(OPEN, f"no variable {h} in rustc's code")
@@ -400,7 +455,3 @@ def keeps(J, A, loans_of, behind_shared, c, body, line):
     if not mine & lent and not any(J.spans(body, q, line) for l in mine for q in body.spots[l]): return Answer(OPEN, f"what {h} holds is borrowed on another line")
     return Answer(OK)
 
-
-def names_of(s):
-    from .claims import names
-    return names(s)

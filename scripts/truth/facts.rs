@@ -130,7 +130,12 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                         ("closure".into(), (0..ops.len()).map(|i| format!(".{i}")).collect()),
                     _ => (String::new(), (0..ops.len()).map(|i| format!(".{i}")).collect()),
                 };
-                format!("{{\"r\":\"agg\",\"what\":{},\"fields\":{},\"ops\":{}}}", q(&what), list(names, |n| q(&n)), list(ops.iter(), |o| self.operand(o)))
+                // (Which closure it is: its body is dumped under this name.)
+                let def = match &**k {
+                    AggregateKind::Closure(d, _) | AggregateKind::Coroutine(d, _) | AggregateKind::CoroutineClosure(d, _) => format!(",\"def\":{}", q(&self.tcx.def_path_str(*d))),
+                    _ => String::new(),
+                };
+                format!("{{\"r\":\"agg\"{def},\"what\":{},\"fields\":{},\"ops\":{}}}", q(&what), list(names, |n| q(&n)), list(ops.iter(), |o| self.operand(o)))
             }
             other => format!("{{\"r\":\"other\",\"text\":{},\"ops\":[]}}", q(&format!("{other:?}"))),
         }

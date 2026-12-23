@@ -647,9 +647,7 @@ const App: React.FC = () => {
   // The program the shown panels were rendered from (names the figure in
   // the usage log; unused when telemetry is off).
   const [renderedCode, setRenderedCode] = useState<string | null>(null);
-  // What the server says is missing from this figure (its tooltips).
-  const [warnings, setWarnings] = useState<string[]>([]);
-  // What it says the figure leaves out by design.
+  // What the server says this figure leaves out.
   const [notes, setNotes] = useState<string[]>([]);
 
   // Persisted user examples + the current selection. Both hydrated
@@ -799,7 +797,6 @@ const App: React.FC = () => {
       if (inflightRef.current !== controller) return;
       setCodeSvg(cached.code_panel);
       setTimelineSvg(cached.timeline_panel);
-      setWarnings([]);
       setNotes(cached.notes ?? []);
       setRenderedCode(code);
       setErr(false);
@@ -823,22 +820,17 @@ const App: React.FC = () => {
       if (response.status === 200) {
         setCodeSvg(response.data.code_panel);
         setTimelineSvg(response.data.timeline_panel);
-        const warned: string[] = response.data.warnings ?? [];
-        setWarnings(warned);
         setNotes(response.data.notes ?? []);
         setRenderedCode(code);
         setErr(false);
         // Memoize so a re-run of the same snippet is instant. Fire-
         // and-forget — a localStorage write failure here doesn't
-        // affect the rendering the user is about to see. An incomplete
-        // figure isn't kept: the cache holds no warnings.
-        if (warned.length === 0) {
-          void cachePut(code, {
-            code_panel: response.data.code_panel,
-            timeline_panel: response.data.timeline_panel,
-            notes: response.data.notes,
-          });
-        }
+        // affect the rendering the user is about to see.
+        void cachePut(code, {
+          code_panel: response.data.code_panel,
+          timeline_panel: response.data.timeline_panel,
+          notes: response.data.notes,
+        });
       } else {
         console.error('Error:', response.statusText);
         setError(String(response.data));
@@ -1233,14 +1225,9 @@ const App: React.FC = () => {
           {isErr && error ? (
             <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
           ) : (
-            <div className="viz-content">
-              {warnings.map(w => (
-                <p key={w} className="viz-warning" role="status">
-                  <b>Warning:</b> {w}
-                </p>
-              ))}
+            <div className="viz-content" role="group" aria-label="Visualization">
               {notes.map(n => (
-                <p key={n} className="viz-warning" role="status">
+                <p key={n} className="viz-note" role="status">
                   <b>Note:</b> {n}
                 </p>
               ))}

@@ -56,7 +56,7 @@ fn every_use_in_a_user_macro_is_stated() {
     for (rules, body, line, uses) in DRAWN {
         let src = format!("macro_rules! act {{ {rules} }}\nfn main() {{\n{body}\n}}\n");
         let rv = render(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-        assert!(rv.warnings().is_empty(), "{src}\n{:?}", rv.warnings());
+        assert!(!rv.notes().iter().any(|n| n.contains("isn't complete")), "{src}\n{:?}", rv.notes());
         let page = page_of(&rv);
         for (var, fact) in *uses {
             assert!(states(&page, &format!("{var}@L{line}:dot"), fact), "{src}\n{var} on L{line} doesn't say {fact:?}");

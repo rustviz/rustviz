@@ -614,9 +614,8 @@ code {
   max-width: 60ch;
 }
 
-/* What the figure lacks: its tooltips, or a part RustViz doesn't draw
-   (`warnings` and `notes` from /submit-code). */
-.viz-warning {
+/* What the figure leaves out (`notes` from /submit-code). */
+.viz-note {
   margin: 12px 24px 0;
   max-width: 80ch;
   font-size: 14px;

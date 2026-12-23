@@ -46,11 +46,12 @@ function inspect(timeline, code) {
         for (const a of [.2, .5, .8, .05, .95]) for (const b of [.2, .5, .8, .05, .95]) yield [r.left + r.width * a, r.top + r.height * b];
     }
 
+    const shared = textsOfOneSpot(right.querySelectorAll('.tooltip-trigger'));
     const found = [];
     let texts = 0;
     for (const mark of right.querySelectorAll('.tooltip-trigger')) {
         const text = mark.getAttribute('data-tooltip-text');
-        if (!text) continue;
+        if (!text) { found.push(['a trigger without a text', name(mark), '']); continue; }
         texts++;
         let at = null, over = null;
         for (const [x, y] of spots(mark)) {
@@ -58,9 +59,18 @@ function inspect(timeline, code) {
             if (hit === mark) { at = {target, clientX: x, clientY: y, bubbles: true}; break; }
             over = hit || over;
         }
-        if (!at) { found.push(['covered', name(mark), name(over)]); continue; }
+        if (!at) {
+            // Another mark on the very spot may say it too.
+            over?.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+            const says = tip.textContent;
+            over?.dispatchEvent(new MouseEvent('mouseleave'));
+            if (!read(text).split(/(?<=\.) /).every(s => says.includes(s))) found.push(['covered', name(mark), name(over)]);
+            continue;
+        }
         at.target.dispatchEvent(new MouseEvent('mousemove', at));
-        if (tip.textContent !== read(text)) found.push(['another text', name(mark), tip.textContent]);
+        // (On one spot with others it says theirs as well.)
+        const says = shared.get(mark) || text;
+        if (tip.textContent !== read(says) || !read(text).split(/(?<=\.) /).every(s => read(says).includes(s))) found.push(['another text', name(mark), tip.textContent]);
         // (`mouseenter` doesn't bubble: it is the mark's own.)
         mark.dispatchEvent(new MouseEvent('mouseenter', {...at, bubbles: false}));
         const lines = [...left.querySelectorAll('.emph')].map(l => lineAt.get(+l.getAttribute('y1')));
@@ -83,6 +93,9 @@ const files = readdirSync(pages).filter(f => /\.(json|z)$/.test(f)).sort().filte
 let texts = 0;
 const all = [];
 await withViewer(helpers, inspect, async evaluate => {
+    // At the right edge the box goes to the left of the pointer, as far off.
+    const gap = await evaluate('(() => { const x = document.documentElement.clientWidth - 50; return x - 200 - placeTooltip({offsetWidth: 200, offsetHeight: 20}, {x, y: 100}).x; })()');
+    if (gap !== 12) all.push(['-', 'box beside the pointer', gap + 'px off'].join('\t'));
     for (const f of files) {
         const raw = readFileSync(join(pages, f));
         const page = JSON.parse(f.endsWith('.z') ? inflateSync(raw) : raw);

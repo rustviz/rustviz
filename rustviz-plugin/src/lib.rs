@@ -48,6 +48,7 @@ pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
+mod used_mut;
 mod account;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
@@ -140,6 +141,11 @@ impl RustcPlugin for RVPlugin {
       .split(' ')
       .map(|s| s.to_owned()),
     );
+    // Said twice on purpose. A project's incremental cache can be from an
+    // earlier plugin, for which `shallow_lint_levels_on` had another result
+    // (`used_mut::levels`): rustc takes that for a bug of its own and stops.
+    // It leaves a cache alone that was made with other lint flags.
+    compiler_args.extend(["--allow", "warnings"].map(str::to_owned));
     // rustc exposes region membership only in the NLL dump. Use a
     // private directory for this invocation, removed on drop.
     let dump = tempfile::tempdir().ok();

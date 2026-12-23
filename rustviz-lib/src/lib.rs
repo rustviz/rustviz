@@ -142,8 +142,9 @@ pub const HELPERS_JS: &str = include_str!("helpers.js");
 /// has it: what the tests of those who show a figure ask for.
 #[doc(hidden)]
 pub fn mark_text<'a>(timeline: &'a str, id: &str) -> Option<&'a str> {
-    let tag = timeline[..timeline.find(&format!("data-rv-id=\"{id}\""))?].rfind('<')?;
-    let text = timeline[tag..].split_once("data-tooltip-text=\"")?.1;
+    // (The text stands before the id. A mark that says nothing has none.)
+    let before = &timeline[..timeline.find(&format!("data-rv-id=\"{id}\""))?];
+    let text = before[before.rfind('<')?..].split_once("data-tooltip-text=\"")?.1;
     text.split('"').next().filter(|t| !t.is_empty())
 }
 
@@ -172,6 +173,8 @@ pub enum ErrorKind {
     /// The program compiles but uses something the plugin can't handle
     /// yet (the plugin panicked). A RustViz limitation or bug.
     Unsupported,
+    /// The program is drawn, but its page is larger than the runner passes on.
+    TooLarge,
     /// The compile didn't finish within the runner's time limit.
     Timeout,
     /// The sandbox / runner couldn't be started or is misconfigured.
@@ -186,6 +189,7 @@ impl ErrorKind {
         match self {
             ErrorKind::DoesNotCompile => "does-not-compile",
             ErrorKind::Unsupported => "unsupported",
+            ErrorKind::TooLarge => "too-large",
             ErrorKind::Timeout => "timeout",
             ErrorKind::SandboxUnavailable => "sandbox-unavailable",
             ErrorKind::Other => "other",
@@ -225,6 +229,8 @@ pub enum RvError {
     /// The plugin can't visualize this program; `message` is a full,
     /// student-readable sentence (without [`UNSUPPORTED_PREFIX`]).
     Unsupported { message: String },
+    /// The page has more than `MAX_STREAM_BYTES` (`docker` and `sandbox` only).
+    TooLarge,
     /// The runner's time limit was hit.
     Timeout,
     /// The sandbox or runner couldn't be launched.
@@ -242,6 +248,7 @@ impl RvError {
         match self {
             RvError::DoesNotCompile { .. } => ErrorKind::DoesNotCompile,
             RvError::Unsupported { .. } => ErrorKind::Unsupported,
+            RvError::TooLarge => ErrorKind::TooLarge,
             RvError::Timeout => ErrorKind::Timeout,
             RvError::SandboxUnavailable(_) | RvError::BadConfig(_) => {
                 ErrorKind::SandboxUnavailable
@@ -260,6 +267,13 @@ impl fmt::Display for RvError {
             RvError::Unsupported { message } => write!(f, "{}", message),
             RvError::FsError(msg) => write!(f, "File system error: {}", msg),
             RvError::PluginError(msg) => write!(f, "{}", msg),
+            RvError::TooLarge => write!(
+                f,
+                "The figure of this program is too large to show (over {} MB). Your program compiles; \
+                 try fewer functions at a time, or put `// rustviz: skip` at the end of the `fn` line \
+                 of those you don't need drawn.",
+                MAX_STREAM_BYTES >> 20
+            ),
             RvError::Timeout => write!(f, "Visualization timed out"),
             RvError::SandboxUnavailable(msg) => write!(f, "Sandbox unavailable: {}", msg),
             RvError::BadConfig(msg) => write!(f, "Invalid runner configuration: {}", msg),
@@ -442,10 +456,10 @@ pub struct Rustviz {
     code_panel: String,
     timeline_panel: String,
     height: i32,
+    description: String,
     facts: Option<serde_json::Value>,
     claims: Option<serde_json::Value>,
     checks: Option<serde_json::Value>,
-    warnings: Vec<String>,
     notes: Vec<String>,
 }
 
@@ -494,6 +508,13 @@ impl Rustviz {
         self.timeline_panel.clone()
     }
 
+    /// What the figure shows, in one sentence: its name for a screen reader.
+    /// The timeline panel's root has it as its `aria-label`; give it to an
+    /// element that embeds the panel as a file.
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
     /// Height in pixels needed to render both panels without
     /// clipping. The two panels share this height; pass it to your
     /// container element when laying them out side by side.
@@ -518,16 +539,10 @@ impl Rustviz {
         self.checks.take()
     }
 
-    /// Sentences whoever reads this figure should see: a panel has no
-    /// tooltips, because their text couldn't be checked. Empty for a good
-    /// render. Show them; the figure alone doesn't say that text is missing.
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
-    }
-
-    /// Sentences saying what this figure leaves out by design (the inside of
-    /// async code). The figure is as good as RustViz makes it; show them so
-    /// that nobody looks for the missing part.
+    /// Sentences for whoever reads this figure: what it leaves out by design
+    /// (the inside of async code), a function RustViz couldn't draw, marks it
+    /// has no explanation for. Show them; the figure alone doesn't say that
+    /// something is missing.
     pub fn notes(&self) -> &[String] {
         &self.notes
     }
@@ -605,17 +620,21 @@ fn run_sandbox(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
 /// timeout kills the plugin.
 const RUNNER_TIMEOUT_SENTINEL: &str = "rustviz-runner: compile timed out";
 
-/// Cap on how much of each child stream we keep. The largest curated
-/// example renders to ~30 KiB; anything beyond a few MiB is pathological.
-/// Excess output is drained (so the child never blocks on a full pipe)
-/// and discarded.
-const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
+/// Cap on how much of each child stream we keep; a page over it is
+/// [`RvError::TooLarge`]. Measured on 4,391 programs: half of the pages have
+/// up to 61 KB, 99 % up to 0.4 MB, the largest 5 MB. A function whose figure
+/// would be much larger is left out by the plugin (its `MAX_CELLS`), so the
+/// largest page made on purpose from the 16 KiB the playground accepts has
+/// 13 MB. (Cloud Run passes on 32 MiB.) Excess output is drained, so the
+/// child never blocks on a full pipe, and discarded.
+const MAX_STREAM_BYTES: usize = 24 * 1024 * 1024;
 
 /// Read `r` to EOF on a background thread, keeping at most
-/// `MAX_STREAM_BYTES`.
-fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>> {
+/// `MAX_STREAM_BYTES`; and whether that was all.
+fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<(Vec<u8>, bool)> {
     thread::spawn(move || {
         let mut kept = Vec::new();
+        let mut whole = true;
         let mut buf = [0u8; 16 * 1024];
         loop {
             match r.read(&mut buf) {
@@ -623,10 +642,11 @@ fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8
                 Ok(n) => {
                     let room = MAX_STREAM_BYTES.saturating_sub(kept.len());
                     kept.extend_from_slice(&buf[..n.min(room)]);
+                    whole &= n <= room;
                 }
             }
         }
-        kept
+        (kept, whole)
     })
 }
 
@@ -685,8 +705,8 @@ fn run_with_deadline(
         thread::sleep(Duration::from_millis(20));
     };
     let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
+    let (stdout, whole) = out.join().unwrap_or_default();
+    let (stderr, _) = err.join().unwrap_or_default();
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr).to_string();
         // rv-runner's own `timeout` fired before ours. Launchers that pass
@@ -696,6 +716,9 @@ fn run_with_deadline(
             return Err(Box::new(RvError::Timeout));
         }
         return Err(Box::new(classify_failure(&stderr)));
+    }
+    if !whole {
+        return Err(Box::new(RvError::TooLarge));
     }
     Ok(stdout)
 }
@@ -835,9 +858,35 @@ struct PluginOutput {
     #[serde(default)]
     checks: Option<serde_json::Value>,
     #[serde(default)]
-    warnings: Vec<String>,
-    #[serde(default)]
     notes: Vec<String>,
+}
+
+/// One sentence on what the two panels show: the variables, each name once, and
+/// how much code there is.
+fn describe(code: &str, timeline: &str) -> String {
+    const NAMED: usize = 8;
+    let mut all: Vec<String> = Vec::new();
+    for (at, _) in timeline.match_indices("data-rv-kind=\"header\"") {
+        let tag = &timeline[timeline[..at].rfind('<').unwrap_or(at)..];
+        // (The last attribute's quote ends the tag: a `>` can stand in a value.)
+        let tag = &tag[..tag.find("\">").map_or(tag.len(), |end| end + 1)];
+        let value = |name: &str| tag.split_once(name)?.1.split('"').next();
+        let Some(name) = value(" data-rv-label=\"").or_else(|| value(" data-rv-var=\"")) else { continue };
+        let name = name.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    let more = all.len().saturating_sub(NAMED);
+    let rest = (more > 0).then(|| format!("{more} more"));
+    let names: Vec<String> = all.into_iter().take(NAMED).chain(rest).collect();
+    let of = match &names[..] {
+        [] => String::new(),
+        [one] => format!(" for the variable {one}"),
+        [first @ .., last] => format!(" for the variables {} and {last}", first.join(", ")),
+    };
+    let lines = code.matches("data-rv-kind=\"code_line\"").count();
+    format!("Timeline of ownership and borrowing{of}, beside {lines} line{} of Rust code.", if lines == 1 { "" } else { "s" })
 }
 
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
@@ -855,14 +904,16 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
              or `cargo install --locked --force --path rustviz-plugin`)"
         ))
     })?;
+    let description = describe(&out.code_panel, &out.timeline_panel);
+    let name = description.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
     Ok(Rustviz {
         code_panel: out.code_panel,
-        timeline_panel: out.timeline_panel,
+        timeline_panel: out.timeline_panel.replacen("<svg", &format!("<svg role=\"img\" aria-label=\"{name}\""), 1),
+        description,
         height: out.height,
         facts: out.facts,
         claims: out.claims,
         checks: out.checks,
-        warnings: out.warnings,
         notes: out.notes,
     })
 }
@@ -884,7 +935,8 @@ mod tests {
         );
         let rv = parse_output(out.as_bytes()).expect("parse");
         assert_eq!(rv.code_panel, code);
-        assert_eq!(rv.timeline_panel, timeline);
+        // (It gets its name.)
+        assert_eq!(rv.timeline_panel, timeline.replacen("<svg", &format!("<svg role=\"img\" aria-label=\"{}\"", rv.description()), 1));
         assert_eq!(rv.height, 42);
     }
 
@@ -1201,6 +1253,21 @@ mod tests {
         ] {
             assert_eq!(rewrite_crate_paths(input), want, "input {:?}", input);
         }
+    }
+
+    /// A page over the limit is no broken installation.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_over_the_limit_says_so() {
+        let run = |bytes: usize| {
+            let mut cmd = Command::new("head");
+            cmd.args(["-c", &bytes.to_string(), "/dev/zero"]);
+            run_with_deadline(cmd, "", "head").map(|page| page.len())
+        };
+        assert_eq!(run(MAX_STREAM_BYTES).unwrap(), MAX_STREAM_BYTES);
+        let e = run(MAX_STREAM_BYTES + 1).unwrap_err();
+        assert_eq!(error_kind(e.as_ref()).as_str(), "too-large");
+        assert!(e.to_string().contains("too large") && !e.to_string().contains("nstall"), "{e}");
     }
 
     #[test]

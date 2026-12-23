@@ -225,6 +225,7 @@ export function classifyOutcome(o: RunOutcome): string {
   if (o.status === 429) return 'rate_limited';
   if (o.errorKind === 'does-not-compile') return 'compile_error';
   if (o.errorKind === 'unsupported') return crashLocation(o.message ?? '') ? 'crash' : 'refused';
+  if (o.errorKind === 'too-large') return 'refused';
   if (o.errorKind === 'timeout' || o.status === 504) return 'timeout';
   return 'server_error';
 }

@@ -3,8 +3,8 @@ with --emit=metadata and reads the error codes at that very line.
 
 `answers`: many questions in one compile. Each gets a copy of the whole program
 in a module of its own, with this one line in it, so no answer can touch another.
-`ask` and `who` do the same one program at a time (TRUTH_ONE_BY_ONE=1): slow,
-and there to prove that both ways say the same."""
+`alone` compiles one program for one question (TRUTH_ONE_BY_ONE=1: all of them):
+slow, and there to prove that both ways say the same."""
 import bisect, collections, json, os, re, subprocess
 from pathlib import Path
 
@@ -29,91 +29,12 @@ def has_main(text):
     return re.search(r"^(pub )?(async )?fn main\b", text, re.M) is not None
 
 
-def ask(text, questions, work, stats):
-    """questions: {(line, root, use)}. Answers {question: set of codes, or None
-    if it can't be asked there}. An empty set: rustc accepts the use.
-
-    A shared compile can only add errors (a use of `r` further down keeps its
-    borrow alive), so every "it is borrowed" is asked again on its own."""
-    out = together(text, questions, work, stats, False)
-    again = [q for q, c in out.items() if c and c & LENT]
-    if len(questions) > 1: out.update(together(text, again, work, stats, True))
-    return out
-
-
-def together(text, questions, work, stats, alone):
-    out, batches = {}, []
-    for q in sorted(questions):
-        for b in batches:
-            if not alone and all(o[1] != q[1] for o in b): b.append(q); break
-        else: batches.append([q])
-    lines = text.split("\n")
-    for b in batches:
-        for _ in range(4):
-            if not b: break
-            at, new, n = {}, [], 0
-            by = collections.defaultdict(list)
-            for q in b: by[q[0]].append(q)
-            for i, l in enumerate(lines, 1):
-                new.append(l); n += 1
-                for q in by.get(i, ()): new.append(q[2]); n += 1; at[n] = q
-            f = work / "q.rs"
-            f.write_text("\n".join(new))
-            r = subprocess.run([str(home() / "bin/rustc"), *args(text), "--emit=metadata", "--error-format=json", "-o", str(work / "q.rmeta"), str(f)],
-                               capture_output=True, text=True)
-            stats["compiles"] += 1
-            codes, early, stray = collections.defaultdict(set), set(), False
-            for l in r.stderr.split("\n"):
-                if not l.startswith("{"): continue
-                m = json.loads(l)
-                if m.get("level") != "error" or not m["spans"]: continue
-                code = (m.get("code") or {}).get("code") or "syntax"
-                rows = {s["line_start"] for s in m["spans"] if s["is_primary"]}
-                if code in OWN:
-                    for x in rows: codes[x].add(code)
-                else:
-                    hit = [at[x] for x in at if any(s["line_start"] <= x <= s["line_end"] for s in m["spans"])]
-                    early |= set(hit); stray |= not hit
-            if early or stray:
-                # rustc stopped before it checked any borrow.
-                drop = early if early else set(b)
-                for q in drop: out[q] = None
-                b = [q for q in b if q not in drop]
-                continue
-            for x, q in at.items(): out[q] = codes.get(x, set())
-            break
-        else:
-            for q in b: out[q] = None
-    return out
-
-
-def who(text, line, use, work, stats):
-    """The use that keeps a borrow alive, in rustc's words: ("accepted",),
-    ("kept", source text of the later use), or None."""
-    lines = text.split("\n")
-    lines.insert(line, use)
-    f = work / "w.rs"
-    f.write_text("\n".join(lines))
-    r = subprocess.run([str(home() / "bin/rustc"), *args(text), "--emit=metadata", "--error-format=json", "-o", str(work / "w.rmeta"), str(f)], capture_output=True, text=True)
-    stats["compiles"] += 1
-    ms = [json.loads(l) for l in r.stderr.split("\n") if l.startswith("{")]
-    ms = [m for m in ms if m.get("level") == "error" and m["spans"]]
-    here = [m for m in ms if any(s["is_primary"] and s["line_start"] == line + 1 for s in m["spans"]) and (m.get("code") or {}).get("code") in LENT]
-    for m in here:
-        for s in m["spans"]:
-            if "later used" in (s["label"] or "") or "might be used here" in (s["label"] or ""):
-                t = s["text"][0]
-                return "kept", t["text"][t["highlight_start"] - 1:t["highlight_end"] - 1]
-    return None if here or any((m.get("code") or {}).get("code") not in OWN for m in ms) else ("accepted",)
-
-
 MOST = 12000      # lines in one compile
 
 
 def answers(text, questions, work, stats):
-    """{(line, use): [codes or None if it can't be asked there, who]}, `who` as
-    from `who` below."""
-    if re.search(r"\bcrate::|#!\[(?!allow|warn)", text):      # (a path from the crate's root means something else in a module)
+    """{(line, use): [codes, who, others]}, see `told`."""
+    if os.environ.get("TRUTH_ONE_BY_ONE") or re.search(r"\bcrate::|#!\[(?!allow|warn)", text):      # (a path from the crate's root means something else in a module)
         return {q: alone(text, *q, work, stats) for q in sorted(questions)}
     lines, out, todo = text.split("\n"), {}, sorted(questions)
     size = max(1, MOST // (len(lines) + 2))
@@ -134,9 +55,20 @@ def compiled(source, name, work, stats, lib):
 def code(m): return (m.get("code") or {}).get("code") or "syntax"
 
 
-def told(errors, row):
-    """[codes, who] of the line `row` from the errors of its own program."""
-    if any(code(m) not in OWN for m in errors): return [None, None]
+def at(s):
+    """A span in this very file: for one inside a macro of the library, where the program calls it."""
+    x = s
+    while x and not x["file_name"].endswith(("/q.rs", "/w.rs")): x = (x.get("expansion") or {}).get("span")
+    return dict(s, line_start=x["line_start"], text=s["text"]) if x and x is not s else s
+
+
+def told(errors, row, top=0):
+    """[codes, who, others] of the line `row` from the errors of its own program;
+    others: [code, line of the program] of the errors this use brings about elsewhere
+    (`v.push(1)` above it, if it still needs a borrow of v)."""
+    if any(code(m) not in OWN for m in errors): return [None, None, None]
+    errors = [dict(m, spans=[at(s) for s in m["spans"]]) for m in errors]
+    others = sorted({(code(m), s["line_start"] - top - (s["line_start"] > row)) for m in errors for s in m["spans"] if s["is_primary"] and s["line_start"] != row})
     here = [m for m in errors if any(s["is_primary"] and s["line_start"] == row for s in m["spans"])]
     codes = sorted({code(m) for m in here})
     lent = [m for m in here if code(m) in LENT]
@@ -144,8 +76,8 @@ def told(errors, row):
         for s in m["spans"]:
             if "later used" in (s["label"] or "") or "might be used here" in (s["label"] or ""):
                 t = s["text"][0]
-                return [codes, ["kept", t["text"][t["highlight_start"] - 1:t["highlight_end"] - 1]]]
-    return [codes, None if lent else ["accepted"]]
+                return [codes, ["kept", t["text"][t["highlight_start"] - 1:t["highlight_end"] - 1]], others]
+    return [codes, None if lent else ["accepted"], others]
 
 
 def alone(text, line, use, work, stats):
@@ -171,7 +103,7 @@ def chunk(text, lines, todo, work, stats):
         early = {n for n, ms in by.items() if any(code(m) not in OWN for m in ms)}
         for n, q in enumerate(todo):
             # rustc may stop before it checks any borrow: then the others are asked again.
-            if n in early: out[q] = [None, None]
-            elif not early: out[q] = told(by[n], starts[n] + 1 + q[0])
+            if n in early: out[q] = [None, None, None]
+            elif not early: out[q] = told(by[n], starts[n] + 1 + q[0], starts[n])
         todo = [q for n, q in enumerate(todo) if early and n not in early]
     return out

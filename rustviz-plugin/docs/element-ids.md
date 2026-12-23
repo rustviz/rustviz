@@ -47,7 +47,7 @@ have no number; an element on one takes the line above it.
 
 | `data-rv-kind` | What |
 |---|---|
-| `header` | A column's name at the top of its column. |
+| `header` | A column's name at the top of its column. Its tooltip says what the variable's type decides (whether assigning it moves or copies it) and why it is `mut`; a name with nothing to say shows only itself. |
 | `dot` | An event dot on a column: one dot for every event on that line of that column (its tooltip has a bullet per event). Includes drop dots (`data-rv-drop="true"`) and a dot with a call icon on it. |
 | `call` | A function-call icon (`f`) on a column where no event dot is drawn (the call reads from or writes to the variable). |
 | `fn` | A function's logo at the end of an arrow to or from a function (`String::from`, `takes`, a function returning to its caller). In the single renderer (D46.4), also a call's logo with no arrow, drawn on a row where its function has no other mark, for a value the call takes from or hands straight to another call (`thread::spawn(..).join()`'s `join`): `data-rv-var` is where the value comes from, `data-rv-to` where it goes, and its tooltip states each such hand-off on that row. A logo stating a statement about another row says "At L*n*: …". |

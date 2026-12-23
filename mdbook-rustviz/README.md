@@ -80,7 +80,8 @@ mdBook's five themes (Light, Rust, Coal, Navy, Ayu), and a small script
 the preprocessor adds to every chapter sets the reader's current theme
 on each figure, again whenever they switch. A book opened from `file://`
 can't reach into its figures, so they stay light (navy if the system
-prefers dark). The colours are CSS custom properties (`--rv-*`), selected
+prefers dark) and show no explanations on hover; a note above the first
+figure says so. Printed, a figure is light in every theme. The colours are CSS custom properties (`--rv-*`), selected
 by `data-rv-theme` on the SVG's root; see
 [`themes.rs`](https://github.com/rustviz/rustviz/blob/main/rustviz-plugin/src/svg_generator/svg_frontend/themes.rs).
 

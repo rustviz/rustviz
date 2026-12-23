@@ -161,13 +161,12 @@ pub static CSS_TEMPLATE: &'static str =
     }
 
     /* a column while it is mutably lent out (#722): it can't be used
-       until the borrow ends. A faint row of round dots, unlike the
+       until the borrow ends. A thin row of round dots, unlike the
        4px dashes of a branch arm that isn't running. */
     .lent {
         stroke-width: 2.5px;
         stroke-dasharray: 0 6;
         stroke-linecap: round;
-        stroke-opacity: 0.6;
     }
     
     .functionIcon {
@@ -278,6 +277,13 @@ pub fn max_hash_in(svg: &str) -> u64 {
 mod tests {
     use super::*;
     use crate::svg_generator::data::{FIRST_ROW_Y, LINE_SPACE};
+
+    /// The dots of a lent line have the column's full colour, as its other lines.
+    #[test]
+    fn a_lent_line_is_not_faded() {
+        let lent = CSS_TEMPLATE.split_once(".lent {").unwrap().1.split_once('}').unwrap().0;
+        assert!(lent.contains("stroke-dasharray: 0 6;") && !lent.contains("opacity"), "{lent}");
+    }
 
     #[test]
     fn caption_is_on_the_column_header_row() {

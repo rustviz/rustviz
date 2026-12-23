@@ -31,6 +31,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
         if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| m.kind == MarkKind::Header && t.is_empty()) {
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { *text = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); }
+    }
     let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
         let m = &marks[n];
@@ -56,6 +59,20 @@ fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m 
 }
 
 impl Account<'_, '_> {
+    /// What broke the loans its value would need, as the mark has it: the last
+    /// thing done to what it borrows before this row's end.
+    pub(super) fn broken_by(&self, because: &[crate::facts::marks::Because], p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
+        let done = because.iter().filter_map(|b| {
+            let l = self.loan(b.loan)?;
+            let (of, by) = (l.lender_place.as_ref()?, b.against?);
+            let e = self.events.iter().find(|e| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of)))?;
+            Some((e.row, l, e, self.next(e, of)?))
+        });
+        let (at, l, e, does) = done.max_by_key(|d| d.0)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+    }
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
     fn barred(&self, p: &PlaceId, name: &str, row: usize, here: bool) -> Option<Claim> {
@@ -126,7 +143,8 @@ impl Account<'_, '_> {
                 else if p.projection.contains(&EndProjection::Deref) { vec![Claim::OnlyThisEnds { what: whole }.into(), Claim::BelongsTo { what, whole: None }.into()] }
                 else { vec![Claim::PartOutOfScope { what, whole }.into()] });
         }
-        let junction = self.junction(m).unwrap_or_default();
+        let one = if let [(_, t)] = below { Some(*t) } else { None };
+        let junction = self.junction(m, one).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
         if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // The value isn't needed on the way on, or its scope ends there.
@@ -138,7 +156,7 @@ impl Account<'_, '_> {
         // Paths that meet or part and show the same: nothing differs for the value.
         let shown = |l: &Mark| l.state.map(|s| s.shows);
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
-        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return None; }
+        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
             let one = Some(Case("On one of them, ".into()));
             let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
@@ -149,11 +167,15 @@ impl Account<'_, '_> {
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
+        // (Which rows its line goes by isn't what changes here.)
+        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
+        if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
-        if above.iter().all(|(_, t)| t == now) { return None; }
+        if above.iter().all(|(_, t)| *t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
         let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
-        if above.len() > 1 && !back { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
+        if back { return Some(vec![Claim::NotBorrowedAfter { of: vec![self.in_words(p, self.told(column))] }.into()]); }
+        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         let line = self.line(row)?;
         let mut claims = plain(now).into_iter();
         let first = claims.next()?;
@@ -165,10 +187,17 @@ impl Account<'_, '_> {
         // (A macro's own statements belong to no row: where the lines into the dot end.)
         let own = self.points.get(&row).filter(|all| !all.is_empty()).cloned();
         let from = own.unwrap_or_else(|| m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect());
-        !from.is_empty() && !from.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block)))
+        !from.is_empty() && from.iter().all(|l| self.no_way_back(*l))
     }
 
-    fn junction(&self, m: &Mark) -> Option<Text> {
+    /// Nothing from here on comes back to the caller.
+    pub(super) fn no_way_back(&self, from: Location) -> bool {
+        !self.reached(from, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block))
+    }
+
+    /// `below`: what the one line below the dot says. It holds from here on, so the
+    /// dot says it too and asks nothing again.
+    fn junction(&self, m: &Mark, below: Option<&Text>) -> Option<Text> {
         let p = m.column()?.places.first()?;
         let name = Name::of(p, self.told(m.column()?));
         let (row, end) = m.rows.map(|(a, b)| (a.0, b.0 + 1))?;
@@ -183,7 +212,7 @@ impl Account<'_, '_> {
             while !dom.dominates(a, b) { let Some(up) = dom.immediate_dominator(a) else { break }; a = up; }
             a
         })?;
-        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).map_or(vec![], |claims| std::iter::once(Claim::PathsMeet).chain(claims).map(Sentence::from).collect());
+        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).and(below).filter(|t| !t.is_empty()).map_or(vec![], |t| std::iter::once(Claim::PathsMeet.into()).chain(t.iter().cloned()).collect());
         let parts = self.where_paths_part(p, row);
         if !parts.is_empty() { text.push(Claim::PathsPart.into()); text.extend(parts); }
         Some(text)
@@ -242,7 +271,7 @@ impl Account<'_, '_> {
     /// What holds behind the dot, if the paths into it differ in that.
     fn where_paths_meet(&self, first: BasicBlock, on: &[Location], p: &PlaceId, name: &str, row: usize, end: usize) -> Option<Vec<Claim>> {
         let into = self.meeting(first, on, row)?;
-        let at = |spot: Spot| self.state(None, p, name, row, Some(spot), end);
+        let at = |spot: Spot| self.state(Default::default(), p, name, row, Some(spot), end);
         let mut ways = self.preds(into).into_iter().map(|b| at((self.body.terminator_loc(b), Some(into))));
         let one = ways.next()?;
         if ways.all(|w| w == one) { return None; }

@@ -293,6 +293,8 @@ pub(crate) struct SingleBody {
     pub storage_starts: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>>,
     /// Whether a `Return` runs: the body can return to its caller.
     pub returns: bool,
+    /// It has a caller: no `const` or `static`.
+    pub is_fn: bool,
     /// The statements that build the value the caller gets.
     pub gives: BTreeSet<Location>,
     /// The blocks that run, with their runtime successors (`running_successors`).
@@ -2418,6 +2420,7 @@ pub(crate) fn single_body<'tcx>(
             }
             starts
         },
+        is_fn: { use rustc_hir::def::DefKind; matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) },
         gives: running.keys().filter(|&&bb| !body.basic_blocks[bb].is_cleanup && !body.return_ty().is_unit()).flat_map(|&bb| {
             body.basic_blocks[bb].statements.iter().enumerate().filter(|(_, s)| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(rustc_middle::mir::RETURN_PLACE)))
                 .map(move |(i, _)| Location { block: bb, statement_index: i })

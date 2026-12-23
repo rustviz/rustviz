@@ -80,7 +80,14 @@ def tests(src):
             g = re.compile(r"\bin\b").search(t, m.end())
             i = g.end() if g else None
             if not g or re.search(r"[;{]", re.sub(r"\{[^{}]*\}", "", t[m.end():g.start()])): continue       # (`impl T for U`, `for<'a>`)
-            while i < len(t) and not (t[i] == "{" and not re.search(r"\|\s*$", t[:i])): i = skip(i)
+            # (`for x in if c { a.iter() } else { b.iter() } {`: the braces of the list come first.)
+            own = re.match(r"\s*(if\b|match\b|unsafe\b|\{)", t[i:])
+            while i < len(t) and not (t[i] == "{" and not own and not re.search(r"\|\s*$", t[:i])):
+                if t[i] == "{" and own and i in close:
+                    n = re.match(r"\s*else\b(\s*if\b)?\s*", t[close[i] + 1:])
+                    i = close[i] + 1 + (n.end() if n else 0)
+                    if not n: own = None
+                else: i = skip(i)
             if i in close: out[a] = Test(k, a, [(g.end(), i, text[m.end():g.start()].strip(), text[g.end():i].strip())], (i, close[i] + 1), None, close[i] + 1)
         elif k == "match":
             i = m.end()
@@ -97,7 +104,9 @@ def tests(src):
                     else:
                         e = x
                         while e < end and t[e] != ",": e = skip(e)
-                    while t[start].isspace() or t[start] == ",": start += 1
+                    # (`"hi" => …`: a string is blank in `t`, but the pattern begins with it.)
+                    start = src.code_from(start)
+                    if t[start] == ",": start = src.code_from(start + 1)
                     p = text[start:j].strip()
                     g = _top_if(t, start, j, skip)
                     arms.append((start, text[start:g].strip() if g else p, (g + 2, j) if g else None, (x, e)))
@@ -163,11 +172,12 @@ class Way:
     `without` None: "On each pass" has no other side."""
     def __init__(self, test, yes, no, with_, without, steps=None, loop=False):
         self.test, self.yes, self.no, self.with_, self.without, self.steps, self.loop = test, yes, no, frozenset(with_), without and frozenset(without), steps, loop
+        self.count = None      # (the passes of a loop told apart: the loop's kind)
         self.guard = None      # (where a match arm's `if` stands: its answer is the branch itself)
 
-    def key(self): return (self.test, tuple(self.yes), tuple(self.no), self.steps, self.loop)
+    def key(self): return (self.test, tuple(self.yes), tuple(self.no), self.steps, self.loop, self.count)
 
-    def turned(self): w = Way(self.test, self.yes, self.no, self.without, self.with_, self.steps, self.loop); w.guard = self.guard; return w
+    def turned(self): w = Way(self.test, self.yes, self.no, self.without, self.with_, self.steps, self.loop); w.guard, w.count = self.guard, self.count; return w
 
 
 def ways(prog, body, head, line, own=None):
@@ -175,6 +185,7 @@ def ways(prog, body, head, line, own=None):
     src, out = prog.src, []
     lo, hi = src.offset(body.lo), src.offset(min(body.hi + 1, len(src.rows)))
     here = [x for x in tests(src) if lo <= x.at < hi]
+    cond = [x for x in here if x.kind in ("if", "while")]
     row = lambda o: src.clean.count("\n", 0, o) + 1
     def same(a, b):
         a, b = squeeze(a), squeeze(b)
@@ -196,7 +207,54 @@ def ways(prog, body, head, line, own=None):
         w = Way((x.at, x.end), tuple(x.arms[i][3] for i in picks), tuple(a[3] for i, a in enumerate(x.arms) if i not in picks), "Y", "N" if len(picks) < len(x.arms) else None)
         return w if yes else w.turned()
     h = head[0].lower() + head[1:]
-    cond = [x for x in here if x.kind in ("if", "while")]
+    # ("When the None arm on L4 ran", "When this condition was true": told behind the branch.)
+    m = re.fullmatch(r"when the (.+?) (arms?(?: on L\d+)?) ran", h, re.S)
+    if m: h = f"in the {m[1]} {m[2]}"
+    h = re.sub(r" was (true|false)$", r" is \1", h)
+    m = re.fullmatch(r"when this condition is (true|false)", h)
+    if m:
+        # The one that ends last above this row (or at it), or whose lane this is.
+        near_ = [x for x in here if x.kind in ("if", "while") and row(x.at) <= line]
+        near_.sort(key=lambda x: (row(x.at) <= line < row(x.end - 1), row(x.end - 1) if row(x.end - 1) <= line else 0, x.at), reverse=True)
+        return [whole(x, m[1] == "true") for x in near_[:3]]
+    m = re.fullmatch(r"when the guard lets it through", h)
+    if m: return [_guarded(x, i, True) for x in here for i, a in enumerate(x.arms) if a[2] and row(a[0]) <= line <= row(a[2][1])]
+    m = re.fullmatch(r"when the loop(?: on L(\d+))? (runs|doesn’t run)|on (the first|a later) pass|for the first time", h)
+    if m:
+        loops = [x for x in here if x.kind in ("for", "while", "loop") and (not m[1] or row(x.at) == int(m[1]))]
+        loops.sort(key=lambda x: (not (row(x.at) <= line <= row(x.end - 1)), -x.at))
+        a, b = {"runs": ("FLURS", "Z"), "doesn’t run": ("Z", "FLURS"), "the first": ("F", "L"), "a later": ("L", "F")}[m[2] or m[3] or "the first"]
+        out = [Way((x.at, x.body[0]), (x.body,), (), a, b, loop=True) for x in loops][:1]
+        for w in out: w.count = loops[0].kind
+        return out
+    m = re.fullmatch(r"after the loop on L(\d+)", h)
+    if m: return [Way((x.at, x.body[0]), (x.body,), (), "OB", None, loop=True) for x in here if x.kind in ("for", "while", "loop") and row(x.at) == int(m[1])]
+    m = re.fullmatch(r"when the (first|second|third|last) condition on L(\d+) (is true|is false)", h)
+    if m:
+        for x in cond:
+            k = {"first": 0, "second": 1, "third": 2, "last": len(x.ops) - 1}[m[1]]
+            if row(x.at) == int(m[2]) and k < len(x.ops): out.append(operand(x, k, m[3] == "is true"))
+        return out
+    m = re.fullmatch(r"when the left side on L(\d+) (is true|is false)", h)
+    if m:
+        for x in here:
+            if x.kind in ("and", "or") and row(x.at) == int(m[1]):
+                w = Way((x.ops[0][0], x.at), (x.body,), (), "Y", "O")
+                out.append(w if (m[2] == "is true") == (x.kind == "and") else w.turned())
+        return out
+    h = re.sub(r"(the (?:condition|if let|while let|let else|let) on L\d+) to L\d+", r"\1", h)
+    m = re.fullmatch(r"(when .+\? (?:succeeds|returns early)) on L(\d+)", h, re.S)
+    if m: h, line = m[1], int(m[2])
+    h = re.sub(r"(?<=\S) \(L(\d+)\)(?= |$)", "", h)
+    if h.startswith("when ") and h.endswith((" is true", " is false")) and " matches " in h:
+        # ("When it.next() matches Some(a) and a > 2 is true": several parts of one condition.)
+        for x in sorted(cond, key=near):
+            said = " and ".join(f"{o[3]} matches {o[2]}" if o[2] else o[3] for o in x.ops)
+            # (Or its first parts only: told of what a later part does.)
+            if row(x.at) > line and row(x.at) > (own or line): continue
+            if len(x.ops) > 1 and same(re.sub(r" is (true|false)$", "", h[5:]), said): return [whole(x, h.endswith("true"))]
+            for k in range(2, len(x.ops)):
+                if same(re.sub(r" is (true|false)$", "", h[5:]), " and ".join(f"{o[3]} matches {o[2]}" if o[2] else o[3] for o in x.ops[:k])): return [operand(x, k - 1, h.endswith("true"))]
     m = re.fullmatch(r"(?:when )?the (condition|if let|while let|let else|let) on L(\d+) (is true|is false|matches|doesn’t match)", h)
     if m:
         for x in cond + [x for x in here if x.kind == "else"]:
@@ -215,7 +273,7 @@ def ways(prog, body, head, line, own=None):
             if m[2] and row(x.at) != int(m[2]) and not any(row(a[0]) == int(m[2]) for a in x.arms): continue
             picks = {i for i, a in enumerate(x.arms) if same(m[1], a[1]) or same(m[1], src.text[a[0]:a[3][0]].rsplit("=>", 1)[0])}
             if not picks:
-                parts = re.split(r", (?:and )?| and ", m[1])
+                parts = re.split(r", (?:and |or )?| and | or ", m[1])
                 got = [{i for i, a in enumerate(x.arms) if same(p, a[1])} for p in parts]
                 if all(got): picks = set().union(*got)
             if m[2] and len(picks) > 1 and " and " not in m[1]: picks = {i for i in picks if row(x.arms[i][0]) == int(m[2])} or picks
@@ -292,13 +350,23 @@ def unfold(prog, body, way):
     if key in body._unfolded: return body._unfolded[key]
     inside = lambda o, rs: any(a <= o < b for a, b in rs)
     kinds = {}
+    # (`1 => continue,`: an arm whose jump rustc writes at no place; the step that chooses the arm stands at its pattern.)
+    jumps = {}
+    for x in tests(prog.src):
+        if x.kind != "match": continue
+        for a in x.arms:
+            side = next((k for k, rs in (("Y", way.yes), ("N", way.no)) if tuple(a[3]) in [tuple(r) for r in rs]), None)
+            if side and re.fullmatch(r"\{?\s*(return|break|continue)\b[^;{}()]*;?\s*\}?,?\s*", prog.src.clean[a[3][0]:a[3][1]]): jumps[a[0]] = side
     def cls(at):
         st = body.steps(at[0])[at[1]]
         if st["k"] in STILL:
             # (`=> continue`: an arm with nothing but its jump.)
             o = prog.off(body, at)
             s = st["s"]
+            # (A name of the pattern comes into being: the test is made anew.)
+            if st["k"] == "live" and way.test[0] <= o < way.test[1] and prog.src.offset(s[2], s[3]) <= way.test[1]: return "T"
             if st["k"] != "goto" or way.steps or s[0] != s[2]: return None
+            if o in jumps and s[:2] != s[2:4]: return jumps[o]
             return next((k for k, rs in (("Y", way.yes), ("N", way.no)) if any(a <= o and prog.src.offset(s[2], s[3]) <= b and (o, prog.src.offset(s[2], s[3])) != (b - 1, b) for a, b in rs)), None)
         if way.steps:
             if st["k"] == "call" and re.search("from_residual|residual_into_try_type", st["f"]) and tuple(st["s"][:4]) == way.steps: return "N"
@@ -307,6 +375,8 @@ def unfold(prog, body, way):
             # (Its value being worked out, and what is done with the answer: `E?` itself.)
             return "T" if way.test[0] <= a and b <= way.test[1] else "O"
         o = prog.off(body, at)
+        # (`for x in LIST`: a constant has no step of its own; the loop is asked for its next element from here on.)
+        if way.loop and not way.count and o == way.test[0] and st["k"] == "call" and re.search(r"IntoIterator::into_iter$", st["f"]) and st["ops"][0][0] == "const": return "T"
         if st["k"] == "assign" and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const" and st["s"][:2] != st["s"][2:4] and o == way.test[0]: return None     # (the `()` of an `if` without `else`)
         # (The brace that ends a body ends the whole `if` or `for` too: it says nothing.)
         if any(o == b - 1 and prog.src.clean[o] == "}" and a != o for a, b in way.yes + way.no): return None
@@ -327,6 +397,15 @@ def unfold(prog, body, way):
             if t["k"] == "switch" and len(t["next"]) == 2 and [str(v) for v, _ in t["vals"]] == ["0"] and (prog.src.offset(*t["s"][:2]), prog.src.offset(*t["s"][2:4])) == ask:
                 no = t["vals"][0][1]
                 asked[b] = {n: "N" if n == no else "Y" for n in t["next"]}
+    if not way.steps and not way.guard:
+        # (`if c { continue; }`: the way of a block without a step of its own.)
+        for b in body.real:
+            t = body.blocks[b]["t"]
+            if t["k"] != "switch" or not way.test[0] <= prog.off(body, (b, len(body.steps(b)) - 1)) < way.test[1]: continue
+            for n in body.edges(b):
+                leg = prog.jumps(body, (b, len(body.steps(b)) - 1), n)[2]
+                side = leg and next((k for k, rs in (("Y", way.yes), ("N", way.no)) if tuple(leg) in [tuple(r) for r in rs]), None)
+                if side: asked.setdefault(b, {})[n] = side
     for b in range(len(body.blocks)):
         for i in range(len(body.steps(b))): kinds[b, i] = cls((b, i))
     will = {b: frozenset() for b in range(len(body.blocks))}
@@ -334,7 +413,7 @@ def unfold(prog, body, way):
         for j in range(i, len(body.steps(b))):
             k = kinds[b, j]
             if k and k != "T": return frozenset(k)
-        if b in asked: return frozenset(asked[b].values())
+        if b in asked: return frozenset(asked[b].values()).union(*[will[n] for n in body.edges(b) if n not in asked[b]])
         return frozenset().union(*[will[n] for n in body.edges(b)]) if body.edges(b) else frozenset("O")
     more = True
     while more:
@@ -366,10 +445,31 @@ def unfold(prog, body, way):
             if len(w) == 1: state = next(iter(w))
         return out + [state]
     nodes, order, todo = {(0, None): 0}, [(0, None)], [(0, None)]
-    ran = {}
+    ran, once = {}, run
+    label = re.search(r"'\w+\s*:\s*$", prog.src.clean[:way.test[0]])
+    start = label.start() if label else way.test[0]
+    rounds = {(b, n) for b, n in body.back if way.count and (lambda o: start <= o < way.yes[0][1] and not any(t.kind in ("for", "while", "loop") and way.test[0] < t.at <= o < t.end for t in tests(prog.src)))(first_off(prog, body, n))}
+    if way.count:
+        # The state is (outcome, passes begun: 0, 1 or more), told as one letter:
+        # F first pass, L later one, U between two passes, Z out without one, R out after one, S after more.
+        def run(b, state):
+            state, n = state or (None, 0)
+            out, was = [], state
+            for s in once(b, state):
+                if s == "Y" and was != "Y": n = min(2, n + 1)
+                if s == "T" and was not in ("Y", "T"): n = 0
+                was = s
+                out.append((s, n))
+            return out
+        told = lambda x: x[0] if x[0] is None or x == ("T", 0) else "FL"[x[1] - 1] if x[0] == "Y" and x[1] else "U" if x[0] == "T" else "ZRS"[x[1]]
     def out_of(x, n, never):
         """The outcome so far, on the way from node x to block n. (An imaginary
         edge says "this arm may not match after all": the test is open again.)"""
+        if way.count:
+            s, k = ran[x][-1]
+            if s == "T" and len(will[n]) == 1: s = next(iter(will[n])); k = min(2, k + 1) if s == "Y" else k
+            elif s == "Y" and (x[0], n) in body.back and (x[0], n) in rounds: s = "T"
+            return (s, k) if s else None
         s = ran[x][-1]
         if n in asked.get(x[0], ()) and not never: return asked[x[0]][n]
         if never and s and will[n] != {s}: s = "T"
@@ -400,11 +500,24 @@ def unfold(prog, body, way):
     new.loan_at = {(c, l["at"][1]): i for i, l in enumerate(body.loans) for c in copies[l["at"][0]]}
     new.spots = [[(c, l["at"][1]) for c in copies[l["at"][0]]] for l in body.loans]
     for f in ("names", "made", "by_name", "lets", "prog"): setattr(new, f, getattr(body, f))
-    new.tags = {(nodes[x], i): s for x in order for i, s in enumerate(ran[x])}
+    new.tags = {(nodes[x], i): told(s) if way.count else s for x in order for i, s in enumerate(ran[x])}
+    # (A way that never came to the test, and never will: with its outcome it has nothing to do.)
+    if any(t not in (None, "T") for t in new.tags.values()):
+        ahead = {nodes[x] for x in order if any(new.tags[nodes[x], i] is not None for i in range(len(ran[x])))}
+        more = True
+        while more:
+            got = {i for i in range(len(order)) if i not in ahead and any(m in ahead for m in new.edges(i))}
+            ahead |= got; more = bool(got)
+        for (b, i), t in new.tags.items():
+            if t is None and b not in ahead: new.tags[b, i] = "-"
     new.back = {(nodes[x], m) for x in order for m in new.edges(nodes[x]) if (x[0], order[m][0]) in body.back}      # (the loops of the source, not of the copies)
     new.way, new.view, new.whole, new.orig = way, None, body, [x[0] for x in order]
     body._unfolded[key] = new
     return new
+
+
+def first_off(prog, body, b):
+    return min((prog.off(body, (b, i)) for i, st in enumerate(body.steps(b)) if st["k"] not in STILL), default=prog.off(body, (b, 0)))
 
 
 def view(body, tags):
@@ -412,6 +525,11 @@ def view(body, tags):
     v = copy.copy(body)
     v.view = frozenset(tags)
     return v
+
+
+def still_open(body, at):
+    """No outcome yet (between two passes: none for the words "on a later pass")."""
+    return body.tags.get(at) in (None, "T") or body.tags[at] == "U" and "U" not in body.view
 
 
 def first_seen(body, starts):
@@ -422,7 +540,7 @@ def first_seen(body, starts):
         if at in seen: continue
         seen.add(at)
         s = body.tags.get(at)
-        if s not in (None, "T"):
+        if not still_open(body, at):
             if s in body.view:
                 # On to the next step that does something: what ends, ends before it.
                 while at[1] < len(body.steps(at[0])) and body.steps(at[0])[at[1]]["k"] in ("nop", "live", "fake", "dead", "goto"):

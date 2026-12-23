@@ -107,12 +107,44 @@ class Source:
                 if eq is None and t[i] == "=" and t[i + 1] not in "=>" and t[i - 1] not in "=!<>.": eq = i
                 i = close[i] + 1 if i in close else i + 1
             if i < len(t) and at(i)[0] > at(m.start())[0]: out.append((at(m.start()), at(eq or i), at(i)[0]))
-        for m in re.finditer(r"(?<=[;{}])\s*([*(\w][\w.*()\[\]]*|[(\[][^;{}=]*[)\]])\s*=(?![=>])", t):
+        for m in re.finditer(r"(?<=[;{}])\s*([*(\w][\w.*()\[\]]*|[A-Z]\w*(?:::\w+)*\s*\{[^;{}=]*\}|[(\[][^;{}=]*[)\]])\s*=(?![=>])", t):
             i = m.end()
             while i < len(t) and t[i] not in ";})]": i = close[i] + 1 if i in close else i + 1
             if i < len(t) and at(i)[0] > at(m.start(1))[0]: out.append((at(m.start(1)), at(m.end(1)), at(i)[0]))
         self._lets = out
         return out
+
+    def labeled(self):
+        """The blocks a `break` can leave with a value (`'a: { … }`)."""
+        if not hasattr(self, "_labeled"):
+            from .fork import Test
+            self._labeled = [Test("label", b[0], [], (b[0], b[1] + 1), None, b[1] + 1) for b in self.blocks if b[2] == "block" and re.search(r"'\w+\s*:\s*$", self.clean[:b[0]])]
+        return self._labeled
+
+    def heads(self):
+        """`Some(x)⏎ if c(x) =>`: {row of the arrow: [(from, to) of the pattern on a row before]}."""
+        if not hasattr(self, "_heads"):
+            from .fork import tests
+            row, self._heads = lambda o: self.clean.count("\n", 0, o) + 1, {}
+            for x in tests(self):
+                for a in x.arms if x.kind == "match" else ():
+                    if a[2] and row(a[0]) < row(a[2][1]): self._heads.setdefault(row(a[2][1]), []).append((a[0], a[2][0]))
+        return self._heads
+
+    def leaps(self):
+        """Arms that only jump (`1 => continue,`): rustc's step for the way stands
+        at the pattern. {offset of the pattern: (row of the jump, end of the loop it leaves; -1: the function)}"""
+        if hasattr(self, "_leaps"): return self._leaps
+        from .fork import tests
+        self._leaps = {}
+        for x in tests(self):
+            for a in x.arms if x.kind == "match" else ():
+                m = re.fullmatch(r"\{?\s*(return|break|continue)\b\s*('\w+)?\s*;?\s*\}?,?\s*", self.clean[a[3][0]:a[3][1]])
+                if not m: continue
+                at = a[3][0] + m.start(1)
+                loop = next((b for b in reversed(self.blocks) if b[0] < at < b[1] and b[2] == "block" and re.search(rf"{m[2]}\s*:" if m[2] else r"\b(for|while|loop)\b", re.split(r"[;{}]", self.clean[:b[0]])[-1])), None)
+                self._leaps[a[0]] = (self.clean.count("\n", 0, at) + 1, loop[1] if loop and m[1] != "return" else -1)
+        return self._leaps
 
     def forks(self):
         """`match` and `if … else` as [(first row, last row, [(from, to) of each arm])]."""
