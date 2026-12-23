@@ -482,9 +482,10 @@ impl Account<'_, '_> {
             for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
         }
         // (Its ends say whose borrow it can tell.)
+        let from: Vec<_> = m.on.as_ref().and_then(End::column).into_iter().flat_map(|c| &c.places).map(|p| p.local).collect();
         let ends: Vec<_> = [m.on.as_ref(), m.to.as_ref()].into_iter().flatten().filter_map(End::column).flat_map(|c| &c.places).map(|p| p.local).collect();
         let starts = m.on.as_ref().and_then(End::column).is_some_and(|c| !c.places.is_empty());
-        let its = |loan: usize| !starts || self.loan(loan).and_then(|l| l.lender_place.as_ref()).is_none_or(|p| ends.contains(&p.local) || p.projection.contains(&crate::facts::EndProjection::Deref));
+        let its = |loan: usize| !starts || self.loan(loan).and_then(|l| l.lender_place.as_ref()).is_none_or(|p| from.contains(&p.local) || !ends.contains(&p.local) && p.projection.contains(&crate::facts::EndProjection::Deref));
         found.retain(|e| match &e.ev.fact { Fact::Borrow { loan, .. } => its(*loan), _ => true });
         found.sort_by_key(|e| e.order);
         let one = |e: &Event<'_>| {
@@ -661,6 +662,8 @@ pub(crate) fn texts<'tcx>(
                 if m.state.is_some_and(|s| s.waits) { std::iter::once(Claim::OtherPathBeside.into()).chain(text.into_iter().map(|s| Sentence { when: None, ..s })).collect() } else { text }
             }
             (MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
+            // (A sign lies on the dot of one variable.)
+            (MarkKind::Call, Some(c)) => a.own_side(a.arrow(m, line), m, c, line),
             (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
             _ => vec![],
         };

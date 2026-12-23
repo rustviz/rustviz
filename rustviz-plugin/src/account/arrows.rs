@@ -27,7 +27,8 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let other = match (&m.to, &to) { (Some(End::Caller), _) => Other::Caller, (_, Some(to)) if ends[0].is_some() => Other::Column(to), _ => Other::Any };
         let at_an_end = |i: &usize| marks[*i].kind == MarkKind::Dot && marks[*i].rows.is_some_and(|r| r.0 == row || r.0 == last) && ends.iter().flatten().any(|e| marks[*i].column() == Some(e));
         // (The borrow of another place than the one it starts from is another arrow's.)
-        let of_it = |c: &Claim| match c { Claim::BorrowMade { what, .. } if ends[0].is_some_and(|e| !e.places.is_empty()) => what.place.as_ref().is_none_or(|p| p.projection.contains(&crate::facts::EndProjection::Deref) || ends.iter().flatten().any(|c| c.places.iter().any(|q| q.local == p.local))), _ => true };
+        let is = |p: &PlaceId, e: Option<&crate::facts::marks::Column>| e.is_some_and(|c| c.places.iter().any(|q| q.local == p.local));
+        let of_it = |c: &Claim| match c { Claim::BorrowMade { what, .. } if ends[0].is_some_and(|e| !e.places.is_empty()) => what.place.as_ref().is_none_or(|p| is(p, ends[0]) || !is(p, ends[1]) && p.projection.contains(&crate::facts::EndProjection::Deref)), _ => true };
         let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim) && of_it(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
         let said = said(&other).or_else(|| Some(vec![a.back_to_lender(m, row.0)?])).or_else(|| said(&Other::Any)).or_else(|| Some(vec![a.passes_on(m)?.into()])).unwrap_or_default();
         // (Of the borrows that end only the one of the variable it leads to.)
