@@ -117,12 +117,20 @@ impl Account<'_, '_> {
         let junction = self.junction(m).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
         if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
+        // The value isn't needed on the way on, or its scope ends there.
+        if ends { return self.line_ends(m, p, self.told(column)); }
+        let plain = |t: &Text| t.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect::<Text>();
+        if below.len() > 1 {
+            let skips = below.iter().filter_map(|(_, t)| match &t[..] { [Sentence { claim: Claim::Skips { from, to, .. }, .. }] => Some(Claim::OneSkips { from: *from, to: *to }), _ => None });
+            return Some(std::iter::once(Claim::PathsPart).chain(skips).map(Sentence::from).collect());
+        }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
-        if above.is_empty() { return Some(now.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect()); }
+        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
+        if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| t == now) { return None; }
         let line = self.line(row)?;
-        let mut claims = now.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() });
+        let mut claims = plain(now).into_iter();
         let first = claims.next()?;
         Some(std::iter::once(Sentence { when: None, claim: Claim::FromLine { line, claim: Box::new(first.claim) } }).chain(claims).collect())
     }
@@ -154,6 +162,21 @@ impl Account<'_, '_> {
         let parts = self.where_paths_part(p, row);
         if !parts.is_empty() { text.push(Claim::PathsPart.into()); text.extend(parts); }
         Some(text)
+    }
+
+    /// Where a line ends although nothing happens to the value.
+    fn line_ends(&self, m: &Mark, p: &PlaceId, name: &str) -> Option<Text> {
+        let what = self.column_as(p, name);
+        let from: Vec<Location> = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect();
+        if from.is_empty() { return None; }
+        let dead = |l: &Location| self.body[l.block].statements.get(l.statement_index).is_some_and(|s| matches!(s.kind, StatementKind::StorageDead(d) if d == p.local));
+        let ends: Vec<Location> = self.body.basic_blocks.indices().flat_map(|b| (0..self.body[b].statements.len()).map(move |i| Location { block: b, statement_index: i })).filter(dead).collect();
+        let on: BTreeSet<Location> = from.iter().flat_map(|l| self.reached(*l, &ends)).collect();
+        if self.events.iter().any(|e| on.contains(&e.ev.occurrence.at) && !from.contains(&e.ev.occurrence.at) && !ends.contains(&e.ev.occurrence.at) && self.next(e, p).is_some()) { return None; }
+        let row = m.rows?.0.0;
+        let here = { use crate::row_space::RowOf; ends.iter().any(|l| on.contains(l) && self.tcx.end_row_of(self.body.source_info(*l).span.source_callsite()).0 == row) };
+        Some(vec![if !here { Claim::NotUsedAnyMore { what, anew: false } } else if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } }
+            else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), name.split('.').next()?) } }.into()])
     }
 
     /// The tests on this row, in the order they run.
@@ -218,7 +241,9 @@ impl Account<'_, '_> {
         let Some(first) = tests.first() else { return vec![] };
         let on = self.ways_behind(&tests);
         let given = self.steps(self.body.terminator_loc(*first), None);
-        let reached: Vec<BTreeSet<Location>> = on.iter().map(|l| self.reached(*l, &[])).collect();
+        // (Not over the first test again: in a loop every way comes back to it.)
+        let again = [self.body.terminator_loc(*first)];
+        let reached: Vec<BTreeSet<Location>> = on.iter().map(|l| self.reached(*l, &again)).collect();
         let shared: BTreeSet<Location> = reached.iter().skip(1).fold(reached.first().cloned().unwrap_or_default(), |a, b| a.intersection(b).copied().collect());
         // (A row above comes only on the next pass of a loop.)
         let touches: Vec<(&Event<'_>, Next)> = self.events.iter().filter(|e| e.row > row || tests.iter().any(|t| self.body.basic_blocks.dominators().dominates(*t, e.ev.occurrence.at.block)))

@@ -1,10 +1,11 @@
 //! What is left: marks at which something happens that the other files have
 //! no sentence for, told in the plainest one, and pieces of a line without a
 //! point of their own, which say what the piece before or after them says.
-use super::claim::{By, Claim, Drops, How, Name, Next, Sentence, Text, Then};
+use super::claim::{By, Claim, Drops, How, Name, Names, Next, Sentence, Sure, Text, Then};
 use super::ways::Case;
 use super::*;
-use crate::facts::marks::{End, Mark, MarkKind};
+use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
+use crate::facts::marks::{End, Mark, MarkKind, Shows};
 use crate::facts::{Fact, FactBorrowKind};
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
@@ -28,12 +29,33 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if found.is_empty() { break; }
         for (n, t) in found { texts[n] = t; }
     }
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| line(m) && t.is_empty()) {
+        let (Some(a), Some(c), Some(state)) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state) else { continue };
+        if let Some(claim) = c.places.first().and_then(|p| a.as_drawn(p, a.told(c), state.shows)) { *text = vec![claim.into()]; }
+    }
 }
 
 impl Account<'_, '_> {
+    /// What the piece itself shows.
+    fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Option<Claim> {
+        let what = self.column_as(p, name);
+        let lent = |how| Claim::Borrowed { what: vec![what.clone()], how, sure: Sure::Is, by: Names::All(vec![]), more: vec![], reads: false };
+        Some(match shows {
+            Shows::All => Claim::Holds { what, owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") },
+            Shows::ReadOnly => lent(How::Shared),
+            Shows::Lent => lent(How::Mutable),
+            Shows::Refused => Claim::CantUse { what, until_new: false },
+            Shows::CountedGone => Claim::DeadCodeCounts { what },
+            _ => return None,
+        })
+    }
+
     fn in_short(&self, m: &Mark, row: usize) -> Text {
         let mut out: Text = vec![];
-        for e in self.events.iter().filter(|e| m.events.iter().any(|id| super::page::matches(e, id, false))) {
+        // (The drawing can call it by another name: a write that points a
+        // reference elsewhere is a first value to the account.)
+        let same = |e: &Event<'_>, id: &EffectId| super::page::matches(e, id, false) || e.ev.occurrence.at == id.occurrence.at && match &id.slot { EffectSlot::Place(p) => e.ev.place.as_ref() == Some(p), EffectSlot::Operand(_) => EffectKind::of(&e.ev.fact) == id.role, _ => false };
+        for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id))) {
             let Some(claims) = self.one_event(m, e) else { continue };
             let when = Some(self.heading(&[e], row).unwrap_or_else(|| "On some of the paths here, ".into())).filter(|h| !h.is_empty()).map(Case);
             for claim in claims { let s = Sentence { when: when.clone(), claim }; if !out.contains(&s) { out.push(s); } }

@@ -239,6 +239,7 @@ impl Claim {
             Claim::Tested { what } => format!("Checks which pattern {what} matches"),
             Claim::CallerGetsThis { noun } => format!("The caller gets {} from this line", some(noun, "the value")),
             Claim::PathsMeet => "Paths meet".into(),
+            Claim::OneSkips { from, to } => if from == to { format!("One skips L{from}") } else { format!("One skips L{from} to L{to}") },
             Claim::PathEnds => "This path ends here".into(),
             Claim::PathsPart => "Paths part".into(),
             Claim::Skips { from, to, tested } => match (from == to, tested) {

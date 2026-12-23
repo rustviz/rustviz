@@ -348,6 +348,8 @@ pub(crate) enum Claim {
     PathsMeet,
     PathsPart,
     PathEnds,
+    /// One of the paths that part leaves out these rows.
+    OneSkips { from: usize, to: usize },
     /// A part of a parameter, where the parameter arrives.
     CameWith { what: Name, whole: Name },
     /// The next thing that happens to it on one of the paths, `sure` or not.
@@ -652,6 +654,7 @@ impl Claim {
             Claim::Tested { what } => format!("This line checks which pattern {what} matches"),
             Claim::CallerGetsThis { noun } => format!("The caller gets {} from this line", some(noun, "the value")),
             Claim::PathsMeet => "The paths meet here".into(),
+            Claim::OneSkips { from, to } => if from == to { format!("One of them skips L{from}") } else { format!("One of them skips L{from} to L{to}") },
             Claim::PathEnds => "The program never gets past this line, so this path ends here".into(),
             Claim::PathsPart => "The paths part here".into(),
             Claim::Next { what, does, line, sure } => {
