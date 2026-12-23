@@ -389,6 +389,12 @@ class Body:
             rest = [n for v, n in names.items() if v not in told]
             if t["otherwise"] not in to: to[t["otherwise"]] = rest[0] if len(rest) == 1 else None
             tests[b] = (tup(read["p"])[1][len(x[1]):], to)
+        # (`o = None;` is built aside and then put in: hidden values built once, as one variant.)
+        puts = collections.defaultdict(list)
+        for b in range(len(self.blocks)):
+            for st in self.steps(b):
+                if st["k"] == "assign": puts[st["to"][0]].append(st)
+        built = {l: ss[0]["v"]["what"][1:] for l, ss in puts.items() if len(ss) == 1 and not ss[0]["to"][1] and ss[0]["v"]["r"] == "agg" and ss[0]["v"]["what"].startswith("@")}
         entry, out, start = collections.defaultdict(set), collections.defaultdict(set), None
         todo = [(0, s, frozenset()) for s in plain.get((0, 0), ())]
         entry[0] = {(s, v) for _, s, v in todo}
@@ -410,6 +416,7 @@ class Body:
                 # (`let m = o.as_mut()`: through a mutable borrow it can become another variant.)
                 if st["k"] == "assign" and st["v"]["r"] in ("ref", "raw") and st["v"].get("kind") == "mut" and overlap(tup(st["v"]["p"]), x): v = frozenset()
                 if to and prefix(x, to) and st["k"] == "assign" and st["v"]["r"] == "agg" and st["v"]["what"].startswith("@"): v |= {(to[1][len(x[1]):], st["v"]["what"][1:])}
+                if to and prefix(x, to) and st["k"] == "assign" and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "move" and not st["v"]["ops"][0][1][1] and st["v"]["ops"][0][1][0] in built: v |= {(to[1][len(x[1]):], built[st["v"]["ops"][0][1][0]])}
                 if s2[0] == "init" and s2[1]:      # (what moved out of `@Some` says which variant it is)
                     v |= {(r[:i], e[1:]) for m in s2[1] for r in [m[0][1][len(x[1]):]] for i, e in enumerate(r) if e.startswith("@")}
                 s = s2

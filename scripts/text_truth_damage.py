@@ -277,8 +277,8 @@ def run(job):
         rules.extend(got)
         return [x for x, _ in got]
     rows, stats = text_truth.check(path, page, ASK, extra=extra)
-    if stats.get("failed"): return [(Path(path).stem, "FAILED", "", "", "failed", stats["why"][-200:].replace("\n", " "))]
-    return [(Path(path).stem, r, x[0], x[3].sentence, a.v, a.why) for (x, r), (*_, a) in zip(rules, rows)]
+    if stats.get("failed"): return [(Path(path).stem, "FAILED", "", "", "failed", stats["why"][-200:].replace("\n", " "), "")]
+    return [(Path(path).stem, r, x[0], x[3].sentence, a.v, a.why, a.way or "") for (x, r), (*_, a) in zip(rules, rows)]
 
 
 def main():
@@ -291,18 +291,18 @@ def main():
     rng, by = random.Random(a.seed), collections.defaultdict(list)
     for x in sorted(res): by[x[1]].append(x)
     lines, total = [], collections.Counter()
-    print(f"{'rule':38} {'there':>6} {'tried':>6}  contradicted  undecided  confirmed")
+    print(f"{'rule':38} {'there':>6} {'tried':>6}  contradicted  by rustc's answer  undecided  confirmed")
     for rule, xs in sorted(by.items()):
         # (Few from one program, or one long program decides the number.)
         rng.shuffle(xs); per = collections.Counter(); pick = []
         for x in xs:
             if per[x[0]] < 2 and len(pick) < a.per_rule: per[x[0]] += 1; pick.append(x)
-        c = collections.Counter(x[4] for x in pick); total += c
-        print(f"{rule:38} {len(xs):6} {len(pick):6} {c['contradicted']:6} {100 * c['contradicted'] / len(pick):4.0f} %  {c['undecided']:8} {c['confirmed']:10}")
+        c = collections.Counter(x[4] for x in pick); c["gate"] = sum(x[4] == "contradicted" and x[6] in ("asked", "both") for x in pick); total += c
+        print(f"{rule:38} {len(xs):6} {len(pick):6} {c['contradicted']:6} {100 * c['contradicted'] / len(pick):4.0f} %  {100 * c['gate'] / len(pick):15.0f} %  {c['undecided']:8} {c['confirmed']:10}")
         lines += ["\t".join(x) for x in pick]
-    n = sum(total.values())
-    print(f"{'all':38} {len(res):6} {n:6} {total['contradicted']:6} {100 * total['contradicted'] / max(1, n):4.0f} %  {total['undecided']:8} {total['confirmed']:10}")
-    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse claim\tverdict\treason\n" + "\n".join(lines) + "\n")
+    n = sum(total[v] for v in total if v != "gate")
+    print(f"{'all':38} {len(res):6} {n:6} {total['contradicted']:6} {100 * total['contradicted'] / max(1, n):4.0f} %  {100 * total['gate'] / max(1, n):15.0f} %  {total['undecided']:8} {total['confirmed']:10}")
+    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse claim\tverdict\treason\tway\n" + "\n".join(lines) + "\n")
 
 
 if __name__ == "__main__": main()

@@ -280,6 +280,9 @@ def check(path, page=None, asking=True, text=None, extra=None):
                 else:
                     got = [(g, live(c, body, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
                     no = [(g, a) for g, a in got if a.v == "contradicted"]
+                    # (`x.map(|x| …)`: beside the closure's `x` runs the line of the outer one.)
+                    if no and body.name in prog.nested and others.get(id(c)) and not judge.captured(body, c, no[0][0]) and w[1] < body.lo + 1 and all(judge.at_gap(c, b, g).v != "contradicted" for b in others[id(c)] for g, _ in no):
+                        no, got = [], [(g, a if a.v != "contradicted" else verdict.Answer("undecided", "a variable of this name in the closure and one outside")) for g, a in got]
                     ok = [(g, a) for g, a in got if a.v == "confirmed"]
                     # (Right behind the head of a `match`, beside another arm: the arms haven't parted yet, and nothing can stand there.)
                     if no and w[3] == "branch_line" and all(g == w[1] for g, _ in no) and len(got) > 1 and any(x.kind == "match" and prog.src.clean.count("\n", 0, x.body[0]) + 1 == w[1] for x in fork.tests(prog.src)): a = verdict.Answer("undecided", f"only between the match's head and its first arm: {no[0][1].why}")

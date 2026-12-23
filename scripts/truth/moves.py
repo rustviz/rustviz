@@ -750,7 +750,10 @@ class Moves:
 
     def drop_stillmaybe(self, c, body, line):
         ps, ends, drops = self.ending(body, c.k["x"], line)
-        return self.some(c, {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}, drops)
+        a = self.some(c, {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}, drops)
+        # (That a variant known here rules a way out isn't what "if it still has its value" speaks of.)
+        plain = {s[0] == "init" and not s[1] for p in ps for at in drops for s in body.status(p).get(at, ())} if a.v == self.NO and body.view is None else set()
+        return self.yes() if plain == {True, False} else a
 
     def drop_oldnone(self, c, body, line):
         """"There is nothing to drop": its type needs none, or it has no value."""
