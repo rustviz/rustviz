@@ -53,6 +53,15 @@ const ErrorCard: React.FC<ErrorCardProps> = ({ err_string, kind, code = '' }) =>
     );
   }
 
+  if (kind === 'too-large') {
+    return (
+      <div id="err_card">
+        <p id="err_header">This figure is too large to show</p>
+        <p className="err_intro">{err_string}</p>
+      </div>
+    );
+  }
+
   if (kind === 'unsupported') {
     // A deliberate refusal (a known limitation with its own issue):
     // "RustViz can't visualize this program yet: <reason>." Show the
