@@ -237,7 +237,9 @@ impl DotLayer {
                 && head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0 } else { 8 }).count();
             // (On the right of a dot whose value goes on to the caller is that arrow's place.)
             let turns = self.lanes.corner_dots.values().any(|&(x, y)| (x as i64, y as i64) == dot);
-            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).filter(|&x| !taken(x)).min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 }).unwrap_or(dot.0 - 40);
+            // (Beyond another column's dots it seems to belong there.)
+            let beyond = |x: i64| self.positions.iter().any(|p| (p.0 > dot.0 + 30 && p.0 < x + 16 || p.0 < dot.0 - 30 && p.0 > x - 16) && p.1 >= y - LINE_SPACE && p.1 <= dot.1 + LINE_SPACE);
+            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).filter(|&x| !taken(x)).min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
             self.lanes.ends.insert(key, (dot, (x, y), row));
         }
     }
