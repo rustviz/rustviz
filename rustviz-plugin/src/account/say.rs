@@ -609,9 +609,32 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             let preds = self.preds(b);
             if preds.is_empty() { return false; }
-            for q in preds { if seen.insert(q) { work.push((q, self.body[q].statements.len())); } }
+            for q in preds {
+                // (`None => slot = …`: the test has just found the variant without fields.)
+                if self.tested_bare(p, q, b) { found = true; continue; }
+                if seen.insert(q) { work.push((q, self.body[q].statements.len())); }
+            }
         }
         found
+    }
+    /// On this edge a test has found that the place holds a variant without fields.
+    fn tested_bare(&self, p: &PlaceId, from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock) -> bool {
+        use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
+        let TerminatorKind::SwitchInt { discr, targets } = &self.body[from].terminator().kind else { return false };
+        let Some(d) = discr.place().and_then(|d| d.as_local()) else { return false };
+        let assigned = |v: rustc_middle::mir::Local| self.body.basic_blocks.iter().filter(|d| !d.is_cleanup).flat_map(|d| &d.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) if a.0.as_local() == Some(v) => Some(&a.1), _ => None }).collect::<Vec<_>>();
+        let [Rvalue::Discriminant(of)] = assigned(d)[..] else { return false };
+        let mut q = PlaceId::new(self.tcx, *of);
+        // (`match &mut self.weapon`: through the match's own reference.)
+        if q.projection == [EndProjection::Deref] && !self.facts.bindings.locals.contains_key(&q.local) {
+            let [Rvalue::Ref(_, _, r)] = assigned(q.local)[..] else { return false };
+            q = PlaceId::new(self.tcx, *r);
+        }
+        if q != *p { return false; }
+        let Some(def) = self.ty(p).and_then(|t| t.ty_adt_def()).filter(|d| d.is_enum()) else { return false };
+        let named: Vec<u128> = targets.iter().filter(|(_, b)| *b == to).map(|(v, _)| v).collect();
+        let mut here = def.discriminants(self.tcx).filter(|(_, x)| named.contains(&x.val) || targets.otherwise() == to && !targets.iter().any(|(v, _)| v == x.val)).peekable();
+        here.peek().is_some() && here.all(|(v, _)| def.variant(v).fields.is_empty())
     }
     /// A replacement drop that belongs to this write.
     fn replaced(&self, e: &Event<'_>) -> Option<DropHow> {
