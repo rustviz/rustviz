@@ -1559,19 +1559,24 @@ fn finalize_transfers<'a, 'tcx>(
             tcx.hir_span(arm.branch).lo(), arm.index));
         leg_label(&arms)
     };
-    let leg_at = |at: Location| {
-        let legs: BTreeSet<_> = facts.legs.samples.iter()
-            .filter(|s| point_locations(s.output).contains(&at))
-            .map(|s| outer_first(&s.leg)).collect();
-        (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
-    };
-    // (A definition with no sample of its own is on its block's leg.)
-    let block_leg = |at: Location| leg_at(at).or_else(|| {
-        let legs: BTreeSet<_> = facts.legs.samples.iter()
-            .filter(|s| matches!(s.output, SegmentPoint::Before(l) | SegmentPoint::After(l) if l.block == at.block))
-            .map(|s| outer_first(&s.leg)).collect();
-        (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
+    // The legs each location and each block is sampled on.
+    let sampled = std::cell::OnceCell::new();
+    let legs_of = || sampled.get_or_init(|| {
+        let mut labels: rustc_data_structures::fx::FxHashMap<&[SourceArm], Leg> = Default::default();
+        let (mut at, mut blocks): (BTreeMap<Location, BTreeSet<Leg>>, BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<Leg>>) = Default::default();
+        for s in &facts.legs.samples {
+            let leg = labels.entry(&s.leg).or_insert_with(|| outer_first(&s.leg));
+            for l in point_locations(s.output) { if !at.get(&l).is_some_and(|legs| legs.contains(leg)) { at.entry(l).or_default().insert(leg.clone()); } }
+            if let SegmentPoint::Before(l) | SegmentPoint::After(l) = s.output {
+                if !blocks.get(&l.block).is_some_and(|legs| legs.contains(leg)) { blocks.entry(l.block).or_default().insert(leg.clone()); }
+            }
+        }
+        (at, blocks)
     });
+    let only = |legs: Option<&BTreeSet<Leg>>| legs.filter(|legs| legs.len() == 1).and_then(|legs| legs.first().cloned());
+    let leg_at = |at: Location| only(legs_of().0.get(&at));
+    // (A definition with no sample of its own is on its block's leg.)
+    let block_leg = |at: Location| leg_at(at).or_else(|| only(legs_of().1.get(&at.block)));
     let dominators = body.basic_blocks.dominators();
     let alternatives: BTreeSet<_> = sites.receipts.iter().filter_map(|&(dest, at)|
         sites.receipts.iter().any(|&(place, there)| dest == place
