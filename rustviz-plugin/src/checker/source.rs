@@ -151,9 +151,10 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 self.alternatives(a.span,vec![(b.span,Case::When { test,yes: op.node == hir::BinOpKind::And })]);
             }
             E::Match(test, arms, MatchSource::Normal | MatchSource::Postfix) => {
-                let options = arms.iter().map(|a| {
-                    let name = self.code(a.pat.span);
-                    (a.span,if name.is_empty() { Case::InArm } else { Case::Arm(name) })
+                let options = arms.iter().filter_map(|a| {
+                    let span = a.guard.map_or(a.pat.span, |g| a.pat.span.to(g.span));
+                    let name = self.code(span);
+                    (!name.is_empty()).then_some((a.span, Case::Arm(name)))
                 }).collect();
                 self.alternatives(test.span,options);
             }

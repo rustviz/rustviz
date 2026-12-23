@@ -2,6 +2,8 @@
 //! to a mark. This crate can neither ask the compiler nor inspect the drawing.
 #![forbid(unsafe_code)]
 
+mod wording;
+pub use wording::Wording;
 mod claim;
 pub use claim::*;
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -31,10 +33,8 @@ pub enum Part {
 pub enum Case {
     When { test: String, yes: bool },
     Arm(String),
-    InArm,
     Success,
     Early,
-    On(usize),
     LastPass,
     EachPass,
 }
@@ -44,10 +44,8 @@ impl Case {
         match self {
             Self::When { test, yes } => format!("When {test} is {yes}, "),
             Self::Arm(arm) => format!("In the {arm} arm, "),
-            Self::InArm => "In this arm, ".into(),
             Self::Success => "When ? succeeds, ".into(),
             Self::Early => "When ? returns early, ".into(),
-            Self::On(n) => format!("On L{n}, "),
             Self::LastPass => "After the last pass, ".into(),
             Self::EachPass => "On each pass, ".into(),
         }
@@ -82,14 +80,6 @@ impl Loan {
 impl Serialize for Loan {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { self.fields("what", s) }
 }
-fn as_lender<S: Serializer>(loan: &Loan, s: S) -> Result<S::Ok, S::Error> { loan.fields("lender", s) }
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct GivenBack {
-    #[serde(flatten)] pub loan: Loan,
-    pub root: Name,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Keeper(pub Name);
@@ -121,5 +111,4 @@ fn group<S: Serializer>(key: &str, loans: &[Loan], how: Option<How>, s: S) -> Re
 impl Serialize for Loans {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { group("of", &self.0, Some(self.how()), s) }
 }
-fn as_what<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("what", loans, None, s) }
 fn as_borrows<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("borrows", loans, None, s) }
