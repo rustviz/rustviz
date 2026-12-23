@@ -60,8 +60,8 @@ impl<'a> Account<'a, '_> {
                 if !out.contains(&s) { out.push(s); }
             }
         }
-        // (Each pass comes before what follows the last one, a match before none.)
-        out.sort_by_key(|s| s.when.as_ref().map_or(0, |w| if w.words().starts_with("After the l") { 2 } else { usize::from(w.words().contains(" doesn’t match ")) }));
+        // (Each pass comes before what follows the last one, what a match brings before what may be over.)
+        out.sort_by_key(|s| s.when.as_ref().map_or(usize::from(matches!(s.claim, Claim::MayEnd { .. })), |w| if w.words().starts_with("After the l") { 2 } else { usize::from(w.words().contains(" doesn’t match ")) }));
         // (Two borrows of one place that end together: the reason says it for both.)
         let reasons: Vec<(Option<Case>, How, Vec<Name>)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { last: Some(_), how, of } => Some((s.when.clone(), *how, of.clone())), _ => None }).collect();
         out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { last: None, how, of } if reasons.iter().any(|r| r.0 == s.when && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
@@ -652,7 +652,7 @@ impl<'a> Account<'a, '_> {
         if let (true, Some(how), true) = (below.len() > 1, was, below.iter().any(|(l, _)| shown(l) == Some(Shows::All))) { return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()]; }
         let hidden = self.told(column).starts_with('(');
         let apart = below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).count() > 1;
-        if (parts || apart || hidden && below.len() > 1) && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
+        if (parts || apart || hidden && below.len() > 1) && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: if hidden { "this temporary value".into() } else { self.column_as(p, self.told(column)) } }.into()]; }
         let below: Vec<_> = if below.len() > 1 { below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).copied().collect() } else { below.to_vec() };
         let [(line, now)] = &below[..] else {
             if hidden { return above.first().map(|(_, t)| t.iter().filter(|s| s.claim != Claim::OtherPathBeside).cloned().collect()).unwrap_or_default(); }

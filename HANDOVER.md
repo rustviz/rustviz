@@ -1,6 +1,6 @@
 # The page's texts: handover
 
-State: the branch that has this file. The closed list of 28 sentences is built and drives every text of a page. Rulings and history: `PROGRESS.md` and `inbox/` of run j5923-g1. Which claim is which of the 28: `cp90.artifacts/claims-list.md`.
+State: the branch that has this file. The closed list of 28 sentences drives every text of a page, in 91 forms on 100 programs that readers had (`tools/forms.py` counts them; 217 before). Rulings and history: `PROGRESS.md` and `inbox/` of run j5923-g1. Which claim is which of the 28: `cp90.artifacts/claims-list.md`.
 
 ## How a text is made (`rustviz-plugin/src/account/`)
 | File | Job |
@@ -17,17 +17,19 @@ State: the branch that has this file. The closed list of 28 sentences is built a
 
 ## Decisions, with their reason
 - **The page tells the checker's view, not what the program computes.** So no passes, values or "this closure changes n when it runs".
-- **"May" where ways have met**, the arm's or exit's name where they part on this line. A condition after a join was wrong too often.
+- **A form that hardly ever occurs is not said.** Readers' finds sat in forms that 1 to 5 of 100 programs have. An option of `Claim` that is that rare goes out of the type; the maker says the next plainer sentence that is true, or nothing. Before adding a variant: how many of the 100 programs have it?
+- **Words in front only before a value's arrival, the end of a scope, and a loop's last pass** (`make.rs::on_a_way`). The end of a borrow on some ways: "may end here". A call's own borrow, a read: no condition, the line's code does it.
+- **Who has a borrow is told only if it is the same on every way and row beside the line**; else "is borrowed", without a name. On some ways not lent at all: only what one can't do.
 - **A maker that can't say something says nothing** and notes it (`refuse`): lines `refused` in the output of `RV3_ACCOUNT_OUT`.
-- **Borrow sentences come from the loan, never from how the line is written.** "Until it returns" only if rustc has no holder after the call; if nobody can be named, "for something else".
-- **The triangle decides 22 to 24** (`Mark::falls`); `left.rs` only says which part is left.
+- **Borrow sentences come from the loan, never from how the line is written.** "Until it returns" only if rustc has no holder after the call; if nobody can be named, only that it is borrowed.
+- **The triangle decides 21 and 22** (`Mark::falls`): filled "Its String is dropped here.", hollow only "s goes out of scope.", none: nothing.
 - **A field** says "is dropped with p" and nothing where nothing of it is dropped.
-- **An arrow lies where the value arrives**; what happened on another row starts with "On L13,".
+- **An arrow lies where the value arrives**; if that is another row than the event's, it tells what arrives ("On L13, x gets …", "x keeps the borrow of s from L4").
 
 ## What comes next
-1. The attached truth check's table (inbox of j5923-g1): its causes first.
-2. The readers' result on unseen programs. The bar is at most 3 of 80 with something false.
-3. `say.rs` is still the largest file: `borrow_for` and `borrowed_line` each decide a lot in one function. `Until::Line` where the end has a name would say more.
+1. The readers' result on unseen programs. The bar: 0 or 1 of 20 with something false.
+2. The rare forms that stay (`outbox/rare-forms.md` of the run): mostly the mutable twin of a common one, and `Barred`.
+3. `say.rs` is still the largest file: `borrow_for` and `borrowed_line` each decide a lot in one function.
 4. `paths.rs::heading` gives a way its name; `every_way` in it proves the name. A name is trusted only if that passes.
 5. Before the switch: the old texts' tests, `lint.sh`, clippy.
 
@@ -47,6 +49,9 @@ State: the branch that has this file. The closed list of 28 sentences is built a
 | `gaps.sh`: marks without a text, by kind | `sh cp90.artifacts/tools/gaps.sh OUT /tmp/gaps` |
 | `kinds.py`: how often each claim occurs, with an example | `python3 cp90.artifacts/tools/kinds.py OUT` |
 | `lost.py`: what the old texts told and the new don't, by kind | `python3 cp90.artifacts/tools/lost.py OLD OUT 4` |
+| `forms.py`: the forms of sentence and which are rare | `python3 cp90.artifacts/tools/forms.py OUT 5` |
+| `step.sh`: build, draw the 100, Book and learner, count forms, show what changed | `S=SCRATCH sh cp90.artifacts/tools/step.sh NEW OLD 60` |
+| `check.sh`: the truth check with its causes | `sh cp90.artifacts/tools/check.sh TAG OUT_DIR` |
 | `nothing.py`: marks that had a text and have none, with the reason | `python3 cp90.artifacts/tools/nothing.py OLD OUT` |
 | `measure.sh`: truth check on 223 programs and the readers' lists | `sh cp90.artifacts/tools/measure.sh V9 OUT_DIR FINDS_DIR` |
 | `newin.py`: contradictions new against an older run | `python3 cp90.artifacts/tools/newin.py V8.tsv V9.tsv 4` |

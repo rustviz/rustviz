@@ -1,38 +1,35 @@
-# The claims behind the 28 sentences (for the check's reader)
+# The claims behind the sentences (for the check's reader)
 
-Data as before: `{"when": "In the Some arm", "claim": {"Moves": {…}}}`. `May` wraps a claim. Everything else that `account/claim.rs` had is gone. Enum: `Claim` in `rustviz-plugin/src/account/claim.rs`.
+Data: `{"when": "On each pass", "claim": {"GetsNew": {…}}}`. Enum: `Claim` in `rustviz-plugin/src/account/claim.rs`. Since 23.12. an option that occurs in at most 5 of 100 programs is out of the type; the maker says the plainer sentence. On the 100 programs: 91 forms (before: 217).
 
 | # | Claims |
 |---|---|
-| 1 | `Holds`, `IsReference`, `IsBorrowing`, `HoldsBorrowing`, `ComesFromOneOf`, `Is`, `ThisIs`, `LoopItems`, `KeepsBorrowed`, `ClosureBorrows` |
-| 2 | `CanChange`, `NotMut`, `OnlyReads` |
-| 3 | `Borrowed`, `Restricted`, `Reserved`, `StaysBorrowed` ("a is still borrowed by second"), `NotBorrowedAfter` |
-| 4 | `MovedOut` (new field `until_new`; it says "so you can't use s" itself), `CantUse`, `MayLack`, `PartsMovedOut`, `StillUsable`, `TemporaryPart` |
-| 5 | `Barred`, `DeadCodeCounts` |
-| 6 | `NoValue`, `NotInScope`, `GuardReads` |
+| 1 | `Holds {what, owns, noun}`, `IsReference {what, noun, to, into}` (to one place), `IsBorrowing {what, noun, borrows: [..]}`, `Is {what, noun}` (also "this temporary value" and "static"), `LoopItems` |
+| 2 | `CanChange {through}`, `NotMut {what}` (never of what holds a `&mut` or a cell), `OnlyReads {because}` |
+| 3 | `Borrowed {what, how, by: [..]}` (`by` empty: who has it differs from way to way, or a closure has it), `Restricted {what, line, limits}` (`line` null: "here"), `NotBorrowedAfter {of}` |
+| 4, 6 | `Restricted` with `NoUse` and no `Borrowed` beside it: it moved, may have moved, has no value yet, or rustc counts it as gone. `PartsMovedOut {parts, whole}`, `NotInScope {what, line}` |
+| 5 | `Barred {what, how, lender, does, line}` |
 | 7 | `OtherPathBeside` |
-| 8 | `GetsNew {what, noun}`, `GetsResult {what, noun, of}` (from a call), `Gets {what, noun, from}` (from a variable), `HoldsClosure` |
-| 9 | `Passed` |
-| 10 | `Moves`; new targets: `New(noun)` ("into the new Option"), `Out`. `ResultMovesInto {noun, of, to}`: a value without a name ("The String from to_string moves into push."); `to` can be "what the caller gets" |
-| 11 | `CopiedTo`, `CopiedToCaller`, `CopiedIntoNew`, `CopiedIntoClosure` |
-| 12 | `CantUseAfter` |
-| 13 | `BorrowMade` with `then` = `OnlyHere`, `ResultKeeps`, `ResultOver`, `WhenReady` |
-| 14 | `BorrowMade` with `Made`, `Lasts`, `Keeps`, `For` (also "something else", "the match"), `ForLoop`, `Into`; `LoopKeeps`, `CanKeep`, `IfMatches`, `ArmGets`, `BorrowLasts`, `MayComeFrom` |
-| 15 | `ItBorrows`, `StillBorrows` |
-| 16 | `ResultBorrows` (the only one), `GoesOnInCaller` |
-| 17 | `BorrowEnds`, `MayEnd`, `Happens`, `AllEnd` |
-| 18 | `PointsTo`, `SameReference` |
-| 19 | `Reads` |
-| 20 | `Changes`, `ChangesThrough`, `ChangesBehind`, `ChangesInside` |
-| 21 | `OutOfScope {what}` (no `drops` any more) |
-| 22 | `ItsDropped {noun}`, `DroppedIfThere`, `LeftDropped`, `LeftDroppedIfAny`, `TemporaryDropped`, `TemporaryLeft`: about the `what` of the `OutOfScope` before them |
-| 23 | `Old`: `Dropped`, `Then`, `IfAny`, `Rest`, `MovedOut {line}` |
-| 24 | `ItMovedOut`, `PartMovedBefore` |
-| 25 | `GetsAsPart`, `PartMoves`, `PartDropped` |
-| 26 | `CallerGetsThis`, `ResultIsTemporary` |
+| 8 | `GetsNew {what, noun}`, `GetsResult {what, noun, of}`, `Gets {what, noun, from}` |
+| 9 | `Passed {caller, moves, noun, to}` |
+| 10 | `Moves {what, to}`: `Place`, `Into` (a call, "the closure", "the match"), `New {noun}`; `ResultMovesInto {noun, of, to}` |
+| 11 | `CopiedTo {what, to, into}` (also "the caller", "the closure"), `CopiedIntoNew {what, noun}` |
+| 12 | `CantUseAfter {what, whole}`: also where only one way over the line moves it |
+| 13, 14 | `BorrowMade {by, what, how, then}`: `by` = `Call`, `ThisLine`, `ForLoop`, `Holder`; `then` = `Made`, `OnlyHere`, `ResultKeeps`, `ResultOver`, `For [..]` (also "the for loop", "the match"). `ArmGets {who, what, line}` |
+| 15 | `ItBorrows {what: [..], who}`: only lenders it surely borrows |
+| 16 | `ResultBorrows {what, how, root}`: only of functions |
+| 17 | `BorrowEnds {last, how, of}` (`last`: who had it and isn't used after this), `MayEnd {how, of}` |
+| 18 | `SameReference {who, noun, like}` |
+| 19 | `Reads {what}` |
+| 20 | `Changes {what}` (also "the u32 behind r", "the value inside c"), `ChangesThrough {what, through}` |
+| 21 | `OutOfScope {what}`: only where something is dropped, or may be |
+| 22 | `ItsDropped {noun}`: all of it, on every way that comes there; `TemporaryDropped {noun}` |
+| 23 | `OldDropped` |
+| 25 | `GetsAsPart`, `PartMoves`, `PartDropped` (each `{what, whole}`) |
+| 26 | `CallerGetsThis {caller, noun}`, `ResultIsTemporary {of, noun}` |
 | 27 | `PathsPart {what}` |
-| 28 | `Static`, `NeverRuns`, `WayNeverRuns`, `PathEnds` |
+| Names | `Assigning`, `LetMoves`, `StaysIn`, `MustBeMut`, `IsntMut`, `OnlyHoldsMut` |
 
-- **Words in front** (`when`): made only in `ways.rs`. New: `On L13` (the mark lies on another line than what happened; ask of L13), also with a condition behind it: `On L9, when c is true`.
-- `scripts/truth/claims.py` of this commit reads all of this already, on the older base: `one()` and `read()` can be taken over.
-- Variables' names at the head of a line have their own claims (`Assigning`, `LetMoves`, `StaysIn`, `MustBeMut`, `IsntMut`, `OnlyHoldsMut`): unchanged.
+- **Words in front** (`when`), made only in `ways.rs`, stand only before a value's arrival (`GetsNew`, `ItBorrows`, `CallerGetsThis`), the end of a scope (`OutOfScope`, `ItsDropped`) and, for a loop's last pass, `BorrowEnds`, `NotBorrowedAfter`, `TemporaryDropped`. `make.rs::on_a_way` says what the others become.
+- A loop over a value: "for the for loop" says for whom, not until when.
+- `scripts/truth/claims.py::fuller` turns a short claim into the one the judge knew before.
