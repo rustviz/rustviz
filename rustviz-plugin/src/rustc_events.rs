@@ -281,6 +281,26 @@ fn plain<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
     }
 }
 
+/// The parts of a place whose own drop does something, itself included, as
+/// far down as they are fields of tuples and structs. (`glue_paths` stops
+/// where rustc follows no move.)
+fn drop_parts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, p: Place<'tcx>) -> Vec<Value> {
+    let (mut pending, mut parts) = (vec![p], Vec::new());
+    while let Some(place) = pending.pop() {
+        let ty = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
+        if !ty.needs_drop(tcx, body.typing_env(tcx)) { continue }
+        parts.push(slot(place));
+        let fields = match *ty.kind() {
+            ty::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
+            ty::Adt(def, args) if def.is_struct() && !def.is_box() => def.non_enum_variant().fields.iter()
+                .map(|f| crate::facts::type_parts::field_ty(tcx, body, f, args)).collect(),
+            _ => Vec::new(),
+        };
+        pending.extend(fields.into_iter().enumerate().map(|(i, t)| place.project_deeper(&[ProjectionElem::Field(rustc_abi::FieldIdx::from_usize(i), t)], tcx)));
+    }
+    parts
+}
+
 fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let b = &raw.body;
     let id = b.source.def_id();
@@ -970,7 +990,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                             let constants=values.iter().enumerate().filter_map(|(j,val)|
                                 matches!(val,Operand::Constant(_)).then_some(j)).collect::<Vec<_>>();
                             aggregate = match &**kind {
-                                AggregateKind::Adt(id, tag, _, _, None) => {
+                                AggregateKind::Adt(id, tag, args, _, None) => {
                                     let def = tcx.adt_def(*id);
                                     let variant = def.variant(*tag);
                                     let fields: Vec<_> = variant.fields.iter().map(|f| f.name.to_string()).collect();
@@ -979,7 +999,8 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                         "adt":tcx.item_name(*id).to_string(),
                                         "variant":tag.index(),"name":variant.name.to_string(),
                                         "constants":constants,"destructor":def.has_dtor(tcx),
-                                    "fields":fields,"arity":arity
+                                    "fields":fields,"arity":arity,
+                                    "glue":variant.fields.iter().any(|f| tcx.erase_and_anonymize_regions(crate::facts::type_parts::field_ty(tcx,b,f,args)).needs_drop(tcx,b.typing_env(tcx)))
                                     }))
                                 }
                                 AggregateKind::Tuple => Some(json!({"kind":"tuple","arity":arity,"constants":constants})),
@@ -1076,7 +1097,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                     "whole":whole,"any":any,"parts":effects}));
                             }
                         }
-                        events.push(json!({"k":"DropSite","glue_paths":glue_paths(tcx,b,&moves,*place),"arrivals":arrivals,"tracked":exact,"replace":replace,"normal":pos(target.start_location()),
+                        events.push(json!({"k":"DropSite","drop_parts":drop_parts(tcx,b,*place),"glue_paths":glue_paths(tcx,b,&moves,*place),"arrivals":arrivals,"tracked":exact,"replace":replace,"normal":pos(target.start_location()),
                             "drop_origins":raw.input_facts.as_ref().map(|input|input.drop_of_var_derefs_origin.iter()
                                 .filter(|(l,_)|*l==place.local).map(|(_,region)|region.index()).collect::<Vec<_>>()),"drop_live":have_live.then_some(drop_live.contains(&(at,place.local))),"at":pos(at),"place":slot(*place),"initialized":init,"absent":absent,
                             "glue":tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty).needs_drop(tcx,b.typing_env(tcx))}));
@@ -1494,18 +1515,20 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     record
 }
 
+/// One record per body written in the file.
+pub(crate) fn records(tcx: TyCtxt<'_>, in_file: &dyn Fn(Span) -> bool) -> Vec<Value> {
+    let written = tcx.hir_body_owners().filter(|&d| in_file(tcx.def_span(d).source_callsite()));
+    written.map(|d| scan(tcx, crate::portable::get_body_with_borrowck_facts(tcx, d))).collect()
+}
+
+/// `RV3_RUSTC_EVENTS=FILE`: writes them there, one a line.
 pub(crate) fn dump(tcx: TyCtxt<'_>, in_file: &dyn Fn(Span) -> bool) {
     let Some(path) = std::env::var_os("RV3_RUSTC_EVENTS") else {
         return;
     };
     let mut sink =
         BufWriter::new(std::fs::File::create(path).expect("create rustc event inventory"));
-    for d in tcx.hir_body_owners() {
-        if !in_file(tcx.def_span(d).source_callsite()) {
-            continue;
-        }
-        let body = crate::portable::get_body_with_borrowck_facts(tcx, d);
-        let record = scan(tcx, body);
+    for record in records(tcx, in_file) {
         serde_json::to_writer(&mut sink, &record).unwrap();
         writeln!(&mut sink).unwrap();
     }

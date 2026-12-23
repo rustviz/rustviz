@@ -444,6 +444,7 @@ pub struct Rustviz {
     height: i32,
     facts: Option<serde_json::Value>,
     claims: Option<serde_json::Value>,
+    checks: Option<serde_json::Value>,
     warnings: Vec<String>,
     notes: Vec<String>,
 }
@@ -506,6 +507,15 @@ impl Rustviz {
     /// `None` otherwise. Its schema is `rustviz-plugin/src/facts/schema.rs`.
     pub fn facts(&self) -> Option<&serde_json::Value> {
         self.facts.as_ref()
+    }
+
+    /// What the drawing tests judge a figure by, when the plugin ran with
+    /// `RV3_CHECKS=1`: `marks`, the typed list of its marks
+    /// (`rustviz-plugin/src/facts/marks.rs`), and `rustc`, the compiler's own
+    /// events per body (`rustviz-plugin/src/rustc_events.rs`).
+    /// (Taken out: it is larger than the figure.)
+    pub fn take_checks(&mut self) -> Option<serde_json::Value> {
+        self.checks.take()
     }
 
     /// Sentences whoever reads this figure should see: a panel has no
@@ -823,6 +833,8 @@ struct PluginOutput {
     #[serde(default)]
     claims: Option<serde_json::Value>,
     #[serde(default)]
+    checks: Option<serde_json::Value>,
+    #[serde(default)]
     warnings: Vec<String>,
     #[serde(default)]
     notes: Vec<String>,
@@ -849,6 +861,7 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         height: out.height,
         facts: out.facts,
         claims: out.claims,
+        checks: out.checks,
         warnings: out.warnings,
         notes: out.notes,
     })

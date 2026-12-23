@@ -479,6 +479,9 @@ pub(crate) fn render_crate(
     match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
+      if std::env::var_os("RV3_CHECKS").is_some_and(|v| v == "1") {
+        rv.checks = Some(serde_json::json!({ "marks": ctx.marks, "rustc": crate::rustc_events::records(tcx, &in_target) }));
+      }
       if let Some(facts) = &mut rv.facts {
         let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
         let mut texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());

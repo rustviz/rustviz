@@ -1,0 +1,236 @@
+//! What happens to a value: has each event its dot, each dot its event, each
+//! drop its triangle, and each value that comes from another column its arrow?
+
+use super::list::{Kind, Mark, Point};
+use super::rustc::{Act, At, Body, Place, Step};
+use super::shape::near;
+use super::values::{has, Has, Track};
+use super::{found, Found, Program, Rule};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const RULES: &[Rule] = &[
+    Rule { name: "event-without-dot", says: "rustc moves, lends, reads or writes the variable on a row where it has no dot", look: event_without_dot },
+    Rule { name: "dot-without-event", says: "a dot tells an event that rustc doesn't have there", look: dot_without_event },
+    Rule { name: "dot-on-another-row", says: "a dot tells an event of another row", look: dot_on_another_row },
+    Rule { name: "triangle-false", says: "a triangle where nothing is dropped", look: triangle_false },
+    Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no triangle", look: triangle_missing },
+    Rule { name: "arrival-unsaid", says: "a value comes from another column, and no arrow leads from there", look: arrival_unsaid },
+];
+
+fn event_without_dot(p: &Program) -> Vec<Found> {
+    let mut out = Vec::new();
+    for (hash, c, body) in p.columns() {
+        let dots: Vec<(usize, &Mark)> = p.page.dots.iter().filter(|d| d.said.hash == hash).filter_map(|d| Some((d.said.line, p.mark(&d.said.id)?))).collect();
+        let mut rows: BTreeMap<usize, (Act, At)> = BTreeMap::new();
+        for l in body.instructions() {
+            let Some(r) = body.line(l) else { continue };
+            let stands = body.may_stand_on(l);
+            for d in body.does(l).filter(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow | Act::Write)) {
+                if !c.places.iter().any(|x| d.place.meets(x)) || dots.iter().any(|(line, m)| stands.contains(line) || m.events.iter().any(|e| e.at == l)) { continue }
+                rows.entry(r).or_insert((d.act, l));
+            }
+        }
+        out.extend(rows.into_iter().map(|(r, (act, l))| found(format!("{}@L{r}", super::shape::column(p, hash)), format!("{act:?} at bb{}[{}]: {}", l.0, l.1, p.text(r)))));
+    }
+    out
+}
+
+/// Every dot with its mark and its body.
+fn dots(p: &Program) -> impl Iterator<Item = (&super::read::Dot, &Mark, &Body)> {
+    p.page.dots.iter().filter_map(|d| { let m = p.mark(&d.said.id)?; Some((d, m, p.body(m.body.or(p.list.columns.get(&d.said.hash)?.body)?)?)) })
+}
+
+fn dot_without_event(p: &Program) -> Vec<Found> {
+    let mut out = Vec::new();
+    for (d, m, body) in dots(p) {
+        for e in &m.events {
+            let acts: &[Act] = match e.role.as_str() {
+                "Init" | "Write" => &[Act::Write], "Move" => &[Act::Move, Act::Copy], "Copy" | "Read" => &[Act::Copy, Act::Move, Act::Borrow],
+                "Borrow" => &[Act::Borrow, Act::Move, Act::Copy], "Drop" => &[Act::Drop, Act::Dead], _ => continue };
+            if !body.does(e.at).any(|x| acts.contains(&x.act)) { out.push(found(&d.said.id, format!("{} at bb{}[{}]", e.role, e.at.0, e.at.1))); }
+        }
+    }
+    out
+}
+
+fn dot_on_another_row(p: &Program) -> Vec<Found> {
+    dots(p).filter_map(|(d, m, body)| {
+        let rows: BTreeSet<usize> = m.events.iter().flat_map(|e| body.may_stand_on(e.at)).collect();
+        (!rows.is_empty() && !rows.contains(&d.said.line)).then(|| found(&d.said.id, format!("of row {rows:?}")))
+    }).collect()
+}
+
+struct Drop {
+    at: At,
+    /// What the ways bring to be dropped.
+    ways: BTreeSet<Has>,
+    /// What is surely there to be dropped, whichever way came: the column's
+    /// own value, or a part of it that is left.
+    left: Option<Place>,
+}
+
+/// The drops of a column's places, or of parts of them.
+fn drops(p: &Program, hash: u64) -> Vec<Drop> {
+    let Some((c, body)) = p.list.columns.get(&hash).and_then(|c| Some((c, p.body(c.body?)?))) else { return Vec::new() };
+    let mut out = Vec::new();
+    for l in body.instructions() {
+        for d in body.does(l).filter(|d| d.act == Act::Drop && !d.glue.is_empty() && c.places.iter().any(|x| d.place.meets(x))) {
+            // What lies behind a reference isn't its own.
+            if c.places.iter().all(|x| x.has(&d.place) && d.place.path[x.path.len()..].contains(&Step::Deref) && !body.owns_behind(x, &d.place.path)) { continue }
+            let ways = |x: &Place| p.follow(body, x).before.get(&l).map(|w| w.iter().map(has).collect::<BTreeSet<Has>>());
+            // Of a variable's drop, the part in this column.
+            let part = c.places.iter().find(|x| d.place.has(x)).unwrap_or(&d.place);
+            let Some(here) = ways(part) else { continue };
+            // (Nothing of a number has to be dropped, nor of a `None`.)
+            // (A part that is written anew falls in the variable's column, if it has none of its own.)
+            let part_of_it = d.replaces && !d.place.behind_pointer() && !p.columns().any(|(h, o, b)| h != hash && b.id == body.id && o.places.iter().any(|x| x.meets(&d.place) && !c.places.iter().any(|y| x.has(y))));
+            let own = (part_of_it || c.places.iter().any(|x| d.place.has(x) || body.owns_behind(x, &d.place.path))) && !body.type_of(d.place.local).starts_with("impl ") && !c.places.iter().any(|x| body.is_empty(x, l) || body.may_be_empty(x, l));
+            let mut parts = d.glue.iter().filter(|g| part.has(g) && !d.glue.iter().any(|h| h != *g && g.has(h)));
+            let left = if !own || !d.glue.iter().any(|g| part.has(g)) { None } else if here.iter().eq([&Has::All]) { Some(part.clone()) }
+                else { parts.find(|g| !body.is_empty(g, l) && ways(g).is_some_and(|w| w.iter().eq([&Has::All]))).cloned() };
+            out.push(Drop { at: l, ways: here, left });
+        }
+    }
+    out
+}
+
+/// The dots of a column, whether each has a triangle (in it, or at the end of
+/// its tick), and the drops it tells of.
+fn drop_dots(p: &Program, hash: u64) -> Vec<(&super::read::Dot, bool, BTreeSet<At>)> {
+    let page = &p.page;
+    page.dots.iter().filter(|d| d.said.hash == hash).map(|d| {
+        let events = p.mark(&d.said.id).into_iter().flat_map(|m| &m.events).filter(|e| e.role == "Drop").map(|e| e.at).collect();
+        (d, d.triangle || page.ticks.iter().any(|t| t.triangle && t.hash == hash && near(t.from, d.at)), events)
+    }).collect()
+}
+
+fn triangle_false(p: &Program) -> Vec<Found> {
+    let mut out = Vec::new();
+    for (hash, _, body) in p.columns() {
+        let drops = drops(p, hash);
+        for (d, _, _) in drop_dots(p, hash).into_iter().filter(|d| d.1) {
+            let row = d.said.line;
+            let here = drops.iter().filter(|x| body.may_stand_on(x.at).contains(&row));
+            // (A `panic!`, or a call that never returns: the drops are on its way out.)
+            let ends = body.instructions().any(|l| body.line(l) == Some(row) && body.next[&l].is_empty());
+            if !ends && !here.clone().any(|x| x.ways.iter().any(|w| *w > Has::Emptied)) {
+                out.push(found(&d.said.id, format!("{} drops here, none has anything left: {}", here.count(), p.text(row))));
+            }
+        }
+    }
+    out
+}
+
+fn triangle_missing(p: &Program) -> Vec<Found> {
+    let mut out = Vec::new();
+    for (hash, c, body) in p.columns() {
+        let dots = drop_dots(p, hash);
+        let drops = drops(p, hash);
+        let ends: BTreeSet<At> = drops.iter().map(|d| d.at).collect();
+        for Drop { at: l, left, .. } in drops {
+            let Some(left) = left else { continue };
+            let rows = body.may_stand_on(l);
+            // Its own dots; or any on a row it can stand on.
+            let its: Vec<_> = dots.iter().filter(|d| d.2.contains(&l)).collect();
+            if its.is_empty() && dots.iter().any(|d| d.1 && rows.contains(&d.0.said.line)) { continue }
+            let bare: Vec<usize> = if its.is_empty() { vec![body.last_row(l)] } else { its.iter().filter(|d| !d.1).map(|d| d.0.said.line).collect() };
+            // (A dot of several ways has a triangle only if all of them drop.)
+            let track = Track { body, places: vec![p.follow(body, &left)] };
+            let Some(row) = bare.into_iter().find(|r| body.always(*r, l, |a, b| track.at(Point::Edge(a, b)).contains(&Has::All), &ends)) else { continue };
+            let mark = if c.places.iter().any(|x| body.is_named(x.local)) { format!("{}@L{row}", super::shape::column(p, hash)) } else { "a temporary".to_owned() };
+            out.push(found(mark, format!("{}@L{row}, dropped at bb{}[{}]: {}", super::shape::column(p, hash), l.0, l.1, p.text(row))));
+        }
+    }
+    out
+}
+
+/// The columns whose value, or a loan of it, an assignment at `l` puts into
+/// its place, also through the compiler's own variables.
+fn comes_from(p: &Program, body: &Body, l: At, part: Option<usize>, seen: &mut BTreeSet<At>, out: &mut BTreeSet<(u64, At)>) {
+    if !seen.insert(l) || body.makes(l) { return }
+    for d in body.does(l).filter(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow) && (part.is_none() || d.part.is_none() || d.part == part)) {
+        let on: Vec<u64> = p.columns().filter(|(_, c, b)| b.id == body.id && c.places.iter().any(|x| x.meets(&d.place))).map(|(h, ..)| h).collect();
+        if !on.is_empty() { out.extend(on.into_iter().map(|h| (h, l))); continue }
+        if body.is_named(d.place.local) { continue }
+        let part = d.place.path.iter().find_map(|s| match s { Step::Field(n) => Some(*n), _ => None });
+        let temp = Place { local: d.place.local, path: Vec::new() };
+        for w in body.instructions().filter(|w| body.does(*w).any(|x| x.act == Act::Write && x.place == temp)) { comes_from(p, body, w, part, seen, out); }
+    }
+}
+
+/// Where the value goes that is moved or lent at `l`, also through the
+/// compiler's own variables: in a word, and each variable with where it
+/// comes there.
+pub fn goes_to(p: &Program, body: &Body, l: At) -> (Option<&'static str>, Vec<(u64, At)>) {
+    let (mut seen, mut work) = (BTreeSet::from([l]), vec![l]);
+    let (mut out, mut into) = (None, Vec::new());
+    while let Some(l) = work.pop() {
+        for w in body.does(l).filter(|d| d.act == Act::Write) {
+            let on: Vec<_> = p.columns().filter(|(_, c, b)| b.id == body.id && c.places.iter().any(|x| x.meets(&w.place)) && b.is_named(w.place.local)).map(|(h, ..)| (h, l)).collect();
+            if !on.is_empty() { into.extend(on); continue }
+            if body.is_call(l) { out = Some("into a call"); continue }
+            if w.place.local == 0 { out = Some("to the caller"); continue }
+            work.extend(body.instructions().filter(|x| body.does(*x).any(|d| matches!(d.act, Act::Move | Act::Copy | Act::Borrow) && d.place.local == w.place.local)).filter(|x| seen.insert(*x)));
+        }
+    }
+    (if into.is_empty() { out } else { Some("into a variable") }, into)
+}
+
+/// Every arrow of the list from one column to another.
+fn arrows(p: &Program) -> BTreeSet<(u64, u64)> {
+    p.page.arrows.iter().filter_map(|a| p.mark(&a.said.id)).filter(|m| m.kind == Kind::Arrow).filter_map(|m| Some((m.on?, m.to?))).collect()
+}
+
+/// A value, or a loan of it, that comes from another variable's column.
+pub struct Arrival {
+    pub from: u64,
+    /// Where it leaves there.
+    pub at: At,
+    pub to: u64,
+    /// Where it comes.
+    given: At,
+    /// The arrows between the two. (A part's column stands in the variable's:
+    /// one arrow is enough.)
+    pub arrows: Vec<(u64, u64)>,
+}
+
+/// (What a call makes of a value is the call's: its sign tells of it.)
+pub fn arrivals(p: &Program) -> Vec<Arrival> {
+    let drawn = arrows(p);
+    let same = |a: u64, b: u64| super::arrows::variable(p, a) == super::arrows::variable(p, b);
+    let mut out = Vec::new();
+    for (to, c, body) in p.columns() {
+        for given in body.instructions().filter(|l| !body.makes(*l) && body.does(*l).any(|d| d.act == Act::Write && c.places.contains(&d.place))) {
+            let mut from = BTreeSet::new();
+            comes_from(p, body, given, None, &mut BTreeSet::new(), &mut from);
+            out.extend(from.into_iter().filter(|(h, _)| !same(*h, to))
+                .map(|(from, at)| Arrival { from, at, to, given, arrows: drawn.iter().copied().filter(|(a, b)| same(*a, from) && same(*b, to)).collect() }));
+        }
+    }
+    out
+}
+
+fn arrival_unsaid(p: &Program) -> Vec<Found> {
+    // (Where nothing at all is said of the value, `move-unsaid` or `borrow-unsaid` is.)
+    let (bare, told) = (super::arrows::says_nothing(p), super::arrows::told(p));
+    let (drawn, mut seen) = (arrows(p), BTreeSet::new());
+    // (A constructor that is called by a variable, `f(s)`, is a call to the reader.)
+    let called: BTreeSet<_> = p.page.arrows.iter().filter_map(|a| { let m = p.mark(&a.said.id)?; (m.kind == Kind::Arrow && m.to.is_none()).then(|| Some((a.said.line, super::arrows::variable(p, m.on?))))? }).collect();
+    arrivals(p).into_iter().filter(|a| a.arrows.is_empty()).filter_map(|a| {
+        let body = p.body(p.list.columns[&a.to].body?)?;
+        let row = body.line(a.at).unwrap_or(0);
+        let lender = super::arrows::variable(p, a.from);
+        // (Of a variable and its parts, one arrow is missing.)
+        // (Nor does a number that is only read to build a value with it, as in
+        // `Some(n)`, have an arrow.)
+        let read = body.does(a.at).any(|d| d.act == Act::Copy && p.list.columns[&a.from].places.iter().any(|x| x.meets(&d.place))) && !std::iter::once(row).chain(body.may_stand_on(a.at)).any(|r| told.contains(&(r, lender)));
+        if read || called.contains(&(row, lender)) || bare.contains(&(row, lender)) || !seen.insert((row, lender, a.to)) { return None }
+        let named = |h: u64| p.list.columns[&h].places.iter().any(|x| body.is_named(x.local));
+        let mark = match (named(a.from), named(a.to)) {
+            (_, false) => "to a temporary", (false, _) => "from a temporary",
+            _ if body.does(a.at).any(|d| d.act == Act::Borrow) && drawn.iter().any(|(h, _)| super::arrows::variable(p, *h) == lender) => "a second name of one pattern",
+            _ if a.at != a.given => "through a branch, a loop or a tuple", _ => "straight",
+        };
+        Some(found(mark, format!("{} > {} L{row}: {}", super::shape::column(p, a.from), super::shape::column(p, a.to), p.text(row))))
+    }).collect()
+}
