@@ -30,8 +30,10 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn head(&self, column: &Column) -> Vec<Claim> {
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for p in &column.places { self.where_declared(column.hash, p); } }
         // The name with its line and the type with what is in it, if there is room.
-        [(true, true), (false, true), (false, false)].into_iter().map(|(line, inside)| self.heads(column, line, inside))
-            .reduce(|best, next| if words(&best) > MOST { next } else { best }).unwrap_or_default()
+        let mut said = [(true, true), (false, true), (false, false)].into_iter().map(|(line, inside)| self.heads(column, line, inside))
+            .reduce(|best, next| if words(&best) > MOST { next } else { best }).unwrap_or_default();
+        if words(&said) > MOST { for c in &mut said { if let Claim::Assigning { short, .. } = c { *short = true; } } }
+        said
     }
 
     /// (`n` of two loops can share a column: only what holds for both.)
@@ -69,7 +71,7 @@ impl<'tcx> Account<'_, 'tcx> {
         if not_mut && to_change { out.push(Claim::OnlyHoldsMut { what: what.clone() }); }
         match self.stays_in(p) {
             Some(None) if to_change => out.push(Claim::LetMoves { what: what.clone(), told: not_mut }),
-            Some(None) => out.push(Claim::Assigning { what: what.clone(), noun: noun(), copies: self.is_copy(p) }),
+            Some(None) => out.push(Claim::Assigning { what: what.clone(), noun: noun(), copies: self.is_copy(p), short: false }),
             Some(Some(because)) => out.push(Claim::StaysIn { what: what.clone(), noun: noun(), because }),
             None => {}
         }

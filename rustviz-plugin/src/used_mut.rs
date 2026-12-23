@@ -56,9 +56,13 @@ pub(crate) fn catching<T>(run: impl FnOnce() -> T) -> (T, Vec<Span>) {
 /// also hide the levels of the attributes further in (rustc's `insert_spec`),
 /// and `give_back` needs those. A `forbid` stays: it is on, and rustc
 /// complains about an `allow` inside it.
+///
+/// (The unit tests run many sessions in one process, and each one sets the
+/// hook `catching` uses: there a lint can slip through. The plugin has one
+/// session per process. So in unit tests it is a warning, not an error.)
 pub(crate) fn levels(owner: rustc_hir::OwnerId, mut map: ShallowLintLevelMap) -> ShallowLintLevelMap {
   let lint = LintId::of(UNUSED_MUT);
-  let on = LevelAndSource { level: Level::Deny, lint_id: None, src: LintLevelSource::CommandLine(rustc_span::Symbol::intern("unused_mut"), Level::ForceWarn) };
+  let on = LevelAndSource { level: if cfg!(test) { Level::ForceWarn } else { Level::Deny }, lint_id: None, src: LintLevelSource::CommandLine(rustc_span::Symbol::intern("unused_mut"), Level::ForceWarn) };
   let mut own = vec![];
   let given: Vec<_> = map.specs.iter().filter(|(_, s)| s.contains_key(&lint)).map(|(id, _)| *id).collect();
   for id in given {

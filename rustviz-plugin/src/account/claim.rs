@@ -414,8 +414,9 @@ pub(crate) enum Claim {
     OnlyReads { because: Name },
     NotMut { what: Name, cell: bool },
     // ---- a variable's name
-    /// Assigning it to another variable, or passing it by value.
-    Assigning { what: Name, noun: Option<String>, copies: bool },
+    /// Assigning it to another variable, or passing it by value. (`short`: the
+    /// names beside it are long.)
+    Assigning { what: Name, noun: Option<String>, copies: bool, short: bool },
     /// The same for a mutable reference: passing one can reborrow, and so can
     /// a `let` with a type. (`told`: it was just called one.)
     LetMoves { what: Name, told: bool },
@@ -742,7 +743,7 @@ impl Claim {
             Claim::NoName => "This parameter has no name, so the function can’t use it".into(),
             Claim::CanChange { through } => format!("You can read and change it{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
-            Claim::Assigning { what, noun, copies } => format!("{}: assigning it to another variable or passing it by value {} it", is_copy(what, noun, *copies), if *copies { "copies" } else { "moves" }),
+            Claim::Assigning { what, noun, copies, short } => format!("{}: assigning it{} or passing it by value {} it", is_copy(what, noun, *copies), if *short { "" } else { " to another variable" }, if *copies { "copies" } else { "moves" }),
             Claim::LetMoves { what, told } => format!("{} Copy: let {} = {} moves it", if *told { "That isn’t".to_owned() } else { format!("{what} is a mutable reference, which isn’t") }, what.another(), what.bare()),
             Claim::StaysIn { what, noun, because } => format!("{}: it can’t move out of {}", is_copy(what, noun, false), match because {
                 Keeps::Reference(r) => format!("{r}, which is a reference"),
