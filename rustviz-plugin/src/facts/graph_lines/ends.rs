@@ -48,16 +48,33 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
         returns.extend(more);
     }
     let mut out = BTreeSet::new();
-    for (loan, points) in live_ends(tcx, bwf) {
+    let (ends, live) = live_ends(tcx, bwf);
+    // Whether a loan that ends behind one point is live again where the row is
+    // left: another way through the row keeps it.
+    let kept = |loan: usize, p: Location, q: Location| {
+        let (mut met, mut work) = (BTreeSet::new(), vec![q]);
+        while let Some(l) = work.pop() {
+            if !met.insert(l) { continue; }
+            if row(l).is_some_and(|r| Some(r) != row(p)) { if live.get(&l).is_some_and(|all| all.contains(&loan)) { return true; } continue; }
+            if l.statement_index < bwf.body[l.block].statements.len() { work.push(l.successor_within_block()); }
+            else { work.extend(onward.get(&l.block).into_iter().flatten().map(|b| b.start_location())); }
+        }
+        false
+    };
+    for (loan, points) in ends {
         let Some(lender) = column(&loans.lent(loan)) else { continue };
         let all = loans.holders(loan, column);
         // (None ends for the reader on the way into a panic: where an `assert!`
         // fails, another way goes on.)
         let on = |l: Location| View::CheckedNormal.successors(&bwf.body, l.block).into_iter().any(|b| returns.contains(&b));
-        for at in points.into_iter().filter(|(p, q)| returns.is_empty() || returns.contains(&p.block) && (returns.contains(&q.block) || !on(*p))).map(|p| p.0) {
+        for at in points.into_iter().filter(|(p, q)| returns.is_empty() || returns.contains(&p.block) && (returns.contains(&q.block) || !on(*p))).filter(|(p, q)| !kept(loan, *p, *q)).map(|p| p.0) {
             let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|(_, by)| *by == at || leads(onward, *by, at));
             let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| { let holder = loans.holder(loan, place)?; (loans.has(loan, &holder, *by) || loans.gets(loan, &holder, *by)).then_some(())?; Some((column(&holder)?, *by)) }).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
-            for (holder, by) in &holders {
+            // (Of those that had it on this row, the ones that have it still where
+            // it ends. If none has, the last one that gave it away: to a call.)
+            let still: Vec<&(PlaceId, Location)> = holders.iter().filter(|(h, _)| loans.has(loan, h, at) || loans.gets(loan, h, at)).collect();
+            let last: Vec<&(PlaceId, Location)> = if still.is_empty() { holders.iter().filter(|(_, by)| !holders.iter().any(|(_, o)| o != by && leads(onward, *by, *o))).collect() } else { still };
+            for (holder, by) in last {
                 // (The part gives it back, not the whole as well.)
                 if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) { continue; }
                 out.insert(End { made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), at, by: *by, holder: holder.clone(), lender: lender.clone(), loan, held: all.clone() });

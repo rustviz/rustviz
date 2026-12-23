@@ -95,6 +95,8 @@ repaired	geometry_1907/rv3_1907_2711_19_arrow_along_leg	v@L19-20:line:partial_pr
 repaired	geometry_1907/rv3_1907_2711_33_arrow_along_leg	s@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
 repaired	geometry_1907/rv3_1907_2711_33_arrow_along_leg	v@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
 repaired	inline/arm_lanes_one_arm_alone_runs_to_the_loop_end	list@L17-20:line:full_privilege	read at the wrong point first; the page shows the right text
+repaired	inline/branch_routes_message_bypass_receives_the_continuation	s@L3-4:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
+repaired	inline/branch_routes_message_bypass_receives_the_continuation	s@L4-5:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
 repaired	inline/break_track_break_track_leaves_only_the_loop_it_names	v@L3-4:line:revoked_privilege	read at the wrong point first; the page shows the right text
 repaired	inline/closing_gaps_early_return_from_either_alternative	pair.0@L3-4:branch_line:full_privilege	read at the wrong point first; the page shows the right text
 repaired	inline/closing_gaps_early_return_from_either_alternative	pair.1@L3-4:branch_line:full_privilege	read at the wrong point first; the page shows the right text
