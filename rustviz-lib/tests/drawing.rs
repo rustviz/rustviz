@@ -10,6 +10,10 @@
 //! flaw: check, program, kind, mark, cause. A flaw that isn't listed fails
 //! the test, and so does a listed one that is gone (take it off the list).
 //!
+//! The marks a rule is about are read from the page alone, but for the cell
+//! table (`cells`), which the plugin records from rustc. What needs rustc's
+//! whole control flow is `drawing_routes.rs`.
+//!
 //! `RV_INVARIANTS_ONLY=a,b` checks only the programs whose name starts
 //! with a prefix. `DRAWING_FINDINGS=<file>` writes every finding as a
 //! row, listed or not; `DRAWING_PAGES=<dir>` saves the pages. (Not `RV_…`:
@@ -17,8 +21,8 @@
 
 mod common;
 
-use common::fixtures::{property_snippets, read_corpus};
-use common::{invariants, well_formed, workers};
+use common::fixtures::{drawing_snippets, read_corpus};
+use common::{cells, geometry, invariants, known, lone_dots, well_formed, workers};
 use rustviz_lib::Rustviz;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +30,7 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::{env, fs, path::Path};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Finding { check: &'static str, program: String, kind: &'static str, mark: String, message: String }
+struct Finding { check: &'static str, program: String, kind: String, mark: String, message: String }
 
 fn plugin_env() {
     static SET: Once = Once::new();
@@ -62,21 +66,43 @@ fn check_page(program: &str) -> Result<Vec<Finding>, String> {
         fs::write(format!("{}.svg", base.display()), &timeline).unwrap();
     }
     let row = |check| move |(kind, message): (&'static str, String)| Finding {
-        check, program: program.to_owned(), kind, mark: mark_of(&message), message };
+        check, program: program.to_owned(), kind: kind.to_owned(), mark: mark_of(&message), message };
     let mut out: Vec<Finding> = well_formed::findings(&code, &timeline).into_iter().map(row("well-formed")).collect();
+    // (Some texts missing: the plugin says so beside the figure.)
+    out.extend(rv.warnings().iter().filter(|w| w.contains("isn't complete")).map(|w| ("texts-withheld", w.clone())).map(row("well-formed")));
     if !out.iter().any(|f| f.kind == "bad-xml") {
         out.extend(invariants::check(&invariants::parse(&timeline), &src).into_iter().map(row("invariants")));
+        out.extend(row_plans(&timeline, &out).into_iter().map(row("row-plans")));
+        out.extend(lone_dots::findings(&timeline).into_iter().map(row("lone-dots")));
+        out.extend(cells::report_v2(program, &rv)?.lines.iter().map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            Finding { check: "cells", program: program.to_owned(), kind: f[3].to_owned(),
+                mark: format!("{} in {} line {} path {} lane {} cause {}", f[2], f[1], f[5], f[6], f[7], f[4]), message: line.replace('\t', " ") }
+        }));
     }
     Ok(out)
 }
 
-/// Every finding of both checks, computed once for the whole binary. A
+/// The arm and trunk row plans' stroke ends that touch no mark. An end the
+/// invariants already report is one flaw, not two.
+fn row_plans(timeline: &str, reported: &[Finding]) -> Vec<(&'static str, String)> {
+    let doc = roxmltree::Document::parse(timeline).unwrap();
+    let geo = geometry::parse(&doc);
+    [("trunk", geo.check_trunk(None)), ("arm", geo.check_arms(None))].into_iter().flat_map(|(which, checks)| {
+        let kind = if which == "trunk" { "trunk-end-touches-nothing" } else { "arm-end-touches-nothing" };
+        checks.connectivity.into_iter().filter(|end| !reported.iter()
+            .any(|f| f.kind.ends_with("s-nowhere") && f.message.starts_with(&format!("{end}:"))))
+            .map(|end| (kind, end)).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// Every finding of all checks, computed once for the whole binary. A
 /// page is dropped as soon as it is checked.
 fn findings() -> &'static (Vec<String>, Vec<Finding>, Vec<String>) {
     static ALL: OnceLock<(Vec<String>, Vec<Finding>, Vec<String>)> = OnceLock::new();
     ALL.get_or_init(|| {
         plugin_env();
-        let names = property_snippets();
+        let names = drawing_snippets();
         let next = AtomicUsize::new(0);
         let done = Mutex::new((Vec::new(), Vec::new()));
         workers::run(names.len(), || loop {
@@ -101,34 +127,13 @@ fn findings() -> &'static (Vec<String>, Vec<Finding>, Vec<String>) {
     })
 }
 
-type Key = (String, String, String, String);
-
-/// `drawing_known.tsv`: check, program, kind, mark, cause.
-fn known() -> BTreeSet<Key> {
-    let mut out = BTreeSet::new();
-    for line in include_str!("drawing_known.tsv").lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let f: Vec<&str> = line.split('\t').collect();
-        let [check, program, kind, mark, cause] = f[..] else { panic!("drawing_known.tsv: not five fields: {line:?}") };
-        assert!(!cause.trim().is_empty(), "drawing_known.tsv: no cause: {line:?}");
-        assert!(out.insert((check.into(), program.into(), kind.into(), mark.into())), "drawing_known.tsv: listed twice: {line:?}");
-    }
-    out
-}
-
+/// The findings of one check against `drawing_known.tsv`.
 fn compare(check: &str) {
     let (names, found, failed) = findings();
     assert!(failed.is_empty(), "programs the plugin failed on: {failed:#?}");
-    let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-    let listed: BTreeSet<Key> = known().into_iter().filter(|k| k.0 == check && names.contains(k.1.as_str())).collect();
-    let key = |f: &Finding| (f.check.to_owned(), f.program.clone(), f.kind.to_owned(), f.mark.replace(['\t', '\n'], " "));
-    let new: Vec<String> = found.iter().filter(|f| f.check == check && !listed.contains(&key(f)))
-        .map(|f| format!("NEW  {} {}: {}", f.program, f.kind, f.message)).collect();
-    let now: BTreeSet<Key> = found.iter().map(key).collect();
-    let gone: Vec<String> = listed.difference(&now).map(|k| format!("GONE {} {}: {}", k.1, k.2, k.3)).collect();
-    eprintln!("drawing, {check}: {} programs, {} known flaws", names.len(), listed.len());
-    assert!(new.is_empty() && gone.is_empty(),
-        "the drawing's flaws differ from rustviz-lib/tests/drawing_known.tsv. NEW: a flaw this change introduced. \
-         GONE: fixed, take its line off the list.\n{} new, {} gone\n{}\n{}", new.len(), gone.len(), new.join("\n"), gone.join("\n"));
+    let rows: Vec<known::Row> = found.iter().filter(|f| f.check == check).map(|f| known::Row {
+        program: f.program.clone(), kind: f.kind.clone(), mark: f.mark.replace(['\t', '\n'], " "), message: f.message.clone() }).collect();
+    known::compare(check, names, &rows);
 }
 
 #[test]
@@ -136,6 +141,15 @@ fn drawing_invariants_hold_on_v2() { compare("invariants"); }
 
 #[test]
 fn drawings_are_well_formed_on_v2() { compare("well-formed"); }
+
+#[test]
+fn every_stroke_end_touches_a_mark_on_v2() { compare("row-plans"); }
+
+#[test]
+fn every_dot_is_on_a_line_on_v2() { compare("lone-dots"); }
+
+#[test]
+fn lanes_agree_with_the_cell_table_on_v2() { compare("cells"); }
 
 // ─── Damage by hand ─────────────────────────────────────────────────
 // V2 draws marks V1 doesn't, and the rules were taught each. A rule that
@@ -194,7 +208,8 @@ fn renamed(name: &'static str, from: &'static str, to: &'static str) -> impl Fn(
 
 fn kinds(program: &str, code: &str, timeline: &str) -> BTreeSet<&'static str> {
     well_formed::findings(code, timeline).into_iter()
-        .chain(invariants::check(&invariants::parse(timeline), &read_corpus(program))).map(|(kind, _)| kind).collect()
+        .chain(invariants::check(&invariants::parse(timeline), &read_corpus(program)))
+        .chain(row_plans(timeline, &[])).chain(lone_dots::findings(timeline)).map(|(kind, _)| kind).collect()
 }
 
 /// `program`'s page has no `kind`; damaged, it has.
@@ -210,6 +225,36 @@ fn breaks(program: &str, kind: &str, damage: impl Fn(&str) -> String) {
 /// The paint inside the element `want`: its `<line>`s.
 fn paint_of(want: &'static str) -> impl Fn(&roxmltree::Node) -> bool {
     move |n| n.has_tag_name("line") && n.ancestors().skip(1).any(|p| id(want)(&p))
+}
+
+#[test]
+fn a_page_whose_marks_say_nothing_is_found() {
+    let texts = |n: &roxmltree::Node| n.has_attribute("data-tooltip-text");
+    breaks("box_contents_move", "marks-without-texts", |s| {
+        let ranges: Vec<_> = roxmltree::Document::parse(s).unwrap().descendants().filter(texts)
+            .map(|n| n.attribute_node("data-tooltip-text").unwrap().range()).collect();
+        let mut out = s.to_owned();
+        for r in ranges.into_iter().rev() { out.replace_range(r, ""); }
+        out
+    });
+}
+
+/// What the row plans' "past-stop", "dead-reference" and "dot-gap" asked of
+/// metadata the plugin no longer writes, asked of the drawing itself.
+#[test]
+fn a_line_past_its_stop_or_with_a_piece_missing_is_found() {
+    let paint = |want: &'static str| move |n: &roxmltree::Node| n.has_tag_name("line") && n.ancestors().any(|p| id(want)(&p));
+    // The line of a String moved into a call, drawn on: a row further, and
+    // to the dot of its scope end.
+    let text = "text@L4-7:line:full_privilege";
+    breaks("trunk_move_row_plan_1966", "line-ends-nowhere", |s| edit(s, paint(text), moved(&["y2"], 30.0)));
+    breaks("trunk_move_row_plan_1966", "line-after-column-ends", |s| edit(s, paint(text), moved(&["y2"], 120.0)));
+    // A reference's, past its last use.
+    let y = "y@L10-11:line:full_privilege";
+    breaks("nll_two_borrows", "line-ends-nowhere", |s| edit(s, paint(y), moved(&["y2"], 30.0)));
+    breaks("nll_two_borrows", "reference-after-its-borrow", |s| edit(s, paint(y), moved(&["y2"], 120.0)));
+    // No line between two dots of x.
+    breaks("nll_two_borrows", "event-on-dead-column", |s| edit(s, id("x@L11-12:line:full_privilege"), |_| String::new()));
 }
 
 fn is_stub(n: &roxmltree::Node) -> bool { n.attribute("data-rv-exit-stub").is_some() }
@@ -250,6 +295,13 @@ fn a_guards_way_back_must_touch_the_dot() {
     let gray = |n: &roxmltree::Node| n.has_tag_name("line") && id("o@L7-8:branch_line:full_privilege_gray#2")(n);
     breaks("crfix2_guard_payload_len", "event-on-dead-column", |s| edit(s, gray, moved(&["x2"], -12.0)));
     breaks("crfix2_guard_payload_len", "event-on-dead-column", |s| edit(s, gray, |_| String::new()));
+    // So does one that hops over the next arm's lane; not one without its hop.
+    let hop = |n: &roxmltree::Node| {
+        let at = |a| n.attribute(a).and_then(|v| v.parse::<f64>().ok()).unwrap_or(f64::MAX);
+        n.has_tag_name("line") && n.attribute("data-hash") == Some("4") && (290.0..305.0).contains(&at("y1").min(at("y2")))
+            && (at("x1") - at("x2")).hypot(at("y1") - at("y2")) < 6.0
+    };
+    breaks("learner/match_guard_struct_partly_moved", "event-on-dead-column", |s| edit(s, hop, |_| String::new()));
 }
 
 #[test]
@@ -384,4 +436,110 @@ fn a_tail_is_hidden_only_under_a_dot_drawn_after_it() {
         let end = without.rfind("</svg>").unwrap();
         format!("{}{text}{}", &without[..end], &without[end..])
     });
+}
+
+#[test]
+fn a_stroke_drawn_twice_hangs_as_one() {
+    // The second copy is no mark the first one could end at.
+    let line = "x@L12-13:line:full_privilege";
+    for kind in ["line-ends-nowhere", "trunk-end-touches-nothing"] {
+        breaks("borrow_end_join_one_branch", kind, |s| edit(s, |n| id(line)(n) && n.has_tag_name("line"), |t| {
+            let short = attribute(t, "y2", |_| "440".into());
+            format!("{short}{short}")
+        }));
+    }
+}
+
+#[test]
+fn a_stroke_in_two_pieces_has_no_gap() {
+    // Held, then lent from a row in between, as checkpoint 90 draws it.
+    let program = "borrow_end_join_one_branch";
+    let pieces = |from: f64| move |s: &str| edit(s, id("x@L8-9:line:partial_privilege"), |t| {
+        let (open, rest) = t.split_once('>').unwrap();
+        let hit = &rest[rest.find("<polygon").unwrap()..];
+        format!("{open}><line data-hash=\"1\" class=\"solid\" x1=\"95\" y1=\"275\" x2=\"95\" y2=\"290\"/>\
+            <line data-hash=\"1\" class=\"lent\" x1=\"95\" y1=\"{from}\" x2=\"95\" y2=\"305\"/>{hit}")
+    });
+    let (code, timeline) = page(program);
+    let whole = kinds(program, &code, &pieces(290.0)(&timeline));
+    assert!(!whole.iter().any(|k| k.ends_with("-nowhere")), "{whole:?}");
+    breaks(program, "line-starts-nowhere", pieces(296.0));
+}
+
+#[test]
+fn an_arms_stroke_must_reach_its_marks_too() {
+    let lent = "x@L9:branch_line:partial_privilege";
+    breaks("borrow_end_join_one_branch", "arm-end-touches-nothing", |s| edit(s, paint_of(lent), moved(&["y2"], -9.0)));
+}
+
+/// The one dot that starts to lack a line.
+#[track_caller]
+fn loses_its_line(program: &str, dot: &str, damage: impl Fn(&str) -> String) {
+    let (_, timeline) = page(program);
+    let of = |svg: &str| lone_dots::findings(svg).into_iter().any(|(_, m)| m.starts_with(&format!("{dot} at ")));
+    assert!(!of(&timeline), "{program}: {dot} is found undamaged");
+    assert!(of(&damage(&timeline)), "{program}: {dot} is not found");
+}
+
+#[test]
+fn a_dot_needs_a_line_or_an_empty_column() {
+    let event = |from, to| renamed("data-rv-event", from, to);
+    // No line at all to a use, or one beside it.
+    let held = "d8.a@L12:dot:static_lend+static_reacquire+static_die";
+    loses_its_line("alias_d_later", held, |s| edit(s, id("d8.a@L10-12:line:partial_privilege"), |_| String::new()));
+    loses_its_line("alias_d_later", held, |s| edit(s, paint_of("d8.a@L10-12:line:partial_privilege"), moved(&["x1", "x2"], 9.0)));
+    // An owner's scope end stands alone only after the value went away.
+    loses_its_line("anonymous_copy_source", "c@L13:dot:owner_go_out_of_scope", |s| edit(s, id("c@L5:dot:move"), event("move", "duplicate")));
+    // One that got a new value since holds something again.
+    loses_its_line("anonymous_copy_source", "c@L13:dot:owner_go_out_of_scope", |s| edit(s, id("c@L5:dot:move"), |t|
+        format!("{t}{}", moved(&["cy"], 30.0)(t).replace("data-rv-event=\"move\"", "data-rv-event=\"acquire\"").replace("data-rv-line=\"5\"", "data-rv-line=\"6\""))));
+    // A reference stored unused is made and gone on its row.
+    loses_its_line("basic_while", "c@L3:dot:acquire+static_borrow+static_die", |s| edit(s, id("c@L3:dot:acquire+static_borrow+static_die"),
+        |t| attribute(&event(" static_die", "")(t), "data-tooltip-text", |_| "c now holds an immutable reference.".into())));
+    // A place behind a reference ends with it, one of an owner doesn't.
+    loses_its_line("method_through_struct_ref_1216", "r.name@L10:dot:owner_go_out_of_scope",
+        |s| edit(s, id("r@L10:dot:ref_go_out_of_scope"), event("ref_go", "owner_go")));
+}
+
+/// `program`'s lanes agree with the cell table at `place`; damaged, they don't.
+#[track_caller]
+fn disagrees(program: &str, place: &str, kind: &str, damage: impl Fn(&str) -> String) {
+    plugin_env();
+    let rv = Rustviz::new(&read_corpus(program)).unwrap_or_else(|e| panic!("{program}: {e}"));
+    let found = |svg: &str| cells::judge(program, rv.facts(), svg, true).unwrap().lines.iter()
+        .any(|l| { let f: Vec<&str> = l.split('\t').collect(); f[2] == place && f[3] == kind });
+    let timeline = rv.timeline_panel_string();
+    assert!(!found(&timeline), "{program}: {place} disagrees undamaged");
+    assert!(found(&damage(&timeline)), "{program}: the damage at {place} isn't found as {kind}");
+}
+
+#[test]
+fn a_lane_the_cell_table_lacks_needs_its_convention() {
+    let event = |from, to| renamed("data-rv-event", from, to);
+    let tip = |to: &'static str| move |t: &str| attribute(t, "data-tooltip-text", |_| to.into());
+    // The place ends with its reference: not while the reference goes on.
+    disagrees("method_through_struct_ref_1216", "r.age", "cell-without-stroke", |s| s.replace("</svg>",
+        "<line data-hash=\"8\" class=\"solid\" x1=\"300\" y1=\"305\" x2=\"300\" y2=\"365\"/></svg>"));
+    // A caller's reference on to the end: only if nothing uses it, and said.
+    let program = "fn_ret_ref_unrelated_arg";
+    disagrees(program, "_y", "stroke-without-cell", |s| edit(s, id("_y@L3:dot:ref_go_out_of_scope"), tip("_y goes out of scope.")));
+    disagrees(program, "_y", "stroke-without-cell", |s| edit(s, id("_y@L1:dot:init_ref_param"), event("init_ref_param", "init_ref_param static_lend")));
+    // A `break`'s value on its way to the `let`: a dot with its dashed line.
+    let staged = "r@L8:dot:staged_init";
+    disagrees("shapes/cr_p03_labeled", "r", "cell-without-stroke", |s| edit(s, id(staged), event("staged_init", "note")));
+    disagrees("shapes/cr_p03_labeled", "r", "cell-without-stroke", |s| edit(s, id("r@L8-11:line:full_privilege_uninit"), |_| String::new()));
+    // A temporary moved out in its arm: the move must be drawn.
+    disagrees("rv3_issues/1674_tuple_scrutinee_moves_whole", "(temporary)", "cell-without-stroke",
+        |s| edit(s, id("(temporary)@L2:dot:move"), event("move", "static_lend")));
+    // A value of one row: its mark says it is made and dropped there.
+    disagrees("rv3_issues/1774_vec_macro_diverging_element", "(temporary)", "exit-end-off-lane",
+        |s| edit(s, id("(temporary)@L4:dot:acquire+owner_go_out_of_scope"), event("owner_go_out_of_scope", "static_lend")));
+    // An exit's end stated above the closing row: on a lane, as an exit.
+    let (program, exit) = ("rv3_issues/1743_return_if_rebox", "q@L5:dot:exit_path_move+exit_path_drop+exit_path_scope_end+branch_join");
+    disagrees(program, "q", "exit-end-off-lane", |s| edit(s, id(exit), event("exit_path", "x")));
+    disagrees(program, "q", "exit-end-off-lane", |s| edit(s, id("q@L4-5:branch_line:full_privilege#2"), |_| String::new()));
+    // The last mark of a loop's drawn pass.
+    disagrees("loop_break_ref_lender", "rc", "stroke-without-cell", |s| edit(s, id("rc@L31:dot:loop_end"), event("loop_end", "branch_join")));
+    // An exit's own stub: a lane that goes on is no stub.
+    disagrees("tuple_scrutinee_exit_drops", "(temporary)", "exit-end-on-going-lane", |s| s.replace("exit_path_drop", "static_lend"));
 }

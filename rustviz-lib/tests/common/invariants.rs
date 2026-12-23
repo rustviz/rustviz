@@ -135,6 +135,8 @@ pub const INVARIANTS: &[(&str, &str)] = &[
      "one arrow states two transfers that are not one (two reads of one place, two calls' results) \
       with no decision folding them cited (`data-rv-fold`), or two arrows draw one effect: arrows \
       with the same ends number the distinct effects (D50)"),
+    ("reference-after-its-borrow",
+        "the line of a reference goes on after the dot where its borrow ended, to a dot that is only its scope end: nothing uses it on the way"),
     ("field-outlives-moved-struct",
      "a struct column is moved away as a whole, but a field's column goes on as if it still \
       held its value"),
@@ -524,7 +526,7 @@ fn meets(seg: &Seg, x: f64, y: f64) -> (bool, bool) {
     (reach, cont)
 }
 
-/// Whether a (nearly) level stroke, with or without an id, comes in to the side of
+/// Whether a (nearly) level way, with or without an id, comes in to the side of
 /// `d` (V2: from a guard's test to where its loan ends if it fails). It
 /// must touch the dot, and come from a dot of the column on the same row.
 fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
@@ -532,9 +534,16 @@ fn guard_way_back(fig: &Fig, d: &Dot) -> bool {
     // one: half the way is the guarded arm's, half the next arm's.
     let mut level: Vec<(f64, f64)> = fig.segs.iter().filter(|s| s.hash == d.hash).flat_map(|s| s.lines.iter().copied())
         .chain(fig.bare.iter().filter(|b| b.hash == d.hash).map(|b| (b.a.0, b.a.1, b.b.0, b.b.1)))
-        // (It may sink a few pixels, to make room for an arrow.)
-        .filter(|&(x1, y1, x2, y2)| [y1, y2].iter().all(|y| (d.y - 6.0..=d.y + 2.0).contains(y))
-            && (y1 - y2).abs() <= 6.0 && (x1 - x2).abs() > 2.0)
+        // (It may sink a few pixels, to make room for an arrow. Where it
+        // crosses another lane of the column it hops: a half circle of short
+        // pieces, 9 px up.)
+        .filter(|&(x1, y1, x2, y2)| {
+            let level = [y1, y2].iter().all(|y| (d.y - 6.0..=d.y + 2.0).contains(y))
+                && (y1 - y2).abs() <= 6.0 && (x1 - x2).abs() > 2.0;
+            let hop = [y1, y2].iter().all(|y| (d.y - 11.0..=d.y + 2.0).contains(y))
+                && (x1 - x2).hypot(y1 - y2) <= 6.0;
+            level || hop
+        })
         .map(|(x1, _, x2, _)| (x1.min(x2), x1.max(x2))).collect();
     level.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut spans: Vec<(f64, f64)> = Vec::new();
@@ -960,8 +969,18 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 out.push(("drop-of-moved-value-at-reassign", d.describe()));
             }
         }
+        // (What the row plans' "past-stop" and "dead-reference" asked of
+        // metadata that is gone: a reference's line ends at its last use.)
+        if d.has_any(&["static_die", "mutable_die"]) && !inits && !split_or_join {
+            for s in outgoing().filter(|s| dots_of[d.hash.as_str()].iter()
+                .any(|e| e.y > d.y + 2.0 && e.events == ["ref_go_out_of_scope"] && meets(s, e.x, e.y).0)) {
+                out.push(("reference-after-its-borrow", format!("{} after {}", s.id, d.describe())));
+            }
+        }
         // A whole struct moved away from its own column (not in an arm).
-        if d.has("move") && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
+        // (V2: `'blk: { if c { break 'blk p.a; } p.b }` ends p's column at
+        // p.b's move, and says so. p.a is still held on that path.)
+        if d.has("move") && !d.moves_part && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
             let prefix = format!("{}.", d.var);
             for s in fig.segs.iter().filter(|s| s.main && s.live() && s.var.starts_with(&prefix)) {
                 if s.lines.iter().any(|&(_, y1, _, y2)| y1.min(y2) <= d.y + 0.5 && y1.max(y2) > d.y + 2.0) {
@@ -1359,6 +1378,22 @@ mod unit {
         let scope = dot("p", 1, 155, "move owner_go_out_of_scope", false,
             "p's resource is moved / p goes out of scope");
         assert!(invs(&format!("{start}{scope}{partial}")).contains(&"line-after-column-ends"));
+    }
+
+    #[test]
+    fn a_field_may_outlive_only_a_part_move() {
+        let page = |effect: &str| [
+            header("p", 1), header("p.a", 2),
+            dot("p", 1, 95, "acquire", false, "init"), dot("p.a", 2, 95, "acquire", false, "init"),
+            line("p", 1, 95, 155, "full_privilege"), line("p.a", 2, 95, 215, "full_privilege"),
+            dot("p", 1, 155, "move", false, "moving p.b out").replacen("<circle ", &format!("<circle data-rv-effect=\"{effect}\" "), 1),
+        ].concat();
+        let outlives = |effect: &str| invs(&page(effect)).contains(&"field-outlives-moved-struct");
+        assert!(page("x").contains("data-rv-effect"));
+        assert!(!outlives("Move@bb3[1]/_4.1"));
+        assert!(outlives("Move@bb3[1]/_4"));
+        // The whole moved on another path of the same dot.
+        assert!(outlives("Move@bb3[1]/_4.1 Move@bb5[1]/_4"));
     }
 
     /// t5a: a guarded slice arm's one dot states the guard's borrow, its

@@ -55,9 +55,19 @@ pub fn geometry_repros() -> Vec<String> {
 /// `SKIP_WELL_FORMED`), Book snippet and known-bug repro, plus
 /// `RV_INVARIANTS_EXTRA`'s files, narrowed by `RV_INVARIANTS_ONLY`; sorted.
 pub fn property_snippets() -> Vec<String> {
+    snippets(&["book", "known_bugs"])
+}
+
+/// The programs the drawing checks run on (`drawing.rs`):
+/// `property_snippets` and every other folder of programs a test renders.
+pub fn drawing_snippets() -> Vec<String> {
+    snippets(&["book", "known_bugs", "learner", "shapes", "rv3_issues"])
+}
+
+fn snippets(dirs: &[&str]) -> Vec<String> {
     let skipped: Vec<&str> = SKIP_WELL_FORMED.iter().map(|(n, _)| *n).collect();
     let mut names: Vec<String> = all_fixtures().into_iter().filter(|n| !skipped.contains(&n.as_str())).collect();
-    for dir in ["book", "known_bugs"] {
+    for dir in dirs {
         let d = corpus_dir().join(dir);
         for entry in fs::read_dir(&d).unwrap_or_else(|e| panic!("read {:?}: {}", d, e)) {
             let path = entry.unwrap().path();

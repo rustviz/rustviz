@@ -8,11 +8,12 @@ them, shrinks every failure to a small program and groups the failures so
 that one root cause is one bucket (#1218).
 
 It adds no checking code of its own. The checks are the ones every
-fixture already goes through: `corpus_invariants_hold` in
-`rustviz-lib/tests/corpus.rs`, i.e. the ownership invariants in
+fixture already goes through on the pages users get (V2 text):
+`rustviz-lib/tests/drawing.rs`, i.e. the ownership invariants in
 `rustviz-lib/tests/common/invariants.rs` (including `State::Invalid`,
-`data-rv-invalid`) and the drawing checks in `geometry.rs`, pointed at the
-generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
+`data-rv-invalid`), the drawing checks in `geometry.rs`, `well_formed.rs`
+and `lone_dots.rs`, and the lanes against the cell table (`cells.rs`),
+pointed at the generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
 A plugin panic comes back from that test as a failed snippet and is
 bucketed as `crash` by the panic's `file:line`.
 
@@ -24,7 +25,7 @@ PROGEN_PLUGIN_ROOT=/tmp/rv tools/progen/run.sh 3000 42 /tmp/progen-42
 ```
 
 `run.sh N SEED [OUT]` generates programs `0..N` of seed `SEED` (the same
-seed always gives the same programs), builds the corpus test binary,
+seed always gives the same programs), builds the drawing test binary,
 and writes to `OUT` (default `progen-out/SEED`):
 
 | File | What |
@@ -45,7 +46,13 @@ Environment:
 - `PROGEN_TIME_LIMIT`: seconds for the whole run. Generation stops at about
   55% of it; shrinking stops at the limit and reports the smallest program
   found so far.
-- `PROGEN_TEST_BIN`: a prebuilt `corpus` test binary, to skip the build.
+- `PROGEN_JOBS`: how many `rustc`s at once (default: one per core).
+- `PROGEN_TEST_BIN`: a prebuilt `drawing` test binary, to skip the build
+  (`PROGEN_ORACLE_BIN`: a prebuilt `corpus` one, for `--oracle`).
+
+A flaw of the drawing that is known (`rustviz-lib/tests/drawing_known.tsv`)
+shows up here too, in a bucket of its own: compare a bucket's check and
+smallest program with that list's causes first.
 
 `progen.py gen --count N --seed S --out DIR` only writes programs, and
 `progen.py check DIR` runs the checks on a directory of `.rs` files (any

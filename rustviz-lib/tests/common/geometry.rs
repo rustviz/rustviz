@@ -49,7 +49,6 @@ struct Seg {
     rule: String,
     leg: String,
     imaginary: bool,
-    claims_reference: bool,
     /// geo7a2: an exit fork's stub (`data-rv-exit-stub`): the leg an exit's
     /// path leaves its line by, on the exit's row, to the exit's mark.
     exit_stub: bool,
@@ -269,26 +268,10 @@ pub struct Geo {
     /// Stop bars, by column: (hash, centre).
     stops: Vec<(String, (f64, f64))>,
     headers: Vec<String>,
-    plan_stops: Vec<(String, String, Pt, String)>,
-    dead_reference_rows: Vec<(String, String, f64)>,
-    brackets: Vec<(String, String, (f64, f64))>,
-    gaps: Vec<BoundaryGap>,
     /// The `<svg>`'s width and height.
     size: (f64, f64),
     /// Every coordinate a hoverable element is drawn at: (id, x or y, value).
     coords: Vec<(String, char, f64)>,
-}
-
-#[derive(Debug, Clone)]
-pub struct BoundaryGap {
-    pub column: String,
-    pub leg: String,
-    pub between: String,
-    pub kind: String,
-    pub reason: String,
-    hash: String,
-    x: f64,
-    ends: (f64, f64),
 }
 
 fn num(n: roxmltree::Node, a: &str) -> f64 {
@@ -452,24 +435,6 @@ fn path_parts(d: &str) -> (Vec<(Pt, Pt)>, Vec<Hop>) {
 pub fn parse(doc: &roxmltree::Document) -> Geo {
     let root = doc.root_element();
     let mut g = Geo { size: (num(root, "width"), num(root, "height")), bare: bare_strokes(doc), ..Default::default() };
-    for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
-        let attr = |key| n.attribute(key).unwrap_or("").to_owned();
-        if let Some(stop) = n.attribute("data-rv-stop") {
-            g.plan_stops.push((attr("data-hash"), attr("data-rv-leg"),
-                (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
-        }
-        if n.attribute("data-rv-dead-reference").is_some() {
-            g.dead_reference_rows.push((attr("data-hash"), attr("data-rv-leg"), num(n, "data-rv-dead-reference")));
-        }
-        if let Some(kind) = n.attribute("data-rv-missing-boundary") {
-            let between = attr("data-rv-between");
-            let (from, to) = between.split_once("..").unwrap_or_default();
-            let y = |s: &str| s.split_once(':').and_then(|(_, y)| y.parse().ok()).unwrap_or(f64::NAN);
-            let ends = (y(from), y(to));
-            g.gaps.push(BoundaryGap { column: attr("data-rv-column"), leg: attr("data-rv-leg"),
-                hash: attr("data-hash"), x: num(n, "data-rv-x"), between, kind: kind.to_owned(), reason: attr("data-rv-reason"), ends });
-        }
-    }
     // A conditional arm's segment: its parts, by element id.
     let mut arms: BTreeMap<String, (usize, Seg, BTreeMap<String, ((f64, f64), (f64, f64))>)> = BTreeMap::new();
     let sites = |n: roxmltree::Node| -> Vec<String> { ["data-rv-from-site", "data-rv-to-site", "data-rv-site"].iter().flat_map(|k| n.attribute(*k).unwrap_or("").split_whitespace()).map(str::to_owned).collect::<Vec<_>>() };
@@ -482,9 +447,6 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
         let base = id.split('/').next().unwrap_or("").to_owned();
         let hash = n.attribute("data-hash")
             .or_else(|| n.descendants().find_map(|c| c.attribute("data-hash"))).unwrap_or("").to_owned();
-        let claims_reference = n.attribute("data-tooltip-text").is_some_and(|text|
-            ["holds a reference", "holds a mutable reference", "holds an immutable reference", "holds a shared reference"]
-                .iter().any(|claim| text.contains(claim)));
         for c in n.descendants() {
             for (k, axis) in [("x", 'x'), ("cx", 'x'), ("x1", 'x'), ("x2", 'x'), ("y", 'y'), ("cy", 'y'), ("y1", 'y'), ("y2", 'y')] {
                 if let Some(v) = c.attribute(k).and_then(|v| v.parse::<f64>().ok()) {
@@ -511,12 +473,15 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 let ls: Vec<_> = n.descendants().filter(|c| c.has_tag_name("line")).map(ends).collect();
                 let (p, q) = match ls.as_slice() {
                     [l] => *l,
+                    // (V2: held, then lent from a row in between: two pieces
+                    // of one stroke, end to end.)
+                    [l, m] if near(l.1, m.0) => (l.0, m.1),
                     [l, m] => (mid(l.0, m.0), mid(l.1, m.1)),
                     _ => continue,
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, sites: sites(n), rule: a("data-rv-rule"),
-                    leg: a("data-rv-leg"), imaginary: false, claims_reference, exit_stub: false, incoming: false,
+                    leg: a("data-rv-leg"), imaginary: false, exit_stub: false, incoming: false,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -551,7 +516,6 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     id: base, var: a("data-rv-var"), hash, main: false, sites: sites(n), rule: a("data-rv-rule"),
                     leg: a("data-rv-leg"),
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
-                    claims_reference,
                     // (A lent stub is one line in its group: read its lines.)
                     incoming: n.attribute("data-rv-incoming").is_some(),
                     exit_stub: n.attribute("data-rv-exit-stub").is_some() || n.descendants().any(|c| c.attribute("data-rv-exit-stub").is_some()),
@@ -562,12 +526,6 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 // hit areas; the first one paints the one centre line.)
                 let lent = n.has_tag_name("g") && n.children().any(|l| l.has_tag_name("line") && l.attribute("class") == Some("lent"));
                 e.2.insert(if lent { "line" } else { part }.to_owned(), points);
-            }
-            "bracket" if claims_reference => {
-                if let Some((start, end)) = n.attribute("data-rv-reference-span").and_then(|span| span.split_once(':')) {
-                    let (start, end) = (start.parse().unwrap(), end.parse().unwrap());
-                    g.brackets.push((id, hash, (start, end)));
-                }
             }
             "stop_bar" if n.attribute("data-rv-part").is_none() => {
                 let ((x1, y1), (x2, y2)) = ends(n);
@@ -814,17 +772,10 @@ pub struct TrunkChecks {
     pub strokes: usize,
     pub proven: usize,
     pub connectivity: Vec<String>,
-    pub dot_gaps: Vec<String>,
-    pub dead_reference_claims: Vec<String>,
-    pub past_stop: Vec<String>,
     pub provenance: Vec<String>,
 }
 
 impl Geo {
-    pub fn boundary_gaps(&self) -> &[BoundaryGap] {
-        &self.gaps
-    }
-
     pub fn check_trunk(&self, column: Option<&str>) -> TrunkChecks {
         self.check_row_plan(column, true)
     }
@@ -835,28 +786,6 @@ impl Geo {
 
     fn check_row_plan(&self, column: Option<&str>, trunk: bool) -> TrunkChecks {
         let mut result = TrunkChecks::default();
-        let dead_in_span = |hash: &str, leg: &str, start: f64, end: f64| {
-            self.dead_reference_rows.iter().find(|(col, path, y)|
-                col == hash && path == leg && start - TOL <= *y && *y < end - TOL)
-        };
-        if trunk {
-            for (id, hash, (start, end)) in &self.brackets {
-                if let Some((_, _, y)) = dead_in_span(hash, "", *start, *end) {
-                    result.dead_reference_claims.push(format!("{id} claims a reference at {y}"));
-                }
-            }
-        }
-        for gap in self.gaps.iter().filter(|gap| gap.leg.is_empty() == trunk && column.is_none_or(|var| self.selected_label(&gap.column, var))) {
-            let (start, end) = gap.ends;
-            let marked = |y: f64| self.dots.iter().any(|dot| dot.hash == gap.hash && (dot.y - y).abs() <= TOL
-                && ((dot.x - gap.x).abs() <= TOL || gap.x.is_nan() || !trunk && is_fork_or_join(dot)));
-            let painted = self.segs.iter().any(|stroke| stroke.main == trunk && stroke.hash == gap.hash
-                && stroke.leg == gap.leg && stroke.a.1.min(stroke.b.1) < end - TOL
-                && start + TOL < stroke.a.1.max(stroke.b.1));
-            if end > start + TOL && marked(start) && marked(end) && !painted {
-                result.dot_gaps.push(format!("{} {} {}", gap.column, gap.leg, gap.between));
-            }
-        }
         for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| self.selected_label(&s.var, var))) {
             // (An inactive arm's gray stretch, `inactive_arm`, says only
             // which arm the rows are for: no state, so no cell to come from.)
@@ -873,39 +802,12 @@ impl Geo {
             } else if states {
                 result.provenance.push(format!("{} names no site it is drawn from (rule {:?})", s.id, s.rule));
             }
-            let same_column = |hash: &str| hash == s.hash;
-            if s.claims_reference {
-                if let Some((_, _, y)) = dead_in_span(&s.hash, &s.leg, s.a.1.min(s.b.1), s.a.1.max(s.b.1)) {
-                    result.dead_reference_claims.push(format!("{} claims a reference at {y}", s.id));
-                }
-            }
             for end in [s.a, s.b] {
-                let meets = self.dots.iter().any(|dot| same_column(&dot.hash) && near(end, (dot.x, dot.y)))
-                    || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
-                    || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
-                        && (near(end, other.a) || near(end, other.b)))
-                    // (geo7a2: an exit's stub leaves its line from a point on
-                    // that line, a slant above the exit's row.)
-                    || s.exit_stub && self.segs.iter().any(|other| !std::ptr::eq(s, other) && !other.exit_stub && same_column(&other.hash)
-                        && along(end, other.a, other.b, TOL).is_some_and(|t| t >= -TOL && t <= len(other.a, other.b) + TOL))
-                    // (rowplan: the invariants' convention, `check`'s
-                    // line-ends-nowhere, d3c2472b: a struct's column stops
-                    // on the row an event of a field or of the struct
-                    // around it happens, stated on that column's dot; bk1
-                    // W6's whole-moved struct, a field whose parent's loan
-                    // ends. Only at the stroke's own end row, on the trunk.)
-                    || s.main && self.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var));
+                // (The same question as `check`'s line-ends-nowhere, asked of
+                // every stroke: `check` leaves out one drawn over a longer one.)
+                let meets = anchored(self, s, end, end.1 <= s.a.1.min(s.b.1));
                 if !meets {
                     result.connectivity.push(format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1));
-                }
-            }
-            if !s.state.ends_with("_uninit") && s.state != "resource_moved" {
-                for (hash, leg, p, kind) in &self.plan_stops {
-                    if same_column(hash) && *leg == s.leg && (!trunk || (s.a.0 - p.0).abs() <= TOL)
-                        && s.a.1.min(s.b.1) + TOL < p.1 && p.1 < s.a.1.max(s.b.1) - TOL
-                    {
-                        result.past_stop.push(format!("{} crosses {kind} at {:.1}", s.id, p.1));
-                    }
                 }
             }
         }
@@ -1021,6 +923,62 @@ fn exit_slant(g: &Geo, s: &Seg) -> bool {
         && !g.bare.iter().any(|o| o.hash == s.hash && leaves(o.a, o.b))
 }
 
+/// Whether the end `end` of `s` (its upper one, if `top`) is at something:
+/// a dot, a stop or another stroke of its column.
+fn anchored(g: &Geo, s: &Seg, end: Pt, top: bool) -> bool {
+    // (Not the same stroke drawn a second time: it hangs where `s` hangs.)
+    let twin = |o: &Seg| near(o.a, s.a) && near(o.b, s.b) || near(o.a, s.b) && near(o.b, s.a);
+    let col = || g.segs.iter().filter(|o| o.hash == s.hash && !twin(o));
+    g.dots.iter().any(|d| d.hash == s.hash && (near(end, (d.x, d.y))
+            // (V2: a guard's level way back stops at the dot's side,
+            // inside its circle.)
+            || (s.a.1 - s.b.1).abs() < TOL && (end.1 - d.y).abs() < TOL && len(end, (d.x, d.y)) < d.radius))
+        || col().any(|o| near(end, o.a) || near(end, o.b))
+        || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
+        // (V2: a bare stroke goes on from here. Not the segment's
+        // own paint, which ends where the segment does.)
+        || g.bare.iter().any(|b| b.hash == s.hash && !within(b.a, b.b, s.a, s.b) && !within(s.a, s.b, b.a, b.b)
+            && (near(end, b.a) || near(end, b.b)))
+        // (geo7a2: an exit's stub leaves the line it goes on from a
+        // point on that line, a slant above the exit's row.)
+        || ((s.exit_stub || top && exit_slant(g, s)) && col().any(|o| !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
+        // A struct's column stops on the row its field is moved out
+        // (and starts again where the field gets a value back): the
+        // event is on the field's dot.
+        || (s.main && g.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var)))
+}
+
+/// One circle of a dot, whether a line of its column reaches it, and
+/// whether one goes on below it.
+#[derive(Clone)]
+pub(super) struct Reached { pub label: String, pub goes_on: bool, pub id: String, pub hash: String, pub var: String, pub at: Pt, pub line: String, pub events: Vec<String>, pub tip: String, pub by_line: bool }
+
+/// Every dot's circles. A line through a circle's centre reaches it, and so
+/// does one that ends inside it (a guard's way back, a dashed line that
+/// starts at the rim). One that passes beside the centre doesn't.
+pub(super) fn dots_reached(g: &Geo) -> Vec<Reached> {
+    g.dots.iter().map(|d| {
+        let reaches = |a: Pt, b: Pt| {
+            let c = (d.x, d.y);
+            dist_to_segment(c, a, b) <= TOL || len(a, c) < d.painted_radius || len(b, c) < d.painted_radius
+        };
+        let goes_on = g.segs.iter().filter(|s| s.hash == d.hash).map(|s| (s.a, s.b))
+            .chain(g.bare.iter().filter(|s| s.hash == d.hash).map(|s| (s.a, s.b)))
+            .any(|(a, b)| reaches(a, b) && a.1.max(b.1) > d.y + d.painted_radius);
+        let by_line = g.segs.iter().any(|s| s.hash == d.hash && !s.imaginary && reaches(s.a, s.b))
+            || g.bare.iter().any(|s| s.hash == d.hash && reaches(s.a, s.b));
+        Reached { label: g.labels.get(&d.var).cloned().unwrap_or_else(|| d.var.clone()), goes_on, id: d.id.clone(), hash: d.hash.clone(), var: d.var.clone(), at: (d.x, d.y), line: d.line.clone(), events: d.events.clone(), tip: d.tip.clone(), by_line }
+    }).collect()
+}
+
+/// Whether the column `hash` has a line at the height `y` that comes from
+/// above it.
+pub(super) fn line_at(g: &Geo, hash: &str, y: f64) -> bool {
+    g.segs.iter().filter(|s| s.hash == hash && !s.imaginary).map(|s| (s.a, s.b))
+        .chain(g.bare.iter().filter(|s| s.hash == hash).map(|s| (s.a, s.b)))
+        .any(|(a, b)| a.1.min(b.1) < y - TOL && a.1.max(b.1) >= y - TOL)
+}
+
 /// Every geometric violation in one timeline: (invariant, what and where).
 pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -1037,23 +995,7 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
         }
         let (top, bottom) = if s.a.1 <= s.b.1 { (s.a, s.b) } else { (s.b, s.a) };
         for (end, inv) in [(top, "line-starts-nowhere"), (bottom, "line-ends-nowhere")] {
-            let anchored = g.dots.iter().any(|d| d.hash == s.hash && (near(end, (d.x, d.y))
-                    // (V2: a guard's level way back stops at the dot's side,
-                    // inside its circle.)
-                    || (s.a.1 - s.b.1).abs() < TOL && (end.1 - d.y).abs() < TOL && len(end, (d.x, d.y)) < d.radius))
-                || col().any(|o| !std::ptr::eq(o, s) && (near(end, o.a) || near(end, o.b)))
-                || g.stops.iter().any(|(h, p)| *h == s.hash && near(end, *p))
-                // (V2: a bare stroke goes on from here. Not the segment's
-                // own paint, which ends where the segment does.)
-                || g.bare.iter().any(|b| b.hash == s.hash && !within(b.a, b.b, s.a, s.b) && !within(s.a, s.b, b.a, b.b)
-                    && (near(end, b.a) || near(end, b.b)))
-                // (geo7a2: an exit's stub leaves the line it goes on from a
-                // point on that line, a slant above the exit's row.)
-                || ((s.exit_stub || inv == "line-starts-nowhere" && exit_slant(g, s)) && col().any(|o| !std::ptr::eq(o, s) && !o.exit_stub && along(end, o.a, o.b, TOL).is_some_and(|t| t >= -TOL && t <= len(o.a, o.b) + TOL)))
-                // A struct's column stops on the row its field is moved out
-                // (and starts again where the field gets a value back): the
-                // event is on the field's dot.
-                || (s.main && g.dots.iter().any(|d| (d.y - end.1).abs() <= TOL && family(&d.var, &s.var)));
+            let anchored = anchored(g, s, end, inv == "line-starts-nowhere");
             if !anchored {
                 out.push((inv, format!("{} at {}: no dot or other segment of {} there", s.id, fmt(end), s.var)));
             }
