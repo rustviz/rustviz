@@ -491,10 +491,6 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
-    /// The borrow that ends here was made on this same row (`while let Some(x) = v.pop()`).
-    pub(super) fn made_on_its_row(&self, e: &super::Event<'_>) -> bool {
-        matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { loan, .. } if self.events.iter().any(|b| b.row == e.row && matches!(b.ev.fact, crate::facts::Fact::Borrow { loan: l, .. } if l == loan)))
-    }
     /// A loop begins on this row of the source.
     pub(super) fn loop_begins(&self, row: usize) -> bool {
         use crate::row_space::RowOf;

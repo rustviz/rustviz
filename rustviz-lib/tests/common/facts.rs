@@ -232,7 +232,9 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "OwnsNow" => x.is_empty() || s.has("who", to) && !to.is_empty(),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == false,
             "GoesAlong" => (s.has("what", x) || s.has("from", x)) && (to.is_empty() || s.has("whole", to)) && s.of["copied"] == false,
-            "GoesWithIt" => s.has("what", x),
+            "GoesWithIt" | "PartMoves" => s.has("what", x),
+            // (The variable that gets it says from whom.)
+            "Gets" => s.has("from", x) && (to.is_empty() || s.has("what", to)),
             "ClosureDoes" => s.has("what", x) && to.is_empty() && matches!(s.variant("does"), "Moves" | "Returns"),
             "Arrives" => s.of["copied"] == false && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "NextMoves" => x.is_empty() && s.goes(to),
@@ -241,6 +243,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
+            "Gets" => s.has("from", x) && (to.is_empty() || s.has("what", to)),
             // ("longest now points to the same text as *word".)
             "SameReference" => s.has("like", x) && (to.is_empty() || s.has("who", to)),
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
@@ -262,13 +265,13 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             _ => false,
         },
         Drops(x) => match s.kind {
-            "OutOfScope" => s.variant("drops") != "Nothing" && (s.has("what", x) || s.has("drops", x)),
             "Moves" => s.has("what", x) && matches!(s.variant("to"), "Drop" | "DropHere"),
             "Old" => matches!(s.of.as_str(), Some("Dropped" | "Then" | "Rest" | "Value")) && about(i, x),
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
             "GetsAsPart" => s.of["new"] == true && s.has("what", x),
-            "LeftDropped" => about(i, x),
+            "LeftDropped" | "ItsDropped" => about(i, x),
+            "PartDropped" => s.has("what", x),
             "TemporaryDropped" => x.is_empty() || x.starts_with('('),
             "Happens" | "BorrowEnds" => s.of.to_string().contains("\"Dropped\"") && { let mut all = vec![]; names(s.of, &mut all); all.iter().any(|n| is(n, x)) },
             _ => false,
@@ -278,15 +281,17 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "IfScopeEnds" => s.has("what", x),
             "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
             // (Told with the way it happens on.)
-            "OutOfScope" => !s.when.is_empty() && s.variant("drops") != "Nothing" && s.has("what", x),
+            "ItsDropped" => !s.when.is_empty() && about(i, x),
+            "PartDropped" => !s.when.is_empty() && s.has("what", x),
             "Old" => matches!(s.of.as_str(), Some("IfAny" | "Rest")) && about(i, x),
             "TemporaryDropped" => !s.of["when"].is_null(),
             _ => false,
         },
         NoDrop(x) => match s.kind {
-            "OutOfScope" => s.variant("drops") == "Nothing" && s.has("what", x),
+            // (Its scope ends, and no sentence behind that says that something is dropped.)
+            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().take_while(|n| n.kind != "OutOfScope").any(|n| matches!(n.kind, "ItsDropped" | "LeftDropped" | "DroppedIfThere" | "LeftDroppedIfAny")),
             "PartOutOfScope" | "PartMovedBefore" | "BelongsTo" => s.has("what", x),
-            "NothingLeft" | "ItMovedOut" | "MovedBefore" => about(i, x),
+            "ItMovedOut" => about(i, x),
             "Old" => matches!(s.of.as_str(), Some("HadNone" | "NoNeed" | "WasEmpty")) || s.variant_of("MovedOut") || s.variant_of("PartsMoved"),
             _ => false,
         },

@@ -122,8 +122,6 @@ impl<'a> Account<'a, '_> {
         let loans = &self.facts.loans;
         self.index.lenders.get(&l).into_iter().flatten().map(move |n| &loans[*n as usize])
     }
-    /// The first row in this range that an instruction belongs to.
-    pub(super) fn row_among(&self, l: Location, rows: impl std::ops::RangeBounds<usize>) -> Option<usize> { self.index.rows.get(&l)?.iter().copied().find(|r| rows.contains(r)) }
     pub(super) fn ever_lent(&self, column: &str) -> Option<&(Vec<&'a Lent>, Vec<(usize, bool)>)> { self.index.lent.get(column) }
     /// The blocks that mention a variable.
     pub(super) fn mentions(&self, l: Local) -> &[BasicBlock] { &self.index.mentions[l] }

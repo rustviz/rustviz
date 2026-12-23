@@ -264,10 +264,7 @@ def one(t, v, ctx):
         if w == "LoopOver": return q("path", "loopover")
         return q("path", "nobody")
     # ---- a scope ends
-    if t == "OutOfScope":
-        d, w = tagged(v["drops"])
-        if d == "Nothing": return q("drop", "scope", x=n("what"))
-        return q("drop", "dropped", x=n("what"), t=w if d == "Noun" else None, parts=several([w]) if d == "With" else None)
+    if t == "OutOfScope": return q("drop", "scope", x=n("what"))
     if t in ("PartOutOfScope",): return q("drop", "scope", x=n("what"), z=n("whole"))
     if t == "OnlyThisEnds": return q("drop", "scope", x=n("what")) + q("drop", "onlythis", x=n("what"))
     if t == "BelongsTo": return q("reason", "behind", x=n("what"), y=v["whole"] and name(v["whole"]))

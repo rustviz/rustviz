@@ -6,7 +6,7 @@ use crate::facts::marks::{End, Mark, MarkKind, Marks, Without};
 /// arrow's end show their name, a frame and the code are plain.)
 fn needs_text(m: &Mark) -> bool {
     // (A field at the closing brace of which nothing is dropped: nothing happens to it there.)
-    if m.kind == MarkKind::Dot && m.without.contains(&Without::ScopeEnds) && m.column().is_some_and(|c| c.places.iter().any(|p| !p.projection.is_empty())) { return false; }
+    if m.kind == MarkKind::Dot && (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds)) && m.column().is_some_and(|c| c.places.iter().any(|p| !p.projection.is_empty())) { return false; }
     matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::StopBar | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Static)
 }
 

@@ -10,7 +10,6 @@ use crate::facts::marks::Column;
 use crate::facts::EndProjection as P;
 use rustc_middle::mir::{traversal, AggregateKind, BorrowKind, Local, MutBorrowKind, Operand, Place, PlaceRef, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
 use rustc_middle::ty::{self, Ty, TyKind};
-use std::collections::BTreeSet;
 
 /// A longer type is told by its name alone.
 const LONGEST: usize = 24;

@@ -3,7 +3,7 @@
 //! it holds: that `front` finds out, for all of them, from the graph.
 //!
 //! What a maker can't say stands in the table of refusals, with its reason.
-use super::claim::{By, Caller, Claim, Drops, How, Name, Names, OldOne, Sentence, Text, Then, To as Goal, Until};
+use super::claim::{By, Caller, Claim, How, Name, Names, OldOne, Sentence, Text, Then, To as Goal, Until};
 use super::say::Rel;
 use super::ways::{Case, Content, Told};
 use super::*;
@@ -80,7 +80,10 @@ impl<'a> Account<'a, '_> {
                     claims.into_iter().map(|c| if guard && binds(&c) { Claim::May(Box::new(c)).into() } else { Sentence { when: Some(when.clone()), claim: c } }).collect()
                 }
                 Ways::May => {
-                    let may: Vec<Claim> = claims.into_iter().filter_map(may).collect();
+                    let may: Vec<Claim> = match &hits[0].ev.fact {
+                        Fact::BorrowEnd { loan, .. } if !claims.iter().any(|c| matches!(c, Claim::BorrowEnds { .. } | Claim::MayEnd { .. })) => self.loan(*loan).map(|l| Claim::MayEnd { how: if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }, of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(hits[0].ev.occurrence.at))] }).into_iter().collect(),
+                        _ => claims.into_iter().filter_map(may).collect(),
+                    };
                     if may.is_empty() { refuse(hits[0], "its ways have met or have no name, and it has no form with may"); }
                     may.into_iter().map(Sentence::from).collect()
                 }
@@ -127,7 +130,7 @@ impl<'a> Account<'a, '_> {
         // (Who still has its value is dropped on every way that comes to this dot.)
         let may = may && triangle != Some(Falls::Always);
         let triangle = triangle.filter(|_| when.is_none());
-        let end = Claim::OutOfScope { what, drops: Drops::Nothing };
+        let end = Claim::OutOfScope { what };
         let mut out: Text = vec![Sentence { when: when.clone(), claim: if may { Claim::May(Box::new(end)) } else { end } }];
         if let Some(rest) = self.falls(p, &hits, may, triangle) { out.push(Sentence { when, claim: rest }); }
         out
@@ -394,7 +397,7 @@ impl<'a> Account<'a, '_> {
     fn leaves_here(&self, m: &Mark, p: &PlaceId, me: &Name, line: usize) -> Option<Sentence> {
         // (A function that never comes back ends no scope.)
         if !self.returns(rustc_middle::mir::START_BLOCK.start_location()) { return None; }
-        let claim = Claim::OutOfScope { what: me.clone(), drops: Drops::Nothing };
+        let claim = Claim::OutOfScope { what: me.clone() };
         let part = m.without.contains(&Without::Tick) || m.without.contains(&Without::PathEnds);
         if !part { return Some(claim.into()); }
         // (Its line can end where nothing needs it any more: that ends no scope.)
@@ -448,7 +451,7 @@ impl<'a> Account<'a, '_> {
             if !out.contains(&s) { out.push(s); }
         }
         // (It is borrowed, or holds a borrow.)
-        if out.is_empty() { out = self.compose(events.iter().map(|event| Found { event, claims: self.lends(event) }).collect(), line); }
+        if out.is_empty() { out = self.compose(events.iter().map(|event| Found { event, claims: match &event.ev.fact { Fact::Move { .. } | Fact::Copy { .. } => event.ev.place.as_ref().map(|p| self.goes_out(event, p).into_iter().take(1).collect()).unwrap_or_default(), _ => self.lends(event) } }).collect(), line); }
         out
     }
 
@@ -507,7 +510,7 @@ impl<'a> Account<'a, '_> {
             End::Caller => { let c = m.to.as_ref().and_then(End::column)?; let p = self.which(m, c)?; return Some(Claim::Passed { caller, moves: !self.is_ref(p) && self.needs_drop(p), noun: self.noun(p).unwrap_or_else(|| "value".into()), to: self.column_as(p, self.told(c)) }); }
             End::Function(f) => f.as_str(),
             // (A value without a name goes on.)
-            End::Column(c) if c.label.starts_with("(temporary") => {
+            End::Column(c) if c.label.starts_with('(') => {
                 let noun = |p: &PlaceId| self.noun(p).filter(|n| n != "value");
                 return match m.to.as_ref()? {
                     End::Function(f) => Some(Claim::Moves { what: format!("the temporary {}", noun(self.which(m, c)?).unwrap_or_else(|| "value".into())).into(), to: Goal::Call(f.clone()) }),
@@ -516,6 +519,8 @@ impl<'a> Account<'a, '_> {
                     _ => None,
                 };
             }
+            // (A guard hands on what its pattern found.)
+            End::Column(c) if matches!(m.to, Some(End::Function(_))) => { let (p, Some(End::Function(f))) = (self.which(m, c)?, m.to.as_ref()) else { return None }; return self.is_copy(p).then(|| Claim::CopiedTo { what: self.column_as(p, self.told(c)), to: f.as_str().into(), into: true }); }
             End::Column(c) => self.told(c),
             _ => return None,
         };
@@ -547,7 +552,7 @@ impl<'a> Account<'a, '_> {
             // (A parameter stays until the function ends, though nothing needs it any more.)
             let last = { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 };
             let given = (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
-            return if given && row == last { vec![Claim::OutOfScope { what: self.column_as(p, self.told(column)), drops: Drops::Nothing }.into()] } else { vec![] };
+            return if given && row == last { vec![Claim::OutOfScope { what: self.column_as(p, self.told(column)) }.into()] } else { vec![] };
         };
         // (Only what limits it, or takes it away: that it is there says its line.)
         if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return vec![Claim::NotBorrowedAfter { of: vec![self.column_as(p, self.told(column))] }.into()]; }

@@ -2,7 +2,7 @@
 //! of event (`event`) and state (`state`), and hands them on as claims. The
 //! words are in `claim`.
 use super::*;
-use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Held, How, Lacks, Rows, Limits, Name, Names, OldOne, Sure, Then, To as Goal, Until, While, Why};
+use super::claim::{Caller, By, Borrows, Catches, Claim, Held, How, Lacks, Rows, Limits, Name, Names, Sure, Then, To as Goal, Until, While, Why};
 use super::paths::Point;
 use super::ways::{Content, Span, Spot, Told};
 use super::points::To;
@@ -82,15 +82,9 @@ pub(super) enum When { Every, Some }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Rel { Is, Part, Whole, Behind }
 
-fn whole_noun(t: &str) -> bool { !matches!(t, "value" | "tuple" | "array" | "closure") }
 /// A type's name, if it has one a reader would know.
 fn known(noun: &str) -> Option<String> { (noun != "value").then(|| noun.to_owned()) }
 fn call(name: &str) -> Option<&str> { name.strip_suffix("()").filter(|n| !n.starts_with('<')) }
-/// The reference that a place lies behind.
-fn how_holder(p: &PlaceId) -> Option<PlaceId> {
-    let i = p.projection.iter().rposition(|s| *s == EndProjection::Deref)?;
-    Some(PlaceId { local: p.local, projection: p.projection[..i].to_vec() })
-}
 fn how(k: FactBorrowKind) -> How { if k == FactBorrowKind::Shared { How::Shared } else { How::Mutable } }
 fn names(of: &[(PlaceId, Name)]) -> Vec<Name> { of.iter().map(|t| t.1.clone()).collect() }
 
@@ -168,9 +162,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     pub(super) fn needs_drop(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| t.needs_drop(self.tcx, self.body.typing_env(self.tcx)))
-    }
-    fn generic(&self, p: &PlaceId) -> bool {
-        self.ty(p).is_some_and(|t| matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)))
     }
     /// The types of a struct's or an enum's fields.
     fn fields(&self, d: rustc_middle::ty::AdtDef<'tcx>, args: rustc_middle::ty::GenericArgsRef<'tcx>) -> Vec<rustc_middle::ty::Ty<'tcx>> {
@@ -505,10 +496,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             p.contains(c).then_some(Rel::Whole)
         })
     }
-    /// The row of the move that emptied this place on every way here.
-    pub(super) fn moved_on(&self, p: &PlaceId, at: Location) -> Option<usize> {
-        match self.content(p, (at, None), 0)? { Told::One(Content::Moved(row)) => Some(row), _ => None }
-    }
     /// Something later gives this variable a new value.
     pub(super) fn refilled(&self, e: &Event<'_>, p: &PlaceId) -> bool {
         let from = e.ev.occurrence.successor.unwrap_or(e.ev.occurrence.at);
@@ -546,14 +533,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// On every way here the place got a variant without fields last (`None`).
     pub(super) fn bare_before(&self, p: &PlaceId, at: Location) -> bool { self.left.empty_before(p, at, &|b| self.preds(b)) }
-    /// A replacement drop that belongs to this write.
-    fn replaced(&self, e: &Event<'_>) -> Option<DropHow> {
-        let p = e.ev.place.as_ref()?;
-        self.events_in(e.row).iter().find_map(|d| match d.ev.fact {
-            Fact::Drop { how, at_reassign: true, .. } if d.row == e.row && d.ev.place.as_ref() == Some(p) => Some(how),
-            _ => None,
-        })
-    }
 
 
     /// 13, 14, 16, 17: what an event of a loan says. No loan, no sentence.
@@ -727,10 +706,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn root(&self, p: &PlaceId) -> Name {
         Name::of(&PlaceId::local(p.local), self.column_name(p.local).map_or("it".into(), |n| self.told_as(p.local, n)))
     }
-    /// The parts of `p` that moved out on every way here.
-    fn gone(&self, p: &PlaceId, at: Location) -> Option<Vec<Name>> {
-        match self.content(p, (at, None), 0)? { Told::One(Content::Parts(q)) => Some(self.parts(&q, at)), _ => None }
-    }
     /// The lines on which a part of it can have moved out before this point.
     pub(super) fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
         self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.can_reach(e.ev.occurrence.at, at)).filter_map(|e| self.line(e.row)).collect::<BTreeSet<_>>().into_iter().collect()
@@ -781,11 +756,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Some(FactDest::Return) => Some("the caller".into()),
             _ => None,
         }
-    }
-    fn moves(&self, what: Name, to: Goal) -> Vec<Claim> {
-        // (`drop(r)` of a reference.)
-        let only = to == Goal::Drop;
-        std::iter::once(Claim::Moves { what, to }).chain(only.then_some(Claim::OnlyTheReference)).collect()
     }
     /// Where a move brings the value.
     pub(super) fn goes(&self, e: &Event<'_>, to: &str, x: &str) -> Goal {
@@ -1382,15 +1352,6 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
         let own = if element { matches!(of.kind(), TyKind::Adt(_, args) if args.types().next() == Some(to)) || of.builtin_index() == Some(to) } else { of == to };
         (has, own)
     }
-    /// A value of the first place can hold one of the second's type.
-    fn holds_type(&self, p: &PlaceId, q: Option<&PlaceId>) -> bool {
-        let (Some(a), Some(b)) = (self.ty(p), q.and_then(|q| self.ty(q))) else { return false };
-        type_parts::find(a, |a, parts| {
-            if a == b { return Some(true); }
-            match a.kind() { TyKind::Adt(d, args) => parts.extend(self.fields(*d, args)), TyKind::Tuple(f) => parts.extend(f.iter()), _ => {} }
-            None
-        })
-    }
 
 
     /// The last row of the `let` that introduces a variable.
@@ -1690,7 +1651,6 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
                     if *v != p.local && !rows[0].1.contains(&n) && self.let_ends(*v).is_none_or(|r| r <= row) && ids.iter().any(|l| self.keepers(*l, spot, true).contains(v)) { rows[0].1.push(n); }
                 } }
                 names = rows[0].1.clone();
-                let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();
                 // Whoever else has it. A row is only told if something happens on it:
                 // the last use, or the value that brings the borrow. Who has it on some
                 // ways or from an earlier pass has it perhaps.
@@ -1772,8 +1732,6 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
         Some(Some(first.into_iter().chain([Claim::Restricted { what: x, during, limits }]).collect()))
     }
 
-    /// A parameter that is a reference: what it points to is the caller's.
-    fn in_the_callers_hands(&self, l: rustc_middle::mir::Local) -> bool { (1..=self.body.arg_count).contains(&l.as_usize()) }
     /// Its value can have been dropped by hand: rustc doesn't know.
     fn by_hand(&self, p: &PlaceId) -> bool { self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| d.is_manually_drop()) }
     /// "any element of v": the place is one element of it.

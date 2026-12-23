@@ -3,11 +3,10 @@
 //! which events it stands for, and which points a line runs between.
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
-use crate::facts::graph_lines::lines::Falls;
-use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
-use super::claim::{print, Claim, Drops, How, Name, Sentence, Text};
-use super::say::{Rel, Said, When};
-use super::ways::{Case, Spot};
+use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows};
+use super::claim::{print, Claim, Name, Sentence, Text};
+use super::say::Rel;
+use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
 use std::fmt::Write;
 
@@ -275,11 +274,6 @@ impl Account<'_, '_> {
             return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
         }
         let mut claims = self.state(state, p, name, line, at, end).unwrap_or_default();
-        if claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) && !self.surely_unused(p, line, end, !m.path.arms.is_empty()) { claims = self.plainly(p).unwrap_or_default(); }
-        // (Beside another way: what it is, not whether anything still uses it.)
-        if matches!(m.kind, MarkKind::Line { beside: true }) && claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) {
-            claims = self.plainly(p).unwrap_or_else(|| vec![Claim::Holds { what: self.column_as(p, name), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") }]);
-        }
         if claims.is_empty() && super::why() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.state.is_some()); }
         if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.

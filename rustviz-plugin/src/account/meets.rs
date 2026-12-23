@@ -1,13 +1,12 @@
 //! A dot at which nothing happens to the variable, but its line changes: the
 //! paths meet or part there, or the line starts, ends or shows something else
 //! from there on. The dot says what differs. If nothing does it stays silent.
-use super::claim::{Claim, Drops, How, Name, Next, Sentence, Text};
-use super::paths::Step;
-use super::ways::{Case, Spot};
+use super::claim::{Claim, How, Next, Text};
+use super::ways::Case;
 use super::*;
-use crate::facts::marks::{Cut, Mark, MarkKind, Shows, Without};
-use crate::facts::{graph, EndProjection, Fact, FactBorrowKind, SegmentPoint};
-use rustc_middle::mir::{BasicBlock, FakeReadCause, Rvalue, StatementKind, TerminatorKind};
+use crate::facts::marks::{Mark, MarkKind, Shows};
+use crate::facts::{graph, Fact, FactBorrowKind, SegmentPoint};
+use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
 use std::collections::BTreeSet;
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {

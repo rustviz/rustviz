@@ -1,12 +1,9 @@
 //! What is left: marks at which something happens that the other files have
 //! no sentence for, told in the plainest one, and pieces of a line without a
 //! point of their own, which say what the piece before or after them says.
-use super::claim::{By, Claim, Drops, How, Limits, Name, Names, Next, Sentence, Sure, Text, Then, While};
-use super::ways::Case;
+use super::claim::{Claim, How, Limits, Names, Sentence, Sure, Text, While};
 use super::*;
-use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
-use crate::facts::marks::{End, Mark, MarkKind, Shows, Without};
-use crate::facts::{Fact, FactBorrowKind};
+use crate::facts::marks::{Mark, MarkKind, Shows};
 
 /// Returns the marks whose text said something else than they show, and was
 /// read anew: for the tests, since each is a mistake further up.
@@ -53,7 +50,7 @@ fn gone(c: &Claim) -> bool {
     matches!(c, Claim::MovedOut { .. } | Claim::CantUse { .. } | Claim::MayLack { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::Barred { .. } | Claim::NotInScope { .. })
 }
 /// It speaks of the value, not of the path or of a temporary.
-fn says_state(text: &Text) -> bool { has(text, |c| lent(c) || free(c) || gone(c) || matches!(c, Claim::Holds { .. } | Claim::HoldsBorrowing { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::PartsMovedOut { .. } | Claim::NotUsedAnyMore { .. })) }
+fn says_state(text: &Text) -> bool { has(text, |c| lent(c) || free(c) || gone(c) || matches!(c, Claim::Holds { .. } | Claim::HoldsBorrowing { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::PartsMovedOut { .. })) }
 
 /// The text says another state than the piece shows. (The same question as in
 /// rustviz-lib/tests/pages.rs, which asks it of the finished page.)
@@ -70,13 +67,6 @@ fn contradicts(text: &Text, shows: Shows) -> bool {
 }
 
 impl Account<'_, '_> {
-    /// A column's name in a sentence: one without a variable by its type.
-    pub(super) fn in_words(&self, p: &PlaceId, label: &str) -> Name {
-        if !label.starts_with("(temporary") { return self.column_as(p, label); }
-        let whole = PlaceId::local(p.local);
-        let noun = self.noun(&whole).unwrap_or_else(|| "value".into());
-        Name::of(p, if p.projection.is_empty() { format!("the temporary {noun}") } else { format!("a part of the temporary {noun}") })
-    }
 
     /// What the piece itself shows.
     fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Text {
