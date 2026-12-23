@@ -13,6 +13,7 @@ Causes, besides those of `verdict`:
   until   the borrow ends elsewhere, or by another variable's last use
   never   told to end by a new value, but it was never used with this one
 """
+import collections
 import re
 from .claims import names
 from .mir import overlap, prefix, tup
@@ -49,15 +50,17 @@ def told(ks): return ", ".join(sorted({n or "a hidden value" for n, _ in ks})) o
 
 def on_line(body, n, every=False):
     """Points on line n: before and after each of its steps."""
-    out = set()
-    for b in body.real:
-        for i, st in enumerate(body.steps(b)):
-            if st["k"] in ("dead", "drop"):
-                if body.prog.ends_on(body, (b, i), n) and (every or body.sees((b, i))): out.add((b, i))
-                continue
-            r = body.row(st)
-            if r and r[0] <= n <= r[1] and (every or body.sees((b, i))): out.add((b, i))
-    return out
+    if "on_line" not in body._flow:
+        by, ended = collections.defaultdict(set), body.prog.exits(body)
+        for b in body.real:
+            for i, st in enumerate(body.steps(b)):
+                if st["k"] in ("dead", "drop"):
+                    for l in {l for l, _ in ended.get((b, i), ())} or {st["s"][2]}: by[l].add((b, i))
+                    continue
+                r = body.row(st)
+                for l in range(r[0], r[1] + 1) if r else (): by[l].add((b, i))
+        body._flow["on_line"] = dict(by)
+    return {at for at in body._flow["on_line"].get(n, ()) if every or body.sees(at)}
 
 
 def entering(prog, body, n, strict=False):
