@@ -573,6 +573,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let r = PlaceId { local: p.local, projection: front.to_vec() };
         (*last == EndProjection::Deref && l.kind == FactBorrowKind::Shared && self.ty(&r).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not()))).then_some(r)
     }
+    /// A reference as the source writes it: `word`, `*word`.
+    fn in_code(&self, r: &PlaceId) -> Name {
+        let stars = r.projection.iter().rev().take_while(|s| **s == EndProjection::Deref).count();
+        let front = PlaceId { local: r.local, projection: r.projection[..r.projection.len() - stars].to_vec() };
+        Name::of(r, format!("{}{}", "*".repeat(stars), self.named(&front, rustc_middle::mir::START_BLOCK.start_location())))
+    }
     /// The function's name, if the source shows it at this call.
     fn called<'n>(&self, name: &'n str, at: Location) -> Option<&'n str> {
         use rustc_middle::mir::{CallSource, TerminatorKind};
@@ -698,6 +704,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if let into @ (Goal::Closure(_) | Goal::ClosureFor(_) | Goal::ClosureForCaller(_)) = self.goes(e, to, &what) { return Some(Claim::CopiedIntoClosure { what, to: into }.into()); }
                 if self.target(e, to).is_some_and(|t| t.text == "the indexing") || self.wrap(at).as_deref() == Some("range") && self.next_call(at).is_some_and(|c| self.indexes(c)) { return Some(Claim::Indexes { what }.into()); }
                 vec![match self.target(e, to) {
+                    // (Into a tuple, struct or variant that the call gets: not into the call.)
+                    Some(_) if to != "<return>" && self.into_call(at).is_some() && self.wrapped(at) => Claim::CopiedIntoNew { what, noun: None },
                     Some(t) if to != "<return>" => Claim::CopiedTo { what, to: t, into: call(to).is_some() || self.into_call(at).is_some() },
                     Some(_) if place.is_some_and(|p| self.is_ref(p)) => Claim::CopiedToCallerBorrowed { caller: self.caller(), what },
                     Some(_) => Claim::CopiedToCaller { caller: self.caller(), what, into: self.wrapped(at) },
@@ -750,6 +758,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     behind.extend(self.backs().iter().filter(|(b, _)| row.iter().any(|q| self.slips(*q, self.body.terminator_loc(*b), &[]))).map(|(_, head)| (head.start_location(), None)));
                     self.facts.loans.iter().filter(|o| o.lender_place.is_some() && o.lender_place == l.lender_place).any(|o| behind.iter().any(|s| self.in_force(o.loan, *s)))
                 };
+                if when == When::Some && self.is_tracked(l.loan) && !self.in_force(l.loan, (self.point(e.ev).0, None)) { return None; }
                 if when == When::Some && goes_on() { return Some(Claim::MayEnd { how: how(l.kind), of: vec![x] }.into()); }
                 return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when, line: self.decided_above(e.ev, e.row).and_then(|r| self.line(r)) });
             }
@@ -1131,6 +1140,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 match &a.1 {
                     Rvalue::Aggregate(k, ops) if here || ops.iter().any(|o| o.place().is_some_and(|p| Some(p.local) == mine)) => return !matches!(**k, rustc_middle::mir::AggregateKind::Closure(..)),
                     Rvalue::Use(o, ..) if here || o.place().is_some_and(|p| Some(p.local) == mine) => mine = Some(a.0.local),
+                    Rvalue::Ref(_, _, p) if here || Some(p.local) == mine => mine = Some(a.0.local),
                     _ if here => return false,
                     _ => {}
                 }
@@ -1193,35 +1203,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn one_line(&self, l: &LoanInfo) -> bool {
         !self.looped(l) && self.keeper(l).is_none() && self.end_row(l.loan) == Some(self.issue_row(l))
     }
-    /// A borrow that no variable gets and that is over on its line: it is the
-    /// call's own, or what the call gives back keeps it until another call returns.
-    fn the_calls_own(&self, l: &LoanInfo) -> Then {
-        use rustc_middle::mir::TerminatorKind;
-        let row = self.issue_row(l);
-        let Some(from) = self.issue_point(l) else { return Then::OnlyHere };
-        // (Through a reference rustc keeps no loan to follow.)
-        let tracked = self.is_tracked(l.loan);
-        // (Each call of the line, with whether the loan goes on behind it.)
-        let mut calls: Vec<(Location, bool)> = self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup).filter_map(|(b, d)| {
-            let at = self.body.terminator_loc(b);
-            let TerminatorKind::Call { target: Some(t), .. } = d.terminator().kind else { return None };
-            (self.row_at(at) == row && (at == from.0 || self.in_force(l.loan, (at, None))) && self.goes_on(from, at, &[])).then(|| (at, self.gives_reference(at) && (!tracked || self.in_force(l.loan, (t.start_location(), None)))))
-        }).collect();
-        calls.sort_by(|a, b| if a.0 == b.0 { std::cmp::Ordering::Equal } else if self.slips(a.0, b.0, &[]) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
-        // (`&*x` in between is no call the source shows.)
-        let shown = |at: Location| self.written_call(at).or_else(|| self.operator(at)).or_else(|| self.indexes(at).then(|| "the indexing".to_owned()));
-        match calls.iter().find(|c| shown(c.0).is_some()) {
-            // (All of a macro is one call to the reader.)
-            Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
-                Some(f) if f.ends_with('!') && shown(*a) == Some(f.clone()) => Then::OnlyHere,
-                Some(f) => Then::ResultKeeps(f),
-                None => Then::ResultOver,
-            },
-            _ => Then::OnlyHere,
-        }
-    }
     /// What this call gives back can hold a borrow.
-    fn gives_reference(&self, at: Location) -> bool {
+    pub(super) fn gives_reference(&self, at: Location) -> bool {
         matches!(&self.body[at.block].terminator().kind, rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.ty(&self.body.local_decls, self.tcx).ty.walk().any(|a| matches!(a.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_))))
     }
     fn issue_row(&self, l: &LoanInfo) -> usize {
@@ -1360,7 +1343,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         None
     }
     /// The call that `v[i]` stands for.
-    fn indexes(&self, at: Location) -> bool {
+    pub(super) fn indexes(&self, at: Location) -> bool {
         let rustc_middle::mir::TerminatorKind::Call { func, .. } = &self.body[at.block].terminator().kind else { return false };
         func.const_fn_def().is_some_and(|(d, _)| matches!(self.tcx.item_name(d).as_str(), "index" | "index_mut")) && self.written_call(at).is_none()
     }
@@ -1386,7 +1369,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             || matches!(a.kind(), rustc_middle::ty::GenericArgKind::Type(t) if t.is_ref()))
     }
     /// The operator that stands for this call (`a + &b`).
-    fn operator(&self, at: Location) -> Option<String> {
+    pub(super) fn operator(&self, at: Location) -> Option<String> {
         let rustc_middle::mir::TerminatorKind::Call { func, .. } = &self.body[at.block].terminator().kind else { return None };
         self.callee(&format!("{}()", self.tcx.item_name(func.const_fn_def()?.0)), at).filter(|n| n.ends_with(" operator"))
     }
@@ -1409,7 +1392,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.body.local_decls[a.0.local].is_ref_for_guard()))
     }
     /// The name of a call the source shows at this place.
-    fn written_call(&self, at: Location) -> Option<String> {
+    pub(super) fn written_call(&self, at: Location) -> Option<String> {
         use rustc_hir::{ExprKind, Node};
         let span = self.body.source_info(at).span;
         if span.from_expansion() { return crate::facts::syntax_notes::user_macro_name(span); }
@@ -1459,7 +1442,25 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let what = self.place(Some(&r), "", at);
                 return Some(vec![match (by, keeper) { (Some(f), _) => Claim::CopiedTo { what, to: f.into(), into: true }, (_, Some(to)) => Claim::CopiedTo { what, to, into: false }, _ => Claim::Reads { what, only: false, also: false } }]);
             }
+            if returned && self.wrapped(at) { return Some(vec![Claim::CopiedToCaller { caller: self.caller(), what: self.place(Some(&r), "", at), into: true }]); }
             if returned { return Some(vec![Claim::CallerGetsRef { caller: self.caller(), to: self.place(l.lender_place.as_ref(), &l.lender, at) }]); }
+            // (A variable gets the same reference once more: nothing new is borrowed.)
+            if let (None, Some(k)) = (&by, self.keeper(l)) {
+                let who = self.keeper_name(&k, at);
+                // (Where the variable has it: behind the write.)
+                let written = self.events.iter().find(|i| i.row == e.row && matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|p| p.local == k.local) && self.can_reach(at, i.ev.occurrence.at));
+                // (It arrives only later: where the `let` ends.)
+                let Some(written) = written else { return Some(vec![Claim::CopiedTo { what: self.in_code(&r), to: self.root(&k), into: true }]) };
+                let spot = self.behind(written);
+                let lenders = self.targets(&k, spot, e.row);
+                let still = self.borrows(&k, &lenders, spot, e.row).filter(|b| !b.sure.is_empty() && b.open.is_empty()).map(|borrows| Claim::StillBorrows { borrows });
+                return Some(std::iter::once(Claim::SameReference { who, noun: self.ty(l.lender_place.as_ref()?).map(|t| if t.is_str() { "text".into() } else { self.noun(l.lender_place.as_ref().unwrap()).filter(|n| n != "value").unwrap_or_else(|| "value".into()) })?, like: self.in_code(&r) }).chain(still).collect());
+            }
+        }
+        // (A guard looks at what its pattern found: a number is only read.)
+        if self.for_a_guard(at) {
+            let p = l.lender_place.as_ref()?;
+            return (!self.is_copy(p)).then(|| vec![Claim::BorrowMade { by: By::Call("the guard".into()), what: self.place(Some(p), &l.lender, at), how: how(l.kind), then: Then::Made }]);
         }
         let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = how(l.kind);
@@ -1484,12 +1485,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(x.trim_start_matches('*')) { return Some(vec![made(By::ThisCall, if self.one_line(l) { self.the_calls_own(l) } else { Then::Made })]); }
         // (`for word in &words`: the loop's own borrow, whoever keeps a value of it.)
         if (by.as_deref() == Some("the for loop") && self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan)) || by.is_some() && self.for_a_loop(l)) && !self.looped(l) {
-            let keep: Vec<Name> = first.iter().filter(|v| !self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == **v))).map(|v| self.var(*v)).collect();
+            let keep: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(v)).collect();
             let loops = match by { Some(by) if by != "the for loop" => Claim::LoopKeeps { by, what: x, how }, _ => made(By::ForLoop, Then::Made) };
             return Some(std::iter::once(loops).chain((!keep.is_empty()).then(|| Claim::CanKeep { who: Names::One(keep) })).collect());
         }
         if self.looped(l) {
-            let longer = self.in_the_caller(l.loan).then(|| Claim::CanKeep { who: Names::One(vec!["the function’s result".into()]) });
+let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(v)).collect();
+            if self.in_the_caller(l.loan) { longer.push("the function’s result".into()); }
+            let longer = (!longer.is_empty()).then(|| Claim::CanKeep { who: Names::One(longer) });
             return Some(std::iter::once(match by {
                 Some(by) if by != "the for loop" => Claim::LoopKeeps { by, what: x, how },
                 _ => made(By::ForLoop, Then::ForLoop),
@@ -1542,8 +1545,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let f = f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned());
                 vec![made(By::Call(f), Then::Made), Claim::IfMatches { arms: self.arms_of(&first.iter().copied().filter(|v| !self.exists_at(*v, e.ev)).collect::<Vec<_>>()), who: {
                     // (`Some((key, value))`: one borrow for both.)
-                    let home = part.map(|v| self.home(v)).unwrap_or_default();
-                    let both: Vec<Name> = first.iter().copied().filter(|v| self.home(*v) == home && self.declared_on(*v) == part.and_then(|p| self.declared_on(p))).map(|v| self.var(v)).collect();
+                    let both: Vec<Name> = part.map(|v| self.with_it(l, v)).into_iter().flatten().map(|v| self.var(v)).collect();
                     // (Each arm can have its own variable for it.)
                     let arms: Vec<Name> = first.iter().copied().filter(|v| !self.exists_at(*v, e.ev)).map(|v| self.var(v)).collect();
                     let rows: BTreeSet<_> = first.iter().filter(|v| !self.exists_at(**v, e.ev)).map(|v| self.declared_on(*v)).collect();
@@ -1996,7 +1998,9 @@ let shared = |e: &Event<'_>| {
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
         let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs) && !self.points.range(r + 1..=end).any(|(_, b)| b.contains(l)))?))).collect();
-        let over = further.iter().find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) })
+        // (Behind a `continue` the next pass begins: its rows lie above.)
+        let anew = self.backs().iter().any(|(_, h)| h.start_location() == here);
+        let over = further.iter().filter(|_| !anew).find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) })
             // (Not the closing line of a block, where the way comes by only after a row further down.)
             .filter(|(r, at)| !self.points.range(r + 1..).flat_map(|p| p.1).any(|l| l != at && self.slips(here, *l, &backs) && self.slips(*l, *at, &backs))).map(|r| r.0);
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT until {col} {row}-{end} at {spot:?} over {over:?} further {further:?} ends {ends:?} points {:?}", over.map(|r| &self.points[&r])); }

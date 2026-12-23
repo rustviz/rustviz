@@ -195,7 +195,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "BorrowMade" | "LoopKeeps" | "ForResult" | "ResultBorrows" | "ResultInto" | "ClosureBorrows" => s.has("what", x) && s.how(how),
             "CallerGetsFrom" => s.has("from", x),
             "CallerGetsRef" => s.has("to", x),
-            "HolderBorrows" | "ItBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
+            "HolderBorrows" | "ItBorrows" | "StillBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
             "HoldsClosure" => s.has("catches", x),
             "ItCatches" | "KeepsBorrowed" | "StaysBorrowed" => s.has("what", x),
             _ => false,
@@ -230,6 +230,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
+            // ("longest now points to the same text as *word".)
+            "SameReference" => s.has("like", x) && (to.is_empty() || s.has("who", to)),
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == true,
             "Arrives" => s.of["copied"] == true && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
@@ -241,7 +243,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
                 | "Completed" | "ClosureAt" | "Changes" | "ChangesInside" | "ChangesThrough" => s.has("what", x),
             // (What the body of a closure does, told on the variable around it.)
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "Changes" | "CanChange"),
-            "OwnsNow" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
+            "OwnsNow" | "SameReference" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
             "BorrowMade" => s.has("by", x) || s.has("then", x),
             "ChangesBehind" => s.has("through", x),
             "Arrives" | "Passed" | "CopiedTo" | "Goes" | "NextMoves" | "WaitsForLet" | "ResultMovesInto" | "CopiedFromInside" | "Moves" => s.has("to", x),
@@ -251,7 +253,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Drops(x) => match s.kind {
             "OutOfScope" => s.variant("drops") != "Nothing" && (s.has("what", x) || s.has("drops", x)),
             "Moves" => s.has("what", x) && matches!(s.variant("to"), "Drop" | "DropHere"),
-            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Rest" | "Value")) && about(i, x),
+            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Then" | "Rest" | "Value")) && about(i, x),
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
             "GetsAsPart" => s.of["new"] == true && s.has("what", x),

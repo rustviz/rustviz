@@ -180,14 +180,18 @@ impl Account<'_, '_> {
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
         if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
-            // (What the pieces from here on say, each with the way it names; one that names none says it itself.)
-            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_some() || matches!(s.claim, Claim::MayLack { .. })).fold(vec![], |mut v: Text, s| { if !v.contains(&s) { v.push(s); } v });
+            // (Borrowed so far, and free on one of the ways on; or gone on one of them.)
+            let was = above.iter().find_map(|(l, _)| match shown(l) { Some(Shows::Lent) => Some(How::Mutable), Some(Shows::ReadOnly) => Some(How::Shared), _ => None });
+            let free = below.iter().any(|(l, _)| shown(l) == Some(Shows::All));
+            let ends = was.filter(|_| free).map(|how| Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into());
+            let gone = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).find(|s| matches!(s.claim, Claim::MayLack { .. }));
+            let said: Text = ends.into_iter().chain(gone).collect();
             return Some(std::iter::once(Claim::PathsPart.into()).chain(said).collect());
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
         // (Which rows its line goes by isn't what changes here.)
-        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
+        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::OtherPathBeside)).collect::<Text>();
         if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| *t == now) { return None; }

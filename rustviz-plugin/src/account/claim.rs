@@ -195,6 +195,8 @@ pub(crate) enum Then {
     ResultKeeps(String),
     /// Nothing uses what the call gives back after this line.
     ResultOver,
+    /// The caller gets it.
+    CallerGets(Caller),
     WhenReady,
     ForLoop,
     /// `who` has it from now on.
@@ -209,7 +211,7 @@ pub(crate) enum Then {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Drops { Nothing, Value, Noun(String), With(Name) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum OldOne { Value, ValueOf { what: Name }, WasEmpty, Dropped, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
+pub(crate) enum OldOne { Value, ValueOf { what: Name }, WasEmpty, Dropped, /** With a value that may come. */ Then, IfAny, Rest, MovedOut { line: Option<usize> }, HadNone, PartsMoved { parts: Vec<Name> }, NoNeed }
 /// What a place lacks on one way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Lacks { Value, MovedOut { line: Option<usize> }, /** With the lines it can have happened on. */ Parts(Vec<Name>, Vec<usize>) }
@@ -337,6 +339,9 @@ pub(crate) enum Claim {
     // ---- a borrow
     BorrowMade { by: By, what: Name, how: How, then: Then },
     LoopKeeps { by: String, what: Name, how: How },
+    /// The same reference once more: `like` points there too.
+    SameReference { who: Name, noun: String, like: Name },
+    StillBorrows { borrows: Borrows },
     /// A value from the loop can take the borrow along.
     CanKeep { who: Names },
     MayComeFrom { who: Name, what: Name, until: Option<Until> },
@@ -448,20 +453,18 @@ pub(crate) enum Claim {
     PathsMeet,
     PathsPart,
     PathEnds,
-    /// One of the paths that part leaves out these rows.
-    OneSkips { from: usize, to: usize },
     /// A part of a parameter, where the parameter arrives.
     CameWith { caller: Caller, what: Name, whole: Name },
     /// The next thing that happens to it on one of the paths, `sure` or not.
     /// (`line`: `None` if the condition has named it.)
     Next { what: Name, does: Next, line: Option<usize>, sure: bool },
-    /// `tested`: a guard on these rows can have run on this way as well.
-    Skips { from: usize, to: usize, tested: bool },
     FromLine { line: usize, claim: Box<Claim> },
     CallerGetsResult { caller: Caller, of: String },
     ResultGoesOn { caller: Caller, of: String },
     ResultIsTemporary { of: String },
     Static { name: String, outside: bool },
+    /// A dashed line: its way goes by code of another one.
+    OtherPathBeside,
     NeverRuns,
     WayNeverRuns,
 }
@@ -556,6 +559,8 @@ impl Claim {
                 To::ClosureForCaller(c) => format!("{what} is copied into the closure that {c} gets"),
                 _ => format!("{what} is copied into the closure"),
             },
+            Claim::OtherPathBeside => "The lines beside this belong to another path".into(),
+            Claim::CopiedIntoNew { what, noun: None } => format!("{what} is copied"),
             Claim::CopiedIntoNew { what, noun } => format!("{what} is copied into {}", new(noun)),
             Claim::Reads { what, only, also } => format!("This {}{}reads {what}", if *only { "only " } else { "line " }, if *also { "also " } else { "" }),
             Claim::NotUsedAfter { what } => format!("{what} isn’t used after this"),
@@ -586,6 +591,7 @@ impl Claim {
                 OldOne::Value => "The old value is dropped".into(),
                 OldOne::ValueOf { what } => format!("The old value of {what} is dropped"),
                 OldOne::WasEmpty => "The old one was empty".into(),
+                OldOne::Then => "Then the old one is dropped".into(),
                 OldOne::IfAny => "If it still had its old one, that is dropped".into(),
                 OldOne::Rest => "What was left of the old one is dropped".into(),
                 OldOne::MovedOut { line } => format!("The old one moved out{}, so there is nothing to drop", on(line)),
@@ -621,6 +627,7 @@ impl Claim {
                     Then::FromHere => format!("{what} is borrowed {how} from here on"),
                     Then::Made => format!("{by} borrows {what} {how}"),
                     Then::OnlyHere => format!("{by} borrows {what} {how} until it returns"),
+                    Then::CallerGets(c) => format!("{by} borrows {what} {how}, and {c} gets its result"),
                     Then::ResultOver => format!("{by} borrows {what} {how}. Its result isn’t used after this line, so the borrow ends here"),
                     Then::ResultKeeps(f) => format!("{by} borrows {what} {how}, and its result keeps this borrow until {f} returns"),
                     Then::WhenReady => format!("{by} borrows {what} {how} once its arguments are ready"),
@@ -631,6 +638,8 @@ impl Claim {
                     Then::Into(h) => format!("{by} borrows {what} {how} for the value that goes into {h}"),
                 }
             }
+            Claim::SameReference { who, noun, like } => format!("{who} now points to the same {noun} as {like}"),
+            Claim::StillBorrows { borrows } => format!("It still {borrows}"),
             Claim::CanKeep { who } => format!("{who} can keep it longer"),
             Claim::LoopKeeps { by, what, how } => format!("{by} borrows {what} {}, and the for loop keeps this borrow until it ends", how.adverb()),
             Claim::MayComeFrom { who, what, until } => format!("{who} may come from {what}{}", until.as_ref().map_or(String::new(), |u| format!(", so this borrow goes on{u}"))),
@@ -797,7 +806,6 @@ impl Claim {
             Claim::Tested { what } => format!("This line checks which pattern {what} matches"),
             Claim::CallerGetsThis { caller, noun } => format!("{caller} gets {} from this line", some(noun, "the value")),
             Claim::PathsMeet => "The paths meet here".into(),
-            Claim::OneSkips { from, to } => if from == to { format!("One of them skips L{from}") } else { format!("One of them skips L{from} to L{to}") },
             Claim::PathEnds => "The program never gets past this line, so this path ends here".into(),
             Claim::PathsPart => "The paths part here".into(),
             Claim::Next { what, does, line, sure } => {
@@ -808,12 +816,6 @@ impl Claim {
                 };
                 if *sure { format!("{what} {it}{}", on(line)) } else { format!("{what} may {can}{}", on(line)) }
             }
-            Claim::Skips { from, to, tested } => match (from == to, tested) {
-                (true, false) => format!("This path skips L{from}"),
-                (false, false) => format!("This path skips L{from} to L{to}"),
-                (true, true) => format!("This path doesn’t take the arm on L{from}"),
-                (false, true) => format!("This path doesn’t take an arm on L{from} to L{to}"),
-            },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::CallerGetsResult { caller, of } => format!("{caller} gets what {of} returns"),
             Claim::ResultGoesOn { caller, of } => format!("What {of} returns goes into the value that {caller} gets"),

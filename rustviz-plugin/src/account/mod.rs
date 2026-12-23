@@ -28,6 +28,7 @@ mod claim;
 mod closures;
 mod page;
 mod keepers;
+mod loans;
 mod meets;
 mod names;
 pub(crate) mod notes;

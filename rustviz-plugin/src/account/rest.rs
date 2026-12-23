@@ -196,7 +196,7 @@ impl Account<'_, '_> {
             return Some(vec![match &e.ev.fact {
                 Fact::Move { .. } => Claim::Goes { what: from, to, copied: false },
                 Fact::Copy { .. } => Claim::Goes { what: from, to, copied: true },
-                Fact::Borrow { loan, .. } => Claim::BorrowMade { by: By::Holder(to), what: from, how: how(*loan), then: Then::Made },
+                Fact::Borrow { loan, .. } => return self.borrow_on(e, *loan, e.row),
                 Fact::BorrowEnd { loan, .. } if self.loan(*loan).and_then(|l| l.lender_place.as_ref()).zip(to.place.as_ref()).is_some_and(|(l, t)| l.local == t.local) => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
                 _ => return None,
             }]);
@@ -204,9 +204,10 @@ impl Account<'_, '_> {
         let place = e.ev.place.as_ref()?;
         let what = self.named(place, e.ev.occurrence.at);
         if m.kind == MarkKind::Call {
-            return match &e.ev.fact { Fact::Borrow { loan, .. } => Some(vec![Claim::BorrowMade { by: By::ThisCall, what, how: how(*loan), then: Then::Made }]), _ => None };
+return match &e.ev.fact { Fact::Borrow { loan, .. } => self.borrow_on(e, *loan, e.row), _ => None };
         }
         if matches!(e.ev.fact, Fact::Drop { .. }) && self.gone_before(e) { return Some(vec![Claim::OutOfScope { what, drops: Drops::Nothing }, Claim::NothingLeft]); }
+        if let Fact::Borrow { loan, .. } = &e.ev.fact { return self.borrow_on(e, *loan, e.row); }
         let own = m.column().and_then(|c| self.which(m, c));
         let does = self.next(e, own.filter(|p| p.contains(place) || place.contains(p)).unwrap_or(place))?;
         Some(vec![match does {

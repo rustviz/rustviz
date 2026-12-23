@@ -88,7 +88,8 @@ impl Account<'_, '_> {
                 let to = self.in_words(q, self.told(c));
                 // (`ref x` in a pattern.)
                 if self.is_ref(q) && !self.is_ref(p) && !copies {
-                    let how = if self.noun(q).as_deref() == Some("mutable reference") { How::Mutable } else { How::Shared };
+                    let l = self.loan_between(p.local, q.local)?;
+                    let how = if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable };
                     return Some(Claim::BorrowMade { by: By::Holder(to), what, how, then: Then::Made });
                 }
                 // (Nothing arrives there on this row: the arrow gives a loan back.)
