@@ -2479,8 +2479,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_none_assigns_shortest",
         note: "the `None` arm runs only when `shortest` holds None: there is no old value to drop",
-        says: &[("shortest@L7:dot", Drops("shortest")), ("shortest@L8:dot", Gets("shortest"))],
-        owed: &[("shortest@L8:dot", NoDrop("shortest"))],
+        says: &[("shortest@L7:dot", Drops("shortest")), ("shortest@L8:dot", Gets("shortest")), ("shortest@L8:dot", NoDrop("shortest"))],
         lines: &[Usable("shortest", 4, 5), Usable("shortest", 9, 11)],
         ..PROGRAM
     },
@@ -2547,8 +2546,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_ref_mut_guard",
         note: "slot is None in this arm, so nothing is dropped; no line for the failed guard",
-        says: &[("slot@L10:dot", Gets("slot"))],
-        owed: &[("slot@L10:dot", NoDrop("slot"))],
+        says: &[("slot@L10:dot", Gets("slot")), ("slot@L10:dot", NoDrop("slot"))],
         known_wrong_lines: &[NoNotch("slot", 10)],
         ..PROGRAM
     },

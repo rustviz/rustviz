@@ -8,7 +8,8 @@ use crate::facts::schema::{EndProjection, PlaceId};
 use super::barred::{flows, reached};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowData};
 use rustc_middle::mir::visit::Visitor;
-use rustc_middle::mir::{AggregateKind, Body, BorrowKind, Local, Location, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_index::IndexVec;
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, Local, Location, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +26,9 @@ type Places = BTreeMap<PlaceId, BTreeSet<Location>>;
 
 /// Where a body's values go, whatever the path.
 /// (`gone`: what each instruction writes anew or moves away, as a whole.)
-struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, gone: BTreeMap<Location, Vec<PlaceId>>, origins: RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
+struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, gone: BTreeMap<Location, Vec<PlaceId>>,
+    /// The number of each block's first point, that of all points, and the blocks after each.
+    starts: IndexVec<BasicBlock, usize>, points: usize, next: IndexVec<BasicBlock, Vec<BasicBlock>>, origins: RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
 
 /// (An element of a list is the list.)
 fn cut(mut p: PlaceId) -> PlaceId {
@@ -99,7 +102,10 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
             fn visit_operand(&mut self, o: &Operand<'tcx>, at: Location) { if let Operand::Move(p) = o { self.gone.entry(at).or_default().push(PlaceId::new(self.tcx, *p)); } }
         }
         Moves { tcx, gone: &mut gone }.visit_body(body);
-        Self { tcx, body, steps, gone, origins: RefCell::default() }
+        let mut points = 0;
+        let starts = body.basic_blocks.iter().map(|d| { let first = points; points += d.statements.len() + 1; first }).collect();
+        let next = body.basic_blocks.indices().map(|b| View::CheckedNormal.successors(body, b).into_iter().collect()).collect();
+        Self { tcx, body, steps, gone, starts, points, next, origins: RefCell::default() }
     }
 
     /// Whether a place's type can hold a loan that flows into these origins.
@@ -111,45 +117,55 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
         }).is_disjoint(into)
     }
 
-    /// The places a reference goes into from the one it is stored in first.
+    /// The places a reference goes into from the one it is stored in first. (It
+    /// goes on only from where it is by then.)
     fn from(&self, first: PlaceId, at: Location, into: &BTreeSet<usize>) -> Places {
         let mut met: Places = BTreeMap::from([(cut(first), BTreeSet::from([at]))]);
+        let mut has: BTreeMap<PlaceId, Vec<bool>> = BTreeMap::new();
         loop {
+            for p in met.keys() { if !has.contains_key(p) { has.insert(p.clone(), self.lasts(&met, p)); } }
             let mut new: Vec<(PlaceId, BTreeSet<Location>)> = Vec::new();
             for s in &self.steps {
                 for (p, came) in &met {
                     let to = if is_part(&s.from, p) || s.whole && is_part(p, &s.from) { s.to.clone() }
                         else if is_part(p, &s.from) { below(&s.to, &p.projection[s.from.projection.len()..]) } else { continue };
+                    if s.at.is_some_and(|l| !has[p][self.point(l)]) { continue; }
                     let puts = s.at.map_or_else(|| came.clone(), |at| BTreeSet::from([at]));
                     if to.projection.len() < 12 && !met.iter().any(|(m, have)| is_part(&to, m) && puts.is_subset(have)) && self.can_hold(&to, into) { new.push((to, puts)); }
                 }
             }
             if new.is_empty() { return met; }
-            for (to, puts) in new { met.entry(to).or_default().extend(puts); }
+            for (to, puts) in new {
+                has.retain(|p, _| !is_part(p, &to) && !is_part(&to, p));
+                met.entry(to).or_default().extend(puts);
+            }
         }
     }
 
+    fn point(&self, l: Location) -> usize { self.starts[l.block] + l.statement_index }
+
     /// The points before which a place has the reference: from where it is put
     /// in to where the place is moved away or gets a new value.
-    fn lasts(&self, places: &Places, p: &PlaceId) -> BTreeSet<Location> {
+    fn lasts(&self, places: &Places, p: &PlaceId) -> Vec<bool> {
         let of = cut(p.clone());
         let puts: BTreeSet<Location> = places.iter().filter(|(m, _)| is_part(m, &of) || is_part(&of, m)).flat_map(|(_, l)| l.iter().copied()).collect();
-        let next = |l: Location| -> Vec<Location> {
-            if l.statement_index < self.body[l.block].statements.len() { vec![l.successor_within_block()] }
-            else { View::CheckedNormal.successors(self.body, l.block).into_iter().map(|b| b.start_location()).collect() }
+        let next = |l: Location, work: &mut Vec<Location>| {
+            if l.statement_index < self.body[l.block].statements.len() { work.push(l.successor_within_block()); }
+            else { work.extend(self.next[l.block].iter().map(|b| b.start_location())); }
         };
-        let (mut has, mut work) = (BTreeSet::new(), puts.iter().flat_map(|&l| next(l)).collect::<Vec<_>>());
+        let (mut has, mut work) = (vec![false; self.points], Vec::new());
+        for &l in &puts { next(l, &mut work); }
         while let Some(l) = work.pop() {
-            if !has.insert(l) { continue; }
+            if std::mem::replace(&mut has[self.point(l)], true) { continue; }
             if puts.contains(&l) || self.gone.get(&l).is_some_and(|g| g.iter().any(|w| is_part(p, w))) { continue; }
-            work.extend(next(l));
+            next(l, &mut work);
         }
         has
     }
 }
 
 /// Each loan of a body by its number, and where its reference goes.
-pub(super) struct Loans<'a, 'tcx> { bwf: &'a BodyWithBorrowckFacts<'tcx>, carried: Carried<'a, 'tcx>, flows: BTreeMap<usize, BTreeSet<usize>>, met: RefCell<BTreeMap<usize, Rc<Goes>>>, lasts: RefCell<BTreeMap<(usize, PlaceId), Rc<BTreeSet<Location>>>> }
+pub(super) struct Loans<'a, 'tcx> { bwf: &'a BodyWithBorrowckFacts<'tcx>, carried: Carried<'a, 'tcx>, flows: BTreeMap<usize, BTreeSet<usize>>, met: RefCell<BTreeMap<usize, Rc<Goes>>>, lasts: RefCell<BTreeMap<(usize, PlaceId), Rc<Vec<bool>>>> }
 
 /// The origins a loan flows into, and the places its reference goes into.
 struct Goes { into: BTreeSet<usize>, places: Places }
@@ -187,7 +203,7 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
     /// there.
     pub(super) fn has(&self, loan: usize, place: &PlaceId, at: Location) -> bool {
         let goes = self.goes(loan);
-        Rc::clone(self.lasts.borrow_mut().entry((loan, place.clone())).or_insert_with(|| Rc::new(self.carried.lasts(&goes.places, place)))).contains(&at)
+        Rc::clone(self.lasts.borrow_mut().entry((loan, place.clone())).or_insert_with(|| Rc::new(self.carried.lasts(&goes.places, place))))[self.carried.point(at)]
     }
 
     /// Whether an instruction puts the loan's reference into a place.
