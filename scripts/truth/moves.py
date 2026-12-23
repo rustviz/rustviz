@@ -741,7 +741,8 @@ class Moves:
 
     def some(self, c, left, ats):
         if not ats: return self.open("rustc's code has no drop step here")
-        left = left - {"empty"} if left != {"empty"} else {"all"}
+        # (A `None` is a value too, if on every other way there is none.)
+        left = {"all" if x == "empty" else x for x in left} if left <= {"empty", "none"} else left - {"empty"}
         if left == {"all"}: return self.no(f"{c.k['x']} has its value on every way: it is always dropped", "drop")
         if left == {"none"}: return self.no(f"{c.k['x']} has no value on any way: nothing is dropped", "drop")
         return self.yes() if {"all", "none"} <= left else self.open("what is left of it isn't clear")
@@ -777,7 +778,8 @@ class Moves:
     def drop_leftmaybe(self, c, body, line):
         """"If anything is left of it, that is dropped here"."""
         ps, ends, drops = self.ending(body, c.k["x"], line)
-        left = {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)} - {"empty"}
+        left = {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}
+        left = {"all" if x == "empty" else x for x in left} if left == {"empty", "none"} else left - {"empty"}
         if not drops: return self.open("rustc's code has no drop step here")
         if left == {"all"}: return self.no(f"{c.k['x']} has its value on every way: it is always dropped", "drop")
         if left == {"none"}: return self.no(f"{c.k['x']} has no value on any way: nothing is dropped", "drop")

@@ -169,7 +169,7 @@ def _barred(J, A, c, body, line):
     Answer, OK, NO, OPEN = A
     x, l = c.k["x"], c.k.get("l") or line
     lane = c.k.get("lane") or c.k.get("rows")
-    if lane and lane[0] < line:
+    if lane and lane[0] <= line:
         # (Beside the other arm's rows: a use put there would stand on another way.)
         arm = next((b for b in J.p.src.around(line) if b[2] in ("block", "match", "closure")), None)
         if arm and not (arm[0] <= J.p.src.starts[lane[0] - 1] < arm[1] or arm[0] < (lambda o: o + len(J.p.src.clean[o:]) - len(J.p.src.clean[o:].lstrip()))(J.p.src.starts[lane[1] - 1]) < arm[1]): return Answer(OPEN, "beside rows of another way")
