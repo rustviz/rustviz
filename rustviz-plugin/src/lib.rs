@@ -51,6 +51,7 @@ pub(crate) mod portable;
 mod holders;
 mod text_oracle;
 mod account;
+mod loan_flow;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
 

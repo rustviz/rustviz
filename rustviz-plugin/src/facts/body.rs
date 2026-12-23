@@ -23,7 +23,7 @@ use super::places::{borrows_part_of, column_projection, place_under, replacement
 use super::rows::{real_successor_blocks, RowModel, Rows};
 use super::schema::*;
 use super::availability::{Availability,Init};
-use polonius_engine::{Algorithm, FactTypes, Output};
+use polonius_engine::FactTypes;
 use rustc_borrowck::consumers::{
     places_conflict, BodyWithBorrowckFacts, BorrowIndex, Borrows, PlaceConflictBias, RustcFacts, TwoPhaseActivation,
 };

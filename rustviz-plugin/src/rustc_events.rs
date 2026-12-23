@@ -375,10 +375,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let mut drop_live = BTreeSet::new();
     let mut have_live = false;
     if let (Some(input), Some(table)) = (&raw.input_facts, &raw.location_table) {
-        use polonius_engine::{Algorithm, Output};
         if !input.var_dropped_at.is_empty() {
             have_live = true;
-            let complete = Output::compute(input, Algorithm::Naive, true);
+            let complete = crate::loan_flow::solve(input);
             let locations = || {
                 b.basic_blocks.indices().flat_map(|block| {
                     (0..=b[block].statements.len()).map(move |statement_index| Location {
@@ -401,7 +400,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 reduced
                     .cfg_edge
                     .retain(|&(_, to)| !b[table.to_location(to).block].is_cleanup);
-                let normal = Output::compute(&reduced, Algorithm::Naive, true);
+                let normal = crate::loan_flow::solve(&reduced);
                 for at in locations() {
                     let point = table.start_index(at);
                     let Some(ls) = complete.loan_live_at.get(&point) else {

@@ -6,14 +6,14 @@ use super::paths::Point;
 use super::ways::{Question, Span, Spot, Told};
 use super::*;
 use crate::facts::graph;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable, PoloniusOutput};
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable};
 use rustc_middle::mir::Local;
 use rustc_middle::ty::RegionVid;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub(crate) struct Alive<'a> {
-    out: Rc<PoloniusOutput>,
+    out: Rc<crate::loan_flow::LoanFlow>,
     table: &'a PoloniusLocationTable,
     /// The lifetimes a use (a drop) of the variable needs alive.
     uses: BTreeMap<Local, Vec<RegionVid>>,

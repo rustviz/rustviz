@@ -744,7 +744,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let point = table.start_index(conflict);
         let check = table.start_index(after);
         let old = crate::portable::full_polonius(self.mir.source.def_id(), input);
-        if old.errors.get(&point).is_some_and(|s| s.contains(&token)) {
+        if old.refuses(input, point, token) {
             return None;
         }
         let mut changed = input.clone();

@@ -4,6 +4,7 @@
 
 use super::*;
 use super::setup::BodyEnv;
+use crate::loan_flow::LoanFlow;
 use std::rc::Rc;
 
 /// Polonius outputs, origin tables, untracked loans, `for`-loop iterators,
@@ -14,8 +15,8 @@ pub(super) struct PoloniusData<'tcx> {
     pub(super) all_origins: BTreeMap<Local, Vec<Origin>>,
     pub(super) base: usize,
     pub(super) untracked: Vec<Untracked<'tcx>>,
-    pub(super) pol: Option<Rc<Output<RustcFacts>>>,
-    pub(super) spol: Option<Output<RustcFacts>>,
+    pub(super) pol: Option<Rc<LoanFlow>>,
+    pub(super) spol: Option<LoanFlow>,
     pub(super) call_relationships: crate::facts::call_relationships::CallRelationships,
     pub(super) holders_any: BTreeMap<BorrowIndex, Vec<(usize, PlaceId)>>,
     /// hfix1: which variables rustc counts as used after each row.
@@ -30,7 +31,7 @@ impl<'tcx> PoloniusData<'tcx> {
 
     /// Selects the Polonius output tracking `loan` (main `pol` for borrowck loans,
     /// secondary `spol` for untracked loans).
-    pub(super) fn out_for(&self, loan: BorrowIndex) -> Option<&Output<RustcFacts>> {
+    pub(super) fn out_for(&self, loan: BorrowIndex) -> Option<&LoanFlow> {
         if loan.index() >= self.base { self.spol.as_ref() } else { self.pol.as_deref() }
     }
 
@@ -163,63 +164,8 @@ pub(super) struct PoloniusInit<'tcx> {
     pub(super) all_origins: BTreeMap<Local, Vec<Origin>>,
     pub(super) base: usize,
     pub(super) untracked: Vec<Untracked<'tcx>>,
-    pub(super) pol: Option<Rc<Output<RustcFacts>>>,
-    pub(super) spol: Option<Output<RustcFacts>>,
-}
-
-/// Only the secondary computation for untracked references consumes
-/// this copy. We read origin and loan relations, never move diagnostics
-/// or the drop-live debug table from this solve. In Polonius, the only
-/// path from initialization to origin liveness is
-///   var_maybe_partly_initialized_on_exit -> var_drop_live_on_entry
-///     -> drop_of_var_derefs_origin -> origin_live_on_entry.
-/// No such edge means the second initialization fixed point cannot
-/// affect any loan. Preserve even a single possible drop use. The
-/// compiler's original input, whole solve and verifier stay untouched.
-fn prepare_untracked(g: &mut rustc_borrowck::consumers::PoloniusInput) {
-    if g.drop_of_var_derefs_origin.is_empty() {
-        g.child_path.clear();
-        g.path_is_var.clear();
-        g.path_assigned_at_base.clear();
-        g.path_moved_at_base.clear();
-        g.path_accessed_at_base.clear();
-    }
-}
-
-#[test]
-fn secondary_loan_initialization_only_for_a_possible_drop_read() {
-    use rustc_borrowck::consumers::PoloniusInput;
-    let [a,b,c] = [0,1,2].map(Point::from_usize);
-    let local = Local::from_usize(1);
-    let path = MovePathIndex::from_usize(1);
-    let loan = BorrowIndex::from_usize(0);
-    let origin = Origin::from_usize(0);
-    for read in [false, true] {
-        for drop_read in [false, true] {
-            let mut g = PoloniusInput::default();
-            g.cfg_edge.extend([(a,b),(b,c)]);
-            g.loan_issued_at.push((origin,loan,a));
-            g.path_is_var.push((path,local));
-            g.path_assigned_at_base.push((path,a));
-            g.var_dropped_at.push((local,c));
-            if read {
-                g.var_used_at.push((local,c));
-                g.use_of_var_derefs_origin.push((local,origin));
-            }
-            if drop_read {
-                g.drop_of_var_derefs_origin.push((local,origin));
-            }
-            let original = Output::compute(&g,Algorithm::Naive,true);
-            prepare_untracked(&mut g);
-            assert_eq!(g.path_is_var.is_empty(), !drop_read);
-            let projected = Output::compute(&g,Algorithm::Naive,true);
-            assert_eq!(projected.loans_in_scope_at(b).contains(&loan), read || drop_read);
-            assert_eq!(original.loan_live_at,projected.loan_live_at);
-            assert_eq!(original.origin_contains_loan_at,projected.origin_contains_loan_at);
-            assert_eq!(original.origin_live_on_entry,projected.origin_live_on_entry);
-            assert_eq!(original.subset,projected.subset);
-        }
-    }
+    pub(super) pol: Option<Rc<LoanFlow>>,
+    pub(super) spol: Option<LoanFlow>,
 }
 
 /// Stage 2a: runs naive Polonius on borrowck facts, collects `for`-loop iterators
@@ -411,8 +357,7 @@ pub(super) fn collect_origins_and_untracked<'tcx>(
                 g.loan_issued_at.push((*o, BorrowIndex::from_usize(base + i), *p));
             }
         }
-        prepare_untracked(&mut g);
-        Output::compute(&g, Algorithm::Naive, true)
+        crate::loan_flow::solve(&g)
     });
 
     let _ = for_iter;
@@ -504,11 +449,8 @@ pub(super) fn collect_loan_holders_any<'tcx>(
     let mut holders_any: BTreeMap<BorrowIndex, Vec<(usize, PlaceId)>> = BTreeMap::new();
     for (pol, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
         let (Some(pol), Some(t)) = (pol, table) else { continue };
-        #[expect(clippy::disallowed_methods, reason = "sorted below")]
-        let mut pts: Vec<(&Point, &BTreeMap<Origin, BTreeSet<BorrowIndex>>)> = pol.origin_contains_loan_at.iter().collect();
-        pts.sort_by_key(|(p, _)| **p);
-        for (p, m) in pts {
-            let row = cx.row_of(t.to_location(*p));
+        for (p, m) in pol.origin_contains_loan_at.iter() {
+            let row = cx.row_of(t.to_location(p));
             for (local, os) in &origins_of {
                 for o in os {
                     for l in m.get(o).into_iter().flatten() {

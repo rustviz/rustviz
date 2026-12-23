@@ -30,7 +30,8 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::rc::Rc;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput, PoloniusOutput};
+use crate::loan_flow::LoanFlow;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_middle::util::Providers;
@@ -65,7 +66,7 @@ pub(crate) enum WhyLeftOut {
 
 struct CapturedBody {
   facts: Pin<Box<BodyWithBorrowckFacts<'static>>>,
-  full: OnceCell<Rc<PoloniusOutput>>,
+  full: OnceCell<Rc<LoanFlow>>,
   /// `nll_uses`.
   uses: OnceCell<Option<Rc<crate::facts::nll_uses::NllUses>>>,
 }
@@ -303,13 +304,12 @@ pub(crate) fn nll_uses(bwf: &BodyWithBorrowckFacts<'_>) -> Option<Rc<crate::fact
   }).unwrap_or_else(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new))
 }
 
-/// The full Polonius relations on rustc's unmodified input. Both the
+/// The Polonius relations we read (`loan_flow`) on rustc's unmodified input. Both the
 /// renderer and the verifier read these compiler relations. Each tests
 /// its own claims. Never reuse a solve for an input with
 /// a changed drop, use or loan, even for the same function.
-pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<PoloniusOutput> {
-  use polonius_engine::{Algorithm, Output};
-  let solve = || Rc::new(Output::compute(input, Algorithm::Naive, true));
+pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<LoanFlow> {
+  let solve = || Rc::new(crate::loan_flow::solve(input));
   // With only one consumer, release each result at the end of that body.
   if !crate::text_oracle::v2::enabled() { return solve(); }
   SESSION.with(|s| {

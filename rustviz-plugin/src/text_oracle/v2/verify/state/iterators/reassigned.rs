@@ -98,7 +98,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         // A use must really extend this same origin over the conflict.
         // Require the replacement to contribute a different loan to it.
         let old = crate::portable::full_polonius(self.mir.source.def_id(),input);
-        if old.errors.get(&point).is_some_and(|v|v.contains(&token)) {
+        if old.refuses(input, point, token) {
             return None;
         }
         let mut changed=input.clone();
