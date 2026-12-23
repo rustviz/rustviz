@@ -1659,12 +1659,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             for (place, to, tied) in v {
                 let mut mine: Vec<Name> = vec![];
                 for i in to { mine.push(self.root(&holders[*i])); }
-                if to.is_empty() {
-                    for i in tied {
-                        let c = &holders[*i];
-                        if !live.iter().any(|l| lenders[*l] == *place && self.named_keepers(infos[*l].loan, spot).contains(&c.local)) { continue; }
-                        mine.push(self.root(c));
-                    }
+                // (A call's result has what its signature ties it to.)
+                for i in tied {
+                    let c = &holders[*i];
+                    if !live.iter().any(|l| lenders[*l] == *place && self.named_keepers(infos[*l].loan, spot).contains(&c.local)) { continue; }
+                    let n = self.root(c);
+                    if !mine.contains(&n) { mine.push(n); }
                 }
                 // (A loan of this place that none of these accounts for: whoever the
                 // borrow checker says.)
