@@ -171,10 +171,13 @@ fn mir_borrowck(
     SESSION.with(|s| s.borrow_mut().unchecked.insert(def_id.local_def_index.as_u32()));
     return (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_borrowck)(tcx, def_id);
   }
+  // The facts of a function of 1,000 lines can take 2 GB while rustc writes
+  // them down. One in another file is never drawn: of it only the MIR is read.
+  let options = if elsewhere(tcx, def_id) { ConsumerOptions::RegionInferenceContext } else { ConsumerOptions::PoloniusInputFacts };
   let (bodies_with_facts, caught) = crate::used_mut::catching(|| rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
     tcx,
     def_id,
-    ConsumerOptions::PoloniusInputFacts,
+    options,
   ));
   #[expect(clippy::iter_over_hash_type, reason = "inserting each distinct LocalDefId into a BTreeMap; order does not matter")]
   for (def_id, mut body_with_facts) in bodies_with_facts {
@@ -196,6 +199,16 @@ fn mir_borrowck(
   rustc_borrowck::provide(&mut providers.queries);
   // (Its `unused_mut` was told above.)
   crate::used_mut::catching(|| (providers.queries.mir_borrowck)(tcx, def_id)).0
+}
+
+/// The caller named the file to draw (`--file`).
+pub(crate) static ANY_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the function stands in another file than the one that is drawn. (One
+/// that a macro makes stands where the macro is called.)
+fn elsewhere(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
+  let file = |span: rustc_span::Span| tcx.sess.source_map().lookup_byte_offset(span.source_callsite().lo()).sf.start_pos;
+  !ANY_FILE.load(std::sync::atomic::Ordering::Relaxed) && file(tcx.def_span(def_id)) != file(tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID))
 }
 
 /// Whether the borrow checker found a use for the `mut` of this variable.
