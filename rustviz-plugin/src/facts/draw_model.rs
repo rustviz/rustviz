@@ -1797,6 +1797,8 @@ pub(crate) struct CallArrival {
 /// declaration span.
 #[derive(Default)]
 pub(crate) struct Routes {
+    /// What each sample's row depends on besides its place (`place::SampleRows`).
+    sample_rows: std::cell::OnceCell<place::SampleRows>,
     pub exit_rows: BTreeMap<usize, usize>,
     /// The body's loops (`body_loops`).
     pub loops: Vec<LoopSpan>,
@@ -6923,13 +6925,14 @@ impl BodyModel {
         // loop's closing brace too.)
         let declared_in = |span: rustc_span::Span| !locals.is_empty()
             && locals.iter().all(|l| routes.bindings.contains(l) && routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
+        let all_continuations = continuations;
         let own: Vec<SourceArm> = continuations.iter().copied().filter(|arm| !routes.continuation_spans.iter()
             .any(|(a, left, branch)| a == arm && declared_in(*left) && !declared_in(*branch))).collect();
         let left_arms = continuations.iter().filter(|arm| !own.contains(arm)).map(|arm| (branch_key(arm.branch), arm.index)).collect();
         let continuations = &own[..];
         let mut model = place::build_place(place::PlaceInput {
             name, column, locals, samples, by_sample, ctx, fork_rows, extra, terminals, table, function,
-            joins_at, continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
+            joins_at, continuations, all_continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
             end_rows, nesting, returning_arms, regions, dominates, after_join, dead_points,
             exit_storage_ends, exit_paths, inherited_ends, arm_ends, arm_jumps, let_bindings,
             reinit_fields, routes, emptied,

@@ -22,6 +22,8 @@ pub(super) struct PlaceInput<'a> {
     pub function: FunctionStart,
     pub joins_at: &'a dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>,
     pub continuations: &'a [SourceArm],
+    /// The function's, whether this place outlives the loop or not.
+    pub all_continuations: &'a [SourceArm],
     pub rpo: &'a [usize],
     pub loop_branches: &'a [rustc_hir::HirId],
     pub resumes: &'a [(SourceArm, rustc_middle::mir::Location)],
@@ -64,6 +66,71 @@ struct SampleLayout<'a> {
     output: Option<ObservedCell<'a>>,
 }
 
+/// What `drawn_row` asks of a sample alone, whatever the place: worked out
+/// once for the function, not for each of its columns.
+#[derive(Debug)]
+pub(super) struct SampleRows {
+    /// The row that code behind a join, an arm's exit, a loop's pass and a
+    /// pattern put it on, whichever is lowest.
+    least: Vec<usize>,
+    /// Per arm, the samples that enter it, and where from.
+    entries: Vec<(SourceArm, Vec<(usize, rustc_middle::mir::Location)>)>,
+    /// Per test, the lowest row its own sample is on.
+    tests: BTreeMap<rustc_middle::mir::Location, usize>,
+    /// Per loop arm that goes on after the loop, the last row of the loop,
+    /// unless the arm's own code is above it.
+    ends: Vec<(SourceArm, usize)>,
+}
+impl SampleRows {
+    fn new(i: &PlaceInput<'_>) -> Self {
+        let samples = i.samples;
+        let head_of = |arm: &SourceArm| i.fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
+        let mut arm_exit_at: BTreeMap<rustc_middle::mir::Location, SourceArm> = BTreeMap::new();
+        for s in samples { if let LegBoundary::ArmExit(arm) = s.boundary { if let Some(at) = point_locations(s.input).first() { arm_exit_at.entry(*at).or_insert(arm); } } }
+        let least = samples.iter().map(|sample| {
+            let after_target = point_locations(sample.output).first().copied().map_or(0, |at| i.targets.iter()
+                .filter(|(to, _, _, _)| (i.after_join)(at, *to)).map(|(_, row, _, _)| *row)
+                .chain(i.routes.late_joins.iter().filter(|(to, _)| (i.after_join)(at, *to)).map(|(_, row)| *row)).max().unwrap_or(0));
+            let arm = match sample.boundary {
+                LegBoundary::ArmExit(arm) => Some(arm),
+                // (An arm that ends in a call leaves by the call's own
+                // return edge. What the call does to the place is on the
+                // call's row; only the edge is on the arm's last.)
+                LegBoundary::Row(_) if sample.effect && crate::text_oracle::v2::enabled() => None,
+                _ => point_locations(sample.input).first().and_then(|at| arm_exit_at.get(at)).copied(),
+            };
+            let arm_exit_row = arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end);
+            let pass_end_row = if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { 0 } else {
+                sample.leg.iter().filter_map(|arm| i.routes.loop_body.get(&branch_key(arm.branch))
+                    .filter(|(_, body)| *body == arm.index && head_of(arm).is_some_and(|head| sample.row <= head)).map(|(end, _)| *end))
+                    .max().unwrap_or(0)
+            };
+            let pattern_row = point_locations(sample.output).first()
+                .and_then(|at| i.let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
+            after_target.max(arm_exit_row).max(pass_end_row).max(pattern_row)
+        }).collect();
+        let mut entries: Vec<(SourceArm, Vec<(usize, rustc_middle::mir::Location)>)> = Vec::new();
+        let mut tests: BTreeMap<rustc_middle::mir::Location, usize> = BTreeMap::new();
+        for (index, s) in samples.iter().enumerate() {
+            match (s.boundary, s.output) {
+                (LegBoundary::ArmEntry(arm), SegmentPoint::Edge { from, .. }) => match entries.iter_mut().find(|e| e.0 == arm) {
+                    Some(e) => e.1.push((index, from)),
+                    None => entries.push((arm, vec![(index, from)])),
+                },
+                (LegBoundary::Row(_), _) => if let Some(at) = point_locations(s.input).first() { let row = tests.entry(*at).or_insert(s.row); *row = (*row).max(s.row); },
+                _ => {}
+            }
+        }
+        let body_end = |arm: &SourceArm| samples.iter()
+            .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
+        let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
+            .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
+        let ends = i.all_continuations.iter().filter(|arm| i.loop_branches.contains(&arm.branch))
+            .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
+        SampleRows { least, entries, tests, ends }
+    }
+}
+
 /// Precomputed row-mapping helpers derived once from `PlaceInput` before
 /// sample iteration.
 struct PlaceCtx<'a> {
@@ -71,7 +138,7 @@ struct PlaceCtx<'a> {
     place_ix: PlaceIx,
     layout: Vec<SampleLayout<'a>>,
     ends: Vec<(SourceArm, usize)>,
-    arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)>,
+    shared: &'a SampleRows,
     attempt_ends: Vec<(SourceArm, usize)>,
     /// geo9: the exits whose stub leaves the line with no arm to fork it
     /// from (`cells::branchless_departures`), each with its departure row
@@ -91,27 +158,13 @@ impl<'a> PlaceCtx<'a> {
             label: input.name.to_owned(),
         });
         let samples = input.samples;
-        let fork_rows = input.fork_rows;
         let continuations = input.continuations;
-        let loop_branches = input.loop_branches;
         let routes = input.routes;
-
-        let body_end = |arm: &SourceArm| samples.iter()
-            .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
-        let head_of = |arm: &SourceArm| fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
-        let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
-            .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
-        let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
-            // (Not a temporary the test drops on both of its edges,
-            // `Routes::operand_drops`: its samples in the test, including
-            // the drop on the edge that leaves, stay on the test's row.)
-            .filter(|arm| !input.dropped_by_test(arm.branch))
-            .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
-
-        let arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)> = samples.iter().filter_map(|s| match s.boundary {
-            LegBoundary::ArmExit(arm) => Some((*point_locations(s.input).first()?, arm)),
-            _ => None,
-        }).collect();
+        let shared = routes.sample_rows.get_or_init(|| SampleRows::new(input));
+        // (Not a temporary the test drops on both of its edges,
+        // `Routes::operand_drops`: its samples in the test, including
+        // the drop on the edge that leaves, stay on the test's row.)
+        let ends: Vec<(SourceArm, usize)> = shared.ends.iter().filter(|(arm, _)| continuations.contains(arm) && !input.dropped_by_test(arm.branch)).copied().collect();
 
         let mut attempt_ends: Vec<(SourceArm, usize)> = Vec::new();
         for (&i, kept) in &routes.in_arm {
@@ -122,7 +175,7 @@ impl<'a> PlaceCtx<'a> {
                 }
             }
         }
-        let mut ctx = Self { input, place_ix, layout: Vec::new(), ends, arm_exit_at, attempt_ends,
+        let mut ctx = Self { input, place_ix, layout: Vec::new(), ends, shared, attempt_ends,
             exit_arms: BTreeMap::new(), exit_arm_samples: BTreeMap::new() };
         let cell = |at| input.table.row_plan_cell(input.function, input.column, at);
         ctx.layout = samples.iter().enumerate().map(|(index, sample)| {
@@ -222,14 +275,10 @@ impl<'a> PlaceCtx<'a> {
     fn last_failure(&self, arm: SourceArm) -> Option<usize> {
         if !crate::text_oracle::v2::enabled() { return None; }
         let i = self.input;
-        let entries: Vec<_> = i.samples.iter().enumerate().filter_map(|(index, s)| match (s.boundary, s.output) {
-            (LegBoundary::ArmEntry(a), SegmentPoint::Edge { from, .. }) if a == arm => Some((index, from)),
-            _ => None,
-        }).collect();
+        let entries = self.shared.entries.iter().find(|e| e.0 == arm).map_or(&[][..], |e| &e.1);
         let ends = |index: &usize| i.by_sample.get(index).into_iter().flatten().any(|(place, kind, _)| place == i.name && *kind == EffectKind::BorrowEnd);
         if entries.len() < 2 || !entries.iter().all(|(index, _)| ends(index)) { return None; }
-        let test_row = |from: rustc_middle::mir::Location| i.samples.iter().filter(|s| matches!(s.boundary, LegBoundary::Row(_))
-            && point_locations(s.input).first() == Some(&from)).map(|s| s.row).max();
+        let test_row = |from: rustc_middle::mir::Location| self.shared.tests.get(&from).copied();
         entries.iter().filter_map(|&(_, from)| test_row(from)).max().filter(|row| self.head_of(&arm).is_some_and(|head| *row > head))
     }
 
@@ -244,35 +293,12 @@ impl<'a> PlaceCtx<'a> {
             }),
             _ => sample.row,
         };
-        let after_target = point_locations(sample.output).first().copied().map_or(0, |at| i.targets.iter()
-            .filter(|(to, _, _, _)| (i.after_join)(at, *to)).map(|(_, row, _, _)| *row)
-            .chain(i.routes.late_joins.iter().filter(|(to, _)| (i.after_join)(at, *to)).map(|(_, row)| *row)).max().unwrap_or(0));
-        let arm_exit_row = {
-            let at = point_locations(sample.input).first().copied();
-            let arm = match sample.boundary {
-                LegBoundary::ArmExit(arm) => Some(arm),
-                // (An arm that ends in a call leaves by the call's own
-                // return edge. What the call does to the place is on the
-                // call's row; only the edge is on the arm's last.)
-                LegBoundary::Row(_) if sample.effect && crate::text_oracle::v2::enabled() => None,
-                _ => self.arm_exit_at.iter().find(|(l, _)| Some(*l) == at).map(|(_, a)| *a),
-            };
-            arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end)
-        };
-        let pass_end_row = if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { 0 } else {
-            sample.leg.iter().filter_map(|arm| i.routes.loop_body.get(&branch_key(arm.branch))
-                .filter(|(_, body)| *body == arm.index && self.head_of(arm).is_some_and(|head| sample.row <= head)).map(|(end, _)| *end))
-                .max().unwrap_or(0)
-        };
-        let pattern_row = point_locations(sample.output).first()
-            .and_then(|at| i.let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
         let attempt_row = self.attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
             || input.is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
         exit_row.unwrap_or_else(|| self.ends.iter()
             .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
-            .map(|(_, end)| *end).fold(entry_row, usize::max).max(after_target).max(arm_exit_row)
-            .max(pass_end_row).max(pattern_row).max(attempt_row))
+            .map(|(_, end)| *end).fold(entry_row, usize::max).max(self.shared.least[index]).max(attempt_row))
     }
 
     fn completion(&self) -> Option<&'a BindingCompletion> {
