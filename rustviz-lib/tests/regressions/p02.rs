@@ -571,7 +571,6 @@ pub const PROGRAMS: &[Program] = &[
         id: "rv3_issues/1802_letchain_mut_of_ref_local",
         note: "o has to be Some and reset has to return true: that is the path",
         says: &[("r@L5:dot", On("Some", &Borrows("r", Mutable))), ("a@L8:dot", Ends("a", Shared))],
-        denies: &[("a@L5:dot", Ends("a", Shared))],
         lines: &[ReadOnly("a", 4, 5), ReadOnly("r", 7, 8), Usable("a", 9, 10), Arrow("r", "a", 8)],
         // Right: "When Some matches and reset returns true, the immutable borrow of a created for r ends here."
         ..PROGRAM

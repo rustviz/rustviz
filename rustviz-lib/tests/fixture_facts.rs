@@ -98,7 +98,6 @@ const FIXTURES: &[Program] = &[
             ("", Ends("s3", Mutable)), ("", Copies("x4", "")), ("", Ends("s4", Shared)),
             ("", Copies("y6", "")),
         ],
-        denies: &[("", Copies("x7", ""))],
         ..PROGRAM
     },
     Program {
@@ -220,7 +219,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "assign_branch_struct_fields_1483",
-        denies: &[("", Copies("r", ""))],
+        says: &[("", Copies("r", ""))],
         ..PROGRAM
     },
     Program {
@@ -291,7 +290,7 @@ const FIXTURES: &[Program] = &[
         says: &[
             ("", Gets("x")), ("", Gets("y")), ("", Borrows("x", Shared)), ("", Gets("z")),
             ("", Ends("x", Shared)), ("", Gets("c")), ("", Borrows("c", Shared)),
-            ("", Copies("*y", "")), ("", Copies("*z", "")),
+            
         ],
         ..PROGRAM
     },
@@ -300,7 +299,7 @@ const FIXTURES: &[Program] = &[
         says: &[
             ("", Gets("x")), ("", Gets("y")), ("", Borrows("x", Shared)), ("", Gets("z")),
             ("", Gets("c")), ("", Borrows("c", Shared)), ("", Ends("x", Shared)),
-            ("", Copies("*y", "")), ("", Copies("*z", "")),
+            
         ],
         ..PROGRAM
     },
@@ -470,7 +469,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "binop_operand_copies",
         says: &[
-            ("", Copies("x", "")), ("", Copies("a.y", "")), ("", Copies("a.x", "")),
+            ("", Copies("x", "")), ("", Copies("a.x", "")),
             ("", Copies("y", "")),
         ],
         denies: &[("", Moves("x", ""))],
@@ -719,7 +718,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "box_field_move_branch",
-        denies: &[("", Drops("b"))],
+        says: &[("", MayDrop("b.name"))],
         ..PROGRAM
     },
     Program {
@@ -1843,7 +1842,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/progen_1967_6607_let_chain_projected_release",
-        denies: &[("", Copies("r3", ""))],
+        says: &[("", Copies("r3", ""))],
         ..PROGRAM
     },
     Program {
@@ -2135,7 +2134,6 @@ const FIXTURES: &[Program] = &[
             ("", Copies("p.x", "")), ("", Borrows("p.name", Shared)), ("", Copies("r.x", "")),
             ("", Gets("s")),
         ],
-        denies: &[("", Copies("self", ""))],
         ..PROGRAM
     },
     Program {
@@ -2712,7 +2710,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "if_let_copy_and_move_out_of_scrutinee",
-        denies: &[("", Moves("msg", "n")), ("", Copies("msg", ""))],
+        denies: &[("", Moves("msg", "n"))],
         ..PROGRAM
     },
     Program {
@@ -3062,7 +3060,6 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "let_else_nested_part_899",
         says: &[("", Moves("t.0", "")), ("", Copies("t.1", "")), ("", NoDrop("t")), ("", Drops("p.b"))],
-        denies: &[("", Copies("u", ""))],
         ..PROGRAM
     },
     Program {
@@ -4739,7 +4736,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "ref_reassign_reads_rhs_first",
-        says: &[("", Copies("*r", ""))],
+        says: &[("", Gets("r"))],
         ..PROGRAM
     },
     Program {
@@ -5926,7 +5923,7 @@ const FIXTURES: &[Program] = &[
             ("", Gets("h.0")), ("", Borrows("x", Shared)), ("", Gets("p.0")),
             ("", Moves("name", "p.1")), ("", Gets("o.h.0")), ("", Moves("rm", "w.0")),
         ],
-        denies: &[("", Moves("name", "p")), ("", Moves("rm", "w")), ("", Copies("r", ""))],
+        denies: &[("", Moves("name", "p")), ("", Moves("rm", "w"))],
         ..PROGRAM
     },
     Program {

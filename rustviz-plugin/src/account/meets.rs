@@ -48,6 +48,12 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     }
 }
 
+/// It names a test further up whose ways have met again: no name for a way here.
+pub(super) fn past(when: &str) -> bool {
+    when.ends_with(" ran, ") || when.starts_with("When ") && when.trim_end_matches(", ").rsplit_once(" on L").is_some_and(|(_, l)| l.split(' ').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit())))
+        || when.starts_with("When the condition on L") || when.starts_with("When the if let on L") || when.starts_with("When the loop on L")
+}
+
 /// The column shows a static: on its own declaration, or in a function.
 fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m str, nowhere: bool) -> Option<&'m str> {
     let tcx = accounts.values().next()?.tcx;
@@ -187,14 +193,27 @@ impl Account<'_, '_> {
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
         if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
-            // (What the pieces from here on say, each with the way it names; one that names none says it itself.)
-            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_some() || matches!(s.claim, Claim::MayLack { .. })).fold(vec![], |mut v: Text, s| { if !v.contains(&s) { v.push(s); } v });
+            // (Borrowed so far, and free on one of the ways on; or gone on one of them.)
+            let was = above.iter().find_map(|(l, _)| match shown(l) { Some(Shows::Lent) => Some(How::Mutable), Some(Shows::ReadOnly) => Some(How::Shared), _ => None });
+            let free = below.iter().any(|(l, _)| shown(l) == Some(Shows::All));
+            let ends = was.filter(|_| free).map(|how| Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into());
+// (What the line of one of the ways says, as something that may be.)
+            let may = |c: &Claim| match c {
+                Claim::MayLack { .. } => Some(c.clone()),
+                Claim::MovedOut { what, line } => Some(Claim::MayLack { what: what.clone(), ways: vec![super::claim::Lacks::MovedOut { line: *line }], surely: false }),
+                Claim::PartsMovedOut { parts, whole } => Some(Claim::MayLack { what: whole.clone(), ways: vec![super::claim::Lacks::Parts(parts.clone(), vec![])], surely: false }),
+                Claim::NoValue { what, .. } | Claim::CantUse { what, .. } => Some(Claim::MayLack { what: what.clone(), ways: vec![super::claim::Lacks::Value], surely: false }),
+                Claim::Borrowed { what, how, by, more, reads, .. } => Some(Claim::Borrowed { what: what.clone(), how: *how, sure: super::claim::Sure::MayStill, by: by.clone(), more: more.clone(), reads: *reads }),
+                _ => None,
+            };
+            let gone = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| t.iter()).find_map(|s| may(&s.claim)).map(Sentence::from);
+            let said: Text = ends.or(gone).into_iter().collect();
             return Some(std::iter::once(Claim::PathsPart.into()).chain(said).collect());
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
         // (Which rows its line goes by isn't what changes here.)
-        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
+        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::OtherPathBeside)).collect::<Text>();
         if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| *t == now) { return None; }
@@ -331,19 +350,26 @@ impl Account<'_, '_> {
             // (A loop's variable is a new one on the next pass.)
             .filter(|(e, does)| !(*does == Next::Gets && e.row <= row && matches!(e.ev.fact, Fact::Init { reassign: false, .. }))).collect();
         let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
-        let mut found: BTreeMap<(usize, Next), (Location, Vec<&Event<'_>>)> = BTreeMap::new();
+        let mut found: BTreeMap<(usize, Next), (Vec<Location>, Vec<&Event<'_>>)> = BTreeMap::new();
         for from in on.iter().filter(|l| !shared.contains(*l)) {
             let near = self.reached(*from, &stops);
             for &(e, next) in touches.iter().filter(|(e, _)| near.contains(&e.ev.occurrence.at) && !shared.contains(&e.ev.occurrence.at)) {
-                let all = &mut found.entry((e.row, next)).or_insert((*from, vec![])).1;
+                let (ways, all) = found.entry((e.row, next)).or_default();
+                if !ways.contains(from) { ways.push(*from); }
                 if !all.iter().any(|x| std::ptr::eq(*x, e)) { all.push(e); }
             }
         }
         let mut out: Vec<(bool, Next, Sentence)> = vec![];
         for ((r, does), (from, events)) in found {
-            let (when, sure) = self.on_which_ways(&[from], &given, &events, row);
-            // (On this way for sure: then the way itself is the condition.)
-            let Some(when) = when.or_else(|| self.way_name(from, &given, row)) else { continue };
+            // (Certain is what every run of the ways it names comes to.)
+            let points: Vec<super::paths::Point> = events.iter().map(|e| self.point(e.ev)).collect();
+            let sure = from.iter().all(|f| self.reaches_always(*f, &points));
+            let mut names: Vec<Option<Case>> = from.iter().map(|f| self.way_name(*f, &given, row)).collect();
+            names.dedup();
+            // (A way without a name: then the others must not stand there alone.)
+            let [Some(when)] = &names[..] else { return vec![] };
+            if past(&when.0) { return vec![]; }
+            let when = when.clone();
             let (e, Some(l)) = (events[0], self.line(r)) else { continue };
             let Some(q) = e.ev.place.as_ref() else { continue };
             // (Of the whole value only what the column shows of it.)
@@ -356,9 +382,15 @@ impl Account<'_, '_> {
         out.into_iter().map(|o| o.2).collect()
     }
 
+    /// All that this way has passed on this row: the whole condition, not its
+    /// first test (`a && b`).
     fn way_name(&self, from: Location, given: &[Step], row: usize) -> Option<Case> {
-        let step = self.steps(from, None).into_iter().find(|s| !given.contains(s))?;
-        self.name(step, row, from).map(Case)
+        let steps: Vec<Step> = self.steps(from, None).into_iter().filter(|s| !given.contains(s)).collect();
+        if let Some(s) = steps.iter().rev().find(|s| matches!(s, Step::Arm(_)) && self.test_row(**s) == Some(row)) { return self.name(*s, row, from).map(Case); }
+        let names: Vec<String> = steps.iter().map(|s| self.name(*s, row, from)).collect::<Option<_>>()?;
+        let (first, rest) = names.split_first()?;
+        if !rest.is_empty() && !names.iter().all(|n| n.starts_with("When ")) { return None; }
+        Some(Case(rest.iter().fold(first.clone(), |all, n| format!("{} and {}", all.trim_end_matches(", "), &n["When ".len()..]))))
     }
 
     /// All that can run from here on, up to these.

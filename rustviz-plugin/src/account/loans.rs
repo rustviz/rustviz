@@ -1,0 +1,110 @@
+//! What rustc has of one borrow: which calls get it one after the other, and
+//! who has it when the statement is over. The only source of a sentence that
+//! something is borrowed: who, and until when, comes from here, never from the
+//! way the line is written.
+use super::*;
+use super::claim::Then;
+use crate::facts::LoanInfo;
+use rustc_middle::mir::{Local, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind, RETURN_PLACE};
+use std::collections::BTreeSet;
+
+impl<'tcx> Account<'_, 'tcx> {
+    /// The calls that get this borrow, in their order, each with whether what
+    /// it gives back carries the borrow on. Followed through the steps the
+    /// source doesn't write (`&*x`), until a variable has it: that one, or the
+    /// function's result.
+    pub(super) fn passes_through(&self, l: &LoanInfo) -> (Vec<(Location, bool)>, Option<Local>) {
+        let Some((from, _)) = self.issue_point(l) else { return (vec![], None) };
+        let tracked = self.is_tracked(l.loan);
+        let user = |x: Local| self.facts.bindings.locals.contains_key(&x) && !self.hidden(x);
+        // Which values hold it, and how deep: 0, it is the borrow itself; 1, a
+        // reference to such a one; and so on.
+        let (mut held, mut out): (BTreeMap<Local, usize>, Vec<(Location, bool)>) = (BTreeMap::new(), vec![]);
+        // (Not the way into a Box.)
+        let layers = |p: &rustc_middle::mir::Place<'tcx>| p.iter_projections().filter(|(q, s)| *s == ProjectionElem::Deref && q.ty(&self.body.local_decls, self.tcx).ty.is_ref()).count();
+        // (Read behind the borrow itself, it is a copy.)
+        let read = |held: &BTreeMap<Local, usize>, o: &Operand<'tcx>| o.place().and_then(|p| held.get(&p.local)?.checked_sub(layers(&p)));
+        let (mut b, mut i) = (from.block, from.statement_index);
+        for _ in 0..40 {
+            for (n, st) in self.body[b].statements.iter().enumerate().skip(i) {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                let deep = if b == from.block && n == from.statement_index { Some(0) } else { match &a.1 {
+                    Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) => read(&held, o),
+                    // (`&*r` is `r`'s borrow once more, `&r` one layer around it; behind
+                    // a further shared reference only that one's borrow goes on.)
+                    Rvalue::Ref(_, _, p) => held.get(&p.local).and_then(|d| (d + 1).checked_sub(layers(p))),
+                    Rvalue::Aggregate(_, ops) => ops.iter().filter_map(|o| read(&held, o)).min(),
+                    _ => None,
+                } };
+                if let Some(d) = deep { if user(a.0.local) || a.0.local == RETURN_PLACE { return (out, Some(a.0.local)); } held.insert(a.0.local, d); }
+            }
+            let at = self.body.terminator_loc(b);
+            if let TerminatorKind::Call { args, destination, target, .. } = &self.body[b].terminator().kind {
+                let with: Vec<usize> = args.iter().enumerate().filter(|(_, a)| read(&held, &a.node).is_some()).map(|x| x.0).collect();
+                if !with.is_empty() {
+                    let on = self.gives_reference(at) && target.is_some_and(|t| if tracked { self.in_force(l.loan, (t.start_location(), None)) } else { with.iter().any(|i| self.hands_on(at, *i)) });
+                    out.push((at, on));
+                    if !on { return (out, None); }
+                    if user(destination.local) || destination.local == RETURN_PLACE { return (out, Some(destination.local)); }
+                    held.insert(destination.local, 0);
+                }
+            }
+            let [next] = self.executable(b)[..] else { return (out, None) };
+            (b, i) = (next, 0);
+        }
+        (out, None)
+    }
+
+    /// By the function's signature its result can come from this argument: they
+    /// share a lifetime, or a type that can hold one.
+    fn hands_on(&self, at: Location, arg: usize) -> bool {
+        use rustc_middle::ty::{GenericArgKind, TyKind};
+        let TerminatorKind::Call { func, .. } = &self.body[at.block].terminator().kind else { return true };
+        let Some((id, _)) = func.const_fn_def() else { return true };
+        let sig = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder();
+        let holds = |t: rustc_middle::ty::Ty<'tcx>| t.walk().filter_map(|a| match a.kind() { GenericArgKind::Lifetime(r) => Some(format!("{r:?}")), GenericArgKind::Type(t) if matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)) => Some(format!("{t:?}")), _ => None }).collect::<BTreeSet<_>>();
+        let Some(from) = sig.inputs().get(arg) else { return true };
+        !holds(*from).is_disjoint(&holds(sig.output()))
+    }
+
+    /// A borrow that no variable gets and that is over on its line: the call's
+    /// own, or until which call what it gives back keeps it.
+    pub(super) fn the_calls_own(&self, l: &LoanInfo) -> Then {
+        let (calls, holder) = self.passes_through(l);
+        let shown = |at: Location| self.written_call(at).or_else(|| self.operator(at)).or_else(|| self.indexes(at).then(|| "the indexing".to_owned()));
+        match calls.iter().find(|c| shown(c.0).is_some()) {
+            // (All of a macro is one call to the reader.)
+            Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
+                Some(f) if f.ends_with('!') && shown(*a).as_ref() == Some(&f) => Then::OnlyHere,
+                Some(f) => Then::ResultKeeps(f),
+                None => match holder { Some(RETURN_PLACE) => Then::CallerGets(self.caller()), Some(v) => Then::For(super::claim::Names::All(vec![self.root(&PlaceId::local(v))])), None => Then::ResultOver },
+            },
+            _ => Then::OnlyHere,
+        }
+    }
+
+    /// The variables that still have it once the loops that hold it are over.
+    pub(super) fn after_the_loop(&self, l: &LoanInfo) -> BTreeSet<Local> {
+        if !self.is_tracked(l.loan) { return BTreeSet::new(); }
+        let of: Vec<Location> = self.facts.iterators.iter().filter(|i| i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))).map(|i| i.next).collect();
+        // (The first loop that takes it: what a later one goes over has it from somebody.)
+        let of: Vec<Location> = of.iter().copied().filter(|n| !of.iter().any(|m| m != n && self.can_reach(*m, *n) && !self.can_reach(*n, *m))).collect();
+        if of.is_empty() { return BTreeSet::new(); }
+// (Where the ways leave them.)
+        let within = |b: BasicBlock| of.iter().any(|n| self.can_reach(self.body.terminator_loc(b), *n));
+        self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup && !within(*b) && self.preds(*b).iter().any(|p| within(*p) && of.iter().any(|n| self.can_reach(*n, self.body.terminator_loc(*p)))))
+            .flat_map(|b| self.named_keepers(l.loan, (b.start_location(), None))).filter(|v| !self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == *v))).collect()
+    }
+
+    /// All variables of one pattern that get it with this one (`Some((key, value))`).
+    pub(super) fn with_it(&self, l: &LoanInfo, v: Local) -> BTreeSet<Local> {
+        let (home, row) = (self.home(v), self.declared_on(v));
+        let same: Vec<Local> = self.declared.keys().copied().filter(|o| self.declared_on(*o) == row && self.home(*o) == home).collect();
+        self.points.values().flatten().flat_map(|p| self.named_keepers(l.loan, (*p, None))).filter(|k| *k == v || same.contains(k)).chain([v]).collect()
+    }
+
+    /// The borrow this variable has from that one, if rustc has one.
+    pub(super) fn loan_between(&self, lender: Local, holder: Local) -> Option<&LoanInfo> {
+        self.facts.loans.iter().find(|l| l.lender_place.as_ref().is_some_and(|p| p.local == lender) && self.keeper(l).is_some_and(|k| k.local == holder))
+    }
+}

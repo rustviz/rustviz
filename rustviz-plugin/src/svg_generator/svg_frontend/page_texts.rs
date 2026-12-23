@@ -121,9 +121,9 @@ mod tests {
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Arrow), header],
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
         let svg = "<g><circle data-tooltip-text=\"\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
-        let out = put(svg, &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0 });
+        let out = put(svg, &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0, vars: Default::default(), plain: vec![Default::default(); 3] });
         // An id as the drawing writes it today, its `>` not escaped.
-        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0 });
+        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0, vars: Default::default(), plain: vec![Default::default(); 3] });
         assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
         assert_eq!(out, "<g><circle data-tooltip-text=\"v is a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-tooltip-text=\"\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v\" data-rv-id=\"hdr:v\">v</text></g>");
     }

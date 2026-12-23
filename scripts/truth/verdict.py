@@ -79,7 +79,7 @@ class Program:
         """The places a label means there: (places, reason if none)."""
         at = getattr(label, "place", None)
         deep = at and re.match(r"\(([A-Za-z_][\w.]*(?: from L\d+)?) as \w+\)[\w.]*$", label)
-        if at and at[1] and (deep or re.match(r"(?:what|the (?:value|field)|one of the values) ", label)):
+        if at and at[1] and (deep or re.match(r"(?:what|the (?:value|field)|one of the values|the [\w:&<>]+ inside) ", label)):
             # ("the value inside o", "what r points to": the page's own steps, if its root has the name the words say)
             want = [e for e in at[1] if e]
             root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|one|values?|field \w+|of|inside|points? to|from L\d+)\b", " ", deep[1] if deep else label))
@@ -91,7 +91,7 @@ class Program:
                 got = [q for q in got if any(prefix(p, q) for p in base)]
             if got and root and any(n[0] == root[0] and n[1][0] == at[0] for n in body.names): return sorted(set(got)), None
             # ("the value inside Some": the words name the variant, not a variable: only the page's place says whose)
-            if got and root and not any(n[0] == root[0] for n in body.names) and re.match(r"(?:the value|the field \w+|one of the values) inside [A-Z]", label): return sorted(set(got)), None
+            if got and root and not any(n[0] == root[0] for n in body.names) and re.match(r"(?:the value|the field \w+|the [\w:&<>]+|one of the values) inside [A-Z]", label): return sorted(set(got)), None
         inner = re.match(r"the field (\w+) (?:inside|of) (.+)$", label.strip())
         lent = re.match(r"what (.+) points? to$", label.strip())
         if lent:
