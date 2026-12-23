@@ -643,6 +643,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 };
                 // (The condition says whether the old value is still there.)
                 if let (When::Case(_), Some(Why::Dropped { unsure, .. })) = (&when, &mut why) { *unsure = false; }
+                // (Through a reference rustc keeps no borrow: nothing to say of a way without it.)
+                if when == When::Some && !self.is_tracked(l.loan) { return None; }
                 if when == When::Some && self.others_left(l, e) { return why.map(|w| Claim::Happens(w).into()); }
                 return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when, line: self.decided_above(e.ev, e.row).and_then(|r| self.line(r)) });
             }
@@ -1038,7 +1040,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if !self.is_tracked(l.loan) && l.direct_holders.iter().chain(&l.via_call).any(|p| self.facts.bindings.locals.contains_key(&p.local) && !self.hidden(p.local) && !handed(&p.local)) { return false; }
         // (Not while a variable has it: `let it = v.iter(); for x in it`.)
         if self.span(l).is_some_and(|s| !self.first_keepers(l.loan, &s).0.iter().all(|v| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == *v)))) { return false; }
-        self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan)))
+        let for_it = |i: &crate::facts::IteratorStorage| self.is_tracked(l.loan) || l.issue.is_some_and(|at| i.site.source_callsite().contains(self.body.source_info(at).span.source_callsite()));
+        self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && for_it(i))
             || self.events.iter().any(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && self.exhausted(e.ev)) && !self.kept_beside_loops(l.loan)
     }
     /// Somewhere a variable keeps this loan that no loop hands out.

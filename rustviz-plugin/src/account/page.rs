@@ -60,6 +60,8 @@ impl Account<'_, '_> {
                     let pass = c.0.starts_with("On ");
                     if head.is_empty() || head == "On each pass, " && pass { head = c.0; }
                     else if head.starts_with("When ") && c.0 == "On the first pass, " { head = format!("{} for the first time, ", head.trim_end_matches(", ")); }
+                    // (Through a reference rustc keeps no borrow that some ways would have.)
+                    else if es.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if !self.is_tracked(loan))) { continue; }
                     else { *when = When::Some; }
                 }
             }
@@ -524,7 +526,7 @@ impl Account<'_, '_> {
         });
         if same { return None; }
         let at = self.facts.switches.iter().find(|s| s.branch == Some(branch) && s.arm == Some(own.index)).map(|s| s.edge.switch)?;
-        let name = self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at);
+        let name = self.so_far(branch, own.index, line).unwrap_or_else(|| self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at));
         // (Inside a loop every line is one pass's.)
         if name.as_ref().is_some_and(|n| n.starts_with("On ")) { return None; }
         Some(name.map(super::ways::Case))

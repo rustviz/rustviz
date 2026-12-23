@@ -716,6 +716,32 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(if below { format!("When the {} or {end} arm ran, ", front.join(", ")) } else { format!("In the {} and {end} arms, ", front.join(", ")) })
     }
 
+    /// On a line of a condition that goes on below, only its parts down to there
+    /// are decided: they say what way this is.
+    pub(super) fn so_far(&self, branch: HirId, index: usize, row: usize) -> Option<Option<String>> {
+        use crate::row_space::RowOf;
+        let Node::Expr(e) = self.tcx.hir_node(branch) else { return None };
+        let ExprKind::If(cond, ..) = e.kind else { return None };
+        let rows = |e: &rustc_hir::Expr<'_>| { let s = e.span.source_callsite(); (self.tcx.row_of(s).0, self.tcx.end_row_of(s).0) };
+        let (from, to) = rows(cond);
+        if row < from || row >= to { return None; }
+        let (mut parts, mut rest) = (vec![], cond.peel_drop_temps());
+        while let ExprKind::Binary(op, l, r) = rest.kind { if op.node != rustc_hir::BinOpKind::And { break; } parts.push(r); rest = l.peel_drop_temps(); }
+        parts.push(rest);
+        parts.reverse();
+        let done: Vec<_> = parts.into_iter().filter(|p| rows(p).1 <= row).collect();
+        let last = rows(done.last()?).1;
+        if let [one] = done[..] { if let ExprKind::Let(l) = one.kind {
+            let verb = if index == 0 { "matches" } else { "doesn’t match" };
+            return Some(Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
+                (Some(init), Some(pat)) if from == row => format!("When {init} {verb} {pat}, "),
+                (_, Some(pat)) => format!("When {pat} {verb} on L{}, ", self.line(from)?),
+                _ => format!("When the let on L{} {verb}, ", self.line(from)?),
+            }));
+        } }
+        let value = index == 0;
+        Some(Some(if from == last { format!("When the condition on L{} is {value}, ", self.line(from)?) } else { format!("When the condition on L{} to L{} is {value}, ", self.line(from)?, self.line(last)?) }))
+    }
     /// How the condition of an `if` is called without its words: "this
     /// condition", "the second condition"; and its lines, if it has several.
     fn which_condition(&self, s: Step, tested: usize, row: usize) -> (String, Option<(usize, usize)>) {
