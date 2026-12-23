@@ -44,7 +44,6 @@ dot-on-another-row	aggregate_hold_end_1941	a@b20_p10@L157:dot:borrow	1	the dot i
 dot-on-another-row	edition2024/rv3_1955_closure_join	s3@L10:dot:acquire	1	the dot is on the row before the one that gives the value
 dot-on-another-row	rv3_1957_shared_payload_swap	n@L90:dot:owner_go_out_of_scope	1	the end of the binding of one alternative is drawn at the end of the `match`
 dots-on-one-spot	rv3_issues/1768_or_pattern_ref_nested_return	a8@L3:dot:acquire	1	rustc runs the guard, or the pattern, once for each alternative of `|`: the same dot is drawn twice on one spot
-event-without-dot	learner/y46	cur.val@L9	1	the new value of `cur.val` comes with `cur`, and its column says nothing of it
 goes-unsaid	inline/loop_lanes_a_temporary_ends_in_the_arms_that_all_leave	(temporary)@L5	1	one arm of a pattern test leaves on the row where the others go on, and the dot has no tick for it
 goes-unsaid	inline/review_guards_a_renamed_binding_keeps_the_stored_value	a@L3	1	rustc moves the value on the row of the pattern, the drawing on the last row of the guard
 lines-on-one-another	inline_exit_nested_body	flag@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one

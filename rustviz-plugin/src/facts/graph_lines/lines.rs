@@ -664,7 +664,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         quiet.insert(n);
         acts.entry(n).or_default().extend(comes);
     }
-    let event = |n: usize| quiet.contains(&n) || marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "gives" | "end" => false, "never" => c.needs_drop, _ => true }));
+    let event = |n: usize| quiet.contains(&n) || marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "gives" | "end" | "anew" => false, "never" => c.needs_drop, _ => true }));
     // (Around a loop both can come first. Out of it only one can.)
     let none = BTreeSet::new();
     let at_all = |n: usize| acts.get(&n).unwrap_or(&none);

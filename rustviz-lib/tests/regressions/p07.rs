@@ -971,4 +971,36 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[ReadOnly("z", 5, 8), Usable("z", 8, 18), ReadOnly("a", 13, 14), Solid("a", 14, 18), ReadOnly("b", 15, 17), Usable("b", 17, 18), Notch("a", 18), Notch("z", 18), NoNotch("t", 18)],
         ..PROGRAM
     },
+    // The reference to an element is done, but the loop still goes over grid:
+    // the borrow ends where the loops end, not at the element's last use.
+    Program {
+        id: "break_loop_keeps_loan",
+        absent_marks: &["value>grid", "line>grid", "value>line"],
+        ..PROGRAM
+    },
+    // v[1] is copied into the call, and v[0] into the pair: the arrow stands
+    // for the copy, not for the loan the indexing takes.
+    Program {
+        id: "element_copied_on",
+        note: "the arrow still tells the loan of the indexing",
+        owed: &[("v@L26:arrow", Copies("v", "show")), ("v>pair.0@L28:arrow", Copies("v", "pair.0"))],
+        lines: &[Usable("v", 25, 32)],
+        ..PROGRAM
+    },
+    // What a field behind a reference holds can be read until the reference
+    // points to something else, also where the new target isn't used yet.
+    Program {
+        id: "field_until_new_target",
+        lines: &[Usable("longest.title", 7, 13), Usable("best.title", 21, 26)],
+        absent_marks: &["longest.title@L9:dot", "best.title@L23:dot"],
+        ..PROGRAM
+    },
+    // The &mut is given to the caller anew after the scopes end: seat's line
+    // ends on the row of the brace all the same.
+    Program {
+        id: "scope_end_given_anew",
+        lines: &[Usable("seat", 7, 9)],
+        absent_marks: &["seat@L8-8"],
+        ..PROGRAM
+    },
 ];

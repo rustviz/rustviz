@@ -5,13 +5,13 @@
 //! (`println!("{r}")` reads `r` a few instructions before it prints.)
 use super::barred::live_ends;
 use super::carried::Loans;
-use super::states::Access;
+use super::states::{Access, Act};
 use crate::facts::exec::Reach;
 use crate::facts::graph::View;
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
-use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,6 +45,12 @@ impl Onward {
     }
 }
 
+/// The instructions right behind one.
+fn behind(body: &Body<'_>, l: Location) -> Vec<Location> {
+    if l.statement_index < body[l.block].statements.len() { vec![l.successor_within_block()] }
+    else { View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
+}
+
 /// `column`: the column a place is in.
 pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, loans: &Loans<'_, 'tcx>, onward: &Onward, accesses: &[Access], column: &dyn Fn(&PlaceId) -> Option<PlaceId>, row: &dyn Fn(Location) -> Option<usize>) -> Vec<End> {
     // (A guard is used last where it is dropped.)
@@ -75,6 +81,27 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
         }
         false
     };
+    // Whether a column has a use behind an instruction, before its variable gets
+    // a new value or is gone.
+    let mut acts: BTreeMap<Location, Vec<&Access>> = BTreeMap::new();
+    for a in accesses { acts.entry(a.at).or_default().push(a); }
+    let used_behind = |holder: &PlaceId, by: Location| {
+        let whole = |l: Location| acts.get(&l).is_some_and(|all| all.iter().any(|a| a.act == Act::Store && a.place == PlaceId::local(holder.local)));
+        let (mut met, mut work) = (BTreeSet::new(), behind(&bwf.body, by));
+        while let Some(l) = work.pop() {
+            if !met.insert(l) { continue; }
+            if acts.get(&l).is_some_and(|all| all.iter().any(|a| (a.act != Act::Store || !a.place.projection.is_empty()) && a.place.local == holder.local)) { return true; }
+            if whole(l) || matches!(bwf.body[l.block].statements.get(l.statement_index).map(|s| &s.kind), Some(StatementKind::StorageDead(v)) if *v == holder.local) { continue; }
+            work.extend(behind(&bwf.body, l));
+        }
+        false
+    };
+    // One that is done with the loan while a value without a column still keeps
+    // it when the row is left (a loop that could go on) doesn't give it back.
+    let kept_on = |loan: usize, holder: &PlaceId, by: Location, all: &BTreeSet<PlaceId>| behind(&bwf.body, by).into_iter().any(|q| kept(loan, by, q))
+        && !used_behind(holder, by) && !acts.get(&by).is_some_and(|all| all.iter().any(|a| a.act == Act::Move && a.place.local == holder.local))
+        // (Or one that has it, or gets it there, and uses it further on.)
+        && !accesses.iter().any(|a| (a.act != Act::Store || !a.place.projection.is_empty()) && a.at != by && onward.leads(by, a.at) && all.iter().any(|h| h != holder && h.local == a.place.local));
     for (loan, points) in ends {
         let Some(lender) = column(&loans.lent(loan)) else { continue };
         let all = loans.holders(loan, column);
@@ -90,7 +117,7 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
             let last: Vec<&(PlaceId, Location)> = if still.is_empty() { holders.iter().filter(|(_, by)| !holders.iter().any(|(_, o)| o != by && onward.leads(*by, *o))).collect() } else { still };
             for (holder, by) in last {
                 // (The part gives it back, not the whole as well.)
-                if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) { continue; }
+                if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) || kept_on(loan, holder, *by, &all) { continue; }
                 out.insert(End { made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), at, by: *by, holder: holder.clone(), lender: lender.clone(), loan, held: all.clone() });
             }
         }

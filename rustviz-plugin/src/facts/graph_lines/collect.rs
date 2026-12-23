@@ -384,7 +384,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let looks: Vec<_> = column.iter().map(|c| states.look(c)).collect();
         let of = |edge: usize, p: Point| looks.iter().enumerate().map(|(n, c)| (n, states.of(c, edge, p))).find(|(_, s)| *s != State::NOTHING).unwrap_or((0, State::NOTHING));
         let (which, list): (Vec<usize>, Vec<State>) = points.iter().enumerate().map(|(i, &p)| of(i, p)).unzip();
-        let idle: BTreeSet<usize> = points.iter().zip(&list).enumerate().filter(|(i, (&p, s))| **s == State::NOTHING && looks.iter().any(|l| states.idle(l, *i, p))).map(|(i, _)| i).collect();
+        // (What lies behind a reference is there as long as that is.)
+        let refs: Vec<_> = column.iter().map(|c| {
+            let whole = |n: usize| PlaceId { local: c.local, projection: c.projection[..n].to_vec() };
+            let through = (0..c.projection.len()).find(|&n| c.projection[n] == EndProjection::Deref && type_of(tcx, body, &whole(n)).is_some_and(|t| t.is_ref()));
+            states.look(&through.map_or_else(|| c.clone(), whole))
+        }).collect();
+        let idle: BTreeSet<usize> = points.iter().zip(&list).enumerate().filter(|(i, (&p, s))| **s == State::NOTHING && refs.iter().any(|l| states.idle(l, *i, p))).map(|(i, _)| i).collect();
         // (A loan's holders as of that edge: who has it and still uses it. On a
         // refused line that is no one: what comes later is no use.)
         let because: BTreeMap<usize, Vec<Because>> = points.iter().zip(&list).enumerate().filter_map(|(i, (&p, state))| {
@@ -430,7 +436,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
                 if !inside && !around { continue; }
                 let behind = |whole: &PlaceId, part: &PlaceId| (whole.projection.len()..part.projection.len()).any(|n| matches!(part.projection[n], EndProjection::Deref)
                     && type_of(tcx, body, &PlaceId { local: part.local, projection: part.projection[..n].to_vec() }).is_some_and(|t| t.is_ref()));
-                if around && behind(&a.place, c) { continue; }
+                // (A new target: what lies behind the reference is another from there on.)
+                if around && behind(&a.place, c) { if a.act == Act::Store { mark(node, "anew"); } continue; }
                 mark(node, match (a.act, inside) {
                     (Act::Store, false) => "init", (Act::Store, true) => "change",
                     (Act::Move, false) => "move", (Act::Move, true) => if behind(c, &a.place) { "use" } else { "part" },
