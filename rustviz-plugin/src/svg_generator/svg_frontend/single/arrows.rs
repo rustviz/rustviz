@@ -198,7 +198,7 @@ struct BodyArrowCtx<'b> {
     part_arrows: Vec<(Arrow, PlaceId)>,
     /// The instructions the arrow at hand leaves and arrives at, where no
     /// record of the model has them (`values_on_their_way`).
-    way: Option<(Location, Location)>,
+    way: Option<(Location, Location, Option<Location>)>,
 }
 
 impl<'b> BodyArrowCtx<'b> {
@@ -375,11 +375,11 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
             let (_, x, y, _) = *st.doers.get(&(ix, n.clone()))?.iter().find(|d| d.0 == at && d.3 == what)?;
             Some((n.1, (x, y)))
         };
-        let (Some(tail), Some(head)) = (end(&from, w.out, super::Does::Something), end(&to, w.into, super::Does::Gets)) else { continue };
+        let (Some(tail), Some(head)) = (end(&from, w.out, super::Does::Something), end(&to, w.into, super::Does::Gets).or_else(|| end(&to, w.lent?, super::Does::Something))) else { continue };
         let Some(&row) = body.graph.rows.get(&w.into) else { continue };
         if tail.0 == head.0 || gone.contains(&(tail.0, tail.1.0, tail.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
         let arrow = if w.copy { Arrow::Copy { from, to, row } } else { Arrow::Move { from, to, row } };
-        bctx.way = Some((w.out, w.into));
+        bctx.way = Some((w.out, w.into, w.lent));
         process_arrow_instance(bctx, st, &arrow, &[], false, None);
         bctx.way = None;
     }
@@ -1836,7 +1836,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             let set = |f: &dyn Fn(&crate::facts::draw_model::ArrowRecord) -> Vec<Location>| -> BTreeSet<Location> { recs.iter().flat_map(|r| f(r)).collect() };
             let found = match (way, side) {
                 (Some(w), "from") => does(&BTreeSet::from([w.0]), Does::Something),
-                (Some(w), _) => does(&BTreeSet::from([w.1]), Does::Gets),
+                (Some(w), _) => does(&BTreeSet::from([w.1]), Does::Gets).or_else(|| does(&w.2.into_iter().collect(), Does::Something)),
                 (None, "to") if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
                 (None, "to") => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)
                     .or_else(|| does(&set(&|r| r.destination_stores.iter().copied().chain(r.result_store).collect()), Does::Gets))

@@ -84,7 +84,7 @@ pub(super) fn render_with(
         return (0, rs.width);
     }
     let mut logo_notes = std::mem::take(&mut arrows.logo_notes);
-    if crate::facts::graph_lines::enabled() { graph_page::ways_out(&mut rs, &arrows); } else {
+    if crate::facts::graph_lines::enabled() { graph_page::ways_out(&mut rs, &arrows, &mut logo_notes); } else {
         let mut unplaced: Vec<Unplaced<'_>> = Vec::new();
         for body in rs.bodies {
             collect_body_margin_and_unhomed(&mut rs, body, &arrows, &mut logo_notes, &mut unplaced);

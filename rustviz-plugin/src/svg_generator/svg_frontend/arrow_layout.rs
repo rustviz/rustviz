@@ -1,7 +1,7 @@
-//! Where the arrows run. Every dot stands when this is asked, and every arrow
-//! is placed once: from its dot to its dot, the shortest first, each on the
-//! first way that disturbs least what stands already. Nothing is drawn to be
-//! looked at and drawn again. Standard library only.
+//! Where the arrows run. Every dot stands when this is asked. The arrows are
+//! placed one by one, the shortest first, each on the way that disturbs least
+//! what stands; then each once more, now that all stand. Nothing is drawn to
+//! be looked at and drawn again. Standard library only.
 use std::collections::BTreeMap;
 
 pub(crate) type P = (f64, f64);
@@ -206,26 +206,40 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
         let size = |x: &Between| ((x.tail.1 - x.head.1).abs(), (x.tail.0 - x.head.0).abs());
         size(a).partial_cmp(&size(b)).unwrap_or(std::cmp::Ordering::Equal).then(a.key.cmp(&b.key))
     });
-    let mut chosen: Vec<(Key, Vec<Corner>)> = Vec::new();
+    let mut chosen: Vec<(Key, Way)> = Vec::new();
     let mut laid = Laid::default();
-    for a in order {
-        let mut best: Option<(f64, usize, Way)> = None;
-        for (n, way) in ways(a, &scene.blank).into_iter().enumerate().filter(|(n, _)| taken.get(&a.key.0).is_none_or(|t| t == n)) {
-            let before = table.blank.clone();
-            if let Some(n) = way.blank { let b = table.blank.entry(a.tail.1.round() as i64).or_default(); *b = (*b).max(n as usize); }
-            let price = table.price(&way);
-            table.blank = before;
-            if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, n, way)); }
+    let need = |ways: &[(Key, Way)], tails: &BTreeMap<Key, i64>| {
+        let mut blank: BTreeMap<i64, usize> = BTreeMap::new();
+        for (key, way) in ways { if let Some(n) = way.blank { let b = blank.entry(tails[key]).or_default(); *b = (*b).max(n as usize); } }
+        blank
+    };
+    let tails: BTreeMap<Key, i64> = order.iter().map(|a| (a.key, a.tail.1.round() as i64)).collect();
+    // Each once; then, with all in place, each once more: the first ones
+    // couldn't know what came after them.
+    for round in 0..2 {
+        for a in &order {
+            let mine = chosen.iter().position(|c| c.0 == a.key);
+            if round == 1 && taken.contains_key(&a.key.0) { continue; }
+            let had = mine.map(|i| chosen.remove(i));
+            table.placed = chosen.iter().map(|c| c.1.corners.clone()).collect();
+            let mut best: Option<(f64, usize, Way)> = None;
+            for (n, way) in ways(a, &scene.blank).into_iter().enumerate().filter(|(n, _)| taken.get(&a.key.0).is_none_or(|t| t == n)) {
+                chosen.push((a.key, way));
+                table.blank = need(&chosen, &tails);
+                let Some((_, way)) = chosen.pop() else { continue };
+                // (What it has it keeps, unless another is better.)
+                let price = table.price(&way) - if had.is_some() && laid.taken.get(&a.key.0) == Some(&n) { 1.0 } else { 0.0 };
+                if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, n, way)); }
+            }
+            let Some((_, n, way)) = best else { continue };
+            laid.taken.insert(a.key.0, n);
+            chosen.push((a.key, way));
         }
-        let Some((_, n, way)) = best else { continue };
-        laid.taken.insert(a.key.0, n);
-        if let Some(n) = way.blank { let b = table.blank.entry(a.tail.1.round() as i64).or_default(); *b = (*b).max(n as usize); }
-        table.placed.push(way.corners.clone());
-        chosen.push((a.key, way.corners));
     }
+    table.blank = need(&chosen, &tails);
     // The signs beside their dots, around the arrows.
     let mut boxes: Vec<(f64, f64, f64, f64)> = scene.fixed.iter().map(|b| { let d = table.at((b.1 + b.3) / 2.0) - (b.1 + b.3) / 2.0; (b.0, b.1 + d, b.2, b.3 + d) }).collect();
-    let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.1)).collect();
+    let routes: Vec<Vec<P>> = chosen.iter().map(|c| table.points(&c.1.corners)).collect();
     for s in beside {
         let y = table.at(s.dot.1);
         let mut best: Option<(f64, bool, f64)> = None;

@@ -4,6 +4,7 @@
 use super::*;
 use crate::facts::graph_lines::lines::{seen, Falls, NOTHING};
 use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
+use crate::svg_generator::svg_frontend::statement::LogoNote;
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
@@ -197,7 +198,17 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
             }
         })
     }).map(|a| a.1.id()).collect();
-    arrows.events.retain(|e| !twice.contains(&e.1.id()) && !again.contains(&e.1.id()));
+    // Two ends of loans from one dot to one dot are one, and a reference that
+    // is copied is no borrow besides.
+    let over: BTreeSet<usize> = arrows.events.iter().filter(|a| {
+        let ends_a = ends(a);
+        !ends_a.is_empty() && arrows.events.iter().filter(|b| b.1.id() != a.1.id() && !twice.contains(&b.1.id()) && !again.contains(&b.1.id())).any(|b| names(&a.1) == names(&b.1) && match a.1 {
+            GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => kind(&a.1) == kind(&b.1) && b.1.id() < a.1.id(),
+            GivenArrow::StaticBorrow { .. } => matches!(b.1, GivenArrow::Copy { .. } | GivenArrow::Move { .. }),
+            _ => false,
+        } && ends_a == ends(b))
+    }).map(|a| a.1.id()).collect();
+    arrows.events.retain(|e| ![&twice, &again, &over].iter().any(|s| s.contains(&e.1.id())));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();
     for (row, ev) in &mut arrows.events {
@@ -225,24 +236,33 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
     for (_, row, id, ..) in &mut arrows.caller_arrows { if let Some(&r) = moved.get(id) { *row = r; } }
 }
 
-/// A value no column ever holds that goes to the caller: the way out has to be
-/// seen, at the edge of the row, unless an arrow of the row says it. (A call
-/// that touches no variable has no sign.)
-pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
+/// The ways out that no column shows: a value no column ever holds, or what a
+/// failing `?` hands on, goes to the caller. One sign at the edge of a row,
+/// unless an arrow of the row goes there. (A call that touches no variable has
+/// no sign.)
+pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &mut BTreeMap<usize, Vec<LogoNote>>) {
+    use crate::facts::exits::{ExitKind, ExitTarget};
     use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
     for body in rs.bodies {
         let ix = body.function.body.index;
+        let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
         for t in body.model.transfers.iter().filter(|t| t.returned && t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
-            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(t.row)) else { continue };
-            let from: BTreeSet<Location> = t.producer.into_iter().chain(t.made_by).collect();
-            // (An arrow has it already: this very value, not one of its parts.)
-            if arrows.caller_arrows.iter().any(|(b, r, _, ats, _)| *b == ix && *r == t.row && ats.contains(&t.at))
-                || arrows.logos.iter().any(|(b, r, id, l)| *b == ix && *r == t.row && arrows.returns.contains(id) && !l.records.is_disjoint(&from)) { continue; }
-            let mut identity = MarkIdentity::default();
+            let (identity, _) = out.entry(t.row).or_default();
             for e in &t.proof.effects { identity.effect(e.clone()); }
-            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(b, at, _, m, _)| *b == ix && at.is_none() && m.row == row) { have.extend(&identity); continue; }
+        }
+        for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
+            out.entry(e.written.0).or_insert_with(|| (MarkIdentity::default(), true));
+        }
+        for (model_row, (identity, fails)) in out {
+            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
+            let there = |id: &usize| arrows.events.iter().any(|(r, e)| e.id() == *id && *r == row);
+            if arrows.caller_arrows.iter().any(|(b, _, id, ..)| *b == ix && there(id)) || arrows.logos.iter().any(|(b, _, id, _)| *b == ix && arrows.returns.contains(id) && there(id)) { continue; }
+            // (A closure's way out on the row of its function's: one sign.)
+            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, _, m, _)| m.row == row) { have.extend(&identity); continue; }
             let id = OWN_MARK_BASE + rs.own_marks.len();
-            rs.own_marks.push((ix, None, t.row, OwnMark { id, row, kind: OwnMarkKind::Return, identity: Identity::default() }, identity));
+            let text = if fails { "When ? fails, it returns to the caller" } else { "The value goes to the caller" };
+            notes.entry(id).or_default().push(LogoNote { text: text.to_owned(), off_row: false, tokens: Vec::new(), sentence: true });
+            rs.own_marks.push((ix, None, model_row, OwnMark { id, row, kind: OwnMarkKind::Return, identity: Identity::default() }, identity));
         }
     }
 }

@@ -3,15 +3,16 @@
 //! a block or a loop, a part of a tuple that is matched on, what `?` takes out.
 //! From MIR alone: back from each store into a column to the places its value
 //! was taken from.
-use crate::facts::left::is_part;
+use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use rustc_middle::mir::{AggregateKind, BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeSet;
 
 /// One value's way: out of a column at one instruction, into another at one.
+/// (`lent`: it is stored through a reference to that column made there.)
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Way { pub from: Source, pub out: Location, pub to: PlaceId, pub into: Location, pub copy: bool }
+pub(crate) struct Way { pub from: Source, pub out: Location, pub to: PlaceId, pub into: Location, pub lent: Option<Location>, pub copy: bool }
 
 /// A column, or the call that made the value.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,8 +54,7 @@ fn puts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, part: &[EndPro
             let (variant, part) = match part { [EndProjection::Downcast(v), rest @ ..] => (Some(*v), rest), all => (None, all) };
             if let (AggregateKind::Adt(_, built, ..), Some(v)) = (&**kind, variant) { if built.index() != v { return Vec::new(); } }
             match part {
-                // (Copies of numbers and the like it is made of: its text says so.)
-                [] => operands.iter().filter(|o| matches!(o, Operand::Move(_)) || o.ty(body, tcx).is_ref()).filter_map(|o| taken(tcx, o)).collect(),
+                [] => operands.iter().filter_map(|o| taken(tcx, o)).collect(),
                 [EndProjection::Field(i), rest @ ..] => operands.iter().nth(*i).and_then(|o| taken(tcx, o)).map(|t| deeper(t, rest)).into_iter().collect(),
                 _ => Vec::new(),
             }
@@ -73,13 +73,14 @@ fn writes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<Pl
 
 /// The place a store through an unnamed reference changes: `v[i] = x` goes into
 /// what `v[i]` was borrowed from.
-fn behind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: PlaceId) -> Option<PlaceId> {
-    let mut place = place;
+fn behind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: PlaceId) -> Option<(PlaceId, Option<Location>)> {
+    let (mut place, mut lent) = (place, None);
     for _ in 0..8 {
-        if place.projection.first() != Some(&EndProjection::Deref) || body.local_decls[place.local].is_user_variable() { return Some(place); }
+        if place.projection.first() != Some(&EndProjection::Deref) || body.local_decls[place.local].is_user_variable() { return Some((place, lent)); }
         let mut made = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len()).map(move |statement_index| Location { block, statement_index }))
             .filter(|&l| writes(tcx, body, l) == Some(PlaceId::local(place.local)));
         let (Some(at), None) = (made.next(), made.next()) else { return None };
+        lent = Some(at);
         let rest = &place.projection[1..];
         place = match body[at.block].statements.get(at.statement_index).map(|s| &s.kind) {
             Some(StatementKind::Assign(a)) => match &a.1 {
@@ -116,12 +117,16 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
     for &block in blocks {
         for statement_index in 0..body[block].statements.len() {
             let into = Location { block, statement_index };
-            let Some(to) = writes(tcx, body, into).and_then(|p| column(&p).or_else(|| column(&behind(tcx, body, p)?))) else { continue };
-            let mut open: Vec<(Taken, Location)> = puts(tcx, body, into, &[]).into_iter().map(|t| (t, into)).collect();
+            let Some((to, lent)) = writes(tcx, body, into).and_then(|p| column(&p).map(|c| (c, None)).or_else(|| behind(tcx, body, p).and_then(|(p, at)| Some((column(&p)?, at))))) else { continue };
+            // (With each: whether it is one of the things a value is made of.)
+            let made_of = |l: Location, part: &[EndProjection]| part.is_empty() && body[l.block].statements.get(l.statement_index).is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a) if matches!(a.1, Rvalue::Aggregate(..))));
+            let mut open: Vec<(Taken, bool, Location)> = puts(tcx, body, into, &[]).into_iter().map(|t| (t, made_of(into, &[]), into)).collect();
             let mut met = BTreeSet::new();
-            while let Some(((place, copy), read)) = open.pop() {
+            while let Some(((place, copy), one_of, read)) = open.pop() {
                 if let Some(from) = column(&place) {
-                    if from != to { out.insert(Way { from: Source::Column(from), out: read, to: to.clone(), into, copy }); }
+                    // (A copied number that a value is made of: its text says so.)
+                    if copy && one_of && !type_of(tcx, body, &place).is_some_and(|t| t.is_ref()) { continue; }
+                    if from != to { out.insert(Way { from: Source::Column(from), out: read, to: to.clone(), into, lent, copy }); }
                     continue;
                 }
                 if !unnamed(&place) { continue; }
@@ -132,11 +137,12 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
                     let written = writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place));
                     match written {
                         Some(w) if is_part(&place, &w) => {
-                            if l.statement_index == body[l.block].statements.len() { out.insert(Way { from: Source::Call, out: l, to: to.clone(), into, copy: false }); }
-                            open.extend(puts(tcx, body, l, &place.projection[w.projection.len()..]).into_iter().map(|(p, c)| ((p, c || copy), l)));
+                            if l.statement_index == body[l.block].statements.len() { out.insert(Way { from: Source::Call, out: l, to: to.clone(), into, lent, copy: false }); }
+                            let part = &place.projection[w.projection.len()..];
+                            open.extend(puts(tcx, body, l, part).into_iter().map(|(p, c)| ((p, c || copy), one_of || made_of(l, part), l)));
                         }
                         // (Only a part of it: the rest came before.)
-                        Some(_) => { open.extend(puts(tcx, body, l, &[]).into_iter().map(|(p, c)| ((p, c || copy), l))); back.extend(before(l)); }
+                        Some(_) => { open.extend(puts(tcx, body, l, &[]).into_iter().map(|(p, c)| ((p, c || copy), true, l))); back.extend(before(l)); }
                         None => back.extend(before(l)),
                     }
                 }
