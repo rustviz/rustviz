@@ -151,12 +151,14 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     // that stands for its instruction, else on the row's.
     let Some(p) = model else { return };
     let sites = rs.site_dots.entry((index, DotColumn(p.place_ix, hash))).or_default();
-    let row_of = |l: Location| lines.rows.get(&l).copied();
+    let (mut on, mut in_row): (BTreeMap<Location, Vec<_>>, BTreeMap<usize, Vec<_>>) = Default::default();
+    for (dot, m) in d.dots.iter().zip(&c.dots) {
+        for l in &m.on { on.entry(*l).or_default().push((dot, if m.does.contains(l) { 0u8 } else { 1 })); }
+        in_row.entry(dot.row).or_default().push((dot, 2u8));
+    }
     for site in body.model.sites.of_place(p.place_ix) {
         let Some(l) = site_location(&body.model, site.id) else { continue };
-        let own = d.dots.iter().zip(&c.dots).filter(|(_, m)| m.on.contains(&l)).map(|(dot, m)| (dot, if m.does.contains(&l) { 0u8 } else { 1 }));
-        let same = d.dots.iter().filter(|dot| row_of(l) == Some(dot.row)).map(|dot| (dot, 2u8));
-        for (dot, tier) in own.chain(same) {
+        for &(dot, tier) in on.get(&l).into_iter().chain(lines.rows.get(&l).and_then(|r| in_row.get(r))).flatten() {
             let at = sites.entry(site.id).or_default();
             let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
             if !at.iter().any(|q| (q.0, q.1) == (cx, cy) && q.3 <= tier) { at.push((cx, cy, cy, tier)); }

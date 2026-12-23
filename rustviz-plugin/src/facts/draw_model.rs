@@ -3545,7 +3545,7 @@ impl Default for ModelBoundary {
 }
 
 /// Body-local compiler identity. Display text is emitted only for diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BranchId(pub u32);
 
 impl std::fmt::Display for BranchId {

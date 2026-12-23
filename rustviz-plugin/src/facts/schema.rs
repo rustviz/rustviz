@@ -1007,7 +1007,7 @@ pub(crate) struct ReferenceType {
 
 /// The boundary at a displayed MIR effect. An ending edge may select one
 /// successor independently of the other ways out of the instruction.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub(crate) enum SegmentPoint {
     Before(Location),
     After(Location),

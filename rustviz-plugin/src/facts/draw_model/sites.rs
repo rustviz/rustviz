@@ -33,7 +33,8 @@ use crate::facts::flow::DefKind;
 use crate::facts::{SegmentPoint, PlaceId};
 use rustc_middle::mir::Location;
 use serde::Serialize;
-use std::collections::{btree_map::Entry, BTreeMap};
+use rustc_data_structures::fx::FxHashMap;
+use std::collections::{hash_map::Entry, BTreeMap};
 
 /// A site: an index into its body's arena (`SiteArena::sites`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -95,11 +96,11 @@ pub(crate) struct ValueId {
 /// Where in an instruction's execution a site observes its place (an
 /// effect between them is a `SiteOrigin::Effect` site; `Edge` is a sample
 /// read on a CFG edge, whose input and output are the same point).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) enum Phase { Input, Output, Edge }
 
 /// What a site is, by compiler identity.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) enum SiteOrigin {
     /// A `LegMap` sample's input or output point.
     Mir {
@@ -152,7 +153,7 @@ pub(crate) enum SiteOrigin {
 pub(crate) struct Site {
     pub id: SiteId,
     pub place: PlaceIx,
-    pub value: Option<ValueId>,
+    pub value: Option<Box<ValueId>>,
     pub origin: SiteOrigin,
     pub route: RouteId,
     pub effects: Vec<EffectIx>,
@@ -221,9 +222,15 @@ pub(crate) struct SiteArena {
     #[serde(skip)]
     route_index: BTreeMap<Route, RouteId>,
     #[serde(skip)]
-    site_index: BTreeMap<(PlaceIx, SiteOrigin, RouteId, usize), SiteId>,
+    site_index: FxHashMap<(PlaceIx, SiteOrigin, RouteId, usize), SiteId>,
+    /// Per place, each sample's own two sites: its input (or edge) and its
+    /// output. (`u32::MAX`: none yet.)
     #[serde(skip)]
-    sample_index: BTreeMap<(PlaceIx, usize), Vec<SiteId>>,
+    sample_sites: Vec<Vec<[u32; 2]>>,
+    /// Whether anybody reads how the sites are connected and which values
+    /// they see: the claims and the contract do, the page doesn't.
+    #[serde(skip)]
+    pub proof: bool,
     #[serde(skip)]
     edge_index: BTreeMap<(SiteId, SiteId, FlowRole), EdgeId>,
     /// Each place's sites, in arena order (`of_place`).
@@ -265,15 +272,25 @@ impl SiteArena {
             SiteOrigin::Point { .. } | SiteOrigin::Control { .. } => (place, origin, route, 0),
             SiteOrigin::Structural { .. } | SiteOrigin::Derived { .. } => (place, origin, route, row),
         };
+        if let SiteOrigin::Mir { sample, phase, .. } = key.1 {
+            let all = &mut self.sample_sites;
+            if all.len() <= place.0 as usize { all.resize_with(place.0 as usize + 1, Vec::new); }
+            let own = &mut all[place.0 as usize];
+            if own.len() <= sample { own.resize(sample + 1, [u32::MAX; 2]); }
+            let slot = &mut own[sample][usize::from(phase == Phase::Output)];
+            if *slot != u32::MAX { return SiteId(*slot); }
+            let id = SiteId(self.sites.len() as u32);
+            *slot = id.0;
+            self.sites.push(Site { id, place, value: None, origin: key.1, route, effects, before, after, preferred_row: row });
+            self.place_sites.entry(place).or_default().push(id);
+            return id;
+        }
         let entry = match self.site_index.entry(key) {
             Entry::Occupied(site) => return *site.get(),
             Entry::Vacant(slot) => slot,
         };
         let id = SiteId(self.sites.len() as u32);
         let origin = entry.key().1.clone();
-        if let SiteOrigin::Mir { sample, .. } | SiteOrigin::Effect { sample, .. } = origin {
-            self.sample_index.entry((place, sample)).or_default().push(id);
-        }
         self.sites.push(Site { id, place, value: None, origin, route, effects, before, after, preferred_row: row });
         self.place_sites.entry(place).or_default().push(id);
         entry.insert(id);
@@ -295,6 +312,7 @@ impl SiteArena {
     }
 
     pub(crate) fn edge(&mut self, from: SiteId, to: SiteId, role: FlowRole, proven: bool) -> EdgeId {
+        if !self.proof { return EdgeId(u32::MAX); }
         *self.edge_index.entry((from, to, role)).or_insert_with(|| {
             let id = EdgeId(self.edges.len() as u32);
             self.edges.push(FlowEdge { id, from, to, role, proven });
@@ -467,7 +485,7 @@ mod tests {
 
     #[test]
     fn one_observation_is_one_site() {
-        let mut arena = SiteArena::default();
+        let mut arena = SiteArena { proof: true, ..Default::default() };
         let p = arena.place(place("s"));
         assert_eq!(arena.place(place("s")), p);
         let mut field = place("s.0");
@@ -493,7 +511,7 @@ mod tests {
 
     #[test]
     fn place_identity_is_independent_of_display() {
-        let mut arena = SiteArena::default();
+        let mut arena = SiteArena { proof: true, ..Default::default() };
         let original = arena.place(place("s"));
         assert_eq!(original, arena.place(place("renamed")));
         let mut shadow = place("s");
