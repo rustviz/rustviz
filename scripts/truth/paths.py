@@ -201,7 +201,7 @@ def _bars(J, A, c, body, line, l):
     got = set().union(*[does(J, body, ps, st) for _, st in moves.steps(body, l, every=True)], set())
     drops = {"Dropped"} if any(st["k"] in ("drop", "dead") and l in (st["s"][0], st["s"][2]) and any(p[0] == (st["p"][0] if st["k"] == "drop" else st["l"]) for p in ps) for b in body.real for st in body.steps(b)) else set()
     if not got and not drops: return None
-    if want in DOES and want not in got | drops and not J.moves.elsewhere(body, lender, l): return Answer(NO, f"L{l} doesn't do that to {lender}", cause="act")
+    if want in DOES and want not in got | drops and (want == "Gets" and got or not J.moves.elsewhere(body, lender, l)): return Answer(NO, f"L{l} doesn't do that to {lender}", cause="act")
     return None
 
 

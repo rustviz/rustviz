@@ -11,10 +11,11 @@ reasons about them and asks rustc about inserted uses.
   --out FILE    all verdicts as a table (tab separated)
   --all         print confirmed and undecided sentences too
   --no-ask      only read, insert nothing
-  --gate        for the tests: fail only where rustc itself, asked about an
-                inserted use, says the claim is false (column `way`: asked, both).
-                What only the check's own reading contradicts (`read`) is printed
-                as "to look at" and doesn't fail: it is wrong more often.
+  --gate        for the tests: fail only on the kinds of claim that are hardly
+                ever contradicted wrongly (who holds a borrow, what may be done
+                with a variable, where paths part and lead, closures) and where
+                rustc itself was asked. The rest (moves, drops, reasons, until
+                when, conditions) is printed as "to look at" and doesn't fail.
   --jobs N      programs at the same time (default: STEVEDORE_THREADS or 4)
 
 The programs are compiled, never run. Exit 1 if a claim is contradicted.
@@ -28,6 +29,7 @@ from truth import ask, claims, fork, verdict
 from truth.mir import Body
 from truth.source import Source, shown
 ROOT = Path(__file__).resolve().parents[1]
+STOPS = ("holder", "state", "path", "closure")      # (--gate; measured on programs never seen before)
 KINDS = ("until", "holder", "state", "when", "move", "drop", "reason", "path", "closure", "unread")
 
 
@@ -338,7 +340,7 @@ def main():
         for i, s, kind, form, x in rows:
             count[kind][x.v] += 1
             table.append("\t".join((Path(path).stem, i, x.v, kind, form, x.way if x.v in ("confirmed", "contradicted") else "", x.cause or "" if x.v == "contradicted" else "", s, x.why)))
-            look = a.gate and x.v == "contradicted" and x.way not in ("asked", "both")
+            look = a.gate and x.v == "contradicted" and kind not in STOPS and x.way not in ("asked", "both")
             total["stops" if x.v == "contradicted" and not look else "looks" if look else "fine"] += 1
             if x.v == "contradicted" or a.all: print(f"{Path(path).stem} {i}\n    {'to look at' if look else x.v} [{x.cause or x.way}] {s}\n    {x.why}")
     if a.out: Path(a.out).write_text("program\tmark\tverdict\tkind\tform\tway\tcause\tsentence\treason\n" + "\n".join(table) + "\n")
@@ -347,7 +349,7 @@ def main():
         c = count[k]; n = sum(c.values())
         if n: print(f"{k:7} {n:6}: " + ", ".join(f"{v} {c[v]} ({100 * c[v] / n:.1f} %)" for v in ("confirmed", "contradicted", "undecided") if c[v]))
     if a.gate:
-        print(f"gate: {total['stops']} contradicted by rustc's own answer, {total['looks']} to look at, {total['failed']} programs not checked")
+        print(f"gate: {total['stops']} contradicted, {total['looks']} to look at, {total['failed']} programs not checked")
         sys.exit(1 if total["stops"] else 2 if total["failed"] else 0)
     sys.exit(any(c["contradicted"] for c in count.values()))
 

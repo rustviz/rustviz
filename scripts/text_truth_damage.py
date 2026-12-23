@@ -208,6 +208,9 @@ class Page:
                 if m:
                     arms = [t.arms for t in self.tests if any(same(m[1], a[1]) and (not m[3] or self.row(a[0]) == int(m[3]) or self.row(t.at) == int(m[3])) for a in t.arms)]
                     others = [a for a in (arms[0] if len(arms) == 1 else ()) if not same(m[1], a[1])]
+                    # (Where the page says the same of that arm too, it is no damage.)
+                    also = {re.sub(r"\s+", "", re.sub(r" on L\d+$", "", y[3].heads[0])) for y in self.items if y[0] == i and len(y[3].heads) == 1 and y[3].form == c.form and all(y[3].k.get(a) == c.k.get(a) for a in ("x", "does", "how", "y", "z"))}
+                    others = [a for a in others if re.sub(r"\s+", "", f"In the {a[1]} arm") not in also]
                     if others: a = rng.choice(others); put(x, "other arm", heads=[f"In the {a[1]} arm on L{self.row(a[0])}"])
                 if ":line:" in i and c.kind == "state": put(x, "condition left out", heads=())
 
@@ -277,8 +280,8 @@ def run(job):
         rules.extend(got)
         return [x for x, _ in got]
     rows, stats = text_truth.check(path, page, ASK, extra=extra)
-    if stats.get("failed"): return [(Path(path).stem, "FAILED", "", "", "failed", stats["why"][-200:].replace("\n", " "), "")]
-    return [(Path(path).stem, r, x[0], x[3].sentence, a.v, a.why, a.way or "") for (x, r), (*_, a) in zip(rules, rows)]
+    if stats.get("failed"): return [(Path(path).stem, "FAILED", "", "", "failed", stats["why"][-200:].replace("\n", " "), "", "")]
+    return [(Path(path).stem, r, x[0], x[3].sentence, a.v, a.why, a.way or "", kind) for (x, r), (*_, kind, _, a) in zip(rules, rows)]
 
 
 def main():
@@ -291,18 +294,18 @@ def main():
     rng, by = random.Random(a.seed), collections.defaultdict(list)
     for x in sorted(res): by[x[1]].append(x)
     lines, total = [], collections.Counter()
-    print(f"{'rule':38} {'there':>6} {'tried':>6}  contradicted  by rustc's answer  undecided  confirmed")
+    print(f"{'rule':38} {'there':>6} {'tried':>6}  contradicted  stops the gate     undecided  confirmed")
     for rule, xs in sorted(by.items()):
         # (Few from one program, or one long program decides the number.)
         rng.shuffle(xs); per = collections.Counter(); pick = []
         for x in xs:
             if per[x[0]] < 2 and len(pick) < a.per_rule: per[x[0]] += 1; pick.append(x)
-        c = collections.Counter(x[4] for x in pick); c["gate"] = sum(x[4] == "contradicted" and x[6] in ("asked", "both") for x in pick); total += c
+        c = collections.Counter(x[4] for x in pick); c["gate"] = sum(x[4] == "contradicted" and (x[6] in ("asked", "both") or x[7] in text_truth.STOPS) for x in pick); total += c
         print(f"{rule:38} {len(xs):6} {len(pick):6} {c['contradicted']:6} {100 * c['contradicted'] / len(pick):4.0f} %  {100 * c['gate'] / len(pick):15.0f} %  {c['undecided']:8} {c['confirmed']:10}")
         lines += ["\t".join(x) for x in pick]
     n = sum(total[v] for v in total if v != "gate")
     print(f"{'all':38} {len(res):6} {n:6} {total['contradicted']:6} {100 * total['contradicted'] / max(1, n):4.0f} %  {100 * total['gate'] / max(1, n):15.0f} %  {total['undecided']:8} {total['confirmed']:10}")
-    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse claim\tverdict\treason\tway\n" + "\n".join(lines) + "\n")
+    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse claim\tverdict\treason\tway\tkind\n" + "\n".join(lines) + "\n")
 
 
 if __name__ == "__main__": main()
