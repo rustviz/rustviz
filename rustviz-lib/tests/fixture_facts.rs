@@ -848,7 +848,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "branch_value_local_994",
         says: &[
-            ("", Moves("y", "w")), ("", Drops("h")), 
+            ("", Moves("y", "w")), ("", NoDrop("y")), ("", Drops("h")), ("", NoDrop("s")),
             ("", Moves("k", "")),
         ],
         denies: &[("", Drops("x")), ("", Drops("z")), ("", Drops("y")), ("", Drops("s"))],
@@ -869,6 +869,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "call_arg_branch_value_1174",
+        says: &[("", NoDrop("y")), ("", NoDrop("x"))],
         denies: &[("", Drops("x")), ("", Drops("y")), ("", Drops("e")), ("", Drops("g"))],
         ..PROGRAM
     },
@@ -1597,6 +1598,11 @@ const FIXTURES: &[Program] = &[
         ..PROGRAM
     },
     Program {
+        id: "edition2024/box_contents_moved_by_chain_940",
+        says: &[("", NoDrop("w"))],
+        ..PROGRAM
+    },
+    Program {
         id: "edition2024/box_partial_move_chain_892",
         says: &[("", Moves("b5.0", "s5")), ("", Copies("b5.1", "")), ("", Gone("b5.0"))],
         ..PROGRAM
@@ -1731,7 +1737,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_first_part",
-        says: &[("", Moves("s", "wrap")), ],
+        says: &[("", Moves("s", "wrap")), ("", NoDrop("s"))],
         denies: &[("", Drops("s"))],
         ..PROGRAM
     },
@@ -1816,6 +1822,11 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "edition2024/scrutinee_temp_taken_chain_1367",
         denies: &[("", NoDrop("later"))],
+        ..PROGRAM
+    },
+    Program {
+        id: "edition2024/shared_name_in_chain_969",
+        says: &[("", NoDrop("w"))],
         ..PROGRAM
     },
     Program {
@@ -2443,6 +2454,11 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "get_mut_param_967",
         says: &[("", Gets("v"))],
+        ..PROGRAM
+    },
+    Program {
+        id: "guard_arm_pairing_row_1441",
+        says: &[("", NoDrop("y"))],
         ..PROGRAM
     },
     Program {
@@ -4854,7 +4870,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "return_in_match_arm",
-        says: &[("", Moves("s", "caller")), ],
+        says: &[("", Moves("s", "caller")), ("", NoDrop("s"))],
         ..PROGRAM
     },
     Program {
@@ -5688,7 +5704,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "trait_default_method_drawn",
-        says: &[("", Gets("n")), ],
+        says: &[("", Gets("n")), ("", NoDrop("n"))],
         ..PROGRAM
     },
     Program {
@@ -5708,6 +5724,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "try_moves_operand",
+        says: &[("", NoDrop("r")), ("", NoDrop("e"))],
         denies: &[("", Copies("r", "")), ("", Drops("r")), ("", Drops("e"))],
         ..PROGRAM
     },

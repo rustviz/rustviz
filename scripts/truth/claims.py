@@ -163,6 +163,12 @@ def fuller(t, v):
     elif t == "Restricted" and "line" in v:
         v.update(during={"Line": v["line"]} if v["line"] else "Open", limits={"NoUse": {"what": None}} if v["limits"] == "NoUse" else {"Read": {"what": None, "copy": False}})
     elif t == "IsReference" and "text" in v["to"]: v["to"] = [v["to"]]
+    elif t == "MovedOut" and "lines" in v:
+        if v["whole"] and not v["may"]: return "PartsMovedOut", {"parts": v["what"], "whole": v["whole"]}
+        if v["whole"]: return "MayLack", {"what": v["whole"], "ways": [{"Parts": [v["what"], v["lines"]]}], "surely": False}
+        if v["may"] or len(v["lines"]) != 1: return "MayLack", {"what": v["what"][0], "ways": [{"MovedOut": {"line": l}} for l in v["lines"] or [None]], "surely": not v["may"]}
+        return t, {"what": v["what"][0], "line": v["lines"][0]}
+    elif t == "ItMovedOut" and "lines" in v: v.update(line=v["lines"][0] if len(v["lines"]) == 1 else None, nothing_dropped=True)
     elif t == "NotMut": v.setdefault("cell", False)
     elif t == "PartDropped": v.setdefault("left", "All")
     elif t == "TemporaryDropped": v.setdefault("rest", False); v.setdefault("when", None)

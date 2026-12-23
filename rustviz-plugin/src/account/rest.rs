@@ -46,9 +46,9 @@ fn lent(c: &Claim) -> bool { matches!(c, Claim::Borrowed { .. } | Claim::Restric
 fn no_use(c: &Claim) -> bool { matches!(c, Claim::Restricted { limits: Limits::NoUse, .. }) }
 fn free(c: &Claim) -> bool { matches!(c, Claim::CanChange { .. } | Claim::NotMut { .. } | Claim::OnlyReads { .. }) }
 /// (That it can't be used, without a borrow beside it.)
-fn gone(text: &Text) -> bool { has(text, no_use) && !has(text, |c| matches!(c, Claim::Borrowed { .. })) || has(text, |c| matches!(c, Claim::Barred { .. } | Claim::NotInScope { .. })) }
+fn gone(text: &Text) -> bool { has(text, no_use) && !has(text, |c| matches!(c, Claim::Borrowed { .. })) || has(text, |c| matches!(c, Claim::Barred { .. } | Claim::NotInScope { .. } | Claim::MovedOut { whole: None, .. })) }
 /// It speaks of the value, not of the path or of a temporary.
-fn says_state(text: &Text) -> bool { gone(text) || has(text, |c| lent(c) || free(c) || matches!(c, Claim::Holds { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::PartsMovedOut { .. })) }
+fn says_state(text: &Text) -> bool { gone(text) || has(text, |c| lent(c) || free(c) || matches!(c, Claim::Holds { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::MovedOut { .. })) }
 
 /// The text says another state than the piece shows. (The same question as in
 /// rustviz-lib/tests/pages.rs, which asks it of the finished page.)

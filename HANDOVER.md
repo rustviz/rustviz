@@ -1,6 +1,6 @@
 # The page's texts: handover
 
-State: the branch that has this file. The closed list of 28 sentences drives every text of a page, in 91 forms on 100 programs that readers had (`tools/forms.py` counts them; 217 before). Rulings and history: `PROGRESS.md` and `inbox/` of run j5923-g1. Which claim is which of the 28: `cp90.artifacts/claims-list.md`.
+State: the branch that has this file. The closed list of 28 sentences drives every text of a page, in 95 forms on 100 programs that readers had (`tools/forms.py` counts them; 217 before). Rulings and history: `PROGRESS.md` and `inbox/` of run j5923-g1. Which claim is which of the 28: `cp90.artifacts/claims-list.md`.
 
 ## How a text is made (`rustviz-plugin/src/account/`)
 | File | Job |
@@ -17,12 +17,12 @@ State: the branch that has this file. The closed list of 28 sentences drives eve
 
 ## Decisions, with their reason
 - **The page tells the checker's view, not what the program computes.** So no passes, values or "this closure changes n when it runs".
-- **A form that hardly ever occurs is not said.** Readers' finds sat in forms that 1 to 5 of 100 programs have. An option of `Claim` that is that rare goes out of the type; the maker says the next plainer sentence that is true, or nothing. Before adding a variant: how many of the 100 programs have it?
+- **A form that hardly ever occurs is not said.** Readers' finds sat in forms that 1 to 5 of 100 programs have. An option of `Claim` that is that rare goes out of the type (unless the maintainer approved it word for word: sentences 4, 5, 22, 24); the maker says the next plainer sentence that is true, or nothing. Before adding a variant: how many of the 100 programs have it?
 - **Words in front only before a value's arrival, the end of a scope, and a loop's last pass** (`make.rs::on_a_way`). The end of a borrow on some ways: "may end here". A call's own borrow, a read: no condition, the line's code does it.
 - **Who has a borrow is told only if it is the same on every way and row beside the line**; else "is borrowed", without a name. On some ways not lent at all: only what one can't do.
 - **A maker that can't say something says nothing** and notes it (`refuse`): lines `refused` in the output of `RV3_ACCOUNT_OUT`.
 - **Borrow sentences come from the loan, never from how the line is written.** "Until it returns" only if rustc has no holder after the call; if nobody can be named, only that it is borrowed.
-- **The triangle decides 21 and 22** (`Mark::falls`): filled "Its String is dropped here.", hollow only "s goes out of scope.", none: nothing.
+- **The triangle decides 21 and 22** (`Mark::falls`): filled "Its String is dropped here.", hollow "If it still has its value, that is dropped here." (of a value that is only partly left: "s goes out of scope."), none: nothing, or where it moved.
 - **A field** says "is dropped with p" and nothing where nothing of it is dropped.
 - **An arrow lies where the value arrives**; if that is another row than the event's, it tells what arrives ("On L13, x gets …", "x keeps the borrow of s from L4").
 

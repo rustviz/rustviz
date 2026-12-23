@@ -163,6 +163,9 @@ pub(crate) enum Claim {
     // ---- a scope ends
     OutOfScope { what: Name },
     ItsDropped { noun: Option<String> },
+    /// On some of the ways that end here: the hollow triangle.
+    DroppedIfThere,
+    ItMovedOut { lines: Vec<usize> },
     /// With the value it is a part of.
     PartDropped { what: Name, whole: Name },
     PartMoves { what: Name, whole: Name },
@@ -170,7 +173,8 @@ pub(crate) enum Claim {
     // ---- a state
     NotInScope { what: Name, line: usize },
     LoopItems,
-    PartsMovedOut { parts: Vec<Name>, whole: Name },
+    /// `lines`: where. `may`: on some of the ways here. `whole`: what these are parts of.
+    MovedOut { what: Vec<Name>, lines: Vec<usize>, may: bool, whole: Option<Name> },
     Borrowed { what: Name, how: How, by: Vec<Name> },
     /// `line`: until there; else only "here".
     Restricted { what: Name, line: Option<usize>, limits: Limits },
@@ -220,6 +224,7 @@ fn is_copy(what: &Name, noun: &Option<String>, copies: bool) -> String {
     match noun { Some(n) => format!("{what} is {}, which {} Copy", article(n), is_or_not(copies)), None => format!("{what}’s type {} Copy", is_or_not(copies)) }
 }
 fn is_or_not(is: bool) -> &'static str { if is { "is" } else { "isn’t" } }
+fn on(lines: &[usize]) -> String { if lines.is_empty() { String::new() } else { format!(" on {}", list(&lines.iter().map(|l| format!("L{l}")).collect::<Vec<_>>(), "or")) } }
 /// "a String", "a value", "its value".
 pub(super) fn some(noun: &Option<String>, without: &str) -> String { noun.as_deref().map_or(without.to_owned(), article) }
 pub(super) fn verb(owns: bool) -> &'static str { if owns { "owns" } else { "holds" } }
@@ -282,13 +287,16 @@ impl Claim {
 
             Claim::OutOfScope { what } => format!("{what} goes out of scope"),
             Claim::ItsDropped { noun } => format!("Its {} is dropped here", noun.as_deref().unwrap_or("value")),
+            Claim::DroppedIfThere => "If it still has its value, that is dropped here".into(),
+            Claim::ItMovedOut { lines } => format!("Its value moved{}, so nothing is dropped here", on(lines)),
             Claim::PartDropped { what, whole } => format!("{what} is dropped with {whole}"),
             Claim::PartMoves { what, whole } => format!("{what} moves with {whole}"),
             Claim::TemporaryDropped { noun } => format!("The temporary {noun} is dropped here"),
 
             Claim::NotInScope { what, line } => format!("{what} isn’t in scope until its let ends on L{line}"),
             Claim::LoopItems => "The loop takes its items from this iterator".into(),
-            Claim::PartsMovedOut { parts, whole } => format!("{} moved, so you can’t use {whole} as a whole", list(parts, "and")),
+            Claim::MovedOut { what, lines, may, whole } => format!("{} {}moved{}, so you can’t use {}", list(what, "and"), if *may { "may have " } else { "" }, on(lines),
+                whole.as_ref().map_or_else(|| list(what, "and"), |w| format!("{w} as a whole"))),
             Claim::Borrowed { what, how, by } => format!("{what} is borrowed {}{}", how.adverb(), if by.is_empty() { String::new() } else { format!(" by {}", list(by, "and")) }),
             Claim::Restricted { what, line, limits } => {
                 let limits = match limits { Limits::NoUse => format!("ou can’t use {what}"), Limits::Read => format!("ou can read {what} but not change or move it") };

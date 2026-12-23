@@ -3019,6 +3019,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "moves_body_in_else_clone_in_if",
+        says: &[("letter@L13-15:line", MayBeGone("letter")), ],
         lines: &[Usable("letter.to", 13, 16), Unusable("letter.body", 13, 16)],
         ..PROGRAM
     },
@@ -3058,7 +3059,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "moves_field_in_branch",
-        says: &[("address:name", MoveType("address")), ("address:name", NotMut("address")), ("person.age:name", CopyType("person.age")), ("person.email@L19-21:line", MayBeGone("person.email"))],
+        says: &[("address:name", MoveType("address")), ("address:name", NotMut("address")), ("person.age:name", CopyType("person.age")), ("person@L19-20:line", MayBeGone("person")), ("person.email@L19-21:line", MayBeGone("person.email"))],
         ..PROGRAM
     },
     Program {

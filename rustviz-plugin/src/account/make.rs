@@ -5,7 +5,7 @@
 //! What a maker can't say stands in the table of refusals, with its reason.
 use super::claim::{By, Caller, Claim, How, Name, Sentence, Text, Then, To as Goal};
 use super::say::Rel;
-use super::ways::{Case, Told, Ways};
+use super::ways::{Case, Content, Ways, Told};
 use super::*;
 use crate::facts::graph_lines::lines::Falls;
 use crate::facts::left::ToDrop;
@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 struct Found<'e> { event: &'e Event<'e>, claims: Vec<Claim> }
 
 /// What becomes of a value where its scope ends: all of it is dropped, a part or perhaps, or nothing.
-enum Falling { All, Part, Nothing }
+enum Falling { All, /** All of it, if it still has its value. */ IfThere, Part, /** It moved, on these lines. */ Moved(Vec<usize>), Nothing }
 
 thread_local! { static REFUSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
 /// The table of what a maker returned nothing for, since the last call.
@@ -119,17 +119,19 @@ impl<'a> Account<'a, '_> {
         // (Whoever comes to the closing brace of its scope leaves it there.)
         let closes = self.scope_rows(p.local).is_some_and(|r| r.1 == line && r.0 < line) || self.always_jumps(p, line);
         let stays = stays && !closes;
-        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => return vec![], Ways::May if closes => (None, false), Ways::All if stays => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) }, Ways::All => (None, false), Ways::On(c) => (Some(c), false),
+        let (when, may) = match self.ways_of(&hits, line) { Ways::Never => (None, false), Ways::May if closes => (None, false), Ways::All if stays => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) }, Ways::All => (None, false), Ways::On(c) => (Some(c), false),
             // (Whoever ends its scope here leaves: the exit on this line, by its name.)
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
-        // (Who still has its value is dropped on every way that comes to this dot.)
-        let may = may && triangle != Some(Falls::Always);
+        // (The triangle in it is of the ways that come to this dot: they end the scope here.)
+        let may = may && matches!(triangle, None | Some(Falls::Never));
         let triangle = triangle.filter(|_| when.is_none());
         if may { refuse(hits[0], "a scope that ends on some ways, and nothing on this line names them"); return vec![]; }
         match self.falls(p, &hits, triangle) {
             // (A number, a reference, a `None`, or it moved before: that its scope ends changes nothing one could do.)
             Falling::Nothing => vec![],
             Falling::Part => vec![Sentence { when, claim: Claim::OutOfScope { what } }],
+            Falling::IfThere => vec![Sentence { when: when.clone(), claim: Claim::OutOfScope { what } }, Sentence { when, claim: Claim::DroppedIfThere }],
+            Falling::Moved(lines) => vec![Sentence { when: when.clone(), claim: Claim::OutOfScope { what } }, Sentence { when, claim: Claim::ItMovedOut { lines } }],
             Falling::All => vec![Sentence { when: when.clone(), claim: Claim::OutOfScope { what } }, Sentence { when, claim: Claim::ItsDropped { noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) } }],
         }
     }
@@ -137,7 +139,7 @@ impl<'a> Account<'a, '_> {
     /// (`triangle`: whether something is, on every way, on some or on none, says the dot's own
     /// sign; what is left of it, and where it went, say the moves.)
     fn falls(&self, p: &PlaceId, hits: &[&Event<'_>], triangle: Option<Falls>) -> Falling {
-        if !self.needs_drop(p) || triangle == Some(Falls::Never) { return Falling::Nothing; }
+        if !self.needs_drop(p) { return Falling::Nothing; }
         let mut left: BTreeSet<ToDrop> = BTreeSet::new();
         // (Where its storage ends, the drop has been.)
         let drops: Vec<&Event<'_>> = hits.iter().copied().filter(|e| matches!(e.ev.fact, Fact::Drop { .. })).collect();
@@ -146,17 +148,23 @@ impl<'a> Account<'a, '_> {
         let has = |d: ToDrop| left.contains(&d);
         // (Of a type parameter only the caller knows whether it needs a drop.)
         let open = self.ty(p).is_some_and(|t| matches!(t.kind(), rustc_middle::ty::TyKind::Param(_) | rustc_middle::ty::TyKind::Alias(..)));
-        if triangle.is_none() && left.iter().all(|d| *d == ToDrop::Nothing) { return Falling::Nothing; }
-        if open || has(ToDrop::Rest) || has(ToDrop::Perhaps) || triangle == Some(Falls::Sometimes) || triangle.is_none() && has(ToDrop::Nothing) { Falling::Part } else { Falling::All }
+        if triangle == Some(Falls::Never) || triangle.is_none() && left.iter().all(|d| *d == ToDrop::Nothing) {
+            // (All of it moved, on every way that comes here. A `None` just holds nothing to drop.)
+            let all: Vec<Content> = hits.iter().filter_map(|e| self.content(p, (e.ev.occurrence.at, None), e.row)).flat_map(|t| t.any().into_iter().cloned().collect::<Vec<_>>()).collect();
+            let on: BTreeSet<usize> = all.iter().filter_map(|c| match c { Content::Moved(r) => self.line(*r), _ => None }).collect();
+            return if !all.is_empty() && all.iter().all(|c| matches!(c, Content::Moved(_))) { Falling::Moved(on.into_iter().collect()) } else { Falling::Nothing };
+        }
+        if open || has(ToDrop::Rest) || has(ToDrop::Perhaps) { Falling::Part } else if triangle == Some(Falls::Sometimes) || triangle.is_none() && has(ToDrop::Nothing) { Falling::IfThere } else { Falling::All }
     }
     /// A field where the scope of its whole ends: only if it is dropped with it.
     fn part_over(&self, c: &PlaceId, name: &Name, whole: Name, hits: &[&Event<'_>], line: usize, triangle: Option<Falls>) -> Text {
         // (What lies behind a reference stays.)
         if self.lies_behind(c, 0) { return vec![]; }
-        match (self.ways_of(hits, line), self.falls(c, hits, triangle)) {
-            (Ways::Never, _) | (_, Falling::Nothing) => { refuse(hits[0], "a field at the closing brace, nothing of it is dropped"); vec![] }
+        let ways = match self.ways_of(hits, line) { Ways::Never => Ways::All, Ways::May if triangle.is_some_and(|t| t != Falls::Never) || self.scope_rows(c.local).is_some_and(|r| r.1 == line) => Ways::All, w => w };
+        match (ways, self.falls(c, hits, triangle)) {
+            (_, Falling::Nothing | Falling::Moved(_)) => { refuse(hits[0], "a field at the closing brace, nothing of it is dropped"); vec![] }
             (Ways::All, Falling::All) => vec![Claim::PartDropped { what: name.clone(), whole }.into()],
-            (Ways::All, Falling::Part) => vec![Claim::OutOfScope { what: whole }.into()],
+            (Ways::All, Falling::Part | Falling::IfThere) => vec![Claim::OutOfScope { what: whole }.into()],
             (Ways::On(c), _) => vec![Sentence { when: Some(c), claim: Claim::OutOfScope { what: whole } }],
             _ => vec![],
         }
@@ -610,7 +618,8 @@ impl<'a> Account<'a, '_> {
         let of = match m.on.as_ref()? {
             End::Returned => return Some(gets(PlaceId::local(RETURN_PLACE))),
             End::Caller => { let c = m.to.as_ref().and_then(End::column)?; let p = self.which(m, c)?; return Some(Claim::Passed { caller, moves: caller == Caller::OfFunction && !self.is_ref(p) && self.needs_drop(p), noun: self.noun(p).unwrap_or_else(|| "value".into()), to: self.column_as(p, self.told(c)) }); }
-            End::Function(f) => f.as_str(),
+            // (A closure in a variable: by that name.)
+            End::Function(f) => f.strip_prefix("closure_").unwrap_or(f),
             // (A value without a name goes on.)
             End::Column(c) if c.label.starts_with('(') => {
                 let noun = |p: &PlaceId| self.noun(p).filter(|n| n != "value");
@@ -665,7 +674,7 @@ impl<'a> Account<'a, '_> {
             return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()];
         }
         if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return vec![Claim::NotBorrowedAfter { of: vec![self.column_as(p, self.told(column))] }.into()]; }
-        let limits = |c: &Claim| matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. } | Claim::PartsMovedOut { .. } | Claim::Barred { .. });
+        let limits = |c: &Claim| matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. } | Claim::MovedOut { .. } | Claim::Barred { .. });
         let differs = above.iter().any(|(l, _)| shown(l) != shown(line));
         // (A long `let` ends here. That the variable gets a value says the arm that made it: here it is what it is.)
         if differs && matches!(shown(line), Some(Shows::All)) && self.let_ends(p.local) == Some(row) { return now.to_vec(); }

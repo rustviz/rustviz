@@ -358,7 +358,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if !own && w.any().into_iter().flatten().any(hits) { continue; }
             }
             // A loop's variable points to one element of what the loop goes over.
-            if self.is_ref(p) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == p.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan)))) && self.can_have_inside(&q, p).0 {
+            if self.is_ref(p) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == p.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan)))) && self.can_have_inside(&q, p).0 && self.has_elements(&q) {
                 w.text = format!("an element of {w}");
             }
             out.push((q, w));
@@ -603,6 +603,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     pub(super) fn root(&self, p: &PlaceId) -> Name {
         Name::of(&PlaceId::local(p.local), self.column_name(p.local).map_or("it".into(), |n| self.told_as(p.local, n)))
+    }
+    /// The lines on which a part of it can have moved out before this point.
+    pub(super) fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
+        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.slips(e.ev.occurrence.at, at, &self.events_of(p.local).filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.occurrence.at != e.ev.occurrence.at && i.ev.place.as_ref().is_some_and(|q| q.contains(e.ev.place.as_ref().unwrap_or(p)))).map(|i| self.point(i.ev)).collect::<Vec<_>>())).filter_map(|e| self.line(self.row_at(e.ev.occurrence.at))).collect::<BTreeSet<_>>().into_iter().collect()
     }
     pub(super) fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<Name> {
         let mut out: Vec<(Name, usize)> = vec![];
@@ -1170,6 +1174,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     pub(super) fn row_at(&self, l: Location) -> usize { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(l).span.source_callsite()).0 }
+    /// It is a collection itself: not an `Rc` or a `Ref` with one somewhere inside.
+    fn has_elements(&self, p: &PlaceId) -> bool {
+        let Some(mut t) = self.ty(p) else { return true };
+        while let Some(to) = t.builtin_deref(true) { t = to; }
+        match t.kind() {
+            TyKind::Array(..) | TyKind::Slice(_) => true,
+            TyKind::Adt(d, _) => { let path = self.tcx.def_path_str(d.did()); ["vec::", "collections::", "hash::map", "hash::set"].iter().any(|w| path.contains(w)) || d.did().is_local() }
+            _ => false,
+        }
+    }
     /// What this reference points to is of the type of the collection's elements.
     fn is_element(&self, p: &PlaceId, of: &PlaceId) -> bool {
         let (Some(to), Some(mut of)) = (self.ty(p).and_then(|t| t.builtin_deref(true)), self.ty(of)) else { return false };
@@ -1234,17 +1248,29 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let init = st.and_then(|st| st.state.get(col)).copied().unwrap_or(Init::Own);
         if init == Init::Departed { return None; }
         let told = self.content(p, spot, row)?;
-        let gone = |c: &Content| match c { Content::Parts(q) => self.parts(q, spot.0), _ => vec![x.clone()] };
         Some(match &told {
             // (Only code that never runs empties it: borrow checking counts that too.)
             Told::One(Content::Has) if matches!(init, Init::Maybe) && st.is_some_and(|st| st.cause.get(col) == Some(&crate::facts::availability::EmptyCause::Imaginary) || st.borrowck_maybe.contains(col)) => Some(vec![Claim::cant_use(x)]),
             Told::One(Content::Has) => None,
-            Told::One(Content::Parts(q)) => Some(vec![Claim::PartsMovedOut { parts: self.parts(q, spot.0), whole: x }]),
-            // (Gone, or perhaps: rustc refuses any use either way. A part is told as such.)
+            Told::One(Content::Empty) => Some(vec![Claim::cant_use(x)]),
+            // Where it went, on every way here or on some.
             _ => {
-                let mut what: Vec<Name> = vec![];
-                for n in told.any().into_iter().filter(|c| **c != Content::Has).flat_map(gone) { if !what.contains(&n) { what.push(n); } }
-                Some(if what.contains(&x) || what.len() > 3 { vec![Claim::cant_use(x)] } else { what.into_iter().map(Claim::cant_use).collect() })
+                let ways = told.any();
+                let mut moved: Vec<usize> = ways.iter().filter_map(|c| match c { Content::Moved(r) => self.line(*r), _ => None }).collect();
+                let whole = ways.iter().any(|c| matches!(c, Content::Moved(_)));
+                let mut parts: Vec<Name> = vec![];
+                for n in ways.iter().filter_map(|c| match c { Content::Parts(q) => Some(self.parts(q, spot.0)), _ => None }).flatten() { if !parts.contains(&n) { parts.push(n); } }
+                if !parts.is_empty() { moved.extend(self.left_on(p, spot.0)); }
+                moved.sort_unstable();
+                moved.dedup();
+                // (Of a part it is told only if that is so on every way: not one part here, another one there.)
+                let same = |c: &Content| matches!(c, Content::Parts(q) if self.parts(q, spot.0).len() == parts.len());
+                Some(vec![match () {
+                    _ if whole => Claim::MovedOut { what: vec![x], lines: moved, may: !ways.iter().all(|c| matches!(c, Content::Moved(_))), whole: None },
+                    _ if !parts.is_empty() => Claim::MovedOut { what: parts.clone(), lines: moved, may: !ways.iter().all(|c| same(c)), whole: Some(x) },
+                    // (No value yet, or not on every way.)
+                    _ => Claim::cant_use(x),
+                }])
             }
         })
     }
@@ -1493,6 +1519,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             match seen.shows {
                 // (Behind a reference that has one there is always a value: whatever the piece shows.)
                 Some(Shows::NoValue) if p.projection.contains(&EndProjection::Deref) => return self.plain(p, x),
+                // (The piece is drawn as empty, and on every way here it has its value: then what it is.)
+                Some(Shows::NoValue) if matches!(self.content(p, spot, row), Some(Told::One(Content::Has))) => return self.plain(p, x),
                 Some(Shows::NoValue) => return Some(vec![Claim::cant_use(x)]),
                 Some(Shows::Partly) => return Some(vec![Claim::cant_use(x)]),
                 _ => {}

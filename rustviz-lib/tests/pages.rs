@@ -146,7 +146,9 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let drops = facts::holds(said, &Fact::Drops(""));
         // (An emptied Box is freed on one way: its text says what is left.)
         let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
-            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns", "OutOfScope", "Is"].contains(&k.as_str()));
+            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns", "OutOfScope", "Is",
+                // (Whether the old value was still there at a new one: only the triangle says perhaps.)
+                "GetsNew", "Gets", "GetsResult", "Changes", "ChangesThrough", "BorrowMade"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
         // (One answer for both: the text's words for a value that may be gone, against the
         // triangle. "If anything is left of it" is only careful.)

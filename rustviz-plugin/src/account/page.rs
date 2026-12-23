@@ -271,7 +271,7 @@ impl Account<'_, '_> {
         // Further down the same line a part of the value can point elsewhere, or be gone: then only what
         // it is holds on all of it. (Not while its `let` runs: that says until when.)
         if m.kind == MarkKind::Bracket || matches!(claims[..], [Claim::NotInScope { .. }]) { return text(Some(claims)); }
-        let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::PartsMovedOut { .. }));
+        let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::MovedOut { .. }));
         let same = !points(&claims) || self.points.range(line + 1..end).all(|(r, l)| {
             // (Only on the line's own way.)
             let Some(at) = l.last().filter(|l| at.is_some_and(|s| self.reaches_always(s.1.map_or(s.0, |b| b.start_location()), &[(**l, None)]))).and_then(|l| self.next_of((*l, None)).first().copied()) else { return true };
@@ -279,7 +279,7 @@ impl Account<'_, '_> {
             !self.events_of(p.local).any(|e| e.row == *r) || self.state(state, p, name, *r, Some((at, None)), end).is_none_or(|t| t == claims || !points(&t))
         });
         if same { return text(Some(claims)); }
-        if claims.iter().any(|c| matches!(c, Claim::PartsMovedOut { .. })) { return text(Some(vec![Claim::cant_use(self.column_as(p, name))])); }
+        if claims.iter().any(|c| matches!(c, Claim::MovedOut { .. })) { return text(Some(claims)); }
         text(self.plain(p, self.column_as(p, name)))
     }
 
@@ -309,7 +309,7 @@ impl Account<'_, '_> {
             // (On the ways on which its variable gets it.)
             let to = m.to.as_ref().and_then(End::column).and_then(|c| self.which(m, c)).map(|p| p.local);
             let hits: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && to.is_some() && e.ev.place.as_ref().map(|p| p.local) == to).collect();
-            let when = match self.ways_of(&hits, line) { super::ways::Ways::On(c) if !hits.is_empty() => Some(c), _ => None };
+            let when = match self.ways_of(&hits, line) { super::ways::Ways::On(c) if !hits.is_empty() && c.words() != "In this arm, " => Some(c), _ => None };
             return vec![super::claim::Sentence { when, claim }];
         }
         // (`return Err(format!(…))`: what is made for it on this line; and a `?` gives it only where it returns early.)

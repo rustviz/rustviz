@@ -218,7 +218,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Lent(x, how) => s.kind == "Borrowed" && s.has("what", x) && s.how(how) || s.kind == "Restricted" && s.has("what", x) && matches!(how, Either),
         NoUse(x) => match s.kind {
             "Restricted" => s.has("what", x) && s.variant("limits") == "NoUse" || s.has("limits", x) && s.variant("limits") == "NoUse",
-            "CantUseAfter" | "CantUse" | "MovedOut" | "MayLack" | "NoValue" | "DeadCodeCounts" | "Barred" | "NotInScope" => s.has("what", x),
+            "MovedOut" => s.has("what", x) || s.has("whole", x),
+            "CantUseAfter" | "CantUse" | "MayLack" | "NoValue" | "DeadCodeCounts" | "Barred" | "NotInScope" => s.has("what", x),
             "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
             // (What a move means for its source, or for the whole it is a part of.)
             "Moves" => s.has("what", x) || { let mut all = vec![]; names(&s.of["what"], &mut all); all.iter().any(|n| n.starts_with(&format!("{x}."))) },
@@ -287,7 +288,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         },
         MayDrop(x) => match s.kind {
             // (Its scope ends, and it isn't said that anything is dropped: the hollow triangle says perhaps.)
-            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().any(|n| n.kind == "ItsDropped"),
+            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().any(|n| matches!(n.kind, "ItsDropped" | "ItMovedOut")),
             "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "RestDropped" => about(i, x),
             "IfScopeEnds" => s.has("what", x),
             "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
@@ -308,7 +309,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         },
         Scope(x) => matches!(s.kind, "OutOfScope" | "IfScopeEnds" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),
         Gone(x) => match s.kind {
-            "MovedOut" | "PartMovedBefore" => s.has("what", x),
+            "MovedOut" => s.of["may"] != true && (s.has("what", x) || s.has("whole", x)),
+            "PartMovedBefore" => s.has("what", x),
             "LeftDropped" => s.has("moved", x),
             "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
             "MovedBefore" => s.has("moved", x) || about(i, x),
@@ -318,7 +320,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "Restricted" => gone(s, x),
             _ => false,
         },
-        MayBeGone(x) => gone(s, x) || s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
+        MayBeGone(x) => gone(s, x) || s.kind == "MovedOut" && s.of["may"] == true && (s.has("what", x) || s.has("whole", x)) || s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
         StillUsable(x) => s.kind == "StillUsable" && s.has("what", x),
         CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
         MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "LetMoves") && s.has("what", x),
