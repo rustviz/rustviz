@@ -1,22 +1,27 @@
-//! Trial (j5923): one ordered account per path, every text a slice of it.
-//! `RV3_ACCOUNT=1` writes the trial's text of each mark beside today's into
-//! the file `RV3_ACCOUNT_OUT`. The figure itself isn't changed.
+//! The texts of a page: one ordered account per path, every text a slice of it.
+//! `RV3_ACCOUNT_OUT=FILE` writes each mark's text, its claims as data, and what
+//! no sentence could be made for, with the reason.
 //!
-//! `paths`: which test an event depends on, and how that test is named.
-//! `index`: what the questions look up, once per function.
-//! `keepers`: who keeps a loan alive, and until when, from the borrow checker.
-//! `place`: an exact place, and the one function that names it.
-//! `points`: what a reference points to, from the MIR.
-//! `ways`: a question about the graph, answered with the paths it holds on.
-//! `say`: what there is to say about an event or a state, as claims.
+//! A text is made in this order:
+//! `page`: joins the drawing's marks to rustc's events and asks for each text.
+//! `make`: the makers, one for each sentence of the closed list (docs in `claim`).
+//! `ways`: on which of the ways through a mark it holds: the words in front,
+//! made here only. Also: a question about the graph, with the paths it holds on.
 //! `claim`: a sentence as a value, and the one place that words it.
-//! `closures`: what a closure's body does, told on the variables around it.
-//! `brief`: the claims in fewer words.
-//! `arrows`: arrows and call signs without an event of their own.
-//! `rest`: the plainest sentence for what is left.
-//! `meets`: a dot at which only the line changes. `notes`: what a page says of itself.
-//! `names`: what the name at the head of a line says.
-//! `page`: joins marks to events and writes the page.
+//!
+//! What they ask:
+//! `say`: the parts of a sentence about a borrow or a state of a line.
+//! `loans`: which calls get a borrow, and who has it when they are over.
+//! `keepers`: who keeps a loan alive, and until when, from the borrow checker.
+//! `points`: what a reference points to, from the MIR.
+//! `paths`: which test an event depends on, and how that test is named.
+//! `place`: an exact place, and the one function that names it.
+//! `index`: what the questions look up, once per function.
+//!
+//! What comes after:
+//! `meets`: dots at which only the line changes. `rest`: a line's text has to
+//! say what the line shows. `scope`: what is left out. `shared`: marks on one
+//! spot. `names`: a variable's name. `notes`: what a page says of itself.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_index::bit_set::DenseBitSet;
 use rustc_middle::mir::{BasicBlock, Body, Location};
