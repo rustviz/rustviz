@@ -572,4 +572,195 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Unusable("s", 24, 26), Unusable("s", 31, 33), Unusable("s", 38, 41), Usable("s", 41, 43), Unusable("s", 47, 50), Unusable("s", 56, 58), Usable("s", 58, 60), ReadOnly("r", 38, 41)],
         ..PROGRAM
     },
+    // The Vec or the Option keeps the reference it is given, and with it the
+    // mutable borrow. The lender can't be used until the holder's last use.
+    Program {
+        id: "downgraded_ref_into_holder_1570",
+        must_contain: &[("s@L13:dot", " mutabl"), ("s@L15:dot", "ends"), ("s1@L23:dot", "ends"), ("s2@L30:dot", "ends"), ("s3@L36:dot", " mutabl"), ("s3@L38:dot", "ends"), ("s4@L45:dot", "ends"), ("s5@L53:dot", "ends")],
+        must_not_contain: &[("s@L13:dot", "immutabl"), ("s4@L43:dot", "immutabl"), ("s@L13:dot", "moves")],
+        lines: &[Unusable("s", 13, 15), Unusable("s1", 21, 23), Unusable("s2", 28, 30), Unusable("s3", 36, 38), Unusable("s4", 43, 45), Unusable("s5", 51, 53), Usable("s", 15, 16), Usable("s5", 53, 54)],
+        ..PROGRAM
+    },
+    // m's borrow of s2 is over after L13, and r3 isn't used, so its borrow is over
+    // at once. r is a copy of r0, an immutable reference, but s can't be used until
+    // r0's last use. v moves into the loop when it is empty.
+    Program {
+        id: "downgraded_ref_unused_end_1571",
+        must_contain: &[("s2@L13:dot", "ends"), ("s2@L14:dot", " mutabl"), ("s2@L17:dot", "ends"), ("s@L23:dot", " mutabl"), ("v@L25:dot", "move"), ("s@L28:dot", "ends")],
+        must_not_contain: &[("r0@L26:dot", "moves"), ("s2@L14:dot", "moves"), ("s2@L14:dot", "immutabl")],
+        lines: &[Unusable("s2", 11, 12), Usable("s2", 14, 15), Usable("s2", 18, 19), Unusable("s", 23, 24), Unusable("s", 25, 26), Usable("s", 28, 29), Unusable("v", 28, 29)],
+        ..PROGRAM
+    },
+    // On this one line s gets a String, lends it to show, and is dropped at the end
+    // of the block.
+    Program {
+        id: "drop_and_call_one_dot",
+        must_contain: &[("s@L7:dot", "borrow"), ("s@L7:dot", "dropped"), ("s@L7:dot", "String")],
+        must_not_contain: &[("s@L7:dot", "moves"), ("s@L7:dot", " mutabl")],
+        lines: &[Notch("s", 7)],
+        ..PROGRAM
+    },
+    // x is dropped by drop if consume is true, so the write to x on L19, L30, L45
+    // and L59 drops an old String only if x still has one. s on L68 has a String
+    // only if c is true. Each part that was moved out isn't dropped again.
+    Program {
+        id: "drop_exit_sites_1904",
+        must_contain: &[("x@L16:dot", "drop"), ("replacement@L19:dot", "move"), ("x@L19:dot", "drop"), ("x@L30:dot", "drop"), ("x@L45:dot", "drop"), ("x@L59:dot", "drop"), ("s@L68:dot", "drop"), ("s@L90:dot", "drop"), ("p.b@L107:dot", "dropped"), ("p.taken@L118:dot", "drop")],
+        must_not_contain: &[("x@L19:dot", "The old one is dropped"), ("p.taken@L119:dot", "String is dropped"), ("w@L89:dot", "w moves")],
+        lines: &[Unusable("x", 17, 19), Usable("x", 19, 20), Unusable("x", 28, 30), Unusable("x", 41, 42), Unusable("x", 44, 45), Unusable("s", 67, 68), Unusable("s", 75, 76), Usable("s", 76, 78), Unusable("w.e", 89, 91), Unusable("p.taken", 118, 119), NoNotch("p", 119)],
+        ..PROGRAM
+    },
+    // The String in maybe moves out only when maybe is Some and take is true, so
+    // maybe can't be used after the match, and what it still holds is dropped at the
+    // end or at the `?`. In known_some the String surely moves or never was there.
+    Program {
+        id: "drop_flag_payload_1904",
+        must_contain: &[("value@L3:dot", "drop"), ("maybe@L6:dot", "drop"), ("maybe@L9:dot", "mov"), ("value@L10:dot", "drop"), ("maybe@L18:dot", "drop"), ("maybe@L20:dot", "drop")],
+        must_not_contain: &[("maybe@L11:dot", "Its resource is dropped"), ("take@L3:dot", "moves"), ("result@L18:dot", "moves")],
+        lines: &[Unusable("maybe", 5, 6), Unusable("maybe", 9, 11), Unusable("maybe", 17, 20), Usable("take", 5, 6), Usable("result", 13, 20), Usable("value", 9, 10), NoNotch("maybe", 11)],
+        ..PROGRAM
+    },
+    // (The page leaves the helper out, so its L7 is `drop(p.a)`.) p.a is dropped on
+    // L7. exit on L8 ends the program and drops nothing, so p.b never is.
+    Program {
+        id: "drop_hidden_exit_1904",
+        must_contain: &[("p.a@L7:dot", "drop")],
+        must_not_contain: &[("p@L8:dot", "dropped"), ("p@L8:dot", "moves"), ("p@L7:dot", "p.b moves")],
+        lines: &[Usable("p.a", 6, 7), Unusable("p.a", 7, 8), NoNotch("p", 8)],
+        ..PROGRAM
+    },
+    // s is dropped by drop on L16 if consume is true, and L18 drops an old String
+    // only otherwise. p.taken moves out on both paths of struct_scope_end, and gets
+    // a new Guard on one. p.kept is never moved.
+    Program {
+        id: "drop_paths_1904",
+        must_contain: &[("s@L16:dot", "drop"), ("s@L18:dot", "drop"), ("p.taken@L29:dot", "drop"), ("p.taken@L32:dot", "drop"), ("p.kept@L34:dot", "dropped"), ("p.kept@L41:dot", "dropped"), ("p.taken@L43:dot", "drop"), ("p@L44:dot", "dropped")],
+        must_not_contain: &[("s@L18:dot", "The old one is dropped"), ("p.taken@L30:dot", "The old one is dropped"), ("p.taken@L43:dot", "The old one is dropped")],
+        lines: &[Unusable("s", 17, 18), Usable("s", 18, 19), Unusable("p.taken", 33, 34), Unusable("p.taken", 39, 41), Unusable("p.taken", 42, 43), Usable("p.taken", 43, 44), Usable("p.kept", 27, 34), Usable("p.kept", 36, 44)],
+        ..PROGRAM
+    },
+    // L15 gives h a new Holder. The old one is dropped, which may still read first,
+    // and then first's borrow is over. second stays borrowed until h is dropped.
+    Program {
+        id: "drop_reads_replaced_reference",
+        must_contain: &[("first@L14:dot", "borrow"), ("first@L15:dot", "ends"), ("second@L15:dot", "borrow"), ("h@L15:dot", "drop"), ("h@L17:dot", "dropped"), ("second@L17:dot", "ends")],
+        must_not_contain: &[("first@L14:dot", "moves"), ("first@L14:dot", "ends"), ("second@L15:dot", "ends")],
+        lines: &[ReadOnly("first", 14, 15), Usable("first", 15, 17), ReadOnly("second", 15, 17), Notch("h", 15), Notch("h", 17), Usable("h", 14, 17)],
+        ..PROGRAM
+    },
+    // dd borrows gd, the reference itself, and dw borrows gw2. What they point to
+    // stays borrowed as well, until the last use of dd and dw.
+    Program {
+        id: "dyn_unsize_ref_var_947",
+        must_contain: &[("k@L10:dot", "immutabl"), ("gd@L11:dot", "borrow"), ("gd@L12:dot", "end"), ("k@L12:dot", "ends"), ("gw2@L18:dot", "borrow"), ("w@L19:dot", "ends"), ("gw2@L19:dot", "end"), ("k2@L26:dot", "borrow")],
+        must_not_contain: &[("gd@L11:dot", "moves"), ("gw2@L18:dot", "moves"), ("gd@L11:dot", " mutabl")],
+        lines: &[ReadOnly("k", 10, 12), Usable("k", 12, 13), ReadOnly("gd", 11, 12), Unusable("w", 17, 19), Unusable("gw2", 18, 19), Usable("w", 19, 20), ReadOnly("k2", 26, 27)],
+        ..PROGRAM
+    },
+    // keys holds string slices of the Strings in lines, so lines stays borrowed
+    // until keys's last use on L9. A slice gets into keys at push, not at
+    // split_once.
+    Program {
+        id: "e2_if_let_split_once",
+        must_contain: &[("lines@L4:dot", "immutabl"), ("keys@L6:dot", "borrow"), ("lines@L9:dot", "ends"), ("lines@L10:dot", "dropped")],
+        must_not_contain: &[("line@L5:dot", "moves"), ("lines@L4:dot", "moves"), ("lines@L4:dot", " mutabl")],
+        absent_marks: &["line>keys@L5:arrow"],
+        lines: &[ReadOnly("lines", 4, 9), Usable("lines", 9, 10), Usable("keys", 3, 10), Notch("lines", 10), Notch("keys", 10)],
+        ..PROGRAM
+    },
+    // Each `return` gives one part to the caller, and the other parts are dropped
+    // there, also behind a Box and in the loop. At the end of the function only
+    // what is still there is dropped.
+    Program {
+        id: "early_return_field_1141",
+        must_contain: &[("p.name@L9:dot", "move"), ("p.bio@L9:dot", "dropped"), ("p.bio@L10:dot", "move"), ("p.name@L11:dot", "dropped"), ("q.bio@L16:dot", "dropped"), ("t.1@L24:dot", "dropped"), ("o.inner.tag@L30:dot", "dropped"), ("o.note@L30:dot", "dropped"), ("w.bio@L36:dot", "dropped"), ("e.bio@L43:dot", "dropped"), ("b.bio@L50:dot", "dropped"), ("l.bio@L64:dot", "dropped")],
+        must_not_contain: &[("o.note@L30:dot", "moves"), ("w.bio@L36:dot", "moves"), ("p.name@L11:dot", "moves")],
+        lines: &[Unusable("p.bio", 10, 11), Usable("p.name", 10, 11), Usable("w", 36, 38), Usable("t.0", 25, 26), Usable("e", 44, 46), Usable("r", 65, 67), Notch("r", 67), Unusable("o.note", 31, 32)],
+        ..PROGRAM
+    },
+    // A borrow of a field of an element, or of a field in the Box, borrows people
+    // or b until the reference's last use. push and grow borrow for the call only.
+    Program {
+        id: "element_box_field_borrow_1176",
+        must_contain: &[("people@L5:dot", " mutabl"), ("people@L6:dot", "ends"), ("people@L7:dot", " mutabl"), ("people@L8:dot", "immutabl"), ("people@L9:dot", "ends"), ("b>a@L13:arrow", " mutabl"), ("b@L14:dot", "ends"), ("v@L19:dot", " mutabl"), ("v@L20:dot", "ends")],
+        must_not_contain: &[("people@L5:dot", "immutabl"), ("people@L10:dot", "people moves"), ("b@L16:dot", "b moves")],
+        lines: &[Unusable("people", 5, 6), Usable("people", 6, 8), ReadOnly("people", 8, 9), Usable("people", 9, 22), Unusable("b", 13, 14), Usable("b", 14, 22), Unusable("v", 19, 20), Usable("v", 20, 22)],
+        ..PROGRAM
+    },
+    // A write to an element changes the Vec or the array in place, which stays
+    // usable. a holds numbers, so nothing is dropped there.
+    Program {
+        id: "element_write_in_arm",
+        must_contain: &[("v@L10:dot", " mutabl"), ("v@L12:dot", " mutabl"), ("w@L21:dot", " mutabl"), ("w@L23:dot", " mutabl"), ("u@L29:dot", " mutabl"), ("v@L34:dot", "dropped"), ("w@L34:dot", "dropped")],
+        must_not_contain: &[("a@L16:dot", "dropped"), ("v@L10:dot", "dropped"), ("w@L21:dot", "w is dropped")],
+        lines: &[Usable("v", 13, 34), Usable("a", 14, 34), Usable("w", 24, 34), Usable("u", 32, 34), Usable("c", 8, 34), Notch("w", 34), NoNotch("a", 34)],
+        ..PROGRAM
+    },
+    // s moves in the first and the last branch and is only borrowed in the middle
+    // one, so it can't be used after the chain. The second `if` belongs to the
+    // first one's `else`.
+    Program {
+        id: "else_if_chain",
+        must_contain: &[("s@L10:dot", "move"), ("s@L12:dot", "borrow"), ("s@L14:dot", "move"), ("s@L16:dot", "drop")],
+        must_not_contain: &[("s@L12:dot", "moves"), ("n@L11:dot", "moves"), ("s@L16:dot", "Its resource is dropped.")],
+        lines: &[Usable("s", 8, 9), Unusable("s", 15, 16), Usable("n", 7, 16), OtherLane("s", 10, 12), OtherLane("s", 12, 14), OtherLane("s", 10, 14)],
+        ..PROGRAM
+    },
+    // Every other branch returns and drops s there. Only the branch that moved s
+    // goes on, so nothing is dropped at the end, and s can't be used there.
+    Program {
+        id: "else_if_chain_diverges",
+        must_contain: &[("s@L8:dot", "move"), ("s@L9:dot", "borrow"), ("s@L10:dot", "dropped"), ("s@L12:dot", "dropped"), ("s@L21:dot", "move"), ("s@L24:dot", "dropped"), ("s@L25:dot", "dropped")],
+        must_not_contain: &[("s@L15:dot", "Its resource is dropped"), ("s@L29:dot", "Its resource is dropped"), ("s@L15:dot", "dropped here only")],
+        lines: &[Unusable("s", 13, 15), Unusable("s", 27, 29), NoNotch("s", 15), NoNotch("s", 29), Notch("s", 10), Notch("s", 12), Notch("s", 24), Usable("n", 18, 29)],
+        ..PROGRAM
+    },
+    // r's last use is in the condition `look(r)`, so e stays borrowed on the way to
+    // it. On a path that skips the condition the borrow is over at the branch.
+    Program {
+        id: "else_if_condition_row_1380",
+        must_contain: &[("e@L9:dot", "immutabl"), ("e@L10:dot", "ends"), ("e@L11:dot", "ends"), ("r@L11:dot", "borrow"), ("e@L19:dot", "ends"), ("e@L20:dot", "ends"), ("e@L30:dot", "ends"), ("e@L40:dot", "ends"), ("e@L43:dot", "ends")],
+        must_not_contain: &[("r@L11:dot", "moves"), ("e@L15:dot", "dropped"), ("e@L9:dot", " mutabl")],
+        lines: &[ReadOnly("e", 9, 10), ReadOnly("r", 10, 11), Usable("e", 13, 15), Usable("e", 22, 24), Usable("e", 32, 34), ReadOnly("e", 38, 39), Usable("e", 43, 45)],
+        ..PROGRAM
+    },
+    // In each function but the last, the reference isn't used after the branches,
+    // so its borrow of e is over on every path before the join. In still_live it
+    // is used on L95. The i32 in o is copied.
+    Program {
+        id: "edition2024/else_if_ended_borrow_join_1326",
+        must_contain: &[("e@L12:dot", " mutabl"), ("e@L13:dot", "ends"), ("o>x@L15:arrow", "x"), ("e@L27:dot", "ends"), ("e@L30:dot", "ends"), ("e@L32:dot", "ends"), ("e@L41:dot", "ends"), ("e@L59:dot", "ends"), ("e@L61:dot", "ends"), ("e@L72:dot", "ends"), ("e@L76:dot", "ends"), ("e@L95:dot", "ends")],
+        must_not_contain: &[("o@L15:dot", "moves"), ("e@L40:dot", " mutabl"), ("e@L95:dot", "moves")],
+        lines: &[Unusable("e", 12, 13), Usable("e", 19, 21), Usable("e", 33, 35), ReadOnly("e", 40, 41), Usable("e", 47, 49), Usable("e", 64, 66), Usable("e", 79, 81), Unusable("e", 87, 95), Usable("e", 95, 96)],
+        ..PROGRAM
+    },
+    // The second holder gets a copy of the first one's reference, so the lender
+    // stays borrowed until the second holder's last use. After the branches the
+    // borrow is over on every path.
+    Program {
+        id: "else_if_holder_copy_1421",
+        must_contain: &[("s@L12:dot", "borrow"), ("s@L15:dot", "ends"), ("s@L16:dot", "ends"), ("t@L26:dot", "ends"), ("u@L37:dot", "ends"), ("v@L46:dot", "ends"), ("v@L47:dot", "ends")],
+        must_not_contain: &[("s@L12:dot", "moves"), ("h.r@L15:dot", "moves"), ("g.r@L25:dot", "moves")],
+        lines: &[ReadOnly("s", 12, 13), ReadOnly("s", 14, 15), Usable("s", 17, 18), ReadOnly("t", 25, 26), Usable("t", 28, 29), Usable("v", 47, 48), Usable("h2", 15, 16), Usable("u", 39, 40)],
+        ..PROGRAM
+    },
+    // After the first chain x, y and z may each be borrowed by c. A String that
+    // moves in some branches can't be used after the chain. In returns only the
+    // path that moves s on L99 reaches the end.
+    Program {
+        id: "else_if_join_1294",
+        must_contain: &[("x@L17:dot", "immutabl"), ("y@L19:dot", "borrow"), ("z@L21:dot", "borrow"), ("s@L41:dot", "move"), ("s@L48:dot", "move"), ("a@L60:dot", "move"), ("b@L62:dot", "move"), ("c@L64:dot", "move"), ("s@L73:dot", "move"), ("s@L93:dot", "move"), ("s@L97:dot", "dropped"), ("v@L80:dot", "move")],
+        must_not_contain: &[("s@L39:dot", "moves"), ("s@L100:dot", "Its resource is dropped"), ("x@L28:dot", "dropped")],
+        lines: &[ReadOnly("x", 24, 27), ReadOnly("y", 24, 27), ReadOnly("z", 24, 27), Usable("x", 27, 28), Unusable("s", 42, 44), ReadOnly("t", 42, 43), Unusable("s", 53, 54), Unusable("a", 65, 67), Unusable("c", 65, 67), Usable("x", 65, 67), Unusable("s", 76, 77), Usable("s", 88, 89)],
+        ..PROGRAM
+    },
+    // x and y are copies of the numbers inside a and b, and each exists only in its
+    // own branch. Nothing is moved or dropped.
+    Program {
+        id: "else_if_let_binding",
+        must_contain: &[("a>x@L4:arrow", "x"), ("b>y@L6:arrow", "y")],
+        must_not_contain: &[("a@L4:dot", "moves"), ("b@L6:dot", "moves"), ("y@L8:dot", "dropped")],
+        lines: &[Usable("a", 2, 9), Usable("b", 3, 9), Usable("x", 4, 5), Usable("y", 6, 8), NoNotch("y", 8)],
+        ..PROGRAM
+    },
 ];
