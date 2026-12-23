@@ -92,7 +92,10 @@ impl Account<'_, '_> {
         }
         if m.without.contains(&Without::ScopeEnds) && !self.needs_drop(p) {
             let what = self.column_as(p, self.told(column));
-            return Some(vec![if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } }.into()]);
+            let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
+            // (A `continue` or `return` leaves the scope; the other paths stay in it.)
+            let when = m.without.contains(&Without::PathEnds).then(|| Case("On this path, ".into()));
+            return Some(vec![Sentence { when, claim }]);
         }
         if !m.events.is_empty() { return None; }
         if m.without.contains(&Without::GuardReads) { return Some(vec![Claim::GuardReads { what: self.column_as(p, self.told(column)) }.into()]); }
@@ -106,8 +109,10 @@ impl Account<'_, '_> {
         // (Another path's line may go on past this row.)
         let ends = below.is_empty() || !m.path.on.is_empty() && !m.path.on.iter().any(|c| c.row == row);
         if ends && (m.without.contains(&Without::NeverReturns) || self.never_goes_on(m, row)) { return Some(vec![Claim::PathEnds.into()]); }
-        // (The storage of a parameter ends with the function, not at a statement.)
-        if ends && given || m.without.contains(&Without::PathEnds) && !self.needs_drop(p) {
+        // (The storage of a parameter ends with the function, not at a statement.
+        // Its line can end before that, where nothing needs it any more.)
+        let last = { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 };
+        if ends && given && row == last || m.without.contains(&Without::PathEnds) && !self.needs_drop(p) {
             let what = self.column_as(p, self.told(column));
             let whole = self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?);
             return Some(if p.projection.is_empty() { vec![Claim::OutOfScope { what, drops: Drops::Nothing }.into()] }
@@ -120,13 +125,20 @@ impl Account<'_, '_> {
         // The value isn't needed on the way on, or its scope ends there.
         if ends { return self.line_ends(m, p, self.told(column)); }
         let plain = |t: &Text| t.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect::<Text>();
+        // Paths that meet or part and show the same: nothing differs for the value.
+        let shown = |l: &Mark| l.state.map(|s| s.shows);
+        let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
+        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return None; }
         if below.len() > 1 {
-            let skips = below.iter().filter_map(|(_, t)| match &t[..] { [Sentence { claim: Claim::Skips { from, to, .. }, .. }] => Some(Claim::OneSkips { from: *from, to: *to }), _ => None });
-            return Some(std::iter::once(Claim::PathsPart).chain(skips).map(Sentence::from).collect());
+            let one = Some(Case("On one of them, ".into()));
+            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
+                Claim::Skips { from, to, .. } => Claim::OneSkips { from, to }.into(),
+                claim => Sentence { when: one.clone(), claim },
+            });
+            return Some(std::iter::once(Claim::PathsPart.into()).chain(said).collect());
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
-        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| t == now) { return None; }
         let line = self.line(row)?;

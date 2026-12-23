@@ -16,10 +16,12 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if let Some(claim) = a.result(m) { texts[n] = vec![claim.into()]; continue; }
         // The dot at one end speaks of the other end.
         let ends = [m.on.as_ref(), m.to.as_ref()].map(|e| e.and_then(End::column));
-        let other = match (&m.to, ends) { (Some(End::Caller), _) => Other::Caller, (_, [Some(_), Some(to)]) => Other::Column(to.label.as_str()), _ => Other::Any };
+        let to = ends[1].and_then(|c| Some(a.column_as(c.places.first()?, a.told(c)).text));
+        let other = match (&m.to, &to) { (Some(End::Caller), _) => Other::Caller, (_, Some(to)) if ends[0].is_some() => Other::Column(to), _ => Other::Any };
         let at_an_end = |i: &usize| marks[*i].kind == MarkKind::Dot && marks[*i].rows.is_some_and(|r| r.0 == row || r.0 == last) && ends.iter().flatten().any(|e| marks[*i].column() == Some(e));
-        let said: Vec<Text> = (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim)).cloned().collect()).collect();
-        texts[n] = said.into_iter().find(|t: &Text| !t.is_empty()).unwrap_or_default();
+        let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
+        let said = said(&other).or_else(|| said(&Other::Any)).unwrap_or_default();
+        texts[n] = said;
     }
 }
 
@@ -30,7 +32,8 @@ impl Other<'_> {
             Other::Caller => matches!(claim, Claim::CallerGetsFrom { .. } | Claim::CallerGetsRef { .. } | Claim::CallerGetsResult { .. } | Claim::ResultBorrows { .. } | Claim::ResultInto { .. }
                 | Claim::CopiedToCaller { .. } | Claim::CopiedToCallerBorrowed { .. } | Claim::ResultGoesOn { .. } | Claim::ForResult { .. } | Claim::IfReturned { .. } | Claim::Moves { to: super::claim::To::Caller | super::claim::To::ValueForCaller, .. }),
             Other::Column(name) => serde_json::to_value(claim).is_ok_and(|v| names(&v, name)),
-            Other::Any => matches!(claim, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::Reads { .. }),
+            Other::Any => matches!(claim, Claim::BorrowMade { .. } | Claim::LoopKeeps { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::Reads { .. }
+                | Claim::ForResult { .. } | Claim::ResultBorrows { .. } | Claim::ResultInto { .. } | Claim::CallerGetsFrom { .. } | Claim::GoesAlong { .. } | Claim::Changes { .. }),
         }
     }
 }

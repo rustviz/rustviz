@@ -8,9 +8,17 @@ fn needs_text(m: &Mark) -> bool {
     matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::StopBar | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Static)
 }
 
+/// A fork or a join of the paths at which nothing differs for the variable: it
+/// may stay silent. (Not if its line shows something else from there on.)
+fn only_paths(marks: &Marks, m: &Mark) -> bool {
+    let Some((row, _)) = m.rows.filter(|_| m.kind == MarkKind::Dot && m.events.is_empty() && m.without.is_empty()) else { return false };
+    let mut shows = marks.list.iter().filter(|l| matches!(l.kind, MarkKind::Line { .. }) && l.body == m.body && l.column() == m.column() && l.rows.is_some_and(|r| r.0 == row || r.1 == row)).map(|l| l.state.map(|s| s.shows));
+    shows.next().is_some_and(|first| shows.all(|s| s == first))
+}
+
 /// The warning of a page with marks that have no text.
 pub(crate) fn warning(marks: &Marks, texts: &Texts) -> Option<String> {
-    let silent: Vec<&Mark> = marks.list.iter().zip(&texts.of).filter(|(m, t)| needs_text(m) && t.is_empty()).map(|(m, _)| m).collect();
+    let silent: Vec<&Mark> = marks.list.iter().zip(&texts.of).filter(|(m, t)| needs_text(m) && t.is_empty() && !only_paths(marks, m)).map(|(m, _)| m).collect();
     if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for m in &silent { eprintln!("ACCOUNT silent {:?} {:?} on {:?} to {:?} state {:?} path {:?} events {:?} without {:?}", m.kind, m.rows, m.on, m.to, m.state, m.path, m.events, m.without); } }
     let mut lines: Vec<usize> = silent.iter().filter_map(|m| m.rows.map(|r| crate::row_space::shown_line(r.0.0))).collect();
     lines.sort_unstable();
@@ -27,7 +35,7 @@ pub(crate) fn warning(marks: &Marks, texts: &Texts) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::marks::{Column, Path};
+    use crate::facts::marks::{Column, LineState, Path, Shows};
     use crate::row_space::ModelRow;
 
     fn mark(kind: MarkKind, row: usize) -> Mark {
@@ -41,6 +49,11 @@ mod tests {
         let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], unlinked: 0, unnamed: 0, too_many: 0 };
         assert_eq!(warning(&marks, &texts(["", "a", "b"])), None);
         let said = warning(&marks, &texts(["", "a", ""])).unwrap();
+        // A dot between two pieces of a line that show the same is no gap; if they differ, it is.
+        let line = |a: usize, b: usize, shows| Mark { rows: Some((ModelRow(a), ModelRow(b))), state: Some(LineState { shows, waits: false }), ..mark(MarkKind::Line { beside: false }, a) };
+        let with = |below| Marks { list: vec![mark(MarkKind::Dot, 2), line(1, 2, Shows::All), line(2, 3, below)], elements: vec![] };
+        assert_eq!(warning(&with(Shows::All), &texts(["", "a", "a"])), None);
+        assert!(warning(&with(Shows::Lent), &texts(["", "a", "a"])).is_some());
         assert!(said.starts_with("This figure isn't complete: one mark has no explanation (L3; x)."), "{said}");
     }
 }

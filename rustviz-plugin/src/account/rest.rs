@@ -60,7 +60,19 @@ impl Account<'_, '_> {
             let when = Some(self.heading(&[e], row).unwrap_or_else(|| "On some of the paths here, ".into())).filter(|h| !h.is_empty()).map(Case);
             for claim in claims { let s = Sentence { when: when.clone(), claim }; if !out.contains(&s) { out.push(s); } }
         }
+        if out.is_empty() { out = self.with_its_whole(m).map(Sentence::from).into_iter().collect(); }
         out
+    }
+
+    /// A part of a value (often of a temporary) that comes and goes with it.
+    fn with_its_whole(&self, m: &Mark) -> Option<Claim> {
+        let c = m.column().filter(|_| m.kind == MarkKind::Dot)?;
+        let p = c.places.first().filter(|p| !p.projection.is_empty())?;
+        let has = |roles: &[EffectKind]| m.events.iter().any(|e| roles.contains(&e.role));
+        let (what, whole) = (self.column_as(p, self.told(c)), self.column_as(&PlaceId::local(p.local), self.told(c).split('.').next()?));
+        if has(&[EffectKind::Init]) { return Some(Claim::GetsAsPart { what, new: false, whole }); }
+        if !has(&[EffectKind::Drop, EffectKind::ScopeEnd, EffectKind::StorageDead, EffectKind::TempDrop]) { return None; }
+        Some(if self.needs_drop(p) { Claim::OutOfScope { what: whole, drops: Drops::With(what) } } else { Claim::PartOutOfScope { what, whole } })
     }
 
     fn one_event(&self, m: &Mark, e: &Event<'_>) -> Option<Vec<Claim>> {
