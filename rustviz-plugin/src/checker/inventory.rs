@@ -78,7 +78,9 @@ impl Inventory {
         if full {
             let locations: Vec<_> = t.graph.nodes.iter().map(|q| [q.at.block.index(), q.at.statement_index]).collect();
             let edges: Vec<_> = t.graph.edges.iter().map(|e| (e.from,e.to,e.again)).collect();
+            let routes: Vec<_> = t.routes.paths.iter().collect();
             self.bodies.push(json!({
+                "routes":routes,"sinks":t.routes.result,
                 "name":t.name,"body":t.def.index.as_u32(),"places":t.vars,"locations":locations,"edges":edges,
                 "steps":t.steps,"off_graph":t.detached,"sites":t.source.sites,"arms":t.source.arms,"ways":t.source.edges,
                 "loans":t.borrows,"force":t.flow.borrows,"along":t.flow.along,"kept":t.relations.kept,

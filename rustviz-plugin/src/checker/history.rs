@@ -23,27 +23,68 @@ pub(crate) struct Stored {
     pub invalidated: Option<Point>,
 }
 
+/// Group reaching definitions by local in copy-on-write pages. Each
+/// point can have its own history without copying the thousands of
+/// unrelated definitions that can reach it through a macro expansion.
+type Page<T> = BTreeMap<Local,Rc<BTreeSet<T>>>;
+#[derive(Clone, PartialEq, Eq)]
+struct ByLocal<T>(BTreeMap<usize, Rc<Page<T>>>);
+impl<T> Default for ByLocal<T> { fn default() -> Self { Self(BTreeMap::new()) } }
+fn page(l: Local) -> usize { l.index()/64 }
+
+impl<T: Ord + Clone> ByLocal<T> {
+    fn get(&self, l: Local) -> Option<&BTreeSet<T>> {
+        self.0.get(&page(l))?.get(&l).map(|v| &**v)
+    }
+    fn write(&mut self, l: Local) -> &mut BTreeSet<T> {
+        Rc::make_mut(Rc::make_mut(self.0.entry(page(l)).or_default()).entry(l).or_default())
+    }
+    fn join(&mut self, other: &Self) {
+        for (&i,p) in &other.0 {
+            let q = self.0.entry(i).or_insert_with(||p.clone());
+            if Rc::ptr_eq(p,q) { continue; }
+            for (&l,vs) in &**p {
+                let t = Rc::make_mut(q).entry(l).or_insert_with(||vs.clone());
+                if !Rc::ptr_eq(t,vs) { Rc::make_mut(t).extend(vs.iter().cloned()); }
+            }
+        }
+    }
+    fn remove(&mut self, l: Local, test: impl Fn(&T)->bool) {
+        if !self.get(l).is_some_and(|vs| vs.iter().any(&test)) { return; }
+        let vs = self.write(l);
+        vs.retain(|v| !test(v));
+        if vs.is_empty() {
+            let q = Rc::make_mut(self.0.get_mut(&page(l)).unwrap());
+            q.remove(&l);
+            if q.is_empty() { self.0.remove(&page(l)); }
+        }
+    }
+    fn entries(&self) -> impl Iterator<Item=&T> {
+        self.0.values().flat_map(|q| q.values().flat_map(|v| v.iter()))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct History {
-    taken: BTreeSet<Taken>,
-    references: BTreeSet<Stored>,
+    taken: ByLocal<Taken>,
+    references: ByLocal<Stored>,
 }
 
 impl History {
     fn join(&mut self, other: &Self) {
-        self.taken.extend(&other.taken);
-        self.references.extend(other.references.iter().cloned());
+        self.taken.join(&other.taken);
+        self.references.join(&other.references);
     }
 
     pub fn moves<'a>(&'a self, vars: &'a [Variable], key: &'a PlaceId) -> impl Iterator<Item=Taken> + 'a {
-        self.taken.iter().copied().filter(|m| {
+        self.taken.get(key.local).into_iter().flatten().copied().filter(|m| {
             let other = &vars[m.place].key;
             key.contains(other) || other.contains(key)
         })
     }
 
     pub fn contents<'a>(&'a self, key: &'a PlaceId) -> impl Iterator<Item=&'a Stored> {
-        self.references.iter().filter(move |s| key.contains(&s.in_place))
+        self.references.get(key.local).into_iter().flatten().filter(move |s| key.contains(&s.in_place))
     }
 
     pub fn target(&self, key: &PlaceId) -> Option<Slot> {
@@ -54,15 +95,17 @@ impl History {
     }
 
     fn clear(&mut self, vars: &[Variable], key: &PlaceId) {
-        self.taken.retain(|m| !key.contains(&vars[m.place].key));
-        self.references.retain(|r| !key.contains(&r.in_place));
+        self.taken.remove(key.local, |m| key.contains(&vars[m.place].key));
+        self.references.remove(key.local, |r| key.contains(&r.in_place));
     }
 
-    fn invalidate(&mut self, ids: &[usize], n: Point) {
-        if ids.is_empty() || self.references.is_empty() { return; }
-        for mut r in std::mem::take(&mut self.references) {
-            if r.invalidated.is_none() && ids.contains(&r.loan) { r.invalidated = Some(n); }
-            self.references.insert(r);
+    fn change(h: &mut Rc<Self>, test: impl Fn(&Stored)->bool, change: impl Fn(&mut Stored)) {
+        let affected: Vec<_> = h.references.entries().filter(|s| test(s)).cloned().collect();
+        for mut r in affected {
+            let vs = Rc::make_mut(h).references.write(r.in_place.local);
+            vs.remove(&r);
+            change(&mut r);
+            vs.insert(r);
         }
     }
 }
@@ -146,33 +189,27 @@ impl Transfers<'_> {
         let through: BTreeSet<_> = a.inputs().filter(|u| a.call.is_some() &&
                 self.vars[u.slot].ty.reference == Some(How::Mutable))
             .filter_map(|u| h.target(&self.vars[u.slot].key)).collect();
-        if !through.is_empty() && h.references.iter().any(|s| s.points_to.is_some() &&
-                through.iter().any(|&p| self.vars[p].key.contains(&s.in_place))) {
+        if !through.is_empty() {
             // A call can replace its &mut argument's contents. A lifetime
             // tie survives the call, an exact pointer need not.
-            let h = Rc::make_mut(h);
-            for mut r in std::mem::take(&mut h.references) {
-                if through.iter().any(|&p| self.vars[p].key.contains(&r.in_place)) {
-                    r.points_to = None;
-                }
-                h.references.insert(r);
-            }
+            History::change(h,|r| r.points_to.is_some() &&
+                through.iter().any(|&p| self.vars[p].key.contains(&r.in_place)), |r| r.points_to = None);
         }
         let ids = &self.rel.invalidates[n];
-        if !ids.is_empty() && h.references.iter().any(|r| r.invalidated.is_none() && ids.contains(&r.loan)) {
-            Rc::make_mut(h).invalidate(ids,n);
+        if !ids.is_empty() {
+            History::change(h,|r| r.invalidated.is_none() && ids.contains(&r.loan),|r| r.invalidated=Some(n));
         }
         for u in &a.uses {
             if matches!(u.op, Operation::Begin | Operation::Close | Operation::Move) {
                 let h = Rc::make_mut(h);
                 h.clear(self.vars, &self.vars[u.slot].key);
-                if u.op == Operation::Move { h.taken.insert(Taken { place: u.slot, at: n }); }
+                if u.op == Operation::Move { h.taken.write(self.vars[u.slot].key.local).insert(Taken { place: u.slot, at: n }); }
             }
         }
         if let (Some(dst), Some(writes)) = (dst, writes) {
             let h = Rc::make_mut(h);
             h.clear(self.vars, &dst);
-            h.references.extend(writes);
+            if !writes.is_empty() { h.references.write(dst.local).extend(writes); }
         }
     }
 }
@@ -182,12 +219,12 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
     let mut entered = vec![Rc::new(History::default()); g.nodes.len()];
     let mut start = History::default();
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
-        start.references.insert(Stored {
+        start.references.write(vars[l.into].key.local).insert(Stored {
             in_place: vars[l.into].key.clone(), loan: l.id, points_to: None, invalidated: None,
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {
-        crate::work::work(crate::work::Work::Values, state.taken.len() + state.references.len());
+        crate::work::work(crate::work::Work::Values, state.taken.0.len() + state.references.0.len());
         entered[n] = state.clone();
         tr.apply(n, state);
     });

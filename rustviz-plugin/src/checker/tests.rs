@@ -399,3 +399,49 @@ fn thread_local_access_and_synthetic_suspend_fields() {
     });
     assert_eq!(*found.lock().unwrap(), (true,true));
 }
+
+#[test]
+fn follow_both_sites_of_a_transfer_through_a_temporary() {
+    debate("arrows", |t| {
+        if t.name != "f" { return; }
+        let mut seen = Vec::new();
+        for (input,route) in &t.routes.paths {
+            let u = t.operand(*input);
+            let name = &t.vars[u.slot].label;
+            if !["x","y"].contains(&name.as_str()) { continue; }
+            let Sink::Call(n) = route.to else { panic!("{route:?}") };
+            assert_eq!(t.steps[n].call.as_ref().unwrap().name,"sink");
+            assert_eq!(u.op,Operation::Copy);
+            assert_eq!(route.via.len(),2);
+            let last = t.operand(route.via[1]);
+            assert_eq!(last.op,Operation::Move);
+            assert_eq!(t.steps[input.at].dest(),Some(last.slot));
+            assert!(t.single(last.slot));
+            seen.push((name.as_str(),route.via[1].index));
+        }
+        assert_eq!(seen,[("x",0),("y",1)]);
+    });
+}
+
+#[test]
+fn the_expected_type_changes_the_route_but_the_spelling_does_not() {
+    debate("passing", |t| {
+        let (wanted,call) = match t.name.as_str() {
+            "call" => (Operation::Borrow,Some("fill")),
+            "typed" => (Operation::Borrow,None),
+            "plain" => (Operation::Move,None),
+            "generic" => (Operation::Move,Some("keep")),
+            _ => return,
+        };
+        let v = var(t,"v");
+        let (&i,route) = t.routes.paths.iter().find(|(i,_)| t.vars[t.operand(**i).slot].root() == v).unwrap();
+        let from = t.operand(i);
+        assert_eq!(from.op,wanted);
+        assert_eq!(t.vars[from.slot].behind_ref.is_some(), wanted==Operation::Borrow);
+        match (call,route.to) {
+            (Some(call), Sink::Call(n)) => assert_eq!(t.steps[n].call.as_ref().unwrap().name,call),
+            (None, Sink::Place(s)) => assert_eq!(t.vars[s].label,"w"),
+            _ => panic!("{}: {route:?}",t.name)
+        }
+    });
+}

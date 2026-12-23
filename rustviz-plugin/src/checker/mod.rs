@@ -23,6 +23,8 @@ mod dataflow;
 pub(crate) use dataflow::*;
 mod destruction;
 pub(crate) use destruction::*;
+mod routes;
+pub(crate) use routes::*;
 mod history;
 pub(crate) use history::*;
 mod limits;
@@ -48,6 +50,7 @@ pub(crate) struct Table {
     pub saved: Vec<Saved>,
     pub borrows: Vec<Borrow>,
     pub flow: Flow,
+    pub routes: Routes,
     pub limits: Limits,
     pub reaching: Reaching,
     pub relations: Relations,
@@ -63,13 +66,14 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     for path in &moves.move_paths { p.intern(path.place); }
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
+    let routes = routes::analyze(&p.vars,&steps,&destruction);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction);
     let signature = signature::read(tcx,def.to_def_id());
     let source = source::read(tcx,def,b,&graph,&p.vars,&steps);
-    Table { source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+    Table { routes, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ todo = [r for r in rows if (r[0] not in last if not args.again else last.get(r[0
 random.Random(5669).shuffle(todo)
 todo=todo[:args.limit]
 clock = time.monotonic()
-procs = Procs(2560,20)
+procs = Procs(2048,20)
 def one(row):
     name,group,edition,path=row
     src=str((args.index.parent/path).resolve())

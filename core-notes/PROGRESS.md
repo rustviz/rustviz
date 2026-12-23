@@ -34,3 +34,6 @@
 2026-12-23T23:16:14Z Keep all 57 wordings in the stable crate and exercise every template from typed claims
 2026-12-23T23:16:14Z 54f61d0efc1f54e690625d8d6c5dede0b86a0160 Keep all 57 wordings in the stable crate and exercise every template from typed claims
 2026-12-23T23:18:20Z Separate graph layout from the old facts without changing its geometry
+2026-12-23T23:18:20Z e994143e7b5e7e6a2a927bc30b5ed295d37bcff9 Separate graph layout from the old facts without changing its geometry
+2026-12-23T23:22:14Z Received 12 and going ahead with first pages. Huge derive Debug passed in release. Saturating-casts pair reach 2 GB while keeping reaching moves for 33938 MIR points and 18417 places, attempted shared storage before 12, other two initial TooLarge. Early graphs for the debate and blind sets next.
+2026-12-23T23:23:22Z Retain both operands of a transfer and share unchanged local histories
