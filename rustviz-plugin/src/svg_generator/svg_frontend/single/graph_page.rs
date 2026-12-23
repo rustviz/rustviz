@@ -164,6 +164,16 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
 
 /// An arrow is on the row its ends stand on, whatever row its event has.
 pub(super) fn settle(arrows: &mut ModelArrows) {
+    // (Two of one kind between the same two dots, one of them with no event of
+    // its own: that says again what the other says.)
+    let ends = |(row, e): &(usize, GivenArrow)| arrows.ends.range((e.id(), 0)..=(e.id(), u64::MAX)).map(|(k, x)| (k.1, *x, arrows.end_ys.get(k).copied().unwrap_or(get_y_axis_pos(*row)))).collect::<Vec<_>>();
+    let same = |a: &(usize, GivenArrow), b: &(usize, GivenArrow)| {
+        let name = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::given_arrow_event_name(e), rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
+        name(&a.1) == name(&b.1) && !ends(a).is_empty() && ends(a) == ends(b)
+    };
+    let bare = |e: &GivenArrow| arrows.identities.get(&e.id()).is_none_or(|i| i.effect_tokens().is_empty());
+    let twice: BTreeSet<usize> = arrows.events.iter().filter(|a| bare(&a.1) && arrows.events.iter().any(|b| a.1.id() != b.1.id() && same(a, b) && (!bare(&b.1) || b.1.id() < a.1.id()))).map(|a| a.1.id()).collect();
+    arrows.events.retain(|e| !twice.contains(&e.1.id()));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     for (row, ev) in &mut arrows.events {
         let id = ev.id();

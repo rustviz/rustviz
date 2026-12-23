@@ -185,9 +185,13 @@ impl DotLayer {
                     let Some(&dot_y) = self.lanes.logo_rows.get(&it.key) else { continue };
                     // (Its stretch starts at its dot's edge.)
                     let x = if alt.0 > it.lo { it.hi + DOT_RADIUS } else { it.lo - DOT_RADIUS };
-                    sides.push(Side { key: it.key, dot: (x, dot_y as f64), likes: (it.lo, it.hi), other: alt });
+                    sides.push(Side { key: it.key, dot: (x, dot_y as f64), likes: (it.lo, it.hi), other: alt, turns: false });
                 }
-                LaneKind::Fixed | LaneKind::CallerL => scene.fixed.push((it.lo, y - 12.0, it.hi, y + 4.0)),
+                LaneKind::Fixed => scene.fixed.push((it.lo, y - 12.0, it.hi, y + 4.0)),
+                LaneKind::CallerL => {
+                    let Some(&(x, dot_y)) = self.lanes.corner_dots.get(&it.key) else { continue };
+                    sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
+                }
                 LaneKind::FnResult => {}
                 _ => {}
             }
@@ -199,9 +203,11 @@ impl DotLayer {
                 if n > 0 { scene.blank.insert(y, n); }
             }
         }
+        sides.sort_by_key(|s| !s.turns);
         let laid = lay(&scene, &between, &sides);
         for s in &sides {
             let Some(&(other, d)) = laid.sides.get(&s.key) else { continue };
+            if s.turns { self.lanes.corners.insert(s.key, (if other { -1.0 } else { 1.0 }, (d / 15.0) as i64)); continue; }
             if other { self.lanes.flipped.insert(s.key); }
             if d != 0.0 { self.lanes.lane_y.insert(s.key, (s.dot.1 + d) as i64); }
         }
@@ -2177,6 +2183,9 @@ struct ArrowLanes {
     routes: HashMap<ArrowKey, Vec<(f64, f64)>>,
     /// Where the signs at a row's edge stand: x, and how far below the row.
     gutter: HashMap<ArrowKey, (f64, i64)>,
+    /// The dots of the arrows to the caller, and each one's side and track.
+    corner_dots: HashMap<ArrowKey, (f64, f64)>,
+    corners: HashMap<ArrowKey, (f64, i64)>,
     /// Their shafts, in the final pass.
     painted_shafts: Vec<Piece>,
     /// A probing pass draws a track's hops over dots (`track_hops`), as
@@ -2931,10 +2940,16 @@ impl ArrowLanes {
             // (One with an arrow to the caller has it on its right: it is the
             // last.)
             keys.sort_by_key(|k| (!signs.contains(&k.0), k.0));
-            let n = keys.len().min(3) as f64;
-            let first = (FN_RESULT_LOGO_X - 8.0 * (n - 1.0)).max(0.0) - if keys.last().is_some_and(|k| !signs.contains(&k.0)) && n > 1.0 { 6.0 } else { 0.0 };
+            let plain = keys.iter().filter(|k| signs.contains(&k.0)).count();
+            let up = keys.len() > plain;
+            let room = plain.min(3) as f64 + if up { 1.0 } else { 0.0 };
+            let first = if room > 1.0 { (FN_RESULT_LOGO_X - 8.0 * (room - 1.0) - if up { 6.0 } else { 0.0 }).max(0.0) } else { FN_RESULT_LOGO_X };
             for (i, key) in keys.into_iter().enumerate() {
-                self.gutter.insert(key, (first.max(0.0) + (i % 3) as f64 * 15.0, (i / 3) as i64 * LANE_STEP));
+                // (Several to the caller: one below the other, each turning up
+                // further out.)
+                let below = i.saturating_sub(plain);
+                let at = if i < plain { (first + (i % 3) as f64 * 15.0, (i / 3) as i64) } else { (first + (room - 1.0) * 15.0 + below as f64 * FN_RESULT_SLOT_DX, below as i64) };
+                self.gutter.insert(key, (at.0, at.1 * LANE_STEP));
             }
         }
     }
@@ -4307,6 +4322,9 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         let head_offset: f64 = 18.0;
         let arrow_tip_protrusion: f64 = 12.75;
         let side = if caller_l_blocked(cx, cy, 1.0, dots) && !caller_l_blocked(cx, cy, -1.0, dots) { -1.0 } else { 1.0 };
+        let corner = dots.lanes.corners.get(&(*id, *line_number)).copied();
+        if dots.lanes.recording { dots.lanes.corner_dots.insert((*id, *line_number), (cx, cy)); }
+        let side = corner.map_or(side, |c| c.0);
         let source_x = cx + side * 5.25;
         let mut bend_x = cx + side * (head_offset + leg);
         if dots.lanes.squeezed.contains(&(*id, *line_number)) {
@@ -4315,6 +4333,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         let vertical_line: f64 = leg / 2.0;
         let track = ctx.arrows.given_track(*id)
             .map_or_else(|| ctx.arrows.arm_tracks.get(id).copied().unwrap_or(0), |(track, _)| track);
+        let track = corner.map_or(track, |c| c.1);
         let track_y = cy + (track * LANE_STEP) as f64;
         bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
         let head_end_y = track_y - vertical_line;

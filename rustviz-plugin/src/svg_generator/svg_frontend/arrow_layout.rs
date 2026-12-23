@@ -11,8 +11,9 @@ pub(crate) type Key = (usize, usize);
 pub(crate) struct Between { pub key: Key, pub tail: P, pub head: P }
 
 /// A call's ƒ with its short arrow beside a dot: the stretch of the row it
-/// takes on the side it likes best, and on the other.
-pub(crate) struct Side { pub key: Key, pub dot: P, pub likes: (f64, f64), pub other: (f64, f64) }
+/// takes on the side it likes best, and on the other. Or an arrow to the
+/// caller, which turns up at its end.
+pub(crate) struct Side { pub key: Key, pub dot: P, pub likes: (f64, f64), pub other: (f64, f64), pub turns: bool }
 
 /// What stands and doesn't move.
 #[derive(Default)]
@@ -47,6 +48,8 @@ const LEG: f64 = 20.0;
 mod cost {
     /// ... lies on another arrow,
     pub const SAME: f64 = 1000.0;
+    /// ... puts a sign on another,
+    pub const OVER: f64 = 300.0;
     /// ... runs through a dot that isn't its own,
     pub const DOT: f64 = 150.0;
     /// ... crosses another arrow,
@@ -128,11 +131,12 @@ fn cross((a, b): (P, P), (c, d): (P, P)) -> bool {
     o(a, b, c) * o(a, b, d) < -1e-6 && o(c, d, a) * o(c, d, b) < -1e-6
 }
 
-/// How long one stretch runs within a shaft's width of another.
-fn beside(a: (P, P), b: (P, P)) -> f64 {
-    let n = (dist(a.0, a.1) / 3.0).ceil().max(1.0) as usize;
-    let near = (0..=n).filter(|&i| { let t = i as f64 / n as f64; off((a.0.0 + t * (a.1.0 - a.0.0), a.0.1 + t * (a.1.1 - a.0.1)), b) < 8.0 }).count();
-    near.saturating_sub(1) as f64 * 3.0
+/// Points along a route, 3 px apart.
+fn along(route: &[P]) -> Vec<P> {
+    stretches(route).flat_map(|(a, b)| {
+        let n = (dist(a, b) / 3.0).ceil().max(1.0) as usize;
+        (0..n).map(move |i| { let t = i as f64 / n as f64; (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1)) })
+    }).collect()
 }
 
 fn stretches(p: &[P]) -> impl Iterator<Item = (P, P)> + '_ { p.windows(2).map(|w| (w[0], w[1])) }
@@ -153,6 +157,7 @@ impl Table<'_> {
         let (left, right) = route.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
         let mine = |p: P| dist(p, tail) < 1.0 || dist(p, head) < 1.0;
         let level = |(a, b): (P, P)| a.1 == b.1;
+        let points = along(&route);
         let mut sum = way.fee;
         for &q in &self.scene.dots {
             let q = (q.0, self.at(q.1));
@@ -168,22 +173,22 @@ impl Table<'_> {
         }
         for &(l, t, r, b) in &self.scene.fixed {
             let mid = self.at((t + b) / 2.0);
-            let (h, x) = ((b - t) / 2.0, (l + r) / 2.0);
-            // (Along its middle, and at its far end.)
-            if stretches(&route).any(|s| [l + 6.0, x, r - 4.0].iter().any(|&x| off((x, mid), s) < h)) { sum += cost::SIGN; }
+            let h = (b - t) / 2.0;
+            if points.iter().any(|p| p.0 > l + 3.0 && p.0 < r + 2.0 && (p.1 - mid).abs() < h) { sum += cost::SIGN; }
         }
         for other in &self.placed {
             let other = self.points(other);
             if other.iter().all(|p| p.1 < top - 12.0) || other.iter().all(|p| p.1 > end + 12.0) { continue; }
-            let shared = |p: P| [other[0], other[other.len() - 1]].iter().any(|&q| dist(p, q) < 1.0);
-            let mut near = 0.0;
-            for a in stretches(&route) { for b in stretches(&other) {
-                if cross(a, b) { sum += cost::CROSS; }
-                near += beside(a, b);
-            } }
+            sum += stretches(&route).map(|a| stretches(&other).filter(|&b| cross(a, b)).count()).sum::<usize>() as f64 * cost::CROSS;
             // (Where both start or end at one dot they are close for a bit.)
-            let room = 18.0 * [tail, head].iter().filter(|&&p| shared(p)).count() as f64;
-            if near > room + 12.0 { sum += cost::SAME; } else if near > room { sum += cost::CLOSE; }
+            let shared: Vec<P> = [tail, head].into_iter().filter(|&p| [other[0], other[other.len() - 1]].iter().any(|&q| dist(p, q) < 1.0)).collect();
+            let gap = |p: P| stretches(&other).map(|s| off(p, s)).fold(f64::MAX, f64::min);
+            // (So they are where one passes the other's dot.)
+            let met: Vec<P> = [tail, head].into_iter().filter(|&p| gap(p) < 1.0)
+                .chain([other[0], other[other.len() - 1]].into_iter().filter(|&q| stretches(&route).any(|s| off(q, s) < 1.0))).collect();
+            let (inner, outer): (Vec<P>, Vec<P>) = points.iter().copied().partition(|&p| met.iter().any(|&q| dist(p, q) < 26.0));
+            if outer.iter().filter(|&&p| gap(p) < 7.0).count() > 8 { sum += cost::SAME; }
+            if inner.iter().filter(|&&p| shared.iter().all(|&q| dist(p, q) > 13.0) && gap(p) < 3.0).count() > 2 { sum += cost::CLOSE; }
         }
         sum
     }
@@ -219,24 +224,27 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side]) -> Laid {
     for s in beside {
         let y = table.at(s.dot.1);
         let mut best: Option<(f64, bool, f64)> = None;
-        for (n, d) in [0.0, TRACK, -TRACK, 1.6 * TRACK].into_iter().enumerate() {
+        let (up, tracks) = if s.turns { (18.0, vec![0.0, TRACK]) } else { (9.0, vec![0.0, TRACK, -TRACK, 1.6 * TRACK]) };
+        let down = if s.turns { 4.0 } else { 9.0 };
+        for (n, d) in tracks.into_iter().enumerate() {
             for other in [false, true] {
                 let (l, r) = if other { s.other } else { s.likes };
-                let area = (l, y + d - 9.0, r, y + d + 9.0);
+                let area = (l, y + d - up, r, y + d + down);
+                let bend = if l > s.dot.0 { r - 6.0 } else { l + 6.0 };
                 let mut price = n as f64 * 6.0 + if other { 5.0 } else { 0.0 };
                 price += routes.iter().filter(|p| stretches(p).any(|q| (1..=5).any(|i| {
                     let x = l + (r - l) * i as f64 / 6.0;
                     // (Close to its dot everything meets.)
                     (x - s.dot.0).abs() > 8.0 && off((x, y + d * ((x - s.dot.0).abs() / (r - l)).min(1.0)), q) < 7.0
-                }))).count() as f64 * cost::CROSS;
-                price += boxes.iter().filter(|b| b.0 < area.2 - 1.0 && b.2 > area.0 + 1.0 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::CROSS;
+                }) || s.turns && [6.0, 14.0].iter().any(|&u| off((bend, y + d - u), q) < 7.0))).count() as f64 * cost::CROSS;
+                price += boxes.iter().filter(|b| b.0 < area.2 - 1.0 && b.2 > area.0 + 1.0 && b.1 < area.3 - 1.0 && b.3 > area.1 + 1.0).count() as f64 * cost::OVER;
                 price += scene.dots.iter().filter(|q| { let q = (q.0, table.at(q.1)); q.0 > area.0 - 4.0 && q.0 < area.2 + 4.0 && dist(q, (s.dot.0, y)) > 1.0 && q.1 > area.1 - 3.0 && q.1 < area.3 + 3.0 }).count() as f64 * cost::SIGN;
                 if best.is_none_or(|b| price < b.0) { best = Some((price, other, d)); }
             }
         }
         let Some((_, other, d)) = best else { continue };
         let (l, r) = if other { s.other } else { s.likes };
-        boxes.push((l, y + d - 9.0, r, y + d + 9.0));
+        boxes.push((l, y + d - up, r, y + d + down));
         laid.sides.insert(s.key, (other, d));
     }
     laid.routes = chosen.iter().map(|c| c.0).zip(routes).collect();
@@ -323,7 +331,7 @@ mod tests {
     #[test]
     fn a_sign_goes_to_the_free_side() {
         let scene = Scene { dots: vec![(100.0, 65.0), (200.0, 65.0)], ..Default::default() };
-        let side = Side { key: (9, 0), dot: (100.0, 65.0), likes: (105.0, 135.0), other: (65.0, 95.0) };
+        let side = Side { key: (9, 0), dot: (100.0, 65.0), likes: (105.0, 135.0), other: (65.0, 95.0), turns: false };
         assert_eq!(lay(&scene, &[arrow(1, (100.0, 65.0), (200.0, 65.0))], &[side]).sides[&(9, 0)], (true, 0.0));
     }
 }
