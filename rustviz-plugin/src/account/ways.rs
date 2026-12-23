@@ -458,7 +458,7 @@ impl Account<'_, '_> {
         match self.heading(&hits, line) {
             Some(h) if h.is_empty() => Ways::All,
             // (Their condition lies further up: only if nobody else comes to this line.)
-            Some(h) if super::meets::past(&h) => if self.whoever_comes(line, &sites) { Ways::All } else { if super::why() { eprintln!("ACCOUNT met {line} {h} {sites:?} points {:?}", self.points.get(&line)); } Ways::May },
+            Some(h) if super::meets::past(&h) => if hits.iter().all(|e| self.point(e.ev).1.is_none()) && self.whoever_comes(line, &sites) { Ways::All } else { if super::why() { eprintln!("ACCOUNT met {line} {h} {sites:?} points {:?}", self.points.get(&line)); } Ways::May },
             Some(h) if self.guard_before(hits[0].ev, line).is_some_and(|g| h.to_lowercase().ends_with(&g.to_lowercase())) || self.guards_on(line).contains(&h) => Ways::On(Case("In this arm, ".into())),
             // (The guard refused: which arm runs instead isn't what this line shows.)
             Some(h) if h.contains(" arm on L") && hits.iter().all(|e| matches!(e.ev.fact, Fact::BorrowEnd { .. })) => Ways::May,

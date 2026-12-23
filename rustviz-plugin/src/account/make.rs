@@ -313,7 +313,7 @@ impl<'a> Account<'a, '_> {
             Fact::Repoint { .. } => {
                 let lenders = self.targets(p, self.behind(e), e.row);
                 match self.behind(e).filter(|_| self.is_ref(p)).and_then(|s| self.aims(p, s, e.row, &lenders)) {
-                    Some((to, into)) => vec![Claim::PointsTo { what: me.clone(), to: Names::One(to.into_iter().map(|t| t.1).collect()), into }],
+                    Some((to, into)) => vec![Claim::PointsTo { what: if rel == Rel::Is { me.clone() } else { self.place(Some(p), "", e.ev.occurrence.at) }, to: Names::One(to.into_iter().map(|t| t.1).collect()), into }],
                     None => self.borrows(p, &lenders, self.behind(e), e.row).map(|borrows| Claim::HoldsBorrowing { what: me.clone(), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value"), borrows }).into_iter().collect(),
                 }
             }
@@ -364,6 +364,8 @@ impl<'a> Account<'a, '_> {
         }
         let found = rest.iter().map(|(event, rel)| Found { event, claims: self.says(event, p, *rel, &me) }).collect();
         let mut told = self.own_side(self.compose(found, line), m, column, line);
+        // (A new borrow or value says that it points somewhere else now.)
+        if rest.iter().any(|(e, _)| matches!(e.ev.fact, Fact::Repoint { .. })) && told.iter().any(|s| matches!(s.claim, Claim::BorrowMade { .. } | Claim::ItBorrows { .. } | Claim::SameReference { .. })) { told.retain(|s| !matches!(s.claim, Claim::PointsTo { .. } | Claim::HoldsBorrowing { .. })); }
         if told.is_empty() { told = self.compose(rest.iter().filter_map(|(event, _)| Some(Found { event, claims: { let q = event.ev.place.as_ref().filter(|q| self.is_ref(q))?; self.arrives(event, q, &self.column_of(q), true) } })).collect(), line); }
         out.extend(told);
         // 23 says what the triangle says.
@@ -553,6 +555,8 @@ impl<'a> Account<'a, '_> {
             return if given && row == last { vec![Claim::OutOfScope { what: self.column_as(p, self.told(column)) }.into()] } else { vec![] };
         };
         // (Only what limits it, or takes it away: that it is there says its line.)
+        let free = || m.asked.as_ref().is_none_or(|a| { let at = self.cut_point(a.at); !self.loans_from(Some(p.local)).any(|l| self.is_tracked(l.loan) && self.in_force(l.loan, at)) });
+        if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) && !free() { return vec![]; }
         if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return vec![Claim::NotBorrowedAfter { of: vec![self.column_as(p, self.told(column))] }.into()]; }
         let limits = |c: &Claim| matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. } | Claim::MayLack { .. } | Claim::MovedOut { .. } | Claim::PartsMovedOut { .. } | Claim::StillUsable { .. } | Claim::CantUse { .. } | Claim::Barred { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::StaysBorrowed { .. });
         let differs = above.iter().any(|(l, _)| shown(l) != shown(line));

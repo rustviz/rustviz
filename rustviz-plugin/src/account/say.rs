@@ -657,6 +657,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let at = self.point(e.ev).0;
         let gone = self.events_in(e.row).iter().any(|i| matches!(i.ev.fact, Fact::ScopeEnd { .. }) && i.row == e.row && i.ev.place.as_ref().is_some_and(|p| p.local == q.local))
             || matches!(self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind), Some(rustc_middle::mir::StatementKind::StorageDead(l)) if *l == q.local);
+        // (Behind a reference that goes: the borrow doesn't need the reference itself, and isn't over with it.)
+        if gone && q.projection.contains(&EndProjection::Deref) { return true; }
         gone && self.named_keepers(l.loan, (at, None)).iter().any(|v| *v != q.local && self.next_of(self.point(e.ev)).into_iter().any(|s| self.read_again(*v, (s, None))))
     }
     fn row_of_point(&self, p: Point) -> Option<usize> { self.events_on(p).next().map(|e| e.row) }
@@ -1190,6 +1192,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         });
         let comes_back = || l.lender_place.as_ref().is_some_and(|p| p.projection.contains(&EndProjection::Deref) && (1..=self.body.arg_count).contains(&p.local.as_usize())
             && self.is_ref(&PlaceId::local(p.local)) && self.gives_back() && self.handed_back(at, p.local));
+        // (Through a raw pointer rustc follows nothing: what the caller gets keeps nothing borrowed.)
+        let raw = l.lender_place.as_ref().is_some_and(|p| (0..p.projection.len()).any(|i| self.ty(&PlaceId { local: p.local, projection: p.projection[..i].to_vec() }).is_some_and(|t| t.is_raw_ptr())));
+        if raw && (returned || comes_back()) { return Some(vec![Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).filter(|n| n != "value") }]); }
         if returned && !self.straight_back(at) { return Some(vec![Claim::May(Box::new(Claim::ResultBorrows { caller: self.caller(), what: x.clone(), how, root: lender() }))]); }
         if returned || comes_back() {
             let (what, root) = (x.clone(), lender());
@@ -1327,6 +1332,17 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
 
     /// What a closure takes with it.
     pub(super) fn catches(&self, p: &PlaceId) -> Vec<Catches> {
+        let mut own: Vec<Catches> = vec![];
+        for e in &self.events {
+            if !matches!(&e.ev.dest, Some(FactDest::ClosurePlace(q)) if q.local == p.local) { continue; }
+            let c = match (&e.ev.fact, &e.ev.place) {
+                (Fact::Borrow { loan, .. }, _) => self.loan(*loan).and_then(|l| Some(Catches::Borrows(self.place(Some(l.lender_place.as_ref()?), &l.lender, e.ev.occurrence.at), how(l.kind)))),
+                (Fact::Move { path, .. } | Fact::Copy { path, .. }, Some(q)) => Some(Catches::Owns(self.place(Some(q), path, e.ev.occurrence.at))),
+                _ => None,
+            };
+            if let Some(c) = c.filter(|c| !own.contains(c)) { own.push(c); }
+        }
+        if !own.is_empty() { return own; }
         self.facts.closure_capture_list.get(p).into_iter().flatten().map(|(n, how)| {
             let n = Name::from(self.shown(n));
             if how.contains("value") { Catches::Owns(n) } else if how.contains("mut") || how.contains("unique") { Catches::Borrows(n, How::Mutable) } else { Catches::Borrows(n, How::Shared) }
