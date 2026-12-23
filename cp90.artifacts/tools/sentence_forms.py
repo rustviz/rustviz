@@ -24,7 +24,7 @@ def shape(x, depth=0):
     if isinstance(x, dict):
         parts = []
         for k, v in sorted(x.items()):
-            if v in (None, [], "", False):
+            if v in (None, [], "", False) or k in ("loan", "loans"):  # (which loan of rustc's it is)
                 continue
             if k in ("noun", "text", "var", "of", "place", "local"):  # names and types are no form
                 if v == "something else":

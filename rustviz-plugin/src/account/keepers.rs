@@ -19,6 +19,10 @@ pub(crate) struct Alive<'a> {
     drops: BTreeMap<Local, Vec<RegionVid>>,
     /// The lifetimes that a loan's own one has to outlive.
     reach: Vec<BTreeSet<RegionVid>>,
+    /// Each lifetime with those it has to outlive, wherever that is asked.
+    under: BTreeMap<RegionVid, BTreeSet<RegionVid>>,
+    /// The same for a lifetime that isn't a loan's of rustc's.
+    others: std::cell::RefCell<BTreeMap<RegionVid, Rc<BTreeSet<RegionVid>>>>,
     /// Loans that a lifetime of the caller contains.
     caller: BTreeSet<usize>,
 }
@@ -43,14 +47,20 @@ impl<'a> Alive<'a> {
         let caller = loans.iter().enumerate().filter(|(_, (_, b))| free.iter().any(|f| raw.region_inference_context.eval_outlives(b.region(), *f))).map(|(i, _)| i).collect();
         let mut under: BTreeMap<RegionVid, BTreeSet<RegionVid>> = BTreeMap::new();
         for (a, b) in crate::loan_flow::anywhere(&input.subset_base) { under.entry(RegionVid::from(a)).or_default().insert(RegionVid::from(b)); }
-        let reach = loans.iter().map(|(_, b)| {
-            let mut seen = BTreeSet::from([b.region()]);
-            let mut work = vec![b.region()];
-            while let Some(r) = work.pop() { for n in under.get(&r).into_iter().flatten() { if seen.insert(*n) { work.push(*n); } } }
-            seen
-        }).collect();
-        Some(Self { out, table, uses: by(&input.use_of_var_derefs_origin), drops: by(&input.drop_of_var_derefs_origin), reach, caller })
+        let reach = loans.iter().map(|(_, b)| all_under(&under, b.region())).collect();
+        Some(Self { out, table, uses: by(&input.use_of_var_derefs_origin), drops: by(&input.drop_of_var_derefs_origin), reach, under, others: Default::default(), caller })
     }
+    /// The variable's type has a lifetime that this one has to outlive: what is borrowed for the one can be in the other.
+    pub(super) fn has_from(&self, from: RegionVid, v: Local) -> bool {
+        let reach = self.others.borrow_mut().entry(from).or_insert_with(|| Rc::new(all_under(&self.under, from))).clone();
+        [&self.uses, &self.drops].into_iter().filter_map(|m| m.get(&v)).flatten().any(|r| reach.contains(r))
+    }
+}
+fn all_under(under: &BTreeMap<RegionVid, BTreeSet<RegionVid>>, from: RegionVid) -> BTreeSet<RegionVid> {
+    let mut seen = BTreeSet::from([from]);
+    let mut work = vec![from];
+    while let Some(r) = work.pop() { for n in under.get(&r).into_iter().flatten() { if seen.insert(*n) { work.push(*n); } } }
+    seen
 }
 
 /// The variables that kept the loan alive last, on the path so far. (`busy`:

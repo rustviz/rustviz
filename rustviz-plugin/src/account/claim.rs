@@ -5,6 +5,7 @@
 //! else it doesn't compile: so none can lose a holder or a line unnoticed.
 //!
 //! The same values go as data to whoever checks the texts (`Serialize`).
+use super::lent::{as_borrows, as_lender, as_what, GivenBack, Keeper, Loan, Loans};
 use super::ways::Case;
 use crate::facts::PlaceId;
 use serde::Serialize;
@@ -81,7 +82,7 @@ pub(crate) enum To {
 
 /// Who makes a borrow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum By { Call(String), ThisLine, ForLoop, Holder(Name) }
+pub(crate) enum By { Call(String), ThisLine, ForLoop, Holder(Keeper) }
 /// What becomes of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Then {
@@ -94,7 +95,7 @@ pub(crate) enum Then {
     /// Nothing uses what the call gives back after this line.
     ResultOver,
     /// These have it from now on.
-    For(Vec<Name>),
+    For(Vec<Keeper>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -145,21 +146,21 @@ pub(crate) enum Claim {
     Changes { what: Name },
     ChangesThrough { what: Name, through: Name },
     OldDropped,
-    ItBorrows { what: Vec<Name>, who: Name },
+    ItBorrows { #[serde(flatten, serialize_with = "as_what")] what: Vec<Loan>, who: Keeper },
     ResultMovesInto { noun: String, of: String, to: Name },
     Passed { caller: Caller, moves: bool, noun: String, to: Name },
-    // ---- a borrow
-    BorrowMade { by: By, what: Name, how: How, then: Then },
+    // ---- a borrow: what, and how, only a loan of rustc's says (`lent`)
+    BorrowMade { by: By, #[serde(flatten)] loan: Loan, then: Then },
     /// The same reference once more: `like` points there too.
     SameReference { who: Name, noun: String, like: Name },
-    ArmGets { who: Name, what: Name, line: usize },
-    ResultBorrows { what: Name, how: How, root: Name },
+    ArmGets { who: Keeper, #[serde(flatten)] loan: Loan, line: usize },
+    ResultBorrows { #[serde(flatten)] back: GivenBack },
     // ---- a borrow ends
     /// `last`: who had it, and isn't used after this.
-    BorrowEnds { last: Option<Name>, how: How, of: Vec<Name> },
-    NotBorrowedAfter { of: Vec<Name> },
+    BorrowEnds { last: Option<Keeper>, #[serde(flatten)] loans: Loans },
+    NotBorrowedAfter { #[serde(flatten)] loans: Loans },
     /// Only some of the ways here end it.
-    MayEnd { how: How, of: Vec<Name> },
+    MayEnd { #[serde(flatten)] loans: Loans },
     // ---- a scope ends
     OutOfScope { what: Name },
     ItsDropped { noun: Option<String> },
@@ -176,11 +177,11 @@ pub(crate) enum Claim {
     /// `lines`: where. `may`: on some of the ways here. `whole`: what these are parts of.
     /// `each`: the lines of each part, where they aren't the same for all.
     MovedOut { what: Vec<Name>, lines: Vec<usize>, #[serde(skip_serializing_if = "Vec::is_empty")] each: Vec<Vec<usize>>, may: bool, whole: Option<Name> },
-    Borrowed { what: Name, how: How, by: Vec<Name> },
+    Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper> },
     /// `line`: until there; else only "here".
     Restricted { what: Name, line: Option<usize>, limits: Limits },
     IsReference { what: Name, noun: String, to: Name, into: bool },
-    IsBorrowing { what: Name, noun: String, borrows: Vec<Name> },
+    IsBorrowing { what: Keeper, noun: String, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
     Is { what: Name, noun: String },
     Holds { what: Name, owns: bool, noun: Option<String> },
     CanChange { through: Option<Name> },
@@ -201,7 +202,7 @@ pub(crate) enum Claim {
     // ---- a mark of the page
     /// `lender` is used on this line (`None`: the mark's own), so what still borrows it is lost.
     /// `hits`: what that use is of, by its own name: the lender, a part of it, or what it is a part of.
-    Barred { what: Name, how: How, lender: Name, does: Next, hits: Name, line: Option<usize> },
+    Barred { what: Keeper, #[serde(flatten, serialize_with = "as_lender")] lender: Loan, does: Next, hits: Name, line: Option<usize> },
     CallerGetsThis { caller: Caller, noun: Option<String> },
     PathsPart { what: Name },
     ResultIsTemporary { of: String, noun: Option<String> },
@@ -225,6 +226,7 @@ pub(super) fn article(noun: &str) -> String {
 fn is_copy(what: &Name, noun: &Option<String>, copies: bool) -> String {
     match noun { Some(n) => format!("{what} is {}, which {} Copy", article(n), is_or_not(copies)), None => format!("{what}’s type {} Copy", is_or_not(copies)) }
 }
+fn lent(all: &[Loan]) -> Vec<&Name> { all.iter().map(Loan::what).collect() }
 fn is_or_not(is: bool) -> &'static str { if is { "is" } else { "isn’t" } }
 fn on(lines: &[usize]) -> String { if lines.is_empty() { String::new() } else { format!(" on {}", list(&lines.iter().map(|l| format!("L{l}")).collect::<Vec<_>>(), "or")) } }
 /// "a String", "a value", "its value".
@@ -240,7 +242,7 @@ impl Claim {
     #[deny(unused_variables)]
     pub fn long(&self) -> String {
         let outer = WORDING.replace(true);
-        let s = |n: &[Name]| if n.len() == 1 { "" } else { "s" };
+        let s = |n: &[&Name]| if n.len() == 1 { "" } else { "s" };
         let said = up(match self {
             Claim::Moves { what, to } => match to {
                 To::Place(t) => format!("{what} moves to {t}"),
@@ -261,12 +263,13 @@ impl Claim {
             Claim::Changes { what } => format!("This line changes {what}"),
             Claim::ChangesThrough { what, through } => format!("This line changes {what} through {through}"),
             Claim::OldDropped => "The old one is dropped".into(),
-            Claim::ItBorrows { what, who } => format!("It borrows {}, so {} borrowed while {who} is used", list(what, "and"), if what.len() == 1 { "that stays" } else { "they stay" }),
+            Claim::ItBorrows { what, who } => format!("It borrows {}, so {} borrowed while {who} is used", list(&lent(what), "and"), if what.len() == 1 { "that stays" } else { "they stay" }),
             Claim::ResultMovesInto { noun, of, to } => format!("The {noun} from {of} moves into {to}"),
             Claim::Passed { caller, moves: true, noun, to } => format!("{caller} moves {} into {to}", article(noun)),
             Claim::Passed { caller, moves: false, noun, to } => format!("{caller} passes {} as {to}", article(noun)),
 
-            Claim::BorrowMade { by, what, how, then } => {
+            Claim::BorrowMade { by, loan, then } => {
+                let (what, how) = (loan.what(), loan.how());
                 let by = match by { By::Call(f) => f.clone(), By::ThisLine => "This line".into(), By::ForLoop => "The for loop".into(), By::Holder(h) => h.to_string() };
                 format!("{by} borrows {what} {}{}", how.adverb(), match then {
                     Then::Made => String::new(),
@@ -277,15 +280,16 @@ impl Claim {
                 })
             }
             Claim::SameReference { who, noun, like } => format!("{who} now points to the same {noun} as {like}"),
-            Claim::ArmGets { who, what, line } => format!("{who} keeps the borrow of {what} from L{line}"),
-            Claim::ResultBorrows { what, how, root } => format!("What the caller gets borrows {what} {}, so {} stays borrowed while it is used", how.adverb(), if what == root { "that" } else { root }),
+            Claim::ArmGets { who, loan, line } => format!("{who} keeps the borrow of {} from L{line}", loan.what()),
+            Claim::ResultBorrows { back } => format!("What the caller gets borrows {} {}, so {} stays borrowed while it is used", back.loan().what(), back.loan().how().adverb(), if back.loan().what() == back.root() { "that".to_owned() } else { back.root().to_string() }),
 
-            Claim::BorrowEnds { last, how, of } => {
+            Claim::BorrowEnds { last, loans } => {
+                let (how, of) = (loans.how(), &loans.names()[..]);
                 let what = format!("he {} borrow{} of {} end{} here", how.adjective(), s(of), list(of, "and"), if of.len() == 1 { "s" } else { "" });
                 match last { Some(w) => format!("{w} isn’t used after this, so t{what}"), None => format!("T{what}") }
             }
-            Claim::MayEnd { how, of } => format!("The {} borrow{} of {} may end here", how.adjective(), s(of), list(of, "and")),
-            Claim::NotBorrowedAfter { of } => format!("{} {} borrowed any more after this", list(of, "and"), if of.len() == 1 { "isn’t" } else { "aren’t" }),
+            Claim::MayEnd { loans } => format!("The {} borrow{} of {} may end here", loans.how().adjective(), s(&loans.names()), list(&loans.names(), "and")),
+            Claim::NotBorrowedAfter { loans } => format!("{} {} borrowed any more after this", list(&loans.names(), "and"), if loans.all().len() == 1 { "isn’t" } else { "aren’t" }),
 
             Claim::OutOfScope { what } => format!("{what} goes out of scope"),
             Claim::ItsDropped { noun } => format!("Its {} is dropped here", noun.as_deref().unwrap_or("value")),
@@ -300,13 +304,13 @@ impl Claim {
             Claim::MovedOut { what, lines, each, may, whole } => format!("{}, so you can’t use {}",
                 if each.is_empty() { format!("{} {}moved{}", list(what, "and"), if *may { "may have " } else { "" }, on(lines)) } else { list(&what.iter().zip(each).map(|(w, l)| format!("{w} moved{}", on(l))).collect::<Vec<_>>(), "and") },
                 whole.as_ref().map_or_else(|| list(what, "and"), |w| format!("{w} as a whole"))),
-            Claim::Borrowed { what, how, by } => format!("{what} is borrowed {}{}", how.adverb(), if by.is_empty() { String::new() } else { format!(" by {}", list(by, "and")) }),
+            Claim::Borrowed { loan, by } => format!("{} is borrowed {}{}", loan.what(), loan.how().adverb(), if by.is_empty() { String::new() } else { format!(" by {}", list(by, "and")) }),
             Claim::Restricted { what, line, limits } => {
                 let limits = match limits { Limits::NoUse => format!("ou can’t use {what}"), Limits::Read => format!("ou can read {what} but not change or move it") };
                 match line { Some(n) => format!("Until L{n}, y{limits}"), None => format!("Y{limits} here") }
             }
             Claim::IsReference { what, noun, to, into } => format!("{what} is {} {} {to}", article(noun), if *into { "into" } else { "to" }),
-            Claim::IsBorrowing { what, noun, borrows } => format!("{what} is {} that borrows {}", article(noun), list(borrows, "and")),
+            Claim::IsBorrowing { what, noun, borrows } => format!("{what} is {} that borrows {}", article(noun), list(&lent(borrows), "and")),
             Claim::Is { what, noun } => format!("{what} is {}", article(noun)),
             Claim::Holds { what, owns, noun } => format!("{what} {} {}", verb(*owns), some(noun, if *owns { "its value" } else { "a value" })),
             Claim::CanChange { through } => format!("You can read and change it{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
@@ -320,8 +324,8 @@ impl Claim {
             Claim::IsntMut { what } => format!("{what} isn’t mut"),
             Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
 
-            Claim::Barred { what, how, lender, does, hits, line } => {
-                let how = how.adjective();
+            Claim::Barred { what, lender, does, hits, line } => {
+                let (how, lender) = (lender.how().adjective(), lender.what());
                 let act = match does {
                     Next::Moves => format!("moves {hits}"), Next::Gets => format!("changes {hits}"), Next::Dropped => format!("drops {hits}"), Next::Read => format!("reads {hits}"),
                     Next::Borrowed { mutably } => format!("borrows {hits} {}", if *mutably { "mutably" } else { "immutably" }),
@@ -371,7 +375,7 @@ impl Claim {
     pub(super) fn takes_mine(&self) -> bool { self.takes() && !matches!(self, Claim::ResultMovesInto { .. }) && !matches!(self, Claim::Moves { what, .. } if what.place.is_none()) }
     /// Both say what one call borrows, each something else.
     fn one_call(&self, other: &Self) -> bool {
-        matches!((self, other), (Claim::BorrowMade { by: By::Call(a), how: x, then: Then::OnlyHere, .. }, Claim::BorrowMade { by: By::Call(b), how: y, then: Then::OnlyHere, .. }) if a == b && x == y)
+        matches!((self, other), (Claim::BorrowMade { by: By::Call(a), loan: x, then: Then::OnlyHere }, Claim::BorrowMade { by: By::Call(b), loan: y, then: Then::OnlyHere }) if a == b && x.how() == y.how())
     }
     /// Without "this line", for a mark on another one.
     pub(super) fn unpointed(self) -> Self {
@@ -393,9 +397,9 @@ pub(crate) fn print(text: &Text) -> String {
         // (One call that borrows several: `println!("{} {}", p.x, p.y)`.)
         let with = rest.iter().take_while(|s| s.when == *when && claim.one_call(&s.claim)).count().max(1);
         let s = match claim {
-            Claim::BorrowMade { by: By::Call(f), how, .. } if with > 1 => {
-                let all: Vec<String> = rest[..with].iter().filter_map(|s| match &s.claim { Claim::BorrowMade { what, .. } => { WORDING.set(true); let t = what.to_string(); WORDING.set(false); Some(t) }, _ => None }).collect();
-                up(format!("{f} borrows {} {} until it returns", list(&all, "and"), how.adverb()))
+            Claim::BorrowMade { by: By::Call(f), loan, .. } if with > 1 => {
+                let all: Vec<String> = rest[..with].iter().filter_map(|s| match &s.claim { Claim::BorrowMade { loan, .. } => { WORDING.set(true); let t = loan.what().to_string(); WORDING.set(false); Some(t) }, _ => None }).collect();
+                up(format!("{f} borrows {} {} until it returns", list(&all, "and"), loan.how().adverb()))
             }
             c => c.long(),
         };
@@ -436,7 +440,7 @@ mod tests {
         let out = |when: &Option<Case>, claim| Sentence { when: when.clone(), claim };
         let text = vec![
             out(&when, Claim::GetsNew { what: n("t"), noun: Some("String".into()) }),
-            out(&when, Claim::ItBorrows { what: vec![n("s")], who: n("t") }),
+            out(&when, Claim::ItBorrows { what: vec![Loan::of_a_test("s", How::Shared)], who: Keeper::of_a_test("t") }),
             out(&None, Claim::OutOfScope { what: n("s") }),
         ];
         assert_eq!(print(&text), "When c is true, t gets a String; it borrows s, so that stays borrowed while t is used. s goes out of scope.");
@@ -446,8 +450,8 @@ mod tests {
 
     #[test]
     fn a_claim_goes_out_as_data() {
-        let s = Sentence { when: Some(Case::of_a_test("On each pass, ")), claim: Claim::BorrowMade { by: By::Call("f".into()), what: n("v"), how: How::Shared, then: Then::For(vec![n("r")]) } };
+        let s = Sentence { when: Some(Case::of_a_test("On each pass, ")), claim: Claim::BorrowMade { by: By::Call("f".into()), loan: Loan::of_a_test("v", How::Shared), then: Then::For(vec![Keeper::of_a_test("r")]) } };
         assert_eq!(serde_json::to_string(&s).unwrap(),
-            r#"{"when":"On each pass","claim":{"BorrowMade":{"by":{"Call":"f"},"what":{"text":"v"},"how":"Shared","then":{"For":[{"text":"r"}]}}}}"#);
+            r#"{"when":"On each pass","claim":{"BorrowMade":{"by":{"Call":"f"},"what":{"text":"v"},"how":"Shared","loan":0,"then":{"For":[{"text":"r"}]}}}}"#);
     }
 }

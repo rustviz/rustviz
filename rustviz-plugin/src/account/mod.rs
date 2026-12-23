@@ -11,6 +11,8 @@
 //!
 //! What they ask:
 //! `say`: the parts of a sentence about a borrow or a state of a line.
+//! `lent`: the borrow itself, as rustc has it: the only value a sentence with
+//! "borrow" can be made from.
 //! `loans`: which calls get a borrow, and who has it when they are over.
 //! `keepers`: who keeps a loan alive, and until when, from the borrow checker.
 //! `points`: what a reference points to, from the MIR.
@@ -34,6 +36,7 @@ mod page;
 mod index;
 mod keepers;
 mod loans;
+mod lent;
 mod meets;
 mod names;
 pub(crate) mod notes;
@@ -120,6 +123,8 @@ pub(crate) struct Account<'a, 'tcx> {
     left: crate::facts::left::Left<'a, 'tcx>,
     moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
     alive: Option<keepers::Alive<'a>>,
+    /// Every borrow rustc checks. (Only `lent` reads it: no other way to a sentence with "borrow".)
+    borrows: &'a rustc_borrowck::consumers::BorrowSet<'tcx>,
     touched: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, (Vec<Location>, Vec<ways::Spot>)>>,
     /// Where the lines go on that start at the mark a text is made for: the ways through it.
     through: std::cell::RefCell<Vec<ways::Spot>>,
@@ -135,7 +140,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), index: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), through: Default::default(), memo: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), index: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), borrows: &raw.borrow_set, touched: Default::default(), kept: Default::default(), through: Default::default(), memo: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

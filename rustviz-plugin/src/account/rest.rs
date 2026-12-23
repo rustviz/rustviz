@@ -36,7 +36,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
             let claims = a.state(Default::default(), p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
             Some(claims.into_iter().map(Sentence::from).collect::<Text>())
         }).find(|t| !t.is_empty() && says_state(t) && !contradicts(t, state.shows));
-        if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows)).filter(|t| !t.is_empty())) { *text = t; }
+        if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows, &m.because)).filter(|t| !t.is_empty())) { *text = t; }
     }
     repaired
 }
@@ -67,9 +67,10 @@ fn contradicts(text: &Text, shows: Shows) -> bool {
 impl Account<'_, '_> {
 
     /// What the piece itself shows.
-    fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Text {
+    fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows, because: &[crate::facts::marks::Because]) -> Text {
         let what = self.column_as(p, name);
-        let lent = |how| Claim::Borrowed { what: what.clone(), how, by: vec![] };
+        // (That it is borrowed only by the loans the piece was drawn for.)
+        let lent = |how| super::lent::Loans::only(how, self.lent_because(because, p, &what)).into_iter().flat_map(|l| l.all().to_vec()).map(|loan| Claim::Borrowed { loan, by: vec![] }).collect::<Vec<_>>();
         let claims = match shows {
             Shows::All => {
                 let holds = Claim::Holds { what: what.clone(), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") };
@@ -78,8 +79,8 @@ impl Account<'_, '_> {
                 let can = if behind || !self.facts.bindings.locals.contains_key(&p.local) { None } else if mutable { Some(Claim::CanChange { through: None }) } else { self.not_mut(p) };
                 std::iter::once(holds).chain(can).collect()
             }
-            Shows::ReadOnly => std::iter::once(lent(How::Shared)).chain((!self.is_copy(p)).then(|| Claim::Restricted { what: what.clone(), line: None, limits: Limits::Read })).collect(),
-            Shows::Lent => vec![lent(How::Mutable), Claim::cant_use(what.clone())],
+            Shows::ReadOnly => lent(How::Shared).into_iter().chain((!self.is_copy(p)).then(|| Claim::Restricted { what: what.clone(), line: None, limits: Limits::Read })).collect(),
+            Shows::Lent => lent(How::Mutable).into_iter().chain([Claim::cant_use(what.clone())]).collect(),
             Shows::NoValue | Shows::Refused | Shows::CountedGone => vec![Claim::cant_use(what)],
             _ => vec![],
         };

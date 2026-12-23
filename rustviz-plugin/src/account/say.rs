@@ -3,6 +3,7 @@
 //! words are in `claim`.
 use super::*;
 use super::claim::{Caller, By, Claim, How, Limits, Name, Then, To as Goal};
+use super::lent::Loan;
 use super::paths::Point;
 use super::ways::{Content, Span, Spot, Told};
 use super::points::To;
@@ -38,7 +39,6 @@ pub(super) enum Rel { Is, Part, Whole, Behind }
 /// A type's name, if it has one a reader would know.
 fn known(noun: &str) -> Option<String> { (noun != "value").then(|| noun.to_owned()) }
 fn call(name: &str) -> Option<&str> { name.strip_suffix("()").filter(|n| !n.starts_with('<')) }
-fn how(k: FactBorrowKind) -> How { if k == FactBorrowKind::Shared { How::Shared } else { How::Mutable } }
 fn names(of: &[(PlaceId, Name)]) -> Vec<Name> { of.iter().map(|t| t.1.clone()).collect() }
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
@@ -225,7 +225,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn end_points(&self, id: usize) -> Vec<Point> {
         self.ends_of(id).map(|e| self.point(e.ev)).collect()
     }
-    fn span(&self, l: &LoanInfo) -> Option<Span> { Some(Span { made: self.issue_point(l)?, ends: self.end_points(l.loan) }) }
+    pub(super) fn span(&self, l: &LoanInfo) -> Option<Span> { Some(Span { made: self.issue_point(l)?, ends: self.end_points(l.loan) }) }
     /// The loans of the same place and kind that end with this one.
     fn ending(&self, l: &LoanInfo, e: &Event<'_>) -> Vec<Span> {
         let by = |e: &Event<'_>| match &e.ev.fact { Fact::BorrowEnd { holder, .. } => holder.split('.').next().unwrap_or(holder).to_owned(), _ => String::new() };
@@ -244,9 +244,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.behind(e).and_then(|s| self.lent(&of, s, e.row)).is_none_or(|t| t.any().into_iter().any(|x| *x))
     }
     /// What a value surely borrows, whatever way was taken. Nothing if no lender is sure.
-    pub(super) fn borrows(&self, holder: &PlaceId, of: &[(PlaceId, Name)], spot: Option<Spot>, row: usize) -> Option<Vec<Name>> {
+    pub(super) fn borrows(&self, holder: &PlaceId, of: &[(PlaceId, Loan)], spot: Option<Spot>, row: usize) -> Option<Vec<Loan>> {
         // (A lender without a name of the source: that it borrows, its lines show.)
-        if of.is_empty() || of.iter().any(|(_, n)| n.contains('?')) { return None; }
+        if of.is_empty() || of.iter().any(|(_, l)| l.what().contains('?')) { return None; }
         let spans: Vec<Vec<Span>> = of.iter().map(|(q, _)| self.lender_spans(q)).collect();
         let told = self.points_lent(holder, &spans, spot?, row)?;
         let hit = |i: usize, t: &To| matches!(t, To::At(q) | To::In(q) | To::Via(q) if q.contains(&of[i].0) || of[i].0.contains(q));
@@ -296,7 +296,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// Where a reference points: "to a or b", "into v". Nothing if some way
     /// here gave it a value nobody can name.
-    pub(super) fn aims(&self, p: &PlaceId, spot: Spot, row: usize, lenders: &[(PlaceId, Name)]) -> Option<(Vec<(PlaceId, Name)>, bool)> {
+    pub(super) fn aims(&self, p: &PlaceId, spot: Spot, row: usize, lenders: &[(PlaceId, Loan)]) -> Option<(Vec<(PlaceId, Name)>, bool)> {
         let told = self.points(p, spot, row)?;
         let mut out = vec![];
         let mut inside = false;
@@ -362,7 +362,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// What a value borrows here: the lenders of the loans that its
     /// variable keeps alive. A reference made through another one counts
     /// for what that one points to.
-    pub(super) fn targets(&self, p: &PlaceId, spot: Option<Spot>, row: usize) -> Vec<(PlaceId, Name)> {
+    pub(super) fn targets(&self, p: &PlaceId, spot: Option<Spot>, row: usize) -> Vec<(PlaceId, Loan)> {
         let Some(spot) = spot else { return vec![] };
         let kept = self.kept_by(p.local, spot);
         let mine: Vec<&LoanInfo> = self.facts.loans.iter().filter(|l| kept.contains(&l.loan) && l.source == LoanSource::Borrow && self.copied(l).is_none())
@@ -371,11 +371,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // surely belongs to another part.)
         let whole = if p.projection.is_empty() { None } else { self.points(&PlaceId::local(p.local), spot, row) };
         let sets = if p.projection.is_empty() { None } else { self.points(p, spot, row) };
-        let mut out: Vec<(PlaceId, Name)> = vec![];
+        let mut out: Vec<(PlaceId, Loan)> = vec![];
         for l in &mine {
             if l.made_through.iter().any(|i| mine.iter().any(|m| m.loan == *i)) { continue; }
-            let (Some(q), Some(at)) = (l.lender_place.clone(), l.issue) else { continue };
-            let mut w = self.place(Some(&q), &l.lender, at);
+            let (Some(q), Some(mut w)) = (l.lender_place.clone(), self.the_loan(l.loan)) else { continue };
             let q = self.exact(q);
             if self.facts.column(&q).is_none() || out.iter().any(|(o, _)| *o == q) { continue; }
             if let Some(t) = &sets { if !t.any().into_iter().flatten().flatten().any(|t| match t { To::At(o) | To::In(o) => o.contains(&q) || q.contains(o), _ => true }) { continue; } }
@@ -388,7 +387,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             // A loop's variable points to one element of what the loop goes over.
             if self.is_ref(p) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == p.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan)))) && self.has_elements(&q) && self.is_element(p, &q) {
-                w.text = format!("an element of {w}");
+                if let Some(one) = self.lent_element(l.loan) { w = one; }
             }
             out.push((q, w));
         }
@@ -409,7 +408,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(match sure {
             Some((to, true)) => (name, to, "inside"),
             Some((to, false)) => (name, to, "exact"),
-            None => (name, lenders, "borrowed"),
+            None => (name, lenders.into_iter().map(|(q, l)| (q, l.what().clone())).collect(), "borrowed"),
         })
     }
 
@@ -493,7 +492,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // (Only the function's part of it ends: the caller has it.)
         if self.in_the_caller(*loan) && self.gives_back() { return None; }
         if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
-        let x = self.place(self.lent_place(l).as_ref(), &l.lender, l.issue?);
+        let loan = self.the_loan(*loan)?;
         if self.outlived(e, l) || self.into_a_panic(e) { return None; }
         // (Its variable takes the same borrow again on this row: nothing has ended.)
         let holder = self.keeper(l).map(|k| k.local);
@@ -511,16 +510,17 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let both = start.map(|p| self.named_keepers(l.loan, (p, None))).into_iter().flatten().filter(|v| self.read_on(*v, e.row) && !self.next_of(end).into_iter().any(|s| self.read_again(*v, (s, None)))).count();
             if both > 1 { last = None; }
         }
-        let (how, of) = (how(l.kind), vec![x]);
+        let last = last.and_then(|v| self.keeper_of(&loan, self.var(v)));
+        let loans = super::lent::Loans::from(loan);
         // On every way that comes here, or only on some.
         match self.lent(&self.ending(l, e), (self.point(e.ev).0, None), e.row) {
             Some(Told::One(false)) => None,
             // (It ended there already, on a way without a mark of its own.)
-            Some(Told::One(true)) | None if self.decided_above(e.ev, e.row).is_some() => Some(Claim::NotBorrowedAfter { of }),
-            Some(Told::One(true)) | None => Some(Claim::BorrowEnds { last: last.map(|v| self.var(v)), how, of }),
+            Some(Told::One(true)) | None if self.decided_above(e.ev, e.row).is_some() => Some(Claim::NotBorrowedAfter { loans }),
+            Some(Told::One(true)) | None => Some(Claim::BorrowEnds { last, loans }),
             // (Through a reference rustc keeps no borrow: nothing to say of a way without it.)
             Some(Told::Split(_) | Told::Mixed(_)) if !self.is_tracked(l.loan) => None,
-            Some(Told::Split(_) | Told::Mixed(_)) if self.others_left(l, e) => Some(Claim::MayEnd { how, of }),
+            Some(Told::Split(_) | Told::Mixed(_)) if self.others_left(l, e) => Some(Claim::MayEnd { loans }),
             Some(Told::Split(_) | Told::Mixed(_)) if !self.in_force(l.loan, (self.point(e.ev).0, None)) => None,
             Some(Told::Split(_) | Told::Mixed(_)) => {
                 // (On another way through here it goes on: right behind this point, or into a loop's next pass.)
@@ -528,7 +528,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let mut behind: Vec<Spot> = self.next_of(self.point(e.ev)).into_iter().map(|n| (n, None)).collect();
                 behind.extend(self.backs().iter().filter(|(b, _)| row.iter().any(|q| self.slips(*q, self.body.terminator_loc(*b), &[]))).map(|(_, head)| (head.start_location(), None)));
                 let goes_on = self.facts.loans.iter().filter(|o| o.lender_place.is_some() && o.lender_place == l.lender_place).any(|o| behind.iter().any(|s| self.in_force(o.loan, *s)));
-                Some(if goes_on { Claim::MayEnd { how, of } } else { Claim::NotBorrowedAfter { of } })
+                Some(if goes_on { Claim::MayEnd { loans } } else { Claim::NotBorrowedAfter { loans } })
             }
         }
     }
@@ -1062,7 +1062,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let keeper = part.map(|v| self.root(&PlaceId::local(v))).or(keeper);
         if let Some(r) = self.copied(l) {
             if (1..=self.body.arg_count).contains(&r.local.as_usize()) && self.handed_back(at, r.local) && self.has_lifetime(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)) {
-                return Some(self.goes_back(self.goes_out_from(&r, at), how(l.kind)));
+                return Some(self.goes_back(&r, id, at));
             }
             // (rustc copies the reference itself here: no new borrow.)
             let real = self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Ref(..))));
@@ -1070,7 +1070,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let what = self.place(Some(&r), "", at);
                 return Some(vec![match (by, keeper) { (Some(f), _) => Claim::CopiedTo { what, to: f.into(), into: true }, (_, Some(to)) => Claim::CopiedTo { what, to, into: false }, _ => Claim::Reads { what } }]);
             }
-            if returned { return Some(self.goes_back(self.goes_out_from(&r, at), how(l.kind))); }
+            if returned { return Some(self.goes_back(&r, id, at)); }
             if let (Some(f), true) = (&by, self.handed_over(l)) { return Some(vec![Claim::CopiedTo { what: self.copied_ref(&r), to: f.as_str().into(), into: true }]); }
             // (A variable gets the same reference once more: nothing new is borrowed.)
             if let (None, Some(k)) = (&by, self.keeper(l)) {
@@ -1090,14 +1090,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             // (What it calls on it has its own borrow. The reference itself nobody wrote.)
             return looks.then(|| vec![Claim::Reads { what: self.place(Some(p), &l.lender, at) }]);
         }
-        let x = self.place(self.lent_place(l).as_ref().or(e.ev.place.as_ref()), &l.lender, at);
-        let how = how(l.kind);
-        let lender = || l.lender_place.as_ref().map_or(x.clone(), |p| {
-            // (Behind a shared reference in it, only what that one points to: `&self.labels[0]`.)
-            let own = (1..p.projection.len()).rev().filter(|n| p.projection[*n] == EndProjection::Deref).map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() })
-                .find(|q| self.ty(q).is_some_and(|t| matches!(t.kind(), TyKind::Ref(_, _, m) if m.is_not())));
-            match own { Some(q) => Name { text: format!("what {} points to", self.place(Some(&q), "", at)), place: None }, None => self.behind_it(&self.root(p), p) }
-        });
+        let loan = self.the_loan(id)?;
+        let x = loan.what().clone();
         let comes_back = || l.lender_place.as_ref().is_some_and(|p| p.projection.contains(&EndProjection::Deref) && (1..=self.body.arg_count).contains(&p.local.as_usize())
             && self.is_ref(&PlaceId::local(p.local)) && self.gives_back() && self.handed_back(at, p.local));
         // (Through a raw pointer rustc follows nothing: what the caller gets keeps nothing borrowed.)
@@ -1106,18 +1100,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // (A `?` or an arm between: only some of what the caller gets has it.)
         if returned && !self.straight_back(at) || self.caller() != Caller::OfFunction && (returned || comes_back()) { return Some(vec![self.caller_gets()]); }
         if returned || comes_back() {
-            let (what, root) = (x.clone(), lender());
-            let into = x.front();
-            let out = PlaceId::local(rustc_middle::mir::RETURN_PLACE);
-            if !self.is_ref(&out) { return Some(vec![Claim::ResultBorrows { what, how, root }]); }
-            // (What the caller gets can be read only, `&*x`: the borrow is the loan's kind all the same.)
-            return Some(vec![Claim::ResultBorrows { what: into, how, root }]);
+            return Some(vec![Claim::ResultBorrows { back: self.given_back(id)? }]);
         }
         // (An arrow to a variable of an arm further down: that one gets the reference there.)
         if let (Some(t), true) = (to.filter(|t| !self.exists_at(*t, e.ev)), line > e.row) {
-            return Some(vec![Claim::ArmGets { who: self.var(t), what: x, line: self.line(e.row)? }]);
+            return Some(vec![Claim::ArmGets { who: self.keeper_of(&loan, self.var(t))?, loan, line: self.line(e.row)? }]);
         }
-        let made = |by: By, then: Then| Claim::BorrowMade { by, what: x.clone(), how, then };
+        let made = |by: By, then: Then| Claim::BorrowMade { by, loan: loan.clone(), then };
+        let kept = |who: Vec<Name>| { let who = self.keepers_of(&loan, who); if who.is_empty() { Then::Made } else { Then::For(who) } };
+        let holder = |who: Name| self.keeper_of(&loan, who).map_or(By::ThisLine, By::Holder);
         // (`&mut |_| count += 1`: the closure has it, the call gets the closure.)
         if keeper.is_none() && !returned && self.captured_in(l).is_some() {
             return Some(vec![made(By::Call("the closure".into()), Then::Made)]);
@@ -1126,10 +1117,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(called.trim_start_matches('*')) { return Some(vec![made(By::ThisLine, Then::Made)]); }
         // (`for word in &words`: the loop's own borrow, whoever keeps a value of it.)
         if (by.as_deref() == Some("the for loop") && self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan)) || by.is_some() && self.for_a_loop(l)) && !self.looped(l) {
-            return Some(vec![match by { Some(by) if by != "the for loop" => made(By::Call(by), Then::For(vec!["the for loop".into()])), _ => made(By::ForLoop, Then::Made) }]);
+            return Some(vec![match by { Some(by) if by != "the for loop" => made(By::Call(by), kept(vec!["the for loop".into()])), _ => made(By::ForLoop, Then::Made) }]);
         }
         if self.looped(l) {
-            return Some(vec![match by { Some(by) if by != "the for loop" => made(By::Call(by), Then::For(vec!["the for loop".into()])), _ => made(By::ForLoop, Then::Made) }]);
+            return Some(vec![match by { Some(by) if by != "the for loop" => made(By::Call(by), kept(vec!["the for loop".into()])), _ => made(By::ForLoop, Then::Made) }]);
         }
         if inside {
             let call = by.filter(|_| self.one_line(l)).map(|f| made(By::Call(f), self.the_calls_own(l)));
@@ -1142,7 +1133,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             !sites.is_empty() && sites.iter().all(|i| i.row > e.row || self.waits(i, c.local).is_some())
         });
         if let Some(c) = later {
-            return Some(vec![match by { Some(f) => made(By::Call(f), Then::For(vec![self.root(&c)])), None => made(By::ThisLine, Then::Made) }]);
+            return Some(vec![match by { Some(f) => made(By::Call(f), kept(vec![self.root(&c)])), None => made(By::ThisLine, Then::Made) }]);
         }
         // (`let (a, b) = v.split_at_mut(2)`: both have it. So do a call's result and
         // what the call stored it in.)
@@ -1152,10 +1143,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let all: Vec<rustc_middle::mir::Local> = first.iter().copied().chain(at_once.iter().copied().filter(|_| by.is_some())).collect::<BTreeSet<_>>().into_iter().filter(|v| part.is_none() && (self.declared_on(*v) == local.and_then(|l| self.declared_on(l)) || by.is_some() && at_once.contains(v))).collect();
         let keeper: Option<Vec<Name>> = if all.len() > 1 && self.given_to(l).is_none() { Some(all.iter().map(|v| self.var(*v)).collect()) } else { keeper.map(|h| vec![h]) };
         Some(match (by, keeper) {
-            (_, Some(h)) if part.is_some() && line != e.row => vec![Claim::ArmGets { who: h[0].clone(), what: x, line: self.line(e.row)? }],
+            (_, Some(h)) if part.is_some() && line != e.row => vec![Claim::ArmGets { who: self.keeper_of(&loan, h[0].clone())?, loan, line: self.line(e.row)? }],
             // (`Label(ref text)`: the pattern itself borrows, on the ways on which it matches.)
             (None, Some(h)) if part.is_some() && self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.facts.bindings.locals.contains_key(&a.0.local) || self.guard_uses(a.0.local) && l.lender_place.as_ref().is_some_and(|p| p.projection.iter().any(|s| matches!(s, EndProjection::Downcast(_)))))) =>
-                vec![made(By::Holder(h[0].clone()), Then::Made)],
+                vec![made(holder(h[0].clone()), Then::Made)],
             // (The test borrows. One pattern gets it, or each arm has its own: then its arrow says so.)
             (f, Some(h)) if part.is_some() => {
                 // (All arms that get it, not only the first one: then nobody is named.)
@@ -1164,7 +1155,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     .filter(|v| !self.exists_at(*v, e.ev) && self.same_test(&test, &self.home(*v))).map(|v| self.declared_on(v)).collect();
                 let both: Vec<Name> = part.map(|v| self.with_it(l, v)).into_iter().flatten().map(|v| self.var(v)).collect();
                 let who = if both.len() > 1 { both } else { vec![h[0].clone()] };
-                vec![made(By::Call(f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned())), if arms.len() > 1 { Then::Made } else { Then::For(who) })]
+                vec![made(By::Call(f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned())), if arms.len() > 1 { Then::Made } else { kept(who) })]
             }
             (Some(f), Some(mut who)) => {
                 // (`self.rest = self.rest.trim()`: the field gets it.)
@@ -1177,33 +1168,24 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     let bound: Vec<Name> = self.bound_from(self.passes_through(l).0.last().filter(|c| c.1).map(|c| c.0)).into_iter().map(|v| self.var(v)).collect();
                     if bound.contains(&who[0]) { who = bound; }
                 }
-                vec![made(By::Call(f), Then::For(who))]
+                vec![made(By::Call(f), kept(who))]
             }
             (None, Some(h)) if matches!(e.ev.dest, Some(FactDest::ClosurePlace(_))) => { let _ = h; vec![made(By::Call("the closure".into()), Then::Made)] }
-            (None, Some(h)) => h.into_iter().map(|h| made(By::Holder(Name { text: crate::expr_visitor_utils::display_text(&h.to_string()), place: h.place.clone() }), Then::Made)).collect(),
+            (None, Some(h)) => h.into_iter().map(|h| made(holder(Name { text: crate::expr_visitor_utils::display_text(&h.to_string()), place: h.place.clone() }), Then::Made)).collect(),
             (Some(f), None) if self.one_line(l) => vec![made(By::Call(f), self.the_calls_own(l))],
-            (Some(f), None) => vec![self.nobody_named(l, e.row, By::Call(f))],
+            (Some(f), None) => self.nobody_named(l, e.row, By::Call(f)).into_iter().collect(),
             (None, None) if matches!(e.ev.dest, Some(FactDest::ClosureCall(_) | FactDest::ClosurePlace(_))) => vec![made(By::Call("the closure".into()), Then::Made)],
             (None, None) if self.one_line(l) => vec![match self.macro_at(at) { Some(f) => made(By::Call(f), Then::OnlyHere), None => made(By::ThisLine, Then::Made) }],
-            (None, None) => vec![self.nobody_named(l, e.row, By::ThisLine)],
+            (None, None) => self.nobody_named(l, e.row, By::ThisLine).into_iter().collect(),
         })
     }
 
     /// 16: a reference goes back to the caller, and its borrow with it.
-    fn goes_back(&self, root: Name, how: How) -> Vec<Claim> {
-        vec![if self.caller() == Caller::OfFunction { Claim::ResultBorrows { what: root.clone(), how, root } } else { self.caller_gets() }]
+    fn goes_back(&self, r: &PlaceId, id: usize, at: Location) -> Vec<Claim> {
+        vec![self.handed_on(r, Some(id), at).filter(|_| self.caller() == Caller::OfFunction).map_or_else(|| self.caller_gets(), |back| Claim::ResultBorrows { back })]
     }
     pub(super) fn caller_gets(&self) -> Claim { Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).filter(|n| n != "value") } }
 
-    /// The place that is lent: what lies behind a reference, where the statement borrows
-    /// through it (`child.insert(x)` with a `child: &mut Box<Tree>`), though its column is the reference's.
-    fn lent_place(&self, l: &LoanInfo) -> Option<PlaceId> {
-        use rustc_middle::mir::{Rvalue, StatementKind};
-        let p = l.lender_place.clone()?;
-        let at = l.issue?;
-        let real = self.body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind { StatementKind::Assign(a) => match &a.1 { Rvalue::Ref(_, _, q) => Some(PlaceId::new(self.tcx, *q)), _ => None }, _ => None });
-        Some(real.filter(|q| self.is_ref(&p) && p.contains(q) && q.projection.len() > p.projection.len() && q.projection[p.projection.len()..].iter().all(|s| *s == EndProjection::Deref)).unwrap_or(p))
-    }
     /// The macro of the source this is in: to the reader one call.
     pub(super) fn macro_at(&self, at: Location) -> Option<String> {
         let span = self.body.source_info(at).span;
@@ -1214,7 +1196,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// 13 or 14, where no variable of rustc's holds it: the call's own, whoever gets it
     /// from the call, else only that it is made.
-    fn nobody_named(&self, l: &LoanInfo, row: usize, by: By) -> Claim {
+    fn nobody_named(&self, l: &LoanInfo, row: usize, by: By) -> Option<Claim> {
+        let loan = self.the_loan(l.loan)?;
+        let kept = |who: Vec<Name>| { let who = self.keepers_of(&loan, who); if who.is_empty() { Then::Made } else { Then::For(who) } };
         let (calls, holder) = self.passes_through(l);
         let shown = calls.iter().find_map(|c| self.written_call(c.0)).or_else(|| self.macro_at(l.issue?).filter(|_| holder.is_none()));
         let by = match (by, shown) { (By::ThisLine, Some(f)) => By::Call(f), (by, _) => by };
@@ -1223,13 +1207,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let then = match holder {
             _ if by == By::ThisLine => Then::Made,
             Some(rustc_middle::mir::RETURN_PLACE) => Then::Made,
-            Some(v) => Then::For(vec![self.var(v)]),
-            None if !bound.is_empty() => Then::For(bound.into_iter().map(|v| self.var(v)).collect()),
-            None if self.the_test_holds(l).is_some() => Then::For(vec![self.the_test_holds(l).unwrap().into()]),
+            // (A pattern can take the call's result apart: `let (a, b) = s.split_at(1)`.)
+            Some(v) if !bound.contains(&v) => kept(vec![self.var(v)]),
+            Some(_) => kept(bound.into_iter().map(|v| self.var(v)).collect()),
+            None if !bound.is_empty() => kept(bound.into_iter().map(|v| self.var(v)).collect()),
+            None if self.the_test_holds(l).is_some() => kept(vec![self.the_test_holds(l).unwrap().into()]),
             None if self.end_row(l.loan).is_some_and(|r| r > row) || calls.is_empty() => Then::Made,
             None => self.the_calls_own(l),
         };
-        Claim::BorrowMade { by, what: self.place(self.lent_place(l).as_ref(), &l.lender, l.issue.unwrap_or(rustc_middle::mir::START_BLOCK.start_location())), how: how(l.kind), then }
+        Some(Claim::BorrowMade { by, loan, then })
     }
 
     pub(super) fn row_at(&self, l: Location) -> usize { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(l).span.source_callsite()).0 }
@@ -1382,20 +1368,17 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             // (The mark says that it is lent. Who has it, rustc's liveness says; a
             // closure whose code stands beside the line says it itself.)
             if seen.because.is_none() { return Some(None); }
-            let strong = !strong.is_empty();
-            let how = if strong { How::Mutable } else { How::Shared };
             // (Each part has its own borrower: `self.items.retain(|x| x < self.limit)`.)
-            let (mut what, mut caught): (Vec<Name>, bool) = (vec![], false);
-            for (i, l) in infos.iter().zip(&lenders) {
-                let n = if l.contains(p) { x.clone() } else { self.place(i.lender_place.as_ref(), &i.lender, i.issue.unwrap_or(spot.0)) };
-                if !what.contains(&n) { what.push(n); }
+            let (mut what, mut caught): (Vec<Loan>, bool) = (vec![], false);
+            for i in &infos {
+                what.extend(self.lent_on(i.loan, p, &x));
                 caught |= self.captured_in(i).is_some_and(|(from, to)| from <= row && row < to);
             }
             // (Who got the reference, the mark says.)
             let mut by: Vec<Name> = vec![];
             for h in seen.because.into_iter().flatten().flat_map(|b| &b.holders).chain(&holders) { let n = self.root(h); if h.local != p.local && !by.contains(&n) { by.push(n); } }
             if self.loop_has(&ids, spot) { by.push("the loop".into()); }
-            return Some(Some(self.lent_state(p, x, what, how, by, None, true, caught)));
+            return Some(Some(self.lent_state(p, x, what, by, None, true, caught)));
         }
         let live: Vec<usize> = (0..infos.len()).filter(|i| there.contains(&lenders[*i])).collect();
         // (`v.insert(i, v.len())`: rustc has the mutable borrow, and it counts from the call on.)
@@ -1451,10 +1434,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         };
         let who = |v: &Ways| who_at(v, &had(&told.any()), &holders, spot);
         // The parts that are lent, and the rows on which that ends.
-        let (mut what, mut ends): (Vec<Name>, BTreeSet<Option<(usize, bool)>>) = (vec![], BTreeSet::new());
+        let (mut what, mut ends): (Vec<Loan>, BTreeSet<Option<(usize, bool)>>) = (vec![], BTreeSet::new());
         for i in &live {
-            let w = self.all_elements(&lenders[*i], infos[*i].issue.unwrap_or(spot.0)).filter(|_| !lenders[*i].contains(p)).unwrap_or(self.place(infos[*i].lender_place.as_ref(), &infos[*i].lender, infos[*i].issue?));
-            if !what.contains(&w) { what.push(w); }
+            let w = self.lent_on(infos[*i].loan, p, &x)?;
+            what.push(w);
             // (Where it ends on the ways from here. The drops of several `return`s can
             // be one step, which stands on the line of one of them.)
             let shared = |e: &Event<'_>| {
@@ -1469,7 +1452,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let strong = !strong.is_empty();
         // (`v.insert(i, v.len())`: rustc has the borrow, and it counts from the call on.)
         if !strong && live.iter().any(|i| use_[*i].1 == LentKind::Reserved) { return Some(Some(vec![Claim::Restricted { what: x, line: None, limits: Limits::Read }])); }
-        let how = if strong { How::Mutable } else { How::Shared };
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
         let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs) && !self.points.range(r + 1..=end).any(|(_, b)| b.contains(l)))?))).collect();
@@ -1481,7 +1463,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if super::why() { eprintln!("ACCOUNT until {col} {row}-{end} at {spot:?} over {over:?} further {further:?} ends {ends:?}"); }
         // On a row of the closure that holds it, the closure's code runs: it has no name.
         let caught = live.iter().any(|i| self.captured_in(infos[*i]).is_some_and(|(from, to)| from <= row && row < to));
-        if live.iter().any(|i| lenders[*i].contains(p)) { what = vec![x.clone()]; }
+        if live.iter().any(|i| lenders[*i].contains(p)) { what = live.iter().filter(|i| lenders[**i].contains(p)).filter_map(|i| self.lent_on(infos[*i].loan, p, &x)).collect(); }
         // Who has it: only if it is the same on every way here and on every row beside the line. (One
         // place gives it its value, and it isn't mut: what it can have, it has.)
         let fixed = |n: &Name| n.place.as_ref().is_some_and(|q| self.body.local_decls[q.local].mutability.is_not() && self.given_once(q.local));
@@ -1505,7 +1487,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // On each way one of its parts, or on some ways none: then only what one can't do is so on all.
         let parts_of = |v: &Ways| v.iter().map(|x| x.0.clone()).collect::<BTreeSet<_>>();
         let each: Vec<BTreeSet<PlaceId>> = told.any().into_iter().map(|v| parts_of(v)).collect();
-        let sure = each.iter().all(|a| !a.is_empty()) && !(what.len() > 1 && each.iter().any(|a| each.iter().any(|b| !a.is_superset(b))));
+        let sure = each.iter().all(|a| !a.is_empty()) && !(super::lent::once(&what).len() > 1 && each.iter().any(|a| each.iter().any(|b| !a.is_superset(b))));
         let until = over.and_then(|r| self.line(r)).or_else(|| match (ends.len(), ends.first().copied().flatten().and_then(|(r, on)| Some((self.line(r)?, on)))) {
             // (Only if no way leaves before.)
             (1, Some((n, false))) if self.reaches_always(here, &live.iter().flat_map(|i| spans[*i].ends.iter().copied()).collect::<Vec<_>>()) => Some(n),
@@ -1523,19 +1505,19 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 (_, until) => until,
             }
         };
-        Some(Some(self.lent_state(p, x, what, how, by.unwrap_or_default(), until, sure, caught)))
+        Some(Some(self.lent_state(p, x, what, by.unwrap_or_default(), until, sure, caught)))
     }
     /// 6, 7: that it is lent, and what one can't do with it. `sure`: on every way here. Of several
     /// parts only the limits are told, each part with its own. `caught`: a closure has it, whose own
     /// code stands beside the line and uses it.
     #[expect(clippy::too_many_arguments)]
-    fn lent_state(&self, p: &PlaceId, x: Name, what: Vec<Name>, how: How, by: Vec<Name>, line: Option<usize>, sure: bool, caught: bool) -> Vec<Claim> {
-        if caught { return what.into_iter().map(|what| Claim::Borrowed { what, how, by: vec![] }).collect(); }
-        let limits = if how == How::Mutable { Limits::NoUse } else { Limits::Read };
-        let free = |n: &Name| how == How::Shared && n.place.as_ref().or(Some(p)).is_some_and(|q| self.is_copy(q) || self.has_cell(q));
-        let limits = |n: &Name| (!free(n)).then(|| Claim::Restricted { what: n.clone(), line, limits });
+    fn lent_state(&self, p: &PlaceId, x: Name, all: Vec<Loan>, by: Vec<Name>, line: Option<usize>, sure: bool, caught: bool) -> Vec<Claim> {
+        let what = super::lent::once(&all);
+        if caught { return what.into_iter().map(|loan| Claim::Borrowed { loan, by: vec![] }).collect(); }
+        let free = |l: &Loan| l.how() == How::Shared && l.what().place.as_ref().or(Some(p)).is_some_and(|q| self.is_copy(q) || self.has_cell(q));
+        let limits = |l: &Loan| (!free(l)).then(|| Claim::Restricted { what: l.what().clone(), line, limits: if l.how() == How::Mutable { Limits::NoUse } else { Limits::Read } });
         let mut out: Vec<Claim> = match &what[..] {
-            [one] if sure => std::iter::once(Claim::Borrowed { what: one.clone(), how, by }).chain(limits(one)).collect(),
+            [one] if sure => std::iter::once(Claim::Borrowed { loan: one.clone(), by: self.keepers_among(&all, one, by) }).chain(limits(one)).collect(),
             _ if what.len() < 4 => what.iter().filter_map(limits).collect(),
             _ => vec![],
         };
@@ -1544,7 +1526,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// "any element of v": the place is one element of it.
-    fn all_elements(&self, p: &PlaceId, at: Location) -> Option<Name> {
+    pub(super) fn all_elements(&self, p: &PlaceId, at: Location) -> Option<Name> {
         let i = p.projection.iter().position(|s| matches!(s, EndProjection::Index(_) | EndProjection::ConstantIndex { .. } | EndProjection::Subslice { .. }))?;
         let whole = PlaceId { local: p.local, projection: p.projection[..i].to_vec() };
         Some(Name::of(p, format!("any element of {}", super::place::name(&self.exact_place(&whole, at)).trim_start_matches('*'))))
@@ -1605,23 +1587,20 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 return Some(vec![Claim::Is { what: x, noun }]);
             }
             // (What the loop goes over can borrow more: that isn't what this points to.)
-            let elements: Vec<_> = lenders.iter().filter(|(_, w)| w.starts_with("an element of ")).cloned().collect();
+            let elements: Vec<_> = lenders.iter().filter(|(_, l)| l.what().starts_with("an element of ")).cloned().collect();
             let param = (1..=self.body.arg_count).contains(&p.local.as_usize());
             return Some(vec![match self.aims(p, spot, row, &lenders) {
                 // (To one place for sure. To one or another: that it is a reference.)
                 Some((to, inside)) => match &names(&to)[..] { [one] => Claim::IsReference { what: x, into: inside || noun == "&str", noun, to: one.clone() }, _ => Claim::Is { what: x, noun } },
-                None if elements.len() == 1 => Claim::IsReference { what: x, noun, to: elements[0].1.clone(), into: !elements.iter().all(|(q, _)| self.is_element(p, q) || self.ty(q).and_then(|t| t.peel_refs().ty_adt_def()).is_some_and(|d| d.did().is_local())) },
+                None if elements.len() == 1 => Claim::IsReference { what: x, noun, to: elements[0].1.what().clone(), into: !elements.iter().all(|(q, _)| self.is_element(p, q) || self.ty(q).and_then(|t| t.peel_refs().ty_adt_def()).is_some_and(|d| d.did().is_local())) },
                 None if lenders.is_empty() || param => Claim::Holds { what: x, owns: false, noun: Some(noun) },
-                None => match self.borrows(p, &lenders, Some(spot), row) {
-                    Some(borrows) => Claim::IsBorrowing { what: x, noun, borrows },
-                    None => Claim::Is { what: x, noun },
-                },
+                None => self.borrows(p, &lenders, Some(spot), row).and_then(|borrows| self.is_borrowing(&x, &noun, borrows)).unwrap_or(Claim::Is { what: x, noun }),
             }]);
         }
         let (owns, noun) = (self.needs_drop(p), known(&t));
         let whole = p.projection.is_empty();
         let keeps = if whole { self.targets(p, Some(spot), row) } else { vec![] };
-        if let (Some(borrows), Some(noun)) = (self.borrows(p, &keeps, Some(spot), row), &noun) { return Some(vec![Claim::IsBorrowing { what: x, noun: noun.clone(), borrows }]); }
+        if let Some(c) = noun.as_ref().and_then(|noun| self.is_borrowing(&x, noun, self.borrows(p, &keeps, Some(spot), row)?)) { return Some(vec![c]); }
         let behind = p.projection.contains(&EndProjection::Deref);
         // (`_: String`: nothing in the body can name it.)
         let can = if (1..=self.body.arg_count).contains(&p.local.as_usize()) && !self.declared.contains_key(&p.local) { None } else if mutable && !behind { Some(Claim::CanChange { through: None }) }

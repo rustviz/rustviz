@@ -4,7 +4,8 @@
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows};
-use super::claim::{print, Claim, How, Name, Sentence, Text};
+use super::claim::{print, Claim, Name, Sentence, Text};
+use super::lent::{Keeper, Loan, Loans};
 use super::say::Rel;
 use super::ways::Spot;
 use crate::facts::{Fact, SegmentPoint};
@@ -37,7 +38,7 @@ impl Account<'_, '_> {
         let is = |n: &Name| n.place.as_ref().is_some_and(|p| p.local == own.local);
         // (Of another variable, and not kept by this one.)
         let foreign = |s: &Sentence| match &s.claim {
-            Claim::BorrowMade { by, what, then, .. } => !mine(what) && !matches!(by, By::Holder(h) if mine(h)) && !matches!(then, Then::For(who) if who.iter().any(mine)),
+            Claim::BorrowMade { by, loan, then } => !mine(loan.what()) && !matches!(by, By::Holder(h) if mine(h)) && !matches!(then, Then::For(who) if who.iter().any(|w| mine(w))),
             // (What another variable hands to a call.)
             Claim::CopiedTo { what, to, into: true } => !mine(what) && !is(to),
             _ => false,
@@ -45,15 +46,16 @@ impl Account<'_, '_> {
         let kept: Text = text.iter().filter(|s| !foreign(s)).cloned().collect();
         let mut text = if kept.is_empty() { text } else { kept };
         // Several variables that borrow from it on this line: each says so, and one sentence that it is over.
-        let made: Vec<(&Name, How)> = text.iter().filter_map(|s| match &s.claim { Claim::BorrowMade { by: By::Holder(h), what, how, .. } if is(what) && !is(h) && s.when.is_none() => Some((h, *how)), _ => None }).collect();
-        let Some(&(_, how)) = made.first().filter(|_| made.len() > 1 && made.iter().all(|m| m.1 == made[0].1)) else { return text };
+        let made: Vec<(&Keeper, &Loan)> = text.iter().filter_map(|s| match &s.claim { Claim::BorrowMade { by: By::Holder(h), loan, .. } if is(loan.what()) && !is(h) && s.when.is_none() => Some((h, loan)), _ => None }).collect();
+        let Some(how) = made.first().filter(|_| made.len() > 1 && made.iter().all(|m| m.1.how() == made[0].1.how())).map(|m| m.1.how()) else { return text };
         let held: Vec<rustc_middle::mir::Local> = made.iter().filter_map(|x| x.0.place.as_ref().map(|p| p.local)).collect();
         let loans: Vec<_> = self.events.iter().filter(|e| e.row == line).filter_map(|e| if let Fact::Borrow { loan, .. } = e.ev.fact { self.loan(loan) } else { None })
             .filter(|l| l.lender_place.as_ref().is_some_and(|p| p.local == own.local) && self.keeper(l).is_some_and(|k| held.contains(&k.local))).collect();
         let over = loans.len() >= held.len() && loans.iter().all(|l| { let mut e = self.events.iter().filter(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan)).peekable(); e.peek().is_some() && e.all(|e| e.row == line) });
         if over {
-            text.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { how: h, of, .. } if *h == how && of.iter().all(is)));
-            text.push(Claim::NotBorrowedAfter { of: vec![self.column_as(own, self.told(column))] }.into());
+            let me = self.column_as(own, self.told(column));
+            text.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { loans, .. } if loans.how() == how && loans.names().into_iter().all(is)));
+            text.extend(Loans::only(how, loans.iter().filter_map(|l| self.lent_on(l.loan, own, &me)).collect()).map(|loans| Claim::NotBorrowedAfter { loans: self.over_on(loans, own, &me, m.asked.as_ref().map(|a| self.cut_point(a.at))) }.into()));
         }
         text
     }

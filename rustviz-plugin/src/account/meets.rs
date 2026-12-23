@@ -1,7 +1,7 @@
 //! A dot at which nothing happens to the variable, but its line changes: the
 //! paths meet or part there, or the line starts, ends or shows something else
 //! from there on. The dot says what differs. If nothing does it stays silent.
-use super::claim::{Claim, How, Next, Text};
+use super::claim::{Claim, Next, Text};
 use super::*;
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::{graph, Fact, FactBorrowKind};
@@ -97,9 +97,8 @@ impl Account<'_, '_> {
             Some((row, l, self.named(hits, by), self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
         });
         let (at, l, hits, does) = done.min_by_key(|d| d.0)?;
-        let lender = self.named(l.lender_place.as_ref()?, l.issue?);
-        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
-        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, hits, line: if at == row { None } else { Some(self.line(at)?) } })
+        let lender = self.the_loan(l.loan)?;
+        Some(Claim::Barred { what: self.keeper_of(&lender, self.column_as(p, name))?, lender, does, hits, line: if at == row { None } else { Some(self.line(at)?) } })
     }
     /// What one instruction does to the place it is about, by itself.
     fn does_at(&self, at: Location) -> Next {
@@ -126,9 +125,8 @@ impl Account<'_, '_> {
             against.then_some((e, *l, does))
         });
         let (e, l, does) = acts.max_by_key(|(e, ..)| e.row)?;
-        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
-        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
-        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, hits: self.named(e.ev.place.as_ref()?, e.ev.occurrence.at), line: if here { None } else { Some(self.line(e.row)?) } })
+        let lender = self.the_loan(l.loan)?;
+        Some(Claim::Barred { what: self.keeper_of(&lender, self.column_as(p, name))?, lender, does, hits: self.named(e.ev.place.as_ref()?, e.ev.occurrence.at), line: if here { None } else { Some(self.line(e.row)?) } })
     }
 
 

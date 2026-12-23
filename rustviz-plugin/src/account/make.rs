@@ -4,6 +4,7 @@
 //!
 //! What a maker can't say stands in the table of refusals, with its reason.
 use super::claim::{By, Caller, Claim, How, Name, Sentence, Text, Then, To as Goal};
+use super::lent::{Loan, Loans};
 use super::say::Rel;
 use super::ways::{Case, Content, Ways, Told};
 use super::*;
@@ -53,11 +54,11 @@ impl<'a> Account<'a, '_> {
             if said.is_empty() { refuse(hits[0], "its ways have met or have no name, and no plain sentence is true of all of them"); }
             for s in said {
                 // (Two that end for one reason end in one sentence.)
-                if let (Claim::BorrowEnds { last, how, of }, Some(Sentence { when, claim: Claim::BorrowEnds { last: w, how: h, of: o } })) = (&s.claim, out.last_mut()) {
-                    if *when == s.when && last == w && how == h { for n in of { if !o.contains(n) { o.push(n.clone()); } } continue; }
+                if let (Claim::BorrowEnds { last, loans }, Some(Sentence { when, claim: Claim::BorrowEnds { last: w, loans: o } })) = (&s.claim, out.last_mut()) {
+                    if *when == s.when && last == w && o.join(loans) { continue; }
                 }
-                if let (Claim::NotBorrowedAfter { of }, Some(Sentence { when, claim: Claim::NotBorrowedAfter { of: o } })) = (&s.claim, out.iter_mut().find(|o| matches!(o.claim, Claim::NotBorrowedAfter { .. }))) {
-                    if *when == s.when { for n in of { if !o.contains(n) { o.push(n.clone()); } } continue; }
+                if let (Claim::NotBorrowedAfter { loans }, Some(Sentence { when, claim: Claim::NotBorrowedAfter { loans: o } })) = (&s.claim, out.iter_mut().find(|o| matches!(o.claim, Claim::NotBorrowedAfter { .. }))) {
+                    if *when == s.when && o.join(loans) { continue; }
                 }
                 if !out.contains(&s) { out.push(s); }
             }
@@ -65,11 +66,11 @@ impl<'a> Account<'a, '_> {
         // (Each pass comes before what follows the last one, what a match brings before what may be over.)
         out.sort_by_key(|s| s.when.as_ref().map_or(usize::from(matches!(s.claim, Claim::MayEnd { .. })), |w| if w.words().starts_with("After the l") { 2 } else { usize::from(w.words().contains(" doesn’t match ")) }));
         // (Free of the old borrow, and lent again on this line: only the new one is told.)
-        let lent: Vec<Name> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowMade { what, .. } => Some(what.clone()), _ => None }).collect();
-        out.retain(|s| !matches!(&s.claim, Claim::NotBorrowedAfter { of } if of.iter().all(|o| lent.contains(o))));
+        let lent: Vec<Name> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowMade { loan, .. } => Some(loan.what().clone()), _ => None }).collect();
+        out.retain(|s| !matches!(&s.claim, Claim::NotBorrowedAfter { loans } if loans.names().into_iter().all(|o| lent.contains(o))));
         // (Two borrows of one place that end together: the reason says it for both.)
-        let reasons: Vec<(Option<Case>, How, Vec<Name>)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { last: Some(_), how, of } => Some((s.when.clone(), *how, of.clone())), _ => None }).collect();
-        out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { last: None, how, of } if reasons.iter().any(|r| r.0 == s.when && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
+        let reasons: Vec<(Option<Case>, Loans)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { last: Some(_), loans } => Some((s.when.clone(), loans.clone())), _ => None }).collect();
+        out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { last: None, loans } if reasons.iter().any(|r| r.0 == s.when && loans.within(&r.1))));
         out
     }
 
@@ -88,10 +89,10 @@ impl<'a> Account<'a, '_> {
             c @ (Claim::GetsNew { .. } | Claim::ItBorrows { .. } | Claim::CallerGetsThis { .. } | Claim::TemporaryDropped { .. }) => vec![on(c)],
             // (`floor = up(floor)?`: a new value that comes only if the `?` lets it.)
             c @ (Claim::Changes { .. } | Claim::ChangesThrough { .. }) if when.words().contains("succeeds") => vec![on(c)],
-            c @ (Claim::BorrowEnds { .. } | Claim::NotBorrowedAfter { .. }) => if when.after_a_loop() { vec![on(match c { Claim::BorrowEnds { how, of, .. } => Claim::BorrowEnds { last: None, how, of }, c => c })] } else { self.on_some_way(c).map(Sentence::from).into_iter().collect() },
+            c @ (Claim::BorrowEnds { .. } | Claim::NotBorrowedAfter { .. }) => if when.after_a_loop() { vec![on(match c { Claim::BorrowEnds { loans, .. } => Claim::BorrowEnds { last: None, loans }, c => c })] } else { self.on_some_way(c).map(Sentence::from).into_iter().collect() },
             // (A pattern's variable: that it gets the value says where it comes from, too.)
             Claim::Moves { to: Goal::Place(to), .. } | Claim::CopiedTo { to, into: false, .. } if to.place.is_some() => vec![on(Claim::GetsNew { noun: noun(&to), what: to })],
-            Claim::BorrowMade { by: By::Holder(h), what, .. } => vec![on(Claim::GetsNew { noun: noun(&h), what: h.clone() }), on(Claim::ItBorrows { what: vec![what], who: h })],
+            Claim::BorrowMade { by: By::Holder(h), loan, .. } => vec![on(Claim::GetsNew { noun: noun(&h), what: h.name() }), on(Claim::ItBorrows { what: vec![loan], who: h })],
             // (It is gone on this way only: each such sentence says so.)
             c if c.takes() => vec![on(c)],
             Claim::CopiedTo { what, .. } | Claim::CopiedIntoNew { what, .. } => vec![Claim::Reads { what }.into()],
@@ -101,7 +102,7 @@ impl<'a> Account<'a, '_> {
     /// What is so on some of the ways that have met here, or that have no name.
     fn on_some_way(&self, c: Claim) -> Option<Claim> {
         match c {
-            Claim::BorrowEnds { how, of, .. } | Claim::MayEnd { how, of } => Some(Claim::MayEnd { how, of }),
+            Claim::BorrowEnds { loans, .. } | Claim::MayEnd { loans } => Some(Claim::MayEnd { loans }),
             Claim::OldDropped | Claim::CantUseAfter { .. } | Claim::NotBorrowedAfter { .. } => None,
             c => Some(c),
         }
@@ -209,8 +210,8 @@ impl<'a> Account<'a, '_> {
         if *reassign { out.extend(self.old_value(e, p)); }
         // 15
         let holds = self.targets(p, self.behind(e), e.row);
-        if let Some(what) = self.borrows(p, &holds, self.behind(e), e.row) { out.push(Claim::ItBorrows { what, who: x.clone() }); }
-        else if let Some(what) = self.from_behind(e, p).filter(|_| holds.is_empty()) { out.push(Claim::ItBorrows { what: vec![what], who: x.clone() }); }
+        if let Some(what) = self.borrows(p, &holds, self.behind(e), e.row) { out.extend(self.it_borrows(x, what)); }
+        else if let Some(what) = self.from_behind(e, p).filter(|_| holds.is_empty()) { out.extend(self.it_borrows(x, vec![what])); }
         else if self.has_lifetime(p) && !holds.is_empty() { refuse(e, "what the new value borrows differs from way to way"); }
         out
     }
@@ -231,17 +232,17 @@ impl<'a> Account<'a, '_> {
     }
     /// 15 through a reference parameter, where rustc has no loan to follow: what the call of this row, or
     /// the loop over a list, took it from ("what users points to").
-    fn from_behind(&self, e: &Event<'_>, p: &PlaceId) -> Option<Name> {
+    fn from_behind(&self, e: &Event<'_>, p: &PlaceId) -> Option<Loan> {
         if !p.projection.is_empty() || !self.is_ref(p) { return None; }
         let me = self.root(p);
         let row: Vec<&Event<'_>> = self.events_in(e.row).iter().filter(|b| b.row == e.row && self.can_reach(b.ev.occurrence.at, e.ev.occurrence.at)).collect();
         let lent = row.iter().filter(|b| matches!(b.ev.fact, Fact::Borrow { .. })).flat_map(|b| self.lends(b).into_iter().map(move |c| (b, c))).find_map(|(b, c)| match c {
-            Claim::BorrowMade { by: By::Call(_) | By::ForLoop, what, then, .. } if match &then { Then::For(who) => who.contains(&me) || who[0].text == "the for loop" && self.hands_out(b, p), _ => self.hands_out(b, p) } && what.place.as_ref().is_none_or(|q| q.local != p.local) => Some(what), _ => None });
+            Claim::BorrowMade { by: By::Call(_) | By::ForLoop, loan, then } if match &then { Then::For(who) => who.iter().any(|w| **w == me) || who[0].text == "the for loop" && self.hands_out(b, p), _ => self.hands_out(b, p) } && loan.what().place.as_ref().is_none_or(|q| q.local != p.local) => Some(loan), _ => None });
         // (Only of a list that hands out references to its own elements.)
         let direct = |v| self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == v));
-        lent.filter(|n| !n.contains('?')).or_else(|| row.iter().filter(|_| direct(p.local)).filter(|b| matches!(b.ev.fact, Fact::Copy { .. } | Fact::Move { .. })).find_map(|b| {
+        lent.filter(|l| !l.what().contains('?')).or_else(|| row.iter().filter(|_| direct(p.local)).filter(|b| matches!(b.ev.fact, Fact::Copy { .. } | Fact::Move { .. })).find_map(|b| {
             let q = b.ev.place.as_ref().filter(|q| self.is_ref(q))?;
-            matches!(self.goes_out(b, q).first(), Some(Claim::CopiedTo { to, .. }) if to.text == "the for loop").then(|| self.behind_it(&self.root(q), q))
+            matches!(self.goes_out(b, q).first(), Some(Claim::CopiedTo { to, .. }) if to.text == "the for loop").then(|| self.handed_on(q, None, b.ev.occurrence.at)).flatten().map(super::lent::GivenBack::into_loan)
         }))
     }
     /// The borrow that `p` gets on this row, made on it.
@@ -297,8 +298,8 @@ impl<'a> Account<'a, '_> {
                 match self.where_to(e, to, &what) {
                     // 16: a reference takes its borrow along.
                     Goal::Place(t) if t.place.is_none() && self.is_ref(p) => {
-                        let root = self.goes_out_from(p, at);
-                        std::iter::once(Claim::CopiedTo { what, to: t, into: false }).chain((self.caller() == Caller::OfFunction).then(|| Claim::ResultBorrows { what: root.clone(), how: self.how_ref(p), root })).collect()
+                        let back = (self.caller() == Caller::OfFunction).then(|| self.handed_on(p, None, at)).flatten();
+                        std::iter::once(Claim::CopiedTo { what, to: t, into: false }).chain(back.map(|back| Claim::ResultBorrows { back })).collect()
                     }
                     Goal::Place(to) => vec![Claim::CopiedTo { what, to, into: false }],
                     Goal::Into(f) if f == "the indexing" => vec![Claim::Reads { what }],
@@ -314,7 +315,6 @@ impl<'a> Account<'a, '_> {
     fn behind_text(&self, p: &PlaceId, through: &Name) -> Name {
         Name::of(p, match self.noun(p).filter(|n| n != "value" && !n.ends_with("reference")) { Some(n) => format!("the {n} behind {through}"), None => format!("what {through} points to") })
     }
-    fn how_ref(&self, p: &PlaceId) -> How { if self.ty(p).and_then(|t| t.ref_mutability()).is_some_and(|m| m.is_mut()) { How::Mutable } else { How::Shared } }
     /// Where it goes: to the caller only what the caller gets as it is; a part
     /// of something new into that, by its name.
     fn where_to(&self, e: &Event<'_>, to: &str, x: &Name) -> Goal {
@@ -357,7 +357,7 @@ impl<'a> Account<'a, '_> {
                 let lenders = self.targets(p, self.behind(e), e.row);
                 let what = if rel == Rel::Is { me.clone() } else { self.place(Some(p), "", e.ev.occurrence.at) };
                 let who = what.clone();
-                std::iter::once(Claim::GetsNew { what, noun: self.noun(p).filter(|n| n != "value") }).chain(self.borrows(p, &lenders, self.behind(e), e.row).map(|what| Claim::ItBorrows { what, who })).collect()
+                std::iter::once(Claim::GetsNew { what, noun: self.noun(p).filter(|n| n != "value") }).chain(self.borrows(p, &lenders, self.behind(e), e.row).and_then(|what| self.it_borrows(&who, what))).collect()
             }
             Fact::Borrow { .. } => self.lends(e).into_iter().chain(self.goes_in_with(e)).collect(),
             Fact::BorrowEnd { .. } => self.lends(e),
@@ -435,7 +435,7 @@ impl<'a> Account<'a, '_> {
         } else if !ends.is_empty() { out.extend(self.part_over(p, &me, self.root(p), &ends, line, m.falls)); }
         // (`Some(next) = &x.next`: one borrow, though rustc makes the reference in two steps.)
         let holder = |s: &Sentence| match &s.claim { Claim::BorrowMade { by: By::Holder(h), .. } => Some(h.clone()), _ => None };
-        let first: Vec<Name> = out.iter().filter(|s| s.when.is_none()).filter_map(holder).collect();
+        let first: Vec<_> = out.iter().filter(|s| s.when.is_none()).filter_map(holder).collect();
         out.retain(|s| s.when.is_none() || holder(s).is_none_or(|h| !first.contains(&h)));
         // 19: only where nothing else is said.
         if out.iter().any(|s| !matches!(s.claim, Claim::Reads { .. })) { out.retain(|s| !matches!(s.claim, Claim::Reads { .. })); }
@@ -504,10 +504,10 @@ impl<'a> Account<'a, '_> {
     /// 13 for a value without a name: the call on this row that borrows it
     /// (`text.push_str(&area.to_string())`), through the steps nobody wrote.
     fn lent_temporary(&self, p: &PlaceId, row: usize) -> Option<Claim> {
-        use rustc_middle::mir::{BorrowKind, Rvalue, StatementKind, TerminatorKind};
-        let (from, how, mut has) = self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup).find_map(|(b, d)| d.statements.iter().enumerate().find_map(|(i, s)| match &s.kind {
+        use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
+        let (from, loan, mut has) = self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup).find_map(|(b, d)| d.statements.iter().enumerate().find_map(|(i, s)| match &s.kind {
             StatementKind::Assign(a) => match &a.1 {
-                Rvalue::Ref(_, k, q) if q.as_local() == Some(p.local) && !matches!(k, BorrowKind::Fake(_)) && self.row_at(Location { block: b, statement_index: i }) == row => Some((b, if matches!(k, BorrowKind::Mut { .. }) { How::Mutable } else { How::Shared }, BTreeSet::from([a.0.as_local()?]))),
+                Rvalue::Ref(_, _, q) if q.as_local() == Some(p.local) && self.row_at(Location { block: b, statement_index: i }) == row => Some((b, self.lent_temp(p, Location { block: b, statement_index: i })?, BTreeSet::from([a.0.as_local()?]))),
                 _ => None,
             },
             _ => None,
@@ -526,7 +526,7 @@ impl<'a> Account<'a, '_> {
                     if let Some(f) = self.written_call(at).filter(|_| !hidden) {
                         // (Its result keeps the borrow: who has that, the other marks say.)
                         let then = if self.gives_reference(at) { Then::Made } else { Then::OnlyHere };
-                        return Some(Claim::BorrowMade { by: By::Call(self.function(&f)), what: Name::of(p, format!("the temporary {}", self.noun(p).unwrap_or_else(|| "value".into()))), how, then });
+                        return Some(Claim::BorrowMade { by: By::Call(self.function(&f)), loan, then });
                     }
                     if let Some(to) = destination.as_local() { has.insert(to); }
                 }
@@ -608,7 +608,7 @@ impl<'a> Account<'a, '_> {
                 (Fact::Borrow { loan, .. }, _) if e.row < line && m.kind == MarkKind::Arrow => self.borrow_for(e, *loan, line, to.and_then(|c| self.which(m, c)).map(|p| p.local)).unwrap_or_default(),
                 (Fact::Borrow { .. }, _) => self.lends(e),
                 // (Also of a borrow that is told with its call: the arrow shows its end.)
-                (Fact::BorrowEnd { loan, .. }, _) => { let said = self.lends(e); if !said.is_empty() { said } else { self.loan(*loan).filter(|l| l.lender_place.is_some()).map(|l| Claim::BorrowEnds { last: None, how: if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }, of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(e.ev.occurrence.at))] }).into_iter().collect() } }
+                (Fact::BorrowEnd { loan, .. }, _) => { let said = self.lends(e); if !said.is_empty() { said } else { self.the_loan(*loan).map(|l| Claim::BorrowEnds { last: None, loans: l.into() }).into_iter().collect() } }
                 (_, Some(c)) => { let c = c.clone(); let me = self.column_as(&c, ends_label(self, m, &c)); let rel = self.rel(std::slice::from_ref(&c), e.ev.place.as_ref().unwrap_or(&c)).unwrap_or(Rel::Is); self.says(e, &c, rel, &me) }
                 (_, None) => e.ev.place.as_ref().map(|p| { let me = self.place(Some(p), "", e.ev.occurrence.at); self.says(e, p, Rel::Is, &me) }).unwrap_or_default(),
             };
@@ -635,7 +635,7 @@ impl<'a> Account<'a, '_> {
         for s in text {
             let said = match (s.claim.unpointed(), &to) {
                 (Claim::CantUseAfter { .. }, _) => vec![],
-                (Claim::BorrowMade { what, .. }, Some(to)) if row < line => vec![Claim::ArmGets { who: to.clone(), what, line: l }.into()],
+                (Claim::BorrowMade { loan, .. }, Some(to)) if row < line => self.keeper_of(&loan, to.clone()).map(|who| Claim::ArmGets { who, loan, line: l }.into()).into_iter().collect(),
                 (Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::Reads { .. }, Some(to)) => if row < line { vec![gets(to).into()] } else { vec![Sentence { when: Some(on.clone()), claim: gets(to) }] },
                 (c, _) if row < line => vec![c.into()],
                 (c, _) => self.on_a_way(&on, c),
@@ -733,7 +733,10 @@ impl<'a> Account<'a, '_> {
         if m.without.contains(&Without::Tested) && (!parts || below.len() < 2) { return vec![Claim::Reads { what: self.column_as(p, self.told(column)) }.into()]; }
         // (Lent so far, and free on one of the ways on: that is what the fork changes.)
         let was = above.iter().find_map(|(l, _)| match shown(l) { Some(Shows::Lent) => Some(How::Mutable), Some(Shows::ReadOnly) => Some(How::Shared), _ => None });
-        if let (true, Some(how), true) = (below.len() > 1, was, below.iter().any(|(l, _)| shown(l) == Some(Shows::All))) { return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()]; }
+        let me = self.column_as(p, self.told(column));
+        // (The loans the pieces above were drawn for.)
+        let lent = |how: How| Loans::only(how, above.iter().flat_map(|(l, _)| self.lent_because(&l.because, p, &me)).collect()).map(Loans::once);
+        if let (true, Some(how), true) = (below.len() > 1, was, below.iter().any(|(l, _)| shown(l) == Some(Shows::All))) { if let Some(loans) = lent(how) { return vec![Claim::MayEnd { loans }.into()]; } }
         let hidden = self.told(column).starts_with('(');
         let apart = below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).count() > 1;
         // (Only where its own line forks.)
@@ -747,9 +750,9 @@ impl<'a> Account<'a, '_> {
         let free = || m.asked.as_ref().is_none_or(|a| { let at = self.cut_point(a.at); !self.loans_from(Some(p.local)).any(|l| self.is_tracked(l.loan) && self.in_force(l.loan, at)) });
         if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) && !free() {
             let how = if above.iter().any(|(l, _)| shown(l) == Some(Shows::Lent)) { How::Mutable } else { How::Shared };
-            return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()];
+            return lent(how).map(|loans| Claim::MayEnd { loans }.into()).into_iter().collect();
         }
-        if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return vec![Claim::NotBorrowedAfter { of: vec![self.column_as(p, self.told(column))] }.into()]; }
+        if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return was.and_then(lent).map(|loans| Claim::NotBorrowedAfter { loans: self.over_on(loans, p, &me, m.asked.as_ref().map(|a| self.cut_point(a.at))) }.into()).into_iter().collect(); }
         let limits = |c: &Claim| matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. } | Claim::MovedOut { .. } | Claim::Barred { .. });
         let differs = above.iter().any(|(l, _)| shown(l) != shown(line));
         // (A long `let` ends here. That the variable gets a value says the arm that made it: here it is what it is.)

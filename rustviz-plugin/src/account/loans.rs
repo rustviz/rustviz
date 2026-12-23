@@ -91,29 +91,30 @@ impl<'tcx> Account<'_, 'tcx> {
     /// own, or until which call what it gives back keeps it.
     pub(super) fn the_calls_own(&self, l: &LoanInfo) -> Then {
         let (calls, holder) = self.passes_through(l);
+        let kept = |who: Vec<super::claim::Name>| { let who = self.the_loan(l.loan).map(|loan| self.keepers_of(&loan, who)).unwrap_or_default(); if who.is_empty() { Then::Made } else { Then::For(who) } };
         let shown = |at: Location| self.written_call(at).or_else(|| self.operator(at)).or_else(|| self.indexes(at).then(|| "the indexing".to_owned()));
         // (Behind this call the borrow can still be there: rustc knows, or there is only the call's type to go by.)
         let goes_on = |at: Location| !self.is_tracked(l.loan) && !at_a_macro(self, at) || matches!(&self.body[at.block].terminator().kind, TerminatorKind::Call { target: Some(t), .. } if self.is_tracked(l.loan) && self.in_force(l.loan, (t.start_location(), None)));
         match calls.iter().find(|c| shown(c.0).is_some()) {
             // (All of a macro is one call to the reader.)
             // (Its result goes into something that keeps it: `handles.push(s.spawn(…))`.)
-            Some((_, true)) if calls.iter().find(|c| !c.1).filter(|c| goes_on(c.0)).and_then(|c| self.can_take(c.0.block)).is_some() => Then::For(vec![calls.iter().find(|c| !c.1).and_then(|c| self.can_take(c.0.block)).unwrap()]),
+            Some((_, true)) if calls.iter().find(|c| !c.1).filter(|c| goes_on(c.0)).and_then(|c| self.can_take(c.0.block)).is_some() => kept(vec![calls.iter().find(|c| !c.1).and_then(|c| self.can_take(c.0.block)).unwrap()]),
             Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
                 Some(f) if f.ends_with('!') && shown(*a).as_ref() == Some(&f) => Then::OnlyHere,
                 Some(f) => Then::ResultKeeps(f),
-                None if holder.is_none() && !self.bound_from(calls.last().map(|c| c.0)).is_empty() => Then::For(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect()),
-                None if self.the_test_holds(l).is_some() => Then::For(vec![self.the_test_holds(l).unwrap().into()]),
+                None if holder.is_none() && !self.bound_from(calls.last().map(|c| c.0)).is_empty() => kept(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect()),
+                None if self.the_test_holds(l).is_some() => kept(vec![self.the_test_holds(l).unwrap().into()]),
                 // (Whoever has it then has no name here: that it is made is all.)
-                None => match holder { Some(v) if v != RETURN_PLACE => Then::For(vec![self.root(&PlaceId::local(v))]), None if self.is_tracked(l.loan) => Then::ResultOver, _ => Then::Made },
+                None => match holder { Some(v) if self.bound_from(calls.last().map(|c| c.0)).contains(&v) => kept(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect()), Some(v) if v != RETURN_PLACE => kept(vec![self.root(&PlaceId::local(v))]), None if self.is_tracked(l.loan) => Then::ResultOver, _ => Then::Made },
             },
             // (Something that call was given has it now: `v.push(&mut x)`.)
             Some((a, false)) if self.is_tracked(l.loan) && matches!(&self.body[a.block].terminator().kind, TerminatorKind::Call { target: Some(t), .. } if self.in_force(l.loan, (t.start_location(), None))) => {
                 let TerminatorKind::Call { target: Some(t), .. } = &self.body[a.block].terminator().kind else { return Then::OnlyHere };
                 let who: Vec<_> = self.named_keepers(l.loan, (t.start_location(), None)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect();
-                if who.is_empty() { Then::Made } else { Then::For(who) }
+                kept(who)
             }
             // (The same through a reference, where rustc follows no loan: what the call can change can keep it.)
-            Some((a, false)) if !self.is_tracked(l.loan) && !at_a_macro(self, *a) => match self.can_take(a.block) { Some(who) => Then::For(vec![who]), None => Then::OnlyHere },
+            Some((a, false)) if !self.is_tracked(l.loan) && !at_a_macro(self, *a) => match self.can_take(a.block) { Some(who) => kept(vec![who]), None => Then::OnlyHere },
             _ => Then::OnlyHere,
         }
     }
