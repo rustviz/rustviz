@@ -1,0 +1,14 @@
+field-owner	accepted	struct S(String); fn f(s: S) { drop(s.0); }
+field-drop	E0509	struct S(String); impl Drop for S { fn drop(&mut self) {} } fn f(s: S) { drop(s.0); }
+element	E0507	fn f(v: Vec<String>) { drop(v[0]); }
+init	accepted	fn f() { let x: String; x = String::new(); }
+reassign	E0384	fn f() { let x: String; x = String::new(); drop(x); x = String::new(); }
+reserve-read	accepted	fn f(mut v: Vec<usize>) { v.push(v.len()); }
+reserve-mut	E0499	fn f(mut v: Vec<usize>) { v.push(v.pop().unwrap()); }
+active-read	E0502	fn f(mut v: Vec<usize>) { Vec::push(&mut v, v.len()); }
+one-of-two	E0502	fn f(mut x: String) { let a = &x; let b = a; x.clear(); println!("{b}"); }
+neither	accepted	fn f(mut x: String) { let a = &x; let b = a; x.clear(); }
+through-shared	accepted	fn f(x: &String) { let a = &*x; let _ = x; println!("{a}"); }
+unused-yet-conflicting	E0502	fn f(mut x: String) { let a = &x; x.clear(); println!("{a}"); }
+dropped-holder	E0502	struct H<'a>(&'a String); impl Drop for H<'_> { fn drop(&mut self) {} } fn f(mut x: String) { let a = H(&x); x.clear(); }
+ordinary-holder	accepted	struct H<'a>(&'a String); fn f(mut x: String) { let a = H(&x); x.clear(); }
