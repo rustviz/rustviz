@@ -1,0 +1,227 @@
+//! What is left of each value: for every part rustc moves on its own, whether
+//! it can be there, can be gone, or can belong to a variant the value isn't.
+//! Followed along the edges that run. (rustc's own two analyses go along its
+//! imaginary edges as well, and count a variant's part as gone wherever the
+//! value is another variant.) What a drop finds is asked here too, by the
+//! drawing for all ways together and by the texts for each way.
+use super::schema::{EndProjection, PlaceId};
+use super::type_parts::field_ty;
+use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
+use rustc_index::IndexVec;
+use rustc_middle::mir::{BasicBlock, Body, BorrowKind, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
+use rustc_middle::ty::{Ty, TyCtxt, TyKind};
+use rustc_mir_dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
+use rustc_mir_dataflow::{drop_flag_effects_for_function_entry, drop_flag_effects_for_location, on_all_children_bits, on_lookup_result_bits, DropFlagState};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Which of the three some path brings here.
+pub(crate) const THERE: u8 = 1;
+pub(crate) const GONE: u8 = 2;
+pub(crate) const OTHER: u8 = 4;
+
+pub(crate) type Parts = IndexVec<MovePathIndex, u8>;
+
+/// What a drop of a value finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ToDrop {
+    Nothing,
+    /// Only on some of the ways that bring the value here.
+    Perhaps,
+    /// Something moved out, something is left.
+    Rest,
+    Whole,
+}
+
+pub(crate) struct Left<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    moves: &'a MoveData<'tcx>,
+    paths: BTreeMap<PlaceId, MovePathIndex>,
+    entry: BTreeMap<BasicBlock, Parts>,
+}
+
+impl<'a, 'tcx> Left<'a, 'tcx> {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, moves: &'a MoveData<'tcx>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> Self {
+        let paths = moves.move_paths.iter_enumerated().map(|(i, p)| (PlaceId::new(tcx, p.place), i)).collect();
+        let mut left = Left { tcx, body, moves, paths, entry: BTreeMap::new() };
+        left.entry.insert(START_BLOCK, left.start());
+        let mut work = vec![START_BLOCK];
+        while let Some(b) = work.pop() {
+            for to in next(b) {
+                let out = left.along(body.terminator_loc(b), to);
+                let into = left.entry.entry(to).or_insert_with(|| IndexVec::from_elem(0, &moves.move_paths));
+                let mut more = false;
+                for (have, new) in into.iter_mut().zip(&out) { more |= *have | new != *have; *have |= new; }
+                if more { work.push(to); }
+            }
+        }
+        left
+    }
+
+    /// Where the function begins: its arguments are there.
+    pub(crate) fn start(&self) -> Parts {
+        let mut first: Parts = IndexVec::from_elem(GONE, &self.moves.move_paths);
+        drop_flag_effects_for_function_entry(self.body, self.moves, |p, _| first[p] = THERE);
+        first
+    }
+
+    /// Before an instruction does anything.
+    pub(crate) fn before(&self, at: Location) -> Parts {
+        let mut parts = self.entry.get(&at.block).cloned().unwrap_or_else(|| IndexVec::from_elem(0, &self.moves.move_paths));
+        for statement_index in 0..at.statement_index { self.pass(Location { statement_index, ..at }, &mut parts); }
+        parts
+    }
+
+    /// After a statement.
+    pub(crate) fn after(&self, at: Location) -> Parts {
+        let mut parts = self.before(at);
+        self.pass(at, &mut parts);
+        parts
+    }
+
+    /// On the way from a block's end into another block.
+    pub(crate) fn along(&self, end: Location, to: BasicBlock) -> Parts {
+        let mut parts = self.after(end);
+        self.edge(end, to, &mut parts);
+        parts
+    }
+
+    /// What the way itself adds: a call's result, the variant a test found.
+    pub(crate) fn edge(&self, end: Location, to: BasicBlock, parts: &mut Parts) {
+        match &self.body[end.block].terminator().kind {
+            // (A call's result arrives on its way back.)
+            TerminatorKind::Call { destination, target: Some(back), .. } if *back == to => self.set(*destination, THERE, parts),
+            TerminatorKind::SwitchInt { discr, targets } => if let Some((of, variant)) = self.tested(end, discr) {
+                let named: Vec<_> = targets.iter().map(|(value, b)| (variant(value), b)).collect();
+                let here: Vec<_> = named.iter().filter(|(_, b)| *b == to).map(|(v, _)| *v).collect();
+                let otherwise = targets.otherwise() == to;
+                let mut child = self.moves.move_paths[of].first_child;
+                while let Some(c) = child {
+                    child = self.moves.move_paths[c].next_sibling;
+                    let Some(ProjectionElem::Downcast(_, v)) = self.moves.move_paths[c].place.projection.last() else { continue };
+                    let can = here.contains(&Some(*v)) || otherwise && !named.iter().any(|(n, _)| *n == Some(*v));
+                    let only = here.len() == 1 && !otherwise;
+                    on_all_children_bits(self.moves, c, |p| {
+                        if !can { if parts[p] & THERE != 0 { parts[p] = parts[p] & !THERE | OTHER; } }
+                        else if only && parts[p] != OTHER { parts[p] &= !OTHER; }
+                    });
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// The value whose variant a branch tests, and the variant of each number.
+    #[allow(clippy::type_complexity)]
+    fn tested(&self, end: Location, discr: &Operand<'tcx>) -> Option<(MovePathIndex, Box<dyn Fn(u128) -> Option<rustc_abi::VariantIdx> + '_>)> {
+        let local = discr.place()?.as_local()?;
+        let of = self.body[end.block].statements.iter().rev().find_map(|s| match &s.kind {
+            StatementKind::Assign(a) if a.0.as_local() == Some(local) => Some(if let Rvalue::Discriminant(of) = &a.1 { Some(*of) } else { None }),
+            _ => None,
+        })??;
+        let LookupResult::Exact(path) = self.moves.rev_lookup.find(of.as_ref()) else { return None };
+        let adt = of.ty(self.body, self.tcx).ty.ty_adt_def().filter(|d| d.is_enum())?;
+        let numbers: Vec<_> = adt.discriminants(self.tcx).map(|(v, d)| (d.val, v)).collect();
+        Some((path, Box::new(move |n| numbers.iter().find(|x| x.0 == n).map(|x| x.1))))
+    }
+
+    /// The smallest parts of a place that rustc moves apart, each with what is
+    /// left of it and whether its type needs a drop. One, if nothing was ever
+    /// taken out of it.
+    pub(crate) fn parts(&self, place: &PlaceId, bits: &Parts) -> Vec<(u8, bool)> {
+        let mut out = Vec::new();
+        self.parts_of(place, type_of(self.tcx, self.body, place), bits, &mut out);
+        out
+    }
+
+    fn parts_of(&self, place: &PlaceId, ty: Option<Ty<'tcx>>, bits: &Parts, out: &mut Vec<(u8, bool)>) {
+        let whole = (0..=place.projection.len()).rev().find_map(|n| self.paths.get(&PlaceId { local: place.local, projection: place.projection[..n].to_vec() }));
+        let needs = ty.is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx)));
+        let own = (whole.map_or(THERE, |&i| bits[i]), needs);
+        let steps: BTreeSet<&EndProjection> = self.paths.keys().filter(|p| is_part(p, place) && **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
+        let Some(ty) = ty.filter(|t| !steps.is_empty() && !t.is_ref() && !t.is_raw_ptr()) else { out.push(own); return };
+        let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
+        let n = out.len();
+        match ty.kind() {
+            TyKind::Adt(adt, _) if adt.is_enum() => for step in steps {
+                let EndProjection::Downcast(v) = step else { continue };
+                let inside = with(step.clone());
+                for f in 0..adt.variant(VariantIdx::from_usize(*v)).fields.len() {
+                    let mut p = inside.clone();
+                    p.projection.push(EndProjection::Field(f));
+                    self.parts_of(&p, field(self.tcx, self.body, ty, VariantIdx::from_usize(*v), f), bits, out);
+                }
+            },
+            _ if ty.is_box() => self.parts_of(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
+            TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts_of(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
+            TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },
+            TyKind::Closure(_, args) => for (f, t) in args.as_closure().upvar_tys().iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },
+            _ => {
+                // (Elements: those taken out by name, and the rest.)
+                let taken = steps.len();
+                for step in steps { self.parts_of(&with(step.clone()), ty.builtin_index(), bits, out); }
+                let all = matches!(ty.kind(), TyKind::Array(_, len) if len.try_to_target_usize(self.tcx).is_some_and(|len| len == taken as u64));
+                if !all { out.push(own); }
+            }
+        }
+        if out.len() == n { out.push(own); }
+    }
+
+    /// What a drop of the place finds: by its type, what moved out, and its
+    /// variant.
+    pub(crate) fn to_drop(&self, place: &PlaceId, bits: &Parts) -> ToDrop {
+        let parts = self.parts(place, bits);
+        let mut can = parts.iter().filter(|p| p.1 && p.0 & THERE != 0).peekable();
+        if can.peek().is_none() { return ToDrop::Nothing; }
+        if can.all(|p| p.0 & GONE != 0) { return ToDrop::Perhaps; }
+        if parts.iter().any(|p| p.0 & GONE != 0) { ToDrop::Rest } else { ToDrop::Whole }
+    }
+
+    fn set(&self, place: Place<'tcx>, to: u8, parts: &mut Parts) {
+        on_lookup_result_bits(self.moves, self.moves.rev_lookup.find(place.as_ref()), |p| parts[p] = to);
+    }
+
+    /// One statement or terminator.
+    pub(crate) fn pass(&self, at: Location, parts: &mut Parts) {
+        let statement = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind);
+        drop_flag_effects_for_location(self.body, self.moves, at, |p, state| parts[p] = match state { DropFlagState::Present => THERE, DropFlagState::Absent => GONE });
+        // (What a `&mut` reaches can become another variant.)
+        if let Some(StatementKind::Assign(a)) = statement {
+            if let Rvalue::Ref(_, BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(_, place) = &a.1 {
+                if let LookupResult::Exact(p) = self.moves.rev_lookup.find(place.as_ref()) {
+                    on_all_children_bits(self.moves, p, |p| if parts[p] & OTHER != 0 { parts[p] |= THERE; });
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn is_part(part: &PlaceId, whole: &PlaceId) -> bool { part.local == whole.local && part.projection.starts_with(&whole.projection) }
+
+/// The type of a place.
+pub(crate) fn type_of<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> Option<Ty<'tcx>> { walk(tcx, body, place, &mut |_, _| {}) }
+
+pub(crate) fn walk<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId, at: &mut dyn FnMut(usize, Ty<'tcx>)) -> Option<Ty<'tcx>> {
+    let mut ty = body.local_decls.get(place.local)?.ty;
+    let mut variant = FIRST_VARIANT;
+    for (i, step) in place.projection.iter().enumerate() {
+        at(i, ty);
+        match step {
+            EndProjection::Deref => ty = ty.builtin_deref(true)?,
+            EndProjection::Field(f) => ty = field(tcx, body, ty, variant, *f)?,
+            EndProjection::Downcast(v) => { variant = VariantIdx::from_usize(*v); continue; }
+            _ => ty = ty.builtin_index()?,
+        }
+        variant = FIRST_VARIANT;
+    }
+    Some(ty)
+}
+
+fn field<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, variant: VariantIdx, i: usize) -> Option<Ty<'tcx>> {
+    match ty.kind() {
+        TyKind::Adt(adt, args) => Some(field_ty(tcx, body, adt.variants().get(variant)?.fields.get(FieldIdx::from_usize(i))?, args)),
+        TyKind::Tuple(parts) => parts.get(i).copied(),
+        TyKind::Closure(_, args) => args.as_closure().upvar_tys().get(i).copied(),
+        _ => None,
+    }
+}

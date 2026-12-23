@@ -1,7 +1,8 @@
 //! A body as a plain graph, for `lines`.
 use super::lines::{Column, Graph, Mark, Node};
 use super::rows::Kind;
-use super::states::{accesses, is_part, type_of, until, writable, Act, Made, Point, States};
+use crate::facts::left::{is_part, type_of, ToDrop};
+use super::states::{accesses, until, writable, Act, Made, Point, States};
 use crate::body_columns::DrawingColumns;
 use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
@@ -91,7 +92,10 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
-    let runs = View::RuntimeNormal.visible(body);
+    // (A function no path of which can run still begins: it has its
+    // parameters.)
+    let mut runs = View::RuntimeNormal.visible(body);
+    runs.insert(rustc_middle::mir::START_BLOCK);
     // Code no path runs, but the borrow checker goes through.
     let dead: BTreeSet<BasicBlock> = View::CheckedNormal.visible(body).difference(&runs).copied().collect();
     let seen: BTreeSet<BasicBlock> = runs.union(&dead).copied().collect();
@@ -109,7 +113,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);
     let file = tcx.sess.source_map().lookup_source_file(whole.lo());
-    for row in first..=last { g.source.push((row, crate::row_space::shown_line(row), file.get_line(row - 1).map_or(String::new(), |l| l.into_owned()))); }
+    for row in first..=last { g.source.push((row, crate::row_space::shown_line(row), crate::utils::xml_chars(file.get_line(row - 1).map_or(String::new(), |l| l.into_owned())))); }
 
     // One node per location, and one before each block several paths enter.
     let mut at: BTreeMap<Location, usize> = BTreeMap::new();
@@ -313,9 +317,13 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
             if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
             let Some(&node) = at.get(&ev.occurrence.at) else { continue };
-            // (Another variant holds what could be dropped.)
-            let empty = !(0..g.edges.len()).filter(|&e| g.edges[e].1 == node).any(|e| column.iter().any(|c| states.holds(c, e)));
-            marks.push(Mark { node, what: if empty { "scope" } else { what }.to_owned(), exit });
+            // (What the value itself has there: another variant may hold
+            // what could be dropped, or only some ways bring it. An exit of
+            // its own is asked where it jumps.)
+            let asked = exit.and_then(|row| g.jumps.iter().copied().find(|&j| g.nodes[j].row == row && g.tails.contains(&(node, j)))).unwrap_or(node);
+            let finds = (0..g.edges.len()).filter(|&e| g.edges[e].1 == asked).flat_map(|e| column.iter().map(move |c| (c, e))).map(|(c, e)| states.to_drop(c, e)).max().unwrap_or(ToDrop::Whole);
+            let what = match finds { ToDrop::Nothing => "scope", ToDrop::Perhaps if what == "drop" => "drop-if", _ => what };
+            marks.push(Mark { node, what: what.to_owned(), exit });
         }
         // (A call that never comes back ends the path with what it holds. A
         // panic drops that on its way out. The way out of a failed `assert!`

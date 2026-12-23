@@ -3,16 +3,14 @@
 //! set), whether a use would be refused (`barred`). Nothing here knows today's
 //! drawing or its tables.
 use super::barred::Barred;
-use super::left::{Left, Parts, GONE, OTHER, THERE};
+use crate::facts::left::{is_part, type_of, walk, Left, Parts, ToDrop, GONE, OTHER, THERE};
 use crate::facts::graph::View;
-use crate::facts::type_parts::field_ty;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
-use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::mir::{BasicBlock, Body, BorrowKind, FakeReadCause, Local, Location, Place, ProjectionElem, RETURN_PLACE, Statement, StatementKind, TerminatorKind};
-use rustc_middle::ty::{Ty, TyCtxt, TyKind};
-use rustc_mir_dataflow::move_paths::{MoveData, MovePathIndex};
+use rustc_middle::ty::{TyCtxt, TyKind};
+use rustc_mir_dataflow::move_paths::MoveData;
 use rustc_mir_dataflow::Analysis;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,36 +27,6 @@ pub(super) struct Point {
 }
 
 // ---------------------------------------------------------------- places
-
-pub(super) fn is_part(part: &PlaceId, whole: &PlaceId) -> bool { part.local == whole.local && part.projection.starts_with(&whole.projection) }
-
-/// The type of a place.
-pub(super) fn type_of<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> Option<Ty<'tcx>> { walk(tcx, body, place, &mut |_, _| {}) }
-
-fn walk<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId, at: &mut dyn FnMut(usize, Ty<'tcx>)) -> Option<Ty<'tcx>> {
-    let mut ty = body.local_decls.get(place.local)?.ty;
-    let mut variant = FIRST_VARIANT;
-    for (i, step) in place.projection.iter().enumerate() {
-        at(i, ty);
-        match step {
-            EndProjection::Deref => ty = ty.builtin_deref(true)?,
-            EndProjection::Field(f) => ty = field(tcx, body, ty, variant, *f)?,
-            EndProjection::Downcast(v) => { variant = VariantIdx::from_usize(*v); continue; }
-            _ => ty = ty.builtin_index()?,
-        }
-        variant = FIRST_VARIANT;
-    }
-    Some(ty)
-}
-
-fn field<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, variant: VariantIdx, i: usize) -> Option<Ty<'tcx>> {
-    match ty.kind() {
-        TyKind::Adt(adt, args) => Some(field_ty(tcx, body, adt.variants().get(variant)?.fields.get(FieldIdx::from_usize(i))?, args)),
-        TyKind::Tuple(parts) => parts.get(i).copied(),
-        TyKind::Closure(_, args) => args.as_closure().upvar_tys().get(i).copied(),
-        _ => None,
-    }
-}
 
 /// The references a place is reached through: each as a place of its own.
 fn through<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> Vec<PlaceId> {
@@ -129,7 +97,7 @@ pub(super) struct States<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
     accesses: &'a [Access],
-    paths: BTreeMap<PlaceId, MovePathIndex>,
+    walk: Left<'a, 'tcx>,
     /// Per edge, and before the first point: what is left of each value.
     left: Vec<Parts>,
     first: Parts,
@@ -169,8 +137,8 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 (_, SegmentPoint::Edge { from, to }) => left.along(from, to.block),
             }).collect(),
             first: left.before(Location::START),
+            walk: left,
             tcx, body, accesses, before, made, barred, drops,
-            paths: moves.move_paths.iter_enumerated().map(|(i, p)| (PlaceId::new(tcx, p.place), i)).collect(),
             exists: existence(body),
             reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
                 .filter_map(move |(statement_index, s)| match &s.kind {
@@ -180,40 +148,6 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             loans: loans(tcx, bwf, points),
             used: RefCell::default(),
         }
-    }
-
-    /// The smallest parts of a place that rustc moves apart, each with
-    /// what is left of it. One, if nothing was ever taken out of it.
-    fn parts(&self, place: &PlaceId, ty: Option<Ty<'tcx>>, bits: &Parts, out: &mut Vec<u8>) {
-        let whole = (0..=place.projection.len()).rev().find_map(|n| self.paths.get(&PlaceId { local: place.local, projection: place.projection[..n].to_vec() }));
-        let own = whole.map_or(THERE, |&i| bits[i]);
-        let steps: BTreeSet<&EndProjection> = self.paths.keys().filter(|p| is_part(p, place) && **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
-        let Some(ty) = ty.filter(|t| !steps.is_empty() && !t.is_ref() && !t.is_raw_ptr()) else { out.push(own); return };
-        let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
-        let n = out.len();
-        match ty.kind() {
-            TyKind::Adt(adt, _) if adt.is_enum() => for step in steps {
-                let EndProjection::Downcast(v) = step else { continue };
-                let inside = with(step.clone());
-                for f in 0..adt.variant(VariantIdx::from_usize(*v)).fields.len() {
-                    let mut p = inside.clone();
-                    p.projection.push(EndProjection::Field(f));
-                    self.parts(&p, field(self.tcx, self.body, ty, VariantIdx::from_usize(*v), f), bits, out);
-                }
-            },
-            _ if ty.is_box() => self.parts(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
-            TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
-            TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts(&with(EndProjection::Field(f)), Some(t), bits, out); },
-            TyKind::Closure(_, args) => for (f, t) in args.as_closure().upvar_tys().iter().enumerate() { self.parts(&with(EndProjection::Field(f)), Some(t), bits, out); },
-            _ => {
-                // (Elements: those taken out by name, and the rest.)
-                let taken = steps.len();
-                for step in steps { self.parts(&with(step.clone()), ty.builtin_index(), bits, out); }
-                let all = matches!(ty.kind(), TyKind::Array(_, len) if len.try_to_target_usize(self.tcx).is_some_and(|len| len == taken as u64));
-                if !all { out.push(own); }
-            }
-        }
-        if out.len() == n { out.push(own); }
     }
 
     /// Whether a variable is still used before it gets a new value: it, a part
@@ -235,19 +169,13 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         }).contains(&at)
     }
 
-    /// Whether a part of the place that was ever moved out on its own is
-    /// there on an edge. (`None` is a value, but there is nothing in it.)
-    pub(super) fn holds(&self, place: &PlaceId, edge: usize) -> bool {
-        let mut parts = Vec::new();
-        self.parts(place, type_of(self.tcx, self.body, place), self.left.get(edge).unwrap_or(&self.first), &mut parts);
-        parts.iter().any(|p| p & THERE != 0)
-    }
+    /// What a drop of the place finds at an edge.
+    pub(super) fn to_drop(&self, place: &PlaceId, edge: usize) -> ToDrop { self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)) }
 
     /// What a place shows on an edge. `-`: nothing.
     pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {
         let at = point.at;
-        let mut parts = Vec::new();
-        self.parts(place, type_of(self.tcx, self.body, place), self.left.get(edge).unwrap_or(&self.first), &mut parts);
+        let mut parts: Vec<u8> = self.walk.parts(place, self.left.get(edge).unwrap_or(&self.first)).into_iter().map(|p| p.0).collect();
         // (A part of a variant it isn't says nothing about it.)
         if parts.iter().any(|p| *p != OTHER) { parts.retain(|p| *p != OTHER); }
         let there = |p: &u8| p & (THERE | OTHER) != 0;
