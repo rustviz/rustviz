@@ -112,6 +112,8 @@ fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceI
             let Some(l) = a.0.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count && l != RETURN_PLACE) else { continue };
             made.entry(l).or_default().push(match &a.1 {
                 Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => Some(PlaceId::new(tcx, *p)),
+                // (A variable's reference that is moved out goes on without it.)
+                Rvalue::Use(Operand::Move(p)) if body.local_decls[p.local].is_user_variable() => None,
                 Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if a.0.ty(body, tcx).ty.is_ref() => {
                     let mut p = PlaceId::new(tcx, *p);
                     p.projection.push(EndProjection::Deref);

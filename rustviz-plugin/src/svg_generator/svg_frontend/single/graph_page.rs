@@ -173,7 +173,28 @@ pub(super) fn settle(arrows: &mut ModelArrows) {
     };
     let bare = |e: &GivenArrow| arrows.identities.get(&e.id()).is_none_or(|i| i.effect_tokens().is_empty());
     let twice: BTreeSet<usize> = arrows.events.iter().filter(|a| bare(&a.1) && arrows.events.iter().any(|b| a.1.id() != b.1.id() && same(a, b) && (!bare(&b.1) || b.1.id() < a.1.id()))).map(|a| a.1.id()).collect();
-    arrows.events.retain(|e| !twice.contains(&e.1.id()));
+    // One lending is one arrow. A pattern can borrow twice for one name: the
+    // value it tests, and in the arm the part it names. The second says it;
+    // and what a part says at its end, its whole needn't.
+    let kind = |e: &GivenArrow| rv_attrs::given_arrow_event_name(e);
+    let names = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
+    let end = |e: &(usize, GivenArrow), of: &ResourceTy| of.extract_rap().and_then(|r| ends(e).into_iter().find(|x| x.0 == *r.hash())).map(|x| (x.1, x.2));
+    let part = |part: &str, whole: &str| part.strip_prefix(whole).is_some_and(|r| r.starts_with('.'));
+    let again: BTreeSet<usize> = arrows.events.iter().filter(|a| {
+        let (from, to) = a.1.endpoints();
+        let ((f, t), (tail, head)) = (names(&a.1), (end(a, from), end(a, to)));
+        if tail.is_none() || head.is_none() { return false; }
+        arrows.events.iter().filter(|b| b.1.id() != a.1.id() && kind(&b.1) == kind(&a.1)).any(|b| {
+            let (from, to) = b.1.endpoints();
+            let ((g, u), (tail2, head2)) = (names(&b.1), (end(b, from), end(b, to)));
+            match a.1 {
+                GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. } => t == u && head == head2 && (f == g || part(&g, &f)) && tail2.zip(tail).is_some_and(|(x, y)| x.1 > y.1),
+                GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => f == g && tail == tail2 && part(&u, &t) && head2.zip(head).is_some_and(|(x, y)| x.1 == y.1),
+                _ => false,
+            }
+        })
+    }).map(|a| a.1.id()).collect();
+    arrows.events.retain(|e| !twice.contains(&e.1.id()) && !again.contains(&e.1.id()));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     for (row, ev) in &mut arrows.events {
         let id = ev.id();
