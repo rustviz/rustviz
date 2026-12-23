@@ -2641,9 +2641,28 @@ fn bind_on_the_arm(p: &PlaceCtx<'_>, lane_points: &mut BTreeMap<Leg, Vec<Observa
     }
 }
 
+/// What the page reads of a place: its marks, its cells and which leg is
+/// live on each row. The lines come from the compiler's graph
+/// (`graph_lines`); how the old plan would draw them is for the claims.
+fn without_plan(p: &PlaceCtx<'_>, arena: &mut SiteArena) -> PlaceModel {
+    let mut st = PlaceState::default();
+    collect_sample_observations(p, &mut st, arena);
+    apply_extras_and_terminals(p, &mut st, arena);
+    collect_branch_joins_and_forks(p, &mut st, arena);
+    apply_targets_completions_loops_and_dead(p, &mut st, arena);
+    let li = build_leg_intervals_and_terminals(p, &mut st, arena);
+    let locals = p.input.locals;
+    PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(),
+        cell_after: st.cell_after, checked_loan_cells: BTreeMap::new(), cell_before: BTreeMap::new(), legs: BTreeMap::new(), borrow_receipts: Vec::new(),
+        boundaries: st.boundaries, live: li.live, carried: BTreeMap::new(), plan: PlacePlan::default(),
+        contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: BTreeMap::new(),
+        alternative_stores: BTreeSet::new(), left_arms: BTreeSet::new() }
+}
+
 /// Entry point for building a single `PlaceModel` through its nine named stages.
 pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> PlaceModel {
     let mut p = PlaceCtx::new(&input, arena);
+    if !arena.proof { return without_plan(&p, arena); }
     // (geo9: the exits whose stub has no arm to fork from, read off the
     // cells without their own arms.)
     let mut cells = place_cells(&p);

@@ -59,8 +59,10 @@ const fn cost(kind: Work) -> u64 {
   }
 }
 
-/// A function's share: about four seconds.
-const MAX_STEPS: u64 = 400_000_000;
+/// A function's share: about four and a half seconds. (The costs above were
+/// fitted while the old plan was still made for the page. Without it a step
+/// takes a third less.)
+const MAX_STEPS: u64 = 600_000_000;
 
 thread_local! {
   /// What the functions not worked on now have used.
