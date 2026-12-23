@@ -628,6 +628,22 @@ impl<'tcx> Account<'_, 'tcx> {
         }
         None
     }
+    /// The function's end can come from here.
+    pub(super) fn returns(&self, from: Location) -> bool {
+        self.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. })).any(|(b, _)| self.can_reach(from, self.body.terminator_loc(b)))
+    }
+    /// The nearest place behind this one on its only way on that fits.
+    pub(super) fn further_on(&self, from: super::ways::Spot, stop: &[Location], fits: &mut dyn FnMut(&super::ways::Spot) -> bool) -> Option<super::ways::Spot> {
+        let mut at = from.1.map_or(from.0, |b| b.start_location());
+        for _ in 0..40 {
+            if stop.contains(&at) { return None; }
+            let next = self.next_of((at, None));
+            let [one] = next[..] else { return None };
+            at = one;
+            if fits(&(at, None)) { return Some((at, None)); }
+        }
+        None
+    }
     /// The arms that every way to this place has taken.
     pub(super) fn arms_at(&self, spot: super::ways::Spot) -> Vec<SourceArm> {
         self.steps(spot.0, spot.1.map(|b| b.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
@@ -699,11 +715,12 @@ impl<'tcx> Account<'_, 'tcx> {
     /// An `if` without `else` on the way that skips it: the row of its test.
     pub(super) fn skipped_if(&self, ev: &Ev, row: usize) -> Option<usize> {
         use crate::row_space::RowOf;
-        let Step::Arm(a) = *self.steps_of(ev).last()? else { return None };
+        let steps = self.steps_of(ev);
+        let a = steps.iter().rev().find_map(|s| match s { Step::Arm(a) => Some(*a), _ => None })?;
         let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
         let ExprKind::If(_, _, None) = e.kind else { return None };
         let tested = self.test_row(Step::Arm(a))?;
-        (a.index == 1 && tested < row && self.tcx.end_row_of(e.span.source_callsite()).0 == row && self.point(ev).1.is_some()).then_some(tested)
+        (a.index == 1 && tested < row && self.tcx.end_row_of(e.span.source_callsite()).0 == row).then_some(tested)
     }
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
         if span.from_expansion() { return None; }

@@ -278,7 +278,8 @@ pub(crate) enum Claim {
     /// `line`: it ended there already, on a way without a mark of its own.
     BorrowEnds { why: Option<Why>, how: How, of: Vec<Name>, line: Option<usize> },
     NotBorrowedAfter { of: Vec<Name> },
-    StaysBorrowed { what: Name, through: Vec<Name> },
+    /// `sure`: on every way here.
+    StaysBorrowed { what: Name, through: Vec<Name>, sure: bool },
     Happens(Why),
     // ---- a scope ends
     OutOfScope { what: Name, drops: Drops },
@@ -533,7 +534,7 @@ impl Claim {
                 match why { Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
             }
             Claim::NotBorrowedAfter { of } => format!("{} {} borrowed any more after this", list(of, "and"), if of.len() == 1 { "isn’t" } else { "aren’t" }),
-            Claim::StaysBorrowed { what, through } => format!("{what} stays borrowed through {}", list(through, "and")),
+            Claim::StaysBorrowed { what, through, sure } => format!("{what} {} borrowed through {}", if *sure { "stays" } else { "may stay" }, list(through, if *sure { "and" } else { "or" })),
             Claim::Happens(why) => why.to_string(),
 
             Claim::OutOfScope { what, drops } => match drops {

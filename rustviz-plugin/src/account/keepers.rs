@@ -69,14 +69,15 @@ impl Question for Last<'_, '_, '_> {
 struct Touches { of: Local, reads: Vec<Location>, writes: Vec<Point> }
 impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for Touches {
     fn visit_place(&mut self, p: &rustc_middle::mir::Place<'tcx>, how: rustc_middle::mir::visit::PlaceContext, at: Location) {
-        use rustc_middle::mir::{visit::{MutatingUseContext as M, NonMutatingUseContext as N, PlaceContext as C}, ProjectionElem};
+        use rustc_middle::mir::{visit::{MutatingUseContext as M, PlaceContext as C}, ProjectionElem};
         if p.projection.iter().any(|s| matches!(s, ProjectionElem::Index(i) if i == self.of)) { self.reads.push(at); }
         if p.local != self.of { return; }
         match how {
             C::MutatingUse(M::Store | M::Call | M::SetDiscriminant) if p.projection.is_empty() => self.writes.push((at, None)),
             // (A part gets a value: the rest isn't looked at. Through a reference it is.)
             C::MutatingUse(M::Store | M::Call | M::SetDiscriminant) if !p.projection.iter().any(|s| matches!(s, ProjectionElem::Deref)) => {}
-            C::NonUse(_) | C::MutatingUse(M::Drop) | C::NonMutatingUse(N::PlaceMention) => {}
+            // (`let _ = x;` names it: the reader sees it there.)
+            C::NonUse(_) | C::MutatingUse(M::Drop) => {}
             _ => self.reads.push(at),
         }
     }
