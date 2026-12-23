@@ -215,8 +215,9 @@ pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
     out
 }
 
-/// The blocks of a body that run, and how they follow each other.
-struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>> }
+/// The blocks of a body that run, how they follow each other, and its loops:
+/// the first block of each, and all.
+struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>>, loops: Vec<(usize, BTreeSet<usize>)> }
 
 impl Ways {
     fn of(body: &Body) -> Ways {
@@ -233,7 +234,15 @@ impl Ways {
             }
             if !more { break; }
         }
-        Ways { next, above }
+        let mut loops = Vec::new();
+        for (&x, to) in &next {
+            for &head in to.iter().filter(|h| above[&x].contains(h)) {
+                let (mut all, mut work) = (BTreeSet::from([head, x]), vec![x]);
+                while let Some(b) = work.pop() { if b != head { work.extend(next.iter().filter(|(_, to)| to.contains(&b)).map(|(a, _)| *a).filter(|a| all.insert(*a))); } }
+                loops.push((head, all));
+            }
+        }
+        Ways { next, above, loops }
     }
 
     fn leads(&self, from: usize, to: usize, not: &BTreeSet<usize>) -> bool {
@@ -251,7 +260,9 @@ impl Ways {
         let (Some(x), Some(y)) = (self.above.get(&a), self.above.get(&b)) else { return true };
         let both: BTreeSet<usize> = x & y;
         let none = BTreeSet::new();
-        both.contains(&a) || both.contains(&b) || self.leads(a, b, &both) || self.leads(b, a, &both) || self.leads(a, b, &none) && !self.leads(b, a, &none)
+        // (Out of a loop that only the one is in, one comes over its start.)
+        let by = |a: usize, b: usize| both.iter().copied().filter(|h| !self.loops.iter().any(|(head, all)| head == h && all.contains(&a) && !all.contains(&b))).collect::<BTreeSet<usize>>();
+        both.contains(&a) || both.contains(&b) || self.leads(a, b, &by(a, b)) || self.leads(b, a, &by(b, a)) || self.leads(a, b, &none) && !self.leads(b, a, &none)
     }
 }
 
