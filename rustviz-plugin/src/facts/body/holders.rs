@@ -55,7 +55,7 @@ where
         // `slot_writes`, the rule the value flow uses too.)
         let writes = crate::facts::slot_writes::slot_writes(tcx, body);
         let address_reach = crate::facts::repoints::address_reach(tcx, body);
-        crate::facts::repoints::IncomingStores { tcx, body, preds, addressed, address_reach, writes, moves: move_data, memo: Default::default() }
+        crate::facts::repoints::IncomingStores { tcx, body, preds, addressed, address_reach, writes, moves: move_data, memo: Default::default(), order: Default::default() }
     };
     (source_slots, stores)
 }

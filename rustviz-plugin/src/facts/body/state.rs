@@ -62,6 +62,8 @@ struct Ways<'tcx> {
     next: Vec<Vec<BasicBlock>>,
     /// What the cleanup drops when a block's end unwinds, if it can.
     cleanup: Vec<Vec<Place<'tcx>>>,
+    /// Every block, behind those it goes on to unless a loop goes back.
+    order: Vec<BasicBlock>,
 }
 impl<'tcx> Ways<'tcx> {
     fn new(env: &BodyEnv<'_, '_, 'tcx>, lookups: &StateLookups<'_, 'tcx>) -> Self {
@@ -94,7 +96,10 @@ impl<'tcx> Ways<'tcx> {
             }
             drops
         }).collect();
-        Ways { first, next, cleanup }
+        let mut order: Vec<BasicBlock> = blocks.reverse_postorder().iter().rev().copied().collect();
+        let there: BTreeSet<_> = order.iter().copied().collect();
+        order.extend(blocks.indices().filter(|b| !there.contains(b)));
+        Ways { first, next, cleanup, order }
     }
 
     fn node(&self, at: Location) -> usize { self.first[at.block.index()] + at.statement_index }
@@ -108,7 +113,8 @@ impl<'tcx> Ways<'tcx> {
         let (mut round, mut again) = (0, true);
         while std::mem::take(&mut again) {
             round += 1;
-            for (block, data) in blocks.iter_enumerated().rev() {
+            for &block in &self.order {
+                let data = &blocks[block];
                 let first = self.first[block.index()];
                 // Unwinding the old value's own destructor still means
                 // it was dropped at the overwrite, if there is one.

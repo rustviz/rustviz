@@ -69,7 +69,16 @@ enum Edge {
 
 /// What reaches each location. (One value for all the locations of straight
 /// code that leaves the slot alone.)
-type Definitions = FxHashMap<Location, Rc<Incoming>>;
+type Definitions = Vec<Rc<Incoming>>;
+
+/// The locations with predecessors, each behind those before it unless a
+/// loop goes back. What reaches them is then known in a pass or two.
+#[derive(Default)]
+pub(super) struct Order {
+    /// With the places of its predecessors in here.
+    all: Vec<(Location, Vec<Option<usize>>)>,
+    at: FxHashMap<Location, usize>,
+}
 
 pub(super) struct IncomingStores<'a, 'tcx> {
     pub tcx: TyCtxt<'tcx>,
@@ -89,6 +98,7 @@ pub(super) struct IncomingStores<'a, 'tcx> {
     /// (Only `get`/`insert`: never iterated, so its order can't reach the
     /// output.)
     pub memo: std::cell::RefCell<FxHashMap<Place<'tcx>, Rc<Definitions>>>,
+    pub order: std::cell::OnceCell<Order>,
 }
 
 impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
@@ -109,7 +119,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             }
         }
         let writes = super::slot_writes::slot_writes(tcx, body);
-        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), address_reach: address_reach(tcx, body), writes, moves, memo: Default::default() }
+        Self { tcx, body, preds, addressed: addressed_slots(tcx, body), address_reach: address_reach(tcx, body), writes, moves, memo: Default::default(), order: Default::default() }
     }
 
     /// The two slots of the `mem::swap` call at `at`.
@@ -197,7 +207,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             self.memo.borrow_mut().insert(slot, table.clone());
             table
         });
-        table.get(&point).cloned().unwrap_or_else(|| Rc::new(self.entry_definitions(slot)))
+        self.order().at.get(&point).map(|&i| table[i].clone()).unwrap_or_else(|| Rc::new(self.entry_definitions(slot)))
     }
 
     /// What reaches a location with no predecessor: the argument, or no value.
@@ -213,52 +223,64 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
     /// source. That is a union over the edges, so it's the least fixpoint
     /// of that equation over the CFG (which has loops).
     fn definition_table(&self, slot: Place<'tcx>) -> Definitions {
-        let mut base: BTreeMap<Location, (Incoming, Vec<Location>)> = BTreeMap::new();
-        for (&next, incoming) in &self.preds {
+        let order = self.order();
+        let base: Vec<(Incoming, Vec<Option<usize>>)> = order.all.iter().map(|(next, before)| {
             let mut own = Incoming::default();
             let mut through = Vec::new();
-            for &at in incoming {
-                match self.edge(slot, at, next) {
+            for (&at, from) in self.preds[next].iter().zip(before) {
+                match self.edge(slot, at, *next) {
                     Edge::Site(successor) => { own.sites.insert(Occurrence { at, exit: None, successor }); }
                     Edge::Unknown => own.unknown = true,
                     Edge::Uninitialized => own.uninitialized = true,
-                    Edge::Through => through.push(at),
+                    Edge::Through => through.push(*from),
                 }
             }
-            base.insert(next, (own, through));
-        }
+            (own, through)
+        }).collect();
         let entry = Rc::new(self.entry_definitions(slot));
         let nothing = Rc::new(Incoming::default());
         let passes = |own: &Incoming| own.sites.is_empty() && !own.uninitialized && !own.argument && !own.unknown;
-        let mut out: Definitions = base.iter().map(|(l, (own, _))| (*l, if passes(own) { nothing.clone() } else { Rc::new(own.clone()) })).collect();
+        let mut out: Definitions = base.iter().map(|(own, _)| if passes(own) { nothing.clone() } else { Rc::new(own.clone()) }).collect();
+        let same = |a: &Incoming, b: &Incoming| a.sites.len() == b.sites.len() && a.uninitialized == b.uninitialized
+            && a.argument == b.argument && a.unknown == b.unknown;
         let mut changed = true;
-        while changed {
-            changed = false;
-            for (next, (own, through)) in &base {
-                let same = |a: &Incoming, b: &Incoming| a.sites.len() == b.sites.len() && a.uninitialized == b.uninitialized
-                    && a.argument == b.argument && a.unknown == b.unknown;
+        while std::mem::take(&mut changed) {
+            for (n, (own, through)) in base.iter().enumerate() {
+                let from = |at: &Option<usize>, out: &Definitions| at.map_or(&entry, |i| &out[i]).clone();
                 // (Nothing happens to the slot on the only way here.)
                 if let ([at], true) = (through.as_slice(), passes(own)) {
-                    let from = out.get(at).unwrap_or(&entry).clone();
-                    let old = &out[next];
-                    if !Rc::ptr_eq(&from, old) && !same(&from, old) { out.insert(*next, from); changed = true; }
+                    let from = from(at, &out);
+                    if !Rc::ptr_eq(&from, &out[n]) && !same(&from, &out[n]) { out[n] = from; changed = true; }
                     continue;
                 }
-                let mut acc = (*out[next]).clone();
+                if through.is_empty() { continue; }
+                let mut acc = (*out[n]).clone();
                 for at in through {
-                    let from = out.get(at).unwrap_or(&entry);
+                    let from = from(at, &out);
                     acc.sites.extend(from.sites.iter().copied());
                     acc.uninitialized |= from.uninitialized;
                     acc.argument |= from.argument;
                     acc.unknown |= from.unknown;
                 }
-                if !same(&acc, &out[next]) {
-                    out.insert(*next, Rc::new(acc));
-                    changed = true;
-                }
+                if !same(&acc, &out[n]) { out[n] = Rc::new(acc); changed = true; }
             }
         }
         out
+    }
+
+    fn order(&self) -> &Order {
+        self.order.get_or_init(|| {
+            let mut at: Vec<Location> = vec![];
+            let last = self.preds.keys().map(|l| (l.block, l.statement_index)).fold(BTreeMap::new(), |mut all: BTreeMap<_, Vec<usize>>, (b, i)| { all.entry(b).or_default().push(i); all });
+            let blocks = self.body.basic_blocks.reverse_postorder();
+            for block in blocks { at.extend(last.get(block).into_iter().flatten().map(|&statement_index| Location { block: *block, statement_index })); }
+            // (Blocks nothing leads to come last.)
+            let there: BTreeSet<_> = blocks.iter().copied().collect();
+            at.extend(self.preds.keys().filter(|l| !there.contains(&l.block)).copied());
+            let index: FxHashMap<Location, usize> = at.iter().enumerate().map(|(i, l)| (*l, i)).collect();
+            let all = at.iter().map(|l| (*l, self.preds[l].iter().map(|p| index.get(p).copied()).collect())).collect();
+            Order { all, at: index }
+        })
     }
 
     /// What one incoming edge `at -> next` contributes to `slot`'s definitions.
