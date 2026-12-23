@@ -26,7 +26,6 @@
 
 mod body;
 pub(crate) mod availability;
-pub mod claims;
 pub(crate) mod semantics;
 pub(crate) mod selection;
 mod borrow_spelling;
@@ -64,7 +63,6 @@ pub mod schema;
 pub(crate) mod shared;
 pub mod table;
 pub(crate) mod value_flow;
-pub(crate) mod teaching;
 pub(crate) mod syntax_notes;
 pub(crate) mod type_parts;
 
@@ -72,7 +70,7 @@ use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 pub use schema::*;
-pub(crate) use body::{callee_divergence, Divergence, loop_enters_pattern, resolve_temp_deref, component_dests, ComponentDest};
+pub(crate) use body::{callee_divergence, Divergence, resolve_temp_deref, component_dests, ComponentDest};
 
 pub(crate) fn is_vec_expansion(tcx: TyCtxt<'_>, expansion: rustc_span::hygiene::ExpnId) -> bool {
     expansion.expn_data().macro_def_id.is_some_and(|id| tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_macro"), id))

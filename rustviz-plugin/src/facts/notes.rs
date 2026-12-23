@@ -4,7 +4,6 @@
 //! CFG against the one that runs (`BodyFacts::dead_lines`), each binding's
 //! store and each loop's edges. Never from names or line shapes.
 
-use crate::row_space::RowOf;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_middle::mir::{BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -91,18 +90,6 @@ pub(crate) fn with_unreachable(regions: &mut [DeadRegion], unreachable: &BTreeSe
     }
 }
 
-/// The store a `let … else` makes to one of its bindings (`x = (o as
-/// Some).0`): it runs only on the path where the pattern matched.
-#[derive(Clone, Debug)]
-pub(crate) struct LetElseStore {
-    pub at: Location,
-    pub local: rustc_middle::mir::Local,
-    /// The row the store is drawn on (past the `else` block).
-    pub row: usize,
-    /// The row of the pattern that binds it: where the store runs.
-    pub pattern_row: usize,
-}
-
 /// The dead regions of a body (`dead_lines`), each a connected set of
 /// checked blocks that never run, split where a row that runs lies between
 /// its rows.
@@ -153,102 +140,6 @@ fn edge_cause<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to:
         TerminatorKind::FalseEdge { imaginary_target, real_target } if *imaginary_target == to && *real_target != to => DeadCause::Pattern { row },
         _ => DeadCause::Unknown,
     }
-}
-
-/// A loop as written (`loop`, `while`, `for`), for its one-pass note: the
-/// rows it spans, the rows a pass draws, the MIR locals of the variables it
-/// declares (and of a `for` pattern's, bound on its head row each pass),
-/// the loops inside it, and from its MIR edges whether it ever goes round.
-#[derive(Clone, Debug)]
-pub(crate) struct LoopNote {
-    pub head: usize,
-    pub end: usize,
-    pub pass: (usize, usize),
-    pub declared: BTreeSet<rustc_middle::mir::Local>,
-    pub pattern: BTreeSet<rustc_middle::mir::Local>,
-    /// It declares variables (its pattern, a `let` in its body, a `while
-    /// let` binding), which every pass that gets there makes anew.
-    pub declares: bool,
-    pub nested: Vec<(usize, usize)>,
-    /// No back edge runs: every pass leaves the loop.
-    pub at_most_once: bool,
-    /// The CFG requires a first pass (e.g. a plain loop).
-    pub always_enters: bool,
-    /// The iterator has a runtime exhaustion edge.
-    pub iterator_exhaustion: bool,
-}
-
-/// The body's loops (`BodyFacts::loops`, by HIR loop), not those a macro
-/// wrote, nor a closure's.
-pub(crate) fn loop_notes<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &super::BodyFacts, def_id: rustc_span::def_id::LocalDefId,
-) -> Vec<LoopNote> {
-    use rustc_hir::{ExprKind, LoopSource, MatchSource, PatKind};
-    struct Loops<'tcx>(Vec<&'tcx rustc_hir::Expr<'tcx>>);
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Loops<'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            if let ExprKind::Loop(..) = e.kind { self.0.push(e); }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    struct Bindings<'tcx>(Vec<&'tcx rustc_hir::Pat<'tcx>>);
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Bindings<'tcx> {
-        fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
-            if matches!(p.kind, PatKind::Binding(..)) && !p.span.from_expansion() { self.0.push(p); }
-            rustc_hir::intravisit::walk_pat(self, p);
-        }
-    }
-    let mut loops = Loops(Vec::new());
-    rustc_hir::intravisit::Visitor::visit_body(&mut loops, tcx.hir_body_owned_by(def_id));
-    let end_line = |span: rustc_span::Span| tcx.end_row_of(span.source_callsite()).0;
-    let found: Vec<(&rustc_hir::Expr<'_>, &super::LoopState)> = loops.0.into_iter()
-        .filter(|l| !l.span.from_expansion() || l.span.desugaring_kind().is_some())
-        .filter_map(|l| Some((l, facts.loops.get(&l.hir_id)?))).collect();
-    let local = |p: &rustc_hir::Pat<'_>| facts.bindings.declarations.get(&p.hir_id).copied();
-    found.iter().filter_map(|&(l, state)| {
-        let ExprKind::Loop(block, _, source, _) = l.kind else { return None };
-        let (head, end) = (state.row, end_line(l.span));
-        let at_most_once = !state.edges.iter().any(|e| e.runs && e.kind == super::LoopEdgeKind::Backedge);
-        // (An irrefutable `while let` has no pattern-failure path on which
-        // to skip the body.)
-        let always_matches = block.expr.is_some_and(|e| matches!(e.kind, ExprKind::If(cond, ..)
-            if matches!(cond.kind, ExprKind::Let(binding) if crate::expr_visitor_utils::pat_is_irrefutable(binding.pat, tcx.typeck(binding.pat.hir_id.owner))
-                || super::loop_enters_pattern(tcx, body, facts, l.span, binding.pat.span))));
-        // A pass's rows: the body's, not its first line where a `for`
-        // loop's iterator is made or a `loop`'s value is bound, nor its
-        // last, where what leaves the loop is drawn. A `while` loop's
-        // condition is checked on every pass.
-        // (A loop on one or two lines has no such inner rows: its pass is
-        // on all of them.)
-        let from = if source == LoopSource::While { head } else { head + 1 };
-        let pass = if from < end { (from, end - 1) } else { (head, end) };
-        let mut bindings = Bindings(Vec::new());
-        rustc_hir::intravisit::Visitor::visit_block(&mut bindings, block);
-        let mut pattern = Bindings(Vec::new());
-        if source == LoopSource::ForLoop {
-            let next = block.expr.into_iter().chain(block.stmts.iter().filter_map(|s| match s.kind {
-                rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e),
-                _ => None,
-            }));
-            for e in next {
-                if let ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) = e.kind {
-                    for arm in arms { rustc_hir::intravisit::Visitor::visit_pat(&mut pattern, arm.pat); }
-                }
-            }
-        }
-        Some(LoopNote {
-            head, end, pass,
-            declared: bindings.0.iter().filter_map(|p| local(p)).collect(),
-            pattern: pattern.0.iter().filter_map(|p| local(p)).collect(),
-            declares: !bindings.0.is_empty(),
-            nested: found.iter().filter(|(o, _)| o.hir_id != l.hir_id && l.span.contains(o.span))
-                .map(|(o, s)| (s.row, end_line(o.span))).collect(),
-            at_most_once,
-            always_enters: source == LoopSource::Loop || always_matches || state.always_enters,
-            iterator_exhaustion: source == LoopSource::ForLoop
-                && state.edges.iter().any(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion),
-        })
-    }).collect()
 }
 
 /// The static a transfer at `at` reads its value from (`let g = GREETING;`

@@ -139,11 +139,11 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
         if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default()
             .extend([(does, Does::Something), (gets, Does::Gets), (back, Does::GetsBack)].into_iter().flat_map(|(all, what)| all.iter().map(move |&l| (l, cx, cy, what)))); }
         let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
-        rs.pending_dots.push(SingleDot { exit_junction: None, projected_access: false,
+        rs.pending_dots.push(SingleDot {
             body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
-            events: events(&dot.what, owns), lines: Vec::new(), keys: Vec::new(), metas: Vec::new(),
-            drop: dot.falls, notes: Vec::new(), dead: dot.unrun,
+            events: events(&dot.what, owns),
+            drop: dot.falls, dead: dot.unrun,
             identity,
             mark: Some(mark.clone()),
         });

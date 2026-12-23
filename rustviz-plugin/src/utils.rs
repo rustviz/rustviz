@@ -3,7 +3,6 @@ use crate::row_space::RowOf;
 use anyhow::{Result, anyhow};
 use log::info;
 use rustc_middle::ty::TyCtxt;
-use crate::svg_generator::data::ApproxNote;
 use std::collections::{HashMap, BTreeMap, HashSet};
 use std::{path::PathBuf, fs};
 use std::env::current_dir;
@@ -251,7 +250,6 @@ impl RV1Helper {
     code: CodeLines,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
-    approx_notes: Vec<ApproxNote>,
     facts: Option<serde_json::Value>,
     state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
@@ -259,7 +257,7 @@ impl RV1Helper {
     let annotated_source_str: String = code.markup();
     ctx.code = code;
 
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, approx_notes, state_table, ctx)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, state_table, ctx)?;
     rv.facts = facts;
     Ok(rv)
   }

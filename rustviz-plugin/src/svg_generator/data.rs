@@ -91,26 +91,6 @@ pub struct Owner {
 pub enum RcKind { Rc, Arc, RcWeak, ArcWeak }
 
 impl RcKind {
-    pub fn is_weak(self) -> bool { matches!(self, RcKind::RcWeak | RcKind::ArcWeak) }
-    /// The strong pointer's name: `Rc` or `Arc` (also for their Weaks'
-    /// `upgrade` / `downgrade` counterparts).
-    pub fn strong_name(self) -> &'static str {
-        match self { RcKind::Rc | RcKind::RcWeak => "Rc", RcKind::Arc | RcKind::ArcWeak => "Arc" }
-    }
-}
-
-/// What a drop claims about counts: the dropped place is itself an
-/// `Rc` / `Arc` / `Weak`, or a struct all of whose droppable fields are.
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-pub enum RcDrop {
-    Own(RcKind),
-    Fields(RcKind),
-    /// The type wraps `Rc`s / `Arc`s / `Weak`s of one kind in std
-    /// containers (`Option`, `Box`, tuples, `Vec`, ...) and owns nothing
-    /// else that needs drop. `many`: more than one handle (or a
-    /// collection of them); `buffer`: a `Vec` / `HashMap` / ... that also
-    /// frees its own allocation.
-    Inside { kind: RcKind, many: bool, buffer: bool },
 }
 
 /// A call that makes another owner of the same shared value, recognised
@@ -665,7 +645,6 @@ pub struct VisualizationData {
 
     /// Notes on dots saying what is simplified (`ApproxNote`), in the
     /// order the plugin found them.
-    pub approx_notes: Vec<ApproxNote>,
 
     /// Each SVG row's model row and code-panel line (`svg_rows`).
     pub rows: Option<crate::row_space::SvgRows>,
@@ -699,58 +678,6 @@ impl VisualizationData {
     /// without them, so every drawing step has them.
     pub fn svg_rows(&self) -> &crate::row_space::SvgRows {
         self.rows.as_ref().expect("the timeline is drawn after the code panel is laid out")
-    }
-}
-
-/// A note saying that what the figure shows of a construct is a
-/// simplification RustViz makes (a loop drawn as one pass, #853). It is
-/// added to the tooltip of an event dot that is drawn anyway, never
-/// drawn as a dot of its own: a column with no dot where a note would
-/// go gets none.
-#[derive(Debug, Clone)]
-pub enum ApproxNote {
-    /// A compiler-derived display row for an operation or binding that
-    /// has a single pictured dot in this column.
-    SourceRow { hash: u64, line: usize, event: NoteEvent, text: String },
-    /// A compiler-backed operation matched by its MIR location (`at`).
-    Operation { hash: u64, at: Option<rustc_middle::mir::Location>, text: String },
-    /// Retained only for unit tests (`note_review_nested_for_uses_its_own_iterator_binding`).
-    #[cfg(test)]
-    Loop {
-        head: usize,
-        pass: (usize, usize),
-        head_cols: Vec<u64>,
-        nested: Vec<(usize, usize)>,
-    },
-}
-
-/// The pictured operation a source anchor can describe.
-#[derive(Debug, Clone, Copy)]
-pub enum NoteEvent {
-    Access,
-    Parameter,
-    Initialize,
-    Acquire,
-    Borrow,
-    ScopeEnd,
-}
-
-impl ApproxNote {
-    /// The note with its source lines mapped by `f` (lines hidden from
-    /// the figure removed before it).
-    pub fn map_lines(&mut self, f: impl Fn(usize) -> usize) {
-        match self {
-            ApproxNote::Operation { .. } => {}
-            ApproxNote::SourceRow { line, .. } => *line = f(*line),
-            #[cfg(test)]
-            ApproxNote::Loop { head, pass, nested, .. } => {
-                *head = f(*head);
-                *pass = (f(pass.0), f(pass.1));
-                for n in nested.iter_mut() {
-                    *n = (f(n.0), f(n.1));
-                }
-            }
-        }
     }
 }
 

@@ -106,12 +106,6 @@ impl PlacePhrase {
         self.parts.iter().map(|p| match p { PhrasePart::Plain(s) => s.as_ref(), PhrasePart::Code(s) => s.as_str() }).collect()
     }
 
-    pub(crate) fn to_html(&self) -> String {
-        self.parts.iter().map(|p| match p {
-            PhrasePart::Plain(s) => s.to_string(),
-            PhrasePart::Code(s) => crate::svg_generator::hover_messages::code_html(s),
-        }).collect()
-    }
 }
 
 /// What a place's projection starts from.
@@ -368,7 +362,6 @@ pub(crate) fn from_end_element_phrase(offset: u64, of: PlacePhrase) -> PlacePhra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::svg_generator::hover_messages::code_html;
 
     #[test]
     fn place_phrase_merges_adjacent_code_and_keeps_words_plain() {
@@ -376,10 +369,6 @@ mod tests {
         idx.extend(PlacePhrase::taken_from(PlacePhrase::code("i")));
         idx.push_code("]");
         assert_eq!(idx.to_plain(), "slots[the value previously taken from i]");
-        assert_eq!(
-            idx.to_html(),
-            format!("{}the value previously taken from {}", code_html("slots["), code_html("i]"))
-        );
 
         let mut deref_payload = PlacePhrase::code("(*");
         let mut some_op = PlacePhrase::plain("the ");
@@ -389,18 +378,5 @@ mod tests {
         deref_payload.extend(some_op);
         deref_payload.push_code(").0");
         assert_eq!(deref_payload.to_plain(), "(*the Some payload of op).0");
-        assert_eq!(
-            deref_payload.to_html(),
-            format!("{}the {} payload of {}", code_html("(*"), code_html("Some"), code_html("op).0"))
-        );
-
-        assert_eq!(
-            PlacePhrase::vec_created().to_html(),
-            format!("the {} that {} creates", code_html("Vec"), code_html("vec!"))
-        );
-        assert_eq!(
-            PlacePhrase::box_coercion("List".into(), PlacePhrase::code("next"), true).to_html(),
-            format!("the {} inside {}'s Box", code_html("List"), code_html("next"))
-        );
     }
 }

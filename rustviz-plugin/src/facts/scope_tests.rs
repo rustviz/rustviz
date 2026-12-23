@@ -1,6 +1,6 @@
 use super::*;
 use crate::body_columns::{BodyColumnIndex, DrawingColumns};
-use crate::svg_generator::data::{ApproxNote, ResourceAccessPoint};
+use crate::svg_generator::data::{ ResourceAccessPoint};
 use rustc_interface::interface::Compiler;
 use rustc_middle::mir::{Location, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -641,56 +641,6 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
         }
         assert_eq!(checked, 1);
     });
-}
-
-#[test]
-fn note_review_guard_ignores_a_deref_event_with_the_same_receiver_span() {
-    with_fixture_columns("p4_note_review", "guarded", |tcx, mir_body, facts, drawing, idx| {
-        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
-        let cols = idx.column_lookup(drawing);
-        let notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
-        let ops: Vec<_> = notes.iter().filter_map(|note| {
-            let ApproxNote::Operation { at, .. } = note else { return None };
-            *at
-        }).collect();
-        assert_eq!(ops.len(), 1, "expected 1 runtime lock operation note, got {ops:?}");
-    });
-}
-
-fn check_extended_temporary_fallback(body: &str, temporary: &'static str) {
-    with_fixture_columns("p4_note_review", body, move |tcx, mir_body, facts, drawing, idx| {
-        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
-        let mut cols = idx.column_lookup(drawing);
-        for t in &facts.temps {
-            if t.conditional {
-                cols.by_local.remove(&t.local);
-            }
-        }
-        let approx_notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
-        let notes: Vec<_> = approx_notes.iter().filter_map(|note| {
-            let ApproxNote::SourceRow { hash, event: crate::svg_generator::data::NoteEvent::ScopeEnd, text, .. } = note else {
-                return None;
-            };
-            Some((*hash, text))
-        }).collect();
-        let holder = idx.by_name["r"];
-        assert_eq!(notes.len(), 1, "{body}: {notes:?}");
-        let (hash, text) = notes[0];
-        assert_eq!(hash, holder);
-        assert!(text.contains(temporary) && text.contains("the temporary it borrows is dropped here"), "{text}");
-        assert!(!text.contains("holds a reference to it"), "{text}");
-        assert!(text.contains("The original binding of") && text.contains("to the end of this block"), "{text}");
-    });
-}
-
-#[test]
-fn note_review_extended_temporary_survives_the_binding_being_reassigned() {
-    check_extended_temporary_fallback("reassigned", "extended");
-}
-
-#[test]
-fn note_review_destructured_binding_gets_the_temporary_fallback() {
-    check_extended_temporary_fallback("destructured", "tuple");
 }
 
 #[test]

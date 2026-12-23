@@ -8,7 +8,6 @@ use rustc_middle::ty::TyCtxt;
 use crate::portable;
 use crate::RVPluginArgs;
 use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annotate_struct_field};
-use crate::svg_generator::data::ApproxNote;
 
 /// True for top-level items the user did not write: anything whose
 /// span comes from a macro expansion, e.g. the `impl Debug for T`
@@ -130,9 +129,6 @@ pub(crate) fn render_crate(
   // preceding blank line if any — keeps the surrounding spacing
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
-  let mut approx_notes: Vec<ApproxNote> = Vec::new();
-  // #135: the async fns and blocks whose omitted body a note explains.
-  let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = crate::body_columns::DrawingColumns::default();
@@ -333,16 +329,10 @@ pub(crate) fn render_crate(
         crate::maybe_fail("model", &facts.func);
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
           tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
-        single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
         use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
-        single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
-          .into_iter().filter(|m| !m.local).collect();
         if closure {
           single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
-          single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
           if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
-            single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
-              .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
             single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
           }
         }
@@ -362,17 +352,12 @@ pub(crate) fn render_crate(
         .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(),
         &|l| { let at = single_body.model.macro_sites.get(&l).copied().unwrap_or(l); single_body.model.calls.get(&at).filter(|c| !c.name.is_empty() && matches!(c.protocol, None | Some("closure-call" | "index"))).map(|_| crate::facts::graph_lines::arrows::Sign { at, result: !single_body.model.macro_sites.contains_key(&l) && single_body.model.calls[&at].protocol != Some("index") }) },
         &|l| single_body.model.calls.get(&l).map_or(String::new(), |c| c.name.clone()), &drawing_columns);
-      let col_lookup = body_cols.column_lookup(&drawing_columns);
-      let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
-      approx_notes.extend(notes);
-      async_explained.extend(explained);
       single_bodies.push(single_body);
     }
   }
 
   crate::working_on(None);
-  // (clos1: the capture marks' statement tags, from their closures' models.)
-  crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::tag_capture_marks(&mut single_bodies);
+  crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::say_who_calls(&mut single_bodies);
 
   // #135 (walkthrough item 8): an async body RustViz omits with no note
   // saying so is refused, never drawn as an empty or partial figure. V2
@@ -486,7 +471,7 @@ pub(crate) fn render_crate(
   drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
-    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
+    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
       if std::env::var_os("RV3_CHECKS").is_some_and(|v| v == "1") {

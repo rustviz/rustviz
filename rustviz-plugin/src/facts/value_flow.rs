@@ -88,11 +88,6 @@ pub(crate) struct Read {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Call {
-    pub site: Option<Site>,
-    pub callee: Option<DefId>,
-    pub has_result: bool,
-    pub copyable: bool,
-    pub std_ref_adapter: bool,
 }
 
 #[derive(Default)]
@@ -101,20 +96,6 @@ struct Operands {
 }
 
 impl Operands {
-    fn call(&self, span: Span, callee: Option<DefId>) -> Option<Call> {
-        let mut calls = self.calls.get(&span.with_parent(None))?.iter().filter(|call| call.callee == callee);
-        let mut first = *calls.next()?;
-        for other in calls {
-            // A guard with alternative patterns can have more than one
-            // occurrence. Its result type is shared, its order is not.
-            if (first.has_result, first.copyable) != (other.has_result, other.copyable) {
-                return None;
-            }
-            first.site = None;
-            first.std_ref_adapter &= other.std_ref_adapter;
-        }
-        Some(first)
-    }
 }
 
 #[derive(Default)]
@@ -174,10 +155,6 @@ impl ValueFlow {
             Destination::Argument(at, 0, None, _) => self.try_outputs.get(at),
             _ => None,
         }))
-    }
-
-    pub fn call(&self, span: Span, callee: Option<DefId>) -> Option<Call> {
-        self.operands.call(span, callee)
     }
 
 }
@@ -666,7 +643,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
     fn collect_staged_uses(&self, blocks: &BTreeSet<BasicBlock>, out: &mut ValueFlow) -> StagedFlow<'tcx> {
         let tcx = self.tcx;
         let body = self.body;
-        let copyable = |ty| tcx.type_is_copy_modulo_regions(self.env, tcx.erase_and_anonymize_regions(ty));
         let try_kind = |ty: rustc_middle::ty::Ty<'tcx>| match ty.ty_adt_def() {
             Some(adt) if tcx.is_diagnostic_item(sym::Result, adt.did()) => TryMove::Result,
             Some(adt) if tcx.is_diagnostic_item(sym::Option, adt.did()) => TryMove::Option,
@@ -746,7 +722,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             };
             out.reference_writes.extend(self.reference_write(*destination, body.terminator_loc(bb)));
             let at = body.terminator_loc(bb);
-            let ty = destination.ty(&body.local_decls, tcx).ty;
             let func = match *func.ty(&body.local_decls, tcx).kind() {
                 rustc_middle::ty::FnDef(id, args) => Some((id, args)),
                 _ => None,
@@ -755,23 +730,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             let try_branch = def.is_some_and(|id| tcx.lang_items().branch_fn() == Some(id));
             let trait_id = def.and_then(|id| tcx.trait_of_assoc(id));
             let lang = tcx.lang_items();
-            let adapter = def.is_some_and(|id| trait_id == lang.iterator_trait()
-                && matches!(tcx.item_name(id).as_str(), "zip" | "chain"))
-                && args.get(1).is_some_and(|arg| {
-                    let rustc_middle::ty::Ref(_, pointee, mutability) = *arg.node.ty(&body.local_decls, tcx).kind()
-                        else { return false };
-                    !mutability.is_mut() && (matches!(pointee.kind(), rustc_middle::ty::Slice(_) | rustc_middle::ty::Array(..))
-                        || pointee.ty_adt_def().is_some_and(|adt| tcx.is_diagnostic_item(sym::Vec, adt.did())))
-                });
-            let instance = adapter.then(|| func.and_then(|(def, args)| {
-                rustc_middle::ty::Instance::try_resolve(tcx, self.env, def, tcx.erase_and_anonymize_regions(args)).ok().flatten()
-            })).flatten();
             let call = Call {
-                site: Some(Site { result: true, ..self.site(at, 0) }),
-                callee: def,
-                has_result: target.is_some(),
-                copyable: copyable(ty),
-                std_ref_adapter: adapter && instance.is_some_and(|i| Some(i.def_id()) == def),
             };
             out.operands.calls.entry(self.span_at(at)).or_default().push(call);
             if let Some(next) = target {

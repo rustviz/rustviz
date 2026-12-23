@@ -212,7 +212,6 @@ fn extension(cx: &Cx<'_, '_>, scope: rustc_middle::middle::region::Scope) -> Opt
         initializer: binding.init?.hir_id,
         borrow: None,
         fields: String::new(),
-        end: cx.r.line_hi(scope.span(cx.tcx, tree)),
     })
 }
 

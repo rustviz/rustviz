@@ -926,29 +926,6 @@ fn break_result_moves<'tcx>(
     moves
 }
 
-/// On entry to this while-let, real MIR edges lead straight to a pattern
-/// binding before any test can skip the body. Unknown for branched entries.
-pub(crate) fn loop_enters_pattern<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, head: Span, pattern: Span) -> bool {
-    let mut loc = match body.basic_blocks.iter_enumerated().find(|(_, data)| {
-        let t = data.terminator();
-        t.source_info.span == head && matches!(t.kind, TerminatorKind::FalseUnwind { .. })
-    }) {
-        Some((bb, _)) => body.terminator_loc(bb),
-        None => return false,
-    };
-    let bindings: BTreeSet<_> = facts.binding_sources.iter().filter(|s| s.runs && pattern.contains(s.site))
-        .map(|s| s.location).collect();
-    let rows = Rows { tcx, body };
-    let mut seen = BTreeSet::new();
-    while seen.insert(loc) {
-        if bindings.contains(&loc) { return true; }
-        let succs = rows.real_succs(loc);
-        let [next] = succs.as_slice() else { break };
-        loc = *next;
-    }
-    false
-}
-
 impl<'a, 'tcx> Cx<'a, 'tcx> {
     fn name(&self, p: Place<'tcx>) -> Option<String> {
         self.names.name(self.tcx, self.body, p)
@@ -1959,7 +1936,6 @@ pub fn body_facts<'tcx>(
         variant_constructions,
         returned_operand_loans,
         never_return_drops,
-        effect_sites: rows_dead.effect_sites,
         
         
         activation_sites,
@@ -1968,7 +1944,6 @@ pub fn body_facts<'tcx>(
         drop_part_flags: events_data.drop_part_flags,
         emptied_box_drops: events_data.emptied_box_drops,
         temp_drop_inputs: events_data.temp_drop_inputs,
-        binding_sources: events_data.binding_sources,
         joins,
         loops,
         branch_entries: arms.branch_entries,
@@ -1993,9 +1968,6 @@ pub fn body_facts<'tcx>(
         dead_blocks: rows_dead.dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),
         capture: cx.rows.capture.clone(),
-        
-        
-        let_else_stores: rows_dead.let_else_stores,
         dead_arms: rows_dead.dead_arms,
     }
 }

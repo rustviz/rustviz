@@ -13,7 +13,6 @@ use rustc_hir::{self as hir, Expr, ExprKind, HirId, LetStmt, Pat, PatKind, QPath
 use rustc_middle::mir::visit::Visitor as MirVisitor;
 use rustc_middle::mir::{Body as MirBody, Local, Location, Operand, ProjectionElem};
 use rustc_middle::ty::{AdtKind, Mutability, Ty, TyCtxt, TyKind};
-use crate::approx_notes::ColumnLookup;
 use crate::expr_visitor_utils::{
     fn_key, hirid_to_var_name,
     overloaded_by_value_binop, overloaded_comparison, span_to_line,
@@ -134,34 +133,6 @@ impl BodyColumnIndex {
                 (places.len() > 1).then(|| (name.clone(), places.clone()))
             })
             .collect()
-    }
-
-    /// Build `approx_notes::ColumnLookup` for this body.
-    pub fn column_lookup(&self, drawing: &DrawingColumns) -> ColumnLookup {
-        let mut out = ColumnLookup::default();
-        #[expect(clippy::iter_over_hash_type, reason = "inserted into lookup map keyed by unique HirId")]
-        for (&hir, (hash, name)) in &self.by_hir {
-            out.by_hir.insert(hir, (*hash, name.clone()));
-        }
-        for (&local, (hash, name)) in &self.by_local {
-            out.by_local.insert(local, (*hash, name.clone()));
-        }
-        for (name, &hash) in &self.by_name {
-            out.by_name.insert(name.clone(), hash);
-            if let Some(places) = drawing.column_places.get(&hash) {
-                for p in places {
-                    if p.projection.is_empty() {
-                        out.by_local.entry(p.local).or_insert_with(|| (hash, name.clone()));
-                    }
-                }
-            }
-            if let Some(p) = drawing.synthetic_places.get(&hash) {
-                if p.projection.is_empty() {
-                    out.by_local.entry(p.local).or_insert_with(|| (hash, name.clone()));
-                }
-            }
-        }
-        out
     }
 
     /// Resolve a HIR `Res::Local(id)` to `(hash, name)` if registered.

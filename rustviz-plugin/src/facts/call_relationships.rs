@@ -87,8 +87,6 @@ pub(crate) struct CapturePlace {
 }
 
 impl CapturePlace {
-    /// The enclosing body's local the captured place starts at.
-    pub(crate) fn local(&self) -> rustc_middle::mir::Local { rustc_middle::mir::Local::from_usize(self.local) }
 }
 
 #[derive(Serialize)]

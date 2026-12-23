@@ -20,18 +20,6 @@ pub(crate) fn operand_borrow<'tcx>(
     Some((at, *place))
 }
 
-/// Follow copies and raw-pointer casts to the reaching pointer creation.
-pub(crate) fn raw_pointer_origin<'tcx>(
-    body: &Body<'tcx>,
-    loc: Location,
-    arg: Place<'tcx>,
-) -> Option<(Location, Place<'tcx>)> {
-    let (at, Rvalue::RawPtr(_, place)) = operand_assignment(body, loc, arg, true)? else {
-        return None;
-    };
-    Some((at, *place))
-}
-
 fn operand_assignment<'a, 'tcx>(
     body: &'a Body<'tcx>,
     mut loc: Location,

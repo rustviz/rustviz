@@ -5,7 +5,7 @@ use rustc_hir::Mutability;
 use crate::svg_generator::data::{ShadowNote, RcCall, RcKind};
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
 use rustc_span::Span;
-use rustc_hir::{Expr, ExprKind, Path, def::{CtorOf, DefKind, Res}, Pat, PatKind, QPath, HirId};
+use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId};
 
 /// True iff the path `raw` ends in the whole function `String::from`, not in
 /// a longer name that merely starts with it (`String::from_utf8_lossy`,
@@ -527,23 +527,6 @@ pub fn ty_is_special_owner<'tcx>(t: &Ty<'tcx>) -> bool {
     return !adt_def.did().is_local();
   }
   false
-}
-
-/// Whether `pat` is irrefutable (matches every value of its type).
-pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckResults) -> bool {
-  let is_struct = |qpath: &QPath| matches!(typeck.qpath_res(qpath, pat.hir_id),
-    Res::Def(DefKind::Struct | DefKind::Ctor(CtorOf::Struct, _), _));
-  match pat.kind {
-    PatKind::Wild => true,
-    PatKind::Binding(_, _, _, sub) => sub.is_none_or(|p| pat_is_irrefutable(p, typeck)),
-    PatKind::Tuple(pats, _) => pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
-    PatKind::Box(p) | PatKind::Deref(p) | PatKind::Ref(p, ..) => pat_is_irrefutable(p, typeck),
-    PatKind::Struct(ref qpath, fields, _) =>
-      is_struct(qpath) && fields.iter().all(|f| pat_is_irrefutable(f.pat, typeck)),
-    PatKind::TupleStruct(ref qpath, pats, _) =>
-      is_struct(qpath) && pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
-    _ => false,
-  }
 }
 
 /// Whether what a reference of type `ref_ty` points to is `Copy` or a plain

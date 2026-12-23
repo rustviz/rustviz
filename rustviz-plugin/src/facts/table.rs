@@ -1039,7 +1039,6 @@ pub(super) mod tests {
             bindings: Default::default(),
             returned_operand_loans: Default::default(),
             never_return_drops: Default::default(),
-            effect_sites: Default::default(),
             drop_flags: Default::default(),
             drop_part_flags: Default::default(),
             emptied_box_drops: Default::default(),
@@ -1113,7 +1112,6 @@ pub(super) mod tests {
             rows,
             temps: Vec::new(),
             notes: Vec::new(),
-            binding_sources: Vec::new(),
             joins: Default::default(),
             branch_entries: Default::default(),
             arm_boundaries: Default::default(),
@@ -1122,8 +1120,6 @@ pub(super) mod tests {
             run_lines: BTreeSet::new(),
             
             dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(),
-            
-            let_else_stores: Vec::new(),
             dead_arms: Default::default(),
         }
     }

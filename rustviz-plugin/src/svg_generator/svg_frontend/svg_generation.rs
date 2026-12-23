@@ -71,19 +71,6 @@ fn hide_source_lines(
         *v = shift(*v);
     }
 
-    // Prune source anchors before shifting rows so a hidden note
-    // cannot land on the event that takes its place.
-    visualization_data.approx_notes.retain(|note| {
-        !matches!(
-            note,
-            crate::svg_generator::data::ApproxNote::SourceRow { line, .. }
-                if removed_set.contains(line)
-        )
-    });
-    for note in visualization_data.approx_notes.iter_mut() {
-        note.map_lines(shift);
-    }
-
     (pruned_a, pruned_s)
 }
 

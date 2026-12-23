@@ -41,9 +41,7 @@ pub(super) struct RowsAndDead {
     pub(super) run_lines: BTreeSet<usize>,
     pub(super) dead_blocks: BTreeSet<BasicBlock>,
     pub(super) dead_lines: BTreeSet<usize>,
-    pub(super) let_else_stores: Vec<crate::facts::notes::LetElseStore>,
     pub(super) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
-    pub(super) effect_sites: BTreeMap<Span, Vec<(BasicBlock, bool)>>,
     pub(super) exhaustion_releases: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, Vec<IteratorRelease>>,
 }
 
@@ -725,13 +723,6 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
                 .filter(|span| !span.from_expansion() && last.contains(*span)).map(move |_| bb)).collect();
         Some(!sites.is_empty() && sites.iter().all(|bb| dead_blocks.contains(bb)))
     }).unwrap_or(false);
-    // (A `let … else` binding's store, on the path where its pattern matched.)
-    let let_else_stores = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block) && cx.r.let_else_end(**l).is_some())
-        .filter_map(|(&at, &row)| {
-            let StatementKind::Assign(a) = &body.basic_blocks[at.block].statements.get(at.statement_index)?.kind else { return None };
-            let pattern_row = cx.r.line_lo(body.source_info(at).span);
-            Some(crate::facts::notes::LetElseStore { at, local: a.0.local, row, pattern_row })
-        }).collect();
     let mut arm_runs = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, bool>>::default();
     for switch in switches {
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
@@ -833,11 +824,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         run_lines,
         dead_blocks,
         dead_lines,
-        
-        
-        let_else_stores,
         dead_arms,
-        effect_sites,
         exhaustion_releases,
     }
 }
@@ -966,41 +953,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             .map(|e| e.from).collect();
         let next_iteration = (!executable_backedges.is_empty())
             .then(|| eval.state_at(&executable_backedges, true, false, None, None, None));
-        // The first pass is certain when no running path from the loop's
-        // entry takes an exhaustion exit (a `for` loop's `None`, a `while`
-        // condition's `false`) before a back edge brings it round again.
-        let always_enters = {
-            // (An exit inside a block, not on its terminator's edge, is
-            // taken whenever its block runs: blocks run straight through.)
-            let inside = |from: Location, b| b == from.block && from != body.terminator_loc(from.block);
-            let edge_is = |from: Location, to: Location, b, t| b == from.block
-                && from == body.terminator_loc(from.block) && t == to.block;
-            let backedge_blocks: BTreeSet<_> = backedges.iter().map(|l| l.block).collect();
-            let mut work: Vec<_> = entries.iter().flat_map(|from| runtime_blocks(from.block))
-                .flat_map(|b| real_successor_blocks(&rt_body, b))
-                .filter(|t| executes.contains(t) && *t == at.block).collect();
-            // (No entry edge into the head: the head is the body's first
-            // block, or the entry's effects were absorbed into it. Start at
-            // the head.)
-            if work.is_empty() && executes.contains(&at.block) {
-                work.push(at.block);
-            }
-            let mut seen = BTreeSet::new();
-            let mut skips = false;
-            while let Some(b) = work.pop() {
-                if skips || !seen.insert(b) { continue; }
-                if exits.iter().any(|e| e.exhaustion && inside(e.from, b)) { skips = true; }
-                if exits.iter().any(|e| inside(e.from, b)) { continue; }
-                for t in real_successor_blocks(&rt_body, b) {
-                    if !executes.contains(&t) { continue; }
-                    if exits.iter().any(|e| e.exhaustion && edge_is(e.from, e.to, b, t)) { skips = true; }
-                    let leaves = exits.iter().any(|e| edge_is(e.from, e.to, b, t));
-                    let round_again = t == at.block && backedge_blocks.contains(&b);
-                    if !leaves && !round_again { work.push(t); }
-                }
-            }
-            !skips
-        };
         let runtime_exits: Vec<_> = exits.iter().filter(|e| running(e.from, e.to)).map(|e| e.from).collect();
         let continuation = (!runtime_exits.is_empty()).then(|| {
             let first = &exits[0];
@@ -1158,9 +1110,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         }
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
-            exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
-            
-            always_enters, changes,
+            exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(), changes,
         });
     }
 

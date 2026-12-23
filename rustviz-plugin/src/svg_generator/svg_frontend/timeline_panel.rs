@@ -9,9 +9,6 @@ use super::layout::{
     self, Piece, BRANCH_WEIGHT, 
 };
 pub(crate) use super::layout::get_y_axis_pos;
-use super::titles::{
-    self, ApproxDot, ColumnIndex,
-};
 use super::arrow_cost::{
     off_piece, 
     Arc as Hop, 
@@ -24,12 +21,16 @@ use std::cmp;
 /// The single-source renderer (round B2).
 #[path = "single.rs"]
 pub(crate) mod single;
-#[path = "source_fan.rs"]
-mod source_fan;
 
 /// Centres `(x, y)` of the event dots drawn so far. Ordered, so the
 /// SVG doesn't depend on hash iteration order.
 type DotPositions = BTreeSet<(i64, i64)>;
+
+/// The columns of a compiler body and the places each one draws.
+pub(crate) trait ColumnIndex {
+    fn places(&self, body: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
+    fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
+}
 
 /// One dot on a variable's column: every event (and call) that lands on
 /// the same line of that column. Two events on one line used to get two
@@ -281,7 +282,6 @@ pub(super) struct PaintedGlyph {
     owner_key: i64,
     is_member: bool,
     drop: Falls,
-    title: String,
     rv: String,
 }
 
@@ -408,14 +408,12 @@ fn render_call(call: &PendingDot, y: i64, hit: &str, registry: &Handlebars, ctx:
 
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
-    // `glyph.title` is already serialized via `statement::serialize_tooltip_tagged` in `single.rs`.
-    let (hash, x, y, title, rv) = (glyph.hash, glyph.x, glyph.y, glyph.title.clone(), glyph.rv.clone());
+    let (hash, x, y, rv) = (glyph.hash, glyph.x, glyph.y, glyph.rv.clone());
     if glyph.drop != Falls::Never {
         let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
-        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
+        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
     } else {
-        let data = EventDotData { hash, dot_x: x, dot_y: y, title };
-        registry.render("dot_template", &WithRv { data: &data, rv }).unwrap()
+        registry.render("dot_template", &WithRv { data: &EventDotData { hash, dot_x: x, dot_y: y }, rv }).unwrap()
     }
 }
 
@@ -473,7 +471,6 @@ struct EventDotData {
     hash: u64,
     dot_x: i64,
     dot_y: i64,
-    title: String,
 }
 
 // Variant of EventDotData carrying the inner-triangle vertices for the
@@ -627,7 +624,7 @@ fn prepare_registry(registry: &mut Handlebars) {
     let label_template =
         "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
     let dot_template =
-        "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
+        "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}/>\n";
     let function_dot_template =    
         "        <use xlink:href=\"#functionDot\" data-hash=\"{{hash}}\" x=\"{{x}}\" y=\"{{y}}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}/>\n";
     let function_logo_template =

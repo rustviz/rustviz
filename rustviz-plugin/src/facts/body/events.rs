@@ -11,7 +11,6 @@ use super::setup::{BodyEnv, CallAndLenderFlags, ColumnsData, FlowCursors};
 /// Collected event-scanning artifacts consumed by state evaluation, legs/rows, and `BodyFacts`.
 pub(super) struct EventsData<'tcx> {
     pub(super) scope_partials: BTreeMap<usize, Vec<(Option<Span>, PlaceId, PartialDrop)>>,
-    pub(super) binding_sources: Vec<BindingSource>,
     pub(super) scope_ends: ScopeEnds,
     pub(super) storage_entries: Vec<Location>,
     pub(super) temps: Vec<TempInfo>,
@@ -865,8 +864,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
         }
         if cx.names.locals.contains_key(&lhs.local) && lhs.projection.is_empty() {
             binding_sources.push(BindingSource {
-                location: loc, runs: runs.contains(&loc.block),
-                site: st.source_info.span,
             });
         }
     }
@@ -1623,7 +1620,6 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
     }).collect();
     EventsData {
         scope_partials: accum.scope_partials,
-        binding_sources: accum.binding_sources,
         
         scope_ends: accum.scope_ends,
         storage_entries: lookups.storage_entries,

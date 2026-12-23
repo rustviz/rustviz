@@ -1,4 +1,4 @@
-use crate::svg_generator::data::RcDrop;
+
 use crate::svg_generator::data::Function;
 
 /* Event Dot messages: shows up when someone hovers over a dot */
@@ -67,68 +67,11 @@ pub fn escape_tooltip_name(name: &str) -> String {
    ... happens
  */
 
-/// S4: structured drop parenthetical so callers never parse `" (including "`
-/// back out of English (`split_drop_note` deleted).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DropNote {
-    /// Placed right after "resource", before "is dropped" (e.g. " (including every String it holds)").
-    pub holds: String,
-    /// Placed after "is dropped" (e.g. Rc/Arc/Weak reference-count note).
-    pub after: String,
-}
-
-impl DropNote {
-    pub fn holds(text: String) -> Self { Self { holds: text, after: String::new() } }
-    pub fn after(text: String) -> Self { Self { holds: String::new(), after: text } }
-}
-
-// On the first dot of a `ref` / `ref mut` binding into a tuple
-// scrutinee's element (`a` in `(Some(ref a), _)` on `(x, y)`, #1363): it
-// borrows the part of the temporary tuple that holds x's value, not x,
-// whose value was moved into the tuple (#580); the tuple has no column.
-// `vars`: one per alternative of an or-pattern that binds it (txfix23 C059).
-pub fn approx_note_tuple_elem_borrow(name: &str, vars: &[String], tuple: &str, mutable: bool) -> String {
-    let tuple = if tuple.is_empty() { "the temporary tuple".to_owned() } else { format!("the temporary tuple {}", styled_name_html(tuple)) };
-    let held = vars.iter().map(|v| format!("{}'s value", styled_name_html(v))).collect::<Vec<_>>().join(" or ");
-    format!(
-        "({0} {1} borrows the part of {2} that holds {3}; the tuple has no column, so no arrow shows this borrow.)",
-        styled_name_html(name), if mutable { "mutably" } else { "immutably" }, tuple, held
-    )
-}
-
 // A drop of an `Rc` / `Arc` / `Weak` doesn't necessarily free the value
 // it points to: it lowers a count, and only the last `Rc` / `Arc` frees
 // the value (#373). Appended wherever a drop of such an owner is
 // stated; empty for any other owner. RustViz doesn't count references,
 // so it can't say whether this is the last one.
-
-pub fn rc_drop_note(rc: Option<RcDrop>) -> String {
-    match rc {
-        None => String::new(),
-        Some(RcDrop::Own(k)) if k.is_weak() => String::from(
-            " (a Weak doesn't keep the value alive)"),
-        Some(RcDrop::Own(k)) => format!(
-            " (for an {0}, that lowers the reference count; the shared value is dropped only if that was its last {0})",
-            k.strong_name()),
-        Some(RcDrop::Inside { kind, buffer: true, .. }) if kind.is_weak() => String::from(
-            " (a Weak doesn't keep its value alive; the collection's own buffer, if it has one, is freed)"),
-        Some(RcDrop::Inside { kind, buffer: true, .. }) => format!(
-            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0}; the collection's own buffer, if it has one, is freed)",
-            kind.strong_name()),
-        Some(RcDrop::Inside { kind, many: false, .. }) if kind.is_weak() => String::from(
-            " (a Weak doesn't keep its value alive)"),
-        Some(RcDrop::Inside { kind, many: true, .. }) if kind.is_weak() => String::from(
-            " (the Weaks inside don't keep their values alive)"),
-        Some(RcDrop::Inside { kind, many: false, .. }) => format!(
-            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0})", kind.strong_name()),
-        Some(RcDrop::Inside { kind, many: true, .. }) => format!(
-            " (dropping each {0} in it lowers that {0}'s reference count, and drops its shared value only if it was the last {0})", kind.strong_name()),
-        Some(RcDrop::Fields(k)) if k.is_weak() => String::from(
-            " (its Weak fields don't keep their values alive)"),
-        Some(RcDrop::Fields(k)) => format!(
-            " (dropping an {0} lowers its reference count, and drops the shared value only if it was the last {0})", k.strong_name()),
-    }
-}
 
 /* The Event dot is the source of an arrow, we typically follow the following format: 
    ... to <Resource Owner 1>
@@ -426,144 +369,6 @@ pub(crate) fn code_html(name: &str) -> String {
    the tooltip of a dot drawn on the construct anyway. Each is one
    sentence in parentheses that says what RustViz doesn't draw, never
    that what it draws is complete. */
-
-// On a loop's first dot drawn for a pass (#853), one per loop. The
-// figure shows the body once; the loop may run it any number of times
-// (also none, or once before a `break`), so this says no more than that.
-// `declares`: the loop declares variables (its pattern, a `let` in its
-// body, a `while let` binding), which every pass that gets there
-// makes anew. `at_most_once`: every pass leaves the loop (#1467), so it
-// never runs more than once, but a `while` / `for` may not run at all.
-pub fn approx_note_loop(declares: bool, at_most_once: bool) -> String {
-    if at_most_once {
-        let fresh = if declares { " Each pass gets fresh local variables." } else { "" };
-        format!("(RustViz shows one pass. The body runs at most once.{fresh})")
-    } else if declares {
-        "(RustViz shows one pass. Each pass gets fresh local variables.)".to_owned()
-    } else {
-        "(RustViz draws one pass through this loop.)".to_owned()
-    }
-}
-
-// A `loop` (or an irrefutable `while let`) no back edge of which runs:
-// no pass comes back to its start, so the pass drawn is all of it.
-// (r57k4 E3a: not "every path through its body leaves the loop": a path
-// can also stay in it for ever, an endless inner `loop`.)
-pub fn approx_note_loop_once() -> String {
-    "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)".to_owned()
-}
-
-// On the receiver's dot of `c.borrow()` / `c.borrow_mut()` (c a RefCell;
-// #685). The compile-time shared borrow is what's drawn; RefCell's own
-// run-time borrow lasts until the Ref / RefMut is dropped (whose drop
-// may itself be drawn, as a temporary's).
-pub fn approx_note_refcell(method: &str) -> String {
-    let guard = if method == "borrow_mut" { "RefMut" } else { "Ref" };
-    format!(
-        "(RefCell also tracks this borrow at run time, until the {} that {} returns is dropped; RustViz doesn't draw run-time borrows.)",
-        guard, styled_name_html(method)
-    )
-}
-
-// On the receiver's dot of `m.lock()` (Mutex), `l.read()` / `l.write()`
-// (RwLock; #685). `reading`: Some for an RwLock.
-pub fn approx_note_lock(kind: &str, method: &str, reading: Option<bool>) -> String {
-    let how = match reading {
-        Some(true) => " for reading",
-        Some(false) => " for writing",
-        None => "",
-    };
-    format!(
-        "(The {} stays locked{} until the guard that {} returns is dropped; RustViz doesn't draw the lock.)",
-        kind, how, styled_name_html(method)
-    )
-}
-
-// On p's dot where `*p` reads or writes through the raw pointer p
-// (#194): it's drawn on p's column only.
-pub fn approx_note_raw_deref(name: &str) -> String {
-    format!(
-        "({0} is a raw pointer; RustViz doesn't show this on what {0} points to.)",
-        styled_name_html(name)
-    )
-}
-
-// On the first binding's dot at the end of the block of `let r = if c {
-// &String::from("x") } else { &s };` (#1383): the temporary a branch
-// borrows, which Rust extends to the end of the block, has no column.
-pub fn approx_note_branch_extended_temp(name: &str, code: Option<&str>, line: usize) -> String {
-    let what = match code {
-        Some(c) => format!("{} on line {}", styled_name_html(c), line),
-        None => format!("the borrow of a temporary on line {}", line),
-    };
-    format!(
-        "(If {} ran, the temporary it borrows is dropped here: The original binding of {} extended the temporary’s lifetime to the end of this block. RustViz doesn't draw a column for this temporary.)",
-        what,
-        styled_name_html(name)
-    )
-}
-
-// On p's first dot for `let p = &mut x as *mut T;` (#194): x's column
-// draws no borrow for p. (txfix18 C083: it does draw the reference borrow
-// `&mut x` that the cast converts, a loan the cast alone uses, so the
-// note doesn't say x's column "shows nothing here".)
-pub fn approx_note_raw_cast(name: &str, lender: &str) -> String {
-    format!(
-        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows: the reference to {1} that the cast converts is used only by the cast, and nothing on {1}'s column stands for {0}.)",
-        styled_name_html(name), styled_name_html(lender)
-    )
-}
-
-// On the collection's dot for `*slots[0]` with slots[0] a reference
-// (#689): which variable it borrows from isn't known statically.
-pub fn approx_note_element_ref(place: &str) -> String {
-    format!(
-        "(RustViz doesn't follow {} to what it points to, so this isn't drawn on the variable it borrows from.)",
-        styled_name_html(place)
-    )
-}
-
-// On the first dot of a closure with captures (#133, #278, #347).
-pub fn approx_note_closure(name: &str) -> String {
-    format!(
-        "(RustViz draws {0}'s captures here; the uses in {0}'s body aren't drawn where {0} is called.)",
-        styled_name_html(name)
-    )
-}
-
-// clos1: the same, for a closure whose body is drawn inline, in a frame
-// over the rows it is written on (`closure_inline`).
-pub fn approx_note_closure_inline(name: &str) -> String {
-    format!(
-        "(RustViz draws {0}'s captures here and {0}'s body in the frame where it is written; that code runs each time {0} is called.)",
-        styled_name_html(name)
-    )
-}
-
-// On the first dot of a variable holding an async block (#135).
-pub fn approx_note_async_block(name: &str) -> String {
-    format!(
-        "(RustViz doesn't draw the async block's body, which runs when {} is polled.)",
-        styled_name_html(name)
-    )
-}
-
-// On the first dot of a variable holding the future an async fn call
-// returns (#135).
-pub fn approx_note_async_call(name: &str, fn_name: &str) -> String {
-    format!(
-        "({1} is an async fn; RustViz doesn't draw its body, which runs when {0} is polled.)",
-        styled_name_html(name), styled_name_html(fn_name)
-    )
-}
-
-// On the first dot of each parameter of an async fn (#135).
-pub fn approx_note_async_fn(fn_name: &str) -> String {
-    format!(
-        "({} is an async fn; RustViz doesn't draw its body, which runs when the future it returns is polled.)",
-        styled_name_html(fn_name)
-    )
-}
 
 #[cfg(test)]
 mod implicit_else_path_tests {

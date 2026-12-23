@@ -370,21 +370,3 @@ fn temp_chain(next: &BTreeMap<Local, BTreeSet<Local>>, first: Local) -> Vec<Loca
     chain
 }
 
-/// Describe the value on this cleanup edge, after drop elaboration.
-/// `needs_drop`: the place's MIR type has drop glue (the noun is the
-/// typed rap's resource proof). `generic`: the place's type has a type
-/// parameter, so whether a destructor runs depends on the concrete type.
-/// S4: how an `exit_text` clause ends structurally, replacing English string
-/// matching in `exit_scope_subsumed` (`ends_with("goes out of scope here")`,
-/// `starts_with(';')`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ScopeDetail {
-    #[default]
-    None,
-    /// Bare `"{n} goes out of scope here"` with no trailing detail.
-    Bare,
-    /// `"{n} goes out of scope here; ..."` (subsumes `Bare` on the same route).
-    WithSemicolon,
-    /// `"{n} goes out of scope here. ..."` (period-separated detail).
-    WithPeriod,
-}

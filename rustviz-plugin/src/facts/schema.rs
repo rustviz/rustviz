@@ -394,9 +394,6 @@ pub struct BodyFacts {
     /// never-taken cleanup edge would drop. None of it is ever dropped.
     #[serde(skip)]
     pub never_return_drops: BTreeSet<(Location, rustc_middle::mir::Local)>,
-    /// Assignment and call sites, with their reachability on the runtime CFG.
-    #[serde(skip)]
-    pub effect_sites: BTreeMap<rustc_span::Span, Vec<(rustc_middle::mir::BasicBlock, bool)>>,
     /// Drop sites with a flag before the additional runtime CFG refinements.
     #[serde(skip)]
     pub drop_flags: BTreeSet<rustc_middle::mir::Location>,
@@ -465,15 +462,9 @@ pub struct BodyFacts {
     pub(crate) floor_exempt: BTreeSet<Location>,
     #[serde(skip)]
     pub(crate) capture: BTreeSet<Location>,
-    /// Each `let … else` binding's store that runs (`notes`).
-    #[serde(skip)]
-    pub(crate) let_else_stores: Vec<super::notes::LetElseStore>,
     /// Source arms for which none of the MIR entry edges executes.
     #[serde(skip)]
     pub(crate) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
-    /// Binding assignments on both checked and executable MIR paths.
-    #[serde(skip)]
-    pub binding_sources: Vec<BindingSource>,
     /// The state at a conditional's normal MIR continuation, before its first instruction.
     #[serde(serialize_with = "conditional_joins", skip_serializing_if = "rustc_data_structures::fx::FxIndexMap::is_empty")]
     pub joins: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, Join>,
@@ -618,9 +609,6 @@ pub struct LoopState {
     pub edges: Vec<LoopEdge>,
     #[serde(skip)]
     pub(crate) exhaustion_releases: Vec<IteratorRelease>,
-    /// No exhaustion edge can be taken before entering the body.
-    #[serde(skip)]
-    pub always_enters: bool,
     #[serde(skip)]
     pub changes: BTreeMap<String, LoopChange>,
 }
@@ -811,9 +799,6 @@ pub enum JoinAssignment {
 }
 
 pub struct BindingSource {
-    pub location: rustc_middle::mir::Location,
-    pub runs: bool,
-    pub site: rustc_span::Span,
 }
 
 #[derive(Serialize)]
@@ -2024,12 +2009,6 @@ impl EndPlace {
         Self { local: place.local.index(), projection: place.projection, name, phrase: Some(phrase) }
     }
 
-    pub(crate) fn to_html(&self) -> String {
-        self.phrase.as_ref().map_or_else(
-            || crate::svg_generator::hover_messages::code_html(&self.name),
-            super::place_wording::PlacePhrase::to_html,
-        )
-    }
 }
 
 impl PartialEq for EndPlace {
@@ -2441,16 +2420,11 @@ pub(crate) struct TempExtension {
     pub initializer: rustc_hir::HirId,
     pub borrow: Option<rustc_hir::HirId>,
     pub fields: String,
-    pub end: usize,
 }
 
 impl BodyFacts {
     pub(crate) fn temporary(&self, local: rustc_middle::mir::Local) -> Option<&TempInfo> {
         self.temps.binary_search_by_key(&local, |t| t.local).ok().map(|i| &self.temps[i])
-    }
-
-    pub(crate) fn expression_temp(&self, id: rustc_hir::HirId) -> Option<&TempInfo> {
-        self.temps.iter().find(|t| t.expression == Some(id))
     }
 
     /// The compiler places the model tracks as temporaries' own places:
