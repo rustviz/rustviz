@@ -208,19 +208,15 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
             _ => false,
         } && ends_a == ends(b))
     }).map(|a| a.1.id()).collect();
-    // A variable lent to one call has the call's ƒ once, where it is lent.
-    let mut lent: BTreeMap<(u64, Location), (i64, usize)> = BTreeMap::new();
-    let mut more: BTreeSet<usize> = BTreeSet::new();
-    for (row, e) in &arrows.events {
-        if !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { continue; }
-        let (Some(from), Some(call)) = (e.endpoints().0.extract_rap(), arrows.logos.iter().find(|l| l.2 == e.id()).and_then(|l| l.3.endpoint)) else { continue };
-        let me = (arrows.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row)), e.id());
-        match lent.get(&(*from.hash(), call)).copied() {
-            Some(other) if other.0 != me.0 => { more.insert(other.max(me).1); lent.insert((*from.hash(), call), other.min(me)); }
-            Some(_) => {}
-            None => { lent.insert((*from.hash(), call), me); }
-        }
-    }
+    // A variable lent to one call has the call's ƒ once, where it is lent, and
+    // so does a part of it: not again further down, where the call is done.
+    let lent: Vec<(String, (rustc_hir::def_id::DefIndex, Location), i64, usize)> = arrows.events.iter().filter_map(|(row, e)| {
+        if !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { return None; }
+        let from = e.endpoints().0.extract_rap()?;
+        let call = arrows.logos.iter().find(|l| l.2 == e.id()).and_then(|l| Some((l.0, l.3.endpoint?)))?;
+        Some((from.name().clone(), call, arrows.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row)), e.id()))
+    }).collect();
+    let more: BTreeSet<usize> = lent.iter().filter(|a| lent.iter().any(|b| a.1 == b.1 && b.2 < a.2 && (a.0 == b.0 || part(&b.0, &a.0)))).map(|a| a.3).collect();
     arrows.events.retain(|e| ![&twice, &again, &over, &more].iter().any(|s| s.contains(&e.1.id())));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();

@@ -8,7 +8,7 @@ use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, CallSource, CastKind, Location, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One value's way: out of a column at one instruction, into another at one.
 /// (`lent`: it is stored through a reference to that column made there.)
@@ -145,10 +145,12 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
     let column = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(|w| drawn(w));
     // (What `?` binds its value to is a variable of its own, without a column.)
     let unnamed = |p: &PlaceId| p.local != rustc_middle::mir::RETURN_PLACE && p.local.index() > body.arg_count;
+    let mut ends: BTreeMap<BasicBlock, Vec<Location>> = BTreeMap::new();
+    for &b in blocks { for to in next(b) { ends.entry(to).or_default().push(body.terminator_loc(b)); } }
     let before = |l: Location| -> Vec<Location> {
         match l.statement_index.checked_sub(1) {
             Some(i) => vec![Location { statement_index: i, ..l }],
-            None => blocks.iter().filter(|&&b| next(b).contains(&l.block)).map(|&b| body.terminator_loc(b)).collect(),
+            None => ends.get(&l.block).cloned().unwrap_or_default(),
         }
     };
     let mut out = BTreeSet::new();
@@ -157,7 +159,6 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
             let into = Location { block, statement_index };
             let Some((whole, lent)) = writes(tcx, body, into).and_then(|p| column(&p).map(|_| (p.clone(), None)).or_else(|| behind(tcx, body, p).filter(|(p, _)| column(p).is_some()))) else { continue };
             // (It goes into the smallest column it becomes a part of.)
-            let part_of = |within: &[EndProjection], more: Vec<EndProjection>| [within, &more].concat();
             let goes_to = |within: &[EndProjection]| column(&PlaceId { local: whole.local, projection: [&whole.projection, within].concat() }).unwrap_or_else(|| whole.clone());
             // (With each: whether it is one of the things a value is made of.)
             let made_of = |l: Location, part: &[EndProjection]| part.is_empty() && body[l.block].statements.get(l.statement_index).is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a) if matches!(a.1, Rvalue::Aggregate(..))));
@@ -176,15 +177,15 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
                 let mut back = before(read);
                 while let Some(l) = back.pop() {
                     if !met.insert((l, place.clone(), within.clone())) { continue; }
-                    let more = |part: &[EndProjection], one_of: bool| puts(tcx, body, l, part).into_iter().map(|t| (Taken { how: t.how.then(how), within: part_of(&within, t.within.clone()), ..t }, one_of, l)).collect::<Vec<_>>();
+                    let more = |part: &[EndProjection], of: &[EndProjection], one_of: bool| puts(tcx, body, l, part).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), ..t }, one_of, l)).collect::<Vec<_>>();
                     match writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place)) {
                         Some(w) if is_part(&place, &w) => {
                             if l.statement_index == body[l.block].statements.len() { out.insert(Way { from: Source::Call, out: l, to: to.clone(), into, lent, how: How::Move }); }
                             let part = &place.projection[w.projection.len()..];
-                            open.extend(more(part, one_of || made_of(l, part)));
+                            open.extend(more(part, &[], one_of || made_of(l, part)));
                         }
                         // (Only a part of it: the rest came before.)
-                        Some(_) => { open.extend(more(&[], true)); back.extend(before(l)); }
+                        Some(w) => { open.extend(more(&[], &w.projection[place.projection.len()..], true)); back.extend(before(l)); }
                         None => back.extend(before(l)),
                     }
                 }

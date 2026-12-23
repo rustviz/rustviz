@@ -1843,7 +1843,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
             continue;
         }
         let line_y = get_y_axis_pos(row);
-        let mut row_ends = HashMap::new();
+        let mut row_ends = BTreeMap::new();
         for it in &row_items {
             if let Some(&e) = dots.lanes.ends.get(&it.key) {
                 row_ends.insert(it.key, e);
@@ -2190,7 +2190,7 @@ struct ArrowLanes {
     level_in: HashMap<(usize, usize), i64>,
     /// Every arrow between two columns' dots, by the first pass: its
     /// head's dot, its tail's dot and its line's row.
-    ends: HashMap<(usize, usize), ((i64, i64), (i64, i64), i64)>,
+    ends: BTreeMap<(usize, usize), ((i64, i64), (i64, i64), i64)>,
     /// Borrow ends drawn as a short stub at a single column dot.
     borrow_end_stubs: BTreeSet<ArrowKey>,
     /// A probing pass (`untangle`): what each arrow and
@@ -2202,7 +2202,7 @@ struct ArrowLanes {
     painted_bottom: f64,
     /// Where the arrows between two dots run, from tail to head
     /// (`arrow_layout`).
-    routes: HashMap<ArrowKey, Vec<(f64, f64)>>,
+    routes: BTreeMap<ArrowKey, Vec<(f64, f64)>>,
     /// Where the signs at a row's edge stand: x, and how far below the row.
     gutter: HashMap<ArrowKey, (f64, i64)>,
     /// The dots of the arrows to the caller, and each one's side and track.
@@ -3373,7 +3373,7 @@ impl LaneSettings {
 }
 
 /// The arrows between two columns' dots, by key (`ArrowLanes::ends`).
-type Ends = HashMap<(usize, usize), ((i64, i64), (i64, i64), i64)>;
+type Ends = BTreeMap<(usize, usize), ((i64, i64), (i64, i64), i64)>;
 
 /// A drawn mark as the arrow invariants read it (`arrow_cost::Mark`):
 /// its line is the row's line in the code panel (`ArrowLanes::line`),
