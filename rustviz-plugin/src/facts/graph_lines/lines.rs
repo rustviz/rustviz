@@ -484,20 +484,22 @@ fn falls(g: &Graph, u: &Unrolled, group: &[usize], states: &[String], c: &Column
         if into(n).all(|(_, s)| s == NOTHING) && into(n).next().is_some() { return Falls::Never; }
         own.iter().map(|m| match m.what.as_str() { "drop" if sure => Falls::Always, "drop" | "drop-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
     };
+    // (What only a guard can read isn't here yet.)
+    let has = |s: &str| value(s) && !seen(s).starts_with("read");
     // From the group's first nodes on: (node, dropped so far, whether it ever held a value).
     let mut work: Vec<(usize, Falls, bool)> = (0..group.len()).filter(|&n| group[n] == dot && !into(n).any(|(x, _)| group[x.0] == dot))
-        .map(|n| (n, Falls::Never, into(n).any(|(_, s)| value(s)))).collect();
+        .map(|n| (n, Falls::Never, into(n).any(|(_, s)| has(s)))).collect();
     work.extend((0..group.len()).filter(|&n| group[n] == dot && into(n).any(|(x, _)| group[x.0] == dot) && into(n).any(|(x, _)| group[x.0] != dot))
-        .map(|n| (n, Falls::Never, into(n).any(|(x, s)| group[x.0] != dot && value(s)))));
-    let mut seen: BTreeSet<(usize, Falls, bool)> = BTreeSet::new();
+        .map(|n| (n, Falls::Never, into(n).any(|(x, s)| group[x.0] != dot && has(s)))));
+    let mut been: BTreeSet<(usize, Falls, bool)> = BTreeSet::new();
     let (mut on, mut end): (BTreeSet<Falls>, BTreeSet<Falls>) = Default::default();
     while let Some((n, so_far, held)) = work.pop() {
-        if !seen.insert((n, so_far, held)) { continue; }
+        if !been.insert((n, so_far, held)) { continue; }
         let now = so_far.max(here(n));
         let mut any = false;
         for (x, s) in out(n) {
             any = true;
-            let held = held || value(s);
+            let held = held || has(s);
             if group[x.1] == dot { work.push((x.1, now, held)); continue; }
             if value(s) { on.insert(now); } else if held || now > Falls::Never { end.insert(now); }
         }

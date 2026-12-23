@@ -265,9 +265,9 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             SegmentPoint::Edge { from, .. } => points.contains(&from),
             SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| points.contains(p)),
         };
-        // A guard reads it already.
+        // A guard reads it already. (The value is still where it was.)
         let guarded = self.guards.there.get(&place.local).is_some_and(after);
-        if guarded { return if self.in_use(place.local, point, !self.is_ref(place)) { "own+shared" } else { "-" }.to_owned(); }
+        if guarded { return if self.in_use(place.local, point, !self.is_ref(place)) { "read+shared" } else { "-" }.to_owned(); }
         if !parts.iter().any(there) {
             // Its value is made already, but the whole it goes into isn't yet.
             let coming = self.made.iter().any(|m| is_part(place, &m.place) && (m.node == Some(point.from) || match at {
