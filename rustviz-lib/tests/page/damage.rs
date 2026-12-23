@@ -328,8 +328,10 @@ pub const DAMAGES: &[Damage] = &[
         .map(|(up, low)| hurt(move |r| edit(&mut r.timeline, &low.said.id, |e| e.replacen(&format!("cx=\"{}\"", low.at.0), &format!("cx=\"{}\"", up.at.0), 1)))).collect() },
     Damage { rule: "arrival-unsaid", what: "an arrow leads to another column than the value", hurt: |p| {
         let named = |h: u64| { let (body, local) = variable(p, h); p.body(body).is_some_and(|b| b.is_named(local)) };
-        let arrivals = super::events::arrivals(p);
-        let only = |m: &super::list::Mark| m.on.zip(m.to).is_some_and(|e| named(e.0) && named(e.1) && arrivals.iter().any(|x| x.arrows == [e]));
+        let (arrivals, told) = (super::events::arrivals(p), super::arrows::told(p));
+        let only = |m: &super::list::Mark| m.on.zip(m.to).is_some_and(|e| named(e.0) && named(e.1) && arrivals.iter().any(|x| x.arrows == [e]
+            // (Where the arrow leaves from another row, the lender's dot says nothing at all then: `borrow-unsaid`.)
+            && p.list.columns[&x.from].body.and_then(|b| p.body(b)).and_then(|b| b.line(x.at)).is_some_and(|r| told.contains(&(r, variable(p, x.from))))));
         let twice = |m: &super::list::Mark| { let ends = |o: &super::list::Mark| (o.on.map(|h| variable(p, h)), o.to.map(|h| variable(p, h))); p.page.arrows.iter().filter(|a| p.mark(&a.said.id).is_some_and(|o| ends(o) == ends(m))).count() > 1 };
         let other = |m: &super::list::Mark| p.render.marks["list"].as_array().unwrap().iter().filter(|x| x["kind"] == "Header")
             .find(|x| x["on"]["Column"]["hash"].as_u64().is_some_and(|h| [m.on.unwrap(), m.to.unwrap()].iter().all(|o| variable(p, h) != variable(p, *o)))).map(|x| x["on"].clone());

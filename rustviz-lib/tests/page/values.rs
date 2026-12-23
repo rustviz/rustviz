@@ -186,7 +186,9 @@ fn goes_unsaid(p: &Program) -> Vec<Found> {
             let alone = body.last_row(l) == last && !body.instructions().any(|x| !body.is_cleanup(x) && body.line(x).is_some_and(|x| r < x && x < last));
             if body.is_cleanup(l) && alone && !(returns(p.text(r)) && goes_on(&track, r).len() > 1) { continue }
             let ends = p.page.dots.iter().any(|d| d.said.hash == hash && d.said.line == r && !lines.iter().any(|(s, _)| super::shape::near(s.first(), d.at)));
-            if ends { continue }
+            // (A field's line ends there without a dot, if nothing of it is dropped.)
+            let stops = lines.iter().any(|(s, m)| m.rows.is_some_and(|x| x.1 == r) && !lines.iter().any(|(o, _)| super::shape::near(o.first(), s.last())));
+            if ends || stops { continue }
             let told = on.len() > alive.len() || p.page.ticks.iter().any(|t| t.hash == hash && p.page.dots.iter().any(|d| d.said.hash == hash && d.said.line == r && super::shape::near(d.at, t.from)));
             if let (Some((s, _)), false) = (alive.first(), told) { out.push(found(format!("{}@L{r}", super::shape::column(p, hash)), format!("{why}, and {} goes on: {}", s.said.id, p.text(r)))); }
         }

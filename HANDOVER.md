@@ -47,4 +47,5 @@ rustc's MIR and borrow facts → a plain graph per function → lines, dots, arr
 - `wide.py old out book shapes`: which pages change, and by how many pixels. `arrowdiff.py old out book`: arrows gone and new. `textdiff.py old out book -v 5`: texts.
 - `dropsay.py out/book`: triangle against text. `arrowsay.py out/book`: arrow against text.
 - `findings.py triangle-missing F.tsv`: new findings of a rule, by kind (`DRAWING_FINDINGS=F.tsv` when the test runs). `mkknown.py D.tsv R.tsv -w`: writes `known.tsv` from the findings of `drawing` and `drawing_routes`; lines with cause `?` need one.
-- Build: `cargo build --release --locked -p rustviz-plugin --bin rv-plugin-driver`. Full rounds: `ROUND PLEASE <hash>` in PROGRESS.md.
+- `fromround.py ROUNDDIR -w`: brings `known.tsv` and `pages_known.tsv` to what a round's logs say, new lines with a cause.
+- Build: `cargo build --release --locked -p rustviz-plugin --bin rv-plugin-driver`. Full rounds: a line `ROUND PLEASE <all 40 digits>` in PROGRESS.md, results in `inbox/round-…`.

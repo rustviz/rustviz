@@ -96,7 +96,7 @@ impl<'r, 'a, 'tcx> Points<'r, 'a, 'tcx> {
                 let own = (!matches!(end.kind, TerminatorKind::Drop { .. })).then_some(end.source_info.span);
                 let made = data.statements.iter().rev().filter(|s| matches!(s.kind, StatementKind::Assign(_))).map(|s| s.source_info.span);
                 if let Some(s) = own.into_iter().chain(made).map(|s| s.source_callsite()).find(|s| !s.is_dummy()) { return Some(s); }
-                let &[before] = &self.rows.body.basic_blocks.predecessors()[b][..] else { return None };
+                let &[before] = crate::facts::graph::borrow_predecessors(self.rows.body, b) else { return None };
                 b = before;
             }
             None
