@@ -23,217 +23,36 @@ drop	inline/scope_conditions_transfers_remain_on_their_own_marks	s@L5:dot:owner_
 drop	inline/tooltip_jump_end_nested_fallthrough	s@L12:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
 drop	learner/lets_chain_drops_payload	w@L7:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
 drop	learner/lets_chain_moves_payload	task@L13:dot:owner_go_out_of_scope	a later test of the `if let` chain (or the guard's way on) fails and the value is dropped there; the text only tells the arm that moves it
-line	inline/tooltip_guard_attempt_variant_field	tree@L14-16:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	inline/tooltip_partial_move_covers_both_let_else_outcomes_on_the_selected_leg	p@L10-14:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	known_bugs/1595_struct_arm_parts_moved	de@L263-264:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	or_pattern_if_let_different_values_else	t@L5-7:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	or_pattern_let_different_fields_reassign	p@L6-7:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	or_pattern_let_different_fields_reassign	p@L7-8:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	or_pattern_let_reassign_holds	p@L8-9:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	or_pattern_let_reassign_holds	p@L9-10:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
-line	rtfix1_rt06_match_or_pattern_move_and_ref	pair@L4-6:line:full_privilege_uninit	a part moved out in an arm of an or-pattern or a guarded match; the text looks at the way without it
 page	inline/corpus_let_chain_assigning_a_reference_variable_is_still_refused_1068		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
 page	inline/corpus_or_pattern_binding_from_different_places_refusals		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
-repaired	arm_local_lender_outer_holder_1498	vr@b3_p0@L10-12:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	arm_local_lender_outer_holder_1498	vr@b4_p1@L21-24:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	arm_local_lender_outer_holder_1498	vr@b6_p3@L45-46:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	arm_local_lender_outer_holder_1498	vr@b8_p5@L68-71:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	arm_local_lender_outer_holder_1498	vr@b9_p6@L79-80:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	break_join_boundaries_1966	text@b10_p1@L32-35:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	break_join_boundaries_1966	text@b9_p0@L16-17:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	closure_in_arm_nested_if_1528	s@b5_p1@L21-22:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	dead_else_1873	a@L5-8:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_call_ref_1068	t@L9-10:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_call_ref_1068	u@b5_p0@L22-23:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_call_ref_1068	u@b6_p1@L33-34:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_mut_ref_603	t@L5-6:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_603	t@L5-6:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_after_603	t@L5-6:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_lenders_1068	a@L10-11:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_lenders_1068	b@L10-11:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_lenders_1068	t@L23-24:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/chain_assigns_ref_no_else_603	t@L9-10:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_987	a@L31-35:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_987	b@L42-45:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_987	f@L10-13:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_987	s1@L31-35:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_987	s2@L31-35:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	a@b25_p1@L134-138:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	input@L103-105:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	input@L99-103:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	m@L89-91:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	marker@b19_p5@L111-114:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	marker@b3_p0@L8-12:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	marker@b4_p1@L19-22:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	marker@b5_p2@L29-32:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/dead_else_review_1873	marker@b6_p3@L43-46:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/fubatch2_chain_copies_ref_1068	t@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/fubatch2_chain_ref_else_lane	t@L5-6:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/irrefutable_iflet_inline_995	f@L12-14:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/irrefutable_iflet_inline_995	p@L31-34:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/let_chain_join_before_if_1460	e@L96-97:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/let_chain_join_before_if_1460	o@L25-26:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/let_chain_join_before_if_1460	p@L81-82:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/loop_always_breaks_1467	f@L80-81:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/loop_always_breaks_1467	p.name@L189-190:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/loop_always_breaks_1467	p@L189-190:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_1127_46_invalid_state	s3@L15-16:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_1127_53_oracle_usable	v@L9-10:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_1127_54_oracle_usable	v@L10-11:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_2711_09_borrow_kind_mismatch	v@L3-4:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_2711_remaining_03	v@L4-5:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/progen_1906_review_iterator_same_row	xs@L4-5:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	edition2024/rv3_1955_05	tp@L9-12:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	edition2024/rv3_1969_00016	s2@L47-48:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	else_if_chain_in_left_arm_1539	s@b3_p0@L12-16:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	else_if_chain_in_left_arm_1539	s@b5_p2@L38-42:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	else_if_chain_in_left_arm_1539	s@b7_p4@L56-60:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	geometry_1907/rv3_1907_1127_55_outside_figure	v@L9-10:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v@L12-13:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	geometry_1907/rv3_1907_2711_19_arrow_along_leg	v@L19-20:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	geometry_1907/rv3_1907_2711_33_arrow_along_leg	s@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	geometry_1907/rv3_1907_2711_33_arrow_along_leg	v@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/arm_lanes_one_arm_alone_runs_to_the_loop_end	list@L17-20:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/branch_routes_message_bypass_receives_the_continuation	s@L3-4:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/branch_routes_message_bypass_receives_the_continuation	s@L4-5:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/break_track_break_track_leaves_only_the_loop_it_names	v@L3-4:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/closing_gaps_early_return_from_either_alternative	pair.0@L3-4:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/closing_gaps_early_return_from_either_alternative	pair.1@L3-4:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/crossings_an_overloaded_compound_assignment_is_a_write	slots@L6-7:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	inline/drop_glyphs_a_moved_value_on_one_break_removes_the_notch	s@L10-11:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/drop_glyphs_a_moved_value_on_one_break_removes_the_notch	s@L12-14:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/edge_clauses_a_return_from_the_guarded_arm_has_its_own_end	value@L5-7:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/geometry_routes_hollow_turn_deferred_assignment_skips_dead_else	a@L5-8:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/geometry_routes_hollow_turn_nested_break_keeps_separate_rails	b@L9-13:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/guard_split_mutable_guard_or_same_variant	slot@L2-3:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/guarded_moves_a_whole_move_on_ok_does_not_erase_the_err_field_on_eithe	pair.0@L5-8:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_field_can_be_changed_on_the_way_into_an_arm	self.water@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_field_can_be_changed_on_the_way_into_an_arm	self@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_line_beside_two_arms_changes_where_they_meet	vr@L11-12:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_loan_that_ends_at_the_test_does_not_restrict_an_arm	self.water@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_loan_that_ends_at_the_test_does_not_restrict_an_arm	self@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_new_value_makes_the_holder_usable_again	done@L8-9:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	inline/held_loans_a_new_value_makes_the_holder_usable_again	done@L9-10:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	inline/mixed_arms_else_arm_does_not_inherit_one_inner_result	pair.1@L3-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/mixed_arms_else_arm_does_not_inherit_one_inner_result	pair@L3-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	a@L6-8:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/skipped_moves_a_last_exit_s_drop_leaves_the_line_that_goes_on	b@L8-12:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/source_paint_prepared_aggregate_waits_along_both_sides_of_the_jump	a@L3-7:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline/tooltip_question_path_parsed_operand	pair.0@L4-5:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline/tooltip_question_path_parsed_operand	pair.1@L4-5:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	inline_exit_1004	f@L9-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline_exit_nested_1013	f@L11-13:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	inline_exit_nested_body	input@L5-8:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1582_maybe_held_assign_move_join	q@L133-134:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1582_maybe_held_assign_move_join	z@L105-106:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1587_loop_two_conditionals	s@L13-15:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1587_maybe_held_reassign_after_loop	s@L22-24:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1587_maybe_held_reassign_after_loop	w@L63-65:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1626_repoint_return_let_else	a@L6-7:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1637_drop_holder_return	n@L11-12:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1653_or_pattern_unreachable	v.0@L13-14:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1653_or_pattern_unreachable	v.1@L13-14:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	known_bugs/1738_drop_after_later_conditional	x@L22-23:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/arrays_copy_each_round	cells@L5-6:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/enums_order_states	self@L11-13:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	learner/iter_held_while_pushing	done@L14-15:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	learner/jumps_continue_outer	row@L5-6:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/maps_index_of_names	places@L11-12:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	learner/maps_index_of_names	places@L13-14:branch_line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	learner/maps_index_of_names	places@L14-15:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	learner/match_assigns_keep_arm	best@L6-8:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	learner/match_best_so_far	best@L7-9:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	learner/match_mut_self_field_guard_refill	self.water@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	learner/match_mut_self_field_guard_refill	self@L8-11:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	learner/match_ref_mut_guard	slot@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/mem_swap_rows_each_pass	current@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/methods_borrow_through_self_held	self.cells@L9-11:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/question_error_returns_input	name@b3_p0@L8-9:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/rc_refcell_account	partner@L10-11:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/refcell_guard_in_while_let	queue@L6-7:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/y23	p@b11_p0.l@L11-13:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/y35	self.name@L9-11:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	learner/y59	u@b6_p0.nick@L7-9:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	let_else_borrow_ends_in_else_1573	o@b6_p2@L35-36:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	let_else_borrow_ends_in_else_1573	o@b6_p2@L38-41:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	loop_break_join_1296	s@L47-49:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_join_1296	s@L49-51:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_reassign_drop	a@b5_p2@L38-39:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_reassign_drop	b@L38-39:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_several_receivers	a@L16-17:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_several_receivers	b@L16-17:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_several_values	a@L12-13:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	loop_break_several_values	b@L12-13:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	match_guard_assigns_call_ref_1068	t@L11-15:branch_line:partial_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	match_guard_assigns_moved_603	z@L6-7:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	match_guard_assigns_moved_603	z@L7-9:branch_line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	match_guard_assigns_ref_603	t@L7-11:branch_line:partial_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	match_guard_moves_247	s@b4_p1@L8-9:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	maybe_moved_into_loop_1012	y@L104-105:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	one_line_arms_review_1871	a@b7_p1@L48-53:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	or_pattern_different_fields	p.a@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_different_fields	p.b@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_different_places	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_different_places	t.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_if_let_different_values_else	t.0@L5-7:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	or_pattern_if_let_different_values_else	t.1@L5-7:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_fields	t.0@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_fields	t.1.a@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_fields	t.1.b@L4-5:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_match	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_match	t.1.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_match	t.1.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_two	t.0.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_nested_two	t.0.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_ref_last_use	t.1@L4-5:branch_line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_ref_mut_different_places	t.1@L4-5:branch_line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_shadowed_name	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_shadowed_name	t.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_shadowed_name	u.0@L7-8:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_shadowed_name	u.1@L7-8:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.0.k@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.0.n@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.0@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.1.k@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.1.n@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	t.1@L5-6:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	u.0.k@L9-10:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	u.0@L9-10:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	u.1.k@L9-10:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_struct_different_places	u.1@L9-10:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_three_places	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_three_places	t.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_three_places	t.2@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.0.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.0.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.1.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.1.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_tuple_different_places	t.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	or_pattern_while_let_different_places	u.0@L3-5:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	push_mut_refs	slots@L9-10:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	reassign_partly_moved	t.0@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	reassign_partly_moved	t.1@L3-4:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	reassign_partly_moved	v.1.0@L20-21:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	reassign_partly_moved	v.1.1@L20-21:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	ref_end_on_other_path_1425	s5@L69-70:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	rtfix1_rt06_match_or_pattern_move_and_ref	pair.0@L4-6:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	rtfix1_rt06_match_or_pattern_move_and_ref	pair.1@L4-6:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	rv3_1935_17	v@L5-6:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1587_loop_then_two_ifs	s@L11-13:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1626_let_else_repoint_return	a@L4-5:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1637_drop_holder_return	n@L9-10:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1727_for_in_mut_iter	iter@L3-5:line:revoked_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1738_join_drop_timing_b	z@L7-8:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1755_labeled_both_arms_break	either@L7-9:branch_line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1804_or_pattern_irrefutable_first	t.0@L2-3:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_issues/1804_or_pattern_irrefutable_first	t.1@L2-3:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_part_loan_titles	p@b20_p2.0@L27-28:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_part_loan_titles	p@b20_p2@L27-28:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	rv3_segment_qualifiers	a@L28-31:line:full_privilege_gray	read at the wrong point first; the page shows the right text
-repaired	shapes/v13b_f20_ref_mut_binding_enum	msg@L10-11:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	shapes/v13b_f20_ref_mut_binding_enum	msg@L9-10:line:full_privilege	read at the wrong point first; the page shows the right text
-repaired	stored_borrow_end_in_arms_997	v@L36-37:line:full_privilege_uninit	read at the wrong point first; the page shows the right text
-repaired	struct_update_after_return_1530	s@b13_p2@L32-33:line:partial_privilege	read at the wrong point first; the page shows the right text
-repaired	unassigned_or_moved_1902	s@L13-14:line:full_privilege	read at the wrong point first; the page shows the right text
+repaired	edition2024/chain_multiline_split_1291	x@b12_p7@L96-97:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/break_track_break_track_from_a_guarded_arm	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/break_track_break_track_from_a_guarded_arm	x@L5-7:line:partial_privilege_gray	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/break_track_break_track_from_a_guarded_arm	x@L7-8:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/break_track_break_track_from_a_guarded_arm	x@L8-9:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/geometry_routes_approach_shared_item_keeps_loan_2	x@L6-7:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L7-8:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L8-9:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_a_guard_over_several_lines_fails_once	n@L9-10:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L10-11:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L10-11:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L11-12:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L11-12:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L12-13:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own	n@L12-13:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/review_guards_a_renamed_binding_keeps_the_stored_value	x@L5-6:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first	x₂@L3-4:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first	x₂@L4-5:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L85-86:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L85-86:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L86-87:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L86-87:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L87-88:branch_line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
+repaired	rv3_1957_shared_payload_swap	n@L87-88:line:partial_privilege	a name inside a guard: read-only without a loan behind it (`because` is empty); the page shows the right text
