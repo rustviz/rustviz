@@ -1418,21 +1418,6 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             .all(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut Seen::default())))
     }
 
-    /// r57k2 B1: whether `place`'s values at `at` are all traced and some
-    /// carry the loan issued at `issue` while others don't (following
-    /// calls by signature, as `always_carries`): which reference the place
-    /// holds there depends on the path (`let mut r = &t; if c { r = &s; }`
-    /// at a later read of r). Such a holder uses the loan only on the
-    /// paths whose value carries it.
-    pub(crate) fn carries_on_some_paths(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
-        let provenance = self.value(place, at, stop);
-        provenance.complete().is_some_and(|values| {
-            let carried: Vec<bool> = values.iter()
-                .map(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut Seen::default())).collect();
-            carried.iter().any(|&c| c) && carried.iter().any(|&c| !c)
-        })
-    }
-
     /// txfix16: whether no value `place` can hold at `at` carries the loan
     /// issued at `issue`, following any call whose signature ties its
     /// result to an argument that carries it: the place holds no reference

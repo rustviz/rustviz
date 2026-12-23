@@ -45,17 +45,16 @@ impl Calls<'_> {
 
 /// What the page says of an arrow by itself.
 fn event(what: What, from: ResourceTy, to: ResourceTy, id: usize) -> GivenArrow {
-    use crate::svg_generator::data::{ImplicitRef, InteriorAccess, LoopHead, StoredIn};
     let call = matches!(&to, ResourceTy::Value(r) if r.is_fn());
     match what {
-        What::Move => GivenArrow::Move { carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: LoopHead::default(), via_try: None, break_alt: None, closure_value: false, id },
-        What::Copy => GivenArrow::Copy { from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, break_alt: None, id },
-        What::Lend { mutable: false } if call => GivenArrow::PassByStaticReference { from, to, implicit: ImplicitRef::No, interior: InteriorAccess::ReadOnly, pointee_interior_mut: false, stored_in: StoredIn::default(), break_alt: None, of_ref_var: false, deep: None, part: None, id },
-        What::Lend { .. } if call => GivenArrow::PassByMutableReference { manually_takes: false, from, to, is_reborrow: false, ends_at_call: false, repointed_reborrow: false, reserved: false, implicit: ImplicitRef::No, stored_in: StoredIn::default(), break_alt: None, of_ref_var: false, deep: None, part: None, id },
-        What::Lend { mutable: false } => GivenArrow::StaticBorrow { from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id },
-        What::Lend { .. } => GivenArrow::MutableBorrow { from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id },
-        What::Back { mutable: false } => GivenArrow::StaticDie { from, to, of_ref_var: false, id },
-        What::Back { .. } => GivenArrow::MutableDie { from, to, of_ref_var: false, id },
+        What::Move => GivenArrow::Move { from, to, id },
+        What::Copy => GivenArrow::Copy { from, to, id },
+        What::Lend { mutable: false } if call => GivenArrow::PassByStaticReference { from, to, id },
+        What::Lend { .. } if call => GivenArrow::PassByMutableReference { from, to, id },
+        What::Lend { mutable: false } => GivenArrow::StaticBorrow { from, to, id },
+        What::Lend { .. } => GivenArrow::MutableBorrow { from, to, id },
+        What::Back { mutable: false } => GivenArrow::StaticDie { from, to, id },
+        What::Back { .. } => GivenArrow::MutableDie { from, to, id },
     }
 }
 

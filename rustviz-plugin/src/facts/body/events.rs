@@ -65,27 +65,6 @@ struct EventsAccum {
 }
 
 impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
-    /// Follows single-definition staging locals back to their source place.
-    fn source_place(&self, env: &BodyEnv<'_, 'bwf, 'tcx>, mut p: Place<'tcx>) -> Option<Place<'tcx>> {
-        let tcx = env.tcx;
-        let cx = env.cx;
-        let definitions = &self.definitions;
-        let _ = &self.exposed;
-    let mut seen = BTreeSet::new();
-    while !cx.is_user(p) && seen.insert(p.local) {
-        let (op, suffix) = match definitions.get(&p.local).copied().flatten()? {
-            TempDefinition::Value(Rvalue::Use(op)) => (op, &p.projection[..]),
-            TempDefinition::Value(Rvalue::Aggregate(kind, ops)) if matches!(**kind, AggregateKind::Tuple) => {
-                let (ProjectionElem::Field(f, _), rest) = p.projection.split_first()? else { return None };
-                (ops.get(*f)?, rest)
-            }
-            _ => return None,
-        };
-        p = op.place()?.project_deeper(suffix, tcx);
-    }
-    cx.is_user(p).then_some(p)
-
-    }
 
     /// Collects the element operand slice stored into a `vec!` staging buffer.
     fn vec_elements(&self, mut buffer: Place<'tcx>) -> Option<&'bwf [Operand<'tcx>]> {
@@ -280,7 +259,7 @@ fn record_residual<'bwf, 'tcx>(
         // argument's question mark exits. The staged value's drop
         // is described on the source column.
         if how == DropHow::Drops {
-            for (source, staging) in staged_sources(place) {
+            for (_, _) in staged_sources(place) {
                 residual_drops.push(ResidualDrop {
                        
                      
@@ -289,7 +268,7 @@ fn record_residual<'bwf, 'tcx>(
         }
         return;
     }
-    for (_, field, path) in columns.iter().chain(synth).filter(|(_, p, _)| {
+    for (_, field, _) in columns.iter().chain(synth).filter(|(_, p, _)| {
         p.local == place.local && p.projection.len() > place.projection.len()
             && p.projection.starts_with(place.projection)
             && p.projection[place.projection.len()..].iter().all(|p| matches!(p, ProjectionElem::Field(..) | ProjectionElem::Deref))
@@ -796,7 +775,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let declared_storage = &lookups.declared_storage;
     let storage_entries = &lookups.storage_entries;
     let write_column = |place: Place<'tcx>| lookups.write_column(env, place);
-    let source_place = |p: Place<'tcx>| lookups.source_place(env, p);
     let boundary_inputs = |local, loc| lookups.boundary_inputs(env, local, loc);
     let EventsAccum {
         scope_partials,
@@ -815,7 +793,7 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     if let Some((st, asg)) = statement.and_then(|st| match &st.kind {
         StatementKind::Assign(asg) => Some((st, asg)), _ => None,
     }) {
-        let (lhs, rv) = &**asg;
+        let (lhs, _) = &**asg;
         if !data.is_cleanup && (cx.is_user(*lhs) || lhs.is_indirect()) {
             let resolved = resolve_write_deref(tcx, body, *lhs);
             let dest = write_column(resolved);
@@ -886,20 +864,8 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
             });
         }
         if cx.names.locals.contains_key(&lhs.local) && lhs.projection.is_empty() {
-            let source = match rv {
-                Rvalue::Use(op) => op.place().and_then(source_place),
-                Rvalue::Ref(_, _, p) => source_place(*p),
-                _ => None,
-            };
-            let fixed_array_copy = if matches!(rv, Rvalue::Use(Operand::Copy(_))) && body.local_decls[lhs.local].ty.is_ref() {
-                source.and_then(|p| stores.slot_before(loc, p)).and_then(|p| cx.names.fixed_array_slot(tcx, body, p))
-            } else {
-                None
-            };
             binding_sources.push(BindingSource {
-                fixed_array_copy,
-                location: loc, row: cx.row_of(loc), runs: runs.contains(&loc.block),
-                declaration: lhs.local,
+                location: loc, runs: runs.contains(&loc.block),
                 site: st.source_info.span,
             });
         }
@@ -1358,7 +1324,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         temp_drop_inputs,
         ..
     } = accum;
-    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, site: Span, at: Location, after: bool| {
+    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, _: Span, at: Location, after: bool| {
         record_residual(env, cols, drop_ctx, lookups, residual_drops, rt, place, at, after);
     };
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {

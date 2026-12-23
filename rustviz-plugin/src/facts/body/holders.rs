@@ -409,15 +409,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 let carried = held_by_place(source, t.start_index(loc));
                 let ids: BTreeSet<_> = kept.intersection(&carried).filter(|id| published.contains(id)).copied().collect();
                 if !ids.is_empty() || swap.is_some() && decl_place_ty(tcx, body, source).is_ref() {
-                    let sibling_use = target.projection.iter().enumerate().skip(skip).any(|(i, elem)| {
-                        if !matches!(elem, ProjectionElem::Field(..)) { return false; }
-                        let prefix = Place { local: target.local, projection: tcx.mk_place_elems(&target.projection[..i]) };
-                        match decl_place_ty(tcx, body, prefix).kind() {
-                            TyKind::Tuple(fields) => fields.len() > 1,
-                            TyKind::Adt(def, _) if def.is_struct() => def.non_enum_variant().fields.len() > 1,
-                            _ => false,
-                        }
-                    });
                     let source_name = cx.names.root(source)
                         .filter(|(_, skip, _)| column_projection(body, source, *skip))
                         .and_then(|_| cx.name(source))
@@ -440,11 +431,9 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                         destination: EndPlace::new(tcx, target, holder),
                         holder_place: PlaceId::new(tcx, Place { local: target.local, projection: tcx.mk_place_elems(&target.projection[..skip]) }),
                         holder: root,
-                        sibling_use,
                         loans: ids,
                         replaces: write.replaces,
                         guaranteed: write.guaranteed && (!write.iterator || nonempty_extend_input(&cx, loc, source)),
-                        iterator: write.iterator,
                         through_source: write.through_source.is_some(),
                         reference_value: decl_place_ty(tcx, body, source).is_ref(),
                         effective_loan: None,
@@ -548,7 +537,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 loans: stored,
                 unchanged,
                 stored_arguments,
-                extends_vec,
                 operands: Vec::new(),
             });
         }

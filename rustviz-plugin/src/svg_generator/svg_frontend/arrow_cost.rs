@@ -44,8 +44,8 @@ pub struct Arc {
 impl Arc {
     /// A level half-circle of radius `r` over `center`, drawn left to
     /// right when `right`.
-    pub fn half_circle(center: Pt, up: bool, right: bool) -> Self {
-        let (x, y) = center;
+    pub fn half_circle(center: Pt, up: bool, _: bool) -> Self {
+        let (_, _) = center;
         Arc { center, up,
         }
     }

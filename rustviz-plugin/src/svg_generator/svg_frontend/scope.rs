@@ -241,7 +241,7 @@ impl DropFacts {
                     // normal edges without dropping `temp` — e.g. `z` going out
                     // of scope on `break z` inside `take(loop { break z; })` —
                     // the call DOES run on this path.)
-                    let staged = staged_into.filter(|&(temp, call)| !dominators.dominates(call, at.block) && !normal_reaches_call(at.block, call, temp)).map(|(temp, call)| Staged {
+                    let staged = staged_into.filter(|&(temp, call)| !dominators.dominates(call, at.block) && !normal_reaches_call(at.block, call, temp)).map(|(_, _)| Staged {
                     });
                     known_moves.insert((local, name.clone(), at), (*row, to.clone(), staged, !stores.is_empty() && stores.iter().all(|&store| !dominates(store, at))));
                 }
@@ -294,7 +294,7 @@ impl DropFacts {
         let mut residuals = Vec::new();
         let mut call_skipped = BTreeSet::new();
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
-            let (Some(source), Fact::Move { path, .. }) = (ev.changed_local(), &ev.fact) else { continue };
+            let (Some(_), Fact::Move { .. }) = (ev.changed_local(), &ev.fact) else { continue };
             let at = ev.occurrence.at;
             let Some(rustc_middle::mir::StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { continue };
             let Some(first) = Some(assign.0.local).filter(|l| temps.contains(l)) else { continue };
@@ -314,7 +314,7 @@ impl DropFacts {
             let aggregate = matches!(assign.1, rustc_middle::mir::Rvalue::Aggregate(..) | rustc_middle::mir::Rvalue::Repeat(..));
             let chain: BTreeSet<Local> = temp_chain(&next, first).into_iter().collect();
             if !aggregate && chain.len() == 1 || chain.iter().any(|t| borrowed.contains(t)) { continue; }
-            for &(row, exit, temp) in temp_drops.iter().filter(|(_, exit, temp)| chain.contains(temp)
+            for &(_, _, _) in temp_drops.iter().filter(|(_, exit, temp)| chain.contains(temp)
                 && dominators.is_reachable(exit.block) && dominators.dominates(at.block, exit.block)) {
                 residuals.push(Residual {      });
             }

@@ -150,12 +150,6 @@ pub(crate) struct ReferenceWrite {
 }
 
 impl ValueFlow {
-    pub fn direct_result_binding(&self, at: Location) -> Option<(Local, &[ReturnPart])> {
-        unique(self.results.get(&at)?.iter().filter_map(|destination| match destination {
-            Destination::Binding(binding, path, _) => Some((*binding, path.as_slice())),
-            _ => None,
-        }))
-    }
 
     /// agg2 (RESULT-WRAP): each call whose result the function returns,
     /// with where inside the returned value it goes (`Some(c())`: the
@@ -186,9 +180,6 @@ impl ValueFlow {
         self.operands.call(span, callee)
     }
 
-    pub fn try_input(&self, span: Span) -> Option<&(Read, TryMove)> {
-        unique(self.try_inputs.get(&span.source_callsite().with_parent(None))?.iter())
-    }
 }
 
 /// A call's destination type can prove cleanup only if every value of
@@ -611,7 +602,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         let written = self.source(destination, at)?;
         if written.raw_pointer { return None; }
         let reference = written.through?;
-        let (normalized, indexed, _, _) = self.normalize(destination, at);
+        let (_, indexed, _, _) = self.normalize(destination, at);
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }

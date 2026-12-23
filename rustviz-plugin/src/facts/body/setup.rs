@@ -22,7 +22,6 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) cx: &'a Cx<'bwf, 'tcx>,
     pub(super) bindings: &'a crate::expr_visitor_utils::BindingNameCache,
     pub(super) switches: &'a [SwitchExit],
-    pub(super) constant_refs: &'a BTreeSet<Local>,
     pub(super) rt_body: &'a Body<'tcx>,
     pub(super) runs: &'a BTreeSet<BasicBlock>,
     pub(super) checked: &'a BTreeSet<BasicBlock>,
@@ -44,7 +43,6 @@ pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
 pub(super) struct CallAndLenderFlags {
     pub(super) exclusive_edges: Vec<(SwitchEdge, BTreeSet<BasicBlock>)>,
     pub(super) entered_together: Vec<(crate::facts::SourceArm, BTreeSet<BasicBlock>)>,
-    pub(super) outlives_call_loans: BTreeSet<usize>,
     pub(super) lender_reassigned_while_live: BTreeSet<usize>,
 }
 
@@ -461,7 +459,6 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     CallAndLenderFlags {
         exclusive_edges,
         entered_together: entered_together(tcx, rt_body, executes, switches),
-        outlives_call_loans,
         lender_reassigned_while_live,
     }
 }

@@ -50,7 +50,6 @@ pub(super) struct RowsAndDead {
 /// Final computed fields from Stage 8f ready for `BodyFacts` assembly in `body_facts`.
 pub(super) struct FinalBodyExtras {
     pub(super) value_flow: crate::facts::value_flow::ValueFlow,
-    pub(super) constant_ref_holders: BTreeSet<PlaceId>,
 }
 
 /// Intermediate output of Stage 8d1 (`collect_conditional_join_region`) passed to Stage 8d2.
@@ -61,7 +60,6 @@ struct JoinRegion<'tcx> {
     preds: Vec<Location>,
     incoming: Vec<Location>,
     input_arms: BTreeMap<Location, usize>,
-    checked_only: bool,
     unshared: bool,
     state: State,
     tests: Vec<Span>,
@@ -579,8 +577,6 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         if let Some(points) = completed.get(&line) {
             row.after = state_at(points, true, false, None, None, None);
             row.provenance_points = points.iter().flat_map(|&at| executed_successors(at)).collect();
-            #[cfg(test)]
-            { row.completed_let = true; }
         }
         if let Some(locs) = entries.get(&line) {
             let locs: Vec<_> = locs.iter().copied().collect();
@@ -1109,17 +1105,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             let wrote_away = outside_region.iter().any(|&loc|
                 move_data.init_loc_map[loc].iter().any(|i| affects(move_data.inits[*i].path)));
             if moves.is_empty() && !moved_part && writes.is_empty() && !moved_away && !wrote_away { continue; }
-            let mut work = runtime_exits.clone();
-            let mut seen = BTreeSet::new();
-            let mut writes_on_all_exits = !work.is_empty();
-            while let Some(loc) = work.pop() {
-                if writes.contains(&loc) || !seen.insert(loc) { continue; }
-                if region[&loc].is_empty() {
-                    writes_on_all_exits = false;
-                    break;
-                }
-                work.extend(&region[&loc]);
-            }
             // A pass keeps the value where some path back from one of its
             // ends reaches the head without a move. (`all = all + &name`
             // fills it again on the move's own row: nothing is missing.)
@@ -1138,7 +1123,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             }
             let mut change = LoopChange {
                 given_up,
-                moved: !moves.is_empty(), moved_away, wrote: !writes.is_empty(), wrote_away, writes_on_all_exits,
                 ..Default::default()
             };
             for edge in edges.iter().filter(|e| e.runs && e.jump.is_some()) {
@@ -1264,37 +1248,6 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
     let checked_only = runtime_incoming.is_empty();
     if preds.is_empty() { return None; }
     legs.branch(id).join = Some(at);
-    #[cfg(test)]
-    let completed_local = body.basic_blocks[at.block].statements.get(at.statement_index).and_then(|first| {
-        let StatementKind::FakeRead(read) = &first.kind else { return None };
-        let (rustc_middle::mir::FakeReadCause::ForLet(_), place) = &**read else { return None };
-        place.as_local()
-    });
-    #[cfg(test)]
-    if let Some(local) = completed_local.filter(|_| branch_spans.labeled.contains(&span)) {
-        let line = tcx.end_row_of(span).0;
-        // Follow the completed initializer to the end of its row.
-        // More MIR on that row can move or borrow the new binding.
-        let mut work = vec![at];
-        let mut seen = BTreeSet::new();
-        let mut exits = Vec::new();
-        while let Some(loc) = work.pop() {
-            if !seen.insert(loc) { continue; }
-            for next in cx.r.real_succs(loc) {
-                if (cx.row_of(next) != line && exec_order.strictly_acyclic_reaches(loc, next))
-                    || (next.block != loc.block && !exec_order.block_dominates(at.block, next.block)) {
-                    exits.push(next);
-                } else {
-                    work.push(next);
-                }
-            }
-        }
-        let mut completed = state_at(&exits, false, false, None, None, None);
-        completed.state.retain(|name, _| completed.locals.get(name) == Some(&Some(local)));
-        if let Some(row) = out_rows.iter_mut().find(|r| r.line == line).filter(|_| !completed.state.is_empty()) {
-            row.completed_bindings.push(completed);
-        }
-    }
     // The arms' join connectors precede the merged state. A loan's
     // holder can still be initialized on one incoming edge only.
     let mut by_arm = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
@@ -1414,7 +1367,6 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
         preds,
         incoming,
         input_arms,
-        checked_only,
         unshared,
         state,
         tests,
@@ -1457,7 +1409,6 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
         preds,
         incoming,
         input_arms,
-        checked_only,
         unshared,
         mut state,
         tests,
@@ -2177,7 +2128,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     let typing_env = env.typing_env;
     let cx = env.cx;
     let runs = env.runs;
-    let constant_refs = env.constant_refs;
     let table = bwf.location_table.as_ref();
     let executes_at = |block| env.executes_at(block);
     let ldom = |a: Location, b: Location| env.ldom(a, b);
@@ -2439,14 +2389,11 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             }).collect();
         loan.place_words = loan.place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();
     }
-    let constant_ref_holders = constant_refs.iter().copied().map(PlaceId::local).collect();
 
     let _ = (inscope, call_holders, inherited_holders, region_holders);
     pol_data.for_loops = for_loops;
     pol_data.call_relationships = call_relationships;
     FinalBodyExtras {
         value_flow,
-        
-        constant_ref_holders,
     }
 }

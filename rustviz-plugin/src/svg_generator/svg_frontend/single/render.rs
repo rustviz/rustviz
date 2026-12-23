@@ -44,9 +44,8 @@ pub(super) fn render_with(
         });
         return (0, rs.width);
     }
-    let mut logo_notes = BTreeMap::new();
-    graph_page::ways_out(&mut rs, &arrows, &mut logo_notes);
-    finalize_dots_and_render_arrows(rs, arrows, logo_notes)
+    graph_page::ways_out(&mut rs, &arrows);
+    finalize_dots_and_render_arrows(rs, arrows)
 }
 
 /// Shared cross-column and cross-body rendering state and accumulators for `render_with`.
@@ -73,12 +72,9 @@ struct RenderState<'a> {
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
     strokes: Vec<((f64, f64), (f64, f64))>,
-    /// d46r1: the marks made for statements whose subject has no column
-    /// and whose call or return the drawing has no mark of
-    /// (`OwnMark`), with what each stands for: its body, its call's
-    /// MIR location (none for a return mark), and the source row for
-    /// line references when another statement shares this mark.
-    own_marks: Vec<(rustc_hir::def_id::DefIndex, Option<Location>, usize, crate::svg_generator::svg_frontend::statement::OwnMark, MarkIdentity)>,
+    /// The ways to the caller that no column shows (`graph_page::ways_out`),
+    /// each with its body, its source row and what it stands for.
+    own_marks: Vec<(rustc_hir::def_id::DefIndex, usize, OwnMark, MarkIdentity)>,
 }
 
 impl<'a> RenderState<'a> {
@@ -130,12 +126,11 @@ impl<'a> RenderState<'a> {
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
     arrows: ModelArrows,
-    logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
 ) -> (i64, i32) {
     let RenderState {
         bodies, output, vd, layout, registry, width, plan_only: _,
         svg_rows, source_to_panel, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, strokes, own_marks, ..
+        col_lanes: _, arrow_lanes, mut pending_dots, strokes, mut own_marks, ..
     } = rs;
     // A statement about the binding receiving a static reference
     // belongs on its dot. Other static operations have no local home.
@@ -247,7 +242,7 @@ fn finalize_dots_and_render_arrows(
         {
             continue;
         }
-        let mut dot = dot;
+        let dot = dot;
         let title = {
             let mut raw: Vec<(String, Option<LineKey>, LineMeta)> = dot.lines.into_iter().enumerate()
                 .map(|(i, l)| (l, dot.keys.get(i).copied().flatten(), dot.metas.get(i).cloned().unwrap_or_default()))
@@ -281,40 +276,9 @@ fn finalize_dots_and_render_arrows(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).chain(ports).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    // Place Return OwnMarks ahead of Call OwnMarks on the same row so wide
-    // return L-arrows take the inner gutter slot (bend_x = 44) rather than
-    // being pushed out beside column 1 dots by call `f` icons on that row.
-    let mut own_marks = own_marks;
-    let tokens = &rctx.source_functions;
-    own_marks.retain(|(body, call, _, glyph, id)| {
-        use crate::facts::effects::{EffectKind, EffectSlot};
-        use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
-        // A transfer out of the success binding of a question mark
-        // does not establish a second function invocation. Protect
-        // linked calls and marks with any independent witness.
-        let OwnMarkKind::Call { hash, .. } = &glyph.kind else { return true };
-        let [effect] = id.effects.as_slice() else { return true };
-        let EffectSlot::Place(source) = &effect.slot else { return true };
-        if call.is_none()
-            || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
-            || !source.projection.is_empty() || !id.loans.is_empty() {
-            return true;
-        }
-        !bodies.iter().any(|b| b.function.body.index == *body
-            && b.try_payloads.contains_key(&source.local)
-            && (!tokens.contains(hash) || call.and_then(|at| b.model.calls.get(&at))
-                .is_some_and(|c| c.protocol == Some("try")))
-            && b.model.arrow_records.iter().any(|r| r.effect.as_ref() == Some(effect)
-                && r.source_place.as_ref() == Some(source)))
-    });
-    own_marks.sort_by_key(|(_, _, row, m, _)| {
-        (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
-    });
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, logo_notes, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, _, _, m, id)| {
-            let identity = id.identity(b.as_u32());
-            crate::svg_generator::svg_frontend::statement::OwnMark { identity, ..m }
-        }).collect());
+    own_marks.sort_by_key(|(_, row, ..)| *row);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
+        own_marks.into_iter().map(|(b, _, m, id)| OwnMark { identity: id.identity(b.as_u32()), ..m }).collect());
     // Statics have no local lifetime column. Give each static its
     // own labelled marks at the MIR operations, beyond the painted
     // lanes and call icons. Never attach a write to a nearby local.

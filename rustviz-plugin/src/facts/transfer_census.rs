@@ -189,14 +189,14 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
             let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
             for elem in place.projection.iter() {
                 let words = match elem {
-                    ProjectionElem::Field(field, _) => match ty.ty.kind() {
+                    ProjectionElem::Field(_, _) => match ty.ty.kind() {
                         rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(ParamPart::Field()),
                         _ => Some(ParamPart::Field()),
                     },
-                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(ParamPart::Element()),
+                    ProjectionElem::ConstantIndex { from_end: false, .. } => Some(ParamPart::Element()),
                     ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => Some(ParamPart::LastElement),
                     ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(ParamPart::ElementsRange()),
-                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(ParamPart::ElementsFrom()),
+                    ProjectionElem::Subslice { from_end: true, .. } => Some(ParamPart::ElementsFrom()),
                     ProjectionElem::Deref => None,
                     // (A part these words can't name: say less, no arrival.)
                     _ => { part.clear(); break; }

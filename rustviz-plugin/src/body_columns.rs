@@ -24,11 +24,10 @@ use crate::facts::semantics::CallKind;
 use crate::facts::table::FunctionStart;
 use crate::facts::{BodyFacts, PlaceId};
 use crate::svg_generator::data::{
-    Function, InteriorMut, MutRef, Owner, RcCall, RefBinding, ResourceAccessPoint,
+    Function, MutRef, Owner, RcCall, RefBinding, ResourceAccessPoint,
     ShadowNote, StaticRef, Struct, Timeline, parameter_label, temporary_label,
 };
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
-use crate::ty_notes::{ty_has_interior_mut};
 
 /// Crate-wide drawing column and function-RAP registry, owned independently of
 /// the 2.x walk (`ExprVisitor`).
@@ -623,11 +622,6 @@ pub fn register_body<'tcx>(
                                     is_copy: false,
                                     is_plain_value: ty_is_plain(tcx, pointee, owner_id),
                                     conditional_payload: conditional_payload(tcx, pointee, owner_id),
-                                    interior_mut: ty_has_interior_mut(
-                                        tcx,
-                                        typing_env(tcx, owner_id),
-                                        pointee,
-                                    ),
                                     
                                     
                                     
@@ -843,7 +837,6 @@ pub fn register_body<'tcx>(
         let ty = tcx.type_of(def).instantiate_identity().skip_norm_wip();
         let is_copy = ty_is_copy(tcx, ty, owner_id);
         let is_plain_value = ty_is_plain(tcx, ty, owner_id);
-        let interior_mut = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty);
         let is_mut = matches!(tcx.static_mutability(def), Some(Mutability::Mut));
         let rap = ResourceAccessPoint::Owner(Owner {
             local: None,
@@ -853,7 +846,6 @@ pub fn register_body<'tcx>(
             is_copy,
             is_plain_value,
             conditional_payload: conditional_payload(tcx, ty, owner_id),
-            interior_mut,
             is_static: true,
             static_def: Some(def),
             
@@ -989,14 +981,9 @@ fn register_local_column<'tcx>(
         }
     } else if box_inner.is_some() || is_tuple_struct || is_user_struct {
         let is_box = box_inner.is_some();
-        let (is_union, union_drop) = ty_union_info(tcx, ty);
+        let (_, _) = ty_union_info(tcx, ty);
         let parent_copy = !is_box && ty_is_copy(tcx, ty, owner_id);
         let parent_plain = !is_box && ty_is_plain(tcx, ty, owner_id);
-        let parent_im = if is_box {
-            InteriorMut::No
-        } else {
-            ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty)
-        };
         idx.struct_or_member.insert(hash);
         ResourceAccessPoint::Struct(Struct {
             local: Some(local),
@@ -1008,7 +995,6 @@ fn register_local_column<'tcx>(
             is_copy: parent_copy,
             is_plain_value: parent_plain,
             conditional_payload: conditional_payload(tcx, ty, owner_id),
-            interior_mut: parent_im,
             
             
             
@@ -1021,11 +1007,9 @@ fn register_local_column<'tcx>(
             
         })
     } else {
-        let (is_union, union_drop) = ty_union_info(tcx, ty);
+        let (_, _) = ty_union_info(tcx, ty);
         let is_copy = ty_is_copy(tcx, ty, owner_id);
         let is_plain_value = ty_is_plain(tcx, ty, owner_id);
-        let interior_mut = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty);
-        let is_closure = matches!(ty.kind(), TyKind::Closure(..));
         ResourceAccessPoint::Owner(Owner {
             local: Some(local),
             name: name.to_owned(),
@@ -1034,8 +1018,6 @@ fn register_local_column<'tcx>(
             is_copy,
             is_plain_value,
             conditional_payload: conditional_payload(tcx, ty, owner_id),
-            interior_mut,
-            is_closure,
             
             
             
@@ -1249,10 +1231,9 @@ fn register_member_columns<'tcx>(
                 })
             }
         } else {
-            let (is_union, union_drop) = ty_union_info(tcx, field_ty);
+            let (_, _) = ty_union_info(tcx, field_ty);
             let field_copy = ty_is_copy(tcx, field_ty, owner_id);
             let field_plain = ty_is_plain(tcx, field_ty, owner_id);
-            let field_im = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty);
             ResourceAccessPoint::Struct(Struct {
                 local: Some(root_local),
                 name: field_name.clone(),
@@ -1263,7 +1244,6 @@ fn register_member_columns<'tcx>(
                 is_copy: field_copy,
                 is_plain_value: field_plain,
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
-                interior_mut: field_im,
                 
                 
                 
@@ -1354,7 +1334,7 @@ fn register_temp_member_columns<'tcx>(
                 })
             }
         } else {
-            let (is_union, union_drop) = ty_union_info(tcx, field_ty);
+            let (_, _) = ty_union_info(tcx, field_ty);
             ResourceAccessPoint::Struct(Struct {
                 local: Some(parent_place.local),
                 name: field_name.clone(),
@@ -1365,7 +1345,6 @@ fn register_temp_member_columns<'tcx>(
                 is_copy: ty_is_copy(tcx, field_ty, owner_id),
                 is_plain_value: ty_is_plain(tcx, field_ty, owner_id),
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
-                interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty),
                 
                 
                 
@@ -1425,7 +1404,7 @@ fn register_temp_column<'tcx>(
     let ty = mir_body.local_decls[place.local].ty;
     let ti = facts.temporary(place.local);
     let extended = ti.is_some_and(|t| t.extended || t.extension.is_some());
-    let (is_union, union_drop) = ty_union_info(tcx, ty);
+    let (_, _) = ty_union_info(tcx, ty);
     // (clfix1: a `for` loop's iterator is advanced through `&mut` by each
     // `next` call, made on the desugaring's own `mut iter` binding.)
     // (txfix16 C038: any `&mut` of the temporary or a part of it in the
@@ -1451,7 +1430,6 @@ fn register_temp_column<'tcx>(
             is_copy: ty_is_copy(tcx, ty, owner_id),
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
             conditional_payload: conditional_payload(tcx, ty, owner_id),
-            interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
             
             
             
@@ -1472,8 +1450,6 @@ fn register_temp_column<'tcx>(
             is_copy: ty_is_copy(tcx, ty, owner_id),
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
             conditional_payload: conditional_payload(tcx, ty, owner_id),
-            interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
-            is_closure: matches!(ty.kind(), TyKind::Closure(..)),
             
             
             

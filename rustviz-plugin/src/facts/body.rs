@@ -759,63 +759,6 @@ fn scope_at_call<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 'tcx>, at: Loc
     }).collect()
 }
 
-/// A reference argument can be a reborrow of the immediately preceding
-/// call's result. Require the actual MIR return edge and the same place.
-/// A join or another source of the operand leaves the origin unnamed.
-pub(crate) fn reference_argument_source<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: Span, index: usize) -> Option<(String, Option<&'static str>, bool)> {
-    let mut reborrow = None;
-    let mut calls = body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
-        let term = data.terminator();
-        let TerminatorKind::Call { args, .. } = &term.kind else { return None };
-        term.source_info.span.source_equal(call).then_some((bb, args))
-    });
-    let (bb, args) = calls.next()?;
-    if calls.next().is_some() { return None; }
-    let mut local = args.get(index)?.node.place()?.as_local()?;
-    if !body.local_decls[local].ty.is_ref() { return None; }
-    let [pred] = crate::facts::graph::incoming(body, bb) else { return None };
-    let TerminatorKind::Call { func, destination, target: Some(target), .. } =
-        &body.basic_blocks[*pred].terminator().kind else { return None };
-
-    // Trace only copies and reborrows that reach this operand on the
-    // return edge. An indirect write could change a reference via an alias.
-    for statement in body.basic_blocks[bb].statements.iter().rev() {
-        match &statement.kind {
-            StatementKind::Assign(assign) => {
-                let (dst, rhs) = &**assign;
-                if dst.is_indirect() { return None; }
-                if dst.local != local { continue; }
-                dst.as_local()?;
-                local = match rhs {
-                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => p.as_local()?,
-                    Rvalue::Ref(_, kind, p) if p.projection.as_slice() == [ProjectionElem::Deref] => {
-                        reborrow.get_or_insert(match kind {
-                            BorrowKind::Shared => "shared", BorrowKind::Mut { .. } => "mutable", _ => return None,
-                        });
-                        p.local
-                    }
-                    _ => return None,
-                };
-            }
-            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) if *l != local => {}
-            StatementKind::PlaceMention(_) | StatementKind::FakeRead(_) |
-            StatementKind::AscribeUserType(..) | StatementKind::Nop => {}
-            _ => return None,
-        }
-    }
-    if *target != bb || destination.as_local()? != local || !body.local_decls[local].ty.is_ref() {
-        return None;
-    }
-    let (callee, _) = func.const_fn_def()?;
-    let either_input = callee.as_local().filter(|id| tcx.hir_maybe_body_owned_by(*id).is_some()).is_some_and(|id| {
-        let inner = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-        inner.arg_count == 2 && inner.args_iter().all(|l| inner.local_decls[l].ty.is_ref())
-            && super::call_relationships::return_arguments(tcx, inner, None)
-                .is_some_and(|origins| origins == inner.args_iter().map(Some).collect())
-    });
-    Some((tcx.item_name(callee).to_string(), reborrow, either_input))
-}
-
 /// An ordinary call may return or unwind. For a call that cannot return,
 /// distinguish a propagating panic from process termination or a closed loop.
 fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Location,
@@ -1821,7 +1764,6 @@ pub fn body_facts<'tcx>(
     let names = Names::new(tcx, body, bindings);
     let mut switches = super::control::switch_exits(tcx, body, &names.bindings);
     let rows = r.build(&switches);
-    let constant_refs = constant_ref_locals(body);
     let vec_results = body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
         let term = data.terminator();
         let TerminatorKind::Call { func, destination, .. } = &term.kind else { return None };
@@ -1868,24 +1810,24 @@ pub fn body_facts<'tcx>(
         projected_columns,
         for_loops,
         call_relationships,
-        checked_ends,
+        _,
         activation_sites,
         loans,
-        closure_captures,
+        _,
         closure_capture_list,
-        binding_loans,
+        _,
         never_return_drops,
         returned_reference_loans,
         closure_result_loans,
-        payload_holders,
-        drop_holders,
+        _,
+        _,
         returned_operand_loans,
         variant_constructions,
         events_data,
         first_line,
         last_line,
-        uniform_option_refs,
-        take_calls,
+        _,
+        _,
         arms,
         rows_dead,
         loops,
@@ -1897,7 +1839,6 @@ pub fn body_facts<'tcx>(
     ) = {
         let env = setup::BodyEnv {
             tcx, bwf, body, def_id, typing_env, cx: &cx, bindings, switches: &switches,
-            constant_refs: &constant_refs,
             rt_body: &rb.rt_body,
             runs: &rb.runs, checked: &rb.checked,
             executes: &rb.executes,
@@ -2027,8 +1968,6 @@ pub fn body_facts<'tcx>(
         drop_part_flags: events_data.drop_part_flags,
         emptied_box_drops: events_data.emptied_box_drops,
         temp_drop_inputs: events_data.temp_drop_inputs,
-        constant_ref_holders: extras.constant_ref_holders,
-        take_calls: take_calls.into_iter().map(|loc| body.source_info(loc).span.with_parent(None)).collect(),
         binding_sources: events_data.binding_sources,
         joins,
         loops,
@@ -2042,13 +1981,9 @@ pub fn body_facts<'tcx>(
         last_line,
         vars,
         columns: cols.column_info,
-        uniform_option_refs,
         loans,
-        
-        payload_holders,
         closure_capture_list,
         iterators: for_loops,
-        binding_loans,
         rows: rows_dead.out_rows,
         temps: events_data.temps,
         notes,
@@ -2509,44 +2444,6 @@ pub(crate) fn box_allocates<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, typing_en
         let ty = tcx.erase_and_anonymize_regions(ty);
         tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0)
     })
-}
-
-/// K3/K10 (lfG1): the locals whose value may refer to constant data, a
-/// promoted or static reference (`"xyz"`, `&0`), which no loan records: a
-/// constant reference operand, a call given one (its result may return it:
-/// `longest(a, "xyz")`, `o.unwrap_or(&0)`), a copy, move or aggregate of
-/// such a value, or a reborrow through one. Only locals whose type has a
-/// region can refer to anything. Flow-insensitive: it errs toward "may".
-fn constant_ref_locals<'tcx>(body: &Body<'tcx>) -> BTreeSet<Local> {
-    use rustc_middle::ty::TypeVisitableExt;
-    let mut tainted = BTreeSet::new();
-    let refers = |local: Local| body.local_decls[local].ty.has_free_regions() || body.local_decls[local].ty.has_erased_regions();
-    loop {
-        let before = tainted.len();
-        let op = |op: &Operand<'tcx>, tainted: &BTreeSet<Local>| match op {
-            Operand::Constant(c) => c.ty().has_free_regions() || c.ty().has_erased_regions() || c.ty().is_ref(),
-            Operand::Copy(p) | Operand::Move(p) => tainted.contains(&p.local),
-            _ => false,
-        };
-        for data in body.basic_blocks.iter() {
-            for stmt in &data.statements {
-                let StatementKind::Assign(assign) = &stmt.kind else { continue };
-                let (place, rvalue) = &**assign;
-                let from = match rvalue {
-                    Rvalue::Use(o) | Rvalue::Cast(_, o, _) | Rvalue::Repeat(o, _) => op(o, &tainted),
-                    Rvalue::Aggregate(_, ops) => ops.iter().any(|o| op(o, &tainted)),
-                    Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => p.projection.iter().any(|e| matches!(e, ProjectionElem::Deref)) && tainted.contains(&p.local),
-                    _ => false,
-                };
-                if from && refers(place.local) { tainted.insert(place.local); }
-            }
-            if let TerminatorKind::Call { args, destination, .. } = &data.terminator().kind {
-                if args.iter().any(|a| op(&a.node, &tainted)) && refers(destination.local) { tainted.insert(destination.local); }
-            }
-        }
-        if tainted.len() == before { break; }
-    }
-    tainted
 }
 
 /// CR12: for each two-phase loan (`LoanInfo::reserved_uses`), the uses of

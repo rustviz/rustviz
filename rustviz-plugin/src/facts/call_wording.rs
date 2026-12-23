@@ -1,59 +1,10 @@
 //! Evidence for call operands and returned references used in tooltip text.
 use super::BodyBindings;
 use rustc_middle::mir::{
-    Body, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
+    Body, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
 };
-use rustc_middle::ty::{Ty, TyCtxt};
-use rustc_span::Span;
+use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeSet;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReferenceArgument {
-    Replace,
-    Swap,
-    Take,
-}
-
-pub(crate) fn mem_operation(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> Option<ReferenceArgument> {
-    use rustc_span::Symbol;
-    let replace = tcx.get_diagnostic_item(Symbol::intern("mem_replace"));
-    if Some(def) == replace {
-        Some(ReferenceArgument::Replace)
-    } else if tcx.is_diagnostic_item(Symbol::intern("mem_swap"), def) {
-        Some(ReferenceArgument::Swap)
-    } else if replace.is_some_and(|replace|
-        tcx.parent(def) == tcx.parent(replace) && tcx.item_name(def) == Symbol::intern("take"))
-    {
-        // core::mem::take has no diagnostic item.
-        Some(ReferenceArgument::Take)
-    } else {
-        None
-    }
-}
-
-/// The call's operand, before any renderer column mapping. A nested call
-/// on the same row has a different instruction and argument list.
-pub(crate) fn call_operand<'tcx>(
-    body: &Body<'tcx>,
-    span: Span,
-    index: usize,
-) -> Option<(Location, Place<'tcx>)> {
-    let mut calls = body
-        .basic_blocks
-        .iter_enumerated()
-        .filter_map(|(bb, data)| {
-            let term = data.terminator();
-            let TerminatorKind::Call { args, .. } = &term.kind else {
-                return None;
-            };
-            if !term.source_info.span.source_equal(span) {
-                return None;
-            }
-            Some((body.terminator_loc(bb), args.get(index)?.node.place()?))
-        });
-    let operand = calls.next()?;
-    calls.next().is_none().then_some(operand)
-}
 
 /// The reaching borrow for an operand. Stop at joins and instructions
 /// that could replace the reference. In particular, do not follow the
@@ -229,26 +180,6 @@ pub(super) fn reaching_borrow<'tcx>(
     None
 }
 
-/// CR11: an operand as the source writes it (`a`, `a.x`, `*r`), with its
-/// root binding named as that binding's column is labelled (`a₂` where a
-/// later `let` shadows `a`). `column` is the column name of the operand's
-/// root MIR local (`BodyBindings::locals`), so the binding is identified by
-/// MIR, not by its spelling; only its label replaces the written name.
-pub(crate) fn with_column_root(source: &str, column: &str) -> String {
-    let shown = crate::expr_visitor_utils::display_text(column);
-    let written = crate::expr_visitor_utils::written_name(column);
-    if shown == written {
-        return source.to_owned();
-    }
-    let lead = source.len() - source.trim_start_matches(['*', '&', '(']).len();
-    match source[lead..].strip_prefix(written) {
-        Some(after) if !after.starts_with(|c: char| c.is_alphanumeric() || c == '_') => {
-            format!("{}{shown}{after}", &source[..lead])
-        }
-        _ => source.to_owned(),
-    }
-}
-
 pub(crate) fn binding_place<'tcx>(
     body: &Body<'tcx>,
     bindings: &BodyBindings,
@@ -270,76 +201,3 @@ pub(crate) fn binding_place<'tcx>(
     ))
 }
 
-/// Prefer the compiler's place name. An indexed receiver can be a field
-/// of an unnamed IndexMut result. The MIR borrow's own source expression
-/// names it only if its unadjusted type also matches the place.
-pub(crate) fn operand_label<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    bindings: &BodyBindings,
-    call: Span,
-    index: usize,
-    operand: Span,
-    expr_ty: Ty<'tcx>,
-) -> Option<String> {
-    let (call, arg) = call_operand(body, call, index)?;
-    let (issue, place) = operand_borrow(body, call, arg)?;
-    let site = body.source_info(issue).span;
-    let resolved = super::body::resolve_temp_deref(tcx, body, place);
-    let ty = |t| tcx.erase_and_anonymize_regions(t);
-    let pointee = ty(place.ty(&body.local_decls, tcx).ty);
-    if site.source_equal(operand) {
-        if let Ok(source) = tcx.sess.source_map().span_to_snippet(operand) {
-            // (CR11: the root binding as its column is labelled.)
-            let source = match bindings.locals.get(&resolved.local) {
-                Some(column) => with_column_root(&source, column),
-                None => source,
-            };
-            if pointee == ty(expr_ty) {
-                return Some(source);
-            }
-            if resolved.projection.iter().any(|e| {
-                matches!(
-                    e,
-                    ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. }
-                )
-            }) && resolved.projection.last() == Some(&ProjectionElem::Deref)
-                && matches!(expr_ty.kind(), rustc_middle::ty::Ref(_, inner, _) if ty(*inner) == pointee)
-            {
-                return Some(format!("*{source}"));
-            }
-        }
-    }
-    binding_place(body, bindings, resolved)
-}
-
-/// The expansion can borrow an operand twice, once for the formatting
-/// tuple and once through the tuple. Both denote the user's expression.
-/// Only a direct borrow of the resolved HIR binding borrows its slot.
-pub(crate) fn macro_operand<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    borrow: Span,
-    operand: Span,
-    ty: Ty<'tcx>,
-    binding: Option<Local>,
-) -> Option<bool> {
-    let ty = tcx.erase_and_anonymize_regions(ty);
-    let mut slot = None;
-    for st in body.basic_blocks.iter().flat_map(|bb| &bb.statements) {
-        if st.source_info.span != borrow && !st.source_info.span.source_equal(operand) {
-            continue;
-        }
-        let StatementKind::Assign(a) = &st.kind else {
-            continue;
-        };
-        let Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Shared, p) = a.1 else {
-            continue;
-        };
-        if tcx.erase_and_anonymize_regions(p.ty(&body.local_decls, tcx).ty) == ty {
-            *slot.get_or_insert(false) |=
-                ty.is_ref() && binding.is_some() && p.as_local() == binding;
-        }
-    }
-    slot
-}

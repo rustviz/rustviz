@@ -759,22 +759,6 @@ mod tests {
     }
 
     #[test]
-    fn formatting_borrow_stated_once() {
-        let (r, p) = (c("r"), c("println!"));
-        let stmts = vec![
-            Statement::with_kind(format!("{r} is immutably borrowed by {p}; {r} is read-only while the borrow is live."), StmtKind::LendTo { place: "r".into(), call: Some("println!".into()), through: false }).with_bullet(true),
-            Statement::with_kind(format!("{p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved."), StmtKind::FormattingBorrow { call: "println!".into(), place: "r".into() }).with_bullet(true),
-            Statement::with_kind(format!("{r} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "r".into(), mutable: false, call: Some("println!".into()) }).with_bullet(true),
-            Statement::with_kind(format!("This borrow ends when {p} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "println!".into() }).with_bullet(true),
-            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {r} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "r".into(), call: "println!".into() }).with_bullet(true),
-        ];
-        assert_eq!(consolidate(stmts), vec![
-            format!("• {r} is immutably borrowed by {p}; {r} is read-only while the borrow is live. {p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved. A shared reference to {r} is passed to {p}."),
-            format!("• {r} is no longer immutably borrowed. This borrow ends when {p} returns."),
-        ]);
-    }
-
-    #[test]
     fn small_marks_join_only_a_known_lend_end() {
         let (r, p) = (c("r"), c("println!"));
         let stmts = vec![
@@ -782,21 +766,6 @@ mod tests {
             Statement::with_kind(format!("This borrow ends when {p} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "println!".into() }).with_bullet(true),
         ];
         assert_eq!(consolidate(stmts), vec![format!("• {r} is no longer immutably borrowed."), format!("• This borrow ends when {p} returns.")]);
-    }
-
-    #[test]
-    fn repeated_sentence_once_and_unknown_notes_kept() {
-        let (a, b, p) = (c("a"), c("b"), c("inspect"));
-        let stmts = vec![
-            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {a} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "a".into(), call: "inspect".into() }).with_bullet(true),
-            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {b} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "b".into(), call: "inspect".into() }).with_bullet(true),
-            Statement::plain("Something else.").with_bullet(true),
-        ];
-        assert_eq!(consolidate(stmts), vec![
-            format!("• A shared reference to {a} is passed to {p}. The reference itself is transferred; the data it points to is not copied."),
-            format!("• A shared reference to {b} is passed to {p}."),
-            "• Something else.".to_owned(),
-        ]);
     }
 
     #[test]
@@ -860,16 +829,4 @@ mod tests {
         assert!(consolidate(stmts).contains(&format!("• {q}'s resource is no longer mutably borrowed. This borrow ends when {put} returns.")));
     }
 
-    #[test]
-    fn different_qualifiers_are_both_named() {
-        let (s, cond) = (c("self"), c("self.width &gt; other.width"));
-        let stmts = vec![
-            Statement::with_kind(format!("This is the last use of this reference in {s} on this path."), StmtKind::LastUseIn { holder: "self".into(), is_ref: true }).with_bullet(true).with_qualifier(PathQualifier::branch_on("On an outgoing branch", "On an outgoing branch", true)),
-            Statement::with_kind(format!("This is the last use of this reference in {s} on this path."), StmtKind::LastUseIn { holder: "self".into(), is_ref: true }).with_bullet(true).with_qualifier(PathQualifier::chain_test(format!("If {cond} is true"), "If self.width > other.width is true".into())),
-        ];
-        assert_eq!(consolidate(stmts), vec![
-            format!("• On an outgoing branch, this is the last use of this reference in {s} on this path."),
-            format!("• If {cond} is true: This is the last use of this reference in {s} on this path."),
-        ]);
-    }
 }

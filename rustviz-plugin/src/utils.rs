@@ -252,7 +252,7 @@ impl RV1Helper {
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     approx_notes: Vec<ApproxNote>,
-    mut facts: Option<serde_json::Value>,
+    facts: Option<serde_json::Value>,
     state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz> {

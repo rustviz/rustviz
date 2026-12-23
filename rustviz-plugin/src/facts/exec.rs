@@ -30,9 +30,6 @@ pub(crate) struct ExecKey {
 }
 
 impl ExecKey {
-    /// Sentinel larger than every real execution key (for `min_by_key` fallbacks,
-    /// so structural boundaries with no MIR location sort after real ones).
-    pub(crate) const MAX: Self = Self { topo: u32::MAX, statement: usize::MAX, phase: u8::MAX };
 }
 
 /// A MIR execution position for [`ExecOrder`] queries: a location or segment
@@ -50,10 +47,6 @@ pub(crate) struct ExecPos {
 }
 
 impl ExecPos {
-    /// Function entry: strictly before the first statement of `START_BLOCK`.
-    pub(crate) fn entry() -> Self {
-        Self { at: Location::START, phase: 0, edge_to: None }
-    }
 }
 
 impl From<Location> for ExecPos {
@@ -87,9 +80,6 @@ pub(crate) struct NaturalLoop {
 pub(crate) struct ExecOrder {
     block_count: usize,
     words: usize,
-    /// Reverse-postorder position of each block (indexed by `bb.index()`),
-    /// `usize::MAX` if unreachable.
-    rpo: Vec<usize>,
     /// Topological index of each block in the drawing DAG (Kahn's order,
     /// ties by reverse postorder).
     topo: BTreeMap<BasicBlock, u32>,
@@ -98,8 +88,6 @@ pub(crate) struct ExecOrder {
     /// The DAG's predecessors of each block (for row floors): its real
     /// forward ones, and a loop's blocks for the code after it.
     preds: BTreeMap<BasicBlock, Vec<BasicBlock>>,
-    /// Dominance bitset: `dom(a, b)` iff `a` dominates `b` in MIR's CFG.
-    dom: Vec<u64>,
     /// Full real-edge non-cleanup reachability (>= 1 edge, including back-edges).
     reach: Vec<u64>,
     /// Forward acyclic real-edge reachability (>= 1 edge, excluding back-edges).
@@ -321,8 +309,7 @@ impl ExecOrder {
             real_successors(body, b).into_iter().filter(|&s| !back(b, s)).collect()
         });
         ExecOrder {
-            block_count, words, rpo: rpo_vec, topo, topo_vec, preds,
-            dom,
+            block_count, words, topo, topo_vec, preds,
             reach, dag_reach, loops,
         }
     }
@@ -330,16 +317,6 @@ impl ExecOrder {
     pub(crate) fn topo(&self, block: BasicBlock) -> Option<u32> {
         let t = self.topo_vec.get(block.index()).copied().unwrap_or(u32::MAX);
         (t != u32::MAX).then_some(t)
-    }
-
-    /// Reverse-postorder position of `block`, or `usize::MAX` if unreachable.
-    pub(crate) fn rpo(&self, block: BasicBlock) -> usize {
-        self.rpo.get(block.index()).copied().unwrap_or(usize::MAX)
-    }
-
-    /// Reverse-postorder position and statement index (for same-row ordering).
-    pub(crate) fn rpo_key(&self, at: Location) -> (usize, usize) {
-        (self.rpo(at.block), at.statement_index)
     }
 
     /// A point's place in the acyclic drawing-DAG execution order: its block's
@@ -351,25 +328,6 @@ impl ExecOrder {
             statement: pos.at.statement_index,
             phase: pos.phase,
         }
-    }
-
-    /// Whether `a` precedes `b` in the acyclic drawing-DAG execution order
-    /// (total tie-breaking order; use `can_reach` / `acyclic_reaches` to test
-    /// CFG execution reachability across branches).
-    pub(crate) fn before(&self, a: impl Into<ExecPos>, b: impl Into<ExecPos>) -> bool {
-        self.key(a) < self.key(b)
-    }
-
-    /// Whether `dom` dominates `target` in MIR's CFG.
-    pub(crate) fn block_dominates(&self, dom: BasicBlock, target: BasicBlock) -> bool {
-        has_bit(&self.dom, self.words, self.block_count, dom.index(), target.index())
-    }
-
-    /// Whether every path from entry to `target` runs `dom` at or before `target`.
-    pub(crate) fn dominates(&self, dom: impl Into<ExecPos>, target: impl Into<ExecPos>) -> bool {
-        let (d, t) = (dom.into(), target.into());
-        if !self.block_dominates(d.at.block, t.at.block) { return false; }
-        d.at.block != t.at.block || (d.at.statement_index, d.phase) <= (t.at.statement_index, t.phase)
     }
 
     /// Whether `to` is reachable from `from` via >= 1 real non-cleanup CFG edge
@@ -384,18 +342,6 @@ impl ExecOrder {
         has_bit(&self.dag_reach, self.words, self.block_count, from.index(), to.index())
     }
 
-    /// Whether `to` can execute at or after `from` along some real CFG path
-    /// (including a later iteration of a loop).
-    pub(crate) fn can_reach(&self, from: impl Into<ExecPos>, to: impl Into<ExecPos>) -> bool {
-        let (a, b) = (from.into(), to.into());
-        if let Some(edge_to) = a.edge_to {
-            return (edge_to.block == b.at.block && edge_to.statement_index <= b.at.statement_index)
-                || self.block_reaches(edge_to.block, b.at.block);
-        }
-        (a.at.block == b.at.block && (a.at.statement_index, a.phase) <= (b.at.statement_index, b.phase))
-            || self.block_reaches(a.at.block, b.at.block)
-    }
-
     /// Whether `to` can execute strictly later than `from` along some real CFG
     /// path (including a later iteration of a loop).
     pub(crate) fn strictly_can_reach(&self, from: impl Into<ExecPos>, to: impl Into<ExecPos>) -> bool {
@@ -406,18 +352,6 @@ impl ExecOrder {
         }
         (a.at.block == b.at.block && (a.at.statement_index, a.phase) < (b.at.statement_index, b.phase))
             || self.block_reaches(a.at.block, b.at.block)
-    }
-
-    /// Whether `to` can execute at or after `from` along a forward non-back-edge
-    /// real CFG path (same pass, no loop wrap-around).
-    pub(crate) fn acyclic_reaches(&self, from: impl Into<ExecPos>, to: impl Into<ExecPos>) -> bool {
-        let (a, b) = (from.into(), to.into());
-        if let Some(edge_to) = a.edge_to {
-            return (edge_to.block == b.at.block && edge_to.statement_index <= b.at.statement_index)
-                || self.block_dag_reaches(edge_to.block, b.at.block);
-        }
-        (a.at.block == b.at.block && (a.at.statement_index, a.phase) <= (b.at.statement_index, b.phase))
-            || self.block_dag_reaches(a.at.block, b.at.block)
     }
 
     /// Whether `to` can execute strictly later than `from` along a forward
@@ -494,7 +428,7 @@ mod tests {
         for &(a, b) in dom_pairs { set_bit(&mut dom, words, a, b); }
         let reach = compute_reach(block_count, words, &nodes, |b| all_succs.get(&b).cloned().unwrap_or_default());
         let dag_reach = compute_reach(block_count, words, &nodes, |b| dag_succs.get(&b).map(|s| s.iter().copied().collect()).unwrap_or_default());
-        ExecOrder { block_count, words, rpo, topo, topo_vec, preds, dom, reach, dag_reach, loops }
+        ExecOrder { block_count, words, topo, topo_vec, preds, reach, dag_reach, loops }
     }
 
     fn loc(bb: usize, stmt: usize) -> Location {
@@ -514,11 +448,9 @@ mod tests {
             vec![],
         );
         // Arms are mutually exclusive.
-        assert!(!order.can_reach(loc(1, 0), loc(2, 0)));
-        assert!(!order.can_reach(loc(2, 0), loc(1, 0)));
+        assert!(!order.strictly_can_reach(loc(1, 0), loc(2, 0)));
+        assert!(!order.strictly_can_reach(loc(2, 0), loc(1, 0)));
         // Both arms strictly precede the continuation, independent of source rows.
-        assert!(order.before(loc(1, 0), loc(3, 0)));
-        assert!(order.before(loc(2, 0), loc(3, 0)));
         assert!(order.strictly_can_reach(loc(2, 0), loc(3, 0)));
         // Edge commits to its chosen arm.
         let edge_to_1 = SegmentPoint::Edge { from: loc(0, 0), to: loc(1, 0) };
@@ -526,7 +458,6 @@ mod tests {
         assert!(!order.strictly_can_reach(edge_to_1, loc(2, 0)));
         assert!(order.strictly_can_reach(edge_to_1, loc(3, 0)));
         // Within-block phase ordering: Before < After.
-        assert!(order.before(SegmentPoint::Before(loc(1, 0)), SegmentPoint::After(loc(1, 0))));
         assert!(order.strictly_can_reach(SegmentPoint::Before(loc(1, 0)), SegmentPoint::After(loc(1, 0))));
         assert!(!order.strictly_can_reach(SegmentPoint::After(loc(1, 0)), SegmentPoint::Before(loc(1, 0))));
     }

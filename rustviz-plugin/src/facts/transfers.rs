@@ -13,10 +13,6 @@ use rustc_middle::mir::{Const, Location, Operand, PlaceElem, RETURN_PLACE};
 /// makes the call. Backticked parts are set in code font.
 pub(crate) const TRY_OPERATOR: &str = "the `?` operator";
 pub(crate) const FOR_LOOP: &str = "the `for` loop";
-/// D58.4: the value a returned `vec![…]` creates, as its elements' owner
-/// is named: "element 0 of the `Vec` that `vec!` creates" (never "element
-/// 0 of the caller": the caller gets the `Vec`, not its elements).
-pub(crate) const VEC_CREATED: &str = "the `Vec` that `vec!` creates";
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Transfer {
@@ -34,8 +30,6 @@ pub(crate) struct Transfer {
     #[serde(skip)]
     pub source_phrase: PlacePhrase,
     pub destination: String,
-    #[serde(skip)]
-    pub destination_phrase: PlacePhrase,
     pub how: &'static str,
     pub reference: bool,
     pub returned: bool,
@@ -48,21 +42,6 @@ pub(crate) struct Transfer {
     /// the store), when the same transport also happens at another place
     /// on its row and each runs before the next (`s = make(); s = make();`).
     pub occurrence: Option<(usize, usize)>,
-    /// D36: the value is an implicit shared reborrow of a whole shared
-    /// reference, worded as the copy of it the student wrote (`x = y;`):
-    /// y's local.
-    #[serde(skip)]
-    pub copied_reference: Option<Local>,
-    /// S4: when `proof.destination_component == [ReturnPart::Array(i)]`, the
-    /// element index and un-wrapped container name (for `StmtKind::ElementCopy`
-    /// without parsing `"element N of ..."`).
-    #[serde(skip)]
-    pub element_target: Option<(usize, String)>,
-    /// S4: when `source` is a shared borrow of a named place (`Origin::Borrow { mutable: false, .. }`),
-    /// the borrowed place wording (for `StmtKind::SharedRefPassedToCall`
-    /// without parsing `"a shared reference to ..."`).
-    #[serde(skip)]
-    pub shared_ref_of: Option<String>,
     /// d46r1: an argument's drawn place, by MIR flow: the place it reads,
     /// or the one its reference borrows (`&animals` passed to the `for`
     /// loop's `into_iter`). Its statement is about that place's column.
@@ -1004,7 +983,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                 base_how
             };
             let mut argument_part = Vec::new();
-            let (destination_phrase, returned, element_base) = match dest {
+            let (destination_phrase, returned, _) = match dest {
                 // Whole-variable returns already have the source and caller
                 // on their fact's dot. Keep that established explanation.
                 ResultDestination::Return(path, _) if path.is_empty() && op.place().is_some_and(|p| p.as_local().is_some())
@@ -1098,13 +1077,11 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             proof.final_at = Some(target_at);
             proof.store = body[target_at.block].statements.get(target_at.statement_index).and_then(|st|
                 if let StatementKind::Assign(a) = &st.kind { Some(PlaceId::new(tcx, a.0)) } else { None });
-            let element_target = match (proof.destination_component.as_slice(), element_base) { ([ReturnPart::Array(idx)], Some(base)) => Some((*idx, base)), _ => None };
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: source.local, column,
                 source: label.to_plain(), source_phrase: label.clone(),
-                destination: destination_phrase.to_plain(), destination_phrase,
+                destination: destination_phrase.to_plain(),
                 how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
-                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None,
-                element_target, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, input: None, input_column: None,  pattern_alternative: false });
         }
     }
 }
@@ -1147,10 +1124,9 @@ fn collect_store_receipts<'a, 'tcx>(
                         borrow_stores.push((a.0, at));
                         out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: a.0.local, column,
                             source: contents.to_plain(), source_phrase: contents,
-                            destination: referent.to_plain(), destination_phrase: referent,
+                            destination: referent.to_plain(),
                             how: "holds", reference: false, returned: false,
-                            source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                            source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None,  pattern_alternative: false });
                     }
                 }
             }
@@ -1224,7 +1200,6 @@ fn collect_store_receipts<'a, 'tcx>(
                 .or_else(|| (returned && op.is_none() && dest.projection.is_empty()).then(|| labels.spelling.implicit_shared_copy(tcx, body, at)).flatten())
                 .filter(|y| *y != dest.local && facts.bindings.locals.contains_key(y))
                 .and_then(|y| Some((labels.place(Place::from(y), at, BTreeSet::new())?, y)));
-            let root_plain = root.to_plain();
             // (d46r1: the drawn column the part reads or borrows, by MIR
             // flow: `m` for a returned `&*m`; none for a literal, a call's
             // result or an operator's.)
@@ -1253,15 +1228,13 @@ fn collect_store_receipts<'a, 'tcx>(
                 let (input, input_column) = read.and_then(|p| input_of(p, at)).or_else(|| proof.source.as_ref()
                     .and_then(|p| input_of(Place::from(p.local), proof.read.unwrap_or(at)))).map_or((None, None), |(l, c)| (Some(l), c));
                 let alternative = proof.selected_by.is_some();
-                let (source_phrase, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
-                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, root_plain.clone())), _ => None };
+                let (source_phrase, _) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(),
                     source: source_phrase.to_plain(), source_phrase,
-                    destination: destination_phrase.to_plain(), destination_phrase,
+                    destination: destination_phrase.to_plain(),
                     how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
                         else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
-                    reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
-                    element_target, shared_ref_of: None, input, input_column,  pattern_alternative: false });
+                    reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, input, input_column,  pattern_alternative: false });
             }
             // A whole aggregate's move also carries every displayed field.
             // Keep the field's typed path at the receiver; a Copy field in a
@@ -1311,10 +1284,9 @@ fn collect_store_receipts<'a, 'tcx>(
                         out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
                             column: column.clone(),
                             source: source_phrase.to_plain(), source_phrase,
-                            destination: destination_phrase.to_plain(), destination_phrase,
+                            destination: destination_phrase.to_plain(),
                             how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
-                            returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                            returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None,  pattern_alternative: false });
                     }
                 }
             }
@@ -1380,24 +1352,14 @@ fn collect_call_transfers<'a, 'tcx>(
                     Some("for-loop") => Some((FOR_LOOP.to_owned(), PlacePhrase::for_loop())),
                     _ => callee_name(tcx, func, *fn_span).map(|n| (n.clone(), PlacePhrase::code(n))),
                 };
-                let Some((destination, destination_phrase)) = destination else { continue };
+                let Some((destination, _)) = destination else { continue };
                 let mut proof = labels.proof(&arg.node, call);
                 proof.argument = Some(arg_slot);
                 proof.final_at = Some(call);
-                let shared_ref_of = match origin {
-                    crate::facts::flow::Origin::Borrow { at: issued, mutable: false, referent } => match &**referent {
-                        crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => labels.box_coercion(*p, *issued, call, &BTreeSet::new())
-                            .or_else(|| labels.place(*p, call, BTreeSet::new()))
-                            .map(|ph| ph.to_plain()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer, at: call, local: dest.local,
                     column: String::new(), source: source_phrase.to_plain(), source_phrase,
-                    destination, destination_phrase, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
-                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target: None, shared_ref_of, input, input_column,  pattern_alternative: false });
+                    destination, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
+                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input, input_column,  pattern_alternative: false });
             }
         }
         let ty = dest.ty(body, tcx).ty;
@@ -1427,17 +1389,14 @@ fn collect_call_transfers<'a, 'tcx>(
             // (A returned `vec!`'s elements are its `Vec`'s, not the caller's:
             // "element 0 of the `Vec` that `vec!` creates", which is returned.)
             let elements_of = if local == RETURN_PLACE { PlacePhrase::vec_created() } else { destination_phrase.clone() };
-            let elements_of_plain = if local == RETURN_PLACE { VEC_CREATED.to_owned() } else { destination_phrase.to_plain() };
             for (source_phrase, target_phrase, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
                 // (Stored after a join: the producing call's path selects it.)
                 if at != call { proof.selected_by = Some(vec![call]); }
-                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, elements_of_plain.clone())), _ => None };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at, local, column: column.clone(),
                     source: source_phrase.to_plain(), source_phrase,
-                    destination: target_phrase.to_plain(), destination_phrase: target_phrase,
+                    destination: target_phrase.to_plain(),
                     how: if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(part_ty)) { "copy" } else { "move" },
-                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None,  pattern_alternative: false });
             }
             let store = body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind {
                 StatementKind::Assign(a) => Some(PlaceId::new(tcx, a.0)), _ => None,
@@ -1451,10 +1410,9 @@ fn collect_call_transfers<'a, 'tcx>(
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at: call, local,
                 column: if staged { String::new() } else { column },
                 source: crate::facts::draw_model::result_label(&callee), source_phrase,
-                destination: destination_phrase.to_plain(), destination_phrase,
+                destination: destination_phrase.to_plain(),
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
-                source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                source_side: false, alternative: alternative && !staged, staged, occurrence: None, input: None, input_column: None,  pattern_alternative: false });
         }
     }
 }
@@ -1496,7 +1454,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
                 _ => TransportProof::default(),
             };
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(iter.next), at: binding.at, local: binding.local,
-                destination: column.clone(), destination_phrase: PlacePhrase::code(column.clone()), column,
+                destination: column.clone(), column,
                 source: source_phrase.to_plain(), source_phrase,
                 how: match binding.access {
                     _ if iter.borrows_collection && ty.is_ref() && binding.derefs == 0 =>
@@ -1504,8 +1462,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
                     IteratorInput::Shared => "shared", IteratorInput::Mutable => "mut",
                     _ if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) => "copy",
                     _ => "move",
-                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None,  pattern_alternative: false });
         }
     }
 }

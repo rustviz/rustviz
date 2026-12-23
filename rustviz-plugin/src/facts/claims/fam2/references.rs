@@ -135,21 +135,9 @@ pub(crate) struct References {
 }
 
 pub(crate) struct Replacement {
-    pub source_loans: BTreeSet<Location>,
-    pub other_pointer: Local,
-    pub slot_pointer: Local,
-    pub slot_stable: bool,
-    pub slot: Local,
 }
 
 impl References {
-    // Region membership alone can also associate the input loan
-    // with a slot the callee never writes. Name the actual destination.
-    pub(crate) fn written_slot(&self, issue: Location) -> Option<&Replacement> {
-        let mut matching = self.replacements.iter().filter(|r| r.source_loans.contains(&issue));
-        let r = matching.next()?;
-        matching.next().is_none().then_some(r)
-    }
 
 }
 
@@ -577,13 +565,13 @@ impl Operands {
             };
             p.projection.is_empty().then_some((at, p.local))
         };
-        let (untouched, first_stable, other_pointer) = slot(other)?;
-        let (slot, second_stable, slot_pointer) = slot(dest)?;
-        let (source_loans, src) = self.argument(tcx, b, argument(source)?, exposure)?;
+        let (untouched, _, _) = slot(other)?;
+        let (slot, _, _) = slot(dest)?;
+        let (_, src) = self.argument(tcx, b, argument(source)?, exposure)?;
         let q = src.local;
-        let (issue, target) = direct(q)?;
+        let (_, _) = direct(q)?;
         let (_, init) = direct(slot)?;
-        let (before, _) = direct(init)?;
+        let (_, _) = direct(init)?;
         if !src.projection.is_empty()
             || !stored_once(b, init)
             || !stored_once(b, q)
@@ -592,11 +580,6 @@ impl Operands {
             return None;
         }
         Some(Replacement {
-            source_loans,
-            other_pointer,
-            slot_pointer,
-            slot_stable: second_stable,
-            slot,
         })
     }
 }

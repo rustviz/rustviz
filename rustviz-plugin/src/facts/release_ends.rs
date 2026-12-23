@@ -63,16 +63,6 @@ pub(crate) struct EndHolder {
     /// after that store: it never keeps the loan live, so its borrow ends at
     /// once, with the loan's.
     pub unused_store: bool,
-    /// K2/K3 (lfG1): the loans whose references the holder's slot can
-    /// contain at the end, by MIR value flow over every reaching value
-    /// (`Flow::value`, `Stop::Contents`): `None` where a reaching value isn't
-    /// a borrow made in this body (a call's result, a parameter, a
-    /// constant) or the flow is incomplete. Two or more: what the holder
-    /// refers to depends on the path (G5); one: it refers to that loan's
-    /// referent; a loan not among them is kept only by the holder's
-    /// lifetime (D2), not by its reference.
-    #[serde(skip)]
-    pub contents: Option<BTreeSet<usize>>,
     /// fubatch1 item 1: a store through a reference into the holder
     /// (`mem::swap(&mut r1, &mut r2)`, `*r2 = &mut b` with `r2 = &mut
     /// r1`; `slot_writes`) gave it another value, which by MIR value flow
@@ -90,13 +80,6 @@ pub(crate) struct EndHolder {
     /// for the end (`let mut cur = list;` then `match cur`).
     #[serde(skip)]
     pub superseded: bool,
-    /// r57k2 B1: by MIR value flow, the holder's values at the end are all
-    /// traced, and some carry this loan while others don't
-    /// (`Flow::carries_on_some_paths`): `let mut r = &t; if c { r = &s; }`
-    /// before `println!("{r}")`. Its read there uses this borrow only on
-    /// the paths whose value carries it.
-    #[serde(skip)]
-    pub carried_on_some_paths: bool,
     /// r57k2: a loan of the holder itself (`let rd2 = &rd;`, `let g = ||
     /// f();` capturing f by reference) is in scope after its last read
     /// (`last_at`): what holds that loan reads the holder's reference
@@ -489,23 +472,6 @@ fn code_snippet(tcx: TyCtxt<'_>, span: rustc_span::Span) -> Option<String> {
         .filter(|t| t.len() <= 30 && !t.contains('`'))
 }
 
-/// A condition's right side can itself branch. Only committed MIR
-/// arms dominating the effect can add a test. HIR supplies its wording
-/// and distinguishes inner tests from the chain's eventual outcome.
-pub(crate) fn chain_effect_words(tcx: TyCtxt<'_>, path: PathId, required: &[SourceArm]) -> Option<String> {
-    use rustc_hir::{ExprKind, Node};
-    let mut words = path.words?;
-    for arm in required {
-        let Node::Expr(expr) = tcx.hir_node(arm.branch) else { continue };
-        let ExprKind::If(test, ..) = expr.kind else { continue };
-        if contains_let(test) || !tcx.hir_parent_id_iter(arm.branch)
-            .any(|id| crate::facts::draw_model::branch_key(id) == path.branch) { continue; }
-        let Some(code) = code_snippet(tcx, test.span) else { continue };
-        words.push_str(&format!(" and `{code}` is {}", arm.index == 0));
-    }
-    Some(words)
-}
-
 /// CR23: whether the chain part `path` (`chain_path` at `at`) is a part
 /// of an `if`'s boolean condition (`if a && s == "x"`, no `let`): it runs
 /// before either arm is entered, on the way into the `else` too, so no
@@ -715,46 +681,9 @@ pub(crate) struct EndOccurrence {
     /// s.as_str() } else { "" };` ends s's loan where t is last used, on
     /// the paths that made it only.
     pub issued_on_some_paths: bool,
-    /// A normal path from `info.issue` to this release leaves `info.trace.live`
-    /// before reaching this release (without re-issuing). On such paths, saying
-    /// "where this borrow was made" is false; say "where it is still live".
-    #[serde(skip)]
-    pub released_after_issue: bool,
     /// The issuing arm and the asserted end are incompatible.
     #[serde(skip)]
     pub excluded_issue: bool,
-}
-
-/// Forward reachability from `info.issue` to `at`: true iff some normal path
-/// issues the loan, leaves `info.trace.live` on an intervening point, and
-/// reaches `at` without re-issuing the loan.
-fn released_after_issue(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
-    if info.source != LoanSource::Borrow || info.trace.live.is_empty() { return false; }
-    let Some(issue) = info.issue else { return false };
-    let mut todo = vec![(issue.block, issue.statement_index + 1, false)];
-    let mut seen = BTreeSet::new();
-    while let Some((bb, start_stmt, mut expired)) = todo.pop() {
-        if !seen.insert((bb, start_stmt, expired)) { continue; }
-        let last_stmt = body[bb].statements.len();
-        for stmt_idx in start_stmt..=last_stmt {
-            let loc = Location { block: bb, statement_index: stmt_idx };
-            if loc == at && expired {
-                return true;
-            }
-            if loc == issue {
-                expired = false;
-            } else if !info.trace.live.contains(&loc) {
-                expired = true;
-            }
-        }
-        for succ in crate::facts::graph::borrow_edges(body[bb].terminator()) {
-            if !runs.contains(&succ) || body[succ].is_cleanup { continue; }
-            if matches!(body[bb].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
-                | TerminatorKind::FalseUnwind { real_target, .. } if real_target != succ) { continue; }
-            todo.push((succ, 0, expired));
-        }
-    }
-    false
 }
 
 /// The issuing block is entered on one boolean outcome and goes
@@ -1372,11 +1301,9 @@ fn evaluate_end_holder<'tcx>(
         live.lent_itself_beyond(local, read, at, ev.occurrence.successor,
             ev.occurrence.successor.is_some() && at == body.terminator_loc(at.block) && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }),
             &|l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0));
-    let carried_on_some_paths = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
-        .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.carries_on_some_paths(slot, at, issue, crate::facts::flow::Stop::Contents));
     EndHolder { place, proofs,  live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, contents, rewritten, superseded: false,  carried_on_some_paths,   lent_itself_after }
+        unused_store: false, rewritten, superseded: false,   lent_itself_after }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,
@@ -1655,7 +1582,7 @@ pub(super) fn resolve<'tcx>(
     };
 
     let lender = release_lender(tcx, body, bwf, facts, info, at);
-    let (remaining, remaining_maybe) = match &lender {
+    let (remaining, _) = match &lender {
         Some(Lender::Column(super::Endpoint::Place(_)) | Lender::Deref(super::Endpoint::Place(_))) => {
             let places: Vec<_> = borrowed.and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
             let col = RowPlanColumn { places: &places, synthetic: None };
@@ -1769,8 +1696,6 @@ pub(super) fn resolve<'tcx>(
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
-        
-        released_after_issue: released_after_issue(body, info, at, runs),
         excluded_issue: info.issue.and_then(|issue| opposite_retest(body, issue, ev.occurrence)).unwrap_or(false),
         
         

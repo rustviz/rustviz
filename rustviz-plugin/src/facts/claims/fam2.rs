@@ -22,7 +22,6 @@ pub(crate) struct Event {
     aggregate: Option<Vec<EndProjection>>,
     call: bool,
     arity: usize,
-    receives_closure: bool,
     closure: bool,
     projected: bool,
     constant: Option<bool>,
@@ -160,9 +159,6 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             let mut e = Event {
                 call: true,
                 arity: args.len(),
-                receives_closure: args
-                    .iter()
-                    .any(|a| matches!(a.node.ty(b, tcx).kind(), rustc_middle::ty::Closure(..))),
                 dest: Some(PlaceId::new(tcx, *destination)),
                 ..Default::default()
             };

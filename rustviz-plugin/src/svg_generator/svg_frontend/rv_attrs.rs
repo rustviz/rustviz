@@ -21,7 +21,7 @@ use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg};
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
 use crate::facts::graph_lines::lines::Falls;
 use crate::facts::PlaceId;
-use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
+use crate::svg_generator::data::{LineState, ResourceAccessPoint, ResourceTy, State};
 use crate::row_space::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -434,17 +434,11 @@ pub(super) fn escape(s: &str) -> String {
 
 pub const MOVE: &str = "move";
 
-/// A note on a transfer belonging to an exit the runtime skips.
-pub const SKIPPED_EXIT: &str = "skipped_exit";
-
 /// `data-rv-event` of an arrow, call icon or function logo: the
 /// `ExternalEvent` variant, in snake_case.
 pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'static str {
     use crate::svg_generator::data::GivenArrow;
     match e {
-        GivenArrow::Move { break_alt, .. } | GivenArrow::Copy { break_alt, .. }
-        | GivenArrow::StaticBorrow { break_alt, .. } | GivenArrow::MutableBorrow { break_alt, .. }
-            if break_alt.as_ref().is_some_and(|alt| alt.runtime == AltRuntime::Skipped) => SKIPPED_EXIT,
         GivenArrow::InitParam { .. } => "init_ref_param",
         GivenArrow::Copy { .. } => "copy",
         GivenArrow::Move { .. } => MOVE,

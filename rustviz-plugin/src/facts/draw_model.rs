@@ -28,7 +28,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use lanes::lane_plan;
 use sites::{EffectIx, FlowRole, Phase, DrawPlace, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, guard_binding_loan};
+pub(crate) use release_ends::{EndEndpoint, EndOccurrence, EndReason, EndWhy, PathId, PathKind, guard_binding_loan};
 
 /// The model's debugging switches, read from the environment once (they
 /// were read inside the per-place loops): `RV3_SITE_CENSUS` and
@@ -1060,7 +1060,6 @@ pub(crate) struct CallInfo {
     pub operator: bool,
     pub is_macro: bool,
     pub macro_def: Option<rustc_hir::def_id::DefId>,
-    pub callable_place: Option<PlaceId>,
 }
 
 /// Identity of an arrow endpoint within its compiler body. Labels are kept
@@ -1102,12 +1101,6 @@ impl Endpoint {
 
     pub(crate) fn is_caller(&self) -> bool {
         matches!(self, Self::Caller)
-    }
-
-    /// True when this endpoint writes or reads through a written `*` dereference
-    /// (`*r`, `**pp`, `*slot.0`), as opposed to an auto-dereferenced field.
-    pub(crate) fn is_deref(&self) -> bool {
-        matches!(self, Self::Place(p) if p.projection.last() == Some(&EndProjection::Deref))
     }
 
     /// The underlying place beneath trailing/leading `*` dereferences (`*r` -> `r`,
@@ -2467,32 +2460,11 @@ pub(crate) fn operator_written(written: &str) -> Option<&str> {
     written.strip_prefix('`')?.strip_suffix('`')
 }
 
-/// D17/D19: the words naming a call's result, from its written name:
-/// "the value returned by String::from", and for an operator "the result
-/// of `s1 + &s2`". `style` sets a name in code font (`styled_name_html`
-/// in a tooltip; a fact label, set in code font whole, keeps the
-/// operator's backticks).
-pub(crate) fn result_words(written: &str, style: &dyn Fn(&str) -> String) -> String {
-    result_noun_words("the value", written, style)
-}
-
 /// D21: a macro the student wrote that builds a value has no callee they
 /// wrote: its value is "created by `vec!`", not "returned by". (`format!`
 /// keeps D17's wording, as the decision says.)
 pub(crate) fn macro_creates(written: &str) -> bool {
     written == "vec!"
-}
-
-/// D17/D19/D21 with the noun said (`the resource`, `the value`): "the
-/// resource returned by make", "the value created by vec!", "the result of
-/// `a + b`". A written name's call parentheses (`make()`) are dropped.
-pub(crate) fn result_noun_words(noun: &str, written: &str, style: &dyn Fn(&str) -> String) -> String {
-    let written = written.strip_suffix("()").unwrap_or(written);
-    match operator_written(written) {
-        Some(expression) => format!("the result of {}", style(expression)),
-        None if macro_creates(written) => format!("{noun} created by {}", style(written)),
-        None => format!("{noun} returned by {}", style(written)),
-    }
 }
 
 /// D19 for a fact label (`ArrowRecord`/transfer sources, set in code font
@@ -3605,9 +3577,6 @@ pub(crate) struct PlaceModel {
     pub left_arms: BTreeSet<(BranchId, usize)>,
     /// Task A: the place in its body's site arena.
     pub place_ix: PlaceIx,
-    /// The MIR local the place is (its root, for a field column), when the
-    /// place is one binding's: same-name bindings are different places.
-    pub local: Option<usize>,
     /// The MIR locals represented by this place (used to query `StateTable`).
     pub locals: BTreeSet<Local>,
     /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
@@ -3623,10 +3592,6 @@ pub(crate) struct PlaceModel {
     /// D11: per row, the leg that is live for this place and its state after
     /// the row (`live_rows`). The renderer reads this instead of ranking legs.
     pub live: BTreeMap<usize, LiveRow>,
-    /// Display rows carried along a leg with no MIR cell of their own (the
-    /// same-leg propagation rule): per leg, each carried row and the row of
-    /// the MIR cell (on that leg) whose state it carries.
-    pub carried: BTreeMap<Leg, Vec<Carried>>,
     /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
     /// the typed referents it can contain there, from the value-flow
     /// service's complete alternatives (`None`: not known). Loans borrowck
@@ -3841,21 +3806,6 @@ impl PlaceArm {
         if self.latch_row.is_some() { return self.latch_row; }
         self.leaves_branch().then(|| self.exits.iter().max().or_else(|| self.leaves.iter().min()).copied()).flatten()
     }
-}
-
-/// One stretch of rows a leg owns, with its state and where it came from.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct CoverSpan {
-    pub leg: Leg,
-    pub from: usize,
-    pub to: usize,
-    pub state: Permission,
-    /// The cell the span starts from (`cell_after` at `from`), when there
-    /// is one; `carried` when the row has no MIR of its own (the state is
-    /// carried from `from`'s cell along the leg).
-    #[serde(serialize_with = "debug_opt")]
-    pub origin: Option<CellRef>,
-    pub carried: bool,
 }
 
 fn debug_opt<T: std::fmt::Debug, S: serde::Serializer>(value: &Option<T>, s: S) -> Result<S::Ok, S::Error> {
@@ -4272,43 +4222,6 @@ fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
         // (`exit`: read at the arm's last observed points, its nested exits.)
         arm.exit = None;
     }
-}
-
-/// The cover rule: a leg's intervals, less the rows a dividing branch's
-/// arms own (strictly between its fork and join, for the leg it leaves)
-/// and the unobserved ranges.
-pub(crate) fn cover_spans(
-    legs: &BTreeMap<Leg, Vec<Interval<Permission>>>, branches: &BTreeMap<BranchId, PlaceBranch>,
-    unobserved: &BTreeMap<Leg, Vec<(usize, usize)>>, cell_after: &BTreeMap<(Leg, usize), CellRef>,
-    carried: &BTreeMap<Leg, Vec<Carried>>,
-) -> Vec<CoverSpan> {
-    let mut out = Vec::new();
-    for (leg, ivs) in legs {
-        // (geo7a2: an exit fork's arms that go on are drawn on the lane it
-        // leaves, `arm_drawn_at`: it owns no rows of it.)
-        let mut cuts: Vec<(usize, usize)> = branches.values().filter(|b| b.divides() && b.parent == *leg)
-            .filter_map(|b| Some((b.fork?, b.join?))).filter(|(f, j)| f < j).collect();
-        cuts.extend(unobserved.get(leg).into_iter().flatten().copied());
-        for iv in ivs.iter().filter(|iv| live_value(&iv.state) || iv.state.has_value()) {
-            // (Rows outside every cut, as maximal runs within the interval.)
-            let mut pieces = vec![(iv.from, iv.to)];
-            for &(a, b) in &cuts {
-                pieces = pieces.into_iter().flat_map(|(p, q)| {
-                    if b <= p || a >= q { vec![(p, q)] } else {
-                        let mut v = Vec::new();
-                        if p < a { v.push((p, a)); }
-                        if b < q { v.push((b, q)); }
-                        v
-                    }
-                }).collect();
-            }
-            for (from, to) in pieces {
-                let is_carried = carried.get(leg).is_some_and(|c| c.iter().any(|c| c.row == from));
-                out.push(CoverSpan { leg: leg.clone(), from, to, state: iv.state.clone(), origin: cell_after.get(&(leg.clone(), from)).copied(), carried: is_carried });
-            }
-        }
-    }
-    out
 }
 
 /// One drawn lane of a place (`PlacePlan::lanes`): the trunk, or an arm
@@ -4937,7 +4850,6 @@ pub(crate) struct InventoryTransfer {
 #[derive(Debug)]
 pub(crate) struct BodyModel {
     pub(crate) place_words: BTreeMap<PlaceId, String>,
-    pub(crate) place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase>,
     /// Static item names keyed by `DefId`.
     pub(crate) static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String>,
     /// Exact declaration bridge for repeated MIR lowerings of a binding.
@@ -4970,17 +4882,14 @@ pub(crate) struct BodyModel {
     /// D17: each written call's name for its result (`written_callee_at`),
     /// by call occurrence (`bb3[4]`).
     pub written_calls: BTreeMap<Location, String>,
+    /// Each call's result type as a hand-off names it (`result_type_name`),
+    /// by call occurrence.
+    pub result_types: BTreeMap<Location, String>,
     /// lfN (D22): the written calls whose name there is a bare method,
     /// because their receiver is a chain (`s.split('l').map`, named `map`):
     /// an arrow title names their result "the value returned by map",
     /// never the bare method as a source.
     pub chained_methods: BTreeSet<Location>,
-    /// D46.4: each call's result type as a hand-off names it
-    /// (`result_type_name`), by call occurrence.
-    pub result_types: BTreeMap<Location, String>,
-    /// D31 (b): bindings that go out of scope at the end of each pass of a
-    /// loop (`Routes::pass_locals`).
-    pub pass_locals: BTreeSet<Local>,
     pub places: PlaceModels,
     /// The places keyed by MIR local and projection: one per binding,
     /// so same-name bindings stay apart. A field column is keyed by its
@@ -4998,10 +4907,6 @@ pub(crate) struct BodyModel {
     pub record_exec: Vec<Option<(usize, usize)>>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
-    /// txfix3 item 4: the arms of loop tests whose path goes on after the
-    /// loop (`continuations`): `if n == 6 { …; break j; }`. Code written in
-    /// such an arm runs only on the pass that leaves the loop.
-    pub loop_exit_arms: BTreeSet<(BranchId, usize)>,
     /// Bindings given a newly built aggregate, with its operands.
     pub constructions: Vec<transfers::Construction>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
@@ -5018,25 +4923,11 @@ pub(crate) struct BodyModel {
     /// Whether the body's MIR return type is `()`.
     pub return_is_unit: bool,
     pub return_is_ref: bool,
-    /// The caller sees this type after all return coercions/reborrows.
-    pub return_type: super::semantics::ValueType,
     pub return_paths: Vec<edge_truth::ReturnPath>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
     /// Each compiler temporary's value type (no named fact column).
     pub synthetic_types: BTreeMap<PlaceId, super::semantics::ValueType>,
-    /// Holders named without their enum variant, with their typed words
-    /// (`BodyFacts::payload_holders`).
-    pub payload_holders: BTreeMap<String, place_wording::PlacePhrase>,
-    /// A vector of shared references can extend a mutable loan without
-    /// providing a mutable reference to the element's referent.
-    pub shared_vectors: BTreeSet<rustc_middle::mir::Local>,
-    /// Each entry is a tuple of shared references. A loan carried
-    /// through an entry can still be exclusive at its origin.
-    pub shared_tuple_vectors: BTreeSet<rustc_middle::mir::Local>,
-    /// Vec of pairs of references with different access. The index
-    /// identifies the shared component, independently of any input loan.
-    pub mixed_pairs: BTreeMap<rustc_middle::mir::Local, usize>,
     /// K2 (lfG1, D2): (loan, holder column) where the holder is a `&mut`
     /// argument a call's signature ties the loan to but which receives no
     /// reference (the call's summary stores nothing into it): the borrow
@@ -5046,53 +4937,9 @@ pub(crate) struct BodyModel {
     /// The places of columns that draw several locals, keyed by their MIR places, where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: PlaceModels,
-    /// The `for` loops' heads (`for_loop_heads`).
-    pub loop_heads: BTreeMap<BranchId, (usize, usize)>,
-    /// S8 (CR50): execution order and CFG dominance/reachability for this body.
-    pub exec_order: exec::ExecOrder,
-    /// MIR locations of each branch's fork switch and join, keyed by `BranchId`.
-    pub branch_forks: BTreeMap<BranchId, rustc_middle::mir::Location>,
-    pub branch_joins: BTreeMap<BranchId, rustc_middle::mir::Location>,
     /// M0: the identity census.
     pub identity: IdentityCensus,
-    /// Each destructuring `let` pattern's bindings, in pattern order
-    /// (`LetPattern`, a `StagedBinding`'s).
-    pub let_patterns: Vec<Vec<String>>,
     pub binding_rows: BTreeMap<Local, usize>,
-    /// The bindings that share a display name (`same_name_bindings`).
-    pub same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
-}
-
-/// The bindings of a body that share their display name with another
-/// binding (a pattern binding named like the `let` it initializes, a
-/// variable of the same name in another scope), by that name, with where
-/// each is declared (line, column): a clause that names two of them tells
-/// them apart by it.
-pub(crate) fn same_name_bindings<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> BTreeMap<String, Vec<(Local, (usize, usize))>> {
-    let mut out: BTreeMap<String, Vec<(Local, (usize, usize))>> = BTreeMap::new();
-    for v in facts.vars.iter().filter(|v| v.capture.is_none()) {
-        let local = Local::from_usize(v.local);
-        let (row, col) = tcx.start_of(body.local_decls[local].source_info.span.source_callsite());
-        out.entry(crate::expr_visitor_utils::display_text(&v.name)).or_default().push((local, (row.0, col)));
-    }
-    out.retain(|_, bindings| { bindings.sort(); bindings.dedup(); bindings.len() > 1 });
-    out
-}
-
-/// Where a binding named `name` is declared, said so that it tells it
-/// apart from the others of that name (`same_name_bindings`): "on line 27",
-/// or "at L5:C23" beside one on the same line. Of `local`, or (`None`) of
-/// the one binding of the name that isn't among `not`.
-pub(crate) fn told_apart_at(same: &BTreeMap<String, Vec<(Local, (usize, usize))>>, name: &str, local: Option<Local>, not: &BTreeSet<Local>) -> Option<String> {
-    let bindings = same.get(&crate::expr_visitor_utils::display_text(name))?;
-    let (line, col) = match local {
-        Some(local) => bindings.iter().find(|(b, _)| *b == local).map(|(_, at)| *at),
-        None => match bindings.iter().filter(|(b, _)| !not.contains(b)).collect::<Vec<_>>().as_slice() {
-            [(_, at)] => Some(*at),
-            _ => None,
-        },
-    }?;
-    Some(if bindings.iter().filter(|(_, (l, _))| *l == line).count() == 1 { format!("on line {line}") } else { format!("at L{line}:C{col}") })
 }
 
 /// A column belonging to a MIR argument, either the whole or a field.
@@ -6516,19 +6363,6 @@ impl BodyModel {
         endpoint.place().map(|p| self.endpoint_columns.get(p).unwrap_or(p))
     }
 
-    pub(crate) fn endpoint_column_deref(&self, endpoint: &Endpoint) -> Option<PlaceId> {
-        if let Some(p) = self.endpoint_column(endpoint) {
-            if self.column_places.contains(p) || matches!(endpoint, Endpoint::Temporary(_)) {
-                return Some(p.clone());
-            }
-        }
-        if let Some(base) = endpoint.deref_base() {
-            let resolved = self.endpoint_columns.get(&base).unwrap_or(&base);
-            return Some(resolved.clone());
-        }
-        self.endpoint_column(endpoint).cloned()
-    }
-
     pub(crate) fn call_info(&self, endpoint: &Endpoint) -> Option<&CallInfo> {
         endpoint.call_at().and_then(|at| self.calls.get(&at))
     }
@@ -6556,20 +6390,10 @@ impl BodyModel {
         self.place_words.get(place).map(String::as_str)
     }
 
-    pub(crate) fn place_phrase(&self, place: &PlaceId) -> Option<&place_wording::PlacePhrase> {
-        self.place_phrases.get(place)
-    }
-
     /// Exact compiler-place lookup, independent of display spelling.
     pub(crate) fn place_for(&self, place: &PlaceId) -> Option<&PlaceModel> {
         self.places_by_local.get(std::slice::from_ref(place))
             .or_else(|| self.places.get(std::slice::from_ref(place)))
-    }
-
-    /// Resolve a projected operand to its deepest displayed ancestor.
-    pub(crate) fn column_id(&self, place: &PlaceId) -> Option<&PlaceId> {
-        self.column_places.iter().filter(|column| column.contains(place))
-            .max_by_key(|column| column.projection.len())
     }
 
     /// A transfer of an operand and its destination store can be
@@ -6587,61 +6411,6 @@ impl BodyModel {
 
     pub(crate) fn place_at(&self, place: &PlaceId) -> Option<&PlaceModel> {
         self.place_for(place)
-    }
-
-    /// Where a MIR location runs among the effects of one row: its block's
-    /// reverse-postorder position, then its statement. Effects on one row
-    /// sort by this into the order they execute in.
-    pub(crate) fn exec_key(&self, at: rustc_middle::mir::Location) -> (usize, usize) {
-        self.exec_order.rpo_key(at)
-    }
-
-    /// Resolve a `ModelBoundary` to its MIR execution position, when it has one
-    /// (from its `point`, `at`, `sites`, or structural role such as `fn_entry` /
-    /// branch `fork` or `join`).
-    pub(crate) fn boundary_pos(&self, b: &ModelBoundary) -> Option<exec::ExecPos> {
-        if let Some(pt) = b.point { return Some(exec::ExecPos::from(pt)); }
-        if let Some(at) = b.at { return Some(exec::ExecPos::from(at)); }
-        if let Some(pt) = b.sites.iter().find_map(|&s| self.sites.resolved_point(s)) {
-            return Some(exec::ExecPos::from(pt));
-        }
-        if b.structure == "fn_entry" {
-            return Some(exec::ExecPos::entry());
-        }
-        if let Some(branch) = b.branch.as_ref() {
-            if b.structure == "join" {
-                if let Some(&loc) = self.branch_joins.get(branch) {
-                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
-                }
-            } else if b.structure == "fork" {
-                if let Some(&loc) = self.branch_forks.get(branch) {
-                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
-                }
-            }
-        }
-        if let Some(lp) = b.looped.as_ref() {
-            if let Some(head) = lp.head_at {
-                return Some(exec::ExecPos::from(SegmentPoint::Before(head)));
-            }
-        }
-        None
-    }
-
-    /// Resolve an `ArrowRecord` to its MIR execution position.
-    pub(crate) fn record_pos(&self, r: &ArrowRecord) -> Option<exec::ExecPos> {
-        r.at.or(r.result_store)
-            .or_else(|| r.effect.as_ref().map(|e| e.occurrence.at))
-            .map(exec::ExecPos::from)
-    }
-
-    /// Is this operand a strict part of the displayed column? Compare MIR
-    /// locals and projections, never spelling (`(*b).0` and `b.0` alias).
-    pub(crate) fn source_is_part(&self, record: &ArrowRecord, columns: &[PlaceId]) -> Option<bool> {
-        let source = record.source_place.as_ref()?;
-        if columns.is_empty() { return None; }
-        if columns.contains(source) { return Some(false); }
-        columns.iter().any(|p| p.local == source.local && source.projection.starts_with(&p.projection))
-            .then_some(true)
     }
 
     /// The MIR records behind a drawn arrow. A release is drawn once per
@@ -7117,26 +6886,6 @@ mod tests {
         let head = plan_branches(&legs, &[effect_boundary(3, &Leg(vec![(BranchId(7), 0)]), Attachment::Loan)], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows,
             &BTreeSet::from([BranchId(7)]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default(), false, &BTreeMap::new(), &|_| false);
         assert!(!head[&BranchId(7)].forks);
-    }
-
-    #[test]
-    fn a_dividing_branch_owns_its_rows() {
-        let own = perm(Init::Own, false, None);
-        let legs = BTreeMap::from([
-            (Leg::default(), vec![Interval { from: 1, to: 9, state: own.clone() }]),
-            (Leg(vec![(BranchId(7), 0)]), vec![Interval { from: 3, to: 5, state: own.clone() }]),
-        ]);
-        let branch = |forks| PlaceBranch { forks, why: "", base_why: "", parent: Leg::default(), fork: Some(3), join: Some(6), split: Some(3), deferred: false, arms: Vec::new(), join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false };
-        let spans = |forks| cover_spans(&legs, &BTreeMap::from([(BranchId(7), branch(forks))]), &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
-            .into_iter().map(|c| (c.leg, c.from, c.to)).collect::<Vec<_>>();
-        assert_eq!(spans(true), vec![(Leg::default(), 1, 3), (Leg::default(), 6, 9), (Leg(vec![(BranchId(7), 0)]), 3, 5)]);
-        assert_eq!(spans(false), vec![(Leg::default(), 1, 9), (Leg(vec![(BranchId(7), 0)]), 3, 5)]);
-        // An unobserved range is never covered.
-        let gaps = BTreeMap::from([(Leg::default(), vec![(4, 7)])]);
-        let cut: Vec<_> = cover_spans(&legs, &BTreeMap::new(), &gaps, &BTreeMap::new(), &BTreeMap::new()).into_iter()
-            .filter(|c| c.leg.is_empty()).map(|c| (c.from, c.to)).collect();
-        assert_eq!(cut, vec![(1, 4), (7, 9)]);
     }
 
     fn dividing_branch(fork: usize, join: Option<usize>, arms: Vec<PlaceArm>) -> PlaceBranch {

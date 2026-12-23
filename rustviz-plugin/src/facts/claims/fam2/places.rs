@@ -2,24 +2,6 @@
 use super::*;
 
 impl Operands {
-    /// Name the actual store in both the result note and its contract.
-    pub(crate) fn slice_destination(
-        &self,
-        model: &BodyModel,
-        at: Location,
-        style: impl Fn(&str) -> String,
-    ) -> Option<String> {
-        let (vec, index, field) = self.slice_stores.get(&at)?;
-        let name = model.place_wording(&PlaceId::local(*vec))?;
-        let element = match index {
-            Some(i) => style(&format!("{name}[{i}]")),
-            None => format!("the last element of {}", style(name)),
-        };
-        Some(match field {
-            Some(f) => format!("the {} field of {element}", style(f)),
-            None => element,
-        })
-    }
 
     // Follow a Vec's DerefMut, a slice selection and Option::unwrap.
     // In particular a user-defined method returning &mut T does not

@@ -25,7 +25,7 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             let StatementKind::Assign(a) = &statement.kind else { continue };
             if a.0.as_local() != Some(RETURN_PLACE) { continue; }
             let at = Location { block: bb, statement_index: i };
-            let Some(arguments) = super::super::call_relationships::return_arguments(tcx, body, Some(statement.source_info.span)) else { continue };
+            let Some(_) = super::super::call_relationships::return_arguments(tcx, body, Some(statement.source_info.span)) else { continue };
             let own: Vec<_> = facts.legs.samples.iter().filter(|s| s.output == SegmentPoint::After(at)).collect();
             // (agg4, TIED-UNRETURNED: a store into `_0` that touches no
             // drawn place has no sample of its own, `_0 = &(*_4)` of a

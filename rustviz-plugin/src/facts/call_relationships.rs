@@ -187,8 +187,6 @@ pub(crate) struct CallRelationship {
     pub holders: Option<super::CallHolders>,
     pub capture_fates: Vec<BTreeSet<CaptureFate>>,
     #[serde(skip)]
-    pub borrowed_captures: BTreeSet<usize>,
-    #[serde(skip)]
     pub retained_captures: std::collections::HashSet<DefId>,
     #[serde(skip)]
     pub receiver_loans: BTreeSet<usize>,
@@ -205,10 +203,6 @@ pub(crate) struct CallRelationships {
 impl CallRelationships {
     pub fn call(&self, at: Location) -> Option<&CallRelationship> {
         self.calls.binary_search_by_key(&at, |call| call.location).ok().map(|i| &self.calls[i])
-    }
-
-    pub fn captures(&self, closure: DefId, field: usize) -> impl Iterator<Item = &Capture> {
-        self.captures.iter().filter(move |c| c.closure == closure && c.field == field)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -313,7 +307,7 @@ pub(super) fn collect<'tcx>(
             .or_else(|| callee.filter(|def| tcx.trait_of_assoc(*def).is_none()))
             .and_then(DefId::as_local)
             .filter(|id| tcx.hir_maybe_body_owned_by(*id).is_some());
-        let (mut return_sources, mut return_payloads, (capture_fates, borrowed_captures)) = local
+        let (mut return_sources, mut return_payloads, (capture_fates, _)) = local
             .map(|id| {
                 summaries
                     .entry((id, kind == CallKind::FnOnce))
@@ -398,7 +392,6 @@ pub(super) fn collect<'tcx>(
             return_lender: target.and(return_lender),
             holders: None,
             capture_fates,
-            borrowed_captures,
             retained_captures: Default::default(),
             receiver_loans: BTreeSet::new(),
             receiver_borrow_ends: false,

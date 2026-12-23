@@ -7,14 +7,7 @@ use crate::svg_generator::data::{
     
 };
 
-pub(crate) const CHECKED_PATH_TOOLTIP: &str = "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only.&lt;br&gt;";
-pub(crate) const UNREACHED_CODE_TOOLTIP: &str = "This code never runs. If execution reached it, the following would apply. ";
 pub(crate) const LET_ELSE_SUCCESS_TOOLTIP: &str = "The following applies only if the pattern matches. ";
-
-pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
-    let prefix = if checked { CHECKED_PATH_TOOLTIP } else { UNREACHED_CODE_TOOLTIP };
-    format!("{prefix}{title}")
-}
 
 /// Column metadata lookup within a compiler body (no timeline history).
 pub(crate) trait ColumnIndex {
@@ -66,18 +59,6 @@ impl DotNote {
             DotNote::LetElseSuccess(Some(line)) => format!("{}The pattern is matched at L{line}; this is drawn here, where the `let … else` statement ends.", LET_ELSE_SUCCESS_TOOLTIP),
         }
     }
-}
-
-/// A dot's tooltip with its approximation notes, each on a line of its
-/// own after the events' text (which stays as it was).
-pub(crate) fn with_approx_notes(title: String, notes: &[DotNote]) -> String {
-    let qualifies = |note: &DotNote| matches!(note, DotNote::LetElseSuccess(_));
-    let mut lines: Vec<_> = notes.iter().filter(|n| qualifies(n)).map(DotNote::text).collect();
-    if !title.is_empty() {
-        lines.push(title);
-    }
-    lines.extend(notes.iter().filter(|n| !qualifies(n)).map(DotNote::text));
-    lines.join("&lt;br&gt;")
 }
 
 /// Mutable view of one pending dot for [`apply_approx_notes`].

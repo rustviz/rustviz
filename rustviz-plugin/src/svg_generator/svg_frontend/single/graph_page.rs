@@ -4,7 +4,6 @@
 use super::*;
 use crate::facts::graph_lines::lines::{seen, NOTHING};
 use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
-use crate::svg_generator::svg_frontend::statement::LogoNote;
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
@@ -178,14 +177,13 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
 /// failing `?` hands on, goes to the caller. One sign at the edge of a row,
 /// unless an arrow of the row goes there. (A call that touches no variable has
 /// no sign.)
-pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &mut BTreeMap<usize, Vec<LogoNote>>) {
+pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
     use crate::facts::exits::{ExitKind, ExitTarget};
-    use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
     for body in rs.bodies.iter().filter(|b| b.is_fn) {
         let ix = body.function.body.index;
-        let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
+        let mut out: BTreeMap<usize, MarkIdentity> = BTreeMap::new();
         for t in body.model.transfers.iter().filter(|t| t.returned && t.input.is_none() && t.column.is_empty() && t.input_column.is_none()) {
-            let (identity, _) = out.entry(t.row).or_default();
+            let identity = out.entry(t.row).or_default();
             for e in &t.proof.effects { identity.effect(e.clone()); }
         }
         // (`Ok(x + y)`: built here, from what no variable holds. A closure on
@@ -198,17 +196,15 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
             // (On the row of the `?`, not on the first one of what it looks at.)
             let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);
-            out.entry(row).or_insert_with(|| (MarkIdentity::default(), true));
+            out.entry(row).or_default();
         }
-        for (model_row, (identity, fails)) in out {
+        for (model_row, identity) in out {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
             if arrows.caller_rows.contains(&(ix, row)) { continue; }
             // (A closure's way out on the row of its function's: one sign.)
-            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, _, m, _)| m.row == row) { have.extend(&identity); continue; }
+            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, m, _)| m.row == row) { have.extend(&identity); continue; }
             let id = OWN_MARK_BASE + rs.own_marks.len();
-            let text = if fails { "When ? fails, it returns to the caller" } else { "The value goes to the caller" };
-            notes.entry(id).or_default().push(LogoNote { text: text.to_owned(), off_row: false, tokens: Vec::new(), sentence: true });
-            rs.own_marks.push((ix, None, model_row, OwnMark { id, row, kind: OwnMarkKind::Return, identity: Identity::default() }, identity));
+            rs.own_marks.push((ix, model_row, OwnMark { id, row, identity: Identity::default() }, identity));
         }
     }
 }

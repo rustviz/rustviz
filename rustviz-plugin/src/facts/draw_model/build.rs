@@ -60,7 +60,7 @@ pub(super) fn build<'tcx>(
 
     let mut route_setup = collect_params_and_continuations(&bctx, &mut st);
     collect_leaving_arms_and_targets(&bctx, &mut route_setup);
-    let (mut routes, loop_heads) = populate_route_exits_and_loops(&bctx, &route_setup);
+    let (mut routes, _) = populate_route_exits_and_loops(&bctx, &route_setup);
     populate_route_cond_falls_and_departures(&bctx, &st, &route_setup, &mut routes);
 
     let mut geom = collect_rpo_merges_dead_and_regions(&bctx, &route_setup, &mut routes);
@@ -78,7 +78,6 @@ pub(super) fn build<'tcx>(
         st,
         route_setup,
         routes,
-        loop_heads,
         geom,
         exit_plan,
         built_places,
@@ -98,7 +97,6 @@ struct BuildPrep<'a, 'tcx> {
     flow: ModelFlow<'a, 'tcx>,
     transfers: Vec<transfers::Transfer>,
     constructions: Vec<transfers::Construction>,
-    transfer_exemptions: Vec<(Occurrence, &'static str)>,
     arm_ends: Vec<(SourceArm, usize)>,
 }
 
@@ -116,7 +114,6 @@ struct CallAndMacroScan<'tcx> {
     rpo_order: BTreeMap<rustc_middle::mir::BasicBlock, usize>,
     typing_env: rustc_middle::ty::TypingEnv<'tcx>,
     return_is_unit: bool,
-    return_is_copy: bool,
     body_name: String,
     body_id: BodyId,
     calls: BTreeMap<Location, CallInfo>,
@@ -397,26 +394,6 @@ fn prepare_samples_and_transfers<'a, 'tcx>(
     // where: `stored_through_reference`.)
     let transfers = transfers::collect(tcx, body, facts, &flow);
     let constructions = transfers::constructions(tcx, body, facts, &flow);
-    let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
-        if !matches!(ev.fact, Fact::Copy { .. }) { return None; }
-        let at = ev.occurrence.at;
-        let data = &body[at.block];
-        let reason = match data.statements.get(at.statement_index).map(|s| &s.kind) {
-            Some(StatementKind::Assign(a)) => match &a.1 {
-                Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) => "operator",
-                Rvalue::Discriminant(..) => "condition",
-                _ => return None,
-            },
-            None => match data.terminator().kind {
-                TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::OverloadedOperator, .. } => "operator",
-                TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::MatchCmp, .. }
-                    | TerminatorKind::SwitchInt { .. } => "condition",
-                _ => return None,
-            },
-            _ => return None,
-        };
-        Some((ev.occurrence, reason))
-    }).collect();
     // Each drawn arm's executable edge into its conditional's join, with
     // the init state of every column on it (`Join::incoming`).
     let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
@@ -436,7 +413,6 @@ fn prepare_samples_and_transfers<'a, 'tcx>(
         flow,
         transfers,
         constructions,
-        transfer_exemptions,
         arm_ends,
     }
 }
@@ -608,7 +584,6 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
     let typing_env = body.typing_env(tcx);
     let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
     let return_is_unit = ret_ty.is_unit();
-    let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
     let body_name = tcx.def_path_str(function.body);
     let body_id = BodyId::new(function.body, body_name.clone());
     let mut calls: BTreeMap<Location, CallInfo> = BTreeMap::new();
@@ -619,7 +594,7 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
     let mut macro_sites: std::collections::HashMap<rustc_span::hygiene::ExpnId, Location> = std::collections::HashMap::new();
     let mut macro_site_at: BTreeMap<Location, Location> = BTreeMap::new();
     for (block, data) in body.basic_blocks.iter_enumerated() {
-        if let TerminatorKind::Call { func, args, fn_span, destination, .. } = &data.terminator().kind {
+        if let TerminatorKind::Call { func, fn_span, destination, .. } = &data.terminator().kind {
             let at = body.terminator_loc(block);
             if let Some(name) = written_callee_at(tcx, body, at, &facts.bindings.locals) {
                 if chained_method_at(tcx, body, at) { chained_methods.insert(at); }
@@ -672,7 +647,6 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
             };
             let protocol = occurrence_protocol(tcx, body, at);
             let callable_col = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, &flow, at)).flatten();
-            let callable_place = callable_col.as_ref().filter(|(_, _, exact)| *exact).map(|(_, p, _)| p.clone());
             let raw_name = if protocol == Some("for-loop") {
                 callee.map(|def| tcx.item_name(def).to_string()).or_else(|| callee_name(tcx, func, *fn_span))
             } else if protocol == Some("closure-call") {
@@ -704,16 +678,16 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(at, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name: name.clone(), kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,
                     });
                     if at != canonical {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
+                            callee, name, kind, protocol, operator, is_macro, macro_def,
                         });
                     }
                 } else {
                     calls.insert(at, CallInfo {
-                        callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
+                        callee, name, kind, protocol, operator, is_macro, macro_def,
                     });
                 }
             }
@@ -749,7 +723,7 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(loc, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name, kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,
                     });
                 }
             }
@@ -787,7 +761,6 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
         rpo_order,
         typing_env,
         return_is_unit,
-        return_is_copy,
         body_name,
         body_id,
         calls,
@@ -2971,7 +2944,6 @@ fn collect_orphan_loan_transfers<'a, 'tcx>(
 /// exit storage ends.
 struct RouteSetup {
     fork_rows: Vec<(rustc_hir::HirId, usize)>,
-    params: BTreeMap<PlaceId, ParamPart>,
     loop_branches: Vec<rustc_hir::HirId>,
     continuations: Vec<SourceArm>,
     resumes: Vec<(SourceArm, rustc_middle::mir::Location)>,
@@ -3235,7 +3207,6 @@ fn collect_params_and_continuations<'a, 'tcx>(
     let _ = return_rows;
     RouteSetup {
         fork_rows,
-        params,
         loop_branches,
         continuations,
         resumes: Vec::new(),
@@ -4714,7 +4685,6 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
 /// Stage 11 output: execution order, exit points, and drawn-row placement used by
 /// per-place construction and the final `BodyModel`.
 struct ExitPlan {
-    exec_order: exec::ExecOrder,
     exit_points: Vec<exits::ExitPoint>,
     drawn_rows: drawn_rows::DrawnRows,
 }
@@ -4747,7 +4717,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     let exit_inputs = exits::ExitInputs { tcx, body, legs: &facts.legs, decided: &decided, exits: &exits, loops: &routes.loops,
         diverging: diverging_at, samples, order: &exec_order,
         switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm, sw.edge.successor))).collect() };
-    let (mut exit_points, exits_unmapped, normal_paths) = exits::exit_points(&exit_inputs);
+    let (mut exit_points, _, _) = exits::exit_points(&exit_inputs);
     let routed = exits::route_samples(&exit_inputs, &mut exit_points);
     // R2 (lfD): which ends no later code can observe before an early exit.
     let unblocked: Vec<Option<usize>> = end_occurrences.iter().map(|end| release_ends::end_before_exit(tcx, body, &exit_points, end)).collect();
@@ -4880,7 +4850,6 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     routes.routed = routed.clone();
     routes.exit_points = exit_points.clone();
     ExitPlan {
-        exec_order,
         exit_points,
         drawn_rows,
     }
@@ -5411,7 +5380,6 @@ fn build_temporary_models<'a, 'tcx>(
 /// Stage 13 output: off-path release notes and branch-result transfer indices.
 struct FinalizedArrows {
     release_notes: Vec<ReleaseNote>,
-    branch_result_transfers: BTreeSet<usize>,
 }
 
 /// Stage 13: annotates arrow records with staged-binding/branch-result metadata,
@@ -5760,7 +5728,6 @@ fn finalize_arrows_and_records<'a, 'tcx>(
     });
     FinalizedArrows {
         release_notes,
-        branch_result_transfers,
     }
 }
 
@@ -6135,7 +6102,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     st: BuildState<'a, 'tcx>,
     route_setup: RouteSetup,
     routes: Routes,
-    loop_heads: BTreeMap<BranchId, (usize, usize)>,
     geom: RegionGeometry,
     exit_plan: ExitPlan,
     built: BuiltPlaces,
@@ -6145,29 +6111,29 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         tcx, body, facts, function, binding_cache,
         prep: BuildPrep {
             body_exec: _, return_paths, flow,
-            constructions, transfer_exemptions, ..
+            constructions, ..
         },
         let_and_jumps: LetBindingsAndJumps { let_bindings, .. },
         scan: CallAndMacroScan {
-            runs, typing_env, return_is_unit, return_is_copy, body_name: _, body_id,
+            runs, return_is_unit, body_name: _, body_id,
             calls, rc_calls, written_calls, chained_methods, result_types, statics, macro_site_at, ..
         },
         ..
     } = bctx;
     let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
     let BuildState {
-        mut transfers, stored_through, tied_only, coverage, reborrow_kills,
-        arrows, mut arrow_records, end_occurrences, ctx, effects,
-        mut drop_records, writes, owner_writes, payload_borrows, ..
+        mut transfers, tied_only,
+        arrows, mut arrow_records, end_occurrences, ctx,
+        mut drop_records, ..
     } = st;
-    let RouteSetup { fork_rows, params, loop_branches, continuations, .. } = route_setup;
+    let RouteSetup { continuations, .. } = route_setup;
     let RegionGeometry { rpo, branch_rows, .. } = geom;
-    let ExitPlan { exec_order, exit_points, .. } = exit_plan;
+    let ExitPlan { exit_points, .. } = exit_plan;
     let BuiltPlaces {
         mut arena, places, places_by_local, places_by_locals,
         identity, temporaries, synthetic_types,
     } = built;
-    let FinalizedArrows { release_notes, branch_result_transfers } = finalized;
+    let FinalizedArrows { release_notes} = finalized;
     // Task A: each registered place's typed MIR places, and each site's
     // value (the definitions reaching its place at its MIR point).
     for i in if arena.proof { 0..arena.sites.len() } else { 0..0 } {
@@ -6368,61 +6334,25 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,
-        place_phrases,
         static_words,
         sites: arena, effect_ids, exit_points: exit_points.clone(),
         
         column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
         
-        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(),   function: tcx.def_path_str(function.body),
+        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, function: tcx.def_path_str(function.body),
         
         
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec,    branch_rows, arm_rows: routes.arm_rows.clone(),  
-        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths,    temporaries, synthetic_types, identity,
-        loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
+        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_paths,    temporaries, synthetic_types, identity,
         
         transfers,  constructions, transfer_inventory,
-        payload_holders: facts.payload_holders.clone(),
-        shared_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
-            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
-            (tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
-                && args.type_at(0).ref_mutability() == Some(rustc_middle::mir::Mutability::Not)).then_some(local)
-        }).collect(),
-        shared_tuple_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
-            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
-            if !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) { return None; }
-            let rustc_middle::ty::Tuple(items) = args.type_at(0).kind() else { return None };
-            (!items.is_empty() && items.iter().all(|t| t.ref_mutability() == Some(rustc_middle::mir::Mutability::Not))).then_some(local)
-        }).collect(),
-        mixed_pairs: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
-            use rustc_middle::mir::Mutability::{Mut, Not};
-            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
-            if !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) { return None; }
-            let rustc_middle::ty::Tuple(pair) = args.type_at(0).kind() else { return None };
-            if pair.len() != 2 { return None; }
-            match (pair[0].ref_mutability()?, pair[1].ref_mutability()?) {
-                (Not, Mut) => Some((local, 0)),
-                (Mut, Not) => Some((local, 1)),
-                _ => None,
-            }
-        }).collect(),
         
         tied_only,
-        places_by_locals, loop_heads,
+        places_by_locals,
         
         
         
         binding_rows: let_bindings.completions.iter().map(|(&l, c)| (l, c.row)).collect(),
-        let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
-        branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
-            .fold(BTreeMap::new(), |mut acc, (k, loc)| {
-                acc.entry(k).and_modify(|cur| {
-                    if exec_order.before(loc, *cur) { *cur = loc; }
-                }).or_insert(loc);
-                acc
-            }),
-        branch_joins: fork_rows.iter().filter_map(|(b, _)| Some((branch_key(*b), facts.legs.join(*b)?))).collect(),
-        exec_order,
     }
 }
 

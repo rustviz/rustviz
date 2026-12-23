@@ -775,7 +775,7 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
                     }
                     k += 1;
                 }
-                for ((path, name), glue) in parts.iter().zip(glue) {
+                for ((path, name), _) in parts.iter().zip(glue) {
                     let mut exact: Vec<String> = takes.iter().filter(|(l, p, b)| *l == tmp && *p == path && !b.starts_with('&')).map(|(_, _, b)| (*b).clone()).collect();
                     exact.dedup();
                     let around = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() < path.len() && path.starts_with(p));

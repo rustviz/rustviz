@@ -68,22 +68,6 @@ pub(crate) struct VariantField {
     pub loans: Vec<AggregateLoan>,
 }
 
-/// The source-level name and the typed steps that have no column of their own.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProjectedPlace {
-    pub base: String,
-    pub steps: Vec<PlaceStep>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PlaceStep {
-    Deref,
-    Field(String),
-    Element,
-    Subslice,
-    Payload,
-}
-
 /// How the MIR operand carries this loan into a receiver.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,14 +103,10 @@ pub(crate) struct CallStore {
     pub destination: EndPlace,
     pub holder_place: PlaceId,
     pub holder: String,
-    #[serde(skip)]
-    pub sibling_use: bool,
     pub loans: BTreeSet<usize>,
     pub replaces: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub guaranteed: bool,
-    #[serde(skip)]
-    pub iterator: bool,
     pub through_source: bool,
     pub reference_value: bool,
     /// A single incoming loan proved by the reaching definition.
@@ -172,8 +152,6 @@ pub(crate) struct ReceiverHolds {
     /// Inputs whose values the normal-return effect can establish are stored.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub stored_arguments: BTreeSet<usize>,
-    #[serde(skip)]
-    pub extends_vec: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub operands: Vec<AggregateLoan>,
 }
@@ -376,11 +354,6 @@ pub struct BodyFacts {
     pub(crate) scope_ends: ScopeEnds,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
-    /// A direct holder named without its enum variant (`o.0` for the Some
-    /// payload of `o`, which has no Rust place expression): its typed
-    /// description ("the Some payload of o").
-    #[serde(skip)]
-    pub(crate) payload_holders: BTreeMap<String, super::place_wording::PlacePhrase>,
     /// What the binding's closure captures, and how ("by value", "by
     /// mutable reference", …), in rustc's capture order.
     #[serde(skip)]
@@ -443,19 +416,11 @@ pub struct BodyFacts {
     /// only what the `_` arm left). Keyed by the drop's location.
     #[serde(skip)]
     pub temp_drop_inputs: BTreeMap<rustc_middle::mir::Location, Vec<(rustc_middle::mir::Location, bool)>>,
-    /// K3/K10 (lfG1): columns whose value may refer to constant data (a
-    /// promoted or static reference: `longest(s1.as_str(), "xyz")`,
-    /// `v.first().unwrap_or(&0)`), which no loan records.
-    #[serde(skip)]
-    pub constant_ref_holders: BTreeSet<PlaceId>,
     /// Loans whose references themselves reach an aggregate assigned to the return place.
     #[serde(skip)]
     pub returned_operand_loans: BTreeSet<usize>,
     #[serde(skip)]
     pub def_id: rustc_hir::def_id::DefId,
-    /// Source spans of real MIR calls to the standard ManuallyDrop::take.
-    #[serde(skip)]
-    pub take_calls: BTreeSet<rustc_span::Span>,
     /// `main`, `Foo::bar`, `main::{closure#0}`.
     pub func: String,
     /// `BodyKind::Fn` ("fn") or `BodyKind::Closure` ("closure").
@@ -468,18 +433,11 @@ pub struct BodyFacts {
     /// The places that get a state of their own: variables, their field
     /// paths (`p.a`, `t.0`) and Box payloads (`*b`, `b.a`).
     pub columns: Vec<ColumnInfo>,
-    /// Columns whose MIR places all have the same Option reference type
-    /// classification, including where a boundary has no state.
-    #[serde(skip)]
-    pub uniform_option_refs: BTreeMap<String, bool>,
     pub switches: Vec<SwitchExit>,
     pub loans: Vec<LoanInfo>,
     /// Storage and item transfers of compiler-lowered for loops.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub iterators: Vec<IteratorStorage>,
-    /// Borrowck loans at MIR assignments to pattern bindings.
-    #[serde(skip)]
-    pub binding_loans: BTreeMap<rustc_middle::mir::Local, BTreeMap<rustc_middle::mir::Location, Vec<usize>>>,
     pub rows: Vec<Row>,
     /// Residual conversions that borrowck checks but cannot execute.
     #[cfg(test)]
@@ -713,12 +671,7 @@ pub struct LoopEdge {
 
 #[derive(Default)]
 pub struct LoopChange {
-    pub moved: bool,
-    pub wrote: bool,
-    pub writes_on_all_exits: bool,
     pub carried: bool,
-    pub moved_away: bool,
-    pub wrote_away: bool,
     pub moved_at_break: bool,
     pub branch_move: bool,
     pub moved_at_exhaustion: bool,
@@ -858,12 +811,8 @@ pub enum JoinAssignment {
 }
 
 pub struct BindingSource {
-    /// A fixed array slot used as the operand of a shared reference copy.
-    pub(crate) fixed_array_copy: Option<(rustc_middle::mir::Local, String, String)>,
     pub location: rustc_middle::mir::Location,
-    pub(crate) row: usize,
     pub runs: bool,
-    pub declaration: rustc_middle::mir::Local,
     pub site: rustc_span::Span,
 }
 
@@ -1033,10 +982,6 @@ pub struct LoanInfo {
     pub(crate) place_words: BTreeMap<PlaceId, String>,
     #[serde(skip)]
     pub(crate) place_phrases: BTreeMap<PlaceId, super::place_wording::PlacePhrase>,
-    #[serde(skip)]
-    pub(crate) borrowed_type: Option<super::semantics::ValueType>,
-    #[serde(skip)]
-    pub(crate) borrow_target: Option<super::semantics::BorrowTarget>,
     /// Holders the fact layer names for this loan's ends that the walk's own
     /// slots never held: a killed reborrow's holder, or the carrier left after
     /// the loan's variable got another reference. The release planner owns
@@ -1060,9 +1005,6 @@ pub struct LoanInfo {
     pub lender_place: Option<PlaceId>,
     #[serde(skip)]
     pub(crate) reference_phrase: Option<super::place_wording::PlacePhrase>,
-    /// Type checking inserted the dereferences at this coercion site.
-    #[serde(skip)]
-    pub(crate) deref_coercion: bool,
     /// txfix8: a compiler's shared reborrow `&*r` that only passes the
     /// reference `r` to a call whose declared parameter isn't a reference
     /// (`Box::new(rx)`): the call takes a copy of r, by value, and borrows
@@ -1106,17 +1048,6 @@ pub struct LoanInfo {
     /// The borrowed place as the source writes it (`s`, `p.a`, `v[_]`,
     /// `*b`, `(o as Some).0`).
     pub lender: String,
-    /// The issued borrow is of the contents of a Box.
-    #[serde(skip)]
-    pub(crate) box_payload: bool,
-    /// Direct binding of a borrow of the whole temporary and whether
-    /// that borrowed type has drop glue.
-    #[serde(skip)]
-    pub(crate) temp_borrow: Option<(rustc_middle::mir::Local, bool)>,
-    #[serde(skip)]
-    pub(crate) projected: Option<ProjectedPlace>,
-    #[serde(skip)]
-    pub(crate) payload: Option<ProjectedPlace>,
     /// The columns this loan restricts (every column whose place
     /// overlaps the borrowed place: `v` for `v[_]`, `p` and `p.a` for
     /// `p.a`).
@@ -1157,11 +1088,6 @@ pub struct LoanInfo {
     /// `TwoPhaseActivation::ActivatedAt`): the call that takes it.
     #[serde(skip)]
     pub(crate) activation: Option<Location>,
-    /// The temporary reference loan is coerced to a raw pointer (`*const T` /
-    /// `*mut T`) for a call parameter (e.g. `std::ptr::eq(x, &a)`, `raw(&place)`).
-    /// The borrow ends at the coercion; the call receives a raw address, not a borrow.
-    #[serde(skip)]
-    pub(crate) to_raw_ptr: bool,
     /// The reference the place is reached through (`r` for `&mut *r`,
     /// i.e. a reborrow): the presentation says "through r".
     pub through: Option<String>,
@@ -1227,11 +1153,6 @@ pub struct LoanInfo {
     /// `Holder { r }`, `f(m)` with `m: &mut T`), a macro's. (Not for a
     /// parameter's, a constant's or a temporary's loan.)
     pub implicit: bool,
-    /// Borrowck keeps this mutable call-argument loan in scope at the call's
-    /// normal return block (e.g. `IndexMut::index_mut(&mut *rv, 0)` passed
-    /// to `add(&mut rv[0])` or `rv[0].push('y')` on the same source row).
-    #[serde(skip)]
-    pub(crate) outlives_call: bool,
     /// A reborrow through a reference local (`*local`) whose local is directly
     /// assigned in MIR while this loan is still in scope in borrowck (e.g.
     /// `while let Some(n) = cur.as_mut() { cur = &mut n.next; }` or
@@ -1242,18 +1163,9 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
-    /// Display focus follows the first MIR installation, independently of the
-    /// local-number ordering of the holder set.
-    pub(crate) fn first_direct_holder(&self) -> Option<&PlaceId> {
-        self.direct_holder_focus.as_ref().or(self.direct_holders.first())
-    }
 
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
-    }
-
-    pub(crate) fn place_phrase(&self, place: &PlaceId) -> Option<&super::place_wording::PlacePhrase> {
-        self.place_phrases.get(place)
     }
 
     /// A reference to a constant (`"hi"`, a promoted `&5`): the fact
@@ -1265,28 +1177,6 @@ impl LoanInfo {
         self.source == LoanSource::Static
     }
 
-    pub(crate) fn target_for(&self, places: &[PlaceId]) -> super::semantics::BorrowTarget {
-        use super::semantics::BorrowTarget;
-        // This displayed reference column is the borrowed MIR place itself,
-        // including a field slot such as h.r (not a dereference of that slot).
-        if self.borrowed_type.is_some_and(|ty| ty.reference.is_some())
-            && self.lender_place.as_ref().is_some_and(|p| places.contains(p)) {
-            return BorrowTarget::BindingSlot;
-        }
-        let mut targets = places.iter().filter_map(|p| self.reference_targets.get(p));
-        let target = targets.next().filter(|first| targets.all(|other| other == *first));
-        match target {
-            Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) => BorrowTarget::BindingSlot,
-            Some(ReferenceTarget::Referent | ReferenceTarget::NestedReferent | ReferenceTarget::Coerced) => BorrowTarget::Referent,
-            Some(ReferenceTarget::Part | ReferenceTarget::VariantPayload) => BorrowTarget::Projected,
-            None => self.borrow_target.unwrap_or(BorrowTarget::Unknown),
-        }
-    }
-
-    pub(crate) fn alternative_to(&self, other: &Self) -> bool {
-        self.issuance_path.iter().any(|a| other.issuance_path.iter()
-            .any(|b| a.switch == b.switch && a.successor != b.successor))
-    }
 }
 
 /// One place's state after a row (or an arm of a row).
@@ -1699,17 +1589,8 @@ pub struct Row {
     /// which their storage may be live. Each state describes one column.
     #[serde(skip)]
     pub(crate) before_scope_end: BTreeMap<String, State>,
-    /// Bindings initialized by a labeled-block result on this row,
-    /// at the end of the row on paths through MIR's completed-binding read.
-    #[cfg(test)]
-    #[serde(skip)]
-    pub completed_bindings: Vec<State>,
     #[serde(skip)]
     pub block_end: bool,
-    /// Snapshot at the MIR read of a completed statement binding.
-    #[cfg(test)]
-    #[serde(skip)]
-    pub completed_let: bool,
     /// The row's code that runs leaves it only by jumps past the next row
     /// the paths come into (`break k;`, `return i;`).
     #[serde(skip)]

@@ -13,54 +13,6 @@ use crate::svg_generator::hover_messages::{SPAN_BEGIN, SPAN_END};
 const BR: &str = "&lt;br&gt;";
 const BULLET: &str = "• ";
 
-/// D43/D46/D58.1: a note attached to a call's `ƒ` logo (`off_row`: describes
-/// another row `"At L<n>: …"` or a silent callee `"Inside `f`: …"`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LogoNote {
-    pub(crate) text: String,
-    pub(crate) off_row: bool,
-    /// S5: what the note states (`StmtTokens`), for the logo's `data-rv-stmt`.
-    pub(crate) tokens: Vec<String>,
-    /// d46r1: a statement given its own mark (a call's result or argument,
-    /// a value returned), said as a sentence of its own after the mark's
-    /// title, never run on from it with ": ".
-    pub(crate) sentence: bool,
-}
-
-impl LogoNote {
-    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new(), sentence: false } }
-}
-
-/// d46r1 (maintainer, 12-12): a mark of its own for statements whose
-/// subject has no column, where the drawing has none yet: the ƒ of the
-/// call that produces or receives the value, or the return mark of a value
-/// returned to the caller. Drawn in the gutter on `row` (a display row),
-/// like a call's result handed to the caller; its statements are
-/// `logo_notes[id]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OwnMark {
-    pub(crate) id: usize,
-    pub(crate) row: usize,
-    pub(crate) kind: OwnMarkKind,
-    /// The identity attributes of what its statements state (`data-rv-
-    /// effect`, …), as a dot they were appended to would carry them.
-    pub(crate) identity: super::rv_attrs::Identity,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum OwnMarkKind {
-    /// A call's ƒ: the callee as the student wrote it (`name`), the
-    /// logo's own title (`title`, styled) and its colour (`hash`, the
-    /// callee's, as its other logos have).
-    Call { name: String, title: String, hash: u64 },
-    /// A `return` (or tail) handing the caller a value no column holds.
-    Return,
-}
-
-/// d46r1: the first id of `OwnMark`s, above every given arrow's
-/// (`GIVEN_ARROW_IDS`, `1 << 40`).
-pub(crate) const OWN_MARK_BASE: usize = 1 << 50;
-
 /// D71.3: an implicit-else path ("the condition is false", "the pattern doesn't
 /// match", or "`cond` is false").
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,15 +89,6 @@ impl PathQualifier {
         PathQualifier::Arm { plain: raw.to_owned(), styled }
     }
 
-    pub(crate) fn guard_false(test: String) -> Self {
-        PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test, arm: None } }
-    }
-    pub(crate) fn chain_test(text: String, plain_key: String) -> Self {
-        PathQualifier::Phrase { text, plain_key, comma: false, kind: PhraseKind::ChainTest }
-    }
-    pub(crate) fn branch_on(text: impl Into<String>, plain_key: impl Into<String>, comma: bool) -> Self {
-        PathQualifier::Phrase { text: text.into(), plain_key: plain_key.into(), comma, kind: PhraseKind::BranchOn }
-    }
     pub(crate) fn phrase(text: impl Into<String>, plain_key: impl Into<String>, comma: bool) -> Self {
         PathQualifier::Phrase { text: text.into(), plain_key: plain_key.into(), comma, kind: PhraseKind::Other }
     }
@@ -319,7 +262,6 @@ pub(crate) struct Statement {
 
 impl Statement {
     pub(crate) fn plain(text: impl Into<String>) -> Self { Self { clauses: vec![Clause::new(text)], ..Self::default() } }
-    pub(crate) fn from_clauses(clauses: Vec<Clause>, kind: StmtKind) -> Self { Self { kind, clauses, ..Self::default() } }
 
     #[cfg(test)]
     pub(crate) fn with_kind(text: impl Into<String>, kind: StmtKind) -> Self { Self { kind, clauses: vec![Clause::new(text)], ..Self::default() } }

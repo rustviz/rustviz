@@ -3,7 +3,7 @@
 //! Ids are local to this compilation. No dependency on layout or text.
 
 use super::{
-    draw_model::BodyModel, EndProjection, PlaceId,
+    EndProjection, PlaceId,
 };
 use rustc_middle::mir::{Local, Location};
 use std::collections::BTreeSet;

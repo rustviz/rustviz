@@ -356,7 +356,6 @@ struct PlaceState {
 /// Output of stage 3 (`collect_branch_joins_and_forks`).
 struct BranchForkInfo {
     tracked: bool,
-    joins: Vec<Option<usize>>,
     arm_joins: Vec<Option<usize>>,
     forked_keys: BTreeSet<BranchId>,
     departures: BTreeSet<(BranchId, usize)>,
@@ -366,10 +365,7 @@ struct BranchForkInfo {
 /// Output of stage 5 (`build_leg_intervals_and_terminals`).
 struct LegIntervals {
     legs: BTreeMap<Leg, Vec<Interval<Permission>>>,
-    holes: Vec<usize>,
-    unobserved_rows: BTreeMap<Leg, Vec<(usize, usize)>>,
     live: BTreeMap<usize, LiveRow>,
-    live_within: BTreeSet<usize>,
     lane_points: BTreeMap<Leg, Vec<Observation>>,
 }
 
@@ -377,8 +373,6 @@ struct LegIntervals {
 struct BranchPlanOutput {
     cells: cells::PlaceCells,
     plan_branches: BTreeMap<BranchId, PlaceBranch>,
-    cover: Vec<CoverSpan>,
-    arm_real: BTreeMap<(BranchId, usize), rustc_hir::HirId>,
 }
 
 /// Stage 1 of `BodyModel::place`: sorts MIR samples by `drawn_row` and MIR RPO
@@ -790,7 +784,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
 /// exit arrivals, and `never_returns` markers), returning `passing`.
 fn apply_extras_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut SiteArena) -> Vec<(Leg, usize, Route)> {
     let i = p.input;
-    let (name, column, locals, extra, terminals, table, function, continuations, resumes, nesting, after_join, routes) = (
+    let (_, column, locals, extra, terminals, table, function, continuations, resumes, nesting, after_join, routes) = (
         i.name, i.column, i.locals, i.extra, i.terminals, i.table, i.function, i.continuations, i.resumes, i.nesting, i.after_join, i.routes,
     );
     let place_ix = p.place_ix;
@@ -1068,7 +1062,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
         }
     }
 
-    BranchForkInfo { tracked, joins, arm_joins, forked_keys, departures, own_join_cells }
+    BranchForkInfo { tracked, arm_joins, forked_keys, departures, own_join_cells }
 }
 
 /// Stage 4 of `BodyModel::place`: resolves break `targets`, inserts `loop_exits`
@@ -1076,7 +1070,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
 /// loop-head back edges, and adds checked-only `dead_points` observations.
 fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut SiteArena) {
     let i = p.input;
-    let (name, column, locals, samples, table, function, continuations, resumes, targets, nesting, dominates, after_join, dead_points, let_bindings, routes) = (
+    let (_, column, locals, samples, table, function, continuations, resumes, targets, nesting, dominates, after_join, dead_points, let_bindings, routes) = (
         i.name, i.column, i.locals, i.samples, i.table, i.function, i.continuations, i.resumes, i.targets, i.nesting, i.dominates, i.after_join, i.dead_points, i.let_bindings, i.routes,
     );
     let place_ix = p.place_ix;
@@ -1467,7 +1461,6 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
     let live = live_rows(&row_points, &join_marks);
     // (The points as the lanes read them, `lane_plan`'s D11 per lane.)
     let lane_points = per_leg.clone();
-    let live_within: BTreeSet<usize> = per_leg.values().flatten().filter(|o| o.state.as_ref().is_some_and(live_value)).map(|o| o.row).collect();
     let mut unobserved_rows = BTreeMap::new();
     for (label, points) in row_points {
         let gaps = unobserved(&points, Permission::has_value);
@@ -1487,7 +1480,7 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
         *rank += 1;
     }
 
-    LegIntervals { legs, holes, unobserved_rows, live, live_within, lane_points }
+    LegIntervals { legs, live, lane_points }
 }
 
 /// The place's cell table (geo7core), from every routed sample (an exit's
@@ -1499,7 +1492,7 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
     // gives, with the state table's cells at each sample's input and
     // output.
     let i = p.input;
-    let (name, samples, function, continuations, rpo, resumes, after_join, routes) = (
+    let (_, samples, function, continuations, rpo, resumes, after_join, routes) = (
         i.name, i.samples, i.function, i.continuations, i.rpo, i.resumes, i.after_join, i.routes,
     );
     let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
@@ -1550,15 +1543,15 @@ fn build_cells_and_plan_branches(
     arena: &mut SiteArena,
 ) -> BranchPlanOutput {
     let i = p.input;
-    let (name, column, samples, table, function, branch_rows, routes) = (
+    let (_, column, samples, table, function, branch_rows, routes) = (
         i.name, i.column, i.samples, i.table, i.function, i.branch_rows, i.routes,
     );
     let place_ix = p.place_ix;
     let BranchForkInfo { tracked, arm_joins, forked_keys, departures, own_join_cells, .. } = bf;
     let tracked = *tracked;
-    let LegIntervals { legs, unobserved_rows, lane_points, .. } = li;
+    let LegIntervals { legs, lane_points, .. } = li;
     let PlaceState {
-        boundaries, cell_after, carried, join_sites, branches, ..
+        boundaries, join_sites, branches, ..
     } = st;
     // Each arm's entry and exit cells for the place, every arm of the
     // branches its legs pass (`PlaceArm::entry`, `exit`).
@@ -1605,7 +1598,6 @@ fn build_cells_and_plan_branches(
         let Some(pb) = b.branch.as_ref().and_then(|key| plan_branches.get(key)) else { continue };
         b.looped_exit = routes.loops.iter().find(|lp| lp.ends && !lp.bare && Some(lp.head) == pb.fork && lp.end == b.row).copied();
     }
-    let cover = cover_spans(legs, &plan_branches, unobserved_rows, cell_after, carried);
     // geoM (M1): a loop's test that divides the place (`while`, `while
     // let`) has no join in the source: its arms meet where the loop's
     // exits meet, its closing brace (D30.3). The exit arm joins there,
@@ -1811,7 +1803,7 @@ fn build_cells_and_plan_branches(
         }
     }
 
-    BranchPlanOutput { cells, plan_branches, cover, arm_real }
+    BranchPlanOutput { cells, plan_branches}
 }
 
 /// Stage 7 of `BodyModel::place`: computes `never_rows`/`run_rows`, marks dead
@@ -1825,7 +1817,7 @@ fn plan_and_adjust_lanes(
     plan_branches: &mut BTreeMap<BranchId, PlaceBranch>,
 ) -> (BTreeMap<Leg, PlaceLane>, BTreeSet<usize>) {
     let i = p.input;
-    let (name, table, function, dominates, routes, emptied) = (
+    let (_, table, function, dominates, routes, emptied) = (
         i.name, i.table, i.function, i.dominates, i.routes, i.emptied,
     );
     let PlaceState {
@@ -2060,13 +2052,12 @@ fn synthesize_lane_boundaries(
     arena: &mut SiteArena,
 ) {
     let i = p.input;
-    let (name, column, locals, samples, table, function, routes) = (
+    let (name, column, locals, _, table, function, routes) = (
         i.name, i.column, i.locals, i.samples, i.table, i.function, i.routes,
     );
     let place_ix = p.place_ix;
     let PlaceState {
-        boundaries, cell_after, after_loop_sites, merge_sites, merge_causes,
-        seam_tags, loop_heads_at, ..
+        boundaries, cell_after, after_loop_sites, merge_sites, merge_causes, loop_heads_at, ..
     } = st;
     // geoM (M1): a `break`'s jump to a break target that is a join of its
     // own: a mark where the path leaves (the `break`, stating what it
@@ -2241,7 +2232,7 @@ fn synthesize_lane_boundaries(
         moved_to.dedup();
         let repoint = fall.repoints.iter().find(|(holder, _, _)| holder == name).map(|(_, rhs, lenders)| (rhs.clone(), lenders.clone()));
         if uses.is_empty() && moved_to.is_empty() && repoint.is_none() { continue; }
-        let (path, guard_row) = match fall.path {
+        let (path, _) = match fall.path {
             CondPath::Guard(line) => (CondPathKind::Guard, line),
             CondPath::Else => (CondPathKind::Else, 0),
             CondPath::NoElse => (CondPathKind::NoElse, 0),
@@ -2382,12 +2373,12 @@ fn trim_loop_exit_lanes_and_finalize(
     let (name, locals, routes) = (i.name, i.locals, i.routes);
     let place_ix = p.place_ix;
     let completion = p.completion();
-    let BranchForkInfo { tracked, joins, arm_joins, .. } = bf;
-    let LegIntervals { legs, holes, unobserved_rows, live, live_within, lane_points } = li;
-    let BranchPlanOutput { cells, plan_branches, cover, arm_real } = bpo;
+    let BranchForkInfo { tracked, .. } = bf;
+    let LegIntervals { legs, live, lane_points } = li;
+    let BranchPlanOutput { cells, plan_branches} = bpo;
     let PlaceState {
-        mut boundaries, selections, attachments, unexplained, borrow_receipts,
-        cell_after, checked_loan_cells, join_cells, cell_before, carried,
+        mut boundaries, borrow_receipts,
+        cell_after, cell_before,
         row_occurrences, ..
     } = st;
     // geo7c: scope-end runs before geo7b's loop-exit-start pass, so a
@@ -2458,7 +2449,7 @@ fn trim_loop_exit_lanes_and_finalize(
                         let from = out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max().unwrap_or(sp.from);
                         out.push(LaneSpan { from, ..sp });
                     }
-                    Some(lp) => {  }
+                    Some(_) => {  }
                     None => out.push(sp),
                 }
             }
@@ -2516,7 +2507,7 @@ fn trim_loop_exit_lanes_and_finalize(
         pass.before_latch = Some(Box::new((lp.end, round)));
     }
     span_cells(arena, &mut lanes);
-    PlaceModel { name: name.to_owned(), place_ix,  local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after,   cell_before, legs,    borrow_receipts, boundaries,     live, carried,
+    PlaceModel { name: name.to_owned(), place_ix, locals: locals.clone(), cell_after,   cell_before, legs,    borrow_receipts, boundaries,     live,
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences,  
         alternative_stores: BTreeSet::new(),  left_arms: BTreeSet::new() }
 
@@ -2584,9 +2575,9 @@ fn without_plan(p: &PlaceCtx<'_>, arena: &mut SiteArena) -> PlaceModel {
     apply_targets_completions_loops_and_dead(p, &mut st, arena);
     let li = build_leg_intervals_and_terminals(p, &mut st, arena);
     let locals = p.input.locals;
-    PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(),
+    PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, locals: locals.clone(),
         cell_after: st.cell_after, cell_before: BTreeMap::new(), legs: BTreeMap::new(), borrow_receipts: Vec::new(),
-        boundaries: st.boundaries, live: li.live, carried: BTreeMap::new(),
+        boundaries: st.boundaries, live: li.live,
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: BTreeMap::new(),
         alternative_stores: BTreeSet::new(), left_arms: BTreeSet::new() }
 }
