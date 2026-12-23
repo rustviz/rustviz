@@ -1,0 +1,7 @@
+fn run(a: bool, b: bool, x: String, y: String) {
+    let z = 'out: {
+        if !b { break 'out Some(if b { x } else { y }); }
+        None
+    };
+    drop(z);
+}

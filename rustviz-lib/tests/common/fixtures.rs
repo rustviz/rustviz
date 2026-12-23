@@ -60,8 +60,10 @@ pub fn property_snippets() -> Vec<String> {
 
 /// The programs the drawing checks run on (`drawing.rs`):
 /// `property_snippets` and every other folder of programs a test renders.
+/// `inline/` holds short programs, each once written for one question about
+/// the figure and named after the test that asked it.
 pub fn drawing_snippets() -> Vec<String> {
-    snippets(&["book", "known_bugs", "learner", "shapes", "rv3_issues"])
+    snippets(&["book", "known_bugs", "learner", "shapes", "rv3_issues", "inline"])
 }
 
 fn snippets(dirs: &[&str]) -> Vec<String> {
