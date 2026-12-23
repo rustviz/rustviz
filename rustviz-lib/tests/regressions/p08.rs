@@ -195,4 +195,189 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[ReadOnly("s8", 32, 33), Usable("s8", 38, 40), Usable("s9", 54, 56), Unusable("a", 45, 56), Unusable("b", 45, 56), Usable("p", 45, 56), Notch("q", 56)],
         ..PROGRAM
     },
+    // Each branch of L11 and L38 lends to the same reference, and the lender can't
+    // be used until that reference's last use. On L28 q holds nothing yet, so p.n
+    // can change. On L54 x can change because z gets a new reference on L55.
+    Program {
+        id: "dead_loan_note_sibling_branch_1153",
+        must_contain: &[("s@L12:dot", "borrow"), ("s@L14:dot", "borrow"), ("t@L39:dot", "borrow"), ("t@L41:dot", "borrow"), ("x@L51:dot", "immutabl"), ("y@L55:dot", "borrow")],
+        must_not_contain: &[("s@L12:dot", "moves"), ("p.n@L28:dot", "dropped"), ("x@L54:dot", "dropped")],
+        lines: &[Usable("s", 8, 11), Unusable("s", 15, 16), ReadOnly("p", 30, 31), Unusable("t", 43, 44), ReadOnly("x", 56, 57), ReadOnly("y", 56, 57), Usable("x", 57, 58), Usable("p", 31, 32)],
+        ..PROGRAM
+    },
+    // Each write is allowed because the reference that borrowed the value gets a
+    // new one before it is used again, or, in returns, isn't used on that path.
+    // After the branches both lenders stay borrowed until the last use.
+    Program {
+        id: "dead_loan_write_796",
+        must_contain: &[("x@L16:dot", "immutabl"), ("y@L19:dot", "borrow"), ("b@L30:dot", "borrow"), ("e@L45:dot", "borrow"), ("k@L59:dot", "borrow"), ("t@L75:dot", "borrow"), ("w@L77:dot", "borrow"), ("h@L85:dot", "immutabl")],
+        must_not_contain: &[("x@L18:dot", "dropped"), ("v@L76:dot", "moves"), ("m@L58:dot", "moves")],
+        lines: &[ReadOnly("x", 20, 21), ReadOnly("y", 20, 21), Usable("x", 21, 22), Unusable("m", 61, 62), Unusable("k", 61, 62), Usable("m", 62, 63), ReadOnly("w", 78, 79), Usable("h", 87, 88), ReadOnly("h", 90, 91)],
+        ..PROGRAM
+    },
+    // On the path of L13 c isn't used again, so x can change there. a can change on
+    // L29 on every path: r's last use is on L28.
+    Program {
+        id: "dead_loan_write_near_796",
+        must_contain: &[("x@L11:dot", "immutabl"), ("b@L26:dot", "borrow"), ("a@L28:dot", "a"), ("x@L15:dot", "ends")],
+        must_not_contain: &[("x@L13:dot", "dropped"), ("a@L29:dot", "only on the other"), ("x@L13:dot", "moves")],
+        lines: &[ReadOnly("x", 11, 12), Usable("x", 16, 18), ReadOnly("a", 27, 28), Usable("a", 28, 31), ReadOnly("b", 27, 28)],
+        ..PROGRAM
+    },
+    // (The page leaves three lines out, so its L15 is `consume(s)` in the innermost
+    // `if`.) s moves on two of the four paths and is only borrowed on the others,
+    // so it can't be used after the branches.
+    Program {
+        id: "deep_nested_if",
+        must_contain: &[("s@L15:dot", "move"), ("s@L17:dot", "borrow"), ("s@L20:dot", "borrow"), ("s@L23:dot", "move"), ("s@L25:dot", "drop")],
+        must_not_contain: &[("s@L17:dot", "moves"), ("s@L20:dot", "moves"), ("c1@L12:dot", "moves")],
+        lines: &[Usable("s", 8, 12), Unusable("s", 24, 25), Usable("c1", 9, 25), Usable("c2", 10, 12), Usable("c3", 11, 12)],
+        ..PROGRAM
+    },
+    // `let x;` gives x no value; `x = 5` is its first one. x is an i32, so `y = x`
+    // copies it and x stays usable. Nothing is dropped.
+    Program {
+        id: "deferred_init_copy",
+        must_contain: &[("x@L9:dot", "to y")],
+        must_not_contain: &[("x@L9:dot", "moves"), ("x@L7:dot", "dropped"), ("x@L11:dot", "dropped")],
+        lines: &[Usable("x", 7, 11), Usable("y", 9, 11), NoNotch("x", 11)],
+        ..PROGRAM
+    },
+    // Each branch gives s its first value, so nothing is dropped there. s can be
+    // used after the branches, and its String is dropped at the end.
+    Program {
+        id: "deferred_init_if_else",
+        must_contain: &[("s@L9:dot", "String"), ("s@L11:dot", "String"), ("s@L13:dot", "borrow"), ("s@L14:dot", "dropped")],
+        must_not_contain: &[("s@L9:dot", "dropped"), ("s@L11:dot", "dropped"), ("s@L13:dot", "moves")],
+        lines: &[Usable("s", 12, 14), NoNotch("s", 9), NoNotch("s", 11), Notch("s", 14), Usable("c", 6, 14)],
+        ..PROGRAM
+    },
+    // The body of a loop may not run, so s, t and n may have no value after it. On
+    // L23 an old String of t is dropped only if there is one. n is an i32.
+    Program {
+        id: "deferred_init_loop",
+        must_contain: &[("s@L11:dot", "String"), ("s@L32:dot", "drop"), ("t@L23:dot", "drop"), ("t@L32:dot", "dropped")],
+        must_not_contain: &[("t@L23:dot", "The old one is dropped"), ("n@L28:dot", "dropped"), ("n@L32:dot", "dropped")],
+        lines: &[Usable("s", 11, 13), Unusable("s", 13, 31), Unusable("t", 22, 23), Usable("t", 23, 32), Unusable("n", 30, 31), Notch("t", 32)],
+        ..PROGRAM
+    },
+    // The `break` on L13 leaves the loop before s has a value, so s may have none
+    // after it. t always has one after its loop: its `break` comes after L26.
+    Program {
+        id: "deferred_init_loop_break",
+        must_contain: &[("s@L18:dot", "String"), ("s@L31:dot", "dropped"), ("t@L26:dot", "String"), ("t@L31:dot", "dropped")],
+        must_not_contain: &[("s@L18:dot", "The old one is dropped"), ("t@L26:dot", "dropped"), ("t@L30:dot", "moves")],
+        lines: &[Unusable("s", 17, 18), Usable("s", 18, 31), Usable("t", 29, 31), Notch("s", 31), Notch("t", 31), Usable("m", 21, 31)],
+        ..PROGRAM
+    },
+    // Each arm gives s its first value, so nothing is dropped there. s can be used
+    // after the match, and its String is dropped at the end.
+    Program {
+        id: "deferred_init_match",
+        must_contain: &[("s@L8:dot", "String"), ("s@L11:dot", "String"), ("s@L14:dot", "String"), ("s@L18:dot", "dropped")],
+        must_not_contain: &[("s@L8:dot", "dropped"), ("s@L11:dot", "dropped"), ("s@L14:dot", "dropped")],
+        lines: &[Usable("s", 16, 18), Notch("s", 18), NoNotch("s", 11), Usable("n", 4, 18)],
+        ..PROGRAM
+    },
+    // s has a value on L16 only if c was true, so an old String is dropped there
+    // only then. t has one at the end only if the 0 arm ran. n is an i32.
+    Program {
+        id: "deferred_init_maybe",
+        must_contain: &[("s@L16:dot", "drop"), ("s@L35:dot", "dropped"), ("t@L30:dot", "String"), ("t@L35:dot", "drop")],
+        must_not_contain: &[("s@L16:dot", "The old one is dropped"), ("n@L24:dot", "dropped"), ("n@L35:dot", "dropped")],
+        lines: &[Unusable("s", 15, 16), Usable("s", 16, 29), Usable("s", 33, 35), Unusable("n", 23, 24), Usable("n", 24, 35), Unusable("t", 33, 35), Usable("k", 27, 35), Notch("s", 35)],
+        ..PROGRAM
+    },
+    // A loop or an `if` may have given each variable a value before the branches,
+    // and the branches may give it a new one: an old String is dropped only if
+    // there is one. After L72 and L88 the variable surely has a value.
+    Program {
+        id: "deferred_init_maybe_held_1036",
+        must_contain: &[("s@L21:dot", "drop"), ("t@L32:dot", "drop"), ("u@L48:dot", "drop"), ("v@L60:dot", "drop"), ("w@L72:dot", "drop"), ("w@L74:dot", "dropped"), ("q@L90:dot", "dropped")],
+        must_not_contain: &[("s@L17:dot", "The old one is dropped"), ("w@L72:dot", "The old one is dropped")],
+        lines: &[Unusable("s", 15, 16), Unusable("s", 20, 21), Unusable("t", 31, 32), Unusable("u", 47, 48), Unusable("v", 59, 60), Unusable("w", 71, 72), Usable("w", 72, 74), Usable("q", 88, 90), Notch("w", 74), Notch("q", 90)],
+        ..PROGRAM
+    },
+    // s gets a value only when c is true, so it can't be used after the branches,
+    // and its String is dropped at the end only then. s is never moved.
+    Program {
+        id: "deferred_init_one_branch",
+        must_contain: &[("s@L10:dot", "String"), ("s@L11:dot", "borrow"), ("s@L15:dot", "drop")],
+        must_not_contain: &[("s@L10:dot", "dropped"), ("s@L15:dot", "moved"), ("c@L9:dot", "moves")],
+        absent_marks: &["unused@"],
+        lines: &[Usable("s", 10, 12), Unusable("s", 14, 15), Usable("c", 6, 15), NoNotch("s", 10)],
+        ..PROGRAM
+    },
+    // `let s;` gives s no value. L7 gives it its first one, so nothing is dropped
+    // there. The String is dropped at the end.
+    Program {
+        id: "deferred_init_string",
+        must_contain: &[("s@L7:dot", "String"), ("s@L8:dot", "borrow"), ("s@L9:dot", "dropped")],
+        must_not_contain: &[("s@L7:dot", "dropped"), ("s@L8:dot", "moves")],
+        lines: &[Usable("s", 7, 9), NoNotch("s", 7), Notch("s", 9)],
+        ..PROGRAM
+    },
+    // s is moved into drop in the only branch that gives it a value, so nothing is
+    // left to drop at the end. t is dropped at the end only if the 1 arm ran.
+    Program {
+        id: "deferred_init_then_moved",
+        must_contain: &[("s@L11:dot", "move"), ("t@L21:dot", "move"), ("t@L25:dot", "borrow"), ("t@L30:dot", "drop")],
+        must_not_contain: &[("s@L30:dot", "String is dropped"), ("s@L30:dot", "resource is dropped"), ("t@L25:dot", "moves")],
+        lines: &[Usable("s", 10, 11), Unusable("s", 14, 30), Unusable("t", 28, 30), NoNotch("s", 30), Usable("k", 16, 30)],
+        ..PROGRAM
+    },
+    // L9, L17 and L19 give s and t their first values, so nothing is dropped
+    // there. L11 and L22 drop the old Strings.
+    Program {
+        id: "deferred_init_then_reassign",
+        must_contain: &[("s@L11:dot", "drop"), ("t@L22:dot", "drop"), ("s@L24:dot", "dropped"), ("t@L24:dot", "dropped")],
+        must_not_contain: &[("s@L9:dot", "dropped"), ("t@L17:dot", "dropped"), ("t@L19:dot", "dropped")],
+        lines: &[Usable("s", 9, 24), Usable("t", 20, 24), NoNotch("s", 9), Notch("s", 11), Notch("t", 22), Notch("s", 24), Notch("t", 24)],
+        ..PROGRAM
+    },
+    // s has a value on L14 only if a was true. L15 and L18 drop an old String only
+    // if there is one. From L18 on s surely has a value.
+    Program {
+        id: "deferred_init_two_ifs",
+        must_contain: &[("s@L15:dot", "drop"), ("s@L18:dot", "drop"), ("s@L20:dot", "dropped")],
+        must_not_contain: &[("s@L11:dot", "dropped"), ("s@L15:dot", "The old one is dropped"), ("s@L18:dot", "The old one is dropped")],
+        lines: &[Unusable("s", 13, 14), Unusable("s", 17, 18), Usable("s", 18, 20), Notch("s", 20), Usable("a", 7, 20)],
+        ..PROGRAM
+    },
+    // `*r = y` and `*r = *w` copy 5 into x through r. x is lent mutably to r until
+    // r's last use on L8. y is only borrowed and copied. Nothing is dropped.
+    Program {
+        id: "deref_assign_copy",
+        must_contain: &[("x@L5:dot", " mutabl"), ("y@L6:dot", "to *r"), ("x@L8:dot", "ends")],
+        must_not_contain: &[("y@L6:dot", "moves"), ("r@L6:dot", "dropped"), ("x@L10:dot", "dropped")],
+        lines: &[Usable("x", 2, 5), Unusable("x", 5, 8), Usable("x", 8, 10), Usable("r", 5, 8), ReadOnly("y", 4, 7), ReadOnly("w", 4, 7)],
+        ..PROGRAM
+    },
+    // `*r = y` copies y, an i32. t, u and q2 move into *ra, *b and *rq, so they
+    // can't be used after that. Nothing needs a drop when a Q is replaced.
+    Program {
+        id: "deref_assign_wording",
+        must_contain: &[("y@L15:dot", "to *r"), ("t@L25:dot", "move"), ("u@L28:dot", "move"), ("q2@L32:dot", "move"), ("x@L21:dot", "ends")],
+        must_not_contain: &[("y@L15:dot", "moves"), ("t@L25:dot", "copied"), ("rq@L32:dot", "dropped")],
+        lines: &[Unusable("x", 14, 21), Usable("x", 21, 34), Unusable("a", 24, 25), Usable("a", 25, 34), Unusable("t", 25, 34), Unusable("u", 28, 34), Unusable("q", 31, 32), Unusable("q2", 32, 34), Usable("b", 26, 34)],
+        ..PROGRAM
+    },
+    // y is lent mutably to x until x's last use on L5. `*x = 8` changes y, and z
+    // gets a copy of it. Nothing is moved or dropped.
+    Program {
+        id: "deref_basic",
+        must_contain: &[("y@L3:dot", " mutabl"), ("y@L5:dot", "ends")],
+        must_not_contain: &[("x@L5:dot", "moves"), ("x@L4:dot", "dropped"), ("y@L6:dot", "dropped")],
+        lines: &[Usable("y", 2, 3), Unusable("y", 3, 5), Usable("y", 5, 6), Usable("x", 3, 5), Usable("z", 5, 6)],
+        ..PROGRAM
+    },
+    // `&s` where a &str is wanted, and `&v` where a slice is wanted, borrow s and
+    // v. Each stays borrowed until the last use of what holds the borrow.
+    Program {
+        id: "deref_coercion_holders",
+        must_contain: &[("s@L12:dot", "borrow"), ("v@L12:dot", "borrow"), ("s@L13:dot", "ends"), ("v@L13:dot", "ends"), ("s@L19:dot", "ends"), ("s@L26:dot", "ends"), ("v@L26:dot", "ends"), ("s@L32:dot", "ends")],
+        must_not_contain: &[("s@L12:dot", "moves"), ("v@L25:dot", " mutabl"), ("v@L13:dot", "dropped")],
+        lines: &[ReadOnly("s", 12, 13), ReadOnly("v", 12, 13), ReadOnly("s", 18, 19), ReadOnly("s", 25, 26), ReadOnly("v", 25, 26), Unusable("s", 31, 32), Usable("s", 32, 34)],
+        ..PROGRAM
+    },
 ];
