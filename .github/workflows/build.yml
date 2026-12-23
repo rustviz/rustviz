@@ -101,38 +101,30 @@ jobs:
       - name: cargo build -p rustviz
         run: cargo build -p rustviz --locked
 
-      # The rustc oracle compiles probe programs; its verdicts are cached
-      # by source + toolchain hash, so keep the cache between runs.
-      - name: Cache the fact oracle's rustc verdicts
-        if: runner.os == 'Linux'
-        uses: actions/cache@v5
-        with:
-          path: target/tmp/rv-oracle-cache
-          key: rv-fact-oracle-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: rv-fact-oracle-${{ hashFiles('rust-toolchain.toml') }}-
-
       - name: cargo test (workspace minus rustviz)
         env:
-          # Corpus tests use the in-process plugin path (faster than
+          # The tests use the in-process plugin path (faster than
           # spinning up a fresh runner container per case, and we're
           # not testing sandboxing here). The plugin itself was
           # installed by xtask setup.
           RV_RUNNER: local
-          # RustViz 3: rustc checks the fact layer's states over the whole
-          # corpus (`corpus_facts_oracle_holds`), on the renders the other
-          # corpus tests make anyway. Linux only: once is enough.
-          RV3_ORACLE: ${{ runner.os == 'Linux' && '1' || '' }}
           # RustViz 3: the issue cases (rv3_issues.rs) fail on a case that
           # fails without `xfail` or passes with one.
           RV3_ISSUES_STRICT: '1'
-        # --no-fail-fast: a failing test binary (e.g. corpus) must not hide
-        # the others (shapes, render_budget, rv3_issues) (D80).
+        # --no-fail-fast: a failing test binary (e.g. pages) must not hide
+        # the others (book, learner, rv3_issues) (D80).
         run: cargo test --workspace --exclude rustviz --locked --no-fail-fast
 
       - name: cargo test -p rustviz
         env:
           RV_RUNNER: local
         run: cargo test -p rustviz --locked --no-fail-fast
+
+      # rustc is the judge: every sentence of the Book's pages is confirmed,
+      # contradicted, or left undecided (scripts/text_truth.py).
+      - name: Ask rustc whether the texts are true
+        if: runner.os == 'Linux'
+        run: python3 scripts/text_truth.py rustviz-plugin/tests/book/*.rs
 
       - name: Frontend unit tests (link codec, telemetry client)
         # `cargo xtask setup` ran `npm install`, so tsx is available.

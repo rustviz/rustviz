@@ -161,6 +161,14 @@ programs the plugin failed on: [
                         "lone-dots\tdot-without-line\t/w/p1\ts@L5:dot:note\ts@L5:dot:note at (1.0, 2.0)\n")
             self.assertEqual(list(progen.read_findings(path)), [("/w/p1", "dot-without-line", "s@L5:dot:note at (1.0, 2.0)")])
 
+    def test_read_page_findings(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("page\t/w/p1\t\tdoes not draw\nline\t/w/p2\ts@L5-6:line\tdrawn not usable, the text says it is free\n")
+            self.assertEqual(list(progen.read_page_findings(path)),
+                             [("/w/p2", "text-line", "s@L5-6:line: drawn not usable, the text says it is free")])
+
     def test_signatures(self):
         types = {"r": "RS", "s": "S", "s2": "S", "w": "P"}
         sig = progen.signature
