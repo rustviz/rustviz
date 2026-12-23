@@ -1003,4 +1003,12 @@ pub const PROGRAMS: &[Program] = &[
         absent_marks: &["seat@L8-8"],
         ..PROGRAM
     },
+    // The closure gives its String to ok_or_else; the `?` leaves the function.
+    // Each has an arrow, and the one of the `?` is the function's.
+    Program {
+        id: "try_beside_closure",
+        says: &[("String::from>caller@L2:arrow", Anything), ("return>caller@L2:arrow", Anything), ("return>caller@L3:arrow:return#2", Anything)],
+        must_contain: &[("return>caller@L2:arrow", "The caller gets a Result")],
+        ..PROGRAM
+    },
 ];
