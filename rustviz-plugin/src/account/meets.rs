@@ -94,7 +94,12 @@ impl Account<'_, '_> {
             let what = self.column_as(p, self.told(column));
             let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
             // (A `continue` or `return` leaves the scope; the other paths stay in it.)
-            let when = m.without.contains(&Without::PathEnds).then(|| Case("On this path, ".into()));
+            // Which path: by the test on this row, if it has one (a `?`).
+            let when = m.without.contains(&Without::PathEnds).then(|| {
+                let at = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None)));
+                let named = at.filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
+                Case(named.unwrap_or_else(|| "On this path, ".into()))
+            });
             return Some(vec![Sentence { when, claim }]);
         }
         if !m.events.is_empty() { return None; }
