@@ -143,7 +143,10 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         if n.attribute("data-rv-kind") == Some("header") { for what in name_against(id, said, n.attribute("data-tooltip-text").unwrap_or("")) { found("name", id, what); } }
         let nothing = facts::kinds(said).iter().any(|k| k == "ItMovedOut" || k == "NothingLeft");
         // (Filled: dropped on every way that comes there; hollow: on some.)
-        let (drops, may) = (facts::holds(said, &Fact::Drops("")), facts::holds(said, &Fact::MayDrop("")));
+        let drops = facts::holds(said, &Fact::Drops(""));
+        // (An emptied Box is freed on one way: its text says what is left.)
+        let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
+            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "WayNeverRuns"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
         if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
         if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }

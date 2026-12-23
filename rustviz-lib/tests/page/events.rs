@@ -71,6 +71,8 @@ struct Drop {
     /// What is surely there to be dropped, whichever way came: the column's
     /// own value, or a part of it that is left.
     left: Option<Place>,
+    /// The column's own part of it, if it has anything a drop could find.
+    own: Option<Place>,
 }
 
 /// The drops of a column's places, or of parts of them.
@@ -92,7 +94,8 @@ fn drops(p: &Program, hash: u64) -> Vec<Drop> {
             let mut parts = d.glue.iter().filter(|g| part.has(g) && !d.glue.iter().any(|h| h != *g && g.has(h)));
             let left = if !own || !d.glue.iter().any(|g| part.has(g)) { None } else if here.iter().eq([&Has::All]) { Some(part.clone()) }
                 else { parts.find(|g| !body.is_empty(g, l) && ways(g).is_some_and(|w| w.iter().eq([&Has::All]))).cloned() };
-            out.push(Drop { at: l, ways: here, left });
+            let own = (own && d.glue.iter().any(|g| part.has(g))).then(|| part.clone());
+            out.push(Drop { at: l, ways: here, left, own });
         }
     }
     out
@@ -148,12 +151,37 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
     out
 }
 
-/// What the ways bring to the drops a dot stands for. (None: it stands for
-/// none that is known, or for one of a part.)
-fn brought(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<Has>)> {
-    let drops = drops(p, hash);
-    drop_dots(p, hash).into_iter().map(|(d, t, at)| (d, t, drops.iter().filter(|x| at.contains(&x.at)).flat_map(|x| x.ways.iter().copied()).collect())).collect()
+/// The drops of a dot of which some way brings something and some nothing, and
+/// the triangle the dot has. (Several exits can share one drop: what the ways
+/// of the dot's own row bring counts.)
+fn doubtful(p: &Program) -> Vec<(&super::read::Dot, Triangle, Drop)> {
+    let mut out = Vec::new();
+    for (hash, _, body) in p.columns() {
+        let ends: BTreeSet<At> = drops(p, hash).iter().map(|d| d.at).collect();
+        for x in drops(p, hash) {
+            let Some(own) = &x.own else { continue };
+            if !x.ways.contains(&Has::All) || !x.ways.contains(&Has::Nothing) || body.line(x.at).is_none() { continue }
+            let track = Track { body, places: vec![p.follow(body, own)] };
+            for (d, t, at) in drop_dots(p, hash) {
+                let row = d.said.line;
+                let one = |has: &[Has]| body.always(row, x.at, |a, b| { let w = track.at(Point::Edge(a, b)); !w.is_empty() && w.iter().all(|h| has.contains(h)) }, &ends);
+                if at.contains(&x.at) && body.line(x.at) == Some(row) && !one(&[Has::All, Has::Part]) && !one(&[Has::Nothing, Has::Emptied]) { out.push((d, t, Drop { at: x.at, ways: x.ways.clone(), left: None, own: None })); }
+            }
+        }
+    }
+    out
 }
+
+fn triangle_too_sure(p: &Program) -> Vec<Found> {
+    doubtful(p).into_iter().filter(|x| x.1 == Triangle::Filled).map(|(d, _, x)| found(&d.said.id, format!("the ways bring {:?}: {}", x.ways, p.text(d.said.line)))).collect()
+}
+
+fn maybe_unsaid(p: &Program) -> Vec<Found> {
+    doubtful(p).into_iter().filter(|x| x.1 == Triangle::None).map(|(d, _, x)| found(&d.said.id, format!("the ways bring {:?}: {}", x.ways, p.text(d.said.line)))).collect()
+}
+
+/// The hollow triangles, and that they are right.
+pub fn unsure(p: &Program) -> BTreeSet<String> { doubtful(p).into_iter().filter(|x| x.1 == Triangle::Hollow).map(|x| x.0.said.id.clone()).collect() }
 
 /// Pairs of dots on one lane whose events exclude each other: one run has the
 /// one or the other, or on several passes of a loop either first.
@@ -223,21 +251,6 @@ impl Ways {
         let none = BTreeSet::new();
         both.contains(&a) || both.contains(&b) || self.leads(a, b, &both) || self.leads(b, a, &both) || self.leads(a, b, &none) && !self.leads(b, a, &none)
     }
-}
-
-/// The dots to which some ways bring a value to drop, and others nothing.
-pub fn unsure(p: &Program) -> BTreeSet<String> {
-    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, _, ways)| ways.contains(&Has::All) && ways.first().is_some_and(|w| *w <= Has::Emptied)).map(|(d, ..)| d.said.id.clone()).collect()
-}
-
-fn triangle_too_sure(p: &Program) -> Vec<Found> {
-    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, t, ways)| *t == Triangle::Filled && ways.first().is_some_and(|w| *w <= Has::Emptied))
-        .map(|(d, _, ways)| found(&d.said.id, format!("the ways bring {ways:?}: {}", p.text(d.said.line)))).collect()
-}
-
-fn maybe_unsaid(p: &Program) -> Vec<Found> {
-    p.columns().flat_map(|(hash, ..)| brought(p, hash)).filter(|(_, t, ways)| *t == Triangle::None && ways.contains(&Has::All))
-        .map(|(d, _, ways)| found(&d.said.id, format!("the ways bring {ways:?}: {}", p.text(d.said.line)))).collect()
 }
 
 /// The columns whose value, or a loan of it, an assignment at `l` puts into

@@ -1079,13 +1079,9 @@ fn compute_column_layout<'a>(
             if let Some((prev_x, prev_half)) = prev_label {
                 // A struct box ends after the previous column or starts
                 // at this one: leave room for the box padding too.
-                let mut needed = prev_half + label_half + LABEL_GAP;
-                if owner != -1 && !extends_open_struct {
-                    needed += BOX_PAD;
-                }
-                if starts_struct {
-                    needed += BOX_PAD;
-                }
+                let right = if owner != -1 && !extends_open_struct { box_right(prev_half) } else { prev_half };
+                let left = if starts_struct { box_left(label_half) } else { label_half };
+                let needed = right + left + LABEL_GAP;
                 if x - prev_x < needed {
                     x = prev_x + needed;
                 }
@@ -3906,6 +3902,11 @@ fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64
     arrows.end_ys.get(&(id, *hash)).copied().unwrap_or_else(|| get_y_axis_pos(line))
 }
 
+/// How far a struct's box reaches beyond its first and its last column, whose
+/// labels are half this wide.
+fn box_left(half: i64) -> i64 { cmp::max(20, half + BOX_PAD) }
+fn box_right(half: i64) -> i64 { cmp::max(40, half + BOX_PAD) }
+
 fn render_struct_box(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     structs_info: &StructsInfo,
@@ -3931,8 +3932,8 @@ fn render_struct_box(
         // Fixed padding around the end columns, or the end labels'
         // extent plus BOX_PAD if that is wider (#477). Labels between
         // the two ends lie between the end columns, so they fit.
-        let left = cmp::min(owner_x - 20, owner_x - owner_half - BOX_PAD);
-        let right = cmp::max(last_x + 40, last_x + last_half + BOX_PAD);
+        let left = owner_x - box_left(*owner_half);
+        let right = last_x + box_right(*last_half);
         let box_data = BoxData {
             name: owner_hash,
             hash: 0,

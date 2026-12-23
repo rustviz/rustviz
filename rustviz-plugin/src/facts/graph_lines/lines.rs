@@ -291,8 +291,9 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Ev
 
 /// R7: which pieces show. A state with a value always; one with none only
 /// from a fork on, and only if it meets a path with a value and the place may
-/// have one after that, or gets a new one before.
-fn shown(pieces: &[Piece]) -> Vec<bool> {
+/// have one after that (or is dropped there if it has: `in_doubt`), or gets a
+/// new one before.
+fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let has = |p: &Piece| value(&p.state);
     let from = |n: usize| pieces.iter().filter(move |q| q.from == n);
     let to = |n: usize| pieces.iter().filter(move |q| q.to == n);
@@ -301,7 +302,7 @@ fn shown(pieces: &[Piece]) -> Vec<bool> {
         let (mut done, mut work, mut meets) = (BTreeSet::new(), vec![p.to], false);
         while let Some(n) = work.pop() {
             if !done.insert(n) { continue; }
-            if to(n).any(has) { meets |= from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
+            if to(n).any(has) { meets |= in_doubt(n) || from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
             work.extend(from(n).filter(|q| !has(q)).map(|q| q.to));
         }
         let (mut done, mut work, mut leaves) = (BTreeSet::new(), vec![p.from], false);
@@ -492,7 +493,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
     quiet_ends(&mut pieces, &at, &events, &goes);
     share(&mut pieces, start, &at, &events);
-    let show = shown(&pieces);
+    let show = shown(&pieces, &|n| c.needs_drop && marks.get(&n).is_some_and(|m| m.contains("drop-if")));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A fork of which only one way shows is none.)
     share(&mut kept, usize::MAX, &at, &events);

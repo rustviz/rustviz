@@ -200,7 +200,7 @@ pub const DAMAGES: &[Damage] = &[
         |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" data-rv-event=", " data-rv-events="))) },
     Damage { rule: "colour-missing", what: "a column has a number without a colour", hurt: |p| p.page.headers.iter().map(|h| hurt(move |r| edit(&mut r.timeline, &h.said.id, |e| attribute(e, "data-hash", |_| "999".into())))).collect() },
     Damage { rule: "colour-fixed", what: "a dot is always red", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replacen(" data-hash=", " fill=\"#ff0000\" data-hash=", 1))) },
-    Damage { rule: "size-negative", what: "a dot of a size below nothing", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" r=\"5\"", " r=\"-5\""))) },
+    Damage { rule: "size-negative", what: "a dot of a size below nothing", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" r=\"5\"", " r=\"-5\"").replace(" r=\"6\"", " r=\"-6\""))) },
     Damage { rule: "texts-withheld", what: "the texts of the code panel couldn't be checked", hurt: |_| vec![hurt(move |r| r.warnings.push("This figure isn't complete: the explanations are missing (code panel: could not check 1 mark). Please".into()))] },
     Damage { rule: "inner-name", what: "a text says `Anonymous resource`", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| attribute(e, "data-tooltip-text", |t| format!("{t} Anonymous resource")))) },
     Damage { rule: "mark-unlisted", what: "a dot, a line or an arrow is drawn that no list has", hurt: |p| p.page.dots.iter().take(1).map(|d| &d.said).chain(p.page.strokes.iter().take(1).map(|s| &s.said)).chain(p.page.arrows.iter().take(1).map(|a| &a.said))

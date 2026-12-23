@@ -222,7 +222,12 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
                     for p in &mut out[n..] { if p.0 == OTHER { *p = (0, false); } }
                 }
             }
-            _ if ty.is_box() => self.parts_of(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
+            _ if ty.is_box() => {
+                self.parts_of(&with(EndProjection::Deref), ty.boxed_ty(), bits, out);
+                // (Whatever it holds, the Box itself is dropped, unless something
+                // moved out of it: an emptied one is only freed.)
+                if out[n..].iter().all(|p| p.0 & GONE == 0) { out.push((own.0, true)); }
+            }
             TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts_of(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
             TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },
             TyKind::Closure(_, args) => for (f, t) in args.as_closure().upvar_tys().iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },
