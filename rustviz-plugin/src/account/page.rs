@@ -4,7 +4,7 @@
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
-use super::claim::{print, Claim, Drops, Sentence, Text};
+use super::claim::{print, Claim, Drops, How, Name, Sentence, Text};
 use super::say::{Rel, Said, When};
 use super::ways::{Case, Spot};
 use crate::facts::{Fact, SegmentPoint};
@@ -34,8 +34,30 @@ impl Account<'_, '_> {
         for (e, s) in items {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
+        // A borrow that ends on every way over the row, on each for its own
+        // reason, ends once.
+        for i in 0..groups.len() {
+            let Some((Said::End { how, of, when: When::Every, .. }, _)) = groups.get(i) else { continue };
+            let (how, of) = (*how, of.clone());
+            let same = |s: &Said| matches!(s, Said::End { how: h, of: o, when: When::Every, .. } if *h == how && *o == of);
+            if groups.iter().filter(|g| same(&g.0)).count() < 2 { continue; }
+            // (Of one loan, and no way has two of its ends.)
+            let loans: std::collections::BTreeSet<usize> = groups.iter().filter(|g| same(&g.0)).flat_map(|g| &g.1).filter_map(|e| match e.ev.fact { Fact::BorrowEnd { loan, .. } => Some(loan), _ => None }).collect();
+            if loans.len() != 1 || groups.iter().filter(|g| same(&g.0)).any(|g| self.heading(&g.1, line).as_deref() == Some("")) { continue; }
+            let all: Vec<&Event<'_>> = groups.iter().filter(|g| same(&g.0)).flat_map(|g| g.1.iter().copied()).collect();
+            if self.heading(&all, line).as_deref() != Some("") { continue; }
+            let whys: Vec<_> = groups.iter().filter(|g| same(&g.0)).map(|g| match &g.0 { Said::End { why, .. } => why.clone(), _ => None }).collect();
+            let why = whys[0].clone().filter(|w| whys.iter().all(|o| o.as_ref() == Some(w)));
+            groups[i] = (Said::End { why, how, of: of.clone(), still: vec![], when: When::Every }, all);
+            let mut n = 0;
+            groups.retain(|g| { n += 1; n <= i + 1 || !same(&g.0) });
+        }
         let mut told: Vec<(String, Said)> = vec![];
         for (s, es) in groups {
+            if es.iter().all(|e| self.never_comes(e)) {
+                if !told.iter().any(|t| t.1 == Claim::WayNeverRuns.into()) { told.push((String::new(), Claim::WayNeverRuns.into())); }
+                continue;
+            }
             let Some(mut head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
@@ -56,6 +78,9 @@ impl Account<'_, '_> {
             }
             told.push((head, s));
         }
+        // (Two borrows of one place that end together: the reason says it for both.)
+        let reasons: Vec<(String, How, Vec<Name>)> = told.iter().filter_map(|(h, s)| match s { Said::End { why: Some(_), how, of, .. } => Some((h.clone(), *how, of.clone())), _ => None }).collect();
+        told.retain(|(h, s)| !matches!(s, Said::End { why: None, how, of, .. } if reasons.iter().any(|r| r.0 == *h && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
         let mut out: Text = told.into_iter().flat_map(|(head, s)| {
             let when = (!head.is_empty()).then_some(Case(head));
             s.claims().into_iter().map(move |claim| {
@@ -299,7 +324,8 @@ impl<'a> Account<'a, '_> {
                 // (Behind a test: the way that goes by this line's rows.)
                 let ways = crate::facts::graph::executable(self.body, l.block);
                 let by = |r: &usize, b: &rustc_middle::mir::BasicBlock| self.points.get(r).into_iter().flatten().any(|p| self.goes_on((l, Some(*b)), *p, &backs));
-                (l, (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).or(ways.first()).copied())
+                let ends_by = |b: &rustc_middle::mir::BasicBlock| ends.iter().any(|e| self.goes_on((l, Some(*b)), *e, &backs));
+                (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
             }
         };
         let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
@@ -409,6 +435,12 @@ impl Account<'_, '_> {
         }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }
         let name = known.map_or(self.told(column), |c| c.name.as_str());
+        // (It has its value on every way that runs, and rustc refuses it all the
+        // same: that is what the line shows.)
+        if m.state.is_some_and(|s| s.shows == Shows::NoValue) && p.projection.is_empty() && self.let_ends(p.local).is_none_or(|r| r <= line)
+            && at.is_some_and(|s| matches!(self.content(p, s, line), Some(super::ways::Told::One(super::ways::Content::Has)))) {
+            return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
+        }
         let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
         if let Some(when) = self.of_its_way(m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };

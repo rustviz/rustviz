@@ -553,11 +553,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (`x += 1` reads and writes x: the write tells it.)
                 if self.events.iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return None; }
                 let what = self.place(place, path, at);
+                if let into @ (Goal::Closure(_) | Goal::ClosureFor(_) | Goal::ClosureForCaller) = self.goes(e, to, &what) { return Some(Claim::CopiedIntoClosure { what, to: into }.into()); }
                 vec![match self.target(e, to) {
                     Some(t) if to != "<return>" => Claim::CopiedTo { what, to: t, into: call(to).is_some() || self.into_call(at).is_some() },
                     Some(_) if place.is_some_and(|p| self.is_ref(p)) => Claim::CopiedToCallerBorrowed { what },
                     Some(_) => Claim::CopiedToCaller { what },
-                    None if self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)))) => Claim::CopiedIntoNew { what },
+                    None if self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)))) || self.wrapped(at) => Claim::CopiedIntoNew { what, noun: self.wrap(at) },
                     None if self.events.iter().any(|i| i.row == e.row && matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place == e.ev.place) => Claim::Reads { what, only: false, also: true },
                     None => Claim::Reads { what, only: true, also: false },
                 }]
@@ -650,6 +651,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     }],
                 }
             }
+            // (A call that never comes back ends no scope: nothing of it is dropped here.)
+            Fact::ScopeEnd { .. } if matches!(self.body[at.block].terminator().kind, rustc_middle::mir::TerminatorKind::Call { target: None, .. }) && at == self.body.terminator_loc(at.block) => return None,
             Fact::ScopeEnd { path, .. } => {
                 let p = place?;
                 let what = self.place(Some(p), path, at);
@@ -751,9 +754,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if twins.is_empty() { return self.shown(column); }
         let Some(line) = self.line(at) else { return self.shown(column) };
         let rest = column.find(['.', '[']).map_or("", |i| &column[i..]);
-        // (Two on one line: the page's own labels tell them apart.)
-        let name = if twins.contains(&at) { self.column_name(l).map_or(own, str::to_owned) } else { own };
-        format!("{name}{rest} from L{line}")
+        if !twins.contains(&at) { return format!("{own}{rest} from L{line}"); }
+        // Several on one line: which of them, in the order they stand there.
+        let place = |l: &rustc_middle::mir::Local| self.declared.get(l).map(|id| self.tcx.hir_span(*id).lo());
+        let before = self.declared.keys().filter(|o| **o != l && self.declared_on(**o) == Some(at) && self.facts.bindings.locals.get(*o).is_some_and(|n| base(n) == own) && place(o) < place(&l)).count();
+        let which = ["first", "second", "third", "fourth"].get(before).copied().unwrap_or("last");
+        if rest.is_empty() { format!("the {which} {own} from L{line}") } else { format!("{own}{rest} of the {which} {own} from L{line}") }
     }
     fn declared_on(&self, l: rustc_middle::mir::Local) -> Option<usize> {
         use crate::row_space::RowOf;
@@ -896,6 +902,31 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         None
     }
+    /// What is built from the value: "tuple", "Option".
+    fn wrap(&self, at: Location) -> Option<String> {
+        use rustc_middle::mir::{Rvalue, StatementKind};
+        let (mut b, mut i) = (at.block, at.statement_index);
+        let mut mine: Option<rustc_middle::mir::Local> = None;
+        for _ in 0..20 {
+            for (n, s) in self.body[b].statements.iter().enumerate().skip(i) {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let here = b == at.block && n == at.statement_index;
+                match &a.1 {
+                    Rvalue::Aggregate(k, ops) if here || ops.iter().any(|o| o.place().is_some_and(|p| Some(p.local) == mine)) => return match &**k {
+                        rustc_middle::mir::AggregateKind::Tuple => Some("tuple".into()),
+                        rustc_middle::mir::AggregateKind::Array(_) => Some("array".into()),
+                        rustc_middle::mir::AggregateKind::Adt(d, ..) => { let n = self.tcx.item_name(*d).to_string(); Some(if n.starts_with("Range") { "range".into() } else { n }) }
+                        _ => None,
+                    },
+                    Rvalue::Use(o, ..) if here || o.place().is_some_and(|p| Some(p.local) == mine) => mine = Some(a.0.local),
+                    _ => {}
+                }
+            }
+            let [next] = crate::facts::graph::executable(self.body, b)[..] else { return None };
+            (b, i) = (next, 0);
+        }
+        None
+    }
     /// The value goes into a tuple, struct or variant before the call.
     fn wrapped(&self, at: Location) -> bool {
         use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
@@ -952,10 +983,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let Some(v) = named.map(|p| p.local).filter(|v| first.contains(v)).or(first.first().copied()) else { return self.given_to(l) };
         named.into_iter().chain(&l.direct_holders).chain(&l.via_call).find(|p| p.local == v).cloned().or(Some(PlaceId::local(v)))
     }
-    /// The variable that the borrow is assigned to, read later or not.
+    /// The variable that the borrow is assigned to and that nobody reads later.
+    /// (Read later without the loan, it got only what lies behind it.)
     fn given_to(&self, l: &LoanInfo) -> Option<PlaceId> {
         let issue = self.events.iter().find(|e| matches!(e.ev.fact, Fact::Borrow { loan, .. } if loan == l.loan))?;
-        match &issue.ev.dest { Some(FactDest::Place(p) | FactDest::ClosurePlace(p)) if self.facts.bindings.locals.contains_key(&p.local) && !self.hidden(p.local) => Some(p.clone()), _ => None }
+        match &issue.ev.dest { Some(FactDest::Place(p) | FactDest::ClosurePlace(p)) if self.facts.bindings.locals.contains_key(&p.local) && !self.hidden(p.local) && (self.in_the_caller(l.loan) || !p.projection.contains(&EndProjection::Deref) && {
+                let got = self.events.iter().find(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.row == issue.row && i.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q)) && self.can_reach(issue.ev.occurrence.at, i.ev.occurrence.at));
+                !self.next_of(self.point(got.unwrap_or(issue).ev)).into_iter().any(|s| self.read_again(p.local, (s, None)))
+            }) => Some(p.clone()), _ => None }
     }
     fn keeper_name(&self, p: &PlaceId, at: Location) -> Name { self.place(Some(p), "", at) }
     /// How long the borrow lasts.
@@ -1348,7 +1383,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// The last row of the `let` that introduces a variable.
-    fn let_ends(&self, local: rustc_middle::mir::Local) -> Option<usize> {
+    pub(super) fn let_ends(&self, local: rustc_middle::mir::Local) -> Option<usize> {
         use crate::row_space::RowOf;
         let id = self.declared.get(&local)?;
         // (Only the `let` whose own pattern this is: not one around a closure or block.)

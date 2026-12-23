@@ -207,7 +207,9 @@ pub(crate) enum Claim {
     CopiedTo { what: Name, to: Name, into: bool },
     CopiedToCaller { what: Name },
     CopiedToCallerBorrowed { what: Name },
-    CopiedIntoNew { what: Name },
+    CopiedIntoNew { what: Name, noun: Option<String> },
+    /// Into a closure that takes what it uses with it.
+    CopiedIntoClosure { what: Name, to: To },
     Reads { what: Name, only: bool, also: bool },
     NotUsedAfter { what: Name },
     GoesAlong { whole: Name, from: Name, copied: bool, what: Name },
@@ -334,6 +336,7 @@ pub(crate) enum Claim {
     ResultIsTemporary { of: String },
     Static { name: String, outside: bool },
     NeverRuns,
+    WayNeverRuns,
 }
 
 pub(super) fn list<T: std::fmt::Display>(items: &[T], word: &str) -> String {
@@ -355,7 +358,7 @@ fn new(noun: &Option<String>) -> String { noun.as_ref().map_or("a new value".to_
 fn verb(owns: bool) -> &'static str { if owns { "owns" } else { "holds" } }
 /// Our own words start a sentence with a capital; code keeps its own.
 fn up(s: String) -> String {
-    let ours = ["the value inside ", "the field ", "the last element of ", "an element of ", "a slice of ", "one of the values inside ", "what ", "the temporary ", "a temporary value", "the function’s ", "the ? ", "the for loop ", "the match ", "the if let ", "the while let ", "this line ", "indexing "];
+    let ours = ["the value inside ", "the field ", "the last element of ", "an element of ", "a slice of ", "one of the values inside ", "what ", "the temporary ", "a temporary value", "the function’s ", "the ? ", "the for loop ", "the match ", "the if let ", "the while let ", "this line ", "indexing ", "the first ", "the second ", "the third ", "the fourth ", "the last "];
     if ours.iter().any(|w| s.starts_with(w)) || s.starts_with("the ") && s.split(' ').nth(2) == Some("operator") { format!("{}{}", s[..1].to_uppercase(), &s[1..]) } else { s }
 }
 impl std::fmt::Display for Catches {
@@ -368,7 +371,7 @@ fn lacks(l: &Lacks, what: &Name, when: &Case) -> String {
     match l {
         Lacks::Value => format!("{what} has no value {c}"),
         // (Its line is the condition's: told once.)
-        Lacks::MovedOut { line: Some(l) } if c.ends_with(&format!(" on L{l}")) => format!("{what}’s value moved out {c}"),
+        Lacks::MovedOut { line: Some(l) } if c.ends_with(&format!(" on L{l}")) || c.ends_with(&format!(" on L{l} ran")) => format!("{what}’s value moved out {c}"),
         Lacks::MovedOut { line } => format!("{what}’s value moved out{} {c}", on(line)),
         Lacks::Parts(p) => format!("{} moved out {c}", up(list(p, "and"))),
     }
@@ -400,7 +403,13 @@ impl Claim {
             Claim::CopiedTo { what, to, into } => format!("{what} is copied {} {to}", if *into { "into" } else { "to" }),
             Claim::CopiedToCaller { what } => format!("{what} is copied to the caller"),
             Claim::CopiedToCallerBorrowed { what } => format!("{what} is copied to the caller, so what {what} points to stays borrowed while the result is used"),
-            Claim::CopiedIntoNew { what } => format!("{what} is copied into a new value"),
+            Claim::CopiedIntoClosure { what, to } => match to {
+                To::Closure(Some(f)) => format!("{what} is copied into the closure {f}"),
+                To::ClosureFor(f) => format!("{what} is copied into the closure that {f} gets"),
+                To::ClosureForCaller => format!("{what} is copied into the closure that the caller gets"),
+                _ => format!("{what} is copied into the closure"),
+            },
+            Claim::CopiedIntoNew { what, noun } => format!("{what} is copied into {}", new(noun)),
             Claim::Reads { what, only, also } => format!("This {}{}reads {what}", if *only { "only " } else { "line " }, if *also { "also " } else { "" }),
             Claim::NotUsedAfter { what } => format!("{what} isn’t used after this"),
             Claim::GoesAlong { whole, from, copied, what } => format!("{from} {} to {whole}, and {what} with it", if *copied { "is copied" } else { "moves" }),
@@ -603,6 +612,7 @@ impl Claim {
             Claim::ResultIsTemporary { of } => format!("What {of} returns is a temporary value"),
             Claim::Static { name, outside: true } => format!("{name} is a static from outside this program, so reading it needs unsafe"),
             Claim::Static { name, outside: false } => format!("{name} is a static. It lives as long as the program"),
+            Claim::WayNeverRuns => "This way never runs".into(),
             Claim::NeverRuns => "This line never runs".into(),
         })
     }

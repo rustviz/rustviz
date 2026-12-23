@@ -167,6 +167,17 @@ impl<'tcx> Account<'_, 'tcx> {
         rustc_hir::intravisit::Visitor::visit_expr(&mut jumps, body);
         never && !jumps.0 && self.tcx.end_row_of(body.span.source_callsite()).0 < row
     }
+    /// The outcome of a test that is written as `true` or `false`.
+    fn known(&self, s: Step) -> Option<bool> {
+        let Step::Arm(a) = s else { return None };
+        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+        let ExprKind::If(cond, ..) = e.kind else { return None };
+        match cond.peel_drop_temps().kind { ExprKind::Lit(l) => match l.node { rustc_ast::LitKind::Bool(b) => Some(b == (a.index == 0)), _ => None }, _ => None }
+    }
+    /// Only a way that never runs has this event (`if false { … }`).
+    pub(super) fn never_comes(&self, e: &Event<'_>) -> bool { self.steps_of(e.ev).iter().any(|s| self.never(*s)) }
+    fn never(&self, s: Step) -> bool { self.known(s) == Some(false) }
+    fn always(&self, s: Step) -> bool { self.known(s) == Some(true) }
     /// The event belongs only to a way that left above this row.
     pub(super) fn gone_before(&self, e: &Event<'_>) -> bool {
         e.ev.occurrence.exit.is_none() && self.steps_of(e.ev).iter().any(|s| self.left(*s, e.row))
@@ -275,10 +286,12 @@ impl<'tcx> Account<'_, 'tcx> {
         let row = first.row;
         let points: Vec<Point> = events.iter().map(|e| self.point(e.ev)).collect();
         let steps: Vec<Vec<Step>> = events.iter().map(|e| self.steps_of(e.ev)).collect();
+        // (`if false { … }`: no way of the program.)
+        if steps.iter().all(|w| w.iter().any(|s| self.never(*s))) { return None; }
         // A variable exists only in the arm that declares it.
         let home = first.ev.place.as_ref().map(|p| self.declared_in(p.local)).unwrap_or_default();
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
-              .filter(|s| self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
+              .filter(|s| self.always(*s) || self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
         if events.iter().all(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { .. } | crate::facts::Fact::TempDrop { .. } | crate::facts::Fact::HoldEnd { .. }) && self.exhausted(e.ev)) { return self.loops_end(first.ev); }
         // (A guard on this row can still refuse the arm.)
         let guard = self.guard_before(first.ev, row);
@@ -625,7 +638,8 @@ impl<'tcx> Account<'_, 'tcx> {
         let (end, front) = names.split_last()?;
         // (The rule for a loop this place isn't in is the one of `name`.)
         self.name(Step::Arm(one(*arms.iter().next()?)), row, at)?;
-        Some(format!("In the {} and {end} arms, ", front.join(", ")))
+        let below = matches!(self.tcx.hir_node(branch), Node::Expr(e) if { use crate::row_space::RowOf; self.tcx.end_row_of(e.span.source_callsite()).0 < row });
+        Some(if below { format!("When the {} or {end} arm ran, ", front.join(", ")) } else { format!("In the {} and {end} arms, ", front.join(", ")) })
     }
 
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
@@ -702,7 +716,10 @@ impl<'tcx> Account<'_, 'tcx> {
                 ExprKind::Match(..) => {
                     use crate::row_space::RowOf;
                     let p = self.arm_pattern(a)?;
-                    let own = match self.tcx.hir_node(a.branch) { Node::Expr(e) => match e.kind { ExprKind::Match(_, arms, _) => self.tcx.row_of(arms.get(a.index)?.span).0, _ => return None }, _ => return None };
+                    let ExprKind::Match(_, arms, _) = e.kind else { return None };
+                    let own = self.tcx.row_of(arms.get(a.index)?.span).0;
+                    // (Below the match no line is in the arm any more.)
+                    if self.tcx.end_row_of(e.span.source_callsite()).0 < row { return Some(if p.contains("(L") { format!("When the {p} arm ran, ") } else { format!("When the {p} arm on L{} ran, ", self.line(own)?) }); }
                     Some(if own == row || p.contains("(L") { format!("In the {p} arm, ") } else { format!("In the {p} arm on L{}, ", self.line(own)?) })
                 }
                 ExprKind::If(cond, ..) => {
