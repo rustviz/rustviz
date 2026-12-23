@@ -111,6 +111,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         };
         of(a.out.var_live_on_entry.get(&lives), &a.uses).into_iter().chain(of(a.out.var_drop_live_on_entry.get(&lives), &a.drops)).collect()
     }
+    /// The iterator of a `for` loop keeps one of these loans here.
+    pub(super) fn loop_has(&self, loans: &[usize], spot: Spot) -> bool {
+        loans.iter().any(|l| { let k = self.keepers(*l, spot, false); self.facts.iterators.iter().any(|i| k.contains(&i.storage)) })
+    }
     /// Those with a name in the source.
     pub(super) fn named_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
         if let Some(k) = self.kept.borrow().get(&(loan, spot)) { return k.clone(); }

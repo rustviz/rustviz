@@ -572,7 +572,7 @@ impl Claim {
                 (false, true) => format!("This path doesn’t take an arm on L{from} to L{to}"),
             },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
-            Claim::When { when, claim } => format!("{}{}", when.0, claim.long()),
+            Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.long())),
             Claim::CallerGetsResult { of } => format!("The caller gets what {of} returns"),
             Claim::ResultGoesOn { of } => format!("What {of} returns goes into the value that the caller gets"),
             Claim::ResultIsTemporary { of } => format!("What {of} returns is a temporary value"),
@@ -621,7 +621,7 @@ pub(crate) fn print(text: &Text) -> String {
 
 /// Our own words lose their capital inside a sentence; code keeps its own.
 fn low(s: &str) -> String {
-    let ours = ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value "];
+    let ours = ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value ", "A part ", "Until ", "While ", "One "];
     if ours.iter().any(|w| s.starts_with(w)) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() }
 }
 

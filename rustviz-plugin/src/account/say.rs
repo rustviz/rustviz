@@ -1487,34 +1487,33 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut names: Vec<Name> = vec![];
         let mut sure = true;
         for v in told.any() { let (n, s) = who(v); sure &= s; for n in n { if !names.contains(&n) { names.push(n); } } }
-        // (A collected value has it as well as the loop that goes on.)
-        let looping = |s: Spot| self.facts.iterators.iter().any(|i| ids.iter().any(|l| i.loans.contains(l) && self.keepers(*l, s, false).contains(&i.storage)));
-        if !names.is_empty() && !names.iter().any(|n| n.text == "the loop") && looping(spot) && !holders.iter().any(|h| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == h.local))) { names.push("the loop".into()); }
+        // (A `for` loop's iterator keeps it from the loop's first line on.)
+        if self.loop_has(&ids, spot) && !names.iter().any(|n| n.text == "the loop") { names.push("the loop".into()); }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = Either::No;
         let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
         let first: Vec<Claim> = match &told {
             _ if every => {
-                // The line goes on over further rows: a copy can join there, and a
-                // holder can have its last use. Each with the rows it holds on.
-                let mut on: Vec<(Name, usize, usize)> = names.iter().map(|n| (n.clone(), row, end)).collect();
+                // The line goes on over further rows, and who keeps the borrow is
+                // a set at each of them. Whoever is in all of them says it.
+                let mut rows: Vec<(usize, Vec<Name>)> = vec![(row, names.clone())];
                 for (r, at) in self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.last()?))) {
                     let Some(s) = self.next_of((at, None)).first().map(|l| (*l, None)) else { continue };
-                    let there: Vec<(Name, bool)> = self.holders_of(&ids, p.local, s).iter().map(|v| (self.root(v), self.points(v, s, r)
-                        .is_some_and(|t| t.any().into_iter().flatten().flatten().any(|t| matches!(t, To::Unknown | To::Tied | To::Via(_)) || matches!(t, To::At(q) | To::In(q) if lenders.iter().any(|p| q.contains(p) || p.contains(q))))))).collect();
-                    if there.is_empty() {
-                        // Nobody by name: a loop goes on with it.
-                        if self.facts.iterators.iter().any(|i| ids.iter().any(|l| i.loans.contains(l))) && live.iter().any(|i| self.in_force(infos[*i].loan, s)) && !on.iter().any(|o| o.0.text == "the loop") {
-                            for o in on.iter_mut().filter(|o| o.2 == end && o.0.text != "the loop") { o.2 = r; }
-                            on.push(("the loop".into(), r, end));
-                        }
-                        continue;
-                    }
-                    for o in on.iter_mut().filter(|o| o.2 == end) { if !there.iter().any(|t| t.0 == o.0) && holders.iter().any(|h| self.root(h) == o.0) { o.2 = r; } }
-                    for (n, hits) in there { if hits && !on.iter().any(|o| o.0 == n && o.2 == end) { on.push((n, r, end)); } }
+                    if !live.iter().any(|i| self.in_force(infos[*i].loan, s)) { continue; }
+                    let mut there: Vec<Name> = self.holders_of(&ids, p.local, s).iter().map(|v| self.root(v)).collect();
+                    if self.loop_has(&ids, s) { there.push("the loop".into()); }
+                    if !there.is_empty() { rows.push((r, there)); }
                 }
-                let all: Vec<Name> = on.iter().filter(|o| o.1 == row && o.2 == end).map(|o| o.0.clone()).collect();
-                let more: Vec<Held> = on.iter().filter(|o| o.1 != row || o.2 != end).filter_map(|(by, from, to)| Some(Held { by: by.clone(),
+                let all: Vec<Name> = names.iter().filter(|n| rows.iter().all(|r| r.1.contains(n))).cloned().collect();
+                // Nobody has it all along: each with the rows it has it on.
+                let mut on: Vec<(Name, usize, usize)> = vec![];
+                if all.is_empty() {
+                    for (i, (r, there)) in rows.iter().enumerate() {
+                        let next = rows.get(i + 1).map_or(end, |n| n.0);
+                        for n in there { match on.iter_mut().find(|o| o.0 == *n && o.2 == *r) { Some(o) => o.2 = next, None => on.push((n.clone(), *r, next)) } }
+                    }
+                } else { names = all.clone(); }
+                let more: Vec<Held> = on.iter().filter_map(|(by, from, to)| Some(Held { by: by.clone(),
                     from: if *from == row { None } else { Some(self.line(*from)?) }, to: if *from != row && *to == end { None } else { Some(self.line(*to)?) } })).collect();
                 let sure = if sure { Sure::Is } else { Sure::MayBe };
                 if more.is_empty() || names.is_empty() || reads { vec![borrowed(sure, if matches!(told, Told::One(_)) { Names::All(names.clone()) } else { Names::One(names.clone()) }, vec![])] }

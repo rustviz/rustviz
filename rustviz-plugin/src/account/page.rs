@@ -289,7 +289,11 @@ impl<'a> Account<'a, '_> {
         let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
         let mut sides = vec![short, far];
         if start.is_some() { sides.push(near); }
-        if sides.iter().any(entered) { sides.retain(entered); }
+        if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
+            // (The piece ends before the test: its arm begins on the test's own way out.)
+            let edges: Vec<Spot> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == l.branch) && s.arm == Some(l.index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
+            if !edges.is_empty() { sides = edges.into_iter().flat_map(|e| [self.behind_row(e, line, to, leg, column, &[]), e]).collect(); }
+        }
         let spot = if short == far && start.is_none() && leg.is_none() { short } else {
             // (A lane that leaves by a jump is drawn to the jump: what it shows
             // is so before the way's own end of it.)
@@ -387,6 +391,9 @@ impl Account<'_, '_> {
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }
         let name = known.map_or(self.told(column), |c| c.name.as_str());
         let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if let Some(when) = self.of_its_way(m, p, name, line, end, state, &claims) {
+            return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
+        }
         if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
         if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.
@@ -412,6 +419,31 @@ impl Account<'_, '_> {
             last = t;
         }
         out
+    }
+
+    /// A lane's text that isn't true on the ways beside it, where the reader
+    /// can't see whose lane it is: the way it holds on (`None`: it has no
+    /// short name). Nothing if the text needs none.
+    fn of_its_way(&self, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: Option<&State>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
+        if !matches!(m.kind, MarkKind::Line { beside: true }) || claims.is_empty() { return None; }
+        // (These say already on which ways.)
+        if claims.iter().any(|c| matches!(c, Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::When { .. })) { return None; }
+        let own = m.path.arms.last()?;
+        let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
+        // (Beside its own arm's code the reader is in that arm.)
+        let mine = |r: usize| self.arm_rows(branch).iter().any(|(i, rows)| *i == own.index && rows.contains(&r));
+        let tested = self.points.get(&line).into_iter().flatten().any(|l| self.facts.switches.iter().any(|s| s.branch == Some(branch) && s.edge.switch == *l));
+        if (mine(line) && !tested || (line + 1..=end).any(mine)) && (line + 1..end).all(mine) { return None; }
+        let same = self.facts.switches.iter().filter(|s| s.branch == Some(branch) && s.arm.is_some_and(|a| a != own.index)).all(|s| {
+            let spot = (s.edge.switch, Some(s.edge.successor));
+            self.state(state, p, name, line, Some(spot), end).is_none_or(|t| t == claims)
+        });
+        if same { return None; }
+        let at = self.facts.switches.iter().find(|s| s.branch == Some(branch) && s.arm == Some(own.index)).map(|s| s.edge.switch)?;
+        let name = self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at);
+        // (Inside a loop every line is one pass's.)
+        if name.as_ref().is_some_and(|n| n.starts_with("On ")) { return None; }
+        Some(name.map(super::ways::Case))
     }
 
     /// A line that goes on beside another arm's code: which rows it skips.
