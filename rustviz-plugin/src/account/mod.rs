@@ -71,6 +71,8 @@ struct Memo {
     content: std::cell::RefCell<BTreeMap<(PlaceId, ways::Spot, usize), Option<ways::Told<ways::Content>>>>,
     lent: std::cell::RefCell<BTreeMap<(Vec<ways::Span>, ways::Spot, usize), Option<ways::Told<bool>>>>,
     pieces: std::cell::OnceCell<index::Pieces>,
+    /// The edges that say how a test came out.
+    outcomes: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock, SourceArm)>>,
     /// Per place, what fills and empties it.
     does: std::cell::RefCell<BTreeMap<PlaceId, std::rc::Rc<ways::Contents>>>,
     /// Per variable, those whose references can come into it, and the others.

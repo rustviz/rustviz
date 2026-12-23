@@ -45,7 +45,7 @@ impl<'tcx> Account<'_, 'tcx> {
         &self.memo.next.get_or_init(|| self.body.basic_blocks.indices().map(|b| graph::executable(self.body, b).into_iter().collect()).collect())[b.as_usize()]
     }
     /// Can one block come behind another? `pass`: before a loop's next pass.
-    fn comes(&self, from: BasicBlock, to: BasicBlock, pass: bool) -> bool {
+    pub(super) fn comes(&self, from: BasicBlock, to: BasicBlock, pass: bool) -> bool {
         self.memo.reach.get_or_init(|| [false, true].map(|pass| {
             let n = self.body.basic_blocks.len();
             let backs = self.backs();

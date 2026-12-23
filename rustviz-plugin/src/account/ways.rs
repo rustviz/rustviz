@@ -264,10 +264,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let backs = self.backs();
         let dom = self.body.basic_blocks.dominators();
         let within = |s: BasicBlock, (b, h): (BasicBlock, BasicBlock)| dom.dominates(h, s) && self.can_reach(s.start_location(), self.body.terminator_loc(b));
+        // Whether an edge can be on a way to the spot.
+        let leads = |b: BasicBlock, n: BasicBlock| n == spot.0.block || self.comes(n, spot.0.block, false) || spot == (self.body.terminator_loc(b), Some(n));
         let mut best: Option<(usize, Vec<(Case, Q::Value)>)> = None;
         // How often a loop went round.
         let heads: BTreeSet<BasicBlock> = backs.iter().map(|b| b.1).collect();
         for h in heads {
+            // (Nobody comes here after another pass.)
+            if !backs.iter().any(|&(b, to)| to == h && leads(b, h)) { continue; }
             let Some(got) = self.arrive(q, false, &|b, n, x: &mut bool| if n == h { *x = backs.contains(&(b, h)) }, None, spot) else { continue };
             let of = |x: bool| got.iter().filter(|g| g.1 == x).map(|g| g.0.clone()).collect::<Vec<_>>();
             let (first, later) = (of(false), of(true));
@@ -287,8 +291,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         let mut tests: Vec<_> = vec![];
         for s in &self.facts.switches { if let Some(b) = s.branch { if !tests.contains(&b) { tests.push(b); } } }
+        let mut outcomes: rustc_data_structures::fx::FxHashMap<rustc_hir::HirId, BTreeSet<usize>> = Default::default();
+        for &(b, n, arm) in self.memo.outcomes.get_or_init(|| self.body.basic_blocks.indices().flat_map(|b| self.ways_on(b).iter().filter_map(move |&n|
+            Some((b, n, self.facts.entered(self.body.terminator_loc(b), Some(n.start_location()))?)))).collect()) {
+            if leads(b, n) { outcomes.entry(arm.branch).or_default().insert(arm.index); }
+        }
         for t in tests {
-            if self.guarded(t) { continue; }
+            // (With one outcome only on the ways here, it decides nothing.)
+            if outcomes.get(&t).is_none_or(|o| o.len() < 2) || self.guarded(t) { continue; }
             let of: Vec<BasicBlock> = self.facts.switches.iter().filter(|s| s.branch == Some(t)).map(|s| s.edge.switch.block).collect();
             let put = |b: BasicBlock, n: BasicBlock, x: &mut Option<usize>| {
                 // A new pass has not tested yet.
