@@ -9,6 +9,7 @@ use crate::facts::graph::View;
 use crate::facts::marks::Gone;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
+use rustc_index::{bit_set::DenseBitSet, IndexVec};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Operand, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
@@ -224,8 +225,10 @@ pub(super) struct States<'a, 'tcx> {
     drops: Vec<(Local, Location)>,
     /// Per variable, the points a use of its present value may still follow.
     used: RefCell<BTreeMap<(Local, bool), BTreeSet<Location>>>,
-    /// Each move, with the points it reaches.
-    moved: Vec<(Gone, BTreeSet<Location>)>,
+    /// The moves out of each variable, in their order, with the points each reaches.
+    moved: BTreeMap<Local, Vec<(Gone, DenseBitSet<usize>)>>,
+    /// The number of each block's first point.
+    first_of: IndexVec<BasicBlock, usize>,
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
@@ -256,6 +259,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             SegmentPoint::Edge { from, to } => dead.contains(&from.block) || dead.contains(&to.block),
             SegmentPoint::Before(l) | SegmentPoint::After(l) => dead.contains(&l.block),
         };
+        let first_of = body.basic_blocks.iter().scan(0, |n, d| { let first = *n; *n += d.statements.len() + 1; Some(first) }).collect();
         States {
             left: points.iter().zip(&counted).map(|(p, all)| if unrun(p) { all.clone() } else { on(&runs, p) }).collect(),
             counted,
@@ -270,7 +274,8 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 })).collect(),
             loans: loans(tcx, bwf, points),
             used: RefCell::default(),
-            moved: moved(tcx, body, moves),
+            moved: moved(tcx, body, moves, &first_of),
+            first_of,
         }
     }
 
@@ -326,7 +331,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     /// reach a point: nothing on some way there gives it a new value.
     pub(super) fn taken(&self, place: &PlaceId, point: Point) -> Vec<Gone> {
         let here = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
-        self.moved.iter().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(&here)).map(|(g, _)| g.clone()).collect()
+        self.moved.get(&place.local).into_iter().flatten().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(self.first_of[here.block] + here.statement_index)).map(|(g, _)| g.clone()).collect()
     }
 
     /// What a drop of the place finds at an edge.
@@ -397,25 +402,39 @@ impl<'a, 'tcx> States<'a, 'tcx> {
 
 /// Every move out of a place, with the points it reaches before the place gets
 /// a value again. (A scope's end and a drop are none.)
-fn moved<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, moves: &MoveData<'tcx>) -> Vec<(Gone, BTreeSet<Location>)> {
-    let mut again: BTreeMap<Location, Vec<PlaceId>> = BTreeMap::new();
-    for i in &moves.inits { if let InitLocation::Statement(l) = i.location { again.entry(l).or_default().push(PlaceId::new(tcx, moves.move_paths[i.path].place)); } }
-    let next = |l: Location| -> Vec<Location> {
-        if l.statement_index < body[l.block].statements.len() { vec![l.successor_within_block()] }
-        else { View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
-    };
-    moves.moves.iter().filter(|m| match body[m.source.block].statements.get(m.source.statement_index) {
+fn moved<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, moves: &MoveData<'tcx>, first: &IndexVec<BasicBlock, usize>) -> BTreeMap<Local, Vec<(Gone, DenseBitSet<usize>)>> {
+    let mut again: BTreeMap<Local, BTreeMap<Location, Vec<PlaceId>>> = BTreeMap::new();
+    for i in &moves.inits { if let InitLocation::Statement(l) = i.location { let p = PlaceId::new(tcx, moves.move_paths[i.path].place); again.entry(p.local).or_default().entry(l).or_default().push(p); } }
+    let points = body.basic_blocks.iter().map(|d| d.statements.len() + 1).sum();
+    let mut out: BTreeMap<Local, Vec<_>> = BTreeMap::new();
+    for m in moves.moves.iter().filter(|m| match body[m.source.block].statements.get(m.source.statement_index) {
         Some(s) => !matches!(s.kind, StatementKind::StorageDead(_)),
         None => !matches!(body[m.source.block].terminator().kind, TerminatorKind::Drop { .. }),
-    }).map(|m| {
+    }) {
         let place = PlaceId::new(tcx, moves.move_paths[m.path].place);
-        let (mut reach, mut work) = (BTreeSet::new(), next(m.source));
-        while let Some(l) = work.pop() {
-            if !reach.insert(l) || again.get(&l).is_some_and(|all| all.iter().any(|p| is_part(&place, p))) { continue; }
-            work.extend(next(l));
+        let given: BTreeSet<Location> = again.get(&place.local).into_iter().flatten().filter(|(_, all)| all.iter().any(|p| is_part(&place, p))).map(|(l, _)| *l).collect();
+        // From behind the move on, in each block to where it gets a value. (A
+        // block is entered at its beginning, but for the first.)
+        let mut reach = DenseBitSet::new_empty(points);
+        let mut work = vec![m.source];
+        let mut start = true;
+        while let Some(at) = work.pop() {
+            let end = body.terminator_loc(at.block);
+            let from = if std::mem::take(&mut start) { at.statement_index + 1 } else { at.statement_index };
+            let mut stop = None;
+            // (Nothing is left of the block where its end moves.)
+            if from <= end.statement_index {
+                stop = given.range(Location { statement_index: from, ..at }..=end).next().map(|l| l.statement_index);
+                // (Been there: then all behind it too.)
+                if reach.contains(first[at.block] + from) { continue; }
+                reach.insert_range(first[at.block] + from..=first[at.block] + stop.unwrap_or(end.statement_index));
+            }
+            crate::work::work(crate::work::Work::Values, 1);
+            if stop.is_none() { work.extend(View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location())); }
         }
-        (Gone { place, at: m.source }, reach)
-    }).collect()
+        out.entry(place.local).or_default().push((Gone { place, at: m.source }, reach));
+    }
+    out
 }
 
 /// A place, looked at on every edge.
