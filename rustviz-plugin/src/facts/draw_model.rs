@@ -3563,21 +3563,14 @@ impl Serialize for BranchId {
 // Keep the established presentation traversal order, without using formatted
 // ids as keys. Decimal digits compare lexically; equality is the compiler id.
 fn decimal_order(a: u64, b: u64) -> std::cmp::Ordering {
+    let digits = |n: u64| n.checked_ilog10().unwrap_or(0);
+    let (la, lb) = (digits(a), digits(b));
     // Fixed-width decimal keys sort numerically.
-    if a == b || a.checked_ilog10() == b.checked_ilog10() { return a.cmp(&b); }
-    fn digits(mut n: u64) -> ([u8; 20], usize) {
-        let mut out = [0; 20];
-        let mut start = 20;
-        loop {
-            start -= 1;
-            out[start] = (n % 10) as u8;
-            n /= 10;
-            if n == 0 { return (out, start); }
-        }
-    }
-    let (a, ai) = digits(a);
-    let (b, bi) = digits(b);
-    a[ai..].cmp(&b[bi..])
+    if la == lb { return a.cmp(&b); }
+    // The longer one counts as far as the shorter goes. With the same
+    // digits so far, the shorter comes first.
+    if la < lb { a.cmp(&(b / 10u64.pow(lb - la))).then(std::cmp::Ordering::Less) }
+    else { (a / 10u64.pow(la - lb)).cmp(&b).then(std::cmp::Ordering::Greater) }
 }
 impl Ord for BranchId {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering { decimal_order(self.0.into(), other.0.into()) }

@@ -80,6 +80,8 @@ pub(super) struct SampleRows {
     /// Per loop arm that goes on after the loop, the last row of the loop,
     /// unless the arm's own code is above it.
     ends: Vec<(SourceArm, usize)>,
+    /// Which of `ends` each sample is written above of, on that arm.
+    ends_on: Vec<Vec<usize>>,
     /// Each sample's leg, for a place that outlives the loops around it.
     legs: Vec<Vec<SourceArm>>,
     /// The exits on whose paths a sample is. (`None`: on the way that goes on.)
@@ -129,13 +131,15 @@ impl SampleRows {
             .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
         let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
             .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
-        let ends = i.all_continuations.iter().filter(|arm| i.loop_branches.contains(&arm.branch))
+        let ends: Vec<(SourceArm, usize)> = i.all_continuations.iter().filter(|arm| i.loop_branches.contains(&arm.branch))
             .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
         let legs = samples.iter().enumerate().map(|(index, sample)|
             canonical_sample_leg(sample, index, i.all_continuations, i.resumes, i.exit_paths, i.nesting, i.after_join, &i.routes.in_arm)).collect();
         let mut exits: BTreeMap<usize, Vec<Option<exits::ExitId>>> = BTreeMap::new();
         for r in &i.routes.routed { exits.entry(r.sample).or_default().push(r.exit); }
-        SampleRows { least, entries, tests, ends, legs, exits }
+        let ends_on = samples.iter().map(|s| ends.iter().enumerate()
+            .filter(|(_, (arm, _))| s.leg.contains(arm) && head_of(arm).is_some_and(|head| s.row <= head)).map(|(n, _)| n).collect()).collect();
+        SampleRows { least, entries, tests, ends, ends_on, legs, exits }
     }
 }
 
@@ -145,7 +149,8 @@ struct PlaceCtx<'a> {
     input: &'a PlaceInput<'a>,
     place_ix: PlaceIx,
     layout: Vec<SampleLayout<'a>>,
-    ends: Vec<(SourceArm, usize)>,
+    /// Which of `SampleRows::ends` this place keeps.
+    ends: Vec<bool>,
     shared: &'a SampleRows,
     attempt_ends: Vec<(SourceArm, usize)>,
     /// geo9: the exits whose stub leaves the line with no arm to fork it
@@ -172,7 +177,7 @@ impl<'a> PlaceCtx<'a> {
         // (Not a temporary the test drops on both of its edges,
         // `Routes::operand_drops`: its samples in the test, including
         // the drop on the edge that leaves, stay on the test's row.)
-        let ends: Vec<(SourceArm, usize)> = shared.ends.iter().filter(|(arm, _)| continuations.contains(arm) && !input.dropped_by_test(arm.branch)).copied().collect();
+        let ends: Vec<bool> = shared.ends.iter().map(|(arm, _)| continuations.contains(arm) && !input.dropped_by_test(arm.branch)).collect();
 
         let mut attempt_ends: Vec<(SourceArm, usize)> = Vec::new();
         for (&i, kept) in &routes.in_arm {
@@ -304,9 +309,8 @@ impl<'a> PlaceCtx<'a> {
         let attempt_row = self.attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
             || input.is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
-        exit_row.unwrap_or_else(|| self.ends.iter()
-            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
-            .map(|(_, end)| *end).fold(entry_row, usize::max).max(self.shared.least[index]).max(attempt_row))
+        exit_row.unwrap_or_else(|| self.shared.ends_on[index].iter().filter(|n| self.ends[**n])
+            .map(|n| self.shared.ends[*n].1).fold(entry_row, usize::max).max(self.shared.least[index]).max(attempt_row))
     }
 
     fn completion(&self) -> Option<&'a BindingCompletion> {
@@ -408,6 +412,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
     // statement past the join with no input cell (1909's tp at L7, whose
     // arms each moved tp.0) reads as a content change.)
     let mut joined: BTreeMap<(Leg, BranchId), Option<(Option<Vec<String>>, Option<bool>)>> = BTreeMap::new();
+    let mut noted: Vec<SourceArm> = Vec::new();
     for index in order {
         let sample = &samples[index];
         let SampleLayout { row, input, output } = p.layout[index];
@@ -430,7 +435,10 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             }
         }
 
-        for (depth, arm) in sample_leg.iter().enumerate() {
+        // (Most samples are on the leg of the one before.)
+        let known = noted == sample_leg;
+        if !known { noted.clone_from(&sample_leg); }
+        for (depth, arm) in sample_leg.iter().enumerate().filter(|_| !known) {
             let parent = leg_label(&sample_leg[..depth]);
             if !parents.iter().any(|(b, p)| *b == arm.branch && *p == parent) { parents.push((arm.branch, parent)); }
             let at = branches.iter().position(|(b, _)| *b == arm.branch).unwrap_or_else(|| {
@@ -499,7 +507,10 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
                 // (The samples come by their rows.)
                 && ps.get(ps.partition_point(|o| o.row <= from)).is_some_and(|o| o.row < to));
         let nested_fork = |from: usize| nested_between(from, row);
-        let nested_effect = per_leg.get(&label).and_then(|ps| ps.last()).is_some_and(|o| nested_between(o.row, row));
+        // (Asked only where the answer counts: all other legs are looked at.)
+        let last = per_leg.get(&label).and_then(|ps| ps.last());
+        let nested_effect = last.is_some_and(|o| o.row < row && o.state.is_some() && o.state == before && before != after && nested_between(o.row, row));
+        let begins = last.is_none() && before.as_ref().is_some_and(Permission::has_value);
         {
             let at_in = point_locations(sample.input).first().copied();
             // (And only when the leg it left had that state at the fork
@@ -511,7 +522,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
                 ps.iter().filter(|o| o.row <= fork).last().is_some_and(|o| o.state == before)
                     && ps.iter().filter(|o| o.row > fork && o.row <= row).all(|o| o.state == before)
             });
-            let fork_ok = sample_leg.last().and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
+            let fork_ok = sample_leg.last().filter(|_| begins).and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
                 .filter(|fork| !nested_fork(*fork) && parent_keeps(*fork));
             // (Task B: a guarded arm's attempt, `Routes::in_arm`, starts
             // where the path that leads there is: the leg it leaves holds
