@@ -360,6 +360,8 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     use crate::facts::graph_lines::through::{How, Source};
     let body = bctx.body;
     let ix = body.function.body.index;
+    let body_cols = st.body_cols;
+    let place = |p: &PlaceId| if body_cols.column_for_synthetic(body.function.body, p).is_some() { Endpoint::Temporary(p.clone()) } else { Endpoint::Place(p.clone()) };
     let gone: BTreeSet<(u64, i64, i64)> = st.out.iter().filter_map(|(row, e)| {
         let (from, to) = e.endpoints();
         if !matches!(rv_attrs::given_arrow_event_name(e), rv_attrs::MOVE | "copy") && !to.extract_rap().is_some_and(|r| r.is_fn()) && !matches!(to, ResourceTy::Caller) || matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { return None; }
@@ -383,7 +385,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     for w in &body.graph.ways {
         use super::Does;
         let Source::Column(from) = &w.from else { continue };
-        let (from, to) = (Endpoint::Place(from.clone()), Endpoint::Place(w.to.clone()));
+        let (from, to) = (place(from), place(&w.to));
         let (Some(tail), Some(head)) = (end(bctx, st, &from, w.out, Does::Something), end(bctx, st, &to, w.into, Does::Gets).or_else(|| end(bctx, st, &to, w.lent?, Does::Something))) else { continue };
         let Some(&row) = body.graph.rows.get(&w.into) else { continue };
         let known = if w.how.lends() { lent.contains(&(tail.0, head.0, tail.1.1)) || lent.contains(&(tail.0, head.0, head.1.1)) } else { gone.contains(&(tail.0, tail.1.0, tail.1.1)) };
@@ -404,7 +406,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         l.3.endpoint.iter().chain(&l.3.records).flat_map(|at| to.iter().map(|h| (*at, *h))).collect::<Vec<_>>()
     }).collect();
     for w in body.graph.ways.iter().filter(|w| w.from == Source::Call && w.lent.is_none()) {
-        let to = Endpoint::Place(w.to.clone());
+        let to = place(&w.to);
         let Some(call) = body.model.calls.get(&w.out).filter(|c| c.protocol.is_none() && !c.is_macro) else { continue };
         let (Some(head), Some(&row)) = (end(bctx, st, &to, w.into, super::Does::Gets), body.graph.rows.get(&w.out)) else { continue };
         if call.name.is_empty() || body.model.macro_sites.contains_key(&w.out) || signs.contains(&(w.out, head.0)) || !have.insert((0, (w.out.block.as_u32().into(), w.out.statement_index as i64), head.0, head.1)) { continue; }
@@ -416,7 +418,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
     // it went into first, or one it was handed on to.
     let handed: Vec<(u64, u64)> = st.out.iter().filter_map(|(_, e)| { let (f, t) = e.endpoints(); (!matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. })).then_some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect();
     for (at, holder, lender, loan) in &body.graph.back {
-        let (from, to) = (Endpoint::Place(holder.clone()), Endpoint::Place(lender.clone()));
+        let (from, to) = (place(holder), place(lender));
         let Some(head) = end(bctx, st, &to, *at, super::Does::GetsBack) else { continue };
         let mut holds: Vec<u64> = bctx.dot_key_ep(st.vd, st.body_cols, &from).map(|n| n.1).into_iter().collect();
         let mut i = 0;
@@ -427,7 +429,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         }
         let used = holds.iter().find_map(|h| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == *h)
             .find_map(|(k, all)| all.iter().find(|d| d.0 == *at && d.3 == super::Does::Something).map(|d| (k.1.0, (*h, (d.1, d.2))))));
-        let Some((from, tail)) = used.and_then(|(ix, tail)| Some((Endpoint::Place(body.model.sites.places[ix.0 as usize].typed.first()?.clone()), tail))) else { continue };
+        let Some((from, tail)) = used.and_then(|(ix, tail)| Some((place(body.model.sites.places[ix.0 as usize].typed.first()?), tail))) else { continue };
         let Some(&row) = body.graph.rows.get(at) else { continue };
         if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
         bctx.way = Some((*at, *at, None));

@@ -7161,7 +7161,10 @@ impl BodyModel {
         -> Option<(&PlaceModel, Binding)>
     {
         if let Some(place) = synthetic {
-            return self.places.get(std::slice::from_ref(place)).map(|p| (p, Binding::Synthetic));
+            // (A part of a temporary has no model of its own: its whole's.)
+            let own = self.places.get(std::slice::from_ref(place));
+            let whole = || self.places.get(std::slice::from_ref(&PlaceId::local(place.local))).filter(|_| crate::facts::graph_lines::enabled());
+            return own.or_else(whole).map(|p| (p, Binding::Synthetic));
         }
         if places.is_empty() { return None; }
         if places.len() == 1 {
