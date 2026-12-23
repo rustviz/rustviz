@@ -59,8 +59,6 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                 && !matches!(borrow.kind(), rustc_middle::mir::BorrowKind::Fake(_))
                 && !body.local_decls[borrow.assigned_place().local].is_ref_for_guard()).collect(),
             field_readable: Default::default(),
-            
-            
         }
     }
 

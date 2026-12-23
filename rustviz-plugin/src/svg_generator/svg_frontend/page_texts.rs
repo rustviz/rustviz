@@ -41,13 +41,6 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     out
 }
 
-/// `tag` without its text (`tag[from..to]`) and without the class that makes
-/// the page listen to it.
-fn no_trigger(tag: &str, from: usize, to: usize) -> String {
-    let tag = format!("{}{}", tag[..from].trim_end(), &tag[to..]);
-    tag.replacen(" class=\"tooltip-trigger\"", "", 1).replacen(" tooltip-trigger\"", "\"", 1)
-}
-
 /// The dots and call signs that lie on each other, as indices into `marks.list`:
 /// (the dot, the sign).
 pub(crate) fn on_one_spot(svg: &str, marks: &Marks) -> Vec<(usize, usize)> {

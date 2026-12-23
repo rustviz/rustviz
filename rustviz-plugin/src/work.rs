@@ -18,8 +18,6 @@ pub(crate) enum Work {
   Graph,
   /// A column's state at a point (`StateEval::state_at`).
   State,
-  /// A column's cell, looked up at a point.
-  Cell,
   /// An observation of a place (`SiteArena`).
   Site,
   /// A location on the way of a definition, and of a value to come.
@@ -47,7 +45,6 @@ pub(crate) enum Work {
 const fn cost(kind: Work) -> u64 {
   match kind {
     Work::Graph | Work::State | Work::Site | Work::Definitions => 10,
-    Work::Cell => 130,
     Work::Ahead => 35,
     Work::Origin => 90,
     Work::Ways => 3,

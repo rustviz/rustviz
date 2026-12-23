@@ -12,9 +12,8 @@ use crate::facts::availability::EmptyCause;
 use super::{SourceArm, SwitchEdge};
 use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
-use rustc_middle::mir::{Local};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{ColumnKind, DropHow, FactBorrowKind, LentKind, SegmentPoint, ReferenceType, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
+use super::schema::{ColumnKind, DropHow, LentKind, SegmentPoint, ReferenceType, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
 use super::shared::Shared;
 use std::collections::{BTreeMap, BTreeSet};
@@ -243,8 +242,6 @@ pub struct JoinCell {
 }
 
 type Cells = Shared<BTreeMap<PlaceId, Shared<Cell>>>;
-type LegStates = Vec<(Vec<SourceArm>, (Cells, SyntheticCells))>;
-type EdgeStates = Vec<(Vec<SourceArm>, Vec<SourceArm>, Cells, SyntheticCells)>;
 
 /// An arm of a one-line branch on a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,21 +254,10 @@ struct RowCells {
     /// The row has a state of its own (MIR code runs on it on a way that
     /// goes on): a column missing from it is out of scope there.
     snapshot: bool,
-    leg_entries: LegStates,
-    leg_exits: LegStates,
-    continuations: BTreeMap<usize, EdgeStates>,
     cells: Cells,
-    before: Option<Cells>,
-    synthetic_before: SyntheticCells,
-    before_scope_end: BTreeMap<PlaceId, Cells>,
-    #[cfg(test)]
-    completed_bindings: Cells,
-    #[cfg(test)]
-    completed_let: bool,
     /// The row's events by column, each with the arm it happens in.
     why: BTreeMap<PlaceId, Vec<(Option<usize>, Why)>>,
     arms: Vec<(ArmInfo, Cells)>,
-    synthetic: SyntheticCells,
 }
 
 pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
@@ -279,7 +265,6 @@ pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
 }
 
 impl RowCells {
-
     /// An instruction in a common target executes on every incoming edge
     /// to that block. Its event is stored only once on the row.
     fn same_target(&self, a: usize, b: usize) -> bool {
@@ -308,9 +293,6 @@ struct BodyTable {
     parents: BTreeMap<PlaceId, PlaceId>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<PlaceId>>,
     column_types: BTreeMap<PlaceId, super::semantics::ValueType>,
-    /// K3/K10: `BodyFacts::constant_ref_holders`.
-    constant_ref_holders: BTreeSet<PlaceId>,
-    uniform_option_refs: BTreeMap<PlaceId, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
     loans: BTreeMap<usize, LoanInfo>,
     /// Columns with fields this body can't name (no columns of their own).
@@ -322,12 +304,6 @@ struct BodyTable {
     /// Each branch's arms no MIR entry edge of which runs
     /// (`BodyFacts::dead_arms`).
     dead_arms: FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
-}
-
-#[derive(Debug)]
-enum CleanupColumn {
-    Named(),
-    Synthetic(),
 }
 
 impl BodyTable {
@@ -348,9 +324,6 @@ struct ArmBoundaryCells {
     join_runs: bool,
     synthetic_entry: Option<SyntheticCells>,
     synthetic_join: Option<SyntheticCells>,
-    /// lv3: `ArmBoundaries::real_entry`, `real_entry_own`.
-    real_entry: Option<Cells>,
-    synthetic_real_entry: Option<SyntheticCells>,
 }
 
 #[derive(Debug)]
@@ -398,9 +371,6 @@ struct BodyJoins {
 /// asks.
 #[derive(Debug, Default)]
 pub struct StateTable {
-    /// Unreachable bindings per `(body, local)`: whether non-executing storage
-    /// is still present in borrowck MIR (`ScopeEnds::unreachable`).
-    pub unreachable_bindings: FxIndexMap<DefId, BTreeMap<Local, bool>>,
     bodies: FxIndexMap<DefId, BodyTable>,
     joins: FxIndexMap<DefId, BodyJoins>,
 }
@@ -412,11 +382,7 @@ impl StateTable {
             .map(|b| (b.def_id, body_table(b))).collect();
         let joins = facts.bodies.iter().filter(|b| !b.joins.is_empty())
             .map(|b| (b.def_id, body_joins(b))).collect();
-        let unreachable_bindings = facts.bodies.iter()
-            .filter(|b| !b.scope_ends.unreachable.is_empty())
-            .map(|b| (b.def_id, b.scope_ends.unreachable.clone()))
-            .collect();
-        StateTable { bodies,  joins, unreachable_bindings, ..Default::default() }
+        StateTable { bodies, joins, ..Default::default() }
     }
 
     /// The state of `column` of the MIR body `function` after `row`,
@@ -500,16 +466,6 @@ impl StateTable {
             let points = if joining { &route.exits } else { &route.entries };
             agree_cells(points.iter().map(|&point| body.point(point, column)))
         })
-    }
-
-    /// lv3: the place's cell on the real edge into `arm`'s own first block
-    /// (`ArmBoundaries::real_entry`), what the arm's entry slant draws.
-    pub(crate) fn row_plan_arm_real(&self, function: FunctionStart, column: RowPlanColumn<'_>,
-        arm: SourceArm,
-    ) -> Option<ObservedCell<'_>> {
-        let body = self.bodies.get(&function.body)?;
-        let bounds = body.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
-        RowSnapshot::Places(bounds.real_entry.as_ref(), bounds.synthetic_real_entry.as_ref()).select(column)
     }
 
     pub(crate) fn row_plan_join(&self, function: FunctionStart, column: RowPlanColumn<'_>,
@@ -631,35 +587,14 @@ impl StateTable {
             && cells.exhaustion.iter().any(|edge| has_value(edge) == Some(true))
     }
 
-    /// Every loan of the body, by id.
-    pub fn loans(&self, function: FunctionStart) -> impl Iterator<Item = (usize, &LoanInfo)> {
-        self.bodies.get(&function.body).into_iter().flat_map(|b| b.loans.iter().map(|(id, info)| (*id, info)))
-    }
-
     pub fn loan(&self, function: FunctionStart, loan: usize) -> Option<&LoanInfo> {
         self.bodies.get(&function.body)?.loans.get(&loan)
-    }
-
-    /// D34: a loan that keeps nothing a student can conflict with borrowed:
-    /// a constant's record (`LoanInfo::is_constant`), or a shared reborrow
-    /// of data reached only through such references (`*text` of `let text
-    /// = "hi";`, `text.split_whitespace()`'s auto-ref). The reborrow is real
-    /// in MIR, but the data is immutable and `'static`. No holder or "keeps
-    /// … borrowed" clause names it; what the reference points to may still
-    /// be named.
-    pub(crate) fn static_data(&self, function: FunctionStart, loan: usize) -> bool {
-        fn go(t: &StateTable, f: FunctionStart, loan: usize, depth: usize) -> bool {
-            let Some(info) = t.loan(f, loan) else { return false };
-            info.is_constant() || depth < 8 && info.kind == FactBorrowKind::Shared && !info.made_through.is_empty()
-                && info.made_through.iter().all(|&l| go(t, f, l, depth + 1))
-        }
-        go(self, function, loan, 0)
     }
 
     /// Whether the body moves `column`, a place it is in or a place in it
     /// out on some row (a `Move` fact): a column the table says moved (or
     /// maybe moved) with none is out of its scope there, not moved.
-    pub fn has_move(&self, function: FunctionStart, column: &PlaceId, _cell: &Cell) -> bool {
+    pub fn has_move(&self, function: FunctionStart, column: &PlaceId) -> bool {
         let Some(b) = self.bodies.get(&function.body) else { return false };
         b.moved_places.get(&column.local).is_some_and(|places| places.iter().any(|p| p.contains(column) || column.contains(p)))
     }
@@ -703,12 +638,6 @@ impl StateTable {
         ancestor.contains(column)
     }
 
-    /// K3/K10: a column whose value may refer to constant data, which no
-    /// loan records (`BodyFacts::constant_ref_holders`).
-    pub fn may_refer_to_constant(&self, function: FunctionStart, places: &[PlaceId]) -> bool {
-        self.bodies.get(&function.body).is_none_or(|b| !places.is_empty() && places.iter().all(|place| b.constant_ref_holders.contains(place)))
-    }
-
     pub(crate) fn column_value_type(&self, function: FunctionStart, place: &PlaceId) -> Option<super::semantics::ValueType> {
         self.bodies.get(&function.body)?.column_types.get(place).copied()
     }
@@ -717,26 +646,6 @@ impl StateTable {
         let mut values = places.iter().map(|p| self.column_value_type(function, p));
         let first = values.next()??;
         values.all(|ty| ty == Some(first)).then_some(first)
-    }
-
-    /// The event's column can be absent from either side (a new binding,
-    /// or one whose scope ends on the same row). Require agreement across
-    /// available snapshots if both sides have a binding.
-    pub fn option_ref_copy(&self, function: FunctionStart, column: &PlaceId, row: Option<usize>) -> Option<bool> {
-        let body = self.bodies.get(&function.body)?;
-        if let Some(&copy) = body.uniform_option_refs.get(column) {
-            // A branch leg may have no cell of its own. All bindings
-            // represented by this column have the same type classification.
-            return Some(copy);
-        }
-        let r = body.rows.get(&row?)?;
-        let mut cells = [&r.cells].into_iter()
-            .chain(r.before.iter())
-            .chain(r.arms.iter().map(|(_, cells)| cells))
-            .filter_map(|cells| cells.get(column));
-        let holder_type = cells.next()?.holder_type?;
-        let HolderType::OptionRef { copy, .. } = holder_type else { return None };
-        cells.all(|c| c.holder_type == Some(holder_type)).then_some(copy)
     }
 
     /// Whether `column`'s field columns are all of its fields (none is
@@ -752,7 +661,7 @@ impl StateTable {
     pub(crate) fn emptied_by_fields<'a>(&self, function: FunctionStart, place: &PlaceId, cell_for: &impl Fn(&PlaceId) -> Option<&'a Cell>) -> bool {
         let fields = self.fields_of(function, place);
         !fields.is_empty() && self.fields_complete(function, place) && fields.iter().all(|field|
-            cell_for(field).is_some_and(|cell| cell.init == Init::Moved && self.has_move(function, field, cell))
+            cell_for(field).is_some_and(|cell| cell.init == Init::Moved && self.has_move(function, field))
                 || self.emptied_by_fields(function, field, cell_for))
     }
 
@@ -848,28 +757,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let columns = b.columns.iter().enumerate().map(|(order, c)| (c.place.clone(), (c.name.clone(), order))).collect();
     let mut moved_places = BTreeMap::<_, BTreeSet<_>>::new();
     let mut rows = BTreeMap::new();
-    let leg_cells = |states: &[(Vec<SourceArm>, State)]| {
-        states.iter().map(|(path, state)| (path.clone(), (cells_of(state), state.synthetic.clone()))).collect()
-    };
     for r in &b.rows {
-        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
-        #[cfg(test)]
-        {
-            rc.completed_bindings = r.completed_bindings.iter().flat_map(|s| cells_of(s).iter().map(|(p, c)| (p.clone(), c.clone())).collect::<Vec<_>>()).collect();
-            rc.completed_let = r.completed_let;
-        }
-        rc.leg_entries = leg_cells(&r.leg_entries);
-        rc.leg_exits = leg_cells(&r.leg_exits);
-        if let Some(before) = &r.before {
-            rc.synthetic_before = before.synthetic.clone();
-        }
-        rc.continuations = r.arm_continuations.iter().map(|(&next, edges)| {
-            (next, edges.iter().map(|edge| (edge.from.clone(), edge.to.clone(),
-                cells_of(&edge.state), edge.state.synthetic.clone())).collect())
-        }).collect();
-        rc.before_scope_end = r.before_scope_end.iter()
-            .filter_map(|(column, state)| Some((state.places.get(column)?.clone(), cells_of(state)))).collect();
-        rc.synthetic = r.after.synthetic.clone();
+        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), cells: cells_of(&r.after), ..Default::default() };
         for a in &r.arms {
             rc.arms.push((ArmInfo { edge: a.edge }, cells_of(&a.after)));
         }
@@ -923,9 +812,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             join_runs: bounds.join_runs,
             synthetic_entry: bounds.entry.as_ref().map(|state| state.synthetic.clone()),
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
-            real_entry: bounds.real_entry.as_ref().map(cells_of),
-            
-            synthetic_real_entry: bounds.real_entry.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
     let loops = b.loops.iter().map(|(&target, state)|
@@ -934,40 +820,11 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                 .map(|e| (cells_of(&e.state), e.state.synthetic.clone())).collect(),
             next_iteration: state.next_iteration.as_ref().map(|st| (cells_of(st), st.synthetic.clone())),
             given_up: state.changes.iter().filter(|(_, change)| change.given_up).map(|(name, _)| name.clone()).collect() })).collect();
-    let mut collection_handoffs = BTreeMap::<_, Vec<_>>::new();
-    for it in b.iterators.iter().filter(|it| it.borrows_collection) {
-        for handoff in it.bindings.iter().flat_map(|binding| &binding.handoffs) {
-            if it.opaque_item_loans.contains(&handoff.loan) { continue; }
-            if let Some(to) = handoff.occurrence.successor {
-                collection_handoffs.entry((it.storage, handoff.loan)).or_default().push((handoff.occurrence.at, to));
-            }
-        }
-    }
     let row_plan_points = b.row_plan_points.iter().map(|(&point, state)|
         (point, (cells_of(state), state.synthetic.clone()))).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
     let synthetic_points = b.segment_points.iter().filter(|(_, state)| !state.synthetic.is_empty())
         .map(|(&point, state)| (point, state.synthetic.clone())).collect();
-    let mut cleanup_rows: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (place, row, point) in b.scope_ends.normal_inputs() {
-        if b.columns.iter().any(|column| column.place == *place) {
-            cleanup_rows.entry(row).or_default().push((CleanupColumn::Named(), point));
-        }
-    }
-    // A lifetime-extended temporary may reach cleanup on a different
-    // edge from the row's entry. An initializer that can skip creating
-    // this temporary needs separate cells for its cleanup paths.
-    let unconditional: BTreeSet<_> = b.temps.iter().filter(|temp| temp.extended && !temp.conditional)
-        .map(|temp| temp.local).collect();
-    for row in &b.rows {
-        for event in &row.facts {
-            let Fact::TempDrop { place, extended: true, early_exit: None, .. } = &event.fact else { continue };
-            if event.drop_route == DropRoute::Normal && unconditional.contains(&place.local) {
-                cleanup_rows.entry(row.line).or_default().push((CleanupColumn::Synthetic(),
-                    SegmentPoint::Before(event.occurrence.at)));
-            }
-        }
-    }
     #[cfg(test)]
     let synthetic_cleanup = b.synthetic_cleanup.iter().filter_map(|((drop, place), inputs)| {
         let at = |point| b.segment_points.get(&point)?.synthetic.get(place);
@@ -1007,7 +864,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
          branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, rows,
         columns, parents, moved_places,
-         column_types,   constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
+         column_types, loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
         dead_arms: b.dead_arms.clone() }
 }
@@ -1028,8 +885,8 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, LoanSource, Row, State};
-    use rustc_middle::mir::Location;
+    use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, FactBorrowKind, LoanInfo, LoanSource, Row, State};
+    use rustc_middle::mir::Local;
 
     fn state(cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)]) -> State {
         let mut after = State::default();
@@ -1045,7 +902,7 @@ pub(super) mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -1062,14 +919,9 @@ pub(super) mod tests {
 
     pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
-            
             activation_sites: Default::default(),
             diverging_scope: Default::default(),
-            
-            claim_guards: Default::default(),
-            
             borrowed_result: false,
-            writes: BTreeMap::new(),
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
@@ -1079,9 +931,6 @@ pub(super) mod tests {
             legs: Default::default(),
             synthetic_cleanup: Default::default(),
             projected_columns: Default::default(),
-            
-            skipped_residuals: BTreeSet::new(),
-            
             short_circuit_branches: Default::default(),
             switches: vec![],
             loops: Default::default(),
@@ -1091,14 +940,10 @@ pub(super) mod tests {
             bindings: Default::default(),
             returned_operand_loans: Default::default(),
             never_return_drops: Default::default(),
-            effect_sites: Default::default(),
             drop_flags: Default::default(),
             drop_part_flags: Default::default(),
             emptied_box_drops: Default::default(),
-            temp_drop_inputs: Default::default(),
-            constant_ref_holders: Default::default(),
             def_id: def(1),
-            take_calls: BTreeSet::new(),
             func: func.into(),
             kind: BodyKind::Fn,
             parent: None,
@@ -1111,39 +956,26 @@ pub(super) mod tests {
                 column.place = PlaceId::local(column.local);
                 column
             }).collect(),
-            uniform_option_refs: Default::default(),
              closure_capture_list: Default::default(),
-            payload_holders: Default::default(),
             iterators: Vec::new(),
-            binding_loans: BTreeMap::new(),
             loans: vec![LoanInfo {
-                trace: Default::default(),
                 place_words: Default::default(),
                 place_phrases: Default::default(),
-                borrowed_type: None, borrow_target: None,
-                 temp_borrow: None,
-                projected: None,
-                payload: None,
                 issue: None,
                 lender_local: None,
                 lender_place: Some(PlaceId::local(Local::from_usize(1))),
-                
                 reference_phrase: None,
-                deref_coercion: false,
                 by_value_argument: false,
                 reference_drop_holders: Default::default(),
                 inherited_holders: Default::default(),
                 region_holder: None,
                 reference_targets: Default::default(),
-                
                 private_fields: Default::default(),
-                issued_on: None,
                 issuance_path: vec![], 
                 loan: 0,
                 line: 3,
                 col: 5,
                 lender: "s".into(),
-                box_payload: false,
                 columns: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
                 whole: BTreeSet::from([PlaceId::local(Local::from_usize(1))]),
                 direct_holder: Some(PlaceId::local(Local::from_usize(2))),
@@ -1151,45 +983,30 @@ pub(super) mod tests {
                 runs: true,
                 kind: FactBorrowKind::Shared,
                 two_phase: false,
-                reserved_uses: None,
-                reserved_repoint: None,
                 activation: None,
-                
-                to_raw_ptr: false,
                 through: None,
                 holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
                 initial_holder: Some(PlaceId::local(Local::from_usize(2))),
                 to_call: None,
                 in_macro: None,
-                
                 end_lines: vec![5],
                 source: LoanSource::Borrow,
                 made_through: Vec::new(),
-                direct_locals: BTreeSet::new(),
                 direct_holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
-                direct_holder_focus: Some(PlaceId::local(Local::from_usize(2))),
                 holder_stores: Vec::new(),
                 via_call: BTreeSet::new(),
                 implicit: false,
-                outlives_call: false,
-                lender_reassigned_while_live: false,
                 guard: None,
-                
             }],
             rows,
             temps: Vec::new(),
             notes: Vec::new(),
-            binding_sources: Vec::new(),
             joins: Default::default(),
             branch_entries: Default::default(),
             arm_boundaries: Default::default(),
             dead_lines: BTreeSet::new(),
-            
             run_lines: BTreeSet::new(),
-            
             dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(),
-            
-            let_else_stores: Vec::new(),
             dead_arms: Default::default(),
         }
     }

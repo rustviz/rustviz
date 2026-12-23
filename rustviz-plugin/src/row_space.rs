@@ -11,8 +11,7 @@
 //!   conditional, rows arrows are stacked on), so SVG rows run ahead of
 //!   model rows. Row 0 is unused.
 //! - [`PanelLine`]: the line number the code panel prints on a row, which
-//!   the figure's `data-rv-*` ids and the contract checker record. It
-//!   differs from the model row when `// rustviz: hide` hides lines.
+//!   the figure's `data-rv-*` ids record. It differs from the model row when `// rustviz: hide` hides lines.
 //!
 //! [`SvgRows`] converts between them once the code panel is laid out.
 

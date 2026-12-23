@@ -139,11 +139,6 @@ impl Cuts {
             CutRows::Others { .. } => Box::new(self.all.list.iter().filter(|c| self.has(c.row))),
         }
     }
-    /// Those on some rows, row by row.
-    pub(crate) fn on_rows(&self, rows: std::ops::RangeInclusive<usize>) -> impl Iterator<Item = &Cut> {
-        let rows = if rows.is_empty() { None } else { Some(self.all.by_row.range(rows)) };
-        rows.into_iter().flatten().filter(|(r, _)| self.has(**r)).flat_map(|(_, l)| l).map(|i| &self.all.list[*i as usize])
-    }
     pub(crate) fn is_empty(&self) -> bool { !self.all.by_row.keys().any(|r| self.has(*r)) }
 }
 impl From<Vec<Cut>> for Cuts { fn from(list: Vec<Cut>) -> Self { Cuts { all: CutTable::new(list), rows: CutRows::All } } }
@@ -192,9 +187,6 @@ pub(crate) enum Shows {
     /// runs would have moved it out, or would have given it no value, and the
     /// borrow checker counts that code.
     CountedGone,
-    /// A `ManuallyDrop` whose contents were taken out by hand; and what
-    /// the wrapper itself is lent out for.
-    TakenOut { lent: bool, read: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -186,7 +186,6 @@ pub(super) fn collect_origins_and_untracked<'tcx>(
     // The hidden iterator of a `for` loop (`let mut iter =
     // IntoIterator::into_iter(<head>)` in the desugaring).
     let for_loops = crate::facts::iterators::collect(tcx, body, |p| cx.name(p));
-    let for_iter = |l: Local| for_loops.iter().any(|it| it.storage == l);
     let mut origins_of: BTreeMap<Local, Vec<Origin>> = BTreeMap::new();
     // Every local's (temporaries' and the return place's too).
     let mut all_origins: BTreeMap<Local, Vec<Origin>> = BTreeMap::new();
@@ -369,7 +368,6 @@ pub(super) fn collect_origins_and_untracked<'tcx>(
         crate::loan_flow::solve(&g)
     });
 
-    let _ = for_iter;
     PoloniusInit {
         for_loops,
         origins_of,
@@ -395,65 +393,6 @@ pub(super) fn collect_loan_holders_any<'tcx>(
     let table = env.bwf.location_table.as_ref();
     let PoloniusInit { for_loops, origins_of, all_origins, base, untracked, pol, spol } = init;
     let call_relationships = crate::facts::call_relationships::collect(tcx, body, &cx.names.bindings, &runs, &checked, &cx.rows.event_row);
-    // The Polonius output that tracks a loan.
-    let out_for = |loan: BorrowIndex| if loan.index() >= base { spol.as_ref() } else { pol.as_deref() };
-    let holders_at = |p: Point, loan: BorrowIndex| -> Vec<PlaceId> {
-        let mut out = Vec::new();
-        let Some(pol) = out_for(loan) else { return out };
-        let Some(m) = pol.origin_contains_loan_at.get(&p) else { return out };
-        for (local, os) in &origins_of {
-            if os.iter().any(|o| m.get(o).is_some_and(|ls| ls.contains(&loan))) {
-                out.push(PlaceId::local(*local));
-            }
-        }
-        out
-    };
-    // Who held the loan last on the way to `loc`: on each way back over the
-    // CFG (borrowck's imaginary edges and cleanup excluded), the nearest
-    // location where some variable's origin contains it; the union over
-    // the ways (two arms can leave it in different variables). Empty when
-    // the search can't finish (it decides nothing then).
-    let preds_all = crate::facts::graph::Inputs(body);
-    let last_holders = |loc: Location, loan: BorrowIndex| -> Vec<PlaceId> {
-        let Some(t) = table else { return Vec::new() };
-        let mut seen: BTreeSet<Location> = BTreeSet::new();
-        let mut out: Vec<PlaceId> = Vec::new();
-        let mut work = vec![loc];
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) {
-                continue;
-            }
-            if seen.len() > 4096 {
-                return Vec::new();
-            }
-            let mut hs = holders_at(t.mid_index(l), loan);
-            if hs.is_empty() {
-                hs = holders_at(t.start_index(l), loan);
-            }
-            if !hs.is_empty() {
-                for h in hs {
-                    if !out.contains(&h) {
-                        out.push(h);
-                    }
-                }
-                continue;
-            }
-            if l.statement_index > 0 {
-                work.push(Location { block: l.block, statement_index: l.statement_index - 1 });
-            } else {
-                for p in &preds_all[l.block] {
-                    let pdata = &body.basic_blocks[*p];
-                    let imaginary = matches!(&pdata.terminator().kind,
-                        TerminatorKind::FalseEdge { imaginary_target, real_target } if *imaginary_target == l.block && *real_target != l.block);
-                    if !pdata.is_cleanup && !imaginary {
-                        work.push(Location { block: *p, statement_index: pdata.statements.len() });
-                    }
-                }
-            }
-        }
-        out.sort();
-        out
-    };
     // Anyone whose type holds the loan at some point, with the first row.
     let mut holders_any: BTreeMap<BorrowIndex, Vec<(usize, PlaceId)>> = BTreeMap::new();
     for (pol, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
@@ -483,7 +422,6 @@ pub(super) fn collect_loan_holders_any<'tcx>(
         v.sort();
     }
 
-    let _ = (out_for, holders_at, last_holders);
     let nll_rows = crate::facts::nll_uses::NllRows::new(body, env.bwf, &cx.names.locals, &|l| cx.row_of(l));
     PoloniusData {
         nll_rows,

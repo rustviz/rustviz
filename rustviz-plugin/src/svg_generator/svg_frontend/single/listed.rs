@@ -30,12 +30,11 @@ impl Calls<'_> {
             let name = if closure { format!("closure {}", info.name) } else { info.name.clone() };
             let next = self.next + self.made.len() as u64;
             let hash = *self.made.entry((name.clone(), info.is_macro)).or_insert(next);
-            ResourceAccessPoint::Function(Function { call_kind: Some(info.kind), mir_result: false, mir_constructor: false, operator: info.operator, call_receiver: None,
-                receiver_has_empty_args: false, inline_closure: false, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
-                name, hash, rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None, chained_method: false })
+            ResourceAccessPoint::Function(Function { mir_result: false, mir_constructor: false, operator: info.operator, call_receiver: None,
+                inline_closure: false,
+                name, hash, rc_call: None, written: None, operator_phrase: None })
         });
         if let ResourceAccessPoint::Function(f) = &mut rap {
-            f.call_kind = Some(info.kind);
             // (`other::make`, as it is written.)
             if info.callee.is_some_and(|d| d.is_local()) && info.name.ends_with(&format!("::{}", f.name)) { f.name.clone_from(&info.name); }
         }
@@ -45,17 +44,16 @@ impl Calls<'_> {
 
 /// What the page says of an arrow by itself.
 fn event(what: What, from: ResourceTy, to: ResourceTy, id: usize) -> GivenArrow {
-    use crate::svg_generator::data::{ImplicitRef, InteriorAccess, LoopHead, StoredIn};
     let call = matches!(&to, ResourceTy::Value(r) if r.is_fn());
     match what {
-        What::Move => GivenArrow::Move { carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: LoopHead::default(), via_try: None, break_alt: None, closure_value: false, id },
-        What::Copy => GivenArrow::Copy { from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, break_alt: None, id },
-        What::Lend { mutable: false } if call => GivenArrow::PassByStaticReference { from, to, implicit: ImplicitRef::No, interior: InteriorAccess::ReadOnly, pointee_interior_mut: false, stored_in: StoredIn::default(), break_alt: None, of_ref_var: false, deep: None, part: None, id },
-        What::Lend { .. } if call => GivenArrow::PassByMutableReference { manually_takes: false, from, to, is_reborrow: false, ends_at_call: false, repointed_reborrow: false, reserved: false, implicit: ImplicitRef::No, stored_in: StoredIn::default(), break_alt: None, of_ref_var: false, deep: None, part: None, id },
-        What::Lend { mutable: false } => GivenArrow::StaticBorrow { from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id },
-        What::Lend { .. } => GivenArrow::MutableBorrow { from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id },
-        What::Back { mutable: false } => GivenArrow::StaticDie { from, to, of_ref_var: false, id },
-        What::Back { .. } => GivenArrow::MutableDie { from, to, of_ref_var: false, id },
+        What::Move => GivenArrow::Move { from, to, id },
+        What::Copy => GivenArrow::Copy { from, to, id },
+        What::Lend { mutable: false } if call => GivenArrow::PassByStaticReference { from, to, id },
+        What::Lend { .. } if call => GivenArrow::PassByMutableReference { from, to, id },
+        What::Lend { mutable: false } => GivenArrow::StaticBorrow { from, to, id },
+        What::Lend { .. } => GivenArrow::MutableBorrow { from, to, id },
+        What::Back { mutable: false } => GivenArrow::StaticDie { from, to, id },
+        What::Back { .. } => GivenArrow::MutableDie { from, to, id },
     }
 }
 

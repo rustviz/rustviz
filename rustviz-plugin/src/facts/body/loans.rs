@@ -18,13 +18,11 @@ pub(super) struct LoansData<'a, 'tcx> {
     pub(super) evs: BTreeMap<usize, Vec<Ev>>,
     pub(super) checked_ends: BTreeSet<(Location, Location, usize)>,
     pub(super) activation: BTreeMap<usize, Location>,
-    pub(super) reserved_places: BTreeMap<usize, Place<'tcx>>,
     pub(super) temp_holders: BTreeMap<Local, Vec<String>>,
     pub(super) reborrows: BTreeMap<usize, Vec<(usize, PlaceId)>>,
     pub(super) unused: Vec<usize>,
     pub(super) terminal_ends: BTreeSet<(Location, usize)>,
     pub(super) ended_edges: BTreeSet<(Location, Location, usize)>,
-    pub(super) outlives_body: BTreeSet<BorrowIndex>,
     pub(super) exec_order: crate::facts::exec::ExecOrder,
 }
 
@@ -94,19 +92,10 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
     let holders_any = &pol_data.holders_any;
     let origins_of = &pol_data.origins_of;
     let pol = &pol_data.pol;
-    let outlives_call_loans = &flags.outlives_call_loans;
-    let lender_reassigned_while_live = &flags.lender_reassigned_while_live;
     let table = bwf.location_table.as_ref();
-    let rt_body = env.rt_body;
-    let rt_md = env.rt_md;
-    let rt = &mut cursors.rt;
     let storage = &mut cursors.storage;
-    let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
-    let executes_at = |block| env.executes_at(block);
-    let runtime_locations = |loc: Location| env.runtime_locations(loc);
     let issuance_path = |at: Location| env.issuance_path(&flags.exclusive_edges, at);
     let holders_at = |p: Point, loan: BorrowIndex| pol_data.holders_at(p, loan);
-    let _ = (origins_of, pol, private_scope_fields, rt, rt_body, rt_md, ty_info, executes_at, runtime_locations);
     // ---- loans ------------------------------------------------------------------
     let inline_holder_ends = Vec::new();
     let never_return_drops: BTreeSet<(Location, Local)> = BTreeSet::new();
@@ -160,8 +149,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
     let push = |evs: &mut BTreeMap<usize, Vec<Ev>>, (row, ev): (usize, Ev)| evs.entry(row).or_default().push(ev);
     // Where each two-phase loan is activated.
     let mut activation: BTreeMap<usize, Location> = BTreeMap::new();
-    // Each two-phase loan's borrowed place (`reserved_uses`).
-    let mut reserved_places: BTreeMap<usize, Place<'tcx>> = BTreeMap::new();
     // Loans of temporaries, for `TempInfo::held_by`.
     let mut temp_holders: BTreeMap<Local, Vec<String>> = BTreeMap::new();
     // A live reborrow can keep its parent loan alive after the parent's
@@ -201,7 +188,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         } else {
             raw_bp
         };
-        let (mut direct, direct_elem, direct_place, _, mut direct_dest, direct_raw) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
+        let (mut direct, direct_elem, direct_place, _, mut direct_dest, _) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
         let written_in = cx.macro_at(*loc);
         let in_macro = macro_taking(body, written_in.clone(), &direct_dest);
         if direct_elem && direct == "<temp>" {
@@ -245,7 +232,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         let at_issue = if holders.is_empty() { direct.clone() } else { initial_holder.iter().map(|_| direct.trim_start_matches("closure ").to_owned()).chain(holders.iter().filter(|p| Some(*p) != initial_holder.as_ref()).filter_map(&holder_label)).collect::<Vec<_>>().join("|") };
         if let TwoPhaseActivation::ActivatedAt(a) = bd.activation_location() {
             activation.insert(idx, a);
-            reserved_places.insert(idx, bp);
         }
         // (#2025: a deref coercion's lender is the place the student wrote,
         // `next` in `cur = next`, never MIR's `**next`.)
@@ -318,7 +304,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
                     && bp.projection[cp.projection.len()..].iter().all(|p| *p == ProjectionElem::Deref)
                     && cx.names.through(tcx, body, bp).is_none()))
         }).map(|(_, p, _)| PlaceId::new(tcx, *p)).collect();
-        let to_raw_ptr = direct_raw && matches!(direct_dest, FactDest::Call(_));
         if runs.contains(&loc.block) {
             let mut event = cx.place_ev(*loc, bp, Fact::Borrow { loan: idx, lender: lender.clone(), kind, holder });
             event.1.loan_holders = issued_holders;
@@ -335,26 +320,19 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         let reference_phrase = cx.names.phrase(tcx, body, written);
         let path = issuance_path(*loc);
         loans.push(LoanInfo {
-            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
-            borrowed_type: Some(crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), bp.ty(body, tcx).ty)),
-            borrow_target: Some(crate::facts::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
-            issued_on: cx.rows.edge_at(*loc),
             issuance_path: path, 
             lender_local: Some(bp.local),
             lender_place: Some(PlaceId::new(tcx, written)),
-            
             reference_phrase,
-            deref_coercion: written != bp,
             by_value_argument: false,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
                 .map(|(_, p, _)| PlaceId::new(tcx, *p)).collect(),
-            
             reference_targets: reference_slots.iter().filter_map(|(slot, _, _)| {
                 let target = if place_under(*slot, bp) {
                     if !place_under(bp, *slot) { ReferenceTarget::Ancestor }
@@ -381,13 +359,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             line: cx.row_of(*loc),
             col: cx.rows.col.get(loc).copied().unwrap_or(0),
             lender,
-            box_payload: bp.iter_projections().last().is_some_and(|(base, step)|
-                step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()),
-            projected: cx.names.projected(tcx, body, bp),
-            payload: cx.names.payload(tcx, body, bp),
-            temp_borrow: bp.as_local().filter(|_| source == LoanSource::Temporary)
-                .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, ty_info(bp.ty(body, tcx).ty).1)),
-            
             columns: cols,
             whole,
             direct_holder: cx.name(bd.assigned_place()).map(|_| PlaceId::new(tcx, bd.assigned_place())),
@@ -395,34 +366,23 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             part_of,
             kind,
             two_phase,
-            reserved_uses: None,
-            reserved_repoint: None,
             activation: None,
-            
-            to_raw_ptr,
             through: cx.names.through(tcx, body, bp),
             holders,
             initial_holder,
             to_call,
             in_macro,
-            
             end_lines: Vec::new(),
             source,
             made_through: Vec::new(),
-            direct_locals: BTreeSet::new(),
             direct_holders: BTreeSet::new(),
-            direct_holder_focus: None,
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
-            outlives_call: outlives_call_loans.contains(&idx),
-            lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: crate::facts::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
-            
         });
     }
 
-    let _ = (holder_label, push, storage);
     LoansData {
         inline_holder_ends,
         never_return_drops,
@@ -435,13 +395,11 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         evs,
         checked_ends: BTreeSet::new(),
         activation,
-        reserved_places,
         temp_holders,
         reborrows,
         unused: Vec::new(),
         terminal_ends: BTreeSet::new(),
         ended_edges: BTreeSet::new(),
-        outlives_body: BTreeSet::new(),
         exec_order: crate::facts::exec::ExecOrder::build_from_body(body),
     }
 }
@@ -461,7 +419,6 @@ pub(super) fn collect_untracked_loans<'tcx>(
     let cx = env.cx;
     let runs = env.runs;
     let columns = &cols.columns;
-    let synth = &cols.synth;
     let table = bwf.location_table.as_ref();
     let base = pol_data.base;
     let untracked = &pol_data.untracked;
@@ -469,12 +426,11 @@ pub(super) fn collect_untracked_loans<'tcx>(
     let holders_at = |p: Point, loan: BorrowIndex| pol_data.holders_at(p, loan);
     let holder_label = |place: &PlaceId| env.holder_label(place);
     let issuance_path = |at: Location| env.issuance_path(&flags.exclusive_edges, at);
-    let LoansData { loans, evs, activation, reserved_places, .. } = loans_data;
-    let _ = (columns, synth, holder_label);
+    let LoansData { loans, evs, activation, .. } = loans_data;
     for (i, u) in untracked.iter().enumerate() {
         let id = base + i;
         let bi = BorrowIndex::from_usize(id);
-        let (direct, (in_macro_arg, in_macro), direct_place, direct_dest, direct_raw) = match (u.param, u.at) {
+        let (direct, (_, in_macro), direct_place, direct_dest, _) = match (u.param, u.at) {
             (Some(p), _) => (cx.names.locals[&p].clone(), (false, None), Some(Place::from(p)), FactDest::Place(PlaceId::local(p)), false),
             (None, Some(loc)) => {
                 let (mut name, elem, place, _, fact_dest, raw_ptr) = cx.destination_part(u.assigned, loc, 0, None, false);
@@ -504,7 +460,6 @@ pub(super) fn collect_untracked_loans<'tcx>(
             }
         }
         let to_call = direct.strip_suffix("()").filter(|_| holders.is_empty()).map(str::to_owned);
-        let to_raw_ptr = direct_raw && matches!(direct_dest, FactDest::Call(_));
         if let (Some(loc), Some(_)) = (u.at, u.place) {
             if runs.contains(&loc.block) {
                 let mut event = cx.ev(loc, Fact::Borrow { loan: id, lender: u.lender.clone(), kind: u.kind, holder: at_issue });
@@ -541,37 +496,23 @@ pub(super) fn collect_untracked_loans<'tcx>(
             cx.names.phrase(tcx, body, written)
         });
         loans.push(LoanInfo {
-            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
-            borrowed_type: u.place.map(|p| crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), p.ty(body, tcx).ty)),
-            borrow_target: u.place.map(|p| crate::facts::semantics::BorrowTarget::of(tcx, body, p)),
             issue: u.at,
-            issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
-            
             lender_local: u.place.map(|p| p.local).or(u.param),
             lender_place: u.place.map(|p| PlaceId::new(tcx, p)),
-            
             reference_phrase,
-            deref_coercion: u.place.is_some_and(|p| crate::facts::place_wording::coerced_from(tcx, body, p).is_some()
-                && u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at))),
             by_value_argument,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
             reference_targets: BTreeMap::new(),
-            
             private_fields: BTreeSet::new(),
             loan: id,
             line,
             col,
             lender: u.lender.clone(),
-            box_payload: u.place.is_some_and(|p| p.iter_projections().last().is_some_and(|(base, step)|
-                step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())),
-             temp_borrow: None,
-            projected: u.place.and_then(|p| cx.names.projected(tcx, body, p)),
-            payload: u.place.and_then(|p| cx.names.payload(tcx, body, p)),
             // (lfR, R4/R5: the reborrow lane. A shared reborrow of all a
             // reference binding points to, `&*r` (`r.iter()`, `break r`
             // into a `&T` parameter), is a loan of r's referent that can
@@ -593,38 +534,23 @@ pub(super) fn collect_untracked_loans<'tcx>(
             part_of: BTreeSet::new(),
             kind: u.kind,
             two_phase: false,
-            reserved_uses: None,
-            reserved_repoint: None,
             activation: None,
-            
-            to_raw_ptr,
             through: u.place.and_then(|bp| cx.names.through(tcx, body, bp)),
             holders,
             initial_holder,
             to_call,
             in_macro,
-            
             end_lines: Vec::new(),
             source: u.source,
             made_through: Vec::new(),
-            direct_locals: BTreeSet::new(),
             direct_holders: BTreeSet::new(),
-            direct_holder_focus: None,
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
-            outlives_call: false,
-            lender_reassigned_while_live: false,
             guard: None,
-            
         });
     }
-    // CR12: where a two-phase borrow's place is used while the borrow is
-    // only reserved (after its issue, before its activation).
-    reserved_uses(body, &activation, &reserved_places, loans);
     for l in loans.iter_mut() { l.activation = activation.get(&l.loan).copied(); }
-
-    let _ = reserved_places;
 }
 
 /// Stage 3c: records `Fact::BorrowEnd` events on every CFG edge where a tracked or
@@ -687,33 +613,11 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     // points. In particular, do not restrict carriers to named locals.
     // Default last-use wording also needs the carrier trace. Keep the
     // evidence identical whether or not a claim sidecar was requested.
-    if let (Some(t), Some(f)) = (table, pfacts) {
-        let indices: BTreeMap<_, _> = loans.iter().enumerate().map(|(i, l)| (l.loan, i)).collect();
-        for (i, (at, data)) in bwf.borrow_set.location_map().iter().enumerate() {
-            let place = data.borrowed_place();
-            let Some(&index) = indices.get(&i) else { continue };
-            let trace = &mut loans[index].trace;
-            trace.place = Some(PlaceId::new(tcx, place));
-            trace.parents = pol_data.held_by_place(env, place, t.start_index(*at));
-        }
+    if let (Some(_), Some(_)) = (table, pfacts) {
         for (bb, block) in body.basic_blocks.iter_enumerated() {
             for statement_index in 0..=block.statements.len() {
                 let at = Location { block: bb, statement_index };
                 inscope.seek_before_primary_effect(at);
-                for k in inscope.get().iter() {
-                    if let Some(&i) = indices.get(&k.index()) { loans[i].trace.live.insert(at); }
-                }
-            }
-        }
-        for &(h, p) in &f.var_used_at {
-            let at = t.to_location(p);
-            for k in pol_data.held_by(h, t.start_index(at)) {
-                if let Some(&i) = indices.get(&k) {
-                    let l = &mut loans[i];
-                    if l.trace.live.contains(&at) {
-                        l.trace.uses.entry(at).or_default().insert(h);
-                    }
-                }
             }
         }
     }
@@ -798,27 +702,6 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     // doesn't hold: its base local is given a whole new value, `q = t`,
     // where the loan is in some origin (Polonius's liveness), as the
     // tracked loans' flag says for borrowck's in-scope loans.)
-    if let Some(t) = table {
-        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)) {
-            let stores = data.statements.iter().enumerate().filter_map(|(i, st)| match &st.kind {
-                StatementKind::Assign(a) => Some((i, a.0)),
-                _ => None,
-            }).chain(match &data.terminator().kind {
-                TerminatorKind::Call { destination, .. } => Some((data.statements.len(), *destination)),
-                _ => None,
-            });
-            for (i, dest) in stores {
-                let Some(local) = dest.as_local() else { continue };
-                let at = Location { block: bb, statement_index: i };
-                for b in untracked_at(t.start_index(at)) {
-                    let Some(u) = untracked.get(b.index() - base) else { continue };
-                    if u.place.is_some_and(|p| p.local == local && p.is_indirect()) {
-                        if let Some(l) = loans.iter_mut().find(|l| l.loan == b.index()) { l.lender_reassigned_while_live = true; }
-                    }
-                }
-            }
-        }
-    }
     let mut terminal_ends = BTreeSet::new();
     // The CFG edges each loan ends on (for `HoldEnd`s below).
     let mut ended_edges: BTreeSet<(Location, Location, usize)> = BTreeSet::new();
@@ -1012,7 +895,6 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
                 ev.1.col = cx.rows.col.get(&at).copied().unwrap_or(0);
                 ev.1.arm = cx.rows.arm_of(at);
                 ev.1.location = at;
-                ev.1.display_location = at;
                 ev.1.occurrence.exit = Some(at);
                 if !li.end_lines.contains(&r) {
                     li.end_lines.push(r);
@@ -1076,11 +958,9 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
         }
     }
 
-    let _ = (primary_holder, loan_holder, untracked_at, loans);
     loans_data.unused = unused;
     loans_data.terminal_ends = terminal_ends;
     loans_data.ended_edges = ended_edges;
-    loans_data.outlives_body = outlives_body;
     loans_data.exec_order = exec_order;
 }
 

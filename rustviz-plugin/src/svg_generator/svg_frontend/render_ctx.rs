@@ -14,17 +14,12 @@ use super::timeline_panel::{
 pub(crate) struct RenderCtx {
     /// The code panel's lines and the words in them.
     pub(crate) code: crate::annotated_source_gen::words::CodeLines,
-    /// The functions with a word in the code panel.
-    pub(crate) source_functions: std::collections::HashSet<u64>,
     /// The figure's rows, once the code panel is laid out.
     pub(crate) rows: Option<crate::row_space::SvgRows>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
     pub(crate) bindings: BindingNameCache,
     /// Single-source body models for the crate (replaces `single::BODIES`).
     pub(crate) bodies: Rc<Vec<SingleBody>>,
-    /// Notes for column headers produced by `single::render` (replaces `single::HEADER_NOTES`),
-    /// each with its S5 statement tokens.
-    pub(crate) header_notes: BTreeMap<u64, Vec<(String, Vec<String>)>>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
     /// The elements described so far (`rv_attrs::Drawing::slot`).
@@ -43,5 +38,4 @@ impl RenderCtx {
     pub(crate) fn new() -> Self {
         Self::default()
     }
-
 }

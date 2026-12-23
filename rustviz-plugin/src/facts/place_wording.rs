@@ -36,8 +36,7 @@ pub(crate) enum PhrasePart {
 
 /// Structured student-facing phrase for a place, value, or borrower (S4, fx5).
 /// Renders as plain text (`to_plain`) for MIR/fact records and censuses, or as
-/// tooltip HTML (`to_html`) with only `Code` fragments set in code font —
-/// replacing `hover_messages::phrase_html` and `embedded_phrase`.
+/// tooltip HTML (`to_html`) with only `Code` fragments set in code font.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PlacePhrase {
     pub(crate) parts: Vec<PhrasePart>,
@@ -104,13 +103,6 @@ impl PlacePhrase {
 
     pub(crate) fn to_plain(&self) -> String {
         self.parts.iter().map(|p| match p { PhrasePart::Plain(s) => s.as_ref(), PhrasePart::Code(s) => s.as_str() }).collect()
-    }
-
-    pub(crate) fn to_html(&self) -> String {
-        self.parts.iter().map(|p| match p {
-            PhrasePart::Plain(s) => s.to_string(),
-            PhrasePart::Code(s) => crate::svg_generator::hover_messages::code_html(s),
-        }).collect()
     }
 }
 
@@ -307,27 +299,6 @@ pub(crate) fn component_phrase(mut label: PlacePhrase, path: &[super::value_flow
     label
 }
 
-/// A reference or Box column as a loan's lender in a release sentence,
-/// `column` already styled: the data it refers to ("the data behind r",
-/// a reborrow of `*r`, `Lender::Deref`), the reference variable itself
-/// ("the reference slot r", a borrow of `r`, D69.3), a Box's heap value
-/// ("the contents of b"). These name a whole column's referent beside the
-/// column, where `spell` words a dereference inside a place ("the value
-/// pointed to by …").
-pub(crate) fn data_behind(column: &str) -> String {
-    format!("the data behind {column}")
-}
-
-/// See [`data_behind`].
-pub(crate) fn reference_slot(column: &str) -> String {
-    format!("the reference slot {column}")
-}
-
-/// See [`data_behind`].
-pub(crate) fn contents_of(column: &str) -> String {
-    format!("the contents of {column}")
-}
-
 /// Whether `elem` (not a dereference) names its part in words.
 fn prose_step(elem: PlaceElem<'_>, in_variant: bool, prose: bool, style: &Style<'_>) -> bool {
     match elem {
@@ -389,7 +360,6 @@ pub(crate) fn from_end_element_phrase(offset: u64, of: PlacePhrase) -> PlacePhra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::svg_generator::hover_messages::code_html;
 
     #[test]
     fn place_phrase_merges_adjacent_code_and_keeps_words_plain() {
@@ -397,10 +367,6 @@ mod tests {
         idx.extend(PlacePhrase::taken_from(PlacePhrase::code("i")));
         idx.push_code("]");
         assert_eq!(idx.to_plain(), "slots[the value previously taken from i]");
-        assert_eq!(
-            idx.to_html(),
-            format!("{}the value previously taken from {}", code_html("slots["), code_html("i]"))
-        );
 
         let mut deref_payload = PlacePhrase::code("(*");
         let mut some_op = PlacePhrase::plain("the ");
@@ -410,18 +376,5 @@ mod tests {
         deref_payload.extend(some_op);
         deref_payload.push_code(").0");
         assert_eq!(deref_payload.to_plain(), "(*the Some payload of op).0");
-        assert_eq!(
-            deref_payload.to_html(),
-            format!("{}the {} payload of {}", code_html("(*"), code_html("Some"), code_html("op).0"))
-        );
-
-        assert_eq!(
-            PlacePhrase::vec_created().to_html(),
-            format!("the {} that {} creates", code_html("Vec"), code_html("vec!"))
-        );
-        assert_eq!(
-            PlacePhrase::box_coercion("List".into(), PlacePhrase::code("next"), true).to_html(),
-            format!("the {} inside {}'s Box", code_html("List"), code_html("next"))
-        );
     }
 }

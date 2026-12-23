@@ -142,15 +142,6 @@ fn call_consumer<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, names: &BTreeMap<Lo
     written_callee_at(tcx, body, at, names).map(|name| Consumer::Call(name.trim_matches('`').to_owned()))
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum ParamPart {
-    Field(),
-    Element(),
-    LastElement,
-    ElementsRange(),
-    ElementsFrom(),
-}
-
 /// A parameter's value arriving from the caller where the student's
 /// pattern takes it apart (`fn f(P { name, .. }: P)`, `W(w0, ..)`,
 /// `[first, ..]`, `&(x, y)`): the binding, the statement that gives it its
@@ -165,7 +156,7 @@ pub(crate) struct ParamArrival {
 /// A displayed parameter (`s: String`) has its own arrow from the caller.
 pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ParamArrival> {
     use rustc_middle::mir::BorrowKind;
-    let running = running_blocks(tcx, body);
+    let running = running_blocks(body);
     // (A closure's first argument is its captures, not the caller's value.)
     let closure = tcx.is_closure_like(body.source.def_id());
     let args: BTreeSet<Local> = body.args_iter().skip(usize::from(closure))
@@ -185,26 +176,13 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
             };
             if !args.contains(&place.local) || place.projection.is_empty() && how != "shared" && how != "mut" { continue; }
             let through_reference = place.projection.first() == Some(&ProjectionElem::Deref);
-            let mut part = Vec::new();
-            let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
-            for elem in place.projection.iter() {
-                let words = match elem {
-                    ProjectionElem::Field(field, _) => match ty.ty.kind() {
-                        rustc_middle::ty::Adt(def, _) if def.is_struct() => Some(ParamPart::Field()),
-                        _ => Some(ParamPart::Field()),
-                    },
-                    ProjectionElem::ConstantIndex { offset, from_end: false, .. } => Some(ParamPart::Element()),
-                    ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => Some(ParamPart::LastElement),
-                    ProjectionElem::Subslice { from, to, from_end: false } if to > from => Some(ParamPart::ElementsRange()),
-                    ProjectionElem::Subslice { from, from_end: true, .. } => Some(ParamPart::ElementsFrom()),
-                    ProjectionElem::Deref => None,
-                    // (A part these words can't name: say less, no arrival.)
-                    _ => { part.clear(); break; }
-                };
-                part.extend(words);
-                ty = ty.projection_ty(tcx, elem);
-            }
-            if part.is_empty() && !place.projection.is_empty() && !(through_reference && place.projection.len() == 1) { continue; }
+            // (A part of the argument with a name of its own: no arrival else.)
+            let named = |elem| matches!(elem, ProjectionElem::Field(..) | ProjectionElem::ConstantIndex { from_end: false, .. }
+                | ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } | ProjectionElem::Subslice { from_end: true, .. })
+                || matches!(elem, ProjectionElem::Subslice { from, to, from_end: false } if to > from);
+            let mut parts = place.projection.iter().filter(|e| *e != ProjectionElem::Deref);
+            let all_named = parts.clone().next().is_some() && parts.all(named);
+            if !all_named && !place.projection.is_empty() && !(through_reference && place.projection.len() == 1) { continue; }
             out.push(ParamArrival {  at: Location { block, statement_index },    });
         }
     }

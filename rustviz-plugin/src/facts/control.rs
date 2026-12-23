@@ -217,38 +217,6 @@ pub(super) fn dispatch_arm(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> O
     candidate(tcx, body, loc)
 }
 
-/// lv3: the arm's pattern has an or-pattern (`A | B`, at any depth): its
-/// alternatives bind on separate paths, each its own way into the arm's
-/// code, so no one edge is the arm's entry.
-/// lv3: a match the compiler writes (`?`, `for`, `.await`): its arms' MIR
-/// order need not be its HIR order, so no observation is keyed to them.
-pub(super) fn desugared_match(tcx: TyCtxt<'_>, branch: HirId) -> bool {
-    matches!(tcx.hir_node(branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, source) if source != rustc_hir::MatchSource::Normal))
-}
-
-pub(super) fn arm_has_or_pattern(tcx: TyCtxt<'_>, arm: SourceArm) -> bool {
-    fn let_pat<'h>(cond: &'h rustc_hir::Expr<'h>) -> Option<&'h rustc_hir::Pat<'h>> { match cond.kind {
-        ExprKind::Let(binding) => Some(binding.pat),
-        ExprKind::DropTemps(inner) => match inner.kind { ExprKind::Let(binding) => Some(binding.pat), _ => None },
-        _ => None,
-    } }
-    let pat = match tcx.hir_node(arm.branch) {
-        Node::Expr(expr) => match expr.kind {
-            ExprKind::Match(_, arms, _) => arms.get(arm.index).map(|a| a.pat),
-            ExprKind::If(cond, ..) => let_pat(cond),
-            // (A `while let`'s arm is keyed by its loop, `enclosing_while`.)
-            ExprKind::Loop(block, ..) => match block.expr.map(|e| e.kind) {
-                Some(ExprKind::If(cond, ..)) => let_pat(cond),
-                _ => None,
-            },
-            _ => None,
-        },
-        Node::LetStmt(stmt) => Some(stmt.pat),
-        _ => None,
-    };
-    pat.is_some_and(|p| !p.walk_short(|q| !matches!(q.kind, rustc_hir::PatKind::Or(_))))
-}
-
 fn unique_pattern<'hir>(arms: &'hir [Arm<'hir>], matches: impl Fn(&Arm<'hir>) -> bool) -> Option<(usize, &'hir Arm<'hir>)> {
     let mut matching = arms.iter().enumerate().filter(|(_, a)| matches(a));
     let first = matching.next()?;
@@ -334,30 +302,6 @@ fn entered_arm(
         block = *target;
     }
     None
-}
-
-/// rustc lowers a string pattern to MatchCmp followed by a boolean test
-/// of the call destination. Its source span identifies the pattern within
-/// this match even when the true edge leads into a guard.
-fn tested_pattern<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switch: Location, discr: &Operand<'tcx>, owner: HirId) -> Option<usize> {
-    let Node::Expr(e) = tcx.hir_node(owner) else { return None };
-    let ExprKind::Match(_, arms, _) = e.kind else { return None };
-    if switch.statement_index != 0 { return None; }
-    let incoming = super::rows::real_predecessors(body, switch.block);
-    if incoming.len() != 1 { return None; }
-    let bb = *incoming.first()?;
-    let term = body[bb].terminator();
-    let TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::MatchCmp, destination, target: Some(target), .. }
-        = term.kind else { return None };
-    if target != switch.block || discr.place() != Some(destination) || body.location_to_hir_id(body.terminator_loc(bb)) != owner {
-        return None;
-    }
-    let (index, _) = unique_pattern(arms, |arm| {
-        let mut found = false;
-        arm.pat.walk_always(|p| found |= p.span == term.source_info.span);
-        found
-    })?;
-    Some(index)
 }
 
 /// The written exits in a match's arms whose path leaves the match: each
@@ -716,7 +660,6 @@ pub(super) fn switch_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings:
         let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { continue };
         let switch = body.terminator_loc(bb);
         let test = decision(tcx, body, switch);
-        let tested_pattern = test.as_ref().and_then(|d| tested_pattern(tcx, body, switch, discr, d.owner));
         let real: BTreeSet<_> = real_successor_blocks(body, bb).into_iter().collect();
         for successor in real {
             let arm = test.as_ref().and_then(|d| {
@@ -729,7 +672,7 @@ pub(super) fn switch_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings:
                 }
                 entered_arm(tcx, body, d.owner, successor, bindings, &mut scopes)
             });
-            exits.push(SwitchExit { edge: SwitchEdge { switch, successor }, branch: test.as_ref().map(|d| enclosing_while(tcx, d.owner).unwrap_or(d.owner)), tested_pattern, arm });
+            exits.push(SwitchExit { edge: SwitchEdge { switch, successor }, branch: test.as_ref().map(|d| enclosing_while(tcx, d.owner).unwrap_or(d.owner)), arm });
         }
     }
     exits

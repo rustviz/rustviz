@@ -42,7 +42,6 @@ pub(crate) mod facts;
 mod rustc_events;
 pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
-pub(crate) mod approx_notes;
 pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
@@ -51,7 +50,6 @@ mod used_mut;
 mod account;
 mod loan_flow;
 pub(crate) mod row_space;
-pub(crate) mod ty_notes;
 
 
 pub struct RVPlugin;
@@ -71,7 +69,7 @@ pub struct RVPluginArgs {
 /// Every `cargo rv-plugin` run re-runs the driver on the crate's own
 /// packages. Cargo's freshness check sees neither the plugin's arguments
 /// (they reach the driver in an environment variable) nor the environment
-/// variables that change the output (`RV_UNWIND_NOTES`, `RV3_FACTS`,
+/// variables that change the output (`RV_CLAIMS`, `RV3_FACTS`,
 /// ...), and a check it calls fresh doesn't run the driver
 /// at all: the run would print nothing and exit 0 (cx-rv3-crtri CR09).
 /// So drop the fingerprints of the workspace members (the crates the
@@ -486,8 +484,6 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
   })
 }
 
-
- 
 #[cfg(test)]
 mod body_failure_tests {
   use super::*;

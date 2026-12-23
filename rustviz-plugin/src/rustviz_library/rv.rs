@@ -1,5 +1,5 @@
 use crate::svg_generator::{
-  data::{ApproxNote, VisualizationData},
+  data::VisualizationData,
   svg_frontend::svg_generation
 };
 use anyhow::Result;
@@ -44,8 +44,6 @@ impl Rustviz {
     src_str: &str,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
-    approx_notes: Vec<ApproxNote>,
-    state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz>{
     /* ******************************************
@@ -57,10 +55,8 @@ impl Rustviz {
       fn_start_lines,
       fn_source_lines: drawing_columns.fn_source_lines,
       shadow_notes: drawing_columns.shadow_notes,
-      approx_notes,
       rows: None,
       raised_headers: HashSet::new(),
-      state_table,
       column_places: drawing_columns.column_places,
       synthetic_places: drawing_columns.synthetic_places,
       call_raps: drawing_columns.call_raps,

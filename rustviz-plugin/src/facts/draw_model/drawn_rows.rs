@@ -51,13 +51,11 @@ impl DrawnRows {
         let mut edge_floor: BTreeMap<(BasicBlock, BasicBlock), usize> = BTreeMap::new();
         let mut last_row: BTreeMap<Leg, (ObservationKey, usize)> = BTreeMap::new();
         let mut rows: BTreeMap<ObservationKey, usize> = BTreeMap::new();
-        let mut inversions = Vec::new();
         let mut by_block: BTreeMap<BasicBlock, Vec<RowInput>> = BTreeMap::new();
         for i in inputs {
             let at = match i.point { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from };
             by_block.entry(at.block).or_default().push(i);
         }
-        let mut seen_route_rows: BTreeMap<Leg, (ObservationKey, usize)> = BTreeMap::new();
         for block in order.blocks() {
             let mut floor = order.preds(block).iter()
                 .map(|p| floor_out.get(p).copied().unwrap_or(0).max(edge_floor.get(&(*p, block)).copied().unwrap_or(0))).max().unwrap_or(0);
@@ -72,10 +70,6 @@ impl DrawnRows {
                 // (A location that shows nothing of its own may sit below
                 // the code after it: it orders nothing.)
                 if !i.exempt {
-                    if let Some(&(k, r)) = seen_route_rows.get(&i.route) {
-                        if row < r { inversions.push((i.route.clone(), k, r, i.key, row)); }
-                    }
-                    seen_route_rows.insert(i.route.clone(), (i.key, row));
                     match i.point {
                         SegmentPoint::Edge { from, to } if to.block != from.block => {
                             let e = edge_floor.entry((from.block, to.block)).or_insert(row);

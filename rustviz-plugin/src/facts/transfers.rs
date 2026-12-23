@@ -13,10 +13,6 @@ use rustc_middle::mir::{Const, Location, Operand, PlaceElem, RETURN_PLACE};
 /// makes the call. Backticked parts are set in code font.
 pub(crate) const TRY_OPERATOR: &str = "the `?` operator";
 pub(crate) const FOR_LOOP: &str = "the `for` loop";
-/// D58.4: the value a returned `vec![…]` creates, as its elements' owner
-/// is named: "element 0 of the `Vec` that `vec!` creates" (never "element
-/// 0 of the caller": the caller gets the `Vec`, not its elements).
-pub(crate) const VEC_CREATED: &str = "the `Vec` that `vec!` creates";
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Transfer {
@@ -34,8 +30,6 @@ pub(crate) struct Transfer {
     #[serde(skip)]
     pub source_phrase: PlacePhrase,
     pub destination: String,
-    #[serde(skip)]
-    pub destination_phrase: PlacePhrase,
     pub how: &'static str,
     pub reference: bool,
     pub returned: bool,
@@ -48,21 +42,6 @@ pub(crate) struct Transfer {
     /// the store), when the same transport also happens at another place
     /// on its row and each runs before the next (`s = make(); s = make();`).
     pub occurrence: Option<(usize, usize)>,
-    /// D36: the value is an implicit shared reborrow of a whole shared
-    /// reference, worded as the copy of it the student wrote (`x = y;`):
-    /// y's local.
-    #[serde(skip)]
-    pub copied_reference: Option<Local>,
-    /// S4: when `proof.destination_component == [ReturnPart::Array(i)]`, the
-    /// element index and un-wrapped container name (for `StmtKind::ElementCopy`
-    /// without parsing `"element N of ..."`).
-    #[serde(skip)]
-    pub element_target: Option<(usize, String)>,
-    /// S4: when `source` is a shared borrow of a named place (`Origin::Borrow { mutable: false, .. }`),
-    /// the borrowed place wording (for `StmtKind::SharedRefPassedToCall`
-    /// without parsing `"a shared reference to ..."`).
-    #[serde(skip)]
-    pub shared_ref_of: Option<String>,
     /// d46r1: an argument's drawn place, by MIR flow: the place it reads,
     /// or the one its reference borrows (`&animals` passed to the `for`
     /// loop's `into_iter`). Its statement is about that place's column.
@@ -71,11 +50,6 @@ pub(crate) struct Transfer {
     /// d46r1: that place's own column, when it has one (`x.n`, not x).
     #[serde(skip)]
     pub input_column: Option<String>,
-    /// r57k1 F10: `alternative`, and the sources are an or-pattern's
-    /// alternatives (`Some(x) | Other(x)`): the transport or one of the
-    /// definitions it selects from lies inside a `PatKind::Or`.
-    #[serde(skip)]
-    pub pattern_alternative: bool,
 }
 
 /// Evidence survives presentation folding. Neither labels nor display rows
@@ -143,74 +117,6 @@ impl Built {
             Built::Named(name) => PlacePhrase::plain(format!("{} ", article(name))).with_code(name.clone()).with_plain(" value"),
         }
     }
-}
-
-/// One operand a newly built value holds, from the MIR operand and Flow:
-/// how it got in (moved, copied, borrowed, a call's result, a constant).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Part {
-    /// A binding's value moved in.
-    Moved(PlacePhrase),
-    /// A copy of a binding's value (or part).
-    Copied(PlacePhrase),
-    /// What a call returns; `resource` when its type needs drop.
-    Returned { callee: PlacePhrase, resource: bool },
-    /// A constant, as written.
-    Constant(String),
-    /// A nested value with no operands of its own (`None`).
-    Empty(Built),
-    /// Another nameable value: a reference to a place, a conversion.
-    Other(PlacePhrase),
-    /// A nested aggregate built in place, with its own operands (D21: the
-    /// wording names one inner level).
-    Nested { built: Built, parts: Vec<Part> },
-    /// Flow doesn't name it.
-    Unknown,
-}
-
-/// A binding initialized with a newly built aggregate: the store, what it
-/// builds and its operands, a nested aggregate as its own part (D21).
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Construction {
-    #[serde(skip)]
-    pub place: PlaceId,
-    #[serde(serialize_with = "location")]
-    pub at: Location,
-    pub column: String,
-    pub built: Built,
-    pub parts: Vec<Part>,
-    /// The binding gets one operand of the new value, not the value
-    /// (`if let Some(x) = Some(n)`): `parts` are that operand's.
-    pub inside: bool,
-    /// D42: the operands of a struct or tuple literal that are evaluated
-    /// on an earlier row than the store, for fields with a column of their
-    /// own (`FieldPrep`).
-    pub prepared: Vec<FieldPrep>,
-    /// D42: operands moved or copied out of a drawn place into a field
-    /// with a column of its own (`..user1` gives `user2.username` the
-    /// value of `user1.username`): (the source's column, the field's).
-    pub fed: Vec<(PlaceId, PlaceId)>,
-    /// lfE: the field each of `parts` goes into, for a struct or enum
-    /// variant built whole (the aggregate's operand order is its fields'
-    /// declaration order); empty for a tuple, an array or an operand.
-    pub fields: Vec<Option<String>>,
-}
-
-/// D42: one operand of a struct or tuple literal a binding gets, evaluated
-/// on an earlier row than the store (`username: String::from(..),` above
-/// the `};` where `let user1 = User { .. };` stores the value): the field's
-/// column, the operand's row (its call's, or a constant's own span) and
-/// what it is. The field gets its value at the store, not on that row.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct FieldPrep {
-    pub column: String,
-    /// The field, as the transfers name a component (`field username of user1`).
-    pub destination: PlacePhrase,
-    pub row: usize,
-    /// The call whose result it is, when it is one.
-    #[serde(skip)]
-    pub call: Option<Location>,
-    pub part: Part,
 }
 
 /// The constructors written in a body (not its closures), by expression
@@ -496,166 +402,6 @@ impl<'tcx> Labels<'_, 'tcx> {
             }
             _ => return None,
         })
-    }
-
-    /// The call at `call` as a receipt names it (D17): a path-qualified
-    /// callee as written (`String::from`), else `number()`, `f()`.
-    fn written_call(&self, call: Location) -> Option<PlacePhrase> {
-        let TerminatorKind::Call { func, fn_span, args, .. } = &self.body[call.block].terminator().kind else { return None };
-        // (A closure written where it is called, `(|| 7)()`: its definition
-        // lies inside the call, and no binding names it.)
-        let inline = || {
-            let receiver = args.first()?.node.ty(self.body, self.tcx).peel_refs();
-            let rustc_middle::ty::Closure(def, _) = receiver.kind() else { return None };
-            fn_span.contains(self.tcx.def_span(*def)).then(|| PlacePhrase::plain("the inline closure call"))
-        };
-        // (A closure called by value, `FnOnce`, is moved into the call
-        // through a temporary: name the binding Flow finds it came from.)
-        if occurrence_protocol(self.tcx, self.body, call) == Some("closure-call") {
-            use crate::facts::flow::{Origin, Stop};
-            let receiver = args.first()?.node.place()?;
-            let traced = if receiver.ty(self.body, self.tcx).ty.is_ref() {
-                self.flow.flow.place_of(self.tcx.mk_place_deref(receiver), call, Stop::At(&self.stop))
-            } else { self.flow.flow.value(receiver, call, Stop::At(&self.stop)) };
-            return match traced.definite().map(|t| &t.origin) {
-                Some(Origin::Place(p)) if self.stop.contains(&p.local) => Some(self.place(*p, call, BTreeSet::new())?.with_code("()")),
-                _ => inline(),
-            };
-        }
-        let callee = self.call(call)?;
-        Some(func.const_fn_def().filter(|_| occurrence_protocol(self.tcx, self.body, call).is_none())
-            .and_then(|_| callee_name(self.tcx, func, *fn_span)).filter(|name| name.contains("::"))
-            .map(PlacePhrase::code).unwrap_or(callee))
-    }
-
-    /// A constant operand as written (`2`, `"a"`), else as MIR prints it.
-    /// D42: `FieldPrep`s of the struct or tuple literal built at `built`
-    /// and stored in `place`.
-    fn field_preps(&self, place: Place<'tcx>, built: Location) -> (Vec<FieldPrep>, Vec<(PlaceId, PlaceId)>) {
-        let tcx = self.tcx;
-        let Some(StatementKind::Assign(a)) = self.body[built.block].statements.get(built.statement_index).map(|s| &s.kind) else { return Default::default() };
-        let Rvalue::Aggregate(kind, ops) = &a.1 else { return Default::default() };
-        let plain = match &**kind {
-            rustc_middle::mir::AggregateKind::Tuple => true,
-            rustc_middle::mir::AggregateKind::Adt(def, _, _, _, None) => tcx.adt_def(*def).is_struct(),
-            _ => false,
-        };
-        if !plain { return Default::default(); }
-        let line = |sp: rustc_span::Span| tcx.row_of(sp.source_callsite()).0;
-        // (The store takes effect on its expression's last row, rows' rule 2.)
-        let store_row = tcx.end_row_of(self.body.source_info(built).span.source_callsite()).0;
-        let Some(name) = self.place(place, built, BTreeSet::new()) else { return Default::default() };
-        let mut fed = Vec::new();
-        let prepared = ops.iter_enumerated().filter_map(|(f, op)| {
-            let field = tcx.mk_place_field(place, f, op.ty(self.body, tcx));
-            let col_info = self.facts.column(&PlaceId::new(tcx, field))?;
-            let column = col_info.name.clone();
-            if let Operand::Move(p) | Operand::Copy(p) = op {
-                if self.stop.contains(&p.local) {
-                    if let Some(source) = self.facts.column(&PlaceId::new(tcx, *p)) { fed.push((source.place.clone(), col_info.place.clone())); }
-                }
-            }
-            let (row, call, part) = match op {
-                Operand::Constant(c) if !c.span.from_expansion() => (line(c.span), None, Part::Constant(self.literal(c)?)),
-                Operand::Move(p) | Operand::Copy(p) if !self.stop.contains(&p.local) => {
-                    let value = self.flow.flow.value(*p, built, crate::facts::flow::Stop::At(&self.stop));
-                    let Some(traced) = value.definite() else {
-                        // (A value whose flow isn't followed, through a macro's
-                        // tuple, `width: dbg!(30 * scale),`: the operand, a
-                        // temporary MIR assigns once, gets it on that
-                        // assignment's row; what it is isn't said.)
-                        let temp = p.projection.is_empty() && !self.facts.bindings.locals.contains_key(&p.local);
-                        let stores: Vec<rustc_span::Span> = self.body.basic_blocks.iter().flat_map(|d| &d.statements)
-                            .filter_map(|st| match &st.kind { StatementKind::Assign(a) if a.0.local == p.local => Some(st.source_info.span), _ => None })
-                            .collect();
-                        let [span] = stores.as_slice() else { return None };
-                        if !temp { return None; }
-                        let label = self.aggregate_part(kind, f.as_usize())?;
-                        let row = line(*span);
-                        let destination = place_wording::component_phrase(name.clone(), &[label]);
-                        return (row < store_row).then(|| FieldPrep { column, destination, row, call: None, part: Part::Unknown });
-                    };
-                    match &traced.origin {
-                        crate::facts::flow::Origin::CallResult { call, projection } if projection.is_empty() => {
-                            let callee = self.written_call(*call)?;
-                            let resource = crate::facts::value_flow::always_needs_drop(tcx, op.ty(self.body, tcx), self.body.typing_env(tcx));
-                            (line(self.body.source_info(*call).span), Some(*call), Part::Returned { callee, resource })
-                        }
-                        // (A value computed for it, `width: dbg!(30 * scale),`.)
-                        crate::facts::flow::Origin::New { at, .. } => (line(self.body.source_info(*at).span), None, Part::Unknown),
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            };
-            let label = self.aggregate_part(kind, f.as_usize())?;
-            let destination = place_wording::component_phrase(name.clone(), &[label]);
-            (row < store_row).then(|| FieldPrep { column, destination, row, call, part })
-        }).collect();
-        (prepared, fed)
-    }
-
-    fn literal(&self, c: &rustc_middle::mir::ConstOperand<'tcx>) -> Option<String> {
-        (!c.span.from_expansion()).then(|| self.tcx.sess.source_map().span_to_snippet(c.span).ok()).flatten()
-            .or_else(|| self.constant(c))
-    }
-
-    /// The operands the aggregate built at `at` holds, in order; a nested
-    /// aggregate's operands stand in its place (it owns them).
-    fn construction_parts(&self, at: Location, seen: &mut BTreeSet<Location>) -> Vec<Part> {
-        let Some(StatementKind::Assign(a)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return vec![Part::Unknown] };
-        let Rvalue::Aggregate(_, ops) = &a.1 else { return vec![Part::Unknown] };
-        ops.iter().flat_map(|op| self.construction_part(op, at, seen)).collect()
-    }
-
-    /// One aggregate operand: a binding's value moved or copied in (Flow
-    /// follows MIR's operand temporaries back to it), a call's result, a
-    /// constant, or a nested aggregate's own operands.
-    fn construction_part(&self, op: &Operand<'tcx>, at: Location, seen: &mut BTreeSet<Location>) -> Vec<Part> {
-        use crate::facts::flow::Origin;
-        let tcx = self.tcx;
-        let ty = op.ty(self.body, tcx);
-        let copy = tcx.type_is_copy_modulo_regions(self.body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty));
-        let held = |name: PlacePhrase, copied: bool| if copied || copy { Part::Copied(name) } else { Part::Moved(name) };
-        let p = match op {
-            Operand::Constant(c) => return vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],
-            Operand::Copy(p) | Operand::Move(p) => *p,
-            _ => return vec![Part::Unknown],
-        };
-        if self.stop.contains(&p.local) {
-            return vec![self.place(p, at, BTreeSet::new()).map_or(Part::Unknown, |name| held(name, matches!(op, Operand::Copy(_))))];
-        }
-        let value = self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop));
-        let Some(v) = value.definite() else { return vec![Part::Unknown] };
-        match &v.origin {
-            Origin::New { at: inner, what: "aggregate" } => {
-                if !seen.insert(*inner) { return vec![Part::Unknown]; }
-                let parts = self.construction_parts(*inner, seen);
-                seen.remove(inner);
-                let written = written_constructors(tcx, self.body);
-                let built = built_at(tcx, self.body, &written, *inner);
-                // (D21: a nested aggregate is its own value, holding its
-                // operands; one we can't name stands for them.)
-                if !parts.is_empty() {
-                    return match built { Some(built) => vec![Part::Nested { built, parts }], None => parts };
-                }
-                vec![built.map_or(Part::Unknown, Part::Empty)]
-            }
-            Origin::Place(source) if self.stop.contains(&source.local) =>
-                vec![self.place(*source, at, BTreeSet::new()).map_or(Part::Unknown, |name| held(name, v.copied))],
-            Origin::CallResult { call, projection } if projection.is_empty()
-                && occurrence_protocol(tcx, self.body, *call).is_none_or(|p| p == "closure-call")
-                && matches!(&self.body[call.block].terminator().kind, TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion()) =>
-                vec![self.written_call(*call).map_or(Part::Unknown, |callee| Part::Returned { callee, resource: crate::facts::value_flow::always_needs_drop(tcx, ty, self.body.typing_env(tcx)) })],
-            Origin::Constant { at: defined } => match self.body[defined.block].statements.get(defined.statement_index).map(|s| &s.kind) {
-                Some(StatementKind::Assign(a)) => match &a.1 {
-                    Rvalue::Use(Operand::Constant(c)) => vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],
-                    _ => vec![Part::Unknown],
-                },
-                _ => vec![Part::Unknown],
-            },
-            _ => vec![self.origin(p, v.clone(), at, BTreeSet::from([p.local])).map_or(Part::Unknown, Part::Other)],
-        }
     }
 
     /// The library's list-form vec! conversion preserves the initialized
@@ -1004,7 +750,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                 base_how
             };
             let mut argument_part = Vec::new();
-            let (destination_phrase, returned, element_base) = match dest {
+            let (destination_phrase, returned, _) = match dest {
                 // Whole-variable returns already have the source and caller
                 // on their fact's dot. Keep that established explanation.
                 ResultDestination::Return(path, _) if path.is_empty() && op.place().is_some_and(|p| p.as_local().is_some())
@@ -1098,13 +844,11 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             proof.final_at = Some(target_at);
             proof.store = body[target_at.block].statements.get(target_at.statement_index).and_then(|st|
                 if let StatementKind::Assign(a) = &st.kind { Some(PlaceId::new(tcx, a.0)) } else { None });
-            let element_target = match (proof.destination_component.as_slice(), element_base) { ([ReturnPart::Array(idx)], Some(base)) => Some((*idx, base)), _ => None };
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: source.local, column,
                 source: label.to_plain(), source_phrase: label.clone(),
-                destination: destination_phrase.to_plain(), destination_phrase,
+                destination: destination_phrase.to_plain(),
                 how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
-                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None,
-                element_target, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, input: None, input_column: None});
         }
     }
 }
@@ -1147,10 +891,9 @@ fn collect_store_receipts<'a, 'tcx>(
                         borrow_stores.push((a.0, at));
                         out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: a.0.local, column,
                             source: contents.to_plain(), source_phrase: contents,
-                            destination: referent.to_plain(), destination_phrase: referent,
+                            destination: referent.to_plain(),
                             how: "holds", reference: false, returned: false,
-                            source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                            source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None});
                     }
                 }
             }
@@ -1224,7 +967,6 @@ fn collect_store_receipts<'a, 'tcx>(
                 .or_else(|| (returned && op.is_none() && dest.projection.is_empty()).then(|| labels.spelling.implicit_shared_copy(tcx, body, at)).flatten())
                 .filter(|y| *y != dest.local && facts.bindings.locals.contains_key(y))
                 .and_then(|y| Some((labels.place(Place::from(y), at, BTreeSet::new())?, y)));
-            let root_plain = root.to_plain();
             // (d46r1: the drawn column the part reads or borrows, by MIR
             // flow: `m` for a returned `&*m`; none for a literal, a call's
             // result or an operator's.)
@@ -1253,15 +995,13 @@ fn collect_store_receipts<'a, 'tcx>(
                 let (input, input_column) = read.and_then(|p| input_of(p, at)).or_else(|| proof.source.as_ref()
                     .and_then(|p| input_of(Place::from(p.local), proof.read.unwrap_or(at)))).map_or((None, None), |(l, c)| (Some(l), c));
                 let alternative = proof.selected_by.is_some();
-                let (source_phrase, copied_reference) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
-                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, root_plain.clone())), _ => None };
+                let (source_phrase, _) = match &copied { Some((y, local)) if !alternative => (y.clone(), Some(*local)), _ => (source_phrase, None) };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local, column: column.clone(),
                     source: source_phrase.to_plain(), source_phrase,
-                    destination: destination_phrase.to_plain(), destination_phrase,
+                    destination: destination_phrase.to_plain(),
                     how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
                         else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
-                    reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
-                    element_target, shared_ref_of: None, input, input_column,  pattern_alternative: false });
+                    reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, input, input_column});
             }
             // A whole aggregate's move also carries every displayed field.
             // Keep the field's typed path at the receiver; a Copy field in a
@@ -1311,10 +1051,9 @@ fn collect_store_receipts<'a, 'tcx>(
                         out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: None, at, local: dest.local,
                             column: column.clone(),
                             source: source_phrase.to_plain(), source_phrase,
-                            destination: destination_phrase.to_plain(), destination_phrase,
+                            destination: destination_phrase.to_plain(),
                             how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
-                            returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                            returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None});
                     }
                 }
             }
@@ -1380,24 +1119,14 @@ fn collect_call_transfers<'a, 'tcx>(
                     Some("for-loop") => Some((FOR_LOOP.to_owned(), PlacePhrase::for_loop())),
                     _ => callee_name(tcx, func, *fn_span).map(|n| (n.clone(), PlacePhrase::code(n))),
                 };
-                let Some((destination, destination_phrase)) = destination else { continue };
+                let Some((destination, _)) = destination else { continue };
                 let mut proof = labels.proof(&arg.node, call);
                 proof.argument = Some(arg_slot);
                 proof.final_at = Some(call);
-                let shared_ref_of = match origin {
-                    crate::facts::flow::Origin::Borrow { at: issued, mutable: false, referent } => match &**referent {
-                        crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => labels.box_coercion(*p, *issued, call, &BTreeSet::new())
-                            .or_else(|| labels.place(*p, call, BTreeSet::new()))
-                            .map(|ph| ph.to_plain()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer, at: call, local: dest.local,
                     column: String::new(), source: source_phrase.to_plain(), source_phrase,
-                    destination, destination_phrase, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
-                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target: None, shared_ref_of, input, input_column,  pattern_alternative: false });
+                    destination, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
+                    returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input, input_column});
             }
         }
         let ty = dest.ty(body, tcx).ty;
@@ -1427,17 +1156,14 @@ fn collect_call_transfers<'a, 'tcx>(
             // (A returned `vec!`'s elements are its `Vec`'s, not the caller's:
             // "element 0 of the `Vec` that `vec!` creates", which is returned.)
             let elements_of = if local == RETURN_PLACE { PlacePhrase::vec_created() } else { destination_phrase.clone() };
-            let elements_of_plain = if local == RETURN_PLACE { VEC_CREATED.to_owned() } else { destination_phrase.to_plain() };
             for (source_phrase, target_phrase, part_ty, mut proof) in labels.vector_parts(call, &elements_of) {
                 // (Stored after a join: the producing call's path selects it.)
                 if at != call { proof.selected_by = Some(vec![call]); }
-                let element_target = match proof.destination_component.as_slice() { [ReturnPart::Array(idx)] => Some((*idx, elements_of_plain.clone())), _ => None };
                 out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at, local, column: column.clone(),
                     source: source_phrase.to_plain(), source_phrase,
-                    destination: target_phrase.to_plain(), destination_phrase: target_phrase,
+                    destination: target_phrase.to_plain(),
                     how: if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(part_ty)) { "copy" } else { "move" },
-                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                    reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None});
             }
             let store = body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind {
                 StatementKind::Assign(a) => Some(PlaceId::new(tcx, a.0)), _ => None,
@@ -1451,10 +1177,9 @@ fn collect_call_transfers<'a, 'tcx>(
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(call), at: call, local,
                 column: if staged { String::new() } else { column },
                 source: crate::facts::draw_model::result_label(&callee), source_phrase,
-                destination: destination_phrase.to_plain(), destination_phrase,
+                destination: destination_phrase.to_plain(),
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
-                source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                source_side: false, alternative: alternative && !staged, staged, occurrence: None, input: None, input_column: None});
         }
     }
 }
@@ -1496,7 +1221,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
                 _ => TransportProof::default(),
             };
             out.push(Transfer { proof, row: 0, leg: Leg::default(), producer: Some(iter.next), at: binding.at, local: binding.local,
-                destination: column.clone(), destination_phrase: PlacePhrase::code(column.clone()), column,
+                destination: column.clone(), column,
                 source: source_phrase.to_plain(), source_phrase,
                 how: match binding.access {
                     _ if iter.borrows_collection && ty.is_ref() && binding.derefs == 0 =>
@@ -1504,8 +1229,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
                     IteratorInput::Shared => "shared", IteratorInput::Mutable => "mut",
                     _ if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) => "copy",
                     _ => "move",
-                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false });
+                }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, input: None, input_column: None});
         }
     }
 }
@@ -1690,126 +1414,14 @@ fn finalize_transfers<'a, 'tcx>(
 pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Transfer> {
     let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
     let labels = Labels { tcx, body, facts, flow, stop, spelling: crate::facts::borrow_spelling::BorrowSpelling::collect(tcx, body.source.def_id().expect_local()) };
-    let runs = running_blocks(tcx, body);
+    let runs = running_blocks(body);
     let mut out = Vec::new();
     collect_source_transfers(&labels, &mut out);
     let sites = collect_store_receipts(&labels, &runs, &mut out);
     collect_call_transfers(&labels, &runs, &mut out);
     collect_iterator_transfers(&labels, &mut out);
     finalize_transfers(&labels, &sites, &mut out);
-    // (r57k1 F10: which alternatives are a pattern's, by the HIR or-patterns'
-    // spans; an `if`'s arms are alternatives too, but of no pattern.)
-    let or_patterns = or_pattern_spans(tcx, body);
-    let in_or = |at: Location| { let span = body.source_info(at).span; or_patterns.iter().any(|p| p.contains(span)) };
-    for t in out.iter_mut() {
-        t.pattern_alternative = t.alternative && (in_or(t.at) || t.proof.selected_by.iter().flatten().any(|&d| in_or(d)));
-    }
     out
-}
-
-/// The spans of the or-patterns (`A(x) | B(x)`) in the body's HIR.
-fn or_pattern_spans(tcx: TyCtxt<'_>, body: &Body<'_>) -> Vec<rustc_span::Span> {
-    struct V(Vec<rustc_span::Span>);
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V {
-        fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
-            if matches!(p.kind, rustc_hir::PatKind::Or(..)) { self.0.push(p.span); }
-            rustc_hir::intravisit::walk_pat(self, p);
-        }
-    }
-    let Some(def_id) = body.source.def_id().as_local() else { return Vec::new() };
-    let Some(hir) = tcx.hir_maybe_body_owned_by(def_id) else { return Vec::new() };
-    let mut v = V(Vec::new());
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, hir);
-    v.0
-}
-
-/// Every binding initialized or assigned with a newly built aggregate
-/// (directly, or through the temporary MIR builds it in), with what it
-/// builds and each operand's provenance (`Construction`).
-pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Construction> {
-    let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
-    let labels = Labels { tcx, body, facts, flow, stop, spelling: crate::facts::borrow_spelling::BorrowSpelling::collect(tcx, body.source.def_id().expect_local()) };
-    let written = written_constructors(tcx, body);
-    let runs = running_blocks(tcx, body);
-    let mut out = Vec::new();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
-        if data.is_cleanup || !runs.contains(&bb) { continue; }
-        for (i, st) in data.statements.iter().enumerate() {
-            let StatementKind::Assign(a) = &st.kind else { continue };
-            let at = Location { block: bb, statement_index: i };
-            if !a.0.projection.is_empty() || !labels.stop.contains(&a.0.local) { continue; }
-            let new_value = |p: Place<'tcx>| match flow.flow.value(p, at, crate::facts::flow::Stop::At(&labels.stop)).definite() {
-                Some(crate::facts::flow::Traced { origin: crate::facts::flow::Origin::New { at: built, what: "aggregate" }, .. }) => Some(*built),
-                _ => None,
-            };
-            // (The whole new value, or one operand selected out of it: the
-            // field a pattern binds, `[Downcast, Field]` or `[Field]`.)
-            let built_here = match &a.1 {
-                Rvalue::Aggregate(..) => Some((at, None)),
-                Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) if !labels.stop.contains(&p.local) => match p.projection.as_slice() {
-                    [] => new_value(*p).map(|built| (built, None)),
-                    [ProjectionElem::Field(field, _)] | [ProjectionElem::Downcast(..), ProjectionElem::Field(field, _)] =>
-                        new_value(Place::from(p.local)).map(|built| (built, Some(*field))),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let Some((built_loc, field)) = built_here else { continue };
-            let Some(built) = built_at(tcx, body, &written, built_loc) else { continue };
-            let Some(column) = column_of_place(tcx, facts, a.0) else { continue };
-            let mut seen = BTreeSet::from([built_loc]);
-            let parts = match field {
-                None => labels.construction_parts(built_loc, &mut seen),
-                Some(field) => match body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind) {
-                    Some(StatementKind::Assign(b)) => match &b.1 {
-                        // (NC11: `(x as Err).0` selects nothing out of a
-                        // new `Ok(..)`: a downcast to another variant than
-                        // the one built gets none of its operands.)
-                        Rvalue::Aggregate(kind, _) if !downcast_matches(p_projection(&a.1), kind) => continue,
-                        Rvalue::Aggregate(_, ops) => match ops.get(field) {
-                            Some(op) => labels.construction_part(op, built_loc, &mut seen),
-                            None => continue,
-                        },
-                        _ => continue,
-                    },
-                    _ => continue,
-                },
-            };
-            let (prepared, fed) = if field.is_none() { labels.field_preps(a.0, built_loc) } else { (Vec::new(), Vec::new()) };
-            let fields = match (field, body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind)) {
-                (None, Some(StatementKind::Assign(b))) => match &b.1 {
-                    Rvalue::Aggregate(kind, ops) => match **kind {
-                        rustc_middle::mir::AggregateKind::Adt(def, variant, _, _, None) => {
-                            let fields = &tcx.adt_def(def).variant(variant).fields;
-                            (0..ops.len()).map(|i| fields.get(rustc_abi::FieldIdx::from_usize(i)).map(|f| f.name.to_string())).collect()
-                        }
-                        _ => Vec::new(),
-                    },
-                    _ => Vec::new(),
-                },
-                _ => Vec::new(),
-            };
-            out.push(Construction { place: PlaceId::new(tcx, a.0), at, column, built, parts, inside: field.is_some(), prepared, fed, fields });
-        }
-    }
-    out
-}
-
-/// The projection a pattern binding's read selects with (`[Downcast, Field]`
-/// or `[Field]`), or none.
-fn p_projection<'a, 'tcx>(rvalue: &'a Rvalue<'tcx>) -> &'a [rustc_middle::mir::PlaceElem<'tcx>] {
-    match rvalue {
-        Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) => p.projection.as_slice(),
-        _ => &[],
-    }
-}
-
-/// Whether a read's downcast (if any) names the variant the aggregate builds.
-fn downcast_matches(projection: &[rustc_middle::mir::PlaceElem<'_>], kind: &rustc_middle::mir::AggregateKind<'_>) -> bool {
-    match (projection.first(), kind) {
-        (Some(ProjectionElem::Downcast(_, read)), rustc_middle::mir::AggregateKind::Adt(_, built, ..)) => read == built,
-        _ => true,
-    }
 }
 
 /// Whether the destination component `path` inside call `call`'s argument `arg`

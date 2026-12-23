@@ -115,7 +115,7 @@ pub(super) fn collect<'tcx>(
                 });
                 bindings.push(IteratorBinding {
                     local, at: Location { block: bb, statement_index }, access,
-                    part, derefs, loans: BTreeSet::new(), consumed: None,
+                    part, derefs, loans: BTreeSet::new(),
                     handoffs: Vec::new(),
                 });
             }
@@ -349,15 +349,3 @@ fn still_yielded(body: &Body<'_>, binding: &IteratorBinding, at: Location) -> bo
     true
 }
 
-/// A return can enter a chain shared by other exits. Follow the normal
-/// successors from the item's destructor to this iterator's destructor.
-pub(super) fn drops_before(body: &Body<'_>, mut from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock) -> bool {
-    let mut seen = BTreeSet::new();
-    while seen.insert(from) {
-        if from == to { return true; }
-        let successors = super::rows::real_successor_blocks(body, from);
-        let [next] = successors.as_slice() else { break };
-        from = *next;
-    }
-    false
-}

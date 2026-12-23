@@ -71,19 +71,6 @@ fn hide_source_lines(
         *v = shift(*v);
     }
 
-    // Prune source anchors before shifting rows so a hidden note
-    // cannot land on the event that takes its place.
-    visualization_data.approx_notes.retain(|note| {
-        !matches!(
-            note,
-            crate::svg_generator::data::ApproxNote::SourceRow { line, .. }
-                if removed_set.contains(line)
-        )
-    });
-    for note in visualization_data.approx_notes.iter_mut() {
-        note.map_lines(shift);
-    }
-
     (pruned_a, pruned_s)
 }
 
@@ -292,9 +279,6 @@ pub(crate) fn render_svg(
         &line_insertion_map,
         &synthetic_blank_rows,
     );
-
-    ctx.source_functions = ctx.code.0.iter().filter(|(row, _)| !hide_lines.contains(row))
-        .flat_map(|(_, line)| &line.words).filter(|w| w.function).map(|w| w.hash).collect();
     visualization_data.rows = SvgRows::new(
         row_lines
             .iter()
@@ -342,8 +326,7 @@ pub(crate) fn render_svg(
 
     // A column of a variable of the same name as another in a separate
     // scope is named with marks the output doesn't show (#598). Tooltips are
-    // already serialized and XML-escaped by `statement::serialize_*` when each
-    // SVG element is built.
+    // already XML-escaped.
     use crate::expr_visitor_utils::display_text;
     let timeline = display_text(&final_timeline_svg_content);
     (

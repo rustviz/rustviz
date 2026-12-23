@@ -1,6 +1,6 @@
 use super::*;
 use crate::body_columns::{BodyColumnIndex, DrawingColumns};
-use crate::svg_generator::data::{ApproxNote, ResourceAccessPoint};
+use crate::svg_generator::data::{ ResourceAccessPoint};
 use rustc_interface::interface::Compiler;
 use rustc_middle::mir::{Location, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -70,32 +70,12 @@ fn identity_same_spelled_calls_keep_each_store_result() {
         let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[],
-            &crate::expr_visitor_utils::BindingNameCache::new());
-        assert_eq!(single.arg_store_results.len(), expected.len(), "a same-spelled call lost a stored result");
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[]);
         let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == ColumnKind::Var && c.name == "slot").collect();
         assert_eq!(slots.len(), 2);
         let first = single.model.place_for(&slots[0].place).unwrap();
         let second = single.model.place_for(&slots[1].place).unwrap();
         assert_ne!(first.place_ix, second.place_ix, "sibling locals share a label, never an identity");
-    });
-}
-
-#[test]
-fn identity_coerced_operand_reaches_its_consuming_call() {
-    with_fixture_body("store_through_mut_ref_1124", "by_coerce", |tcx, facts| {
-        let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
-        let rebuilt = body::body_facts(tcx, bwf, "by_coerce".into(), &crate::expr_visitor_utils::BindingNameCache::new());
-        let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
-        let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-            tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[],
-            &crate::expr_visitor_utils::BindingNameCache::new());
-        assert!(!single.arg_stores.is_empty());
-        for &(loan, call) in single.arg_stores.keys() {
-            assert!(single.model.arrow_records.iter().any(|record| record.loan == Some(loan) && record.consumer_id == Some(call)),
-                "loan {loan} has no record for its MIR consumer {call:?}");
-        }
     });
 }
 
@@ -128,9 +108,9 @@ fn typed_table_columns_do_not_read_a_same_named_sibling() {
         eprintln!("S2 table pin: {wrong_legacy_reads} same-label reads rejected by MIR identity");
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            facts.first_line, &[], &crate::expr_visitor_utils::BindingNameCache::new());
-        let first = single.model.place_at(a).unwrap();
-        let second = single.model.place_at(b).unwrap();
+            facts.first_line, &[]);
+        let first = single.model.place_for(a).unwrap();
+        let second = single.model.place_for(b).unwrap();
         assert_ne!(first.place_ix, second.place_ix);
         assert_eq!(single.model.column_place(std::slice::from_ref(a), None).unwrap().0.place_ix, first.place_ix);
         assert_eq!(single.model.column_place(std::slice::from_ref(b), None).unwrap().0.place_ix, second.place_ix);
@@ -328,25 +308,6 @@ fn scope_review_return_ends_plain_argument_storage() {
     });
 }
 
-#[test]
-fn scope_review_merged_effect_is_independent_of_operand_order() {
-    with_body("early", |_, facts| {
-        let local = facts.bindings.locals_named("plain")[0];
-        let mut whole = facts.scope_ends.for_place(local, "plain")[0].clone();
-        whole.site = None;
-        whole.effect = ScopeDrop::Whole;
-        whole.flag = false;
-        let mut tested = whole.clone();
-        tested.flag = true;
-        let mut empty = tested.clone();
-        empty.effect = ScopeDrop::Empty;
-        for inputs in [[&whole, &tested, &empty], [&whole, &empty, &tested], [&empty, &whole, &tested],
-            [&empty, &tested, &whole], [&tested, &whole, &empty], [&tested, &empty, &whole]] {
-            assert_eq!(ScopeEnd::across(&inputs).unwrap().effect, ScopeDrop::ByPath);
-        }
-    });
-}
-
 fn with_fixture_columns(
     fixture: &str,
     name: &str,
@@ -369,7 +330,7 @@ fn with_fixture_columns(
             version: VERSION, bodies: vec![body::body_facts(tcx, bwf, name.into(), &bindings)], errors: Vec::new(),
         });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-            tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared, &bindings,
+            tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared,
         );
         let mut annotated = crate::annotated_source_gen::words::CodeLines::default();
         let mut owner_to_hash = HashMap::new();
@@ -662,91 +623,6 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
     });
 }
 
-#[test]
-fn note_review_nested_for_uses_its_own_iterator_binding() {
-    with_fixture_columns("p4_note_review", "nested_iter", |tcx, mir_body, facts, drawing, idx| {
-        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
-        let cols = idx.column_lookup(drawing);
-        let notes = crate::approx_notes::collect_loop_notes(tcx, mir_body, hir, facts, &cols);
-        let heads: Vec<_> = notes.iter().filter_map(|note| {
-            let ApproxNote::Loop { head_cols, .. } = note else { return None };
-            Some(head_cols.as_slice())
-        }).collect();
-        let group = idx.by_name["group"];
-        let item = idx.by_name["item"];
-        assert_eq!(heads, [&[group][..], &[item][..]]);
-    });
-}
-
-#[test]
-fn note_review_guard_ignores_a_deref_event_with_the_same_receiver_span() {
-    with_fixture_columns("p4_note_review", "guarded", |tcx, mir_body, facts, drawing, idx| {
-        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
-        let cols = idx.column_lookup(drawing);
-        let notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
-        let ops: Vec<_> = notes.iter().filter_map(|note| {
-            let ApproxNote::Operation { at, .. } = note else { return None };
-            *at
-        }).collect();
-        assert_eq!(ops.len(), 1, "expected 1 runtime lock operation note, got {ops:?}");
-    });
-}
-
-fn check_extended_temporary_fallback(body: &str, temporary: &'static str) {
-    with_fixture_columns("p4_note_review", body, move |tcx, mir_body, facts, drawing, idx| {
-        let hir = tcx.hir_body_owned_by(facts.def_id.expect_local());
-        let mut cols = idx.column_lookup(drawing);
-        for t in &facts.temps {
-            if t.conditional {
-                cols.by_local.remove(&t.local);
-            }
-        }
-        let approx_notes = crate::approx_notes::collect(tcx, mir_body, hir, facts, &cols).0;
-        let notes: Vec<_> = approx_notes.iter().filter_map(|note| {
-            let ApproxNote::SourceRow { hash, event: crate::svg_generator::data::NoteEvent::ScopeEnd, text, .. } = note else {
-                return None;
-            };
-            Some((*hash, text))
-        }).collect();
-        let holder = idx.by_name["r"];
-        assert_eq!(notes.len(), 1, "{body}: {notes:?}");
-        let (hash, text) = notes[0];
-        assert_eq!(hash, holder);
-        assert!(text.contains(temporary) && text.contains("the temporary it borrows is dropped here"), "{text}");
-        assert!(!text.contains("holds a reference to it"), "{text}");
-        assert!(text.contains("The original binding of") && text.contains("to the end of this block"), "{text}");
-    });
-}
-
-#[test]
-fn note_review_extended_temporary_survives_the_binding_being_reassigned() {
-    check_extended_temporary_fallback("reassigned", "extended");
-}
-
-#[test]
-fn note_review_destructured_binding_gets_the_temporary_fallback() {
-    check_extended_temporary_fallback("destructured", "tuple");
-}
-
-#[test]
-fn assignment_review_a_place_is_never_its_own_child() {
-    with_body("same_projection", |tcx, facts| {
-        let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
-        let write = facts.writes.values().flatten()
-            .find(|write| write.runs && write.dest.as_ref().is_some_and(|column| column.name == "record.member"))
-            .expect("store to record.member");
-        let drop = write.replacing.as_ref().expect("store replaces the old member");
-        let TerminatorKind::Drop { place, .. } = bwf.body[write.drop_at.unwrap().block].terminator().kind
-            else { panic!("replacement must follow a MIR drop"); };
-        let rustc_middle::mir::StatementKind::Assign(assign) =
-            &bwf.body[write.at.block].statements[write.at.statement_index].kind
-            else { panic!("replacement must be a MIR store"); };
-        assert_ne!(place, assign.0, "rustc gives the drop and store different region variables");
-        assert!(super::places::same_place(place, assign.0));
-        assert!(drop.fields.is_empty(), "the enum has no pictured child to drop: {:?}", drop.fields);
-    });
-}
-
 /// #1966 round 62: a reference slot that rustc's own liveness reads later
 /// is live in the facts, whether or not it carries a local loan. `s` holds
 /// a `&'static str` (no local loan) and is read by `show(s)` on the next
@@ -864,104 +740,3 @@ fn typed_routes_keep_the_compilers_nested_branch_and_arm_ids() {
     });
 }
 
-/// CR42: two `RefCell::borrow_mut()` calls writing into the same MIR local
-/// must keep both receivers' guard effects. On the base
-/// (`guards: BTreeMap<Local, (Location, String)>`), the second call overwrote
-/// the first entry for that `Local`, dropping `c1`'s write.
-#[test]
-fn cr42_refcell_guard_same_local_keeps_both_receivers() {
-    let source = r#"
-use std::cell::RefCell;
-
-pub fn reassigned_guard() {
-    let c1 = RefCell::new(1);
-    let c2 = RefCell::new(2);
-    let mut g = c1.borrow_mut();
-    *g = 10;
-    drop(g);
-    g = c2.borrow_mut();
-    *g = 20;
-    drop(g);
-}
-"#;
-    let dir = std::env::temp_dir().join(format!("rv3-cr42-pin-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("cr42.rs");
-    std::fs::write(&path, source).unwrap();
-    struct Check;
-    impl rustc_driver::Callbacks for Check {
-        fn config(&mut self, cfg: &mut rustc_interface::Config) {
-            cfg.override_queries = Some(|session, providers| {
-                crate::portable::override_queries(session, providers);
-                providers.queries.mir_promoted = |tcx, id| {
-                    let (mir, promoted) = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_promoted)(tcx, id);
-                    if tcx.def_path_str(id) != "reassigned_guard" { return (mir, promoted); }
-                    let mut body = mir.steal();
-                    // Retarget the second `borrow_mut()` call directly into the
-                    // already-moved guard local (removing its temp copy), so
-                    // both calls share one destination local in valid MIR.
-                    let mut calls = Vec::new();
-                    for (bb, data) in body.basic_blocks.iter_enumerated() {
-                        if data.is_cleanup { continue; }
-                        if let TerminatorKind::Call { func, destination, target: Some(next), .. } = &data.terminator().kind {
-                            if func.const_fn_def().is_some_and(|(def, _)| tcx.item_name(def).as_str() == "borrow_mut") {
-                                calls.push((bb, destination.local, *next));
-                            }
-                        }
-                    }
-                    if let [(_, first_local, _), (second_bb, second_temp, next_bb)] = calls.as_slice() {
-                        // `g = c2.borrow_mut()` lowers to `_t = c2.borrow_mut() -> next_bb; drop(g) -> assign_bb; g = move _t;`.
-                        // Since `drop(g)` already moved `g`, retarget the call directly into `g` and bypass the redundant drop/copy.
-                        if let TerminatorKind::Call { destination, .. } = &mut body.basic_blocks_mut()[*second_bb].terminator_mut().kind {
-                            *destination = rustc_middle::mir::Place::from(*first_local);
-                        }
-                        let assign_bb = match body.basic_blocks[*next_bb].terminator().kind {
-                            TerminatorKind::Drop { place, target, .. } if place.as_local() == Some(*first_local) => {
-                                body.basic_blocks_mut()[*next_bb].terminator_mut().kind = TerminatorKind::Goto { target };
-                                target
-                            }
-                            _ => *next_bb,
-                        };
-                        body.basic_blocks_mut()[assign_bb].statements.retain(|stmt| {
-                            !matches!(&stmt.kind, rustc_middle::mir::StatementKind::Assign(a)
-                                if a.0.as_local() == Some(*first_local)
-                                    && matches!(a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p)) if p.as_local() == Some(*second_temp)))
-                        });
-                    }
-                    (tcx.alloc_steal_mir(body), promoted)
-                };
-            });
-        }
-        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
-            let id = tcx.hir_body_owners().find(|id| tcx.def_path_str(*id) == "reassigned_guard").unwrap();
-            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
-            let body = &bwf.body;
-            let mut dest_locals = Vec::new();
-            for data in body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
-                if let TerminatorKind::Call { func, destination, .. } = &data.terminator().kind {
-                    if let Some((def, _)) = func.const_fn_def() {
-                        if tcx.item_name(def).as_str() == "borrow_mut" {
-                            dest_locals.push(destination.local);
-                        }
-                    }
-                }
-            }
-            assert_eq!(dest_locals.len(), 2, "expected two borrow_mut calls: {dest_locals:?}");
-            assert_eq!(dest_locals[0], dest_locals[1], "both borrow_mut calls must target the same local");
-            let facts = body::body_facts(tcx, bwf, "reassigned_guard".into(), &crate::expr_visitor_utils::BindingNameCache::new());
-            let effects = teaching::collect(tcx, body, &facts, &crate::expr_visitor_utils::BindingNameCache::new());
-            let writes: BTreeSet<&str> = effects.guards.iter()
-                .filter(|(_, _, kind)| *kind == teaching::GuardEffect::Write)
-                .map(|(col, _, _)| col.as_str())
-                .collect();
-            assert!(writes.contains("c1"), "missing c1 write guard effect: {:?}", effects.guards);
-            assert!(writes.contains("c2"), "missing c2 write guard effect: {:?}", effects.guards);
-            rustc_driver::Compilation::Stop
-        }
-    }
-    let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let args = ["rustc", path.to_str().unwrap(), "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
-        "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
-    rustc_driver::run_compiler(&args, &mut Check);
-    let _ = std::fs::remove_dir_all(&dir);
-}
