@@ -1495,6 +1495,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let how = if self.ty(&out).and_then(|t| t.ref_mutability()).is_none_or(|m| m.is_not()) { How::Shared } else { How::Mutable };
             return Some(vec![Claim::ResultInto { caller: self.caller(), how, what: into, root }]);
         }
+        // (An arrow to a variable of an arm further down: that one gets the reference there.)
+        if let (Some(t), true) = (to.filter(|t| !self.exists_at(*t, e.ev)), line > e.row) {
+            return Some(vec![Claim::ArmGets { who: self.var(t), what: x, by: self.tested_by(t), line: self.line(e.row)? }]);
+        }
         let made = |by: By, then: Then| Claim::BorrowMade { by, what: x.clone(), how, then };
         if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(x.trim_start_matches('*')) { return Some(vec![made(By::ThisCall, if self.one_line(l) { self.the_calls_own(l) } else { Then::Made })]); }
         // (`for word in &words`: the loop's own borrow, whoever keeps a value of it.)

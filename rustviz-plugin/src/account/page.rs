@@ -175,12 +175,10 @@ impl Account<'_, '_> {
                     let Some(p) = e.ev.place.as_ref().filter(|p| self.needs_drop(p)) else { return vec![Claim::OutOfScope { what, drops: Drops::Nothing }] };
                     let left: Vec<Option<ToDrop>> = drops.iter().filter(|d| d.ev.place.as_ref() == Some(p)).flat_map(|d| match self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row) { Some(t) => t.any().into_iter().map(|w| Some(w.0)).collect(), None => vec![None] }).collect();
                     let all = |x: ToDrop| !left.is_empty() && left.iter().all(|l| *l == Some(x));
-                    // (Nothing of it can have moved out before: then it is dropped, whichever way came here.)
-                    let here: Vec<rustc_middle::mir::Location> = self.points.get(&e.row).into_iter().flatten().copied().chain(drops.iter().map(|d| d.ev.occurrence.at)).collect();
-                    // (Not in a loop's last pass, nor before it got a new value.)
-                    let anew: Vec<super::paths::Point> = self.events.iter().filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.contains(p))).map(|i| self.point(i.ev))
-                        .chain(self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h)))).collect();
-                    let moved = self.events.iter().any(|m| matches!(m.ev.fact, Fact::Move { .. }) && m.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q)) && here.iter().any(|h| self.goes_on(self.point(m.ev), *h, &anew)));
+                    // (Does its scope end on this line on a way that has nothing left? One that ended
+                    // further up says so there.)
+                    let moved = self.events.iter().filter(|d| d.row == e.row && matches!(d.ev.fact, Fact::Drop { at_reassign: false, .. }) && d.ev.place.as_ref() == Some(p))
+                        .any(|d| self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row).is_none_or(|t| t.any().into_iter().any(|w| w.0 != ToDrop::Whole)));
                     let noun = || self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure"));
                     if all(ToDrop::Whole) && met && !moved { return vec![Claim::OutOfScope { what, drops: noun().map_or(Drops::Value, Drops::Noun) }]; }
                     if all(ToDrop::Whole) && !met { return vec![Claim::IfScopeEnds { what, noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) }]; }
