@@ -384,7 +384,7 @@ pub const PROGRAMS: &[Program] = &[
     // Nothing is moved: t, p, w and bx all stay usable.
     Program {
         id: "deref_destructure_886",
-        must_contain: &[("t@L13:dot", "immutabl"), ("p@L20:dot", "immutabl"), ("w@L23:dot", "immutabl"), ("bx@L28:dot", "dropped")],
+        must_contain: &[("t@L13:dot", "immutabl"), ("p@L20:dot", "immutabl"), ("w@L23:dot", "immutabl"), ("bx@L28:dot", "dropped"), ("rp.x>x@L21:arrow", "to x"), ("rp.y>y@L21:arrow", "to y"), ("rw.0>m@L24:arrow", "to m")],
         must_not_contain: &[("r@L14:dot", "moves"), ("rp@L21:dot", "moves"), ("bx@L26:dot", "bx moves")],
         lines: &[ReadOnly("t", 13, 18), Usable("t", 18, 28), Usable("p", 21, 28), Usable("bx", 25, 28), Usable("c", 14, 28), Usable("whole", 18, 28), Usable("g", 26, 28), Notch("bx", 28), NoNotch("t", 28)],
         ..PROGRAM
