@@ -106,7 +106,7 @@ class Program:
         m = re.match(r"(.*) from L(\d+)$", text)
         if m: text, decl = m[1], int(m[2])
         nth = None
-        m = decl and re.match(r"the (first|second|third|fourth) (.*)$", text)
+        m = there = decl and re.match(r"the (first|second|third|fourth) (.*)$", text)
         if m: text, nth = m[2], ["first", "second", "third", "fourth"].index(m[1]) + 1
         m = re.match(r"([^₀-₉]*[A-Za-z_\d])([₀-₉]+)(.*)$", text)
         if m: text, nth = m[1] + m[3], int(m[2].translate(SUB))
@@ -118,6 +118,8 @@ class Program:
         mine = [x for x in body.names if x[0] == root]
         if not mine: return [], f"{root or label} is no variable of {body.name}"
         rows = sorted({(x[2], x[4]) for x in mine})
+        # ("the second x from L3": of those born on that line)
+        if there: rows = [r for r in rows if r[0] == decl]
         if twin and nth <= len(rows) and rows[nth - 1][0] == decl: mine = [x for x in mine if (x[2], x[4]) == rows[nth - 1]]
         elif decl: mine = [x for x in mine if x[2] == decl]
         elif nth: mine = [x for x in mine if (x[2], x[4]) == rows[nth - 1]] if nth <= len(rows) else []
@@ -760,7 +762,7 @@ class Judge:
         if bare == len(states): return Answer(OPEN, f"no borrow is traced into {x}")
         if may and not met: return missed
         for o in ofs:
-            if how == "points" and not re.match("an element of|the value inside|one of the values inside|a value inside", o) and self.part(body, ps, self.p.find(body, o, line)[0]): return Answer(NO, f"{x} points to a part of {o}: {self.part(body, ps, self.p.find(body, o, line)[0])}", cause="part")
+            if how == "points" and not re.match(r"(the field \w+ (of|inside) )?(an element of|the value inside|one of the values inside|a value inside)", o) and self.part(body, ps, self.p.find(body, o, line)[0]): return Answer(NO, f"{x} points to a part of {o}: {self.part(body, ps, self.p.find(body, o, line)[0])}", cause="part")
             if o not in met and self.handed_on(body, ps, self.p.find(body, o, line)[0]): return Answer(OPEN, f"{x} gets a reference handed on: rustc keeps no loan for what it points to")
             if o not in met and at and self.by_rules(body, ps, self.p.find(body, o, line)[0], at): met.add(o)
             if o not in met and self.by_region(body, ps, self.p.find(body, o, line)[0], at):

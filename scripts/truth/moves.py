@@ -389,6 +389,7 @@ class Moves:
             seen = set()
             for at, _ in ws: seen |= origin(body, at, whole=True)
             calls = {tail(d[1]) for d in seen if d[0] == "call"}
+            if f.startswith("(|") and any(re.match(r"call(_mut|_once)?$", x) for x in calls): return self.yes()      # (a closure called where it is written)
             if self.find(body, f, line):
                 who = [self.callee(body, d[2], body.steps(d[2][0])[d[2][1]]) for d in seen if d[0] == "call"]
                 if who and not any(who): return self.no(f"it comes from {', '.join(sorted(calls))}, not from {f}", "dest") if tail(f) not in calls else self.yes()
