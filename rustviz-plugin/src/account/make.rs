@@ -7,6 +7,7 @@ use super::claim::{By, Caller, Claim, Drops, How, Name, Names, OldOne, Sentence,
 use super::say::Rel;
 use super::ways::{Case, Content, Told};
 use super::*;
+use crate::facts::graph_lines::lines::Falls;
 use crate::facts::left::ToDrop;
 use crate::facts::marks::{Column, End, Mark, MarkKind, Shows, Without};
 use crate::facts::{EndProjection, Fact, FactDest};
@@ -109,7 +110,7 @@ impl<'a> Account<'a, '_> {
     // ---- a variable's scope ends: 21, 22, 24, 25 ----------------------
 
     /// All of a mark's ends of one place at once, with the triangle's answer.
-    fn over(&self, p: &PlaceId, hits: &[&Event<'_>], line: usize) -> Text {
+    fn over(&self, p: &PlaceId, hits: &[&Event<'_>], line: usize, triangle: Option<Falls>) -> Text {
         if hits.is_empty() { return vec![]; }
         let what = self.column_as(p, self.column_name(p.local).unwrap_or(""));
         // (`exit(0)` ends no scope.)
@@ -123,11 +124,13 @@ impl<'a> Account<'a, '_> {
             Ways::May => match self.who_leaves(p, line) { Some(c) => (Some(c), false), None => (None, true) } };
         let end = Claim::OutOfScope { what, drops: Drops::Nothing };
         let mut out: Text = vec![Sentence { when: when.clone(), claim: if may { Claim::May(Box::new(end)) } else { end } }];
-        if let Some(rest) = self.falls(p, &hits, may) { out.push(Sentence { when, claim: rest }); }
+        if let Some(rest) = self.falls(p, &hits, may, triangle) { out.push(Sentence { when, claim: rest }); }
         out
     }
     /// What is dropped of `p` at these ends, as the triangle shows it.
-    fn falls(&self, p: &PlaceId, hits: &[&Event<'_>], may: bool) -> Option<Claim> {
+    /// (`triangle`: whether something is, on every way, on some or on none, says the dot's own
+    /// sign; what is left of it, and where it went, say the moves.)
+    fn falls(&self, p: &PlaceId, hits: &[&Event<'_>], may: bool, triangle: Option<Falls>) -> Option<Claim> {
         if !self.needs_drop(p) { return None; }
         let at = |e: &&Event<'_>| e.ev.occurrence.at;
         let mut left: BTreeSet<ToDrop> = BTreeSet::new();
@@ -136,7 +139,14 @@ impl<'a> Account<'a, '_> {
         let hits = if drops.is_empty() { hits } else { &drops[..] };
         for e in hits { match self.to_drop(p, at(e), e.ev.occurrence.exit, e.row) { Some(t) => left.extend(t.any().into_iter().map(|w| w.0)), None => { left.insert(ToDrop::Perhaps); } } }
         let has = |d: ToDrop| left.contains(&d);
-        Some(if left.iter().all(|d| *d == ToDrop::Nothing) {
+        let rest = has(ToDrop::Rest) || has(ToDrop::Perhaps);
+        let whole = || Claim::ItsDropped { noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) };
+        match triangle {
+            Some(Falls::Always) => return Some(if rest { Claim::LeftDropped } else { whole() }),
+            Some(Falls::Sometimes) => return Some(if rest { Claim::LeftDroppedIfAny } else { Claim::DroppedIfThere }),
+            _ => {}
+        }
+        Some(if triangle == Some(Falls::Never) || left.iter().all(|d| *d == ToDrop::Nothing) {
             // (Nothing of it moved, it just holds nothing to drop, a `None`: no triangle, no sentence.)
             let all: Vec<Content> = hits.iter().filter_map(|e| self.content(p, (at(e), None), e.row)).flat_map(|t| t.any().into_iter().cloned().collect::<Vec<_>>()).collect();
             let on: BTreeSet<usize> = all.iter().filter_map(|c| match c { Content::Moved(r) => self.line(*r), _ => None }).collect();
@@ -149,14 +159,14 @@ impl<'a> Account<'a, '_> {
             Claim::ItMovedOut { line, nothing_dropped: true }
         } else if has(ToDrop::Rest) || has(ToDrop::Perhaps) { if has(ToDrop::Nothing) || has(ToDrop::Perhaps) || may { Claim::LeftDroppedIfAny } else { Claim::LeftDropped } }
         else if has(ToDrop::Nothing) || may { Claim::DroppedIfThere }
-        else { Claim::ItsDropped { noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) } })
+        else { whole() })
     }
     /// A field where the scope of its whole ends: only if it is dropped with it.
-    fn part_over(&self, c: &PlaceId, name: &Name, whole: Name, hits: &[&Event<'_>], line: usize) -> Text {
+    fn part_over(&self, c: &PlaceId, name: &Name, whole: Name, hits: &[&Event<'_>], line: usize, triangle: Option<Falls>) -> Text {
         let (when, may) = match self.ways_of(hits, line) { Ways::Never => return vec![], Ways::All => (None, false), Ways::On(c) => (Some(c), false), Ways::May => (None, true) };
         // (What lies behind a reference stays.)
         let behind = (0..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }));
-        match self.falls(c, hits, may).filter(|_| !behind) {
+        match self.falls(c, hits, may, triangle).filter(|_| !behind) {
             Some(Claim::ItsDropped { .. }) => vec![Sentence { when, claim: Claim::PartDropped { what: name.clone(), whole } }],
             Some(claim @ (Claim::ItMovedOut { .. } | Claim::DroppedIfThere | Claim::LeftDropped | Claim::LeftDroppedIfAny)) => vec![Sentence { when, claim }],
             _ => { refuse(hits[0], "a field at the closing brace, nothing of it is dropped"); vec![] }
@@ -165,7 +175,8 @@ impl<'a> Account<'a, '_> {
 
     // ---- a value arrives: 8, 15, 18, 20, 23 -----------------------------
 
-    fn arrives(&self, e: &Event<'_>, p: &PlaceId, x: &Name) -> Vec<Claim> {
+    /// (`alone`: no other sentence tells it.)
+    fn arrives(&self, e: &Event<'_>, p: &PlaceId, x: &Name, alone: bool) -> Vec<Claim> {
         let Fact::Init { from, reassign, .. } = &e.ev.fact else { return vec![] };
         let at = e.ev.occurrence.at;
         // 20: written through a reference.
@@ -188,7 +199,7 @@ impl<'a> Account<'a, '_> {
             let lenders = self.targets(p, self.behind(e), e.row);
             let aims = self.behind(e).and_then(|s| self.aims(p, s, e.row, &lenders));
             // (Where the borrow is made on this row, that says it.)
-            if self.lent_here(e, p) { return vec![]; }
+            if !alone && self.lent_here(e, p) { return vec![]; }
             if let Some((to, into)) = aims { return vec![Claim::PointsTo { what: x.clone(), to: Names::One(to.into_iter().map(|t| t.1).collect()), into }]; }
         }
         // 8
@@ -208,8 +219,8 @@ impl<'a> Account<'a, '_> {
     }
     /// The borrow that `p` gets on this row, made on it.
     fn lent_here(&self, e: &Event<'_>, p: &PlaceId) -> bool {
-        self.events_in(e.row).iter().any(|b| b.row == e.row && matches!(&b.ev.fact, Fact::Borrow { loan, .. } if self.loan(*loan).is_some_and(|l| self.copied(l).is_none() && self.keeper(l).is_some_and(|k| p.contains(&k) || k.contains(p)))
-            || self.loan(*loan).is_some_and(|l| self.copied(l).is_some() && self.keeper(l).is_some_and(|k| k.local == p.local))))
+        self.events_in(e.row).iter().any(|b| b.row == e.row && matches!(&b.ev.fact, Fact::Borrow { loan, .. } if self.loan(*loan).is_some_and(|l| !self.looped(l) && self.keeper(l).is_some_and(|k| p.contains(&k) || k.contains(p))
+            && (self.copied(l).is_none() || matches!(&b.ev.dest, Some(FactDest::Place(q)) if p.contains(q) || q.contains(p))))))
     }
     /// The call a value comes from, by its name in the source.
     fn comes_from(&self, p: &PlaceId, at: Location, from: &str) -> Option<String> {
@@ -251,7 +262,7 @@ impl<'a> Account<'a, '_> {
             }
             Fact::Copy { path, to, .. } => {
                 // (`x += 1` reads and writes x: the write tells it.)
-                if self.events_in(e.row).iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return vec![]; }
+                if !matches!(e.ev.dest, Some(FactDest::Call(_) | FactDest::ClosureCall(_))) && self.events_in(e.row).iter().any(|i| i.row == e.row && i.order > e.order && i.ev.place == e.ev.place && matches!(i.ev.fact, Fact::Init { reassign: true, .. })) { return vec![]; }
                 let what = self.place(Some(p), path, at);
                 let caller = self.caller();
                 vec![match self.where_to(e, to, &what) {
@@ -292,17 +303,26 @@ impl<'a> Account<'a, '_> {
             // (Behind a reference: only the reference gets a value, or goes.)
             let behind = (p.projection.len()..c.projection.len()).any(|i| c.projection[i] == EndProjection::Deref && self.is_ref(&PlaceId { local: c.local, projection: c.projection[..i].to_vec() }));
             return match &e.ev.fact {
-                Fact::Init { .. } if behind => self.arrives(e, p, &whole),
+                Fact::Init { .. } if behind => self.arrives(e, p, &whole, false),
                 Fact::Move { .. } if behind => self.goes_out(e, p),
                 Fact::Init { reassign, .. } => vec![Claim::GetsAsPart { what: me.clone(), new: *reassign, whole }],
+                Fact::Copy { .. } | Fact::Repoint { .. } => self.says(e, p, Rel::Is, &whole),
                 Fact::Move { .. } => vec![Claim::PartMoves { what: me.clone(), whole }],
                 Fact::Borrow { .. } | Fact::BorrowEnd { .. } => self.lends(e),
                 _ => vec![],
             };
         }
         match &e.ev.fact {
-            Fact::Init { .. } => { let x = self.place(Some(p), "", e.ev.occurrence.at); let x = if rel == Rel::Is { me.clone() } else { x }; self.arrives(e, p, &x) }
+            Fact::Init { .. } => { let x = self.place(Some(p), "", e.ev.occurrence.at); let x = if rel == Rel::Is { me.clone() } else { x }; self.arrives(e, p, &x, false) }
             Fact::Move { .. } | Fact::Copy { .. } => self.goes_out(e, p),
+            // 18: a reference in it points somewhere else now.
+            Fact::Repoint { .. } => {
+                let lenders = self.targets(p, self.behind(e), e.row);
+                match self.behind(e).filter(|_| self.is_ref(p)).and_then(|s| self.aims(p, s, e.row, &lenders)) {
+                    Some((to, into)) => vec![Claim::PointsTo { what: me.clone(), to: Names::One(to.into_iter().map(|t| t.1).collect()), into }],
+                    None => self.borrows(p, &lenders, self.behind(e), e.row).map(|borrows| Claim::HoldsBorrowing { what: me.clone(), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value"), borrows }).into_iter().collect(),
+                }
+            }
             Fact::Borrow { .. } => self.lends(e).into_iter().chain(self.goes_in_with(e)).collect(),
             Fact::BorrowEnd { .. } => self.lends(e),
             _ => vec![],
@@ -339,14 +359,19 @@ impl<'a> Account<'a, '_> {
         let is_end = |e: &Event<'_>| matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
         let stays = events.iter().any(|(e, _)| is_end(e) && !self.jumped_out(e));
         let (ends, rest): (Vec<_>, Vec<_>) = events.into_iter().partition(|(e, _)| is_end(e));
-        let found = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).map(|(event, rel)| Found { event, claims: self.says(event, p, rel, &me) }).collect();
-        out.extend(self.own_side(self.compose(found, line), m, column, line));
+        let rest: Vec<_> = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).collect();
+        let found = rest.iter().map(|(event, rel)| Found { event, claims: self.says(event, p, *rel, &me) }).collect();
+        let mut told = self.own_side(self.compose(found, line), m, column, line);
+        if told.is_empty() { told = self.compose(rest.iter().filter_map(|(event, _)| Some(Found { event, claims: self.arrives(event, event.ev.place.as_ref().filter(|q| self.is_ref(q))?, &me, true) })).collect(), line); }
+        out.extend(told);
+        // 23 says what the triangle says.
+        if ends.is_empty() { for s in out.iter_mut().filter(|s| s.when.is_none()) { if let (Claim::Old(o @ (OldOne::Dropped | OldOne::Rest)), Some(Falls::Sometimes)) = (&mut s.claim, m.falls) { *o = OldOne::IfAny; } } }
         let ends: Vec<&Event<'_>> = ends.into_iter().filter(|(e, _)| !stays || !self.jumped_out(e)).filter(|(e, _)| e.ev.place.as_ref().is_some_and(|q| q == p || q.contains(p))).map(|x| x.0).collect();
         if p.projection.is_empty() {
-            if !ends.is_empty() { out.extend(self.over(p, &ends, line)); }
+            if !ends.is_empty() { out.extend(self.over(p, &ends, line, m.falls)); }
             // (No statement ends the scope of a parameter without a destructor, or of a way that leaves.)
             else if (m.without.contains(&Without::ScopeEnds) || m.without.contains(&Without::PathEnds) || m.without.contains(&Without::Tick)) && !out.iter().any(|s| matches!(s.claim, Claim::Moves { .. } | Claim::CopiedToCaller { .. })) { out.extend(self.leaves_here(m, p, &me, line)); }
-        } else if !ends.is_empty() { out.extend(self.part_over(p, &me, self.root(p), &ends, line)); }
+        } else if !ends.is_empty() { out.extend(self.part_over(p, &me, self.root(p), &ends, line, m.falls)); }
         // 28
         if m.without.contains(&Without::NeverReturns) { out.push(Claim::PathEnds.into()); }
         // (`Some(next) = &x.next`: one borrow, though rustc makes the reference in two steps.)
@@ -415,6 +440,8 @@ impl<'a> Account<'a, '_> {
             let s = match self.ways_of(&[*e], line) { Ways::All => claim.into(), Ways::On(when) => Sentence { when: Some(when), claim }, Ways::May | Ways::Never => Claim::TemporaryLeft { noun: match claim { Claim::TemporaryLeft { noun } | Claim::TemporaryDropped { noun, .. } => noun, _ => continue } }.into() };
             if !out.contains(&s) { out.push(s); }
         }
+        // (It is borrowed, or holds a borrow.)
+        if out.is_empty() { out = self.compose(events.iter().map(|event| Found { event, claims: self.lends(event) }).collect(), line); }
         out
     }
 
@@ -493,8 +520,9 @@ impl<'a> Account<'a, '_> {
         let row = m.rows.map_or(0, |r| r.0.0);
         let parts = self.points.get(&row).into_iter().flatten().any(|l| *l == self.body.terminator_loc(l.block) && self.ways_on(l.block).len() > 1);
         if m.without.contains(&Without::Tested) && !parts { return vec![Claim::Reads { what: self.column_as(p, self.told(column)), only: false, also: false }.into()]; }
-        if below.len() > 1 || m.without.contains(&Without::Tested) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
-        let [(line, now)] = below else {
+        if parts && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
+        let below: Vec<_> = if below.len() > 1 { below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).copied().collect() } else { below.to_vec() };
+        let [(line, now)] = &below[..] else {
             if self.points.get(&row).is_some_and(|l| !l.is_empty() && l.iter().all(|l| self.no_way_back(*l))) { return vec![Claim::PathEnds.into()]; }
             // (A parameter stays until the function ends, though nothing needs it any more.)
             let last = { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 };

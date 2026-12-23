@@ -100,7 +100,7 @@ pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<Stri
     /// Only code that never runs stands here.
     pub unrun: bool }
 /// On which of the ways through a dot something is dropped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(crate) enum Falls { #[default] Never, Sometimes, Always }
 
 #[derive(Clone, Debug, Default)]
@@ -666,7 +666,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
     quiet_ends(&mut pieces, &at, &events, &goes);
     share(&mut pieces, start, &at, &events);
-    let show = shown(&pieces, &|n| c.needs_drop && marks.get(&n).is_some_and(|m| m.contains("drop-if")));
+    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes);
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A reference that gets a new value on this way still has the old one.)
     for p in &mut kept { if p.state == State::NOTHING && p.edges.iter().all(|e| c.idle.contains(e)) { p.state = State::of("own"); } }
@@ -736,9 +736,13 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
         .map(|n| (n, Falls::Never, into(n).any(|(x, s)| group[x.0] != dot && has(s)))));
     let mut been: BTreeSet<(usize, Falls, bool)> = BTreeSet::new();
     let (mut on, mut end): (BTreeSet<Falls>, BTreeSet<Falls>) = Default::default();
+    // (Its scope ends here too on a way where it moved out further up and its
+    // line ended there: nothing is left to drop on that one.)
+    let left = |n: usize| n != 0 && u.nodes[n].1.is_none() && c.marks.iter().any(|m| m.node == u.nodes[n].0 && m.what == "scope" && m.exit.is_none());
     while let Some((n, so_far, held)) = work.pop() {
         if !been.insert((n, so_far, held)) { continue; }
         let now = so_far.max(here(n));
+        if !held && now == Falls::Never && left(n) { end.insert(now); }
         let mut any = false;
         for (x, s) in out(n) {
             any = true;

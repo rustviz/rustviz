@@ -833,7 +833,7 @@ pub const PROGRAMS: &[Program] = &[
     // not the number itself. `h()` only borrows the closure.
     Program {
         id: "ctor_call_value_1183",
-        says: &[("one>_x@L5:arrow", Anything), ("h>_y@L7:arrow", Anything), ("h@L7:dot", Anything)],
+        says: &[("one>_x@L5:arrow", Anything), ("closure_h>_y@L7:arrow", Anything), ("h@L7:dot", Anything)],
         denies: &[("h@L7:dot", Moves("h", ""))],
         absent_marks: &["Some>", "Ok>"],
         lines: &[Usable("h", 6, 10), Usable("_x", 5, 10), NoNotch("_x", 10), NoNotch("_y", 10), NoNotch("_p", 10)],

@@ -411,28 +411,28 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // (What the value itself has there: another variant may hold
             // what could be dropped, or only some ways bring it. An exit of
             // its own is asked where it jumps.)
-            let asked = exit.and_then(|row| g.jumps.iter().copied().find(|&j| g.nodes[j].row == row && g.tails.contains(&(node, j)))).unwrap_or(node);
-            let finds = (0..g.edges.len()).filter(|&e| g.edges[e].1 == asked).flat_map(|e| column.iter().filter(|c| place.is_some_and(|p| is_part(c, p))).map(move |c| (c, e))).flat_map(|(c, e)| states.to_drop(c, e, points.get(e).copied())).collect::<BTreeSet<_>>();
-            let anew = matches!(ev.fact, Fact::Drop { at_reassign: true, .. });
-            let finds = if anew && place.is_some_and(|p| states.empty_before(p, ev.occurrence.at)) { ToDrop::Nothing } else if finds.is_empty() { ToDrop::Whole } else { together(&finds) };
-            let what = match finds { _ if what == "scope" => what, ToDrop::Nothing => "scope", ToDrop::Perhaps => "drop-if", _ => "drop" };
-            marks.push(Mark { node, what: what.to_owned(), exit });
+            let anew = matches!(ev.fact, Fact::Drop { at_reassign: true, .. }) && place.is_some_and(|p| states.empty_before(p, ev.occurrence.at));
+            let finds = |asked: usize| {
+                let all = (0..g.edges.len()).filter(|&e| g.edges[e].1 == asked).flat_map(|e| column.iter().filter(|c| place.is_some_and(|p| is_part(c, p))).map(move |c| (c, e))).flat_map(|(c, e)| states.to_drop(c, e, points.get(e).copied())).collect::<BTreeSet<_>>();
+                match if anew { ToDrop::Nothing } else if all.is_empty() { ToDrop::Whole } else { together(&all) } { _ if what == "scope" => what, ToDrop::Nothing => "scope", ToDrop::Perhaps => "drop-if", _ => "drop" }
+            };
+            let of_exit = exit.and_then(|row| g.jumps.iter().copied().find(|&j| g.nodes[j].row == row && g.tails.contains(&(node, j))));
+            marks.push(Mark { node, what: finds(of_exit.unwrap_or(node)).to_owned(), exit });
+            // (One clean-up can be that of several jumps: each has its own answer.)
+            if exit.is_none() {
+                for j in g.tails.iter().filter(|t| t.0 == node).map(|t| t.1).collect::<BTreeSet<_>>() { marks.push(Mark { node, what: finds(j).to_owned(), exit: Some(g.nodes[j].row) }); }
+            }
         }
-        // (A call that never comes back ends the path with what it holds. A
-        // panic drops that on its way out. The way out of a failed `assert!`
-        // isn't told.)
+        // (A call that never comes back ends the path with what it holds: no
+        // sign, a panic drops that on its way out. The way out of a failed
+        // `assert!` isn't told.)
         for &bb in runs.iter().filter(|&&bb| View::RuntimeNormal.successors(body, bb).is_empty()) {
-            let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
+            if !matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) { continue; }
+            let node = at[&body.terminator_loc(bb)];
             let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
-            if asserts { let n = at[&body.terminator_loc(bb)]; if !g.fails.contains(&n) { g.fails.push(n); } continue; }
-            let l = body.terminator_loc(bb);
-            let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
-            mark("never");
-            if !needs_drop || crate::facts::callee_divergence(tcx, func) != Some(crate::facts::Divergence::Panics) { continue; }
-            if let Some((_, whole)) = facts.diverging_scope.get(&l).into_iter().flatten().find(|(p, _)| column.iter().any(|c| is_part(c, p))) {
-                mark(if *whole { "drop" } else { "drop-if" });
-            }
+            if asserts { if !g.fails.contains(&node) { g.fails.push(node); } continue; }
+            marks.push(Mark { node, what: "never".to_owned(), exit: None });
         }
         // Which event each mark is, by the compiler's identity: what the facts
         // have at its point, on its place or a part of one of them.
@@ -448,7 +448,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             };
             let own = EffectId::of(tcx, body, facts, ev, &id);
             if events.iter().flatten().any(|e| *e == own) { continue; }
-            if let Some(i) = (0..marks.len()).find(|&i| marks[i].node == node && events[i].is_none() && what.contains(&marks[i].what.as_str())) { events[i] = Some(own); }
+            if let Some(i) = (0..marks.len()).find(|&i| marks[i].node == node && events[i].is_none() && what.contains(&marks[i].what.as_str())) { events[i] = Some(own.clone()); }
+            for i in 0..marks.len() { if marks[i].node == node && marks[i].exit.is_some() && events[i].is_none() && what.contains(&marks[i].what.as_str()) { events[i] = Some(own.clone()); } }
         }
         g.columns.push(Column { name, hash, reference: reference.to_owned(),
             places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),

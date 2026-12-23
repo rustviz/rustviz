@@ -286,6 +286,9 @@ pub(crate) struct Mark {
     /// that reach this line on some way.
     pub gone: Vec<Gone>,
     pub without: Vec<Without>,
+    /// The triangle of a dot, or of its tick: whether what stands there drops
+    /// the value on every way that comes, on some, or on none.
+    pub falls: Option<super::graph_lines::lines::Falls>,
 }
 
 impl Mark {

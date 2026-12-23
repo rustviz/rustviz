@@ -3,6 +3,7 @@
 //! which events it stands for, and which points a line runs between.
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
+use crate::facts::graph_lines::lines::Falls;
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
 use super::claim::{print, Claim, Drops, How, Name, Sentence, Text};
 use super::say::{Rel, Said, When};
