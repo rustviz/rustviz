@@ -140,9 +140,6 @@ fn render(input: &Path) -> Result<Rustviz> {
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))
     })?;
-    for warning in rv.warnings() {
-        eprintln!("warning: {}: {warning}", input.display());
-    }
     for note in rv.notes() {
         eprintln!("note: {}: {note}", input.display());
     }
@@ -217,11 +214,9 @@ fn render_html(input: &Path, output: Option<&Path>, title: Option<&str>) -> Resu
 }
 
 /// What the figure leaves out, for whoever has only the page: the terminal's
-/// warnings and notes, in the form the mdBook preprocessor gives them.
+/// notes, in the form the mdBook preprocessor gives them.
 fn beside_the_figure(rv: &Rustviz) -> String {
-    let line = |class: &str, label: &str, text: &String| format!("  <p class=\"{class}\"><b>{label}:</b> {}</p>\n", html_escape(text));
-    let warnings = rv.warnings().iter().map(|w| line("rv-warning", "Warning", w));
-    warnings.chain(rv.notes().iter().map(|n| line("rv-note", "Note", n))).collect()
+    rv.notes().iter().map(|n| format!("  <p class=\"rv-note\"><b>Note:</b> {}</p>\n", html_escape(n))).collect()
 }
 
 /// Inject a `class="…"` attribute into the leading `<svg …>` tag of

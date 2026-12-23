@@ -29,10 +29,7 @@ struct SubmitCodePayload {
 struct SubmitResponse {
     code_panel: String,
     timeline_panel: String,
-    /// `Rustviz::warnings`, for the page to show with the figure.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    warnings: Vec<String>,
-    /// `Rustviz::notes`, likewise.
+    /// `Rustviz::notes`, for the page to show with the figure.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
 }
@@ -69,7 +66,6 @@ async fn submit_code(req: HttpRequest, payload: web::Json<SubmitCodePayload>) ->
         Ok(Ok(rv)) => HttpResponse::Ok().json(SubmitResponse {
             code_panel: rv.code_panel_string(),
             timeline_panel: rv.timeline_panel_string(),
-            warnings: rv.warnings().to_vec(),
             notes: rv.notes().to_vec(),
         }),
         Ok(Err((kind, msg))) => error_response(kind, msg),
@@ -382,7 +378,6 @@ mod tests {
     async fn submit_code_passes_notes_on() {
         let body = submit("async fn len(s: String) -> usize {\n    s.len()\n}\nfn main() {\n    drop(len(String::from(\"a\")));\n}\n").await;
         assert_eq!(body["notes"], serde_json::json!(["RustViz doesn't draw what happens inside async code."]));
-        assert!(body.get("warnings").is_none());
     }
 
     /// The body `/submit-code` answers `code` with.
@@ -395,15 +390,15 @@ mod tests {
         serde_json::from_slice(&body).unwrap()
     }
 
-    /// A figure drawn without its text comes with the warning the page shows.
+    /// The page escapes a note itself (React): it gets it as it is.
     #[cfg(unix)]
     #[actix_web::test]
-    async fn submit_code_passes_warnings_on() {
+    async fn submit_code_leaves_notes_as_they_are() {
         // (Other programs still reach the real cargo: see the script.)
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/failed_emit");
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/a_note");
         std::env::set_var("PATH", format!("{fake}:{}", std::env::var("PATH").unwrap()));
-        let body = submit("// emit fails\nfn main() {}\n").await;
-        assert_eq!(body["warnings"], serde_json::json!(["RustViz couldn't check the explanations <here>"]));
+        let body = submit("// a note\nfn main() {}\n").await;
+        assert_eq!(body["notes"], serde_json::json!(["RustViz left out <this>"]));
     }
 
     #[test]

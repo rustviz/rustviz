@@ -55,7 +55,7 @@ fn the_library_hands_over_the_same_page() {
     std::env::set_var("RV_RUNNER", "local");
     let rv = Rustviz::new(SRC).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(arrow_text(&rv.timeline_panel_string()), MOVED);
-    assert!(rv.claims().is_none() && rv.notes().is_empty() && rv.warnings().is_empty());
+    assert!(rv.claims().is_none() && rv.notes().is_empty());
 }
 
 /// The plugin learns from rustc's lint `unused_mut` which `mut` nothing needs.

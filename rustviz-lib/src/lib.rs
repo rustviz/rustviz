@@ -459,7 +459,6 @@ pub struct Rustviz {
     facts: Option<serde_json::Value>,
     claims: Option<serde_json::Value>,
     checks: Option<serde_json::Value>,
-    warnings: Vec<String>,
     notes: Vec<String>,
 }
 
@@ -532,16 +531,10 @@ impl Rustviz {
         self.checks.take()
     }
 
-    /// Sentences whoever reads this figure should see: a panel has no
-    /// tooltips, because their text couldn't be checked. Empty for a good
-    /// render. Show them; the figure alone doesn't say that text is missing.
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
-    }
-
-    /// Sentences saying what this figure leaves out by design (the inside of
-    /// async code). The figure is as good as RustViz makes it; show them so
-    /// that nobody looks for the missing part.
+    /// Sentences for whoever reads this figure: what it leaves out by design
+    /// (the inside of async code), a function RustViz couldn't draw, marks it
+    /// has no explanation for. Show them; the figure alone doesn't say that
+    /// something is missing.
     pub fn notes(&self) -> &[String] {
         &self.notes
     }
@@ -857,8 +850,6 @@ struct PluginOutput {
     #[serde(default)]
     checks: Option<serde_json::Value>,
     #[serde(default)]
-    warnings: Vec<String>,
-    #[serde(default)]
     notes: Vec<String>,
 }
 
@@ -884,7 +875,6 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         facts: out.facts,
         claims: out.claims,
         checks: out.checks,
-        warnings: out.warnings,
         notes: out.notes,
     })
 }

@@ -73,7 +73,7 @@ fn the_html_page_says_what_is_left_out() {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let page = fs::read_to_string(dir.join(format!("{name}.html"))).unwrap();
-        let shown: Vec<_> = page.lines().map(str::trim).filter(|l| l.contains("class=\"rv-note\"") || l.contains("class=\"rv-warning\"")).collect();
+        let shown: Vec<_> = page.lines().map(str::trim).filter(|l| l.contains("class=\"rv-note\"")).collect();
         assert_eq!(shown, notes, "{name}");
     }
 }

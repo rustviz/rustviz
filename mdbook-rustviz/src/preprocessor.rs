@@ -308,14 +308,9 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf, to_root: &str, ex_counter
       let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
       let visualization_div = figure_div(&id_attr, rv.height(), to_root, &example_dir_str, svg_width(&rv.code_panel_string()));
     
-      // (Logged as errors: the default log level hides warnings.)
-      let warnings: String = rv.warnings().iter().map(|w| {
-        error!("example {}: {}", ex_counter, w);
-        format!("\n<p class=\"rv-warning\"><b>Warning:</b> {}</p>", html_escape(w))
-      }).collect();
       let notes: String = rv.notes().iter()
         .map(|n| format!("\n<p class=\"rv-note\"><b>Note:</b> {}</p>", html_escape(n))).collect();
-      format!("{}{}{}{}", visualization_div, warnings, notes, playground_link(playground_url, code_string))
+      format!("{}{}{}", visualization_div, notes, playground_link(playground_url, code_string))
     }
     Err(e) =>{
       warn!("example {} failed: {}", ex_counter, e);
@@ -444,22 +439,21 @@ mod tests {
 		fs::remove_dir_all(&dir).unwrap();
 		let note = "<p class=\"rv-note\"><b>Note:</b> RustViz doesn't draw what happens inside async code.</p>";
 		assert!(html.contains("vis_timeline.svg") && html.ends_with(note), "{html}");
-		assert!(!html.contains("rv-warning"), "{html}");
 	}
 
-	/// A figure drawn without its text says so under the figure.
+	/// A note under a figure is text, whatever is in it.
 	#[cfg(unix)]
 	#[test]
-	fn a_figure_without_text_has_a_warning_under_it() {
+	fn a_note_under_a_figure_is_escaped() {
 		// (Other programs still reach the real cargo: see the script.)
-		let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/failed_emit");
+		let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/a_note");
 		std::env::set_var("PATH", format!("{fake}:{}", std::env::var("PATH").unwrap()));
 		std::env::set_var("RV_RUNNER", "local");
-		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-warning-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-escaped-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();
-		let html = rustviz_handler("// emit fails\nfn main() {}\n", &dir, "", 0, "", None);
+		let html = rustviz_handler("// a note\nfn main() {}\n", &dir, "", 0, "", None);
 		fs::remove_dir_all(&dir).unwrap();
-		assert!(html.contains("vis_timeline.svg") && html.ends_with("<p class=\"rv-warning\"><b>Warning:</b> RustViz couldn't check the explanations &lt;here&gt;</p>"), "{html}");
+		assert!(html.contains("vis_timeline.svg") && html.ends_with("<p class=\"rv-note\"><b>Note:</b> RustViz left out &lt;this&gt;</p>"), "{html}");
 	}
 
 	/// The chapter `content` at `path` as mdBook will show it, and the
