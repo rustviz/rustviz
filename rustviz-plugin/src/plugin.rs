@@ -317,7 +317,7 @@ pub(crate) fn render_crate(
     // or-patterns, unsupported guard/let-chain reference reassignments).
     crate::body_columns::check_unsupported(tcx, hir_body);
 
-    // Walk-free column registration, single_body, approx_notes,
+    // Walk-free column registration, single_body,
     // binding_columns, and code-panel annotation.
     if let Some(facts) = facts {
       let mut body_cols = crate::body_columns::register_body(
@@ -328,13 +328,10 @@ pub(crate) fn render_crate(
       let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::maybe_fail("model", &facts.func);
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
+          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared);
         use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
         if closure {
           single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
-          if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
-            single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
-          }
         }
         single_body
       }));
@@ -471,7 +468,7 @@ pub(crate) fn render_crate(
   drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
-    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, facts, state_table, &mut ctx) {
+    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, facts, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
       if std::env::var_os("RV3_CHECKS").is_some_and(|v| v == "1") {

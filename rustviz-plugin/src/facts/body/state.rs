@@ -328,7 +328,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
     let option_ref_region = |ty: Ty<'tcx>| env.option_ref_region(ty);
     let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
-    let _ = (stores, evs, drop_route);
     // ---- per-row state ------------------------------------------------------------
     let first_line = cx.r.line_lo(body.span);
     let last_line = cx.r.line_hi(body.span);
@@ -366,7 +365,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
     })
         .collect();
 
-    let _ = option_copy;
     let take_calls: BTreeSet<_> = runs.iter().copied().filter(|&bb| {
         let data = &body.basic_blocks[bb];
         !data.is_cleanup && matches!(&data.terminator().kind, TerminatorKind::Call { func, target: Some(_), .. }
@@ -494,7 +492,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
         }).collect();
     let liveness = crate::facts::liveness::Liveness::new(tcx, body, bwf);
 
-    let _ = (assigned_locals, start);
     let drop_holders_at_reassign = drop_holders_at_reassign
         .into_iter().map(|(l, n, o, s)| (l, n, o.clone(), s.clone())).collect();
     let synthetic_lenders = synthetic_lenders
@@ -595,7 +592,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let lookups = self.lookups;
         let caches = &mut *self.caches;
         let mut next_assignment = |place: Place<'tcx>, exits: &[Location], after: bool| caches.next_assignment(env, lookups, place, exits, after);
-        let _ = (typing_env, imaginary, can_walk_back, predecessors);
     let edge_to = match point {
         Some(SegmentPoint::Edge { to, .. }) => Some(to),
         _ => None,
@@ -978,13 +974,11 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let bwf = env.bwf;
         let body = env.body;
         let cx = env.cx;
-        let runs = env.runs;
 
         let table = bwf.location_table.as_ref();
         let columns = &self.cols.columns;
         let synth = &self.cols.synth;
         let pol = &self.pol_data.pol;
-        let spol = &self.pol_data.spol;
         let origins_of = &self.pol_data.origins_of;
         let loans = &self.loans_data.loans;
         let reference_slots = &self.loans_data.reference_slots;
@@ -996,7 +990,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let synthetic_places = &self.events_data.synthetic_places;
         let iterator_paths = &self.lookups.iterator_paths;
         let iterator_move_edges = &self.lookups.iterator_move_edges;
-        let unchanged_arguments = &self.lookups.unchanged_arguments;
         let direct_slots = &self.lookups.direct_slots;
         let reborrow_slots = &self.lookups.reborrow_slots;
         let synthetic_lenders = &self.lookups.synthetic_lenders;
@@ -1014,7 +1007,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let inscope = &mut self.cursors.inscope;
         let st = &mut work.st;
         let edge_to = work.edge_to;
-        let _ = (runs, columns, synth, pol, spol, origins_of, reference_slots, activation, reborrows, exec_order, stores, direct, direct_slots, reborrow_slots, synthetic_lenders, unchanged_arguments, held_by, ldom, point);
     let moved_set = (!synthetic_places.is_empty()).then(|| flow.row_causes(exits, after).moved);
     let mut moved = |m: MovePathIndex| moved_set.as_ref().is_some_and(|set| set.contains(&m));
     st.synthetic = synthetic_places.iter().filter_map(|(key, &place)| {
@@ -1671,7 +1663,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let edge_to = work.edge_to;
         let boundaries = &work.boundaries;
         let rt_exits = work.rt_exits.as_slice();
-        let _ = (stores, array_offsets, taken_at, rt_exits, column_info, address_taken, unchanged_arguments, boundaries, point);
     // Borrowck origins can retain a loan across an overwrite or a
     // call. For projected slots and call results, trace the value
     // back to its issuance before naming an exact holder.

@@ -484,8 +484,6 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
   })
 }
 
-
- 
 #[cfg(test)]
 mod body_failure_tests {
   use super::*;

@@ -72,13 +72,6 @@ pub struct Owner {
     /// going out of scope reclaims storage but doesn't run any
     /// drop glue; we surface that distinction visually.
     pub is_copy: bool,
-    /// True iff this owner's type is not Copy but has nothing to drop
-    /// (`ExprVisitor::ty_is_plain`): tooltips say "value", not
-    /// "resource" (#484).
-    pub is_plain_value: bool,
-    /// Drop glue can run even though a value like None owns no resource.
-    /// This changes the noun only. Keep the actual drop and move semantics.
-    pub conditional_payload: bool,
     /// True iff this column is a `static` item the function uses (#690):
     /// it exists before the function runs and is never dropped.
     pub is_static: bool,
@@ -119,20 +112,12 @@ pub struct Struct {
     /// Copy-ness of this struct (or member's type). Same role as
     /// Owner::is_copy.
     pub is_copy: bool,
-    /// Same as Owner::is_plain_value.
-    pub is_plain_value: bool,
-    /// Drop glue can run even though a value like None owns no resource.
-    /// This changes the noun only. Keep the actual drop and move semantics.
-    pub conditional_payload: bool,
 }
 
 /// Several sibling declarations can share a drawn column. Keep the MIR
 /// identity on the event without changing that column's equality or hash.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RefBinding {
-    /// The enclosing MIR local of a pictured reference field. Its storage
-    /// ends with that local; the loan it holds still uses its own identity.
-    pub scope_owner: Option<rustc_middle::mir::Local>,
     pub local: Option<rustc_middle::mir::Local>,
 }
 
@@ -193,35 +178,18 @@ impl Hash for StaticRef {
 
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct Function {
-    pub(crate) call_kind: Option<crate::facts::semantics::CallKind>,
     /// This endpoint comes from an actual call terminator.
     pub mir_result: bool,
     pub mir_constructor: bool,
     pub(crate) operator: bool,
     /// The call borrows its callable receiver. The flag is its mutability.
     pub(crate) call_receiver: Option<bool>,
-    pub(crate) receiver_has_empty_args: bool,
     pub(crate) inline_closure: bool,
-    pub callable_result: bool,
-    pub(crate) result_path: Vec<crate::facts::value_flow::ReturnPart>,
-    pub(crate) result_is_resource: bool,
-    pub(crate) result_try: Option<TryMove>,
     pub name: String,
     pub hash: u64,
     /// Set only on the copy a call's result event carries, when the
     /// resolved callee clones an `Rc` / `Arc` or downgrades one.
     pub rc_call: Option<RcCall>,
-    /// Set only on the copy a call's result event carries, when the call
-    /// is the operand of an `as` cast to another type (`v.len() as i32`):
-    /// the value the variable gets is the call's result, converted to
-    /// this type.
-    pub cast_to: Option<String>,
-    /// Set only on the copy a call's result event carries, when the
-    /// variable gets a value from INSIDE what the call returns: `Some(m)
-    /// = n.checked_mul(2)` or `parse()?`. "Option" / "Result" (a pattern
-    /// on the return value), "Ok" / "Some" (`?`), or "" when the
-    /// wrapper is not Option / Result.
-    pub inside: Option<String>,
     /// D17 (flagged mode only): the call's callee as the source writes it
     /// (`String::from`, `s.clone`), set on the copy a call's result event
     /// carries. A clause naming the result says "returned by" it, without
@@ -231,9 +199,6 @@ pub struct Function {
     /// where this call is an operator's, in words with the expression in
     /// backticks (`the comparison `a == b``), set on the callee a borrow goes to.
     pub(crate) operator_phrase: Option<String>,
-    /// lfN (D22): the call is a method whose written receiver is a chain,
-    /// so `written` is the bare method (`map`).
-    pub(crate) chained_method: bool,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints
@@ -273,7 +238,6 @@ impl ResourceTy {
             ResourceTy::Value(r) => Some(r)
         }
     }
-
 }
 
 impl Hash for ResourceTy {
@@ -346,7 +310,6 @@ impl GivenArrow {
             Self::InitParam { .. } => (&ResourceTy::Anonymous, &ResourceTy::Anonymous),
         }
     }
-
 }
 
 /// Is `evs` a line of arrows that all run between a `(parameter)` column
@@ -357,32 +320,6 @@ impl GivenArrow {
 /// the borrows (not the returns) run half a row below the line's row,
 /// clear of the arrow bringing the caller's value into the column (#747).
 impl ResourceAccessPoint {
-
-    pub(crate) fn owner_local(&self) -> Option<rustc_middle::mir::Local> {
-        match self {
-            Self::Owner(o) => o.local,
-            Self::Struct(s) => s.local,
-            _ => None,
-        }
-    }
-
-    /// A copy of this function RAP marked as a call that clones or
-    /// downgrades an `Rc` / `Arc`.
-    pub fn with_rc_call(&self, call: RcCall) -> ResourceAccessPoint {
-        let mut rap = self.clone();
-        if let ResourceAccessPoint::Function(f) = &mut rap {
-            f.rc_call = Some(call);
-        }
-        rap
-    }
-
-    /// True iff this RAP is a lifetime-extended temporary (see
-    /// `temporary_label`), not a variable.
-    pub fn is_temporary(&self) -> bool {
-        let n = self.name();
-        n == "(temporary)" || (n.starts_with("(temporary ") && n.ends_with(')'))
-    }
-
     // get the attribute hash
     pub fn hash(&self) -> &u64 {
         match self {
@@ -485,67 +422,6 @@ impl ResourceAccessPoint {
     }
 }
 
-// 1. A list of the Branch names (we need these for the diagram)
-//    For example: 
-//      match a {
-//        Some(_) => ...
-//        None => ..
-//      }
-// Would have branch names ["Some", "None"]
-/// The label of an `if let`'s first arm (the one its pattern matched),
-/// in place of "If".
-pub const IF_LET_ARM: &str = "If let";
-/// D71.3: the arm label of an `if` with no `else`: the path where its
-/// condition is false, which no written `else` names. Sentences say "If
-/// the condition is false" (`hover_messages::on_arm_path`), never "On the
-/// Else path".
-pub const NO_ELSE_ARM: &str = "condition false";
-/// D71.3 for an `if let` with no `else`: the path where its pattern
-/// doesn't match ("If the pattern doesn't match"); an `if let` has no
-/// boolean condition to be false.
-pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
-/// sp2: the path where a `let … else`'s pattern matches (its arm 1; its
-/// arm 0, the `else` block, is `NO_ELSE_LET_ARM`'s "If the pattern doesn't
-/// match"). Neither arm is written as a labelled branch, so both are said
-/// by their case: "If the pattern matches".
-pub const LET_ELSE_MATCH_ARM: &str = "pattern matched";
-
-/// fubatch2 item 4: the clause for the implicit-else path of an `if`
-/// whose condition is the literal `false` (or `true`): "false is false"
-/// says nothing, so the path is said by what happens on it. Its label is
-/// `condition false: ` and this clause.
-pub const SKIPPED_BODY_CASE: &str = "the if body is skipped (its condition is false)";
-
-/// The clause an implicit-else arm label (`NO_ELSE_ARM`,
-/// `NO_ELSE_LET_ARM`) is said by ("If {it}", "the path where {it}"), or
-/// None for a written arm.
-pub fn no_else_case(label: &str) -> Option<&str> {
-    match label {
-        NO_ELSE_ARM => Some("the condition is false"),
-        NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
-        LET_ELSE_MATCH_ARM => Some("the pattern matches"),
-        _ => label
-            .strip_prefix("condition false: ")
-            .or_else(|| label.strip_prefix("condition true: ")),
-    }
-}
-
-/// A move made by the `?` operator (#652). `r?` is
-/// `match Try::branch(r) { Continue(v) => v, Break(e) => return
-/// FromResidual::from_residual(e) }`: `Try::branch` takes `r` by value,
-/// so a non-`Copy` `r` is moved on both paths. On success the value
-/// inside goes on (to the variable bound to `r?`, if any); on failure
-/// the function returns early, handing the error (converted with
-/// `From`) or the `None` to the caller. Which success / failure the
-/// tooltips name depends on `r`'s type.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum TryMove {
-    Result,
-    Option,
-    /// Another `Try` type (`ControlFlow`, `Poll<Result<..>>`).
-    Other,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LineState {
     Full,
@@ -574,9 +450,6 @@ pub enum State {
     // temporarily no read or write access right to the resource, but eventually
     // the privilege will come back. Occurs when mutably borrowed
     RevokedPrivilege,
-    // A ManuallyDrop wrapper whose initialized storage may still contain
-    // extracted contents. Its ordinary borrow state supplies the line style.
-    ManuallyTaken { wrapper: Box<State> },
 }
 
 impl std::fmt::Display for State {
@@ -585,7 +458,6 @@ impl std::fmt::Display for State {
             State::FullPrivilege { .. } => write!(f, "FullPrivilege"),
             State::PartialPrivilege { .. } => write!(f, "PartialPrivilege"),
             State::RevokedPrivilege => write!(f, "RevokedPrivilege"),
-            State::ManuallyTaken { .. } => write!(f, "ManuallyTaken"),
         }
     }
 }
@@ -596,8 +468,6 @@ impl PartialEq for State {
             (State::PartialPrivilege { s }, State::PartialPrivilege { s: s2 }) => s == s2,
             (State::FullPrivilege { s }, State::FullPrivilege { s: s2 }) => s == s2,
             (State::RevokedPrivilege, State::RevokedPrivilege) => true,
-            (State::ManuallyTaken { wrapper: a }, State::ManuallyTaken { wrapper: b }) => a == b
-                || matches!((a.as_ref(), b.as_ref()), (State::RevokedPrivilege, State::RevokedPrivilege)),
             _ => false
         }
     }
@@ -643,9 +513,6 @@ pub struct VisualizationData {
     /// header (`s₂`); only columns whose name is numbered have one.
     pub shadow_notes: HashMap<u64, ShadowNote>,
 
-    /// Notes on dots saying what is simplified (`ApproxNote`), in the
-    /// order the plugin found them.
-
     /// Each SVG row's model row and code-panel line (`svg_rows`).
     pub rows: Option<crate::row_space::SvgRows>,
 
@@ -655,10 +522,6 @@ pub struct VisualizationData {
     /// … { x } else { y } }`) forks a row above it, on the row the headers
     /// sit on (#1342).
     pub raised_headers: HashSet<u64>,
-
-    /// RustViz 3: each column's state on each row, from MIR
-    /// (`crate::facts::table`). Struct columns' line text is drawn from it.
-    pub state_table: crate::facts::table::StateTable,
 
     /// Walk-free column & call RAP index (Layer 2: replaces walk reads of
     /// `row_layout.{column_places, synthetic_places, call_raps, callee_raps, macro_raps}`

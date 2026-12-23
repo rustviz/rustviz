@@ -23,7 +23,6 @@ pub(super) struct ArmsAndLegs<'tcx> {
     pub(super) branch_entries: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, State>,
     pub(super) arm_boundaries: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaries>>,
     pub(super) legs: crate::facts::legs::LegMap<State>,
-    pub(super) fieldless_arms: Vec<crate::facts::SourceArm>,
     pub(super) branch_spans: BranchSpans<'tcx>,
     pub(super) block_ends: BTreeSet<usize>,
     pub(super) completed: BTreeMap<usize, Vec<Location>>,
@@ -140,24 +139,17 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
     let cx = env.cx;
     let switches = env.switches;
     let checked = env.checked;
-    let executes = env.executes;
-    let dom = env.rt_body.basic_blocks.dominators();
     let doms = body.basic_blocks.dominators();
     let (flags, cols) = (eval.flags, eval.cols);
-    let evs = &eval.loans_data.evs;
     let exec_order = &eval.loans_data.exec_order;
     let first_line = eval.lookups.first_line;
     let entries = &eval.lookups.entries;
-    let executes_at = |block| env.executes_at(block);
     let ldom = |a: Location, b: Location| env.ldom(a, b);
-    let runtime_blocks = |bb: BasicBlock| env.runtime_blocks(bb);
-    let runtime_locations = |loc: Location| env.runtime_locations(loc);
     let executed_successors = |loc: Location| env.executed_successors(loc);
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         eval.state_at(exits, after, imaginary, runtime, adjacent, point)
     };
-    let _ = (executes, executes_at, runtime_locations, dom, doms, ldom, runtime_blocks);
     let mut branch_tests = rustc_data_structures::fx::FxIndexMap::<_, BTreeSet<_>>::default();
     for exit in switches {
         if let Some(branch) = exit.branch.filter(|_| checked.contains(&exit.edge.switch.block)) {
@@ -172,11 +164,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
     }).collect();
     let mut arm_boundaries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, ArmBoundaries>>::default();
     let mut legs = crate::facts::legs::LegMap::default();
-    let fieldless_arms: Vec<_> = evs.values().flatten().filter_map(|e| {
-        let place = e.fieldless_operand.as_ref()?;
-        if !e.end_places.contains(place) { return None; }
-        crate::facts::control::entered(&switches, SwitchEdge { switch: e.location, successor: e.occurrence.successor?.block })
-    }).collect();
     let mut arm_edges: Vec<_> = switches.iter().filter_map(|exit| {
         let arm = crate::facts::SourceArm { branch: exit.branch?, index: exit.arm? };
         let edge = exit.edge;
@@ -245,11 +232,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
                 }).collect();
                 boundaries.entry_row = first_effects.iter().map(|&at| cx.row_of(at)).min();
                 boundaries.entry = Some(state_at(&entries, false, false, None, None, None));
-                if let Some(row) = boundaries.entry_row.filter(|&row| first_effects.iter().all(|&at|
-                    cx.rows.row.get(&at) == Some(&row) && executes_at(at.block)))
-                {
-                    boundaries.row_entry = Some((row, state_at(&first_effects, false, false, None, None, None)));
-                }
             } else {
                 // A bypass can enter a block shared with the body that
                 // executed the other arm. The block's entry cell would
@@ -264,51 +246,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
                     boundaries.entry = Some(state_at(&[edge.switch], true, false, None, None, Some(point)));
                 }
             }
-        }
-    }
-    // lv3: each arm's state on the real edge into its own first block
-    // (`ArmBoundaries::real_entry`): a match's dispatch `FalseEdge` to its
-    // real target, else the switch's own edge into the arm. A switch edge
-    // into a block that only dispatches follows that block's real edge.
-    {
-        let only_dispatch = |block: BasicBlock| match body[block].terminator().kind {
-            TerminatorKind::FalseEdge { real_target, .. } if body[block].statements.is_empty() => Some(real_target),
-            _ => None,
-        };
-        let mut real_edges = rustc_data_structures::fx::FxIndexMap::<(rustc_hir::HirId, usize), BTreeSet<(Location, Location)>>::default();
-        for (block, data) in body.basic_blocks.iter_enumerated() {
-            let TerminatorKind::FalseEdge { real_target, .. } = data.terminator().kind else { continue };
-            let at = body.terminator_loc(block);
-            if !checked.contains(&block) { continue; }
-            if let Some(arm) = crate::facts::control::dispatch_arm(tcx, body, at) {
-                real_edges.entry((arm.branch, arm.index)).or_default().insert((at, real_target.start_location()));
-            }
-        }
-        let dispatched: rustc_data_structures::fx::FxHashSet<(rustc_hir::HirId, usize)> = real_edges.keys().copied().collect();
-        // (Only the branch's first test, the one every other test of it
-        // comes after: a let chain's or `&&`'s later test commits to the
-        // arm after code its lane already draws from the fork, and the
-        // edge into the arm's block is no state the slant stands for.)
-        let tests_of = |branch: rustc_hir::HirId| switches.iter().filter(|x| x.branch == Some(branch) && checked.contains(&x.edge.switch.block))
-            .map(|x| x.edge.switch).collect::<BTreeSet<_>>();
-        for exit in switches {
-            let (Some(branch), Some(index)) = (exit.branch, exit.arm) else { continue };
-            if dispatched.contains(&(branch, index)) || !checked.contains(&exit.edge.switch.block) { continue; }
-            if !tests_of(branch).iter().all(|&other| ldom(exit.edge.switch, other)) { continue; }
-            let (mut from, mut to) = (exit.edge.switch, exit.edge.successor);
-            while let Some(real) = only_dispatch(to) { (from, to) = (body.terminator_loc(to), real); }
-            real_edges.entry((branch, index)).or_default().insert((from, to.start_location()));
-        }
-        for ((branch, index), edges) in real_edges {
-            let [(from, to)] = edges.into_iter().collect::<Vec<_>>()[..] else { continue };
-            if crate::facts::control::arm_has_or_pattern(tcx, crate::facts::SourceArm { branch, index })
-                || crate::facts::control::desugared_match(tcx, branch) { continue; }
-            let Some(bounds) = arm_boundaries.get_mut(&branch).and_then(|arms| arms.get_mut(&index)) else { continue };
-            bounds.real_entry = Some(state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to })));
-            // (The loans the arm's own code issues: in a block the arm's
-            // first block dominates, its bindings' and guard's.)
-            bounds.real_entry_own = env.bwf.borrow_set.location_map().iter().enumerate()
-                .filter(|(_, (at, _))| doms.dominates(to.block, at.block)).map(|(i, _)| i).collect();
         }
     }
     use rustc_hir::{intravisit, Expr, ExprKind};
@@ -409,19 +346,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
             .then_some((s.edge, branch, cond.hir_id))
     }).collect();
     let arm_paths = |locations: &[Location]| arm_paths_for(env, flags, cols, &guard_edges, locations);
-    let leg_groups = |locations: &[Location], paths: &[Vec<crate::facts::SourceArm>]| {
-        let mut groups: Vec<(Vec<crate::facts::SourceArm>, Vec<Location>)> = Vec::new();
-        for (&at, path) in locations.iter().zip(paths) {
-            if let Some((_, points)) = groups.iter_mut().find(|(other, _)|
-                crate::facts::table::same_arm_path(other, path))
-            {
-                points.push(at);
-            } else {
-                groups.push((path.clone(), vec![at]));
-            }
-        }
-        groups
-    };
     // RowModel's common snapshot omits exits which jump past the next
     // displayed row. An arm still needs the side of the row on its own
     // path, including edges crossing between arms on the same source row.
@@ -459,7 +383,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
         st
     }).filter(|st| !st.state.is_empty());
 
-    let _ = leg_groups;
     let branch_spans = self::BranchSpans {
         conditionals: branch_spans.conditionals,
         labeled: branch_spans.labeled,
@@ -468,7 +391,6 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
         branch_entries,
         arm_boundaries,
         legs,
-        fieldless_arms,
         branch_spans,
         block_ends,
         completed,
@@ -504,7 +426,6 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     let runs = env.runs;
     let checked = env.checked;
     let for_loops = &eval.pol_data.for_loops;
-    let exec_order = &eval.loans_data.exec_order;
     let source_slots = eval.source_slots;
     let iterators = &eval.holders_data.iterators;
     let first_line = eval.lookups.first_line;
@@ -543,23 +464,12 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
             row.leg_exits = leg_groups(exits, &row.arm_paths).into_iter()
                 .filter(|(path, _)| path.is_empty() && row.arm_paths.iter().any(|other| !other.is_empty()))
                 .map(|(path, points)| (path, state_at(&points, true, false, None, None, None))).collect();
-            if let [exit] = exits.as_slice() {
-                if let [next] = cx.r.real_succs(*exit).as_slice() {
-                    let next_line = cx.row_of(*next);
-                    if next_line != line && exec_order.strictly_acyclic_reaches(*exit, *next)
-                        && (next.block == exit.block || crate::facts::graph::incoming(body, next.block).len() == 1)
-                    {
-                        row.continues_to = Some(next_line);
-                    }
-                }
-            }
         }
         if let Some(st) = signature.as_ref().filter(|_| line == first_line) {
             row.after = st.clone();
             row.provenance_points = vec![Location::START];
             row.arm_paths = arm_paths(&[Location::START]);
         }
-        row.block_end = block_ends.contains(&line);
         // Code that runs on the row only leaves it by a jump (`break k;`,
         // `return i;`, `continue;`): every way out goes past the next row
         // the paths come into, so the line drawn below the row is on the
@@ -670,7 +580,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let mut dead_regions = crate::facts::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
+    let mut dead_regions = crate::facts::notes::dead_regions(body, &checked, &dead_blocks, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
     // vfix7: the code inside those regions that no path reaches even in
     // the borrow checker's CFG (after a diverging expression): not in this
@@ -687,7 +597,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     for &row in &unreachable_lines {
         if !run_lines.contains(&row) && !dead_regions.iter().any(|r| (r.rows.0..=r.rows.1).contains(&row)) {
             dead_regions.push(crate::facts::notes::DeadRegion {
-                rows: (row, row), cause: crate::facts::notes::DeadCause::Unreachable, unreachable: Vec::new(),
+                rows: (row, row), cause: crate::facts::notes::DeadCause::Unreachable,
             });
         }
     }
@@ -708,21 +618,10 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
-    let mut partly_dead = crate::facts::notes::dead_regions(tcx, body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
+    let mut partly_dead = crate::facts::notes::dead_regions(body, &checked, &dead_blocks, &cx.rows.row, &partly_dead_lines, &partly_dead_lines,
         &|span| cx.r.line_lo(span)).into_iter().flat_map(|r| (r.rows.0..=r.rows.1).filter(|row| partly_dead_lines.contains(row))
-            .map(move |row| crate::facts::notes::DeadRegion { rows: (row, row), cause: r.cause, unreachable: Vec::new() }).collect::<Vec<_>>()).collect::<Vec<_>>();
+            .map(move |row| crate::facts::notes::DeadRegion { rows: (row, row), cause: r.cause}).collect::<Vec<_>>()).collect::<Vec<_>>();
     crate::facts::notes::with_unreachable(&mut partly_dead, &unreachable_lines, &code_rows);
-    // (The code of the body's last statement or tail, as MIR spans place it:
-    // with some, all on blocks that never run, the normal end never runs.
-    // An always-taken `return` leaves first.)
-    let normal_end_dead = body.source.def_id().as_local().and_then(|local| tcx.hir_maybe_body_owned_by(local)).and_then(|hir| {
-        let rustc_hir::ExprKind::Block(block, _) = hir.value.kind else { return None };
-        let last = block.expr.map(|e| e.span).or_else(|| block.stmts.last().map(|s| s.span))?;
-        let sites: Vec<BasicBlock> = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup).flat_map(|(bb, data)|
-            data.statements.iter().map(|st| st.source_info.span).chain(std::iter::once(data.terminator().source_info.span))
-                .filter(|span| !span.from_expansion() && last.contains(*span)).map(move |_| bb)).collect();
-        Some(!sites.is_empty() && sites.iter().all(|bb| dead_blocks.contains(bb)))
-    }).unwrap_or(false);
     let mut arm_runs = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, bool>>::default();
     for switch in switches {
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
@@ -813,12 +712,11 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         }
         if before.holds.contains(&loan) && !after.holds.contains(&loan) {
             exhaustion_releases.entry(target).or_default().push(IteratorRelease {
-                #[cfg(test)] storage, loan, edge: end.occurrence, #[cfg(test)] input_at, #[cfg(test)] before, #[cfg(test)] after,
+                #[cfg(test)] storage, loan, #[cfg(test)] edge: end.occurrence, #[cfg(test)] input_at, #[cfg(test)] before, #[cfg(test)] after,
             });
         }
     }
 
-    let _ = (forward_edges, scoped_entries);
     RowsAndDead {
         out_rows,
         run_lines,
@@ -839,59 +737,21 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
     use rustc_hir::ExprKind;
     let env = eval.env;
     let tcx = env.tcx;
-    let bwf = env.bwf;
     let body = env.body;
     let cx = env.cx;
     let rt_body = env.rt_body;
     let checked = env.checked;
     let executes = env.executes;
     let move_data = env.move_data;
-    let rt_md = env.rt_md;
-    let doms = body.basic_blocks.dominators();
     let columns = &eval.cols.columns;
     let synth = &eval.cols.synth;
-    let iterators = &eval.holders_data.iterators;
-    let item_moves = &eval.lookups.item_moves;
-    let storage_entries = &eval.events_data.storage_entries;
     let legs = &mut arms.legs;
-    let out_rows = &rows_dead.out_rows;
     let exhaustion_releases = &mut rows_dead.exhaustion_releases;
     let executes_at = |block| env.executes_at(block);
-    let ldom = |a: Location, b: Location| env.ldom(a, b);
     let runtime_blocks = |bb: BasicBlock| env.runtime_blocks(bb);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let _ = (bwf, rt_body, move_data, rt_md, doms, iterators, item_moves, storage_entries, ldom, runtime_blocks);
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = crate::facts::control::loop_boundaries(tcx, body, &checked);
-    // #2020: a loan the `None` edge releases that a path through the loop
-    // also ends inside it, on its way to a `break` (after the iterator's
-    // last `next`): the iterator doesn't keep it until the loop ends on
-    // that path, so the lender can be used there before the loop ends.
-    // (Not an end on a path that leaves the function, a `return` or `?`:
-    // that path's loan ends on the way out, lfD.)
-    let reaches = |from: Location, to: Location| {
-        if from.block == to.block && from.statement_index <= to.statement_index { return true; }
-        let mut work: Vec<_> = real_successor_blocks(body, from.block).into_iter().collect();
-        let mut seen = BTreeSet::new();
-        while let Some(b) = work.pop() {
-            if b == to.block { return true; }
-            if seen.insert(b) { work.extend(real_successor_blocks(body, b)); }
-        }
-        false
-    };
-    let mut released_inside = rustc_data_structures::fx::FxIndexMap::<_, BTreeSet<usize>>::default();
-    for (&target, releases) in exhaustion_releases.iter() {
-        let breaks: Vec<Location> = boundaries.iter().filter(|b| b.id == target)
-            .flat_map(|b| b.exits.iter().filter(|x| !x.exhaustion).map(|x| x.from)).collect();
-        for release in releases {
-            let Some(exit) = release.edge.successor else { continue };
-            let inside = out_rows.iter().flat_map(|row| &row.facts).any(|end| matches!(end.fact, Fact::BorrowEnd { loan, .. } if loan == release.loan)
-                && end.drop_route == DropRoute::Normal && end.occurrence != release.edge
-                && doms.is_reachable(end.occurrence.at.block) && doms.is_reachable(exit.block) && !ldom(exit, end.occurrence.at)
-                && breaks.iter().any(|&b| reaches(end.occurrence.at, b)));
-            if inside { released_inside.entry(target).or_default().insert(release.loan); }
-        }
-    }
     let mut borrowed_slots = None;
     let mut may_alias = |place: Place<'tcx>, loc| {
         if place.is_indirect() { return true; }
@@ -925,7 +785,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         let mut edge = |from, to, kind, jump| {
             let runs = running(from, to);
             let state = eval.state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None);
-            LoopEdge { from, to, landing_row: None, kind, runs, jump, state, shared_storage_ends: None }
+            LoopEdge { from, to, kind, runs, jump, state, shared_storage_ends: None }
         };
         let head_entry = at.block.start_location();
         let mut edges = Vec::new();
@@ -936,7 +796,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             let mut edge = edge(exit.from, exit.to, kind, Some(exit.jump));
             if kind == LoopEdgeKind::Break {
                 edge.shared_storage_ends.clone_from(&exit.shared_storage_ends);
-                edge.landing_row = cx.rows.row.get(&exit.continuation).copied();
             }
             edge
         }));
@@ -1085,7 +944,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
                 if !matches!(edge.state.state.get(name), Some(&Init::Moved | &Init::Maybe)) { continue; }
                 match edge.kind {
                     LoopEdgeKind::Break if !carrying => {
-                        change.moved_at_break = true;
                         let mut arms = crate::facts::control::enclosing_arms(tcx, jump, false);
                         arms.retain(|arm| match tcx.hir_node(arm.branch) {
                             rustc_hir::Node::Expr(e) => match e.kind {
@@ -1114,7 +972,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         });
     }
 
-    let _ = (reaches, legs);
     loops
 }
 
@@ -1124,8 +981,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
 fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
     eval: &mut StateEval<'e, 'a, 'bwf, 'tcx>,
     arms: &mut ArmsAndLegs<'tcx>,
-    #[cfg_attr(not(test), allow(unused_variables))]
-    out_rows: &mut [Row],
     boundaries: &[(rustc_hir::HirId, Location)],
     completed: &[(rustc_hir::HirId, Location, BTreeSet<BasicBlock>)],
     id: rustc_hir::HirId,
@@ -1145,12 +1000,6 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
     let executes = env.executes;
     let move_data = env.move_data;
     let doms = body.basic_blocks.dominators();
-    #[cfg(test)]
-    let branch_spans = &arms.branch_spans;
-    #[cfg(test)]
-    let exec_order = &eval.loans_data.exec_order;
-    let drop_holders_at_reassign = &eval.lookups.drop_holders_at_reassign;
-    let fieldless_arms = &arms.fieldless_arms;
     let guard_edges = &arms.guard_edges;
     let arm_boundaries = &mut arms.arm_boundaries;
     let legs = &mut arms.legs;
@@ -1162,7 +1011,6 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         eval.state_at(exits, after, imaginary, runtime, adjacent, point)
     };
-    let _ = (rt_body, switches, doms, drop_holders_at_reassign, fieldless_arms, arm_paths);
     if !checked.contains(&at.block) { return None; }
     let span = tcx.hir_span(id);
     let mut preds: Vec<_> = if at.statement_index == 0 {
@@ -1240,13 +1088,7 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
             SegmentPoint::Edge { from, to: at }
         }));
         let point = SegmentPoint::Edge { from: entries[0], to: at };
-        bounds.join_from_row = bounds.join_runs.then(|| {
-            let row = *cx.rows.row.get(&entries[0])?;
-            entries.iter().all(|entry| cx.rows.row.get(entry) == Some(&row)).then_some(row)
-        }).flatten();
         bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
-        bounds.join_references_only = drop_holders_at_reassign.is_empty()
-            && !fieldless_arms.contains(&crate::facts::SourceArm { branch: id, index: arm });
     }
     let unshared = preds.len() == block_pred_count;
     let state = if unshared {
@@ -1399,7 +1241,6 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
     let _ = (typing_env, base, synthetic_places, arm_boundaries, executes_at, &input_arms);
     let mut changes = BTreeMap::new();
     let mut assignments = BTreeMap::new();
-    let mut unchanged_shared_refs = BTreeMap::new();
     let if_edges = preds.len() >= 2 && preds.iter().all(|p| body.source_info(*p).span == span);
     let edge_states: Vec<_> = preds.iter().map(|&from| {
         let executable = edge_executes(from);
@@ -1524,21 +1365,6 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
         // An initialized immutable binding cannot be assigned again,
         // including on an exiting arm. Ending its loan leaves the
         // shared reference value in the slot.
-        if let Some(local) = place.as_local().filter(|_| !moved && !wrote && !staged_result
-            && before == Some(&Init::Own) && state.state.get(name) == Some(&Init::Own)) {
-            let decl = &body.local_decls[local];
-            if !decl.mutability.is_mut() && decl.ty.ref_mutability().is_some_and(|m| !m.is_mut()) {
-                // Only borrowck-tracked loans add an end explanation
-                // to a join that already describes the binding's moves.
-                let lost_loan = entry.holds.get(name).is_some_and(|before| before.iter().any(|id|
-                    *id < base && state.holds.get(name).is_none_or(|after| !after.contains(id))));
-                unchanged_shared_refs.insert(local, if lost_loan {
-                    SharedReferenceJoin::LoanEnded
-                } else {
-                    SharedReferenceJoin::Unchanged
-                });
-            }
-        }
         if moved || wrote || staged_result || writes_away {
             let entry_maybe = matches!(before, Some(&Init::Maybe | &Init::Moved));
             let replaces_moved = moved && wrote && {
@@ -1609,7 +1435,6 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
         tcx.row_of(source).0
     });
     joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, changes, assignments, });
-
 }
 
 /// Stage 8d driver: records checked residual sites and evaluates every conditional join
@@ -1617,7 +1442,6 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
 pub(super) fn collect_conditional_joins<'e, 'a, 'bwf, 'tcx>(
     eval: &mut StateEval<'e, 'a, 'bwf, 'tcx>,
     arms: &mut ArmsAndLegs<'tcx>,
-    out_rows: &mut [Row],
 ) -> (BTreeMap<Span, bool>, rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, Join>) {
     let env = eval.env;
     let tcx = env.tcx;
@@ -1652,7 +1476,7 @@ pub(super) fn collect_conditional_joins<'e, 'a, 'bwf, 'tcx>(
     let boundaries: Vec<_> = boundaries.into_iter().chain(completed.iter().map(|&(id, at, _)| (id, at))).collect();
 
     for (id, at) in boundaries.iter().copied() {
-        if let Some(jr) = collect_conditional_join_region(eval, arms, out_rows, &boundaries, &completed, id, at) {
+        if let Some(jr) = collect_conditional_join_region(eval, arms, &boundaries, &completed, id, at) {
             analyze_conditional_join_changes(eval, arms, jr, &mut joins);
         }
     }
@@ -1691,13 +1515,11 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
     let guard_edges = &arms.guard_edges;
     let legs = &mut arms.legs;
     let executes_at = |block| env.executes_at(block);
-    let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
     let arm_paths = |locations: &[Location]| arm_paths_for(env, flags, cols, guard_edges, locations);
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         eval.state_at(exits, after, imaginary, runtime, adjacent, point)
     };
-    let _ = (activation, drop_route, scope_ends, storage_entries, synthetic_locals, terminal_points, synthetic_lenders, arm_boundaries);
     // Keep the same compiler coordinates for owners, fields and references.
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);
     // A loop without a normal continuation can have no operation at
@@ -2080,14 +1902,12 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     let runs = env.runs;
     let table = bwf.location_table.as_ref();
     let executes_at = |block| env.executes_at(block);
-    let ldom = |a: Location, b: Location| env.ldom(a, b);
     let mut for_loops = std::mem::take(&mut pol_data.for_loops);
     let mut call_relationships = std::mem::take(&mut pol_data.call_relationships);
     let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let untracked_at = |p: Point| pol_data.untracked_at(&loans_data.unused, p);
     let taken_at = |loan: usize| pol_data.taken_at(env, loan);
-    let base = pol_data.base;
     let pol = &pol_data.pol;
     let inline_holder_ends = &loans_data.inline_holder_ends;
     let loans = &mut loans_data.loans;
@@ -2096,14 +1916,10 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     let inherited_holders = &mut holders_data.inherited_holders;
     let region_holders = &mut holders_data.region_holders;
     let scope_ends = &mut events_data.scope_ends;
-    let argument_drops = std::mem::take(&mut events_data.argument_drops);
-    let synthetic_locals = &events_data.synthetic_locals;
     let terminal_calls = std::mem::take(&mut events_data.terminal_calls);
     let terminal_points = std::mem::take(&mut events_data.terminal_points);
     let item_moves = &lookups.item_moves;
-    let synthetic_lenders = &lookups.synthetic_lenders;
     let out_rows = &mut rows_dead.out_rows;
-    let _ = (typing_env, stores, direct, base, synthetic_locals, item_moves, synthetic_lenders);
     // NLL may have already released the old value at a later reassignment.
     // Find the stores that actually reach the write, stopping on each path
     // at its first definition. Record the loans at that definition, when
@@ -2194,7 +2010,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
                             loan, occurrence: e.occurrence,
                             next_on_all_paths: crate::facts::iterators::proceeds_to_next(body, to, it.next),
                         });
-                        binding.consumed = Some(at);
                     }
                 }
             }
@@ -2203,19 +2018,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     for it in &mut for_loops {
         for row in out_rows.iter() {
             for ev in row.facts.iter().filter(|ev| ev.changed_local() == Some(it.storage) && matches!(ev.fact, Fact::TempDrop { .. })) {
-                let exit = ev.occurrence.exit;
-                let after_item = exit.and_then(|exit| {
-                    let mut items = row.facts.iter().filter_map(|item| {
-                        let Fact::Drop { path, how: DropHow::Drops, .. } = &item.fact else { return None };
-                        let local = item.changed_local()?;
-                        (cx.names.locals.get(&local) == Some(path) && item.occurrence.exit == Some(exit)
-                            && it.bindings.iter().any(|b| b.local == local)
-                            && crate::facts::iterators::drops_before(body, item.occurrence.at.block, ev.occurrence.at.block)).then_some(path)
-                    });
-                    let item = items.next()?;
-                    items.next().is_none().then(|| item.clone())
-                });
-                it.drops.push(IteratorDrop { occurrence: ev.occurrence, after_item });
+                it.drops.push(IteratorDrop { occurrence: ev.occurrence});
             }
         }
     }
@@ -2278,7 +2081,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             end.loop_exits = Some(exits);
         }
     }
-    scope_ends.whole_argument_drops = argument_drops.into_iter().filter_map(|(arg, whole)| whole.then_some(arg)).collect();
     scope_ends.terminal_calls = terminal_calls;
     scope_ends.terminal_points = terminal_points;
     let value_flow = crate::facts::value_flow::collect(tcx, body, &cx.names, &runs, &cx.rows.event_row);
@@ -2292,14 +2094,10 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
         if !capture_loans.is_empty() {
             if let TerminatorKind::Call { target: Some(target), .. } = body[call.location.block].terminator().kind {
                 inscope.seek_before_primary_effect(Location { block: target, statement_index: 0 });
-                call.retained_captures.extend(inscope.get().iter().filter_map(|id| capture_loans.get(&id)));
             }
         }
     }
-    if let (Some(t), Some(pol)) = (table, pol.as_ref()) {
-        let capture_issues: BTreeSet<_> = call_relationships.captures.iter()
-            .filter(|capture| capture.transfer == crate::facts::call_relationships::CaptureTransfer::Shared)
-            .filter_map(|capture| capture.issue).collect();
+    if let (Some(_), Some(_)) = (table, pol.as_ref()) {
         let mut call_ends = BTreeMap::<_, Vec<_>>::new();
         for event in out_rows.iter().flat_map(|row| &row.facts) {
             if let Fact::BorrowEnd { loan, .. } = &event.fact {
@@ -2310,18 +2108,8 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             let TerminatorKind::Call { args, .. } = &body[call.location.block].terminator().kind else { continue };
             let Some(receiver) = args.first().and_then(|arg| arg.node.place()) else { continue };
             let borrow = crate::facts::call_wording::operand_borrow(body, call.location, receiver);
-            let source = borrow.map_or(receiver, |(_, place)| place);
-            let point = t.start_index(call.location);
-            let live = pol.loans_in_scope_at(point);
-            let capture_reaches_call = |issue| capture_issues.contains(&issue) && ldom(issue, call.location);
-            call.receiver_loans = held_by_place(source, point).into_iter().filter(|&id| {
-                live.contains(&BorrowIndex::from_usize(id)) && taken_at(id).is_some_and(capture_reaches_call)
-            }).collect();
-            for &(id, places) in call_ends.get(&call.location).into_iter().flatten() {
+            for &(id, _) in call_ends.get(&call.location).into_iter().flatten() {
                 let Some(issue) = taken_at(id) else { continue };
-                if capture_reaches_call(issue) && places.iter().any(|place| place.local == source.local.index()) {
-                    call.receiver_loans.insert(id);
-                }
                 call.receiver_borrow_ends |= borrow.is_some_and(|(at, _)| at == issue);
             }
         }
@@ -2340,7 +2128,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
         loan.place_words = loan.place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();
     }
 
-    let _ = (inscope, call_holders, inherited_holders, region_holders);
     pol_data.for_loops = for_loops;
     pol_data.call_relationships = call_relationships;
     FinalBodyExtras {

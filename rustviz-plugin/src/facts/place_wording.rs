@@ -36,8 +36,7 @@ pub(crate) enum PhrasePart {
 
 /// Structured student-facing phrase for a place, value, or borrower (S4, fx5).
 /// Renders as plain text (`to_plain`) for MIR/fact records and censuses, or as
-/// tooltip HTML (`to_html`) with only `Code` fragments set in code font —
-/// replacing `hover_messages::phrase_html` and `embedded_phrase`.
+/// tooltip HTML (`to_html`) with only `Code` fragments set in code font.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PlacePhrase {
     pub(crate) parts: Vec<PhrasePart>,
@@ -105,7 +104,6 @@ impl PlacePhrase {
     pub(crate) fn to_plain(&self) -> String {
         self.parts.iter().map(|p| match p { PhrasePart::Plain(s) => s.as_ref(), PhrasePart::Code(s) => s.as_str() }).collect()
     }
-
 }
 
 /// What a place's projection starts from.

@@ -8,8 +8,7 @@
 //! - What the closure's code does to a variable it captures (a move, a
 //!   borrow, a drop) is drawn on that variable's own column, on the row
 //!   where the code is written, said as conditional on the closure running
-//!   (`capture_marks`). Writes through a capture are said by
-//!   `teaching::CaptureWrite`.
+//!   (`account::closures`).
 //! - A light frame around the rows of the closure's code says that they
 //!   run where the closure is called, not where it is written
 //!   (`ClosureFrame`).
@@ -19,8 +18,7 @@
 //! `closure_captures`, `places::Names::aliases`) and the enclosing body's
 //! capture of that field (`call_relationships::Capture`), never by name.
 
-use crate::facts::schema::BodyFacts;
-use crate::svg_generator::hover_messages::styled_name_html;
+use crate::svg_generator::svg_frontend::names::{self, styled_name_html, ClosureName, ROW};
 use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
@@ -68,15 +66,6 @@ pub(crate) fn say_who_calls(bodies: &mut [super::SingleBody]) {
             }
         }
     }
-}
-
-/// How the closure written at `closure` is named: by the variable it is
-/// bound to (`let inc = || ..`), as the closure passed to a call
-/// (`map(|x| ..)`), or neither.
-pub(crate) enum ClosureName {
-    Bound(String),
-    Passed(String),
-    Other,
 }
 
 pub(crate) fn closure_name(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr_visitor_utils::BindingNameCache) -> ClosureName {
@@ -220,67 +209,12 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
         matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue));
     let once = by_value && !is_copy && has_by_value_capture && closure_body_consumes_capture(tcx, closure);
     let callee_fnonce = enclosing_call_has_fnonce_bound(tcx, closure);
-    let runs = if once { "runs when" } else { "runs each time" };
     let kind=closure_name(tcx, closure, bindings);
     let direct_copy=matches!(kind,ClosureName::Passed(_)) && tcx.closure_captures(closure).is_empty();
-    let (text, label) = match kind {
-        ClosureName::Bound(name) => {
-            let n = styled_name_html(&name);
-            let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
-            if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
-            else if by_value && is_copy && !captures.is_empty() {
-                text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
-            }
-            else if by_value && has_by_value_capture {
-                text.push_str(&format!(" Calling {n} through a FnOnce bound consumes it (its body does not move its captures out)."));
-            }
-            if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
-            (text, name)
-        }
-        named => {
-            let what = match named {
-                ClosureName::Passed(callee) => format!("the closure passed to {}", styled_name_html(&callee)),
-                _ => "the closure".to_owned(),
-            };
-            let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
-            if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
-            else if by_value && is_copy && !captures.is_empty() {
-                if callee_fnonce {
-                    text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
-                } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes a copy of it (each call consumes one copy).");
-                }
-            }
-            else if by_value && has_by_value_capture {
-                if callee_fnonce {
-                    text.push_str(" The FnOnce bound allows the callee to consume the closure (its body does not move its captures out).");
-                } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it (its body does not move its captures out).");
-                }
-            }
-            else if by_value && !captures.is_empty() {
-                if callee_fnonce {
-                    text.push_str(" The FnOnce bound allows the callee to consume the closure.");
-                } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it.");
-                }
-            }
-            else if by_value {
-                if callee_fnonce {
-                    text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy.");
-                } else {
-                    text.push_str(" This closure captures nothing; calling it through a FnOnce trait or bound consumes its copy.");
-                }
-            }
-            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
-            (text, "closure".to_owned())
-        }
-    };
+    let text = names::frame(&kind, names::Runs { once, by_value, is_copy, has_by_value_capture, captures: !captures.is_empty(), callee_fnonce, captures_inside });
+    let label = match kind { ClosureName::Bound(name) => name, _ => "closure".to_owned() };
     ClosureFrame { first, last, text, label, def_row, direct_copy }
 }
-
-/// The placeholder for `ClosureFrame::def_row`'s line in its text.
-const ROW: &str = "{ROW}";
 
 /// `data-rv-kind` of a closure body's frame.
 pub(crate) const FRAME: &str = "closure_frame";
@@ -335,10 +269,3 @@ pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bod
     format!("    <g id=\"closure_frames\">\n{out}    </g>\n")
 }
 
-/// Whether every aggregate constructing this closure in the parent
-/// lies outside the normal CFG. Both arms of a literal test are normal.
-pub(crate) fn never_created(closure: LocalDefId, parent: LocalDefId, bodies: &[BodyFacts]) -> bool {
-    let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return false };
-    let created: Vec<_> = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == closure.to_def_id()).map(|c| c.aggregate.block).collect();
-    !created.is_empty() && created.iter().all(|block| parent_facts.dead_blocks.contains(block))
-}

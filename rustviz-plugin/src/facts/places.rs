@@ -152,9 +152,9 @@ impl<'tcx> Names<'tcx> {
 
     /// The place as the source would write it, if it starts at a user
     /// variable.
-    pub fn name(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
+    pub fn name(&self, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
         let (root, skip, _) = self.root(place)?;
-        let mut ty = place_ty_prefix(tcx, body, place, skip);
+        let mut ty = place_ty_prefix(body, place, skip);
         Some(name_projections(root, &mut ty, &place.projection[skip..]))
     }
 
@@ -165,7 +165,7 @@ impl<'tcx> Names<'tcx> {
         let index = (skip..place.projection.len()).find(|&i| matches!(place.projection[i], ProjectionElem::ConstantIndex { .. }))?;
         let base = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..index]) };
         if !column_projection(body, base, skip) { return None; }
-        let array = self.name(tcx, body, base)?;
+        let array = self.name(body, base)?;
         let mut label = array.clone();
         for step in &place.projection[index..] {
             let ProjectionElem::ConstantIndex { offset, from_end: false, .. } = step else { return None };
@@ -182,7 +182,7 @@ impl<'tcx> Names<'tcx> {
 
     pub(super) fn phrase(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<super::place_wording::PlacePhrase> {
         let (root, skip, _) = self.root(place)?;
-        let ty = place_ty_prefix(tcx, body, place, skip);
+        let ty = place_ty_prefix(body, place, skip);
         super::place_wording::spell_phrase(tcx, super::place_wording::Root::code(root), ty, &place.projection[skip..], super::place_wording::Style::Words)
     }
 
@@ -199,7 +199,7 @@ impl<'tcx> Names<'tcx> {
     /// of such a place is a reborrow "through" it.
     pub fn through(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
         let (_, skip, _) = self.root(place)?;
-        let mut ty = place_ty_prefix(tcx, body, place, skip);
+        let mut ty = place_ty_prefix(body, place, skip);
         let mut last = None;
         for (i, e) in place.projection.iter().enumerate().skip(skip) {
             if e == ProjectionElem::Deref && ty.is_ref() {
@@ -209,7 +209,7 @@ impl<'tcx> Names<'tcx> {
         }
         let i = last?;
         let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..i]) };
-        self.name(tcx, body, prefix)
+        self.name(body, prefix)
     }
 }
 
@@ -299,7 +299,7 @@ fn capture_kind(kind: rustc_middle::ty::UpvarCapture) -> Capture {
 }
 
 /// The type after the first `n` projections of `place`.
-fn place_ty_prefix<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, n: usize) -> Ty<'tcx> {
+fn place_ty_prefix<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, n: usize) -> Ty<'tcx> {
     let mut ty = body.local_decls[place.local].ty;
     for e in place.projection.iter().take(n) {
         ty = project_ty(ty, &e);

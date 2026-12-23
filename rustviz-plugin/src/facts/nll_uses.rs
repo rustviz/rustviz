@@ -186,10 +186,8 @@ impl NllRows {
         }
         let used = |at: &Location| nll.uses.get(at).into_iter().flatten()
             .filter_map(|l| if names.contains_key(l) { Some(*l) } else { borrow_of.get(l).copied() }).collect::<Vec<_>>();
-        let mut on: BTreeMap<usize, BTreeSet<Local>> = BTreeMap::new();
         let mut by_row: BTreeMap<usize, Vec<Location>> = BTreeMap::new();
         for l in &locs {
-            on.entry(row_of[l]).or_default().extend(used(l));
             by_row.entry(row_of[l]).or_default().push(*l);
         }
         // (Per location: liveness backwards, stores forwards, to a fixpoint.)
@@ -232,7 +230,6 @@ impl NllRows {
             }
         }
         let holders = nll.issued.keys().map(|k| (k.index(), nll.holders(k.index()).into_iter().filter(|l| names.contains_key(l)).collect())).collect();
-        let mut first_store: BTreeMap<Local, usize> = BTreeMap::new();
         let mut stored_at: BTreeMap<Location, BTreeSet<Local>> = BTreeMap::new();
         for l in &locs {
             let data = &body[l.block];
@@ -245,8 +242,6 @@ impl NllRows {
                 },
             };
             if let Some(local) = stored.filter(|x| names.contains_key(x)) {
-                let r = row_of[l];
-                first_store.entry(local).and_modify(|f| *f = (*f).min(r)).or_insert(r);
                 stored_at.entry(*l).or_default().insert(local);
             }
         }

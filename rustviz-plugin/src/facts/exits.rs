@@ -103,9 +103,6 @@ pub(crate) struct ExitPoint {
     pub written: (usize, usize),
     /// The full arm path it departs from (loop arms included), outer first.
     pub route: Vec<SourceArm>,
-    /// Its own MIR: a value's store, a `return`'s `_0 = …`, a `?`'s
-    /// residual arm (none for a `continue`).
-    pub own: BTreeSet<Location>,
     /// The edges (from, to) its path leaves the code before it by: `to` is
     /// the first location only its path runs.
     pub departure: Vec<(Location, Location)>,
@@ -317,7 +314,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             .filter(|a| x.decided.contains(&a.branch)).collect();
         for &i in &departure_samples { route.extend(x.samples[i].leg.iter().copied()); }
         sort_leg(tcx, &mut route);
-        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: e.kind, written: e.at, route, own, departure, departure_samples,
+        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: e.kind, written: e.at, route, departure, departure_samples,
             row: e.row, tail: BTreeSet::new(), stops: BTreeSet::new(), target, stopped_at_code: false });
     }
     // The tails: from each departure to the target, through the scope ends
@@ -362,7 +359,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         let mut route: Vec<SourceArm> = departure_samples.iter().flat_map(|&i| x.samples[i].leg.iter().copied()).collect();
         sort_leg(tcx, &mut route);
         let (written_row, written_col) = tcx.start_of(body.source_info(at).span.source_callsite());
-        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, written: (written_row.0, written_col), route, own: BTreeSet::from([at]),
+        out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, written: (written_row.0, written_col), route,
             departure: vec![(at, at)], departure_samples, row, tail: BTreeSet::new(), stops: BTreeSet::new(), target: ExitTarget::Diverge, stopped_at_code: false });
     }
     (out, unmapped, normal)

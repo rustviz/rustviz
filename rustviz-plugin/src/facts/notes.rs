@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustc_middle::mir::{BasicBlock, Body, Location, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, Location, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 
 /// Why a region of checked code never runs: how every edge into it from
@@ -29,12 +29,6 @@ pub(crate) enum DeadCause {
 pub(crate) struct DeadRegion {
     pub rows: (usize, usize),
     pub cause: DeadCause,
-    /// The rows within `rows` (as `(first, last)` runs) that hold code no
-    /// path reaches, even in the borrow checker's CFG: code after a
-    /// diverging expression (`return`, `break`, `panic!`, a `-> !` call).
-    /// rustc builds it into MIR unreachable and removes it before the
-    /// borrow checker runs, so it isn't checked (`unreachable_built_spans`).
-    pub unreachable: Vec<(usize, usize)>,
 }
 
 /// Records, from a body's MIR as built (`build_mir_inner_impl`, before
@@ -86,15 +80,13 @@ pub(crate) fn with_unreachable(regions: &mut [DeadRegion], unreachable: &BTreeSe
                 _ => runs.push((r, r)),
             }
         }
-        region.unreachable = runs;
     }
 }
 
 /// The dead regions of a body (`dead_lines`), each a connected set of
 /// checked blocks that never run, split where a row that runs lies between
 /// its rows.
-pub(crate) fn dead_regions<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, checked: &BTreeSet<BasicBlock>, dead: &BTreeSet<BasicBlock>,
+pub(crate) fn dead_regions<'tcx>(body: &Body<'tcx>, checked: &BTreeSet<BasicBlock>, dead: &BTreeSet<BasicBlock>,
     rows: &BTreeMap<Location, usize>, dead_lines: &BTreeSet<usize>, run_lines: &BTreeSet<usize>,
     line_of: &dyn Fn(rustc_span::Span) -> usize,
 ) -> Vec<DeadRegion> {
@@ -113,7 +105,7 @@ pub(crate) fn dead_regions<'tcx>(
         let mut causes = BTreeSet::new();
         for &b in &component {
             for &p in preds[b].iter().filter(|p| checked.contains(p) && !component.contains(p)) {
-                causes.insert(edge_cause(tcx, body, p, b, line_of));
+                causes.insert(edge_cause(body, p, b, line_of));
             }
         }
         let cause = match causes.len() { 1 => *causes.first().expect("one cause"), _ => DeadCause::Unknown };
@@ -122,18 +114,18 @@ pub(crate) fn dead_regions<'tcx>(
         for &r in &lines {
             match run {
                 Some((lo, hi)) if !run_lines.iter().any(|&x| x > hi && x < r) => run = Some((lo, r)),
-                Some(done) => { out.push(DeadRegion { rows: done, cause, unreachable: Vec::new() }); run = Some((r, r)); }
+                Some(done) => { out.push(DeadRegion { rows: done, cause}); run = Some((r, r)); }
                 None => run = Some((r, r)),
             }
         }
-        if let Some(done) = run { out.push(DeadRegion { rows: done, cause, unreachable: Vec::new() }); }
+        if let Some(done) = run { out.push(DeadRegion { rows: done, cause}); }
     }
     out.sort_by_key(|r| r.rows);
     out
 }
 
 /// Why the edge from the block `from`, which runs, into `to` never runs.
-fn edge_cause<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to: BasicBlock, line_of: &dyn Fn(rustc_span::Span) -> usize) -> DeadCause {
+fn edge_cause<'tcx>(body: &Body<'tcx>, from: BasicBlock, to: BasicBlock, line_of: &dyn Fn(rustc_span::Span) -> usize) -> DeadCause {
     let term = body.basic_blocks[from].terminator();
     let row = line_of(term.source_info.span);
     match &term.kind {
@@ -142,17 +134,3 @@ fn edge_cause<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to:
     }
 }
 
-/// The static a transfer at `at` reads its value from (`let g = GREETING;`
-/// copies through the static's address), by rustc's static identity.
-pub(crate) fn static_source<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<rustc_hir::def_id::DefId> {
-    let StatementKind::Assign(assign) = &body.basic_blocks[at.block].statements.get(at.statement_index)?.kind else { return None };
-    let (Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) | Rvalue::CopyForDeref(place)) = &assign.1 else { return None };
-    if place.projection.first() != Some(&rustc_middle::mir::ProjectionElem::Deref) { return None; }
-    body.basic_blocks.iter().flat_map(|data| &data.statements).find_map(|stmt| match &stmt.kind {
-        StatementKind::Assign(a) if a.0.as_local() == Some(place.local) => match &a.1 {
-            Rvalue::Use(Operand::Constant(c)) => c.check_static_ptr(tcx),
-            _ => None,
-        },
-        _ => None,
-    })
-}

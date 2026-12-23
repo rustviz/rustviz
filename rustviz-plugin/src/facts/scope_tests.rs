@@ -70,8 +70,7 @@ fn identity_same_spelled_calls_keep_each_store_result() {
         let table = table::StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[],
-            &crate::expr_visitor_utils::BindingNameCache::new());
+            crate::row_space::RowOf::row_of(&tcx, tcx.def_span(facts.def_id)).0, &[]);
         let slots: Vec<_> = facts.columns.iter().filter(|c| c.kind == ColumnKind::Var && c.name == "slot").collect();
         assert_eq!(slots.len(), 2);
         let first = single.model.place_for(&slots[0].place).unwrap();
@@ -109,9 +108,9 @@ fn typed_table_columns_do_not_read_a_same_named_sibling() {
         eprintln!("S2 table pin: {wrong_legacy_reads} same-label reads rejected by MIR identity");
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, facts.def_id.expect_local(),
-            facts.first_line, &[], &crate::expr_visitor_utils::BindingNameCache::new());
-        let first = single.model.place_at(a).unwrap();
-        let second = single.model.place_at(b).unwrap();
+            facts.first_line, &[]);
+        let first = single.model.place_for(a).unwrap();
+        let second = single.model.place_for(b).unwrap();
         assert_ne!(first.place_ix, second.place_ix);
         assert_eq!(single.model.column_place(std::slice::from_ref(a), None).unwrap().0.place_ix, first.place_ix);
         assert_eq!(single.model.column_place(std::slice::from_ref(b), None).unwrap().0.place_ix, second.place_ix);
@@ -309,25 +308,6 @@ fn scope_review_return_ends_plain_argument_storage() {
     });
 }
 
-#[test]
-fn scope_review_merged_effect_is_independent_of_operand_order() {
-    with_body("early", |_, facts| {
-        let local = facts.bindings.locals_named("plain")[0];
-        let mut whole = facts.scope_ends.for_place(local, "plain")[0].clone();
-        whole.site = None;
-        whole.effect = ScopeDrop::Whole;
-        whole.flag = false;
-        let mut tested = whole.clone();
-        tested.flag = true;
-        let mut empty = tested.clone();
-        empty.effect = ScopeDrop::Empty;
-        for inputs in [[&whole, &tested, &empty], [&whole, &empty, &tested], [&empty, &whole, &tested],
-            [&empty, &tested, &whole], [&tested, &whole, &empty], [&tested, &empty, &whole]] {
-            assert_eq!(ScopeEnd::across(&inputs).unwrap().effect, ScopeDrop::ByPath);
-        }
-    });
-}
-
 fn with_fixture_columns(
     fixture: &str,
     name: &str,
@@ -350,7 +330,7 @@ fn with_fixture_columns(
             version: VERSION, bodies: vec![body::body_facts(tcx, bwf, name.into(), &bindings)], errors: Vec::new(),
         });
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-            tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared, &bindings,
+            tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared,
         );
         let mut annotated = crate::annotated_source_gen::words::CodeLines::default();
         let mut owner_to_hash = HashMap::new();

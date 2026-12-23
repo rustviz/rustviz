@@ -44,7 +44,6 @@ impl Rustviz {
     src_str: &str,
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
-    state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz>{
     /* ******************************************
@@ -58,7 +57,6 @@ impl Rustviz {
       shadow_notes: drawing_columns.shadow_notes,
       rows: None,
       raised_headers: HashSet::new(),
-      state_table,
       column_places: drawing_columns.column_places,
       synthetic_places: drawing_columns.synthetic_places,
       call_raps: drawing_columns.call_raps,

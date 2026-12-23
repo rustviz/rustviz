@@ -168,13 +168,6 @@ impl Reach {
         let bits = compute_reach(blocks, words, &nodes, |from| next.get(&from).cloned().unwrap_or_default());
         Reach { bits, words, blocks }
     }
-    /// On all ways the borrow checker follows.
-    pub(crate) fn any(body: &Body<'_>) -> Self {
-        let blocks = body.basic_blocks.len();
-        let words = blocks.div_ceil(64);
-        let bits = compute_reach(blocks, words, &body.basic_blocks.indices().collect(), |from| crate::facts::graph::borrow_edges(body[from].terminator()).collect());
-        Reach { bits, words, blocks }
-    }
     pub(crate) fn has(&self, from: BasicBlock, to: BasicBlock) -> bool { has_bit(&self.bits, self.words, self.blocks, from.index(), to.index()) }
 }
 
@@ -244,14 +237,12 @@ impl ExecOrder {
             let Some(head) = lp.head_at.map(|h| h.block).filter(|h| nodes.contains(h)) else { continue };
             let inside = |at: Location| { let span = body.source_info(at).span; span.is_dummy() || lp.span.contains(span.source_callsite()) };
             let mut blocks = BTreeSet::new();
-            let mut body_locs = BTreeSet::new();
             let mut exit_at = BTreeSet::new();
             let mut seen = BTreeSet::new();
             let mut work = vec![head.start_location()];
             while let Some(at) = work.pop() {
                 if !seen.insert(at) { continue; }
                 if !inside(at) { exit_at.insert(at); continue; }
-                body_locs.insert(at);
                 if at.statement_index == 0 { blocks.insert(at.block); }
                 work.extend(location_successors(body, at).into_iter().filter(|s| s.block == at.block || !back(at.block, s.block)));
             }
@@ -259,7 +250,7 @@ impl ExecOrder {
             // (A block the loop's last code shares with the code after it
             // is the code after it's.)
             blocks.retain(|b| !exits.contains(b));
-            drawn.push(NaturalLoop { blocks,  exits, exit_at, });
+            drawn.push(NaturalLoop { blocks, exits, exit_at, });
         }
         let loops = drawn;
         // D13: a loop's exits run after its last pass.

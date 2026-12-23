@@ -1,16 +1,15 @@
 extern crate handlebars;
 use crate::row_space::{SvgRow, SvgRows};
-use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE};
 use crate::facts::graph_lines::lines::Falls;
-use crate::svg_generator::hover_messages::{self, styled_name_html};
+use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
-use super::RenderCtx;
+use super::{names, RenderCtx};
 use super::layout::{
-    self, Piece, BRANCH_WEIGHT, 
+    self, Piece, BRANCH_WEIGHT,
 };
 pub(crate) use super::layout::get_y_axis_pos;
 use super::arrow_cost::{
-    off_piece, 
+    off_piece,
     Arc as Hop, 
 };
 use handlebars::Handlebars;
@@ -25,12 +24,6 @@ pub(crate) mod single;
 /// Centres `(x, y)` of the event dots drawn so far. Ordered, so the
 /// SVG doesn't depend on hash iteration order.
 type DotPositions = BTreeSet<(i64, i64)>;
-
-/// The columns of a compiler body and the places each one draws.
-pub(crate) trait ColumnIndex {
-    fn places(&self, body: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
-    fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
-}
 
 /// One dot on a variable's column: every event (and call) that lands on
 /// the same line of that column. Two events on one line used to get two
@@ -58,8 +51,7 @@ struct PendingDot {
 /// icons and need the dot positions) are done.
 #[derive(Default)]
 struct DotLayer {
-    /// The model painter's dots, written out with the call icons
-    /// (`flush`), each at its place in its panel's layer (`glyph_at`).
+    /// The dots the model's painter drew.
     glyphs: Vec<PaintedGlyph>,
     glyph_at: BTreeMap<(i64, bool), usize>,
     /// The dots an arrow's head lands on: a call icon there goes above
@@ -70,16 +62,9 @@ struct DotLayer {
     planned_incoming: DotPositions,
     /// The dots with a drop's triangle.
     notched: DotPositions,
-    /// lfO (D63): the dots an arrow between two columns leaves from. A
-    /// call icon on a dot that an arrow both lands on and leaves from (a
-    /// lend or copy in and its release out, where rv3 drew two dots: the
-    /// arrival, then the call with the release) sits on the dot, not
-    /// above it: the single renderer draws the one dot.
+    /// The dots an arrow leaves: a call icon on a dot that an arrow both lands
+    /// on and leaves sits on the dot, not above it.
     outgoing: DotPositions,
-    /// Where a call icon goes above its dot (`render_call_on_glyph`'s raised
-    /// icon), known before the arrows are painted: an arrow passing over
-    /// one hops it as it hops a dot (D56, D42.1).
-    raised_icons: DotPositions,
     dots: Vec<PendingDot>,
     at: BTreeMap<(u64, i64, i64), usize>,
     positions: DotPositions,
@@ -106,10 +91,10 @@ struct DotLayer {
 /// same obstacle classes as the history adapter, including glyph ownership.
 #[derive(Default)]
 pub(super) struct PaintedMarks {
+    glyphs: Vec<PaintedGlyph>,
     positions: DotPositions,
     /// Each painted dot's column, centre and row.
     dots: Vec<(u64, i64, i64, usize)>,
-    glyphs: Vec<PaintedGlyph>,
     legs: Vec<Piece>,
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
@@ -163,7 +148,6 @@ impl DotLayer {
                     sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
                 }
                 LaneKind::FnResult => scene.fixed.push((it.lo, y - 18.0, it.hi, y + 4.0)),
-                _ => {}
             }
         }
         if let Some(rows) = &self.lanes.rows {
@@ -212,11 +196,10 @@ fn draw_route(route: &[(f64, f64)], data: &ArrowData, from: &ResourceTy, output:
     let on_row: Vec<(f64, f64)> = dots.positions.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
     let others: Vec<Vec<(f64, f64)>> = dots.lanes.routes.iter().filter(|(k, _)| **k != data.key).map(|(_, r)| r.clone()).collect();
     let drawn = super::arrow_layout::shaft(route, &|p| on_row.contains(&p), &on_row, &others, gap);
-    let right = head.0 > tail.0;
     dots.lanes.capture(Drawn {
         key: data.key,  effect: String::new(),   
          pieces: drawn.pieces, tri: drawn.head.to_vec(), logo: None,
-        arcs: drawn.hops.iter().map(|&(at, up)| Hop::half_circle(at, up, right)).collect(), 
+        arcs: drawn.hops.iter().map(|&(at, up)| Hop::half_circle(at, up)).collect(),
     }, arrows);
     let [a, b, c] = drawn.head;
     let rendered = format!(
@@ -316,9 +299,7 @@ impl DotLayer {
         }
     }
 
-    /// The raised call icons (`raised_icons`), from the recording pass's
-    /// heads and the dots with a drop notch: a call icon on one of those
-    /// dots goes 14 px above it.
+    /// An arrow leaves the dot at (`x`, `y`).
     fn note_outgoing_arrow(&mut self, x: i64, y: i64) {
         self.outgoing.insert((x, y));
     }
@@ -326,10 +307,6 @@ impl DotLayer {
     /// Whether a dot's call icon goes above it.
     fn raised(&self, spot: &(i64, i64)) -> bool {
         self.planned_incoming.contains(spot) && !self.outgoing.contains(spot) || self.notched.contains(spot)
-    }
-
-    fn plan_raised_icons(&mut self) {
-        self.raised_icons = self.call_spots.iter().filter(|spot| self.raised(spot)).map(|&(x, y)| (x, y - RAISED_ICON)).collect();
     }
 
     /// The `f` icon of a call that borrows the variable (`f(&s)`), from
@@ -511,12 +488,10 @@ struct FunctionLogoData {
 #[derive(Serialize)]
 struct BoxData {
     name: u64,
-    hash: u64,
     x: i64,
     y: i64,
     w: i64,
     h: i64,
-    title: String
 }
 
 #[derive(Serialize)]
@@ -555,7 +530,6 @@ fn ensure_owner_entry<'a>(
 
 pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData, ctx: &mut RenderCtx) -> (String, i32, i32) {
     ctx.column_ids = single::column_identities(visualization_data, &ctx.bodies);
-    ctx.header_notes.clear();
     /* Template creation */
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -570,21 +544,11 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
         ref_line: String::new(), arrows: String::new() }, TimelinePanelData{ labels: String::new(), dots: String::new(), 
             timelines: String::new(), ref_line: String::new(), arrows: String::new() })); 
     // Note: key {-1} = non-struct timelines
-    
     // The single-source renderer: the model's strokes, dots and
-    // arrows; the walk's column headers.
+    // arrows.
     let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width, ctx);
     // (No header over a column with nothing drawn, `single::hidden_columns`.)
-    let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().map(|(h, c)| (*h, c.clone())).collect();
-    // (lfM, D62: a never-runs note whose function draws only these columns.)
-    for (hash, notes) in std::mem::take(&mut ctx.header_notes) {
-        if let Some(column) = labelled.get_mut(&hash) {
-            for (note, _) in notes {
-                column.title = format!("{}. {note}", column.title.trim_end_matches('.'));
-            }
-        }
-    }
-    render_labels_string(&mut output, &labelled, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, &ctx.drawing);
+    render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry, &ctx.column_ids, &ctx.drawing);
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
     // (clos1: inline closures' frames, beneath every mark.)
     let mut output_string = single::closure_inline::frames_svg(visualization_data, &ctx.bodies, width, &ctx.drawing);
@@ -620,7 +584,6 @@ fn prepare_registry(registry: &mut Handlebars) {
              \t<g class=\"struct_instance\">\n{{ struct_instance }}</g>\n\
              \t<g class=\"struct_members\">\n{{ struct_members }}</g>\n\
              \t</g>\n    ";
-    
     let label_template =
         "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
     let dot_template =
@@ -643,42 +606,9 @@ fn prepare_registry(registry: &mut Handlebars) {
     // from the polylines that reference them.
     let arrow_template =
         "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{{coordinates_hbs}}\" style=\"fill: none;\"/>\n            <polygon points=\"{{head_points}}\" class=\"arrow-head\"/>\n        </g>\n";
-    let vertical_line_template =
-        "        <line data-hash=\"{{hash}}\" class=\"{{line_class}} tooltip-trigger\" x1=\"{{x1}}\" x2=\"{{x2}}\" y1=\"{{y1}}\" y2=\"{{y2}}\" data-tooltip-text=\"{{title}}\"{{rv}} style=\"opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n";
-    let hollow_line_template =
-        "        <path data-hash=\"{{hash}}\" class=\"hollow tooltip-trigger\" style=\"fill:transparent;\" d=\"M {{x1}},{{y1}} V {{y2}} h 3.5 V {{y1}} h -3.5\" data-tooltip-text=\"{{title}}\"/>\n";
-    // Hollow column rendering: two parallel `<line>` elements,
-    // one per side of the strip. No closing horizontal at top or
-    // bottom — those were the source of the "stray dash tick" at
-    // segment boundaries (closed/open paths drew a dashed
-    // horizontal connector that appeared as an extra mark where a
-    // dashed segment met a solid one). Two independent lines have
-    // `stroke-linecap: butt` by default, so adjacent state
-    // segments — dashed leading + solid body + dashed trailing —
-    // meet at exact y-coordinates with nothing between them, and
-    // the column reads as one continuous strip with two textures.
-    // Hollow column = two thin parallel lines plus a transparent
-    // fill polygon over the gap between them. The polygon catches
-    // mouse events in the strip's interior so hovering anywhere
-    // inside the column (not just precisely on a line) fires the
-    // wrapping `<g>`'s tooltip + glow. Without it, the cursor had
-    // to land on one of the 1.5px line strokes to highlight.
-    // (Same hover-capture pattern as branch strips in render_branch_run.)
-    let new_hollow_line_template = "<g class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x1}}\" y1=\"{{paint.y1}}\" x2=\"{{paint.x2}}\" y2=\"{{paint.y2}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <line data-hash=\"{{hash}}\" class=\"hollow\" x1=\"{{paint.x4}}\" y1=\"{{paint.y4}}\" x2=\"{{paint.x3}}\" y2=\"{{paint.y3}}\" style=\"stroke-opacity: {{opacity}}; stroke-dasharray: {{dasharray}};\"/>\n            <polygon data-hash=\"{{hash}}\" points=\"{{x1}},{{y1}} {{x2}},{{y2}} {{x3}},{{y3}} {{x4}},{{y4}}\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n        </g>\n";
-    // Borrow-region trapezoids — visible as outlines (fill is
-    // transparent), but `pointer-events:all` makes the fill area
-    // hit-test too so hovering anywhere inside the trapezoid fires
-    // the tooltip + glow, not just on the 2px outline strokes.
-    let solid_ref_line_template =
-        "        <path data-hash=\"{{hash}}\" class=\"mutref {{line_class}} tooltip-trigger\" style=\"fill:transparent; stroke-width: 2px !important; pointer-events: all;\" d=\"M {{x1}} {{y1}} l {{dx}} {{dy}} v {{v}} l -{{dx}} {{dy}}\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
-    let hollow_ref_line_template =
-        "        <path data-hash=\"{{hash}}\" class=\"staticref tooltip-trigger\" style=\"fill: transparent; pointer-events: all;\" stroke-width=\"2px\" stroke-dasharray=\"3\" d=\"M {{x1}} {{y1}} l {{dx}} {{dy}} v {{v}} l -{{dx}} {{dy}}\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
     let box_template =
         "        <rect id=\"{{name}}\" x=\"{{x}}\" y=\"{{y}}\" rx=\"20\" ry=\"20\" width=\"{{w}}\" height=\"{{h}}\" style=\"fill:var(--rv-struct-fill);stroke:var(--rv-struct-stroke);stroke-width:3;opacity:0.1\" pointer-events=\"none\" />\n";
 
-    assert!(
-        registry.register_template_string("new_hollow_line_template", new_hollow_line_template).is_ok()
-    );
     assert!(
         registry.register_template_string("struct_template", struct_template).is_ok()
     );
@@ -695,29 +625,16 @@ fn prepare_registry(registry: &mut Handlebars) {
         registry.register_template_string("arrow_template", arrow_template).is_ok()
     );
     assert!(
-        registry.register_template_string("vertical_line_template", vertical_line_template).is_ok()
-    );
-    assert!(
         registry.register_template_string("function_dot_template", function_dot_template).is_ok()
     );
     assert!(
         registry.register_template_string("function_logo_template", function_logo_template).is_ok()
     );
     assert!(
-        registry.register_template_string("hollow_line_template", hollow_line_template).is_ok()
-    );
-    assert!(
-        registry.register_template_string("solid_ref_line_template", solid_ref_line_template).is_ok()
-    );
-    assert!(
-        registry.register_template_string("hollow_ref_line_template", hollow_ref_line_template).is_ok()
-    );
-    assert!(
         registry.register_template_string("box_template", box_template).is_ok()
     );
 }
 
- 
 // Header labels are monospace at 0.875em (14px); a glyph is about
 // 0.6em wide. Round up so the estimate errs towards more room.
 const LABEL_CHAR_PX: i64 = 9;
@@ -744,7 +661,7 @@ fn compute_column_layout<'a>(
 
     // get the left/right extent of each timeline (in BRANCH_WEIGHT units):
     // the room its places' lane trees reserve, `single::column_extents`.
-    let model_extents = single::column_extents( bodies);
+    let model_extents = single::column_extents(bodies);
     for h in visualization_data.timelines.keys() {
         extent_map.insert(*h, model_extents.get(h).copied().unwrap_or((0, 0)));
     }
@@ -841,8 +758,8 @@ fn compute_column_layout<'a>(
             let right_px = extent_right * BRANCH_WEIGHT;
             x = x + x_space + left_px;
             let title = match visualization_data.is_mut(hash) {
-                true => String::from("mutable"),
-                false => String::from("immutable"),
+                true => "mutable",
+                false => "immutable",
             };
             let mut ref_bool = false;
 
@@ -884,8 +801,6 @@ fn compute_column_layout<'a>(
             prev_label = Some((x, label_half));
             let label_x = x;
 
-            let styled_name = styled_name_html(&name);
-
             // Struct boxes: a box spans a struct's own column and the
             // columns of its members that directly follow it (members
             // are registered right after their struct, so their hashes
@@ -915,13 +830,7 @@ fn compute_column_layout<'a>(
                 {
                     name: name.clone(),
                     x_val: x,
-                    // (nfix1, F2: declarations of differing mutability are
-                    // each named by the note, never one word for all.)
-                    title: styled_name.clone()
-                        + &(if visualization_data.shadow_notes.get(hash).is_some_and(|n| !hover_messages::mixed_mutability_words(&n.mutability).is_empty()) {
-                            String::new()
-                        } else { ", ".to_owned() + &title })
-                        + &hover_messages::shadowed_name_note(&name, visualization_data.shadow_notes.get(hash)),
+                    title: names::header(&name, title, visualization_data.shadow_notes.get(hash)),
                     is_ref: ref_bool,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
                     is_member: timeline.resource_access_point.is_member(),
@@ -986,8 +895,8 @@ fn render_labels_string(
             y_val,
             hash: hash.to_string(),
             // (A static in a trait's function: `<T as Tr>::f::X`.)
-            name: super::statement::escape_xml_attr(&column_data.name),
-            title: super::statement::serialize_plain(&column_data.title),
+            name: names::escape_xml_attr(&column_data.name),
+            title: names::attribute(&column_data.title),
             rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)),
         };
 
@@ -1124,13 +1033,6 @@ pub(super) const OWN_MARK_BASE: usize = 1 << 50;
 /// large.
 pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 
-/// D59 (lanerev §3.2): what the model says a given arrow is (one per
-/// distinct effect, `ArrowInstance`): its body, and where it runs there,
-/// in execution order (`ArrowInstance::exec`).
-#[derive(Clone, Debug)]
-pub(super) struct InstanceKey {
-}
-
 /// Runs the default's arrow pass (lanes, logo lanes, clearance, route
 /// repair) on `events` instead of the walk's, against the given dots and
 /// column strokes, for the single-source renderer. Returns the painted
@@ -1151,16 +1053,12 @@ pub(super) fn render_given_arrows(
     ctx: &mut RenderCtx,
     own_marks: Vec<OwnMark>,
 ) -> (f64, i32) {
-    let mut line_map: BTreeMap<usize, Vec<GivenArrow>> = BTreeMap::new();
-    for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
-    let PaintedMarks { positions, dots: painted_dots, glyphs, legs, branch_cols, cols, brackets: _, ticks } = marks;
+    let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, brackets: _, ticks } = marks;
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
-    let mut row_dots: BTreeMap<usize, Vec<(u64, i64)>> = BTreeMap::new();
-    for &(hash, x, _, row) in &painted_dots { row_dots.entry(row).or_default().push((hash, x)); }
 
     ctx.arrows = ArrowPass {
         events,
@@ -1172,7 +1070,7 @@ pub(super) fn render_given_arrows(
     };
 
     let notched = glyphs.iter().filter(|g| g.drop != Falls::Never).map(|g| (g.x, g.y)).collect();
-    let mut dots = DotLayer { positions, notched, legs, branch_cols, cols, 
+    let mut dots = DotLayer { positions, notched, legs, branch_cols, cols,
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);
     let painted = dots.lanes.painted_bottom;
@@ -1199,11 +1097,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     if planned.events.is_empty() {
         return out;
     }
-
-    let mut line_map: BTreeMap<usize, Vec<GivenArrow>> = BTreeMap::new();
-    for (row, ev) in &planned.events {
-        line_map.entry(*row).or_default().push(ev.clone());
-    }
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
         .ends
         .into_iter()
@@ -1211,10 +1104,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
             Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))
         })
         .collect();
-    let mut row_dots_map: BTreeMap<usize, Vec<(u64, i64)>> = BTreeMap::new();
-    for &(hash, x, _, row) in &planned.dots {
-        row_dots_map.entry(row).or_default().push((hash, x));
-    }
 
     ctx.arrows = ArrowPass {
         events: planned.events,
@@ -1254,7 +1143,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
             }
         }
     }
-    render_all_arrows(&mut scratch, vd, &layout, &mut dots, &registry, ctx);
+    render_all_arrows(&mut scratch, &layout, &mut dots, &registry, ctx);
     ctx.arrows.clear();
     let rows = vd.svg_rows();
     let (extra, taken) = dots.lay_out(&BTreeSet::new(), &BTreeMap::new());
@@ -1320,17 +1209,6 @@ struct LaneItem {
 
 #[derive(Clone, Debug)]
 enum LaneKind {
-    /// An arrow between two columns: `base` is the y of its two dots, and
-    /// it may move to another track of that row (`free_lane`).
-    Movable { base: i64, die: bool },
-    /// D50, D59: a member of a bundle (`Bundle`) whose two dots are level
-    /// at `base`: the bundle is placed as a block, its member ranked `rank`
-    /// `rank` tracks (`LANE_STEP`) below (or above) its first, and moves
-    /// only as a whole (`LaneSettings::set_lane`).
-    Bundled { base: i64 },
-    /// An arrow dipping whole rows below its line (its place among the
-    /// line's arrows, `arrow_order_of`); `line_y` is the line's row.
-    WholeRows { line_y: i64, dip: i64 },
     /// A call's logo and its short arrow on a column's dot; `alt` is the
     /// stretch it covers drawn on the dot's other side.
     Logo { alt: (f64, f64) },
@@ -1467,6 +1345,7 @@ impl ArrowLanes {
 /// and 1 px of visible space, plus half the shaft.
 const DOT_RADIUS: f64 = 5.0;
 const HOP_RADIUS: f64 = 10.0;
+
 /// How far above its dot a raised call icon is drawn (`render_call_on_glyph`).
 const RAISED_ICON: i64 = 14;
 
@@ -1476,23 +1355,22 @@ fn render_arrow (
     line_number : &usize,
     arrow: &GivenArrow,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
     ctx: &RenderCtx,
 ) {
     match arrow {
-        GivenArrow::InitParam { param, id } => render_init_param_arrow(line_number, param, id, output, visualization_data, resource_owners_layout, dots, ctx),
+        GivenArrow::InitParam { param, id } => render_init_param_arrow(line_number, param, id, output, resource_owners_layout, dots, ctx),
         GivenArrow::Move { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
         | GivenArrow::MutableBorrow { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
         | GivenArrow::StaticBorrow { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
-        | GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. } => render_function_result_arrow(line_number, arrow, f, output, visualization_data, registry, dots, ctx),
+        | GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. } => render_function_result_arrow(line_number, arrow, f, output, registry, dots, ctx),
         GivenArrow::Move { from, to: ResourceTy::Caller, id, .. }
         | GivenArrow::MutableBorrow { from, to: ResourceTy::Caller, id, .. }
         | GivenArrow::StaticBorrow { from, to: ResourceTy::Caller, id, .. }
-        | GivenArrow::Copy { from, to: ResourceTy::Caller, id, .. } => render_return_to_caller_arrow(line_number, arrow, from, id, output, visualization_data, resource_owners_layout, dots, ctx),
-        _ => render_generic_arrow(line_number, arrow, output, visualization_data, resource_owners_layout, dots, registry, ctx),
+        | GivenArrow::Copy { from, to: ResourceTy::Caller, id, .. } => render_return_to_caller_arrow(line_number, arrow, from, id, output, resource_owners_layout, dots, ctx),
+        _ => render_generic_arrow(line_number, arrow, output, resource_owners_layout, dots, registry, ctx),
     }
 }
 
@@ -1503,7 +1381,6 @@ fn render_generic_arrow(
     line_number : &usize,
     arrow: &GivenArrow,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
@@ -1524,9 +1401,6 @@ fn render_generic_arrow(
             .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
             .identity(&ctx.arrows.arrow_identity(id))),
         key: (id, *line_number),
-        
-        
-        
     };
 
     let arrow_length = 20;
@@ -1546,7 +1420,7 @@ fn render_generic_arrow(
                 draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
                 let sign = FunctionLogoData {
                     x: x - 5, y: y + 5, hash: from_function.hash.to_owned() as u64,
-                    title: super::statement::serialize_plain(&hover_messages::function_logo_title(from_function)),
+                    title: names::attribute(&names::function_sign(from_function)),
                     rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                         .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
                         .identity(&ctx.arrows.arrow_identity(id))),
@@ -1585,7 +1459,7 @@ fn render_generic_arrow(
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
 
-            let logo = super::statement::serialize_plain(&hover_messages::function_logo_title(from_function));
+            let logo = names::attribute(&names::function_sign(from_function));
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
@@ -1597,7 +1471,6 @@ fn render_generic_arrow(
             };
             dots.lanes.capture(Drawn {
                 key,   
-                
                 logo: Some((logo_x as f64, (y2 + 5) as f64)), ..Default::default()
             }, &ctx.arrows);
 
@@ -1677,14 +1550,13 @@ fn render_generic_arrow(
                 x: logo_x,
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
-                title: super::statement::serialize_plain(&hover_messages::function_logo_title(to_function)),
+                title: names::attribute(&names::function_sign(to_function)),
                 rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                     .var_party(from_variable, &ctx.column_ids).to(Stands::Function, &to_function.name).row(*line_number)
                     .identity(&ctx.arrows.arrow_identity(id))),
             };
             dots.lanes.capture(Drawn {
                 key,   
-                
                 logo: Some((logo_x as f64, (y1 + 5) as f64)), ..Default::default()
             }, &ctx.arrows);
 
@@ -1701,7 +1573,7 @@ fn render_generic_arrow(
             }
         },
         (from_variable, to_variable, _) => {
-            if plan_variable_arrow(line_number, arrow, from_variable, to_variable, &mut data, output, visualization_data, resource_owners_layout, dots, &ctx.arrows) {
+            if plan_variable_arrow(line_number, arrow, from_variable, to_variable, &mut data, output, resource_owners_layout, dots, &ctx.arrows) {
                 return;
             }
         }
@@ -1713,7 +1585,7 @@ fn render_generic_arrow(
 /// `render_arrow` for an owned function parameter's init (see the comment
 /// in `render_arrow`): the L-shaped arrow from outside the scope.
 #[allow(clippy::too_many_arguments)]
-fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
+fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
         let is_owned = matches!(
             param,
             ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_)
@@ -1776,7 +1648,6 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
             .on(Stands::Caller, "caller").to_for(*param.hash(), param.name(), &ctx.column_ids).row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
         dots.lanes.capture(Drawn {
             key: (*id, *line_number),  effect: String::new(),   
-            
             pieces: vec![((bend_x, top_y), (bend_x, cy)), ((bend_x, cy), (head_x, head_y))],
             tri: vec![bot_v1, bot_v2, bot_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
@@ -1805,7 +1676,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
 /// `render_arrow` for a call's result handed to the caller (#783): the
 /// function's logo in the gutter and the L up to the caller.
 #[allow(clippy::too_many_arguments)]
-fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::svg_generator::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, registry: &Handlebars, dots: &mut DotLayer, ctx: &RenderCtx) {
+fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::svg_generator::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, dots: &mut DotLayer, ctx: &RenderCtx) {
         let row_y = get_y_axis_pos(*line_number) as f64;
         let id = arrow.id();
         let key = (id, *line_number);
@@ -1828,14 +1699,13 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             x: logo_x as i64,
             y: y as i64 + 5,
             hash: f.hash as u64,
-            title: super::statement::serialize_plain(&hover_messages::function_logo_title(f)),
+            title: names::attribute(&names::function_sign(f)),
             rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
                 .identity(&ctx.arrows.arrow_identity(id))),
         };
         let alone = dots.lanes.gutter_signs.contains(&key);
         if !alone { dots.lanes.capture(Drawn {
             key,  effect: String::new(),   
-            
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows); }
@@ -1851,7 +1721,7 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
 /// `render_arrow` for a Move/Copy out to the caller (a function's tail
 /// expression): the L on the dot's right side.
 #[allow(clippy::too_many_arguments)]
-fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
+fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
         let rap = match from.extract_rap() {
             Some(r) => r,
             None => return,
@@ -1894,7 +1764,6 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to(Stands::Caller, "caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
         dots.lanes.capture(Drawn {
             key: (*id, *line_number),  effect: String::new(),   
-            
             pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
@@ -1957,7 +1826,7 @@ fn arrow_is_undrawn(arrow: &GivenArrow, from: &ResourceTy, to: &ResourceTy) -> b
 /// `data` (a straight line, or a trapezoid when it dips; see below). Returns
 /// true when the arrow was already drawn whole (hopping over dots).
 #[allow(clippy::too_many_arguments)]
-fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, data: &mut ArrowData, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, _visualization_data: &VisualizationData, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) -> bool {
+fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, data: &mut ArrowData, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) -> bool {
         let id = arrow.id();
         let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, arrows);
         let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, arrows);
@@ -2164,17 +2033,15 @@ fn render_arrows_string_external_events_version(
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
     dots.lanes = ArrowLanes { recording: true, rows: Some(visualization_data.svg_rows().clone()), ..Default::default() };
-    render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry, ctx);
-    dots.plan_raised_icons();
+    render_all_arrows(&mut scratch, resource_owners_layout, dots, registry, ctx);
     // (From the compiler's graph every dot stands by now: the arrows are laid
     // out once, and drawn.)
     dots.lay_out(&BTreeSet::new(), &ctx.arrow_ways);
-    render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry, ctx);
+    render_all_arrows(output, resource_owners_layout, dots, registry, ctx);
 }
 
 fn render_all_arrows(
     out: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     dots: &mut DotLayer,
     registry: &Handlebars,
@@ -2186,7 +2053,7 @@ fn render_all_arrows(
             // `p = Pair { a: .., b: p.b };`, #1411): its dot says both;
             // an arrow from the column to itself would read as a stub.
             GivenArrow::Move { from: ResourceTy::Value(f), to: ResourceTy::Value(t), .. } if f.hash() == t.hash() => {}
-            _ => render_arrow(line_number, arrow, out, visualization_data, resource_owners_layout, dots, registry, ctx),
+            _ => render_arrow(line_number, arrow, out, resource_owners_layout, dots, registry, ctx),
         }
     }
     for mark in &ctx.arrows.own_marks {
@@ -2215,65 +2082,13 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
         bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
     );
     dots.lanes.capture(Drawn {
-        key,  effect: String::new(),   
-        
+        key, effect: String::new(),
         pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
-        tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), 
+        tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(),
     }, &ctx.arrows);
     output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
 }
 
-// ── Branch column rendering ────────────────────────────────────────
-//
-// A branch event renders as one strip per recorded arm. Each arm's
-// strip is a sequence of segments:
-//
-//   leading converge:  (parent split-dot) → (top of branch column)
-//   body:              one per `branch.states` segment
-//   trailing converge: (bottom of branch column) → (parent merge-dot)
-//
-// Every segment carries the State that drives its rendering. The
-// per-segment style decision goes through `determine_owner_line_styles`
-// — the same classifier the regular column uses — so the branch
-// strip honors mut-vs-immut and PartialPrivilege identically to a
-// non-branch column. Gray states (the convention for "this row
-// belongs to a different arm") get a dashed stroke regardless of
-// solid/hollow.
-//
-// Structural invariants:
-//
-//   * The leading converge is dropped when the parent's pre-branch
-//     state classifies as Empty (variable not alive entering the
-//     branch). Synthesized to FullPrivilege::Full for let-as-rhs,
-//     where the parent state is OOS but the branch is about to
-//     bring the variable into scope.
-//   * The trailing converge is dropped when the branch's last
-//     state classifies as Empty. A Move terminates the column at
-//     the move event; nothing diagonal trails toward the merge.
-//   * Body segments with Empty classification (OOS / Moved) drop
-//     out, so a Move mid-body ends the visible column right there.
-//   * Segments are grouped into centerline-contiguous runs before
-//     rendering. A run is a maximal subsequence whose adjacent
-//     segments meet at the same centerline point. When a parent
-//     branch's body span is taken over by a nested Branch event
-//     (leading ends at line N, trailing starts many rows later,
-//     no body in between), each becomes its own run with its own
-//     hover polygons — the gap stays empty rather than getting
-//     bridged.
-
-impl ColumnIndex for VisualizationData {
-    fn places(&self, body: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId> {
-        single::registered_places(self, body, rap)
-    }
-    fn column_for_place(&self, body: rustc_hir::def_id::DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint> {
-        self.timelines.values().map(|t| &t.resource_access_point).find(|r|
-            self.fn_source_lines.get(r.hash()).is_some_and(|start| start.body == body)
-                && self.places(body, r).contains(place))
-    }
-
-}
-
-/// Whether the conditional `history[i]` (over several lines) has a
 /// The y of the dot for the given arrow `id` on `hash`'s column, or the
 /// line's row when no end-y override was recorded.
 fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64 {
@@ -2314,12 +2129,10 @@ fn render_struct_box(
         let right = last_x + box_right(*last_half);
         let box_data = BoxData {
             name: owner_hash,
-            hash: 0,
             x: left,
             y,
             w: right - left,
             h: 30,
-            title: String::new(),
         };
         ensure_owner_entry(output,*owner).1.arrows.push_str(&registry.render("box_template", &box_data).unwrap());
     }

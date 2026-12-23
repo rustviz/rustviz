@@ -7,7 +7,6 @@
 //! constructor copies, carried struct fields, macro/callee names, and body
 //! notes) is computed here without running `ExprVisitor`.
 
-
 use rustc_hir::{
     self as hir, HirId,
 };
@@ -16,7 +15,6 @@ use rustc_span::{
     hygiene::{ExpnKind, MacroKind},
     Span,
 };
-
 
 /// A fact effect's HIR id and its parents up to the enclosing written
 /// statement (or body). Macro-expanded statements don't stop the search.

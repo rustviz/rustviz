@@ -8,7 +8,7 @@ pub mod themes;
 pub mod syntax;
 pub mod rv_attrs;
 pub(crate) mod layout;
-pub(crate) mod statement;
+pub(crate) mod names;
 pub(crate) mod render_ctx;
 pub(crate) use render_ctx::RenderCtx;
 

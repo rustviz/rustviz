@@ -41,10 +41,8 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         let tcx = self.env.tcx;
         let body = self.env.body;
         let cx = self.env.cx;
-        let columns = &self.cols.columns;
         let synth = &self.cols.synth;
         let ty_info = |ty: Ty<'tcx>| self.env.ty_info(ty);
-        let _ = columns;
     let key = |p: &Place<'tcx>| -> Vec<usize> {
         p.projection.iter().filter_map(|e| match e {
             ProjectionElem::Field(f, _) => Some(f.index()),
@@ -270,10 +268,8 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         place: Place<'tcx>,
     ) -> bool {
         let tcx = self.env.tcx;
-        let body = self.env.body;
         let rt_md = self.env.rt_md;
         let guarded_places = |loc: Location| self.guarded_places(loc);
-        let _ = (tcx, body);
     guarded_places(loc).is_some_and(|guarded| guarded.iter().any(|&part| {
         if !place_under(part, place) && !place_under(place, part) { return false; }
         // An open enum drop branches on the discriminant before
@@ -429,8 +425,6 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
             self.variant_drops(rt, at, after, drop_at, root, name)
         };
         let array_indices = |place: Place<'tcx>, part: Place<'tcx>, len: usize| self.array_indices(place, part, len);
-        let runtime_locations = |loc: Location| self.env.runtime_locations(loc);
-        let _ = (executes, column_info, scope_tests_flag, rest_how, field_drops, runtime_locations);
     let state = rt.state(at, after, top);
     if !state.ever_init || (state.may_init && state.sub_moved.is_empty() && state.sub_maybe.is_empty()) {
         return Vec::new();
@@ -689,7 +683,6 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
     pol_data: &PoloniusData<'tcx>,
     loans_data: &mut LoansData<'_, 'tcx>,
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
-    stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     direct: &DirectHolders<'a, 'tcx>,
     holders_data: &HoldersData<'tcx>,
     cursors: &mut FlowCursors<'_, 'bwf, 'tcx>,
@@ -722,9 +715,8 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
     let terminal_ends = &loans_data.terminal_ends;
     let holder_columns = &holders_data.holder_columns;
     let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>, repoint: bool| {
-        compute_end_provenance(env, cols, pol_data, loans_data, source_slots, stores, direct, holders_data, flow, loc, bi, li, only, repoint)
+        compute_end_provenance(env, cols, pol_data, source_slots, direct, holders_data, flow, loc, bi, li, only, repoint)
     };
-    let _ = (move_data, pfacts, for_loops, untracked_at, held_by, executed_successors, unused);
     // ---- per-holder ends ---------------------------------------------------------
     // Where a direct or via-call holder stops holding a loan that goes on.
     // (rgap2: built only for a holder end drawn beside a row's named end.)
@@ -818,7 +810,7 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
                         f.1.loan_holders.insert(PlaceId::new(tcx, *held_slot));
-                        let (_, paths, _, _, _, proofs, _, _) = end_provenance(&mut flow, loc, bi, l, Some(hp), false);
+                        let (_, _, _, _, _, proofs, _, _) = end_provenance(&mut flow, loc, bi, l, Some(hp), false);
                         // This boundary ends the containing column's use. Keep the
                         // stored reference's exact identity in loan_holders separately.
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
@@ -827,12 +819,6 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
                             && held_by_place(hp, t.start_index(s)).is_empty()
                         {
                             inscope.seek_before_primary_effect(s);
-                            if !inscope.get().iter().any(|loan| {
-                                let borrowed = bwf.borrow_set[loan].borrowed_place();
-                                place_under(borrowed, hp) || place_under(hp, borrowed)
-                            }) {
-                                f.1.stopped_references.insert(PlaceId::new(tcx, hp));
-                            }
                         }
                         if executable.contains(&s) {
                             if let Some((storage, path)) = iterator {
@@ -864,7 +850,6 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
                             let state = flow.state(&[loc], true, mpi);
                             (state.may_init && !state.may_uninit).then(|| EndPlace::new(tcx, *p, n.clone()))
                         }).collect::<BTreeSet<_>>().into_iter().collect();
-                        f.1.transfer_paths = paths;
                         f.1.order.2 = 1;
                         // rgap2 (#1249): the reference binding the loan was
                         // stored in, whose own last use is on the row where
@@ -928,7 +913,6 @@ pub(super) fn collect_call_operand_and_variant_holders<'a, 'bwf, 'tcx>(
     let loans = &loans_data.loans;
     let array_offsets = &holders_data.array_offsets;
     let holder_columns = &holders_data.holder_columns;
-    let installations = &holders_data.installations;
     let call_holders = &mut holders_data.call_holders;
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let taken_at = |loan: usize| pol_data.taken_at(env, loan);
@@ -936,13 +920,6 @@ pub(super) fn collect_call_operand_and_variant_holders<'a, 'bwf, 'tcx>(
         let ty = decl_place_ty(tcx, body, place);
         !ty.is_ref() && !regions_of(ty).is_empty()
     };
-    let _ = (array_offsets, holder_columns);
-    let projected_stores: BTreeMap<_, _> = installations.iter().filter_map(|install| {
-        let at = install.occurrence.at;
-        let StatementKind::Assign(write) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
-        (!write.0.projection.is_empty() && write.0.projection.len() == install.place.projection.len())
-            .then_some((at, install))
-    }).collect();
     let issued: BTreeMap<_, _> = loans.iter().filter_map(|l| Some((taken_at(l.loan)?, l.loan))).collect();
     let doms = body.basic_blocks.dominators();
     let mut returned_operand_loans = BTreeSet::new();
@@ -1051,7 +1028,6 @@ pub(super) fn collect_call_operand_and_variant_holders<'a, 'bwf, 'tcx>(
         }
     }
 
-    let _ = projected_stores;
     HolderEndsData {
         returned_operand_loans,
         variant_constructions,

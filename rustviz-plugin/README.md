@@ -84,8 +84,8 @@ RV3_FACTS=facts.json cargo rv-plugin     # ... and writes it to facts.json
 ```
 
 With `--write-to-cwd` it writes `vis_facts.json` beside the SVGs. The
-schema is `src/facts/schema.rs` (`version` 2). Nothing it computes is
-drawn yet.
+schema is `src/facts/schema.rs` (`version` 2). The page is
+drawn from the same facts.
 
 ## Element ids
 

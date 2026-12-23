@@ -58,14 +58,12 @@ struct RenderState<'a> {
     width: i32,
     plan_only: bool,
     display: BTreeMap<ModelRow, SvgRow>,
-    layout_cols: BodyColumns<'a>,
     rctx: &'a mut RenderCtx,
     bottom: i64,
     painted: PaintedMarks,
     col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: SiteDots,
     doers: Doers,
-    col_lanes: BTreeMap<u64, BTreeSet<i64>>,
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
@@ -89,25 +87,17 @@ impl<'a> RenderState<'a> {
     ) -> Self {
         let svg_rows = vd.svg_rows();
         let display = svg_rows.first_svg_rows();
-        let layout_cols = BodyColumns::from_layout(vd, layout);
         Self {
-            bodies, output, vd, layout, registry, width, plan_only, display, layout_cols, rctx,
+            bodies, output, vd, layout, registry, width, plan_only, display, rctx,
             bottom: 0,
             painted: PaintedMarks::default(),
+            tips: BTreeMap::new(),
             col_dots: BTreeMap::new(),
             site_dots: BTreeMap::new(),
             doers: BTreeMap::new(),
-            col_lanes: BTreeMap::new(),
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
-            tips: BTreeMap::new(),
-            
-            
-            
-            
-            
             strokes: Vec::new(),
-            
             own_marks: Vec::new(),
         }
     }
@@ -124,7 +114,7 @@ fn finalize_dots_and_render_arrows(
 ) -> (i64, i32) {
     let RenderState {
         bodies, output, vd, layout, registry, width, plan_only: _, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, strokes, mut own_marks, ..
+        arrow_lanes, mut pending_dots, strokes, mut own_marks, ..
     } = rs;
     // A static a binding holds a reference to is said on the binding's dot.
     // Any other use of one has a label of its own.
@@ -210,11 +200,10 @@ fn finalize_dots_and_render_arrows(
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
+        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
         // (Every dot painted is one the arrows keep clear of, an exit's
         // drop dot too: what the arrow invariants read, `arrow_cost`.)
         painted.dots.push((dot.hash, dot.x, dot.y, dot.row));
-        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
-            is_member: dot.is_member, drop: dot.drop, rv });
     }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the

@@ -502,30 +502,6 @@ pub(crate) fn in_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path:
     false
 }
 
-/// vfix5: whether the chain part `path` (`chain_path` at `at`) is in a
-/// chain with a `let` anywhere in it, `c && let Some(x) = o` or `let
-/// Some(x) = o && (a && f(s))`: a let chain's binding runs only where its
-/// pattern matches too, so a `&&`'s words alone don't say when it runs.
-/// Its parts keep #969's wording (`in_let_chain`, the arm's label).
-pub(crate) fn in_any_let_chain(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, path: &PathId) -> bool {
-    use rustc_hir::{BinOpKind, ExprKind, Node};
-    if path.kind != PathKind::Chain { return false; }
-    let mut top: Option<&rustc_hir::Expr<'_>> = None;
-    for (id, node) in tcx.hir_parent_iter(body.location_to_hir_id(at)) {
-        let Node::Expr(e) = node else { if top.is_some() { break; } continue };
-        if top.is_none() {
-            if crate::facts::draw_model::branch_key(id) == path.branch { top = Some(e); }
-            continue;
-        }
-        match e.kind {
-            ExprKind::Binary(op, ..) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => top = Some(e),
-            ExprKind::Unary(rustc_hir::UnOp::Not, _) | ExprKind::DropTemps(_) => {}
-            _ => break,
-        }
-    }
-    top.is_some_and(contains_let)
-}
-
 fn contains_let(e: &rustc_hir::Expr<'_>) -> bool {
     use rustc_hir::{BinOpKind, ExprKind};
     match e.kind {
@@ -665,13 +641,6 @@ pub(crate) struct EndOccurrence {
     /// Its fact effect's identity (`BodyModel::effect_ids`), once the
     /// body's effects are numbered.
     pub effect: Option<super::EffectIx>,
-    /// R2 (lfD): the early `return` (by its index in
-    /// `BodyModel::exit_points`) whose way out the
-    /// end is on, when nothing the loan forbids happens between the end and
-    /// the function's exit (`end_before_exit`): no later code can tell the
-    /// borrow ended.
-    #[serde(skip)]
-    pub unblocked_exit: Option<usize>,
     /// fubatch3 item 3: a two-phase borrow that ends here only reserved,
     /// on a path its activation (the call that takes it) never reaches:
     /// `out.push(a.parse()?)`'s early return. No borrow started there.
@@ -765,93 +734,6 @@ pub(crate) fn issued_on_some_paths(body: &Body<'_>, info: &crate::facts::schema:
         }
     }
     false
-}
-
-/// R2 (lfD): the early `return` (its index in `exits`) `end` is on the
-/// way out of, when
-/// every path from the end reaches that exit's own code and then the
-/// function's return without an access the loan forbids: a write, move,
-/// drop, storage end or mutable borrow of the borrowed place, or for an
-/// exclusive (or not yet known) loan any use of it. A shared loan never
-/// forbids a read. `None` when a path from the end goes anywhere else.
-pub(crate) fn end_before_exit<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, exits: &[super::exits::ExitPoint], end: &EndOccurrence) -> Option<usize> {
-    use rustc_middle::mir::visit::NonUseContext;
-    use super::ExitKind;
-    // (A caller's loan: nothing in this body but its holder reaches the
-    // caller's data, so nothing here can conflict with it.)
-    let caller = end.lender.as_ref().is_some_and(Lender::is_caller);
-    let none = PlaceId { local: Local::from_usize(body.local_decls.len()), projection: Vec::new() };
-    let borrowed = match &end.borrowed { Some(b) => b, None if caller => &none, None => return None };
-    let exclusive = !matches!(end.kind, crate::facts::semantics::LoanKind::Shared);
-    struct Blocked<'a, 'tcx> { tcx: TyCtxt<'tcx>, borrowed: &'a PlaceId, exclusive: bool, found: bool }
-    impl<'tcx> Visitor<'tcx> for Blocked<'_, 'tcx> {
-        fn visit_place(&mut self, p: &Place<'tcx>, context: PlaceContext, location: Location) {
-            if p.local == self.borrowed.local {
-                let path = PlaceId::new(self.tcx, *p);
-                let overlaps = path.projection.starts_with(&self.borrowed.projection) || self.borrowed.projection.starts_with(&path.projection);
-                // (The reference a reborrow goes through, not the data
-                // behind it: only an exclusive loan forbids moving or
-                // changing it.)
-                let pointer = self.borrowed.projection.len() > path.projection.len()
-                    && self.borrowed.projection[path.projection.len()..].contains(&EndProjection::Deref);
-                let writes = matches!(context, PlaceContext::MutatingUse(_) | PlaceContext::NonMutatingUse(rustc_middle::mir::visit::NonMutatingUseContext::Move));
-                let forbidden = match context {
-                    PlaceContext::NonUse(_) => false,
-                    _ if pointer => self.exclusive && writes,
-                    _ if writes => true,
-                    PlaceContext::NonMutatingUse(_) => self.exclusive,
-                    PlaceContext::MutatingUse(_) => true,
-                };
-                self.found |= overlaps && forbidden;
-            }
-            self.super_place(p, context, location);
-        }
-        fn visit_local(&mut self, local: Local, context: PlaceContext, _: Location) {
-            // (A storage end frees the borrowed data only when it is the
-            // local's own, not data behind a reference in it.)
-            self.found |= local == self.borrowed.local && matches!(context, PlaceContext::NonUse(NonUseContext::StorageDead))
-                && !self.borrowed.projection.contains(&EndProjection::Deref);
-        }
-    }
-    let start = match end.occurrence.successor {
-        Some(to) => to,
-        None => end.occurrence.at.successor_within_block(),
-    };
-    for (index, x) in exits.iter().enumerate().filter(|(_, x)| matches!(x.kind, ExitKind::Return) && !x.own.is_empty()) {
-        let mut work = vec![(start, false)];
-        let mut seen = BTreeSet::new();
-        let mut ok = true;
-        while let Some((at, past_own)) = work.pop() {
-            if !seen.insert((at, past_own)) { continue; }
-            if seen.len() > 512 { ok = false; break; }
-            let past_own = past_own || x.own.contains(&at);
-            let data = &body.basic_blocks[at.block];
-            let mut visit = Blocked { tcx, borrowed, exclusive, found: false };
-            match data.statements.get(at.statement_index) {
-                Some(statement) => {
-                    visit.visit_statement(statement, at);
-                    if visit.found { ok = false; break; }
-                    work.push((at.successor_within_block(), past_own));
-                }
-                None => {
-                    let terminator = data.terminator();
-                    visit.visit_terminator(terminator, at);
-                    if visit.found { ok = false; break; }
-                    // (A path that returns without this exit's code is another way out.)
-                    if matches!(terminator.kind, TerminatorKind::Return) {
-                        if !past_own { ok = false; break; }
-                        continue;
-                    }
-                    // (A call that never returns ends the path here.)
-                    let next: Vec<_> = crate::facts::graph::View::CheckedNormal.successors(body, at.block);
-                    if next.is_empty() && !past_own { ok = false; break; }
-                    for b in next { work.push((Location { block: b, statement_index: 0 }, past_own)); }
-                }
-            }
-        }
-        if ok && seen.iter().any(|(_, past)| *past) { return Some(index); }
-    }
-    None
 }
 
 /// Reverse CFG search, stopping at the first actual use or value definition
@@ -1303,7 +1185,7 @@ fn evaluate_end_holder<'tcx>(
             &|l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0));
     EndHolder { place, proofs,  live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, rewritten, superseded: false,   lent_itself_after }
+        unused_store: false, rewritten, superseded: false, lent_itself_after }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,
@@ -1691,15 +1573,11 @@ pub(super) fn resolve<'tcx>(
             }
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
-        
         fieldless: ev.fieldless_operand.clone(), call_return: written_call.or(call_return),
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
+        sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None,
         excluded_issue: info.issue.and_then(|issue| opposite_retest(body, issue, ev.occurrence)).unwrap_or(false),
-        
-        
-        
         holders, reserved_only: reserved_only(body, info, ev.occurrence.at),
         issued_on_some_paths: issued_on_some_paths(body, info, ev.occurrence.at, ctx.runs) })
 }

@@ -29,7 +29,6 @@ pub(super) struct Origins<'tcx> {
     pub loans: BTreeSet<usize>,
     pub retained: BTreeMap<usize, bool>,
     pub unknown: bool,
-    pub through_swap: bool,
     /// At least one path does not initialize this slot.
     may_be_absent: bool,
     /// An actual reference was issued with no pictured lender, such as
@@ -419,9 +418,6 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             };
             if let Some(next) = site.successor {
                 if let Some(source) = self.stores.write_source(at, slot) {
-                    // (A swap's or a replace's store: the other slot's value
-                    // before the call, or the argument.)
-                    out.through_swap = true;
                     match source {
                         Some(source) => work.push((at, source, None, path)),
                         None => out.unknown |= value_path,

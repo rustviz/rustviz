@@ -30,12 +30,11 @@ impl Calls<'_> {
             let name = if closure { format!("closure {}", info.name) } else { info.name.clone() };
             let next = self.next + self.made.len() as u64;
             let hash = *self.made.entry((name.clone(), info.is_macro)).or_insert(next);
-            ResourceAccessPoint::Function(Function { call_kind: Some(info.kind), mir_result: false, mir_constructor: false, operator: info.operator, call_receiver: None,
-                receiver_has_empty_args: false, inline_closure: false, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
-                name, hash, rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None, chained_method: false })
+            ResourceAccessPoint::Function(Function { mir_result: false, mir_constructor: false, operator: info.operator, call_receiver: None,
+                inline_closure: false,
+                name, hash, rc_call: None, written: None, operator_phrase: None })
         });
         if let ResourceAccessPoint::Function(f) = &mut rap {
-            f.call_kind = Some(info.kind);
             // (`other::make`, as it is written.)
             if info.callee.is_some_and(|d| d.is_local()) && info.name.ends_with(&format!("::{}", f.name)) { f.name.clone_from(&info.name); }
         }

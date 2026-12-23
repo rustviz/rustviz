@@ -124,7 +124,6 @@ pub fn annotate_toplevel_fn (
   hashes: & mut usize,
   m: &TyCtxt)  {
   let func_name = func_ident.as_str().to_owned();
-  
   let line: usize = m.sess.source_map().row_of(func_ident.span).0;
   let Some((left, right)) = span_line_bytes(m.sess.source_map(), func_ident.span, line_str) else { return };
   let hash = match fn_hashes.get(&crate::expr_visitor_utils::fn_key(&func_name)) {
@@ -251,13 +250,12 @@ impl RV1Helper {
     drawing_columns: crate::body_columns::DrawingColumns,
     hidden_source_lines: HashSet<usize>,
     facts: Option<serde_json::Value>,
-    state_table: crate::facts::table::StateTable,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz> {
     let annotated_source_str: String = code.markup();
     ctx.code = code;
 
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, state_table, ctx)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, ctx)?;
     rv.facts = facts;
     Ok(rv)
   }
@@ -267,15 +265,12 @@ impl RV1Helper {
       self.source_path.pop(); // just write to inside cwd
       let code_panel_path: PathBuf = self.source_path.join("vis_code.svg");
       let timeline_panel_path: PathBuf = self.source_path.join("vis_timeline.svg");
-  
       if !code_panel_path.exists(){
         File::create(code_panel_path.clone())?;
       }
-    
       if !timeline_panel_path.exists(){
         File::create(timeline_panel_path.clone())?;
       }
-  
       fs::write(code_panel_path, &rv.code_panel)?;
       fs::write(timeline_panel_path, &rv.timeline_panel)?;
       if let Some(f) = &rv.facts {
@@ -288,8 +283,6 @@ impl RV1Helper {
     }
     Ok(())
   }
-  
-
 }
 
 /// Replace the code points the plugin gives a meaning of its own in names

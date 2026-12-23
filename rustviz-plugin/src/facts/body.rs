@@ -17,7 +17,6 @@ mod polonius;
 mod setup;
 mod state;
 mod temporaries;
-pub(crate) use temporaries::{component_dests, ComponentDest};
 
 use super::places::{borrows_part_of, column_projection, place_under, replacement_store, same_place, Capture, Names};
 use super::rows::{real_successor_blocks, RowModel, Rows};
@@ -928,7 +927,7 @@ fn break_result_moves<'tcx>(
 
 impl<'a, 'tcx> Cx<'a, 'tcx> {
     fn name(&self, p: Place<'tcx>) -> Option<String> {
-        self.names.name(self.tcx, self.body, p)
+        self.names.name(self.body, p)
     }
 
     fn is_user(&self, p: Place<'tcx>) -> bool {
@@ -1590,7 +1589,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -1752,7 +1751,7 @@ pub fn body_facts<'tcx>(
             .then_some((expansion, (Location { block: bb, statement_index: data.statements.len() }, *destination)))
     }).collect();
     let borrow_spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, def_id.expect_local());
-    let cx_runs = crate::facts::draw_model::running_blocks(tcx, body);
+    let cx_runs = crate::facts::draw_model::running_blocks(body);
     let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling, runs: cx_runs };
     let mut notes: Vec<String> = Vec::new();
 
@@ -1835,12 +1834,12 @@ pub fn body_facts<'tcx>(
         // Stage 4: Direct holders, call write sources/chains, and drop/region holders.
         let (source_slots, stores) = holders::build_holder_stores(&env);
         let (direct, mut holders_data) = holders::collect_direct_holders_and_installations(&env, &pol_data, &mut loans_data, &source_slots, &stores);
-        let writable_addresses = holders::collect_call_write_sources_and_stores(&env, &pol_data, &mut loans_data, &stores, &direct, &mut holders_data);
+        let writable_addresses = holders::collect_call_write_sources_and_stores(&env, &pol_data, &mut loans_data, &stores, &mut holders_data);
         holders::collect_call_holder_chains_and_reborrows(&env, &cols, &mut pol_data, &mut loans_data, &stores, &direct, &mut holders_data, &writable_addresses);
         holders::attach_drop_and_region_holders(&env, &cols, &pol_data, &mut loans_data, &source_slots, &stores, &direct, &mut holders_data, &mut cursors);
 
         // Stage 5: Per-holder ends, call-operand/variant holders, and drop-elaboration context.
-        holder_ends::collect_per_holder_ends(&env, &cols, &pol_data, &mut loans_data, &source_slots, &stores, &direct, &holders_data, &mut cursors);
+        holder_ends::collect_per_holder_ends(&env, &cols, &pol_data, &mut loans_data, &source_slots, &direct, &holders_data, &mut cursors);
         let holder_ends = holder_ends::collect_call_operand_and_variant_holders(&env, &pol_data, &loans_data, &direct, &mut holders_data);
         let drop_ctx = holder_ends::DropCtx::new(&env, &cols);
 
@@ -1865,7 +1864,7 @@ pub fn body_facts<'tcx>(
             let mut arms = legs_and_rows::collect_arm_boundaries_and_legs(&mut eval);
             let mut rows_dead = legs_and_rows::build_out_rows_and_dead_regions(&mut eval, &mut arms, evs, &mut scope_partials, &mut forward_edges, &mut scoped_entries, &mut notes);
             let loops = legs_and_rows::analyze_loop_boundaries(&mut eval, &mut arms, &mut rows_dead);
-            let (residual_sites, joins) = legs_and_rows::collect_conditional_joins(&mut eval, &mut arms, &mut rows_dead.out_rows);
+            let (residual_sites, joins) = legs_and_rows::collect_conditional_joins(&mut eval, &mut arms);
             let (segment_points, boundary_points) = legs_and_rows::collect_segment_and_boundary_points(&mut eval, &mut arms, &rows_dead, &joins, &loops);
             (arms, rows_dead, loops, residual_sites, joins, segment_points, boundary_points)
         };
@@ -1911,8 +1910,6 @@ pub fn body_facts<'tcx>(
     let _ = &residual_sites;
     BodyFacts {
         diverging_scope,
-        claim_guards: arms.guard_edges.iter().map(|&(e,b,_)| (e,super::draw_model::branch_key(b))).collect(),
-        
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes: events_data.writes,
         scope_ends: events_data.scope_ends,
@@ -1924,10 +1921,6 @@ pub fn body_facts<'tcx>(
         row_plan_points: boundary_points,
         legs: arms.legs,
         projected_columns,
-        
-        #[cfg(test)]
-        skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
-        
         short_circuit_branches: cols.short_circuit_branches,
         switches,
         bindings: cx.names.bindings.into(),
@@ -1936,14 +1929,11 @@ pub fn body_facts<'tcx>(
         variant_constructions,
         returned_operand_loans,
         never_return_drops,
-        
-        
         activation_sites,
         checked_drops:events_data.checked_drops,
         drop_flags: events_data.drop_flags,
         drop_part_flags: events_data.drop_part_flags,
         emptied_box_drops: events_data.emptied_box_drops,
-        temp_drop_inputs: events_data.temp_drop_inputs,
         joins,
         loops,
         branch_entries: arms.branch_entries,
@@ -1963,7 +1953,6 @@ pub fn body_facts<'tcx>(
         temps: events_data.temps,
         notes,
         dead_lines: rows_dead.dead_lines,
-        
         run_lines: rows_dead.run_lines,
         dead_blocks: rows_dead.dead_blocks,
         floor_exempt: cx.rows.floor_exempt.clone(),
@@ -2418,75 +2407,3 @@ pub(crate) fn box_allocates<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, typing_en
     })
 }
 
-/// CR12: for each two-phase loan (`LoanInfo::reserved_uses`), the uses of
-/// its place (the same MIR local) at locations its issue dominates and its
-/// activation doesn't, i.e. while it is only reserved: the other loans
-/// taken there, and plain reads (a copy or move operand of that local).
-/// #1717: where the reference the loan goes through (`q` of `&mut *q`,
-/// `h.r` of `&mut *h.r`) is assigned there, `q.push({ q = &mut b; q.len() })`,
-/// that store is `LoanInfo::reserved_repoint` and only the uses before it
-/// are of the reserved place: later ones go through the new reference.
-fn reserved_uses<'tcx>(body: &Body<'tcx>, activation: &BTreeMap<usize, Location>, places: &BTreeMap<usize, Place<'tcx>>, loans: &mut [LoanInfo]) {
-    let doms = body.basic_blocks.dominators();
-    let within = |issue: Location, act: Location, at: Location| at != issue && issue.dominates(at, doms) && !act.dominates(at, doms);
-    let reserved: Vec<(usize, Location, Location, Local)> = loans.iter().filter(|l| l.two_phase)
-        .filter_map(|l| Some((l.loan, l.issue?, *activation.get(&l.loan)?, l.lender_local?))).collect();
-    for (id, issue, act, local) in reserved {
-        let in_window = |f: &dyn Fn(&Place<'tcx>, &Rvalue<'tcx>) -> bool| body.basic_blocks.iter_enumerated()
-            .flat_map(|(bb, data)| data.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
-                StatementKind::Assign(a) => Some((Location { block: bb, statement_index: i }, a)),
-                _ => None,
-            }))
-            .filter(|(at, a)| within(issue, act, *at) && f(&a.0, &a.1)).map(|(at, _)| at).collect::<Vec<Location>>();
-        // (The reference the borrowed place is reached through: its
-        // prefix before the last `Deref`. A store to it, or to a place it
-        // is part of, gives it a new reference; a store through a `Deref`
-        // doesn't.)
-        let reference = places.get(&id).and_then(|bp| bp.projection.iter().rposition(|p| matches!(p, ProjectionElem::Deref))
-            .map(|i| &bp.projection[..i]));
-        // (The first such store: one no other dominates.)
-        // (Elements compared without their types, whose regions borrowck
-        // numbers apart: `_7.0` stored to and `*(_7.0)` borrowed.)
-        let same = |a: &rustc_middle::mir::PlaceElem<'tcx>, b: &rustc_middle::mir::PlaceElem<'tcx>| match (a, b) {
-            (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) => i == j,
-            (ProjectionElem::Downcast(_, v), ProjectionElem::Downcast(_, w)) => v == w,
-            _ => a == b,
-        };
-        let stores = reference.map(|r| in_window(&|lhs, _| lhs.local == local && lhs.projection.len() <= r.len()
-            && lhs.projection.iter().zip(r).all(|(a, b)| same(&a, b))
-            && !lhs.projection.iter().any(|p| matches!(p, ProjectionElem::Deref)))).unwrap_or_default();
-        let repoint = stores.iter().copied().find(|&p| !stores.iter().any(|&o| o != p && o.dominates(p, doms)));
-        let before = |at: Location| repoint.is_none_or(|p| at != p && !p.dominates(at, doms));
-        let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != LoanSource::Caller)
-            .filter(|o| o.issue.is_some_and(|at| within(issue, act, at) && before(at))).map(|o| o.loan).collect();
-        let read = in_window(&|_, rv| reads_local(rv, local)).into_iter().any(before);
-        // (r57k3 B4: the arguments run code while the borrow is only
-        // reserved, a call, a branch or another borrow, `v.push(r.len())`,
-        // `v.push(k())`, `v.push(match o { .. })`: code there may still
-        // read the place, as the borrow checker allows, so the lend is a
-        // reservation, never "can't be used". A window that only moves
-        // operands, `v.push(1)`, `v.push(x)`, has no such code.)
-        let runs_code = body.basic_blocks.iter_enumerated().any(|(bb, data)| {
-            let at = Location { block: bb, statement_index: data.statements.len() };
-            !matches!(data.terminator().kind, TerminatorKind::Goto { .. }) && within(issue, act, at)
-        }) || loans.iter().any(|o| o.loan != id && o.issue.is_some_and(|at| within(issue, act, at)));
-        if !during.is_empty() || read || repoint.is_some() || runs_code {
-            if let Some(l) = loans.iter_mut().find(|l| l.loan == id) {
-                l.reserved_uses = Some(during);
-                l.reserved_repoint = repoint;
-            }
-        }
-    }
-}
-
-/// An rvalue that copies or moves out of `local` (or a place under it).
-fn reads_local(rv: &Rvalue<'_>, local: Local) -> bool {
-    let op = |o: &Operand<'_>| matches!(o, Operand::Copy(p) | Operand::Move(p) if p.local == local);
-    match rv {
-        Rvalue::Use(o) | Rvalue::Repeat(o, _) | Rvalue::Cast(_, o, _) | Rvalue::UnaryOp(_, o) => op(o),
-        Rvalue::BinaryOp(_, b) => op(&b.0) || op(&b.1),
-        Rvalue::Aggregate(_, ops) => ops.iter().any(op),
-        Rvalue::Discriminant(p) | Rvalue::CopyForDeref(p) => p.local == local,
-        _ => false,
-    }
-}

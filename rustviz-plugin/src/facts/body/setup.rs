@@ -248,12 +248,6 @@ pub(super) fn collect_variables<'tcx>(
         TyKind::Ref(..) => VarKind::SharedRef,
         _ => VarKind::Owner,
     };
-    let option_ref_region = |ty: rustc_middle::ty::Ty<'tcx>| {
-        let TyKind::Adt(def, args) = ty.kind() else { return None };
-        if !tcx.is_diagnostic_item(rustc_span::sym::Option, def.did()) { return None; }
-        let TyKind::Ref(region, ..) = args.type_at(0).kind() else { return None };
-        Some(*region)
-    };
     let mut vars: Vec<VarInfo> = Vec::new();
     for (local, name) in &cx.names.locals {
         let decl = &body.local_decls[*local];
@@ -289,7 +283,6 @@ pub(super) fn collect_variables<'tcx>(
         });
     }
 
-    let _ = option_ref_region;
     vars
 }
 
@@ -402,21 +395,10 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
             }).collect();
         (!targets.is_empty()).then_some((edge, targets))
     }).collect();
-
-    let mut outlives_call_loans = BTreeSet::new();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
+    for (_, data) in body.basic_blocks.iter_enumerated() {
         let term = data.terminator();
-        let TerminatorKind::Call { args, target: Some(target), .. } = &term.kind else { continue };
-        let call_loc = body.terminator_loc(bb);
+        let TerminatorKind::Call { target: Some(target), .. } = &term.kind else { continue };
         inscope.seek_before_primary_effect(Location { block: *target, statement_index: 0 });
-        for arg in args {
-            if arg.node.ty(&body.local_decls, tcx).ref_mutability() != Some(rustc_hir::Mutability::Mut) { continue; }
-            let issue = arg.node.place().and_then(|p| crate::facts::call_wording::operand_borrow(body, call_loc, p));
-            let loan_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
-            if let Some(idx) = loan_idx.filter(|&idx| inscope.get().contains(BorrowIndex::from_usize(idx))) {
-                outlives_call_loans.insert(idx);
-            }
-        }
     }
     let mut lender_reassigned_while_live = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -617,7 +599,6 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
     for column in &mut column_info {
         column.parent = parents.get(&(column.local, column.name.as_str())).map(|p| (*p).to_owned());
     }
-    let column_name = |mpi: MovePathIndex| columns.iter().find(|(m, _, _)| *m == mpi).map(|(_, _, n)| n.clone());
     let body_root = tcx.hir_body_owned_by(def_id.expect_local()).value.hir_id;
     let mut short_circuit_branches = rustc_data_structures::fx::FxHashSet::default();
     for &block in runs {
@@ -723,7 +704,6 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         }
     }
 
-    let _ = column_name;
     ColumnsData {
         columns,
         column_info,

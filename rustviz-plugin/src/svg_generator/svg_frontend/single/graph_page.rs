@@ -127,7 +127,6 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
         panel.timelines.push_str(&ink);
         panel.ref_line.push_str(&rails);
     }
-    rs.col_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
@@ -151,7 +150,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
     // Where each point of the compiler's graph is on this column: on the dot
     // that stands for its instruction, else on the row's.
     let Some(p) = model else { return };
-    let sites = rs.site_dots.entry((index, DotColumn(p.place_ix, hash))).or_insert_with(|| ColumnDots { place: p.place_ix, at: BTreeMap::new(), acting: vec![] });
+    let sites = rs.site_dots.entry((index, DotColumn(p.place_ix, hash))).or_insert_with(|| ColumnDots { at: BTreeMap::new(), acting: vec![] });
     let (mut on, mut in_row): (BTreeMap<Location, Vec<_>>, BTreeMap<usize, Vec<_>>) = Default::default();
     for (dot, m) in d.dots.iter().zip(&c.dots) {
         for l in &m.on { on.entry(*l).or_default().push((dot, if m.does.contains(l) { 0u8 } else { 1 })); }

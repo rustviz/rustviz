@@ -1,60 +1,6 @@
 //! Occurrence facts needed before combining marks on a source row.
-use crate::facts::draw_model::Leg;
 use super::*;
-use rustc_middle::mir::{Location, RETURN_PLACE};
-
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct ReturnPath {
-    #[serde(skip)]
-    pub at: Location,
-    pub row: usize,
-    pub leg: Leg,
-    /// agg4: the path is the store's own sample's, not the block's next
-    /// sample's (`returns`' fallback). Only a path of its own qualifies a
-    /// return arrow's title; the fallback's leg can be a loop's exit, which
-    /// has no words ("On this control-flow path").
-    #[serde(skip)]
-    pub own: bool,
-}
-
-pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ReturnPath> {
-    let mut out = Vec::new();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
-        if data.is_cleanup { continue; }
-        for (i, statement) in data.statements.iter().enumerate() {
-            let StatementKind::Assign(a) = &statement.kind else { continue };
-            if a.0.as_local() != Some(RETURN_PLACE) { continue; }
-            let at = Location { block: bb, statement_index: i };
-            let Some(_) = super::super::call_relationships::return_arguments(tcx, body, Some(statement.source_info.span)) else { continue };
-            let own: Vec<_> = facts.legs.samples.iter().filter(|s| s.output == SegmentPoint::After(at)).collect();
-            // (agg4, TIED-UNRETURNED: a store into `_0` that touches no
-            // drawn place has no sample of its own, `_0 = &(*_4)` of a
-            // literal, or of a call's result `&self.s` as `&str`. Its path
-            // is that of the block's next sample after it: the same block
-            // runs on the same leg.)
-            let later = || facts.legs.samples.iter().filter(|s| match s.output {
-                SegmentPoint::Before(l) | SegmentPoint::After(l) => l.block == bb && l.statement_index > i,
-                SegmentPoint::Edge { from, .. } => from.block == bb,
-            }).min_by_key(|s| match s.output {
-                SegmentPoint::Before(l) => (l.statement_index, 0),
-                SegmentPoint::After(l) => (l.statement_index, 1),
-                SegmentPoint::Edge { from, .. } => (from.statement_index, 2),
-            }).into_iter().collect::<Vec<_>>();
-            let mine = !own.is_empty();
-            let samples = if mine { own } else { later() };
-            for sample in samples {
-                // Sample legs can be recorded from the inner arm out.
-                // State return paths in enclosing-branch order, retaining
-                // the recorded order for unrelated decisions.
-                let mut arms = sample.leg.clone();
-                arms.sort_by_key(|arm| tcx.hir_parent_id_iter(arm.branch)
-                    .filter(|id| sample.leg.iter().any(|a| a.branch == *id)).count());
-                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&arms),  own: mine });
-            }
-        }
-    }
-    out
-}
+use rustc_middle::mir::Location;
 
 /// Where a loan that ends on one path is borrowed again: a local interval
 /// of loan liveness can end before a join where another path's interval

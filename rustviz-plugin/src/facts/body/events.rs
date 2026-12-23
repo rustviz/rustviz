@@ -17,7 +17,6 @@ pub(super) struct EventsData<'tcx> {
     pub(super) synthetic_places: BTreeMap<PlaceId, Place<'tcx>>,
     pub(super) synthetic_locals: BTreeSet<Local>,
     pub(super) synthetic_cleanup: SyntheticCleanup,
-    pub(super) argument_drops: BTreeMap<Local, bool>,
     pub(super) terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     pub(super) terminal_points: BTreeMap<Span, BTreeSet<Location>>,
     pub(super) writes: BTreeMap<Span, Vec<AssignmentWrite>>,
@@ -25,7 +24,6 @@ pub(super) struct EventsData<'tcx> {
     pub(super) drop_flags: BTreeSet<Location>,
     pub(super) drop_part_flags: BTreeSet<(Location, String)>,
     pub(super) emptied_box_drops: BTreeSet<(Occurrence, String)>,
-    pub(super) temp_drop_inputs: BTreeMap<Location, Vec<(Location, bool)>>,
 }
 
 /// Immutable lookup tables prepared by Stage 6a and read by Stages 6b, 6c, and 6d.
@@ -33,8 +31,6 @@ struct EventLookups<'bwf, 'tcx> {
     definitions: BTreeMap<Local, Option<TempDefinition<'bwf, 'tcx>>>,
     vec_payloads: BTreeMap<Local, Option<&'bwf [Operand<'tcx>]>>,
     exposed: ExposedTemps,
-    live_storage: BTreeSet<Local>,
-    declared_storage: BTreeSet<Local>,
     storage_entries: Vec<Location>,
     folded: BTreeMap<Location, Vec<(Span, Location, bool, (BasicBlock, BasicBlock))>>,
     synthetic_places: BTreeMap<PlaceId, Place<'tcx>>,
@@ -52,7 +48,6 @@ struct EventsAccum {
     scope_ends: ScopeEnds,
     temps: BTreeMap<Local, TempInfo>,
     synthetic_cleanup: SyntheticCleanup,
-    argument_drops: BTreeMap<Local, bool>,
     terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     terminal_points: BTreeMap<Span, BTreeSet<Location>>,
     writes: BTreeMap<Span, Vec<AssignmentWrite>>,
@@ -60,11 +55,9 @@ struct EventsAccum {
     drop_flags: BTreeSet<Location>,
     drop_part_flags: BTreeSet<(Location, String)>,
     emptied_box_drops: BTreeSet<(Occurrence, String)>,
-    temp_drop_inputs: BTreeMap<Location, Vec<(Location, bool)>>,
 }
 
 impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
-
     /// Collects the element operand slice stored into a `vec!` staging buffer.
     fn vec_elements(&self, mut buffer: Place<'tcx>) -> Option<&'bwf [Operand<'tcx>]> {
         let definitions = &self.definitions;
@@ -162,14 +155,11 @@ impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
         let body = env.body;
         let rt_body = env.rt_body;
         let cx = env.cx;
-        let runs = env.runs;
         let executes = env.executes;
         let folded = &self.folded;
         let scope_site = |at: Location| env.scope_site(at);
         let runtime_locations = |loc: Location| env.runtime_locations(loc);
-        let executed_successors = |loc: Location| env.executed_successors(loc);
         let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
-        let _ = (runs, executed_successors, drop_route);
     let mut out = Vec::new();
     let exit = cx.rows.exit_site.get(&loc).copied();
     let shared = cx.rows.shared_exits.get(&loc).map(Vec::as_slice).unwrap_or_default();
@@ -244,14 +234,11 @@ fn record_residual<'bwf, 'tcx>(
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
     let staged_sources = |place: Place<'tcx>| lookups.staged_sources(env, place);
-    let _ = runtime_locations;
     let LookupResult::Exact(root) = rt_md.rev_lookup.find(place.as_ref()) else { return };
     let at: Vec<_> = runtime_locations(at).collect();
     if at.is_empty() { return; }
     let how = rest_how(rt, &at, after, root);
     residual_drops.push(ResidualDrop {
-          
-          
     });
     if !cx.is_user(place) {
         // Some arguments already own the moved operand when a later
@@ -260,8 +247,6 @@ fn record_residual<'bwf, 'tcx>(
         if how == DropHow::Drops {
             for (_, _) in staged_sources(place) {
                 residual_drops.push(ResidualDrop {
-                       
-                     
                 });
             }
         }
@@ -278,7 +263,7 @@ fn record_residual<'bwf, 'tcx>(
 
 }
 
-/// Stage 6b1: records scope-end facts (`scope_ends` and `argument_drops`) for `local` ending at `loc`.
+/// Stage 6b1: records scope-end facts (`scope_ends`) for `local` ending at `loc`.
 #[allow(clippy::too_many_arguments)]
 fn record_scope<'a, 'bwf, 'tcx>(
     env: &BodyEnv<'a, 'bwf, 'tcx>,
@@ -287,7 +272,6 @@ fn record_scope<'a, 'bwf, 'tcx>(
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     lookups: &EventLookups<'bwf, 'tcx>,
-    argument_drops: &mut BTreeMap<Local, bool>,
     scope_ends: &mut ScopeEnds,
     rt: &mut Flow<'_, '_, 'tcx>,
     local: Local,
@@ -310,21 +294,12 @@ fn record_scope<'a, 'bwf, 'tcx>(
     let private_scope_fields = &cols.private_scope_fields;
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
     let original_location = |loc: Location| env.original_location(loc);
-    let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
     let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.remaining(rt, at, after, top);
     let box_has_allocation = |ty: Ty<'tcx>| drop_ctx.box_has_allocation(ty);
     let scope_tests_flag = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, loc: Location, place: Place<'tcx>| drop_ctx.scope_tests_flag(rt, at, after, loc, place);
     let partial_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, drop_at: Option<Location>, top: MovePathIndex, early_exit: bool| drop_ctx.partial_drops(rt, at, after, drop_at, top, early_exit);
     let leg_entries = &lookups.leg_entries;
     if sites.is_empty() { return; }
-    if !storage && site.is_none() && !cx.names.locals.contains_key(&local)
-        && body.args_iter().any(|arg| arg == local)
-    {
-        if let LookupResult::Exact(root) = rt_md.rev_lookup.find(Place::from(local).as_ref()) {
-            let whole = rest_how(rt, sites, after, root) == DropHow::Drops;
-            argument_drops.entry(local).and_modify(|all| *all &= whole).or_insert(whole);
-        }
-    }
     // Test the executable copies of both the arm entry and the end.
     let legs = scope_legs(dom, &leg_entries, sites);
     let boundary = cx.r.line_hi(cx.r.span_of(loc));
@@ -484,7 +459,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     let cx = env.cx;
     let rt_body = env.rt_body;
     let switches = env.switches;
-    let checked = env.checked;
     let executes = env.executes;
     let exclusive_edges = &flags.exclusive_edges;
     let temp_holders = std::mem::take(&mut loans_data.temp_holders);
@@ -496,7 +470,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     let executed_successors = |loc: Location| env.executed_successors(loc);
     let issuance_path = |at: Location| env.issuance_path(exclusive_edges, at);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let _ = (checked, executes_at, executed_successors, issuance_path);
     let scope_partials: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let binding_sources = Vec::new();
     // Resolve staging locals through single definitions. A projected
@@ -547,22 +520,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     // A local ends its owned fields. An untracked field inherits its
     // ancestor's shallow init bit. Dropping a reference leaves its referent.
     let mut scope_ends = ScopeEnds::default();
-    if matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn)
-        && tcx.asyncness(def_id).is_async()
-    {
-        // The wrapper constructs the future before its first MIR edge.
-        // Pre-elaboration MIR can still contain a drop of the now-empty argument.
-        let entry = &body[Location::START.block];
-        scope_ends.future_arguments = entry.statements.iter().filter_map(|stmt| {
-            let StatementKind::Assign(assign) = &stmt.kind else { return None };
-            let Rvalue::Aggregate(kind, operands) = &assign.1 else { return None };
-            (assign.0.as_local() == Some(RETURN_PLACE) && matches!(**kind, AggregateKind::Coroutine(..)))
-                .then_some(operands)
-        }).flatten().filter_map(|operand| {
-            let Operand::Move(place) = operand else { return None };
-            place.as_local().filter(|local| body.args_iter().any(|arg| arg == *local))
-        }).collect();
-    }
     let tree = tcx.region_scope_tree(def_id.expect_local());
     #[expect(clippy::iter_over_hash_type, reason = "the one-to-one declaration map is inverted into a BTreeMap")]
     for (&id, &local) in &cx.names.bindings.declarations {
@@ -572,12 +529,10 @@ fn prepare_event_scan<'bwf, 'tcx>(
         }
     }
     let mut live_storage: BTreeSet<_> = body.args_iter().collect();
-    let mut declared_storage = BTreeSet::new();
     let mut storage_entries = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         for (statement_index, stmt) in data.statements.iter().enumerate() {
             if let StatementKind::StorageLive(local) = stmt.kind {
-                if checked.contains(&bb) { declared_storage.insert(local); }
                 if executes_at(bb) {
                     live_storage.insert(local);
                     if scope_ends.boundaries.contains_key(&local) {
@@ -585,19 +540,8 @@ fn prepare_event_scan<'bwf, 'tcx>(
                     }
                 }
             }
-            if let StatementKind::StorageDead(local) = stmt.kind {
-                if checked.contains(&bb) && !executes_at(bb)
-                    && scope_ends.boundaries.get(&local).is_some_and(|span| stmt.source_info.span.hi() == span.hi())
-                {
-                    scope_ends.unreached_boundaries.insert(local);
-                }
-            }
         }
     }
-    // After an unconditional transfer, rustc can retain a debug binding
-    // without emitting any storage statements for it in borrowck MIR.
-    scope_ends.unreachable.extend(scope_ends.boundaries.keys().copied()
-        .filter(|l| !live_storage.contains(l)).map(|l| (l, declared_storage.contains(&l))));
     let executing = executes.clone();
     let mut folded = folded_scope_exits(tcx, &rt_body, &switches, &executing, body);
     // A creation belongs to a branch when only that switch edge can reach
@@ -653,7 +597,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     }
 
     let _ = &mut rt;
-    let argument_drops = BTreeMap::<Local, bool>::new();
     // Arguments have no StorageDead. Return ends their storage.
     let no_glue_args: Vec<_> = body.args_iter().filter(|arg| cx.names.locals.contains_key(arg)
         && !ty_info(body.local_decls[*arg].ty).1).collect();
@@ -669,29 +612,10 @@ fn prepare_event_scan<'bwf, 'tcx>(
             replacement_sites.entry(store).or_default().push(body.terminator_loc(bb));
         }
     }
-    let write_column = |place: Place<'tcx>| {
-        cx.names.root(place).filter(|(_, skip, _)| column_projection(body, place, *skip))?;
-        let payload = if let Some(ProjectionElem::Deref) = place.projection.last() {
-            let prefix = &place.projection[..place.projection.len() - 1];
-            let owner = Place::from(place.local).project_deeper(prefix, tcx);
-            owner.ty(&body.local_decls, tcx).ty.is_box().then_some(owner)
-        } else {
-            None
-        };
-        Some(WriteColumn {
-            name: cx.name(payload.unwrap_or(place))?,
-            #[cfg(test)]
-            payload: payload.is_some(),
-        })
-    };
-
-    let _ = write_column;
     let lookups = EventLookups {
         definitions,
         vec_payloads,
         exposed,
-        live_storage,
-        declared_storage,
         storage_entries,
         folded,
         synthetic_places,
@@ -707,7 +631,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
         scope_ends,
         temps,
         synthetic_cleanup,
-        argument_drops,
         terminal_calls,
         terminal_points,
         writes,
@@ -715,7 +638,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
         drop_flags: BTreeSet::new(),
         drop_part_flags: BTreeSet::new(),
         emptied_box_drops: BTreeSet::new(),
-        temp_drop_inputs: BTreeMap::new(),
     };
     (lookups, accum)
 }
@@ -757,9 +679,7 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let published = &holders_data.published;
     let executes_at = |block| env.executes_at(block);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let executed_successors = |loc: Location| env.executed_successors(loc);
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
-    let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
     let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, place: Place<'tcx>, how: DropHow| drop_ctx.emptied_box(rt, at, after, place, how);
     let partial_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, drop_at: Option<Location>, top: MovePathIndex, early_exit: bool| drop_ctx.partial_drops(rt, at, after, drop_at, top, early_exit);
@@ -770,23 +690,18 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let evs = &mut loans_data.evs;
     let binding_loans = &mut loans_data.binding_loans;
     let replacement_sites = &lookups.replacement_sites;
-    let live_storage = &lookups.live_storage;
-    let declared_storage = &lookups.declared_storage;
-    let storage_entries = &lookups.storage_entries;
     let write_column = |place: Place<'tcx>| lookups.write_column(env, place);
     let boundary_inputs = |local, loc| lookups.boundary_inputs(env, local, loc);
     let EventsAccum {
         scope_partials,
         binding_sources,
         writes,
-        argument_drops,
         scope_ends,
         ..
     } = accum;
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_ends, rt, local, loc, sites, after, site, storage);
     };
-    let _ = (declared_storage, drop_route, live_storage, move_data, rt_body, rt_md, storage_entries, executes, table, published, projected_stores, executed_successors, held_by, held_by_place, rest_how, emptied_box, partial_drops);
     let data = &body.basic_blocks[loc.block];
     let statement = data.statements.get(loc.statement_index);
     if let Some((st, asg)) = statement.and_then(|st| match &st.kind {
@@ -1053,7 +968,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
 fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     env: &BodyEnv<'a, 'bwf, 'tcx>,
     cols: &ColumnsData<'tcx>,
-    pol_data: &PoloniusData<'tcx>,
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     drop_ctx: &DropCtx<'a, 'bwf, 'tcx>,
@@ -1089,7 +1003,6 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
         let EventsAccum {
             scope_ends,
             temps,
-            argument_drops,
             terminal_calls,
             terminal_points,
             drop_flags,
@@ -1097,7 +1010,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
             ..
         } = accum;
         let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-            record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+            record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_ends, rt, local, loc, sites, after, site, storage);
         };
     // The cleanup ladder is entered on an unwind edge, before a
     // call's return destination is initialized. A Drop which owns
@@ -1253,7 +1166,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     let _ = (&mut rt, storage, flow);
     if let Some((place, target, replace)) = drop_args {
         scan_row_drop_terminator(
-            env, cols, pol_data, source_slots, stores, drop_ctx, lookups,
+            env, cols, source_slots, stores, drop_ctx, lookups,
             loans_data, cursors, accum, loc, place, target, replace,
         );
     }
@@ -1265,7 +1178,6 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
 fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     env: &BodyEnv<'a, 'bwf, 'tcx>,
     cols: &ColumnsData<'tcx>,
-    pol_data: &PoloniusData<'tcx>,
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     drop_ctx: &DropCtx<'a, 'bwf, 'tcx>,
@@ -1297,7 +1209,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     let try_span = |at: Location| env.try_span(at);
     let residual_site = |at: Location| env.residual_site(at);
     let residual_runs = |call: Location| env.residual_runs(call);
-    let for_iter = |l: Local| pol_data.for_iter(l);
     let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.field_drops(rt, at, after, top);
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
     let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, place: Place<'tcx>, how: DropHow| drop_ctx.emptied_box(rt, at, after, place, how);
@@ -1314,20 +1225,17 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         scope_ends,
         temps,
         synthetic_cleanup,
-        argument_drops,
         drop_flags,
         drop_part_flags,
         emptied_box_drops,
-        temp_drop_inputs,
         ..
     } = accum;
-    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, _: Span, at: Location, after: bool| {
+    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, at: Location, after: bool| {
         record_residual(env, cols, drop_ctx, lookups, residual_drops, rt, place, at, after);
     };
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_ends, rt, local, loc, sites, after, site, storage);
     };
-    let _ = (typing_env, for_iter);
     let at_reassign = drops_at_reassign(*place, *target);
     let runtime = runtime_locations(loc).collect::<Vec<_>>();
     if runtime.is_empty() { return; }
@@ -1351,12 +1259,12 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         }
     }
     if !at_reassign {
-        if let Some((_, site)) = exit.and_then(residual_site).filter(|(call, _)| residual_runs(*call)) {
-            record_residual(&mut rt, *place, site, loc, false);
+        if exit.and_then(residual_site).is_some_and(|(call, _)| residual_runs(call)) {
+            record_residual(&mut rt, *place, loc, false);
         }
         for (_, at) in shared {
-            if let Some((_, site)) = residual_site(*at).filter(|(call, _)| residual_runs(*call)) {
-                record_residual(&mut rt, *place, site, *at, true);
+            if residual_site(*at).is_some_and(|(call, _)| residual_runs(call)) {
+                record_residual(&mut rt, *place, *at, true);
             }
         }
     }
@@ -1554,23 +1462,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
             _ => DropRoute::Normal,
         };
         let flag = tests_flag(loc, *place);
-        // (D58.4: after a merge, what each incoming path leaves
-        // the destructor to drop, for naming the paths it drops
-        // on where its statement goes on another row.)
-        if route == DropRoute::Normal && place.projection.is_empty() {
-            if let LookupResult::Exact(path) = rt.md.rev_lookup.find(place.as_ref()) {
-                let mir = rt.body;
-                let edges = temporaries::shared_cleanup_edges(mir, *place, loc,
-                    |from, to| executes.contains(&from) && real_successor_blocks(mir, from).contains(&to));
-                let mut legs: Vec<(Location, bool)> = edges.iter().map(|&(from, _)| {
-                    let left = temporaries::remainder(tcx, &mut rt, &[from], true, path, None);
-                    (original_location(from), left.value != TempValue::Empty)
-                }).collect();
-                legs.sort();
-                legs.dedup();
-                if !legs.is_empty() { temp_drop_inputs.insert(loc, legs); }
-            }
-        }
         for (sites, after, exit) in inputs {
             if let Some(event) = temporaries::drop_event(&cx, &mut rt, temp, loc, *place,
                 &sites, after, exit, route, flag, !at_reassign && !replace) {
@@ -1611,7 +1502,7 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
         if scan_row_statement_events(env, cols, pol_data, holders_data, &projected_stores, source_slots, stores, drop_ctx, &lookups, loans_data, cursors, &mut accum, loc) {
             continue;
         }
-        scan_row_terminator_events(env, cols, pol_data, source_slots, stores, drop_ctx, &lookups, loans_data, cursors, &mut accum, loc);
+        scan_row_terminator_events(env, cols, source_slots, stores, drop_ctx, &lookups, loans_data, cursors, &mut accum, loc);
     }
     let temps: Vec<_> = accum.temps.into_values().map(|mut t| {
         t.drop_lines.sort_unstable();
@@ -1620,14 +1511,12 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
     }).collect();
     EventsData {
         scope_partials: accum.scope_partials,
-        
         scope_ends: accum.scope_ends,
         storage_entries: lookups.storage_entries,
         temps,
         synthetic_places: lookups.synthetic_places,
         synthetic_locals: lookups.synthetic_locals,
         synthetic_cleanup: accum.synthetic_cleanup,
-        argument_drops: accum.argument_drops,
         terminal_calls: accum.terminal_calls,
         terminal_points: accum.terminal_points,
         writes: accum.writes,
@@ -1635,6 +1524,5 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
         drop_flags: accum.drop_flags,
         drop_part_flags: accum.drop_part_flags,
         emptied_box_drops: accum.emptied_box_drops,
-        temp_drop_inputs: accum.temp_drop_inputs,
     }
 }

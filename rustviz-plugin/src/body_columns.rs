@@ -2,7 +2,7 @@
 //!
 //! Builds every body's drawn columns (`Owner`, `Struct`, `StaticRef`, `MutRef`),
 //! temporary columns, static columns, function/macro/operator RAP hashes,
-//! `approx_notes::ColumnLookup`, and let-chain `binding_columns` directly from
+//! and let-chain `binding_columns` directly from
 //! `BodyFacts`, `BodyModel`, MIR, and HIR — without `ExprVisitor`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -96,7 +96,7 @@ impl DrawingColumns {
     }
 }
 
-/// Per-body column index used by `single_body`, `approx_notes`, and
+/// Per-body column index used by `single_body` and
 /// `annotated_source_gen`.
 pub struct BodyColumnIndex {
     /// Column name -> hash (non-fn columns in this body).
@@ -115,9 +115,6 @@ pub struct BodyColumnIndex {
     pub declarations: HashMap<HirId, Local>,
     /// Column hashes that are struct groups or struct members.
     pub struct_or_member: HashSet<u64>,
-    /// Skipped locals `(local, col_name, is_mut)` kept in case a non-skipped
-    /// statement draws an arrow referencing them (e.g. `match n { x => ... }`).
-    pub skipped_locals: Vec<(Local, String, bool)>,
     /// Number of `(temporary ...)` columns already registered in this body
     /// (shared between `register_body` for `for`-loop iterators and `finish_body`).
     pub temp_counter: usize,
@@ -178,11 +175,6 @@ pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -
     let env = typing_env(tcx, owner);
     let ty = tcx.erase_and_anonymize_regions(ty);
     !tcx.type_is_copy_modulo_regions(env, ty) && !ty.needs_drop(tcx, env)
-}
-
-fn conditional_payload<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
-    let t = crate::facts::semantics::ValueType::of(tcx, typing_env(tcx, owner), ty);
-    t.needs_drop && !t.resource
 }
 
 fn ty_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
@@ -275,8 +267,6 @@ struct DeclOrderCollector<'a, 'tcx> {
     deferred_uninit_order: Vec<HirId>,
     /// Statics referenced in source order: `(def_id, written_name)`.
     statics: Vec<(DefId, String)>,
-    /// If-let / while-let chains for `binding_columns`.
-    let_chains: Vec<&'tcx Expr<'tcx>>,
     in_skipped_stmt: bool,
     in_let_pat: bool,
     defer_pat: bool,
@@ -401,11 +391,6 @@ impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
             self.visit_expr(lhs);
             return;
         }
-        if let ExprKind::If(cond, ..) = expr.kind {
-            if is_let_chain_expr(cond) {
-                self.let_chains.push(cond);
-            }
-        }
         if let ExprKind::Path(QPath::Resolved(_, p)) = expr.kind {
             if !expr.span.from_expansion() {
                 if let Some(def_id) = static_of_path(p) {
@@ -469,7 +454,6 @@ pub fn register_body<'tcx>(
         skip_raps: HashSet::new(),
         declarations: facts.bindings.declarations.clone(),
         struct_or_member: HashSet::new(),
-        skipped_locals: Vec::new(),
         temp_counter: 0,
     };
 
@@ -481,7 +465,6 @@ pub fn register_body<'tcx>(
         deferred_uninit: HashMap::new(),
         deferred_uninit_order: Vec::new(),
         statics: Vec::new(),
-        let_chains: Vec::new(),
         in_skipped_stmt: false,
         in_let_pat: false,
         defer_pat: false,
@@ -520,17 +503,13 @@ pub fn register_body<'tcx>(
     }
 
     // Record skipped column names from `// rustviz: skip` statements.
-    for &(hir_id, pat_mut, skipped, _) in &collector.bindings {
+    for &(hir_id, _, skipped, _) in &collector.bindings {
         if skipped {
             let local_opt = facts.bindings.declarations.get(&hir_id).copied();
             let name = local_opt
                 .and_then(|l| facts.bindings.locals.get(&l).cloned())
                 .unwrap_or_else(|| bindings.binding_name(&tcx, hir_id));
             idx.skip_raps.insert(name.clone());
-            if let Some(local) = local_opt {
-                let is_mut = pat_mut || mir_body.local_decls[local].mutability.is_mut();
-                idx.skipped_locals.push((local, name, is_mut));
-            }
         }
     }
 
@@ -591,11 +570,6 @@ pub fn register_body<'tcx>(
                                     hash: h_param,
                                     is_mut,
                                     is_copy: false,
-                                    is_plain_value: ty_is_plain(tcx, pointee, owner_id),
-                                    conditional_payload: conditional_payload(tcx, pointee, owner_id),
-                                    
-                                    
-                                    
                                     ..Default::default()
                                 };
                                 let rap = ResourceAccessPoint::Owner(owner);
@@ -807,7 +781,6 @@ pub fn register_body<'tcx>(
         *rap_hash_num += 1;
         let ty = tcx.type_of(def).instantiate_identity().skip_norm_wip();
         let is_copy = ty_is_copy(tcx, ty, owner_id);
-        let is_plain_value = ty_is_plain(tcx, ty, owner_id);
         let is_mut = matches!(tcx.static_mutability(def), Some(Mutability::Mut));
         let rap = ResourceAccessPoint::Owner(Owner {
             local: None,
@@ -815,13 +788,8 @@ pub fn register_body<'tcx>(
             hash,
             is_mut,
             is_copy,
-            is_plain_value,
-            conditional_payload: conditional_payload(tcx, ty, owner_id),
             is_static: true,
             static_def: Some(def),
-            
-            
-            
             ..Default::default()
         });
         drawing.timelines.insert(hash, Timeline { resource_access_point: rap });
@@ -887,7 +855,7 @@ fn register_local_column<'tcx>(
     if existing_hash.is_some() {
         // Shared column (multiple MIR locals sharing one column name in disjoint
         // scopes): clear single-local identity fields on the existing RAP so
-        // `titles.rs` matches cells from every local sharing this column.
+        // it matches cells from every local sharing this column.
         if let Some(tl) = drawing.timelines.get_mut(&hash) {
             match &mut tl.resource_access_point {
                 ResourceAccessPoint::Owner(o) => {
@@ -928,7 +896,6 @@ fn register_local_column<'tcx>(
     let rap = if let TyKind::Ref(_, _, m) = ty.kind() {
         let pointee_copy = crate::expr_visitor_utils::ref_pointee_is_copy(tcx, ty, owner_id);
         let binding = RefBinding {
-            scope_owner: None,
             local: Some(local),
         };
         if m.is_mut() {
@@ -954,7 +921,6 @@ fn register_local_column<'tcx>(
         let is_box = box_inner.is_some();
         let (_, _) = ty_union_info(tcx, ty);
         let parent_copy = !is_box && ty_is_copy(tcx, ty, owner_id);
-        let parent_plain = !is_box && ty_is_plain(tcx, ty, owner_id);
         idx.struct_or_member.insert(hash);
         ResourceAccessPoint::Struct(Struct {
             local: Some(local),
@@ -964,39 +930,16 @@ fn register_local_column<'tcx>(
             is_mut,
             is_member: false,
             is_copy: parent_copy,
-            is_plain_value: parent_plain,
-            conditional_payload: conditional_payload(tcx, ty, owner_id),
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
         })
     } else {
         let (_, _) = ty_union_info(tcx, ty);
         let is_copy = ty_is_copy(tcx, ty, owner_id);
-        let is_plain_value = ty_is_plain(tcx, ty, owner_id);
         ResourceAccessPoint::Owner(Owner {
             local: Some(local),
             name: name.to_owned(),
             hash,
             is_mut,
             is_copy,
-            is_plain_value,
-            conditional_payload: conditional_payload(tcx, ty, owner_id),
-            
-            
-            
-            
-            
-            
-            
-            
             ..Default::default()
         })
     };
@@ -1156,11 +1099,9 @@ fn register_member_columns<'tcx>(
                         s.is_mut |= is_mut;
                     }
                     ResourceAccessPoint::StaticRef(r) => {
-                        r.binding.scope_owner = None;
                         r.is_mut |= is_mut;
                     }
                     ResourceAccessPoint::MutRef(r) => {
-                        r.binding.scope_owner = None;
                         r.is_mut |= is_mut;
                     }
                     _ => {}
@@ -1179,7 +1120,6 @@ fn register_member_columns<'tcx>(
             let pointee_copy =
                 crate::expr_visitor_utils::ref_pointee_is_copy(tcx, field_ty, owner_id);
             let binding = RefBinding {
-                scope_owner: Some(root_local),
                 local: None,
             };
             if m.is_mut() {
@@ -1204,7 +1144,6 @@ fn register_member_columns<'tcx>(
         } else {
             let (_, _) = ty_union_info(tcx, field_ty);
             let field_copy = ty_is_copy(tcx, field_ty, owner_id);
-            let field_plain = ty_is_plain(tcx, field_ty, owner_id);
             ResourceAccessPoint::Struct(Struct {
                 local: Some(root_local),
                 name: field_name.clone(),
@@ -1213,18 +1152,6 @@ fn register_member_columns<'tcx>(
                 is_mut,
                 is_member: true,
                 is_copy: field_copy,
-                is_plain_value: field_plain,
-                conditional_payload: conditional_payload(tcx, field_ty, owner_id),
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
             })
         };
 
@@ -1282,7 +1209,6 @@ fn register_temp_member_columns<'tcx>(
             let pointee_copy =
                 crate::expr_visitor_utils::ref_pointee_is_copy(tcx, field_ty, owner_id);
             let binding = RefBinding {
-                scope_owner: Some(parent_place.local),
                 local: None,
             };
             if m.is_mut() {
@@ -1314,18 +1240,6 @@ fn register_temp_member_columns<'tcx>(
                 is_mut: false,
                 is_member: true,
                 is_copy: ty_is_copy(tcx, field_ty, owner_id),
-                is_plain_value: ty_is_plain(tcx, field_ty, owner_id),
-                conditional_payload: conditional_payload(tcx, field_ty, owner_id),
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
             })
         };
         drawing
@@ -1399,18 +1313,6 @@ fn register_temp_column<'tcx>(
             is_mut,
             is_member: false,
             is_copy: ty_is_copy(tcx, ty, owner_id),
-            is_plain_value: ty_is_plain(tcx, ty, owner_id),
-            conditional_payload: conditional_payload(tcx, ty, owner_id),
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
         })
     } else {
         ResourceAccessPoint::Owner(Owner {
@@ -1419,15 +1321,6 @@ fn register_temp_column<'tcx>(
             hash,
             is_mut,
             is_copy: ty_is_copy(tcx, ty, owner_id),
-            is_plain_value: ty_is_plain(tcx, ty, owner_id),
-            conditional_payload: conditional_payload(tcx, ty, owner_id),
-            
-            
-            
-            
-            
-            
-            
             ..Default::default()
         })
     };
@@ -1858,25 +1751,16 @@ fn register_model_call_raps<'tcx>(
         let hash = drawing.get_or_alloc_fn_hash(key, rap_hash_num);
         let rc = single_body.model.rc_calls.get(&at).copied();
         let rap = ResourceAccessPoint::Function(Function {
-            call_kind: Some(info.kind),
             mir_result: false,
             mir_constructor: info.kind == CallKind::Constructor,
             operator: info.operator,
             call_receiver: None,
-            receiver_has_empty_args: false,
             inline_closure: false,
-            callable_result: false,
-            result_path: Vec::new(),
-            result_is_resource: false,
-            result_try: None,
             name: name.clone(),
             hash,
             rc_call: rc,
-            cast_to: None,
-            inside: None,
             written: None,
             operator_phrase: None,
-            chained_method: false,
         });
         if info.is_macro {
             if let Some(mdef) = info.macro_def {

@@ -466,7 +466,7 @@ pub(crate) struct Flow<'a, 'tcx> {
 const MAX_VALUE_DEPTH: usize = 256;
 
 /// Normal control-flow successors. Keep every switch target.
-pub(crate) fn runtime_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
+pub(crate) fn runtime_successors<'tcx>(body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
     super::graph::View::RuntimeNormal.successors(body, block)
 }
 
@@ -514,7 +514,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let successors = |block: BasicBlock| -> Vec<BasicBlock> {
             match blocks {
                 Some(set) => super::rows::real_successor_blocks(body, block).into_iter().filter(|b| set.contains(b)).collect(),
-                None => runtime_successors(tcx, body, block),
+                None => runtime_successors(body, block),
             }
         };
         let mut queue = vec![rustc_middle::mir::START_BLOCK];
@@ -707,7 +707,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             P::Before(at) => self.state_before(at, place.local)?,
             P::After(at) if at.statement_index < self.body.basic_blocks[at.block].statements.len() =>
                 self.state_before(Location { block: at.block, statement_index: at.statement_index + 1 }, place.local)?,
-            P::After(at) => match runtime_successors(self.tcx, self.body, at.block)[..] {
+            P::After(at) => match runtime_successors(self.body, at.block)[..] {
                 [next] => self.state_on_edge(at.block, next, place.local)?,
                 _ => return Err(Unknown::NoDefinition),
             },
@@ -986,51 +986,6 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     pub(crate) fn reference_targets(&self, place: Place<'tcx>, at: Location,
         calls: &super::call_relationships::CallRelationships) -> ReferenceTargets<'tcx> {
         self.reference_targets_inner(place, at, calls, &mut Walk::default())
-    }
-
-    /// Reference-valued components of a product or enum, selected by typed
-    /// MIR projections. Opaque library storage (including PhantomData) is not
-    /// a collection of reference values merely because its type has a region.
-    /// None for a value with more than `MAX_SLOTS` of them (`reference_slots`).
-    pub(crate) fn reference_components(&self, place: Place<'tcx>, at: Location,
-        calls: &super::call_relationships::CallRelationships) -> Vec<(Place<'tcx>, ReferenceTargets<'tcx>)> {
-        use rustc_middle::ty::TyKind;
-        let mut work = vec![place];
-        let mut references = Vec::new();
-        let mut holds = super::direct_holders::HoldsReference::default();
-        while let Some(p) = work.pop() {
-            let ty = p.ty(self.body, self.tcx).ty;
-            if !holds.any(self.tcx, self.body, ty) { continue; }
-            match *ty.kind() {
-                TyKind::Ref(..) if references.len() == super::direct_holders::MAX_SLOTS => return Vec::new(),
-                TyKind::Ref(..) => references.push(p),
-                TyKind::Tuple(fields) => for (i, ty) in fields.iter().enumerate() {
-                    work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
-                },
-                TyKind::Closure(_, args) => for (i, ty) in args.as_closure().upvar_tys().iter().enumerate() {
-                    work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
-                },
-                TyKind::Adt(def, args) if def.did().is_local()
-                    || self.tcx.is_diagnostic_item(rustc_span::sym::Option, def.did())
-                    || self.tcx.is_diagnostic_item(rustc_span::sym::Result, def.did()) => {
-                    if def.is_union() { continue; }
-                    for (v, variant) in def.variants().iter_enumerated() {
-                        let base = if def.is_enum() { p.project_deeper(&[ProjectionElem::Downcast(Some(variant.name), v)], self.tcx) } else { p };
-                        for (i, field) in variant.fields.iter_enumerated() {
-                            work.push(base.project_deeper(&[ProjectionElem::Field(i, crate::facts::type_parts::field_ty(self.tcx, self.body, field, args))], self.tcx));
-                        }
-                    }
-                }
-                TyKind::Array(_, size) => if let Some(n) = size.try_to_target_usize(self.tcx)
-                    .filter(|n| *n <= super::schema::MAX_NAMED_ARRAY_LEN as u64) {
-                    for offset in 0..n {
-                        work.push(p.project_deeper(&[ProjectionElem::ConstantIndex { offset, min_length: n, from_end: false }], self.tcx));
-                    }
-                },
-                _ => {}
-            }
-        }
-        references.into_iter().map(|p| (p, self.reference_targets(p, at, calls))).collect()
     }
 
     fn reference_targets_inner(&self, place: Place<'tcx>, at: Location,
