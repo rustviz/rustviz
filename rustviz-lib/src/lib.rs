@@ -441,6 +441,7 @@ pub struct Rustviz {
     timeline_panel: String,
     height: i32,
     facts: Option<serde_json::Value>,
+    claims: Option<serde_json::Value>,
     warnings: Vec<String>,
     notes: Vec<String>,
 }
@@ -517,6 +518,13 @@ impl Rustviz {
     /// that nobody looks for the missing part.
     pub fn notes(&self) -> &[String] {
         &self.notes
+    }
+
+    /// What each mark of the timeline says, as data: a map from its
+    /// `data-rv-id` to its sentences (kind, places, lines, condition). Only
+    /// with `RV_CLAIMS=1` in the environment; for tests and checks.
+    pub fn claims(&self) -> Option<&serde_json::Value> {
+        self.claims.as_ref()
     }
 }
 
@@ -813,6 +821,8 @@ struct PluginOutput {
     #[serde(default)]
     facts: Option<serde_json::Value>,
     #[serde(default)]
+    claims: Option<serde_json::Value>,
+    #[serde(default)]
     warnings: Vec<String>,
     #[serde(default)]
     notes: Vec<String>,
@@ -838,6 +848,7 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         timeline_panel: out.timeline_panel,
         height: out.height,
         facts: out.facts,
+        claims: out.claims,
         warnings: out.warnings,
         notes: out.notes,
     })

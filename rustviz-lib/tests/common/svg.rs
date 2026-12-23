@@ -128,7 +128,8 @@ pub fn rv_problems(svg: &str) -> Vec<String> {
         let needs: &[&str] = match kind {
             "header" => &["data-rv-var"],
             "code_line" => &["data-rv-line"],
-            "dot" | "call" | "fn" | "arrow" => &["data-rv-var", "data-rv-line", "data-rv-event"],
+            // (A dot without an event stands where only the line changes.)
+            "call" | "fn" | "arrow" => &["data-rv-var", "data-rv-line", "data-rv-event"],
             "line" | "branch_line" | "bracket" => &["data-rv-var", "data-rv-line", "data-rv-state"],
             _ => &["data-rv-var", "data-rv-line"],
         };

@@ -610,6 +610,13 @@ pub(crate) struct Texts {
     pub too_many: usize,
 }
 
+impl Texts {
+    /// The claims of each element that has any, by its id on the page.
+    pub(crate) fn as_data(&self, marks: &Marks) -> serde_json::Value {
+        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), serde_json::to_value(&self.claims[*n]).unwrap_or_default())).collect::<serde_json::Map<_, _>>().into()
+    }
+}
+
 /// Every mark's text. The only way in: whoever draws a page hands over its
 /// marks, the functions it shows (`bodies`), the facts of the crate, and the
 /// line numbers the page prints (`rows`; without them no line is named).

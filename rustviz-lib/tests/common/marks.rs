@@ -253,7 +253,7 @@ impl Mark {
 /// hover polygon: its paint is in its parts (`<id>/line`, `/side1`, `/side2`)
 /// or, once it was repainted, in lines without an id right after it.
 fn painted<'a, 'i>(n: roxmltree::Node<'a, 'i>, by_id: &std::collections::HashMap<&str, roxmltree::Node<'a, 'i>>) -> Vec<roxmltree::Node<'a, 'i>> {
-    let seen = |d: &roxmltree::Node| d.has_tag_name("line") && !d.attribute("style").is_some_and(|s| s.contains("stroke:transparent"));
+    let seen = |d: &roxmltree::Node| (d.has_tag_name("line") || d.has_tag_name("polyline")) && !d.attribute("style").is_some_and(|s| s.replace(' ', "").contains("stroke:transparent"));
     let mut out: Vec<_> = n.descendants().filter(seen).collect();
     if n.has_tag_name("polygon") {
         let id = n.attribute("data-rv-id").unwrap_or("");
@@ -540,7 +540,12 @@ pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
     if !exact.is_empty() || !dashed || kind.is_none() {
         return Some(exact);
     }
-    Some(all.into_iter().filter(|m| want(m, false)).collect())
+    let covering: Vec<Mark> = all.iter().filter(|m| want(m, false)).cloned().collect();
+    if !covering.is_empty() { return Some(covering); }
+    // A line has a piece from each mark on it to the next: those in the stretch.
+    let end = to_line.unwrap_or(from + 1);
+    Some(all.into_iter().filter(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.label == var && m.line < end && from < m.line_end
+        && kind == Some(Kind::Stroke) && state.as_ref().is_none_or(|s| m.state.as_deref() == Some(s.as_str()))).collect())
 }
 
 /// Whether the figure is the single-source renderer's (it writes

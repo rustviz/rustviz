@@ -22,7 +22,7 @@ The plugin only writes these attributes. It records and sends nothing.
 |---|---|---|
 | `data-rv-id` | every element below | The element's id. Unique within one figure (one timeline panel, or one code panel). See [Ids](#ids). |
 | `data-rv-kind` | every element | One of the [kinds](#kinds). |
-| `data-rv-event` | `dot`, `call`, `fn`, `arrow` | The ownership events drawn there, space-separated, in the order they happen. See [Events](#events). |
+| `data-rv-event` | `dot`, `call`, `fn`, `arrow` | The ownership events drawn there, space-separated, in the order they happen. See [Events](#events). A `dot` without it stands where nothing happens to the variable and only its line changes: paths meet or part, or the line starts, ends or shows something else. |
 | `data-rv-state` | `line`, `branch_line`, `bracket` | The column's state over those rows. See [States](#states). |
 | `data-rv-var` | all but `code_line` | The column identity. Usually its displayed name (`s`, `s₂`, `p.x`, `String::from`); same-label columns anywhere in a figure append `@b<body>_p<index>`, ordered by compiler body and places. Fields extend their compiler-selected parent identity (for example, `p@b3_p0.field`); labels remain separate metadata. For an arrow or `fn`, the column it starts at. |
 | `data-rv-to` | `arrow`, `fn` | The column an arrow points to. `caller` for a value returned to the function's caller. |
