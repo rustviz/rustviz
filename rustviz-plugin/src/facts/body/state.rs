@@ -628,6 +628,13 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
     let checked_causes = flow.row_causes(exits, after);
     let real_causes = rt.row_causes(rt_exits, after);
     for (mpi, place, name) in columns {
+        // A variable is a column from its declaration (`let r;`: storage
+        // live, no value yet) to its scope's end.
+        // Out of its scope (its storage dead): no column, whatever its
+        // fields' history says.
+        if !declared(place.local) {
+            continue;
+        }
         let s = flow.state(exits, after, *mpi);
         let rt_mpi = match rt_md.rev_lookup.find(place.as_ref()) {
             LookupResult::Exact(rm) if !rt_exits.is_empty() => Some(rm),
@@ -665,13 +672,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                 rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state(exits, after, *m).history() == Init::Unassigned
             })
         };
-        // A variable is a column from its declaration (`let r;`: storage
-        // live, no value yet) to its scope's end.
-        // Out of its scope (its storage dead): no column, whatever its
-        // fields' history says.
-        if !declared(place.local) {
-            continue;
-        }
         if !rt_exits.is_empty() && place.ty(&body.local_decls, tcx).ty.needs_drop(tcx, typing_env) {
             if let Some((all, unwind)) = next_assignment(*place, rt_exits, after) {
                 st.reassigned.insert(name.clone(), all);
