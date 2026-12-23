@@ -18,9 +18,6 @@ struct SvgData {
     tl_id: String,
     tl_width: i32,
     height: i32,
-    /// Attributes for the timeline's root `<svg>` that draw nothing
-    /// (`rv_attrs::fact_boundaries_attr`).
-    tl_rv: String,
 }
 
 /// Empty space kept below the last code line's text baseline, in px.
@@ -322,27 +319,6 @@ pub(crate) fn render_svg(
         rv_attrs::finalize(&timeline_panel_string, &ctx.drawing, visualization_data.rows.as_ref(), &page);
     ctx.marks = marks;
     if let Some(rows) = &visualization_data.rows { rv_attrs::code_marks(&ctx.code, rows, &page, &mut ctx.marks); }
-    let mut tl_rv = String::new();
-    let unreachable = visualization_data
-        .state_table
-        .unreachable_rows()
-        .filter_map(|((line, col), row)| {
-            let line = visible_lines.binary_search(&line).ok()? + 1;
-            let row = visible_lines.binary_search(&row).ok()? + 1;
-            Some(format!("{line}:{col}:{row}"))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !unreachable.is_empty() {
-        tl_rv.push_str(&format!(" data-rv-unreachable-rows=\"{unreachable}\""));
-    }
-    // S5e: what the drawing left out on purpose, for the contract check
-    // (`RV3_CONTRACT=1` only: nothing is declared otherwise).
-    let unplaced = std::mem::take(&mut ctx.unplaced);
-    if !unplaced.is_empty() {
-        tl_rv.push_str(&format!(" data-rv-unplaced=\"{}\"", unplaced.join(" ")));
-    }
-
     let code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
     let mut svg_data = SvgData {
         visualization_name: "vis".to_owned(),
@@ -356,7 +332,6 @@ pub(crate) fn render_svg(
         height: ((num_lines + 1) * LINE_SPACE as i32 + BOTTOM_MARGIN
             - (OLD_FIRST_ROW_Y - FIRST_ROW_Y) as i32)
             .max(min_height),
-        tl_rv,
     };
 
     let final_code_svg_content = handlebars.render("code_svg_template", &svg_data).unwrap();
@@ -371,11 +346,6 @@ pub(crate) fn render_svg(
     // SVG element is built.
     use crate::expr_visitor_utils::display_text;
     let timeline = display_text(&final_timeline_svg_content);
-    // S5d: the per-mark contract records, from the marks of the final SVG
-    // (`RV3_CONTRACT=1` only).
-    let bodies = std::rc::Rc::clone(&ctx.bodies);
-    ctx.contract.marks_from_svg(&timeline, visualization_data, &bodies);
-    // geo7c: the cell checks, against the strokes the final SVG draws.
     (
         display_text(&final_code_svg_content),
         timeline,

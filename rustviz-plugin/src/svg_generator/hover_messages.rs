@@ -1,4 +1,4 @@
-use crate::svg_generator::data::{InteriorAccess, ResourceAccessPoint, IF_LET_ARM};
+use crate::svg_generator::data::{InteriorAccess, ResourceAccessPoint};
 use crate::svg_generator::data::{AltRuntime, ArgTie, RcCall, RcDrop, TryMove, ViaCarrier};
 use crate::svg_generator::data::{DeepPlace, Function, LoopHead, ImplicitRef, ResourceTy, StoredIn, rc_call_of, returned_closure};
 
@@ -264,22 +264,6 @@ fn callable_result_at(receiver: &str, f: &Function, path: &[crate::facts::value_
 /* The Event dot is the source of an arrow, we typically follow the following format: 
    ... to <Resource Owner 1>
  */
-
-// 1   0
-//     |
-// o<--*   the star event
-// |   |
-// Only Copy types are copied, so this always says "value" (#274); a
-// `&T` being copied has its own message (event_dot_ref_copied).
-pub fn event_dot_copy_to(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0}'s value is copied",
-        my_name_fmt
-    )
-}
 
 // def fn(p):
 //  p
@@ -882,32 +866,6 @@ pub fn fn_dot_shared_ref_interior_mut(fn_name: &String, my_name: &String, access
 
 /* State messages: shows up on the vertical lines for every value/reference */
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArmKind { Conditional, Match }
-
-/// How the tooltips name an arm: "if" / "else" / "if let" for an `if`,
-/// the pattern for a `match` arm. `label` is the arm's label (see
-/// `BranchType`).
-fn arm_name_html(label: &str, kind: ArmKind) -> String {
-    if kind == ArmKind::Match { return styled_name_html(label); }
-    let name = match label {
-        "If" => "if".to_owned(),
-        "Else" => "else".to_owned(),
-        l if l == IF_LET_ARM => "if let".to_owned(),
-        l => l.to_owned(),
-    };
-    styled_name_html(&name)
-}
-
-/// A dashed arm stretch that has no other arm's code to underline.
-pub(crate) fn state_inactive_arm_unlit(label: &str, kind: ArmKind) -> String {
-    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("This segment is for the path where {case}."); }
-    if kind == ArmKind::Match && matches!(label, "If" | "Else" | IF_LET_ARM) {
-        return format!("This segment is for the {} arm.", arm_name_html(label, kind));
-    }
-    format!("This segment is for the {} branch.", arm_name_html(label, kind))
-}
-
 fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
     let mut out = String::new();
     for part in no_else_parts(labels) {
@@ -1395,14 +1353,6 @@ pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &
         (true, false) => format!("Copy from {} to the caller", styled_fn),
         _ => format!("Move from {} to the caller", styled_fn),
     }
-}
-
-/// D19: the borrower an operator's call is, in the student's words: the
-/// expression as written (`a == b`, `v[i]`, `*r`), never the trait's
-/// method (`eq`, `index`, `deref`). With no expression written (a deref
-/// coercion), the operation alone.
-pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
-    operator_borrower_phrase(method, expression).to_plain()
 }
 
 pub(crate) fn operator_borrower_phrase(method: &str, expression: Option<&str>) -> crate::facts::place_wording::PlacePhrase {

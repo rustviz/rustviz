@@ -83,7 +83,6 @@ enum Destination {
 #[derive(Clone, Debug)]
 pub(crate) struct Read {
     pub site: Site,
-    pub exact: bool,
     pub effect: OperandEffect,
 }
 
@@ -608,7 +607,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
     /// indirect `destination` at `at` as a `ReferenceWrite`, resolving its
     /// referent via `self.flow` and checking drop/update semantics.
     fn reference_write(&self, destination: Place<'tcx>, at: Location) -> Option<ReferenceWrite> {
-        let tcx = self.tcx;
         let body = self.body;
         let written = self.source(destination, at)?;
         if written.raw_pointer { return None; }
@@ -617,17 +615,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
-        // Syntax supplies only assignment-vs-update wording. The written
-        // place, reference, row and old-value drop all come from MIR.
-        let id = body.location_to_hir_id(at);
-        let update = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
-            let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
-            match expr.kind {
-                rustc_hir::ExprKind::AssignOp(..) => Some(true),
-                rustc_hir::ExprKind::Assign(..) | rustc_hir::ExprKind::Closure(..) => Some(false),
-                _ => None,
-            }
-        }).unwrap_or(false);
         let mut inputs = BTreeSet::from([at]);
         let mut input_at = at;
         while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {
@@ -679,7 +666,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             Operand::Move(_) => OperandEffect::Move(src),
             _ => return None,
         };
-        Some(Read { site: self.site(at, operand), exact: true, effect })
+        Some(Read { site: self.site(at, operand), effect })
     }
 
     /// Stage 3 of `value_flow::collect`: scans statements and call terminators in
@@ -742,7 +729,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                             let of_ref_slot = source.is_ref && source.through.is_none();
                             let mutable = matches!(kind, BorrowKind::Mut { .. });
                             let effect = OperandEffect::Borrow { source, mutable, of_ref_slot };
-                            staged.push((Read { site: self.site(at, 0), exact: true, effect }, vec![target]));
+                            staged.push((Read { site: self.site(at, 0), effect }, vec![target]));
                         }
                     }
                     Rvalue::Aggregate(kind, ops) => {

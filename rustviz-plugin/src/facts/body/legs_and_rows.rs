@@ -41,7 +41,6 @@ pub(super) struct RowsAndDead {
     pub(super) run_lines: BTreeSet<usize>,
     pub(super) dead_blocks: BTreeSet<BasicBlock>,
     pub(super) dead_lines: BTreeSet<usize>,
-    pub(super) dead_regions: Vec<crate::facts::notes::DeadRegion>,
     pub(super) let_else_stores: Vec<crate::facts::notes::LetElseStore>,
     pub(super) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
     pub(super) effect_sites: BTreeMap<Span, Vec<(BasicBlock, bool)>>,
@@ -50,9 +49,7 @@ pub(super) struct RowsAndDead {
 
 /// Final computed fields from Stage 8f ready for `BodyFacts` assembly in `body_facts`.
 pub(super) struct FinalBodyExtras {
-    pub(super) function_body_start: Option<(usize, usize)>,
     pub(super) value_flow: crate::facts::value_flow::ValueFlow,
-    pub(super) leg_census: Option<crate::facts::legs::Census>,
     pub(super) constant_ref_holders: BTreeSet<PlaceId>,
 }
 
@@ -840,7 +837,6 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         run_lines,
         dead_blocks,
         dead_lines,
-        dead_regions,
         
         
         let_else_stores,
@@ -1711,7 +1707,7 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
     let continuation_row = span.contains(source).then(|| {
         tcx.row_of(source).0
     });
-    joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, checked_only, changes, assignments, });
+    joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, changes, assignments, });
 
 }
 
@@ -2171,16 +2167,13 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     holders_data: &mut HoldersData<'tcx>,
     events_data: &mut EventsData<'tcx>,
     lookups: &super::state::StateLookups<'a, 'tcx>,
-    arms: &ArmsAndLegs<'tcx>,
     rows_dead: &mut RowsAndDead,
     loops: &rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, LoopState>,
-    joins: &rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, Join>,
     inscope: &mut ResultsCursor<'bwf, 'tcx, Borrows<'bwf, 'tcx>>,
 ) -> FinalBodyExtras {
     let tcx = env.tcx;
     let bwf = env.bwf;
     let body = env.body;
-    let def_id = env.def_id;
     let typing_env = env.typing_env;
     let cx = env.cx;
     let runs = env.runs;
@@ -2209,7 +2202,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     let terminal_points = std::mem::take(&mut events_data.terminal_points);
     let item_moves = &lookups.item_moves;
     let synthetic_lenders = &lookups.synthetic_lenders;
-    let legs = &arms.legs;
     let out_rows = &mut rows_dead.out_rows;
     let _ = (typing_env, stores, direct, base, synthetic_locals, item_moves, synthetic_lenders);
     // NLL may have already released the old value at a later reassignment.
@@ -2251,11 +2243,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             *reaching = Some(ids.into_iter().collect());
         }
     }
-    let function_body_start = (!tcx.is_closure_like(def_id)).then(|| {
-        let hir = tcx.hir_body_owned_by(def_id.expect_local());
-        let (row, col) = tcx.row_col_at(hir.value.span.lo());
-        (row.0, col)
-    });
     if let Some(t) = table {
         for it in &mut for_loops {
             let storage = Place::from(it.storage);
@@ -2439,10 +2426,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             }
         }
     }
-    let leg_census = std::env::var_os("RV3_LEG_CENSUS").is_some().then(|| legs.census(
-        body, &out_rows, &loans, |local| cx.names.locals.contains_key(&local) || synthetic_locals.contains(&local),
-        |loan| synthetic_lenders.contains_key(&loan), executes_at,
-    ));
     for loan in loans.iter_mut() {
         if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
         loan.region_holder = region_holders.remove(&loan.loan);
@@ -2462,9 +2445,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
     pol_data.for_loops = for_loops;
     pol_data.call_relationships = call_relationships;
     FinalBodyExtras {
-        function_body_start,
         value_flow,
-        leg_census,
         
         constant_ref_holders,
     }

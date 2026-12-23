@@ -116,11 +116,6 @@ impl SvgRows {
         self.nearest(r).0
     }
 
-    /// Whether any of SVG rows `rows` shows a line of the source.
-    pub fn any_numbered(&self, rows: std::ops::RangeInclusive<usize>) -> bool {
-        self.rows.get(rows).is_some_and(|rows| rows.iter().any(Option::is_some))
-    }
-
     /// Each model row's first SVG row, in order.
     pub fn first_svg_rows(&self) -> std::collections::BTreeMap<ModelRow, SvgRow> {
         let mut first = std::collections::BTreeMap::new();

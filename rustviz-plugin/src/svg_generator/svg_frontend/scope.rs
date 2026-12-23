@@ -10,7 +10,7 @@ use crate::facts::schema::{BodyFacts, DropRoute, Fact, };
 /// on a path where the call doesn't run: the temporary, not the call,
 /// has the value there, and the row its normal drop on that path is on.
 #[derive(Clone, Copy)]
-struct Staged { dropped: Option<usize> }
+struct Staged {}
 
 pub(crate) struct DropFacts {
     /// The temporaries each temporary is moved into (`TempMove::into`) or
@@ -71,7 +71,7 @@ fn built_from_move<'a, 'tcx>(body: &'a Body<'tcx>, at: Location) -> Option<(Opti
 /// (`match (&mut x, y) { (Some(s), c) => .., z => .. }`), whose parts each
 /// arm binds differently.
 #[derive(Clone, Debug)]
-enum IntoBuilt { Closure, Scrutinee(String) }
+enum IntoBuilt { Closure, Scrutinee() }
 
 fn into_built<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<IntoBuilt> {
     use rustc_middle::mir::{AggregateKind, StatementKind};
@@ -100,13 +100,7 @@ fn into_built<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Optio
     match kind {
         AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..) if !local.is_some_and(called_itself) => Some(IntoBuilt::Closure),
         AggregateKind::Tuple | AggregateKind::Array(_) | AggregateKind::Adt(..) if local.is_some_and(scrutinee) => {
-            let built = match kind {
-                AggregateKind::Tuple => crate::facts::draw_model::transfers::Built::Tuple,
-                AggregateKind::Array(_) => crate::facts::draw_model::transfers::Built::Array,
-                AggregateKind::Adt(def, variant, ..) => crate::facts::draw_model::transfers::Built::Named(tcx.adt_def(*def).variant(*variant).name.to_string()),
-                _ => return None,
-            };
-            Some(IntoBuilt::Scrutinee(built.noun_phrase().to_html()))
+            Some(IntoBuilt::Scrutinee())
         }
         _ => None,
     }
@@ -248,11 +242,6 @@ impl DropFacts {
                     // of scope on `break z` inside `take(loop { break z; })` —
                     // the call DOES run on this path.)
                     let staged = staged_into.filter(|&(temp, call)| !dominators.dominates(call, at.block) && !normal_reaches_call(at.block, call, temp)).map(|(temp, call)| Staged {
-                        dropped: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
-                            && ev.changed_local() == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
-                            && dominates(*moved_at, ev.occurrence.at) && !dominators.dominates(call, ev.occurrence.at.block)
-                            && (dominators.dominates(ev.occurrence.at.block, at.block) || dominators.dominates(at.block, ev.occurrence.at.block)))
-                            .then_some(r.line)),
                     });
                     known_moves.insert((local, name.clone(), at), (*row, to.clone(), staged, !stores.is_empty() && stores.iter().all(|&store| !dominates(store, at))));
                 }

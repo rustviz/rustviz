@@ -383,11 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn distinct_claim_envelopes_never_share_a_render() {
+    fn renders_with_different_switches_never_share_an_entry() {
         let mut keys = std::collections::BTreeSet::new();
-        for oracle in ["0", "1"] {
-            for contract in ["0", "1"] {
-                let vars = [("RV3_ORACLE", oracle), ("RV3_CONTRACT", contract)]
+        for facts in ["0", "1"] {
+            for notes in ["0", "1"] {
+                let vars = [("RV3_FACTS", facts), ("RV_UNWIND_NOTES", notes)]
                     .into_iter()
                     .map(|(k, v)| (OsString::from(k), OsString::from(v)));
                 let text = key_text("build", "src", "manifest", "toolchain", vars);
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn the_key_has_the_plugins_env_and_not_the_harness() {
-        for k in ["RV3_CLAIMS_COMPUTED", "RV3_FACTS", "RV3_CONTRACT", "RV3_ORACLE", "RV_UNWIND_NOTES", "RUSTVIZ_DEBUG_LOG", "RUSTUP_TOOLCHAIN", "RUSTFLAGS"] {
+        for k in ["RV3_FACTS", "RV_UNWIND_NOTES", "RUSTVIZ_DEBUG_LOG", "RUSTUP_TOOLCHAIN", "RUSTFLAGS"] {
             assert!(in_key(k), "{k}");
         }
         for k in ["RV_RENDER_CACHE_DIR", "RV_RUNNER", "RV_BOOK_JOBS", "PATH", "HOME", "CARGO_HOME", "TMPDIR"] {

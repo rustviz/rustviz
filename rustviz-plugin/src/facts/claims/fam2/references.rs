@@ -138,14 +138,8 @@ pub(crate) struct Replacement {
     pub source_loans: BTreeSet<Location>,
     pub other_pointer: Local,
     pub slot_pointer: Local,
-    pub call: Location,
-    pub original_stable: bool,
     pub slot_stable: bool,
-    pub untouched: Local,
-    pub original: (Location, Local),
     pub slot: Local,
-    pub before: (Location, Local),
-    pub after: (Location, Local, Local),
 }
 
 impl References {
@@ -157,127 +151,9 @@ impl References {
         matching.next().is_none().then_some(r)
     }
 
-    pub(crate) fn proves(&self, holder: &PlaceId, issue: Location) -> bool {
-        self.selected_input.contains(&(holder.clone(), issue))
-            || holder.projection.is_empty()
-                && self
-                    .exposure
-                    .identity
-                    .origins
-                    .get(&holder.local)
-                    .is_some_and(|origins| origins.contains(&issue))
-    }
-
-    pub(crate) fn proves_read(
-        &self,
-        holder: &PlaceId,
-        issue: Location,
-        at: Option<Location>,
-    ) -> bool {
-        if self.proves(holder, issue) {
-            return true;
-        }
-        let Some(at) = at else { return false };
-        let mut path = Vec::new();
-        for p in &holder.projection {
-            let crate::facts::schema::EndProjection::Field(i) = p else {
-                return false;
-            };
-            path.push(*i);
-        }
-        self.exposure
-            .identity
-            .reads
-            .get(&(holder.local, path, at))
-            .is_some_and(|s| s.contains(&issue))
-    }
-
-    pub(crate) fn exposed(&self, m: &BodyModel, local: Local, at: Location) -> bool {
-        self.exposure
-            .at
-            .get(&local)
-            .is_some_and(|points| points.iter().any(|&p| m.exec_order.can_reach(p, at)))
-    }
-
-    pub(crate) fn uncertain_result(&self, m: &BodyModel, holder: &PlaceId, at: Location) -> bool {
-        self.uncertain_stores.iter().any(|(&store, p)| {
-            p.local == holder.local
-                && (holder.projection.is_empty() || p == holder)
-                && m.exec_order.dominates(store, at)
-        })
-    }
 }
 
 impl Operands {
-    // Diagnostics only. Follow the actual operands to the source of a
-    // snapshot. A call name describes an operation, never its semantics.
-    pub(crate) fn reference_source(
-        &self,
-        m: &BodyModel,
-        mut local: Local,
-        mut before: Location,
-    ) -> Option<String> {
-        let mut seen = BTreeSet::new();
-        let mut operation = None;
-        while seen.insert(local) {
-            if let Some(changes) = self.references.changes.get(&local) {
-                if let Some((_, what, mutable)) = changes.iter().rev().find(|(at, _, _)| {
-                    *at != before
-                        && m.exec_order.dominates(*at, before)
-                        && !self.defs(local).any(|d| {
-                            d != *at
-                                && m.exec_order.dominates(*at, d)
-                                && m.exec_order.dominates(d, before)
-                        })
-                }) {
-                    let slot = m.place_wording(&PlaceId::local(local))?;
-                    if *mutable {
-                        return Some(format!("{what} had mutable access to {slot}"));
-                    }
-                    if what.starts_with("The write through ") {
-                        return Some(format!("{what} updated the reference stored in {slot}"));
-                    }
-                    return Some(format!(
-                        "{what} may have changed the reference stored in {slot}"
-                    ));
-                }
-            }
-            let Some(at) = self.unique(local) else { break };
-            if !m.exec_order.dominates(at, before) {
-                break;
-            }
-            let event = &self[&at];
-            let identity = &self.references.exposure.identity;
-            if identity.indexed.contains(&local) {
-                return Some("The reference was copied from an indexed element".into());
-            }
-            if let Some(call) = identity.calls.get(&local) {
-                if !identity.origins.contains_key(&local) {
-                    break;
-                }
-                operation.get_or_insert_with(|| {
-                    format!("The reference comes through the call to {call}")
-                });
-                if let [(_, p, ..)] = event.inputs.as_slice() {
-                    if event.arity != 1 {
-                        break;
-                    }
-                    local = p.local;
-                    before = at;
-                    continue;
-                }
-            }
-            let [(_, p, ..)] = event.inputs.as_slice() else {
-                break;
-            };
-            if event.call || event.aggregate.is_some() {
-                break;
-            }
-            before = at;
-            local = p.local;
-        }
-        operation
-    }
 
     fn possible_changes<'tcx>(&self, tcx: TyCtxt<'tcx>, b: &Body<'tcx>, out: &mut References) {
         let mut addresses = BTreeMap::new();
@@ -386,33 +262,6 @@ impl Operands {
                 }
             }
         }
-    }
-
-    pub(crate) fn later_than_result(&self, m: &BodyModel, local: Local, issue: Location) -> bool {
-        self.unique(local).is_some_and(|d| {
-            self[&d].call && m.exec_order.dominates(d, issue) && !m.exec_order.can_reach(issue, d)
-        }) && !self.values().any(|e| {
-            e.dest
-                .as_ref()
-                .is_some_and(|p| p.local == local && !p.projection.is_empty())
-        })
-    }
-
-    // After an indirect reassignment, the initial loan may still be
-    // live in the region without being the reference the holder uses.
-    pub(crate) fn exposed_input(&self, p: &PlaceId, issue: Location) -> bool {
-        self.references.exposure.at.contains_key(&p.local)
-            && !self.references.uncertain_stores.is_empty()
-            && self.get(&issue).and_then(|e| e.dest.as_ref()) == Some(p)
-    }
-
-    pub(crate) fn copied_value(&self, local: Local) -> bool {
-        self.unique(local).is_some_and(|at| {
-            let e = &self[&at];
-            !e.call
-                && e.aggregate.is_none()
-                && matches!(e.inputs.as_slice(), [(_, _, Kind::Copy, _)])
-        })
     }
 
     // Look through shared reborrows and the standard String -> str coercion.
@@ -746,14 +595,8 @@ impl Operands {
             source_loans,
             other_pointer,
             slot_pointer,
-            call,
-            original_stable: first_stable,
             slot_stable: second_stable,
-            untouched,
-            original: direct(untouched)?,
             slot,
-            before: (before, init),
-            after: (issue, q, target),
         })
     }
 }

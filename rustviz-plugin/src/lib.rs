@@ -39,7 +39,6 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod facts;
-mod fact_map;
 mod rustc_events;
 pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
@@ -73,7 +72,7 @@ pub struct RVPluginArgs {
 /// packages. Cargo's freshness check sees neither the plugin's arguments
 /// (they reach the driver in an environment variable) nor the environment
 /// variables that change the output (`RV_UNWIND_NOTES`, `RV3_FACTS`,
-/// `RV3_CONTRACT`, ...), and a check it calls fresh doesn't run the driver
+/// ...), and a check it calls fresh doesn't run the driver
 /// at all: the run would print nothing and exit 0 (cx-rv3-crtri CR09).
 /// So drop the fingerprints of the workspace members (the crates the
 /// driver visualizes) before cargo looks at them. Dependencies keep theirs:
@@ -768,28 +767,28 @@ mod render_ctx_tests {
   }
 
   #[test]
-  #[ignore = "helper invoked in a fresh child process with RV3_FACTS=1 RV3_CONTRACT=1"]
-  fn render_pair_with_contract_subprocess() {
-    let a_sep = render_in_separate_process(CRATE_A, &[("RV3_FACTS", "1"), ("RV3_CONTRACT", "1")]);
-    let b_sep = render_in_separate_process(CRATE_B, &[("RV3_FACTS", "1"), ("RV3_CONTRACT", "1")]);
+  #[ignore = "helper invoked in a fresh child process with RV3_FACTS=1"]
+  fn render_pair_with_facts_subprocess() {
+    let a_sep = render_in_separate_process(CRATE_A, &[("RV3_FACTS", "1")]);
+    let b_sep = render_in_separate_process(CRATE_B, &[("RV3_FACTS", "1")]);
 
     let a_ab = render_in_process(CRATE_A);
     let b_ab = render_in_process(CRATE_B);
     let b_ba = render_in_process(CRATE_B);
     let a_ba = render_in_process(CRATE_A);
 
-    assert_eq!(a_ab, a_sep, "A (A->B) with RV3_CONTRACT=1 must match separate process");
-    assert_eq!(b_ab, b_sep, "B (A->B) with RV3_CONTRACT=1 must match separate process");
-    assert_eq!(a_ba, a_sep, "A (B->A) with RV3_CONTRACT=1 must match separate process");
-    assert_eq!(b_ba, b_sep, "B (B->A) with RV3_CONTRACT=1 must match separate process");
-    assert!(String::from_utf8_lossy(&a_sep).contains("\"contract\""), "contract JSON must be present");
-    assert!(String::from_utf8_lossy(&b_sep).contains("\"contract\""), "contract JSON must be present");
+    assert_eq!(a_ab, a_sep, "A (A->B) with RV3_FACTS=1 must match separate process");
+    assert_eq!(b_ab, b_sep, "B (A->B) with RV3_FACTS=1 must match separate process");
+    assert_eq!(a_ba, a_sep, "A (B->A) with RV3_FACTS=1 must match separate process");
+    assert_eq!(b_ba, b_sep, "B (B->A) with RV3_FACTS=1 must match separate process");
+    assert!(String::from_utf8_lossy(&a_sep).contains("\"identity\""), "the facts must be present");
+    assert!(String::from_utf8_lossy(&b_sep).contains("\"identity\""), "the facts must be present");
   }
 
   /// S7 (CR70, CR10): rendering two different crates in one process, in both
   /// orders (`A -> B` and `B -> A`), produces byte-identical output to
   /// rendering each crate in its own process — both for normal SVG output and
-  /// with `RV3_FACTS=1 RV3_CONTRACT=1`.
+  /// with `RV3_FACTS=1`.
   #[test]
   fn multi_crate_in_process_renders_match_separate_processes() {
     let a_sep = render_in_separate_process(CRATE_A, &[]);
@@ -810,21 +809,20 @@ mod render_ctx_tests {
     assert_eq!(b_ba, b_sep, "crate B in (B, A) order differed from separate process");
     assert_eq!(a_ba, a_sep, "crate A in (B, A) order differed from separate process");
 
-    // Also verify with RV3_FACTS=1 RV3_CONTRACT=1 (in a child process so env
+    // Also verify with RV3_FACTS=1 (in a child process so env
     // vars do not affect sibling unit tests).
     let exe = std::env::current_exe().expect("current test binary");
     let status = std::process::Command::new(exe)
       .args([
         "--exact",
-        "render_ctx_tests::render_pair_with_contract_subprocess",
+        "render_ctx_tests::render_pair_with_facts_subprocess",
         "--ignored",
         "--nocapture",
       ])
       .env("RV3_FACTS", "1")
-      .env("RV3_CONTRACT", "1")
       .status()
-      .expect("spawn contract child test process");
-    assert!(status.success(), "multi-crate contract check failed: {status}");
+      .expect("spawn child test process");
+    assert!(status.success(), "multi-crate check failed: {status}");
   }
 
   /// Exercises `RenderCtx` and `portable::SessionGuard` on the exact same OS
