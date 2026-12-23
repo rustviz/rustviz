@@ -686,6 +686,8 @@ pub(crate) struct Texts {
     pub of: Vec<String>,
     /// The same as values, before a word of it was written.
     pub claims: Vec<Text>,
+    /// Marks whose first text contradicted what they show (`rest.rs`).
+    pub repaired: Vec<usize>,
     /// For the measurement: marks without a function, statements left out
     /// because their path has no short name, marks with too many paths.
     pub unlinked: usize,
@@ -694,9 +696,11 @@ pub(crate) struct Texts {
 }
 
 impl Texts {
-    /// The claims of each element that has any, by its id on the page.
+    /// The claims of each element that has any, by its id on the page; and as
+    /// `repaired` the ids whose text the page had to read anew.
     pub(crate) fn as_data(&self, marks: &Marks) -> serde_json::Value {
-        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), serde_json::to_value(&self.claims[*n]).unwrap_or_default())).collect::<serde_json::Map<_, _>>().into()
+        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), serde_json::to_value(&self.claims[*n]).unwrap_or_default()))
+            .chain([("repaired".to_owned(), marks.elements.iter().filter(|(_, n)| self.repaired.contains(n)).map(|(id, _)| id.as_str()).collect())]).collect::<serde_json::Map<_, _>>().into()
     }
 }
 
@@ -742,15 +746,15 @@ pub(crate) fn texts<'tcx>(
         texts[n] = match (m.kind, m.column()) { (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, row.0), (MarkKind::Arrow | MarkKind::Call, _) => a.arrow(m, row.0), _ => vec![] };
         a.loose.set(false);
     }
-    super::rest::tell(&accounts, &marks.list, &mut texts);
-    Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
+    let repaired = super::rest::tell(&accounts, &marks.list, &mut texts);
+    Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, repaired, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
 /// Writes the text of each element, long, brief and as claims, into the file
 /// `RV3_ACCOUNT_OUT`, beside what stands on the finished page (`svg`).
 pub(crate) fn write(svg: &str, marks: &Marks, all: &Texts) {
     let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    let Texts { of: texts, claims, unlinked, unnamed, too_many } = all;
+    let Texts { of: texts, claims, unlinked, unnamed, too_many, .. } = all;
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)

@@ -1,6 +1,6 @@
 //! What a page says about itself.
 use crate::account::Texts;
-use crate::facts::marks::{End, Mark, MarkKind, Marks};
+use crate::facts::marks::{End, Mark, MarkKind, Marks, Without};
 
 /// A mark one hovers over to learn something. (A header and the ƒ at an
 /// arrow's end show their name, a frame and the code are plain.)
@@ -11,7 +11,7 @@ fn needs_text(m: &Mark) -> bool {
 /// A fork or a join of the paths at which nothing differs for the variable: it
 /// may stay silent. (Not if its line shows something else from there on.)
 fn only_paths(marks: &Marks, m: &Mark) -> bool {
-    let Some((row, _)) = m.rows.filter(|_| m.kind == MarkKind::Dot && m.events.is_empty() && m.without.is_empty()) else { return false };
+    let Some((row, _)) = m.rows.filter(|_| m.kind == MarkKind::Dot && m.events.is_empty() && !m.without.iter().any(|w| matches!(w, Without::NeverReturns | Without::ParameterArrives))) else { return false };
     let mut shows = marks.list.iter().filter(|l| matches!(l.kind, MarkKind::Line { .. }) && l.body == m.body && l.column() == m.column() && l.rows.is_some_and(|r| r.0 == row || r.1 == row)).map(|l| l.state.map(|s| s.shows));
     shows.next().is_some_and(|first| shows.all(|s| s == first))
 }
@@ -40,13 +40,13 @@ mod tests {
 
     fn mark(kind: MarkKind, row: usize) -> Mark {
         let on = Some(End::Column(Column { hash: 1, body: Some(1), places: vec![], label: "x".into() }));
-        Mark { kind, body: Some(1), on, to: None, rows: Some((ModelRow(row), ModelRow(row))), events: vec![], path: Path::default(), state: None, without: vec![] }
+        Mark { kind, body: Some(1), on, to: None, rows: Some((ModelRow(row), ModelRow(row))), events: vec![], path: Path::default(), state: None, asked: None, because: Vec::new(), without: vec![] }
     }
 
     #[test]
     fn a_page_warns_only_of_a_mark_that_needs_a_text() {
         let marks = Marks { list: vec![mark(MarkKind::Header, 1), mark(MarkKind::Dot, 2), mark(MarkKind::Dot, 3)], elements: vec![] };
-        let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], unlinked: 0, unnamed: 0, too_many: 0 };
+        let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0 };
         assert_eq!(warning(&marks, &texts(["", "a", "b"])), None);
         let said = warning(&marks, &texts(["", "a", ""])).unwrap();
         // A dot between two pieces of a line that show the same is no gap; if they differ, it is.

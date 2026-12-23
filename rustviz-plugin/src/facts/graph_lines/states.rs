@@ -212,7 +212,7 @@ pub(super) struct States<'a, 'tcx> {
     first: Parts,
     exists: BTreeMap<Local, BTreeSet<Location>>,
     reads: BTreeSet<(Local, Location)>,
-    loans: Vec<Vec<(PlaceId, bool)>>,
+    loans: Vec<Vec<(usize, PlaceId, bool)>>,
     pub made: Vec<Made>,
     barred: Barred,
     /// The ends of the blocks before each block.
@@ -274,7 +274,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     /// references in one variable last as long. What was reborrowed through a
     /// `&mut` is a loan of its own.) What a guard only reads is also still
     /// wanted while the guard can succeed: then the binding is made.
-    fn in_use(&self, local: Local, point: Point, guard: bool) -> bool {
+    pub(super) fn in_use(&self, local: Local, point: Point, guard: bool) -> bool {
         let at = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
         self.used.borrow_mut().entry((local, guard)).or_insert_with(|| {
             let whole = |a: &Access| a.act == Act::Store && a.place.projection.is_empty() && !self.guards.made.contains(&a.at);
@@ -292,6 +292,30 @@ impl<'a, 'tcx> States<'a, 'tcx> {
 
     fn is_ref(&self, place: &PlaceId) -> bool { type_of(self.tcx, self.body, place).is_some_and(|t| t.is_ref()) }
 
+    /// The points where an edge starts: one, or the ends of the blocks before.
+    fn starts(&self, at: SegmentPoint) -> Vec<Location> {
+        match at {
+            SegmentPoint::Edge { from, .. } => vec![from],
+            SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// The loans on an edge that restrict a place.
+    fn lent<'b>(&'b self, place: &'b PlaceId, edge: usize) -> impl Iterator<Item = &'b (usize, PlaceId, bool)> {
+        self.loans.get(edge).into_iter().flatten().filter(move |(_, lent, _)| is_part(lent, place) || is_part(place, lent))
+    }
+
+    /// The loans behind what `of` says: the loan, whether nothing else may use
+    /// what it lends, and what came in its way if the place is refused.
+    pub(super) fn because(&self, place: &PlaceId, edge: usize, point: Point, state: &str) -> BTreeSet<(usize, bool, Option<Location>)> {
+        if state == "barred" {
+            let of = self.barred.get(&place.local);
+            return self.starts(point.at).iter().filter_map(|p| of?.get(p)).flatten().map(|&(l, by)| (l, false, Some(by))).collect();
+        }
+        if !state.contains('+') { return BTreeSet::new(); }
+        self.lent(place, edge).map(|l| (l.0, l.2, None)).collect()
+    }
+
     /// What a drop of the place finds at an edge.
     pub(super) fn to_drop(&self, place: &PlaceId, edge: usize) -> ToDrop { self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)) }
 
@@ -307,10 +331,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         // (What rustc counts as gone can't be used, there or not.)
         let gone = |p: &(u8, u8)| (p.0 | p.1) & GONE != 0;
         // The points where an edge starts: one, or the ends of the blocks before.
-        let after = |points: &BTreeSet<Location>| match at {
-            SegmentPoint::Edge { from, .. } => points.contains(&from),
-            SegmentPoint::Before(l) | SegmentPoint::After(l) => self.before.get(&l.block).into_iter().flatten().any(|p| points.contains(p)),
-        };
+        let after = |points: &BTreeSet<Location>| self.starts(at).iter().any(|p| points.contains(p));
         // A guard reads it already. (The value is still where it was.)
         let guarded = self.guards.there.get(&place.local).is_some_and(after);
         if guarded { return if self.in_use(place.local, point, !self.is_ref(place)) { "read+shared" } else { "-" }.to_owned(); }
@@ -322,7 +343,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             }));
             return if coming { "soon" } else { "-" }.to_owned();
         }
-        let loans: Vec<bool> = self.loans.get(edge).into_iter().flatten().filter(|(lent, _)| is_part(lent, place) || is_part(place, lent)).map(|l| l.1).collect();
+        let loans: Vec<bool> = self.lent(place, edge).map(|l| l.2).collect();
         // A reference ends with its last use, and with it what is reached
         // through it. (Unless it is itself borrowed.)
         let mut references = through(self.tcx, self.body, place);
@@ -333,7 +354,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
         if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
         // It holds its value, but what that borrows is gone.
-        if self.barred.get(&place.local).is_some_and(after) { return "barred".to_owned(); }
+        if self.barred.get(&place.local).is_some_and(|b| self.starts(at).iter().any(|p| b.contains_key(p))) { return "barred".to_owned(); }
         if parts.iter().all(|p| gone(p) && p.0 & GONE == 0) { return "counted".to_owned(); }
         let mut s = if !parts.iter().any(gone) { "own" } else if parts.iter().any(|p| !gone(p)) { "partly" } else { "maybe" }.to_owned();
         // (What restricts a part restricts the whole.)
@@ -356,11 +377,11 @@ fn leading_to(before: &BTreeMap<BasicBlock, Vec<Location>>, uses: Vec<Location>,
     points
 }
 
-/// The loans the borrow checker has on each edge: the place that is lent, and
-/// whether nothing else may use it. A `&mut` for a call only keeps its place
+/// The loans the borrow checker has on each edge: its number, the place that is lent,
+/// and whether nothing else may use it. A `&mut` for a call only keeps its place
 /// from being changed until the call begins; while the call runs, whatever
 /// it runs on the way (a closure's body), the place is the call's.
-fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Vec<(PlaceId, bool)>> {
+fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Vec<(usize, PlaceId, bool)>> {
     let body = &bwf.body;
     // A two-phase loan is a shared one from where it is made until the call
     // it is made for.
@@ -393,7 +414,7 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
                 // (Where paths meet: unless the call it is made for is still to come.)
                 TwoPhaseActivation::ActivatedAt(done) => begun.map_or(!waiting[l].contains(&to) && to != done, |f| !waiting[l].contains(&f)),
             };
-            Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
+            Some((l, PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
         }).collect()
     }).collect()
 }

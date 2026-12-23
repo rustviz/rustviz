@@ -4,16 +4,20 @@
 //! fields of one lifetime can each hold the loan, but only one got it.
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
-use rustc_middle::mir::{AggregateKind, Body, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use super::barred::{flows, reached};
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowData};
+use rustc_middle::mir::{AggregateKind, Body, BorrowKind, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// One way a value goes. (`whole`: what arrives is made of what left, not the
 /// same value: a call's result, a reference.)
 struct Step { from: PlaceId, to: PlaceId, whole: bool }
 
 /// Where a body's values go, whatever the path.
-pub(super) struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, origins: std::cell::RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
+struct Carried<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, steps: Vec<Step>, origins: RefCell<BTreeMap<PlaceId, BTreeSet<usize>>> }
 
 /// (An element of a list is the list.)
 fn cut(mut p: PlaceId) -> PlaceId {
@@ -34,7 +38,7 @@ fn reaches<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, by: &PlaceId) -> Vec<Plac
 }
 
 impl<'a, 'tcx> Carried<'a, 'tcx> {
-    pub(super) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>) -> Self {
+    fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>) -> Self {
         let id = |p: Place<'tcx>| cut(PlaceId::new(tcx, p));
         let of = |o: &Operand<'tcx>| o.place().map(id);
         let mut steps = Vec::new();
@@ -75,11 +79,11 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
         let same: Vec<Step> = steps.iter().filter(|s| !s.whole && type_of(tcx, body, &s.from).is_some_and(|t| t.is_mutable_ptr()))
             .map(|s| Step { from: below(&s.to, &[EndProjection::Deref]), to: below(&s.from, &[EndProjection::Deref]), whole: false }).collect();
         steps.extend(same);
-        Self { tcx, body, steps, origins: std::cell::RefCell::default() }
+        Self { tcx, body, steps, origins: RefCell::default() }
     }
 
     /// Whether a place's type can hold a loan that flows into these origins.
-    pub(super) fn can_hold(&self, p: &PlaceId, into: &BTreeSet<usize>) -> bool {
+    fn can_hold(&self, p: &PlaceId, into: &BTreeSet<usize>) -> bool {
         !self.origins.borrow_mut().entry(p.clone()).or_insert_with(|| {
             let mut all = BTreeSet::new();
             if let Some(t) = type_of(self.tcx, self.body, p) { self.tcx.for_each_free_region(&t, |r| if r.is_var() { all.insert(r.as_var().as_usize()); }); }
@@ -88,7 +92,7 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
     }
 
     /// The places a reference goes into from the one it is stored in first.
-    pub(super) fn from(&self, first: PlaceId, into: &BTreeSet<usize>) -> BTreeSet<PlaceId> {
+    fn from(&self, first: PlaceId, into: &BTreeSet<usize>) -> BTreeSet<PlaceId> {
         let mut met = BTreeSet::from([cut(first)]);
         loop {
             let mut new = Vec::new();
@@ -105,8 +109,51 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
     }
 }
 
+/// Each loan of a body by its number, and where its reference goes.
+pub(super) struct Loans<'a, 'tcx> { bwf: &'a BodyWithBorrowckFacts<'tcx>, carried: Carried<'a, 'tcx>, flows: BTreeMap<usize, BTreeSet<usize>>, met: RefCell<BTreeMap<usize, Rc<Goes>>> }
+
+/// The origins a loan flows into, and the places its reference goes into.
+struct Goes { into: BTreeSet<usize>, places: BTreeSet<PlaceId> }
+
+impl<'a, 'tcx> Loans<'a, 'tcx> {
+    pub(super) fn new(tcx: TyCtxt<'tcx>, bwf: &'a BodyWithBorrowckFacts<'tcx>) -> Self {
+        Self { bwf, carried: Carried::new(tcx, &bwf.body), flows: flows(bwf), met: RefCell::default() }
+    }
+
+    pub(super) fn data(&self, loan: usize) -> &'a BorrowData<'tcx> { &self.bwf.borrow_set.location_map()[loan] }
+
+    pub(super) fn mutable(&self, loan: usize) -> bool { matches!(self.data(loan).kind(), BorrowKind::Mut { .. }) }
+
+    pub(super) fn lent(&self, loan: usize) -> PlaceId { PlaceId::new(self.carried.tcx, self.data(loan).borrowed_place()) }
+
+    fn goes(&self, loan: usize) -> Rc<Goes> {
+        if let Some(goes) = self.met.borrow().get(&loan) { return Rc::clone(goes); }
+        let borrow = self.data(loan);
+        let into = reached(&self.flows, borrow.region().as_usize());
+        let places = self.carried.from(PlaceId::new(self.carried.tcx, borrow.assigned_place()), &into);
+        let goes = Rc::new(Goes { into, places });
+        self.met.borrow_mut().insert(loan, Rc::clone(&goes));
+        goes
+    }
+
+    /// The part of a place that holds the loan: it or what it is in.
+    /// (`timer.left` is a number: what is borrowed, `timer` holds.)
+    pub(super) fn holder(&self, loan: usize, place: &PlaceId) -> Option<PlaceId> {
+        let goes = self.goes(loan);
+        (0..=place.projection.len()).rev().map(|n| PlaceId { local: place.local, projection: place.projection[..n].to_vec() })
+            .find(|p| touches(&goes.places, p) && self.carried.can_hold(p, &goes.into))
+    }
+
+    /// The columns that hold the loan: the parts, not the whole as well.
+    pub(super) fn holders(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> BTreeSet<PlaceId> {
+        let lent = self.lent(loan);
+        let all: BTreeSet<PlaceId> = self.goes(loan).places.iter().filter_map(|p| column(&self.holder(loan, p)?)).filter(|h| !is_part(h, &lent) && !is_part(&lent, h)).collect();
+        all.iter().filter(|h| !all.iter().any(|p| p != *h && is_part(p, h))).cloned().collect()
+    }
+}
+
 /// Whether a place holds something of one of these, or is in one.
-pub(super) fn touches(places: &BTreeSet<PlaceId>, p: &PlaceId) -> bool {
+fn touches(places: &BTreeSet<PlaceId>, p: &PlaceId) -> bool {
     let p = cut(p.clone());
     let same = |l: Local| PlaceId { local: l, projection: Vec::new() }..;
     places.range(same(p.local)).take_while(|m| m.local == p.local).any(|m| is_part(m, &p) || is_part(&p, m))

@@ -12,6 +12,8 @@
 //!     in its notes.
 //!   * `line`: a piece of line and its text say the same about the value: free,
 //!     read-only, lent out or not usable.
+//!   * `repaired`: no text had to be read anew because it said another state
+//!     than its line shows. (The page is right then; what made the text isn't.)
 //!   * `drop`: no dot has the drop mark while its text says that nothing is
 //!     dropped.
 //!
@@ -119,6 +121,8 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
     let none = serde_json::Map::new();
     let claims = page.claims().and_then(|c| c.as_object()).unwrap_or(&none);
     let Ok(doc) = roxmltree::Document::parse(&timeline) else { return };
+    // (The page shows the text read anew; what made the first one is still wrong.)
+    for id in claims.get("repaired").and_then(|r| r.as_array()).into_iter().flatten().filter_map(|id| id.as_str()) { found("repaired", id, "its first text said another state than its line shows".into()); }
     let mut told = BTreeSet::new();
     for n in doc.descendants().filter(|n| n.attribute("data-tooltip-text").is_some_and(|t| !t.is_empty())) {
         let (id, kind) = (n.attribute("data-rv-id").unwrap_or(""), n.attribute("data-rv-kind").unwrap_or(""));
@@ -129,7 +133,7 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         if claims.contains_key(mark) { told.insert(mark); }
         else if !matches!(kind, "header" | "fn" | "note" | "closure_frame") { found("text", id, format!("from no claim: {}", n.attribute("data-tooltip-text").unwrap_or(""))); }
     }
-    for id in claims.keys().filter(|id| !told.contains(id.as_str())) { found("text", id, "a claim that isn't on the page".into()); }
+    for id in claims.keys().filter(|id| *id != "repaired" && !told.contains(id.as_str())) { found("text", id, "a claim that isn't on the page".into()); }
     for n in doc.descendants() {
         let (Some(id), Some(said)) = (n.attribute("data-rv-id"), n.attribute("data-rv-id").and_then(|id| claims.get(id))) else { continue };
         if let Some(what) = n.attribute("data-rv-state").and_then(|s| against(s, said)) { found("line", id, what.into()); }

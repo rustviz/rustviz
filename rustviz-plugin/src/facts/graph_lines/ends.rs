@@ -3,13 +3,13 @@
 //! column holds it if the reference went there (`carried`), and used it last if
 //! something on that row does something to it.
 //! (`println!("{r}")` reads `r` a few instructions before it prints.)
-use super::carried::{touches, Carried};
-use super::barred::{flows, live_ends, reached};
+use super::barred::live_ends;
+use super::carried::Loans;
 use super::states::Access;
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
-use rustc_middle::mir::{BasicBlock, BorrowKind, Location, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +31,7 @@ pub(crate) fn leads(onward: &BTreeMap<BasicBlock, Vec<BasicBlock>>, from: Locati
 }
 
 /// `column`: the column a place is in.
-pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, onward: &BTreeMap<BasicBlock, Vec<BasicBlock>>, accesses: &[Access], column: &dyn Fn(&PlaceId) -> Option<PlaceId>, row: &dyn Fn(Location) -> Option<usize>) -> Vec<End> {
+pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, loans: &Loans<'_, 'tcx>, onward: &BTreeMap<BasicBlock, Vec<BasicBlock>>, accesses: &[Access], column: &dyn Fn(&PlaceId) -> Option<PlaceId>, row: &dyn Fn(Location) -> Option<usize>) -> Vec<End> {
     // (A guard is used last where it is dropped.)
     let drops = bwf.body.basic_blocks.iter_enumerated().filter_map(|(block, data)| match &data.terminator().kind {
         TerminatorKind::Drop { place, .. } => Some((PlaceId::new(tcx, *place), Location { block, statement_index: data.statements.len() })),
@@ -39,25 +39,17 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, o
     });
     let mut used: BTreeMap<usize, Vec<(PlaceId, Location)>> = BTreeMap::new();
     for (p, at) in accesses.iter().map(|a| (a.place.clone(), a.at)).chain(drops) { if let Some(r) = row(at) { used.entry(r).or_default().push((p, at)); } }
-    let carried = Carried::new(tcx, &bwf.body);
-    let flows = flows(bwf);
     let mut out = BTreeSet::new();
     for (loan, points) in live_ends(tcx, bwf) {
-        let borrow = &bwf.borrow_set.location_map()[loan];
-        let Some(lender) = column(&PlaceId::new(tcx, borrow.borrowed_place())) else { continue };
-        let into = reached(&flows, borrow.region().as_usize());
-        let got = carried.from(PlaceId::new(tcx, borrow.assigned_place()), &into);
-        // (`timer.left` is a number: what is borrowed, `timer` holds.)
-        let holder = |used: &PlaceId| (0..=used.projection.len()).rev().map(|n| PlaceId { local: used.local, projection: used.projection[..n].to_vec() })
-            .find(|p| touches(&got, p) && carried.can_hold(p, &into));
-        let all: BTreeSet<PlaceId> = used.values().flatten().map(|(p, _)| p).collect::<BTreeSet<_>>().into_iter().filter_map(|p| column(&holder(p)?)).filter(|h| !is_part(h, &lender) && !is_part(&lender, h)).collect();
+        let Some(lender) = column(&loans.lent(loan)) else { continue };
+        let all = loans.holders(loan, column);
         for at in points.into_iter().map(|p| p.0) {
             let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|(_, by)| *by == at || leads(onward, *by, at));
-            let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| Some((column(&holder(place)?)?, *by))).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
+            let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| Some((column(&loans.holder(loan, place)?)?, *by))).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
             for (holder, by) in &holders {
                 // (The part gives it back, not the whole as well.)
                 if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) { continue; }
-                out.insert(End { made: borrow.reserve_location(), mutable: matches!(borrow.kind(), BorrowKind::Mut { .. }), at, by: *by, holder: holder.clone(), lender: lender.clone(), loan, held: all.clone() });
+                out.insert(End { made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), at, by: *by, holder: holder.clone(), lender: lender.clone(), loan, held: all.clone() });
             }
         }
     }

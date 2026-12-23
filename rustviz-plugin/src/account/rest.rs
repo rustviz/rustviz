@@ -5,10 +5,13 @@ use super::claim::{By, Claim, Drops, Either, How, Limits, Name, Names, Next, Sen
 use super::ways::Case;
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
-use crate::facts::marks::{End, Mark, MarkKind, Shows};
+use crate::facts::marks::{End, Mark, MarkKind, Shows, Without};
 use crate::facts::{Fact, FactBorrowKind};
 
-pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
+/// Returns the marks whose text said something else than they show, and was
+/// read anew: for the tests, since each is a mistake further up.
+pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) -> Vec<usize> {
+    let mut repaired = vec![];
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && !m.events.is_empty() && matches!(m.kind, MarkKind::Dot | MarkKind::Arrow | MarkKind::Call)) {
         let (Some(a), Some((row, _))) = (m.body.and_then(|b| accounts.get(&b)), m.rows) else { continue };
         *text = a.in_short(m, row.0);
@@ -31,8 +34,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     }
     // The piece is drawn in one state. A text that says another one was read at
     // the wrong point (behind the dot the piece ends at, or in another arm).
-    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| line(m)) {
+    for (n, (m, text)) in marks.iter().zip(&mut *texts).enumerate().filter(|(_, (m, _))| line(m)) {
         let (Some(a), Some(c), Some(state), Some((row, end))) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state, m.rows) else { continue };
+        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
         let Some(p) = c.places.first() else { continue };
@@ -42,6 +46,19 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         }).find(|t| !t.is_empty() && says_state(t) && !contradicts(t, state.shows));
         if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows)).filter(|t| !t.is_empty())) { *text = t; }
     }
+    for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && texts[n].is_empty()).collect::<Vec<_>>() {
+        let m = &marks[n];
+        let (Some(a), Some((row, _)), Some(c)) = (m.body.and_then(|b| accounts.get(&b)), m.rows, m.column()) else { continue };
+        let mine = |o: &Mark| o.body == m.body && o.column() == m.column();
+        // An arrow that starts or ends here speaks of it.
+        let arrow = marks.iter().zip(&*texts).find(|(o, t)| o.kind == MarkKind::Arrow && !t.is_empty() && o.body.is_none_or(|b| Some(b) == m.body) && o.rows.is_some_and(|r| r.0 == row || r.1 == row)
+            && [o.column(), o.to.as_ref().and_then(End::column)].into_iter().flatten().any(|e| e.hash == c.hash));
+        let lines = |here: &dyn Fn(&Mark) -> bool| marks.iter().filter(|o| line(o) && mine(o) && here(o)).filter_map(|o| Some(o.state?.shows)).collect::<Vec<_>>();
+        let above = lines(&|o| o.rows.is_some_and(|r| r.1 == row));
+        let below = lines(&|o| o.rows.is_some_and(|r| r.0 == row));
+        texts[n] = arrow.map(|(_, t)| t.clone()).unwrap_or_else(|| a.of_a_silent_dot(m, &above, &below).into_iter().map(Sentence::from).collect());
+    }
+    repaired
 }
 
 fn has(text: &Text, is: fn(&Claim) -> bool) -> bool { text.iter().any(|s| is(&s.claim)) }
@@ -69,6 +86,49 @@ fn contradicts(text: &Text, shows: Shows) -> bool {
 }
 
 impl Account<'_, '_> {
+    /// A column's name in a sentence: one without a variable by its type.
+    pub(super) fn in_words(&self, p: &PlaceId, label: &str) -> Name {
+        if !label.starts_with("(temporary") { return self.column_as(p, label); }
+        let whole = PlaceId::local(p.local);
+        let noun = self.noun(&whole).unwrap_or_else(|| "value".into());
+        Name::of(p, if p.projection.is_empty() { format!("the temporary {noun}") } else { format!("a part of the temporary {noun}") })
+    }
+
+    /// A dot nothing else explains: by why it is drawn, else by how the line
+    /// above it and the one below it differ. (If they don't, it stays silent.)
+    fn of_a_silent_dot(&self, m: &Mark, above: &[Shows], below: &[Shows]) -> Vec<Claim> {
+        let Some(c) = m.column() else { return vec![] };
+        let part_of = |label: &str| label.rsplit_once('.').map(|(whole, _)| Name::from(whole));
+        let Some(p) = c.places.first() else {
+            // (A private field: no place of this function is about it alone.)
+            let came = part_of(&c.label).filter(|_| m.without.contains(&Without::ParameterArrives));
+            return came.map(|whole| Claim::CameWith { caller: self.caller(), what: c.label.as_str().into(), whole }).into_iter().collect();
+        };
+        let what = self.in_words(p, self.told(c));
+        let has = |roles: &[EffectKind]| m.events.iter().any(|e| roles.contains(&e.role));
+        if m.without.contains(&Without::NeverReturns) { return vec![Claim::PathEnds]; }
+        if m.without.contains(&Without::ParameterArrives) && !p.projection.is_empty() {
+            return vec![Claim::CameWith { caller: self.caller(), what, whole: self.column_as(&PlaceId::local(p.local), self.told(c).split('.').next().unwrap_or("")) }];
+        }
+        if has(&[EffectKind::TempDrop, EffectKind::Drop]) && c.label.starts_with("(temporary") {
+            return vec![Claim::TemporaryDropped { noun: self.noun(p).unwrap_or_else(|| "value".into()), rest: false, when: None }];
+        }
+        if m.without.contains(&Without::PathEnds) || below.is_empty() && m.without.contains(&Without::ScopeEnds) {
+            let whole = self.column_as(&PlaceId::local(p.local), self.told(c).split('.').next().unwrap_or(""));
+            return if p.projection.is_empty() { vec![Claim::OutOfScope { what, drops: Drops::Nothing }] }
+                else if p.projection.contains(&crate::facts::EndProjection::Deref) { vec![Claim::OnlyThisEnds { what: whole }, Claim::BelongsTo { what, whole: None }] }
+                else { vec![Claim::PartOutOfScope { what, whole }] };
+        }
+        let Some(now) = below.first().filter(|b| below.iter().all(|o| o == *b)) else { return vec![] };
+        if above.iter().all(|a| a == now) { return vec![]; }
+        let lent = |s: &Shows| matches!(s, Shows::Lent | Shows::ReadOnly);
+        match now {
+            Shows::All if above.iter().any(lent) => vec![Claim::NotBorrowedAfter { of: vec![what] }],
+            Shows::NoValue | Shows::Refused => vec![Claim::CantUseAfter { what, whole: false, until_new: false }],
+            now => self.as_drawn(p, self.told(c), *now).into_iter().map(|s| s.claim).collect(),
+        }
+    }
+
     /// What the piece itself shows.
     fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Text {
         let what = self.column_as(p, name);

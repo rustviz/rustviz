@@ -5,11 +5,22 @@ use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING};
 use super::strokes::stretches;
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
+use crate::facts::marks::{Arm, Asked, Because, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 use rustc_middle::mir::{BasicBlock, Location};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// What a plain column stands for.
+#[derive(Default)]
+pub(super) struct Behind {
+    pub places: Vec<PlaceId>,
+    pub events: Vec<Option<EffectId>>,
+    /// Per edge, which of the places has the column's state there.
+    pub which: Vec<usize>,
+    /// Per edge, the loans behind the state.
+    pub because: BTreeMap<usize, Vec<Because>>,
+}
 
 /// What the plain graph stands for in the compiler's terms.
 pub(super) struct Meaning {
@@ -19,9 +30,8 @@ pub(super) struct Meaning {
     pub arms: Vec<Vec<Arm>>,
     /// Per node, the instruction it is. (A meeting point and a jump are none.)
     pub at: Vec<Option<Location>>,
-    /// Per column: its places, and the event of each of its marks. (A call
-    /// that never returns is a mark, but no event of a column.)
-    pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>)>,
+    /// Per column.
+    pub columns: Vec<Behind>,
     pub ways: Vec<super::through::Way>,
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
@@ -79,6 +89,16 @@ impl Meaning {
     }
 }
 
+/// The loans behind a piece: those of its edges, each once.
+fn all_of(because: &BTreeMap<usize, Vec<Because>>, edges: &[usize]) -> Vec<Because> {
+    let mut all: BTreeMap<(usize, Option<Location>), Because> = BTreeMap::new();
+    for b in edges.iter().filter_map(|e| because.get(e)).flatten() {
+        let have = all.entry((b.loan, b.against)).or_insert_with(|| Because { holders: Vec::new(), ..b.clone() });
+        for h in &b.holders { if !have.holders.contains(h) { have.holders.push(h.clone()); } }
+    }
+    all.into_values().collect()
+}
+
 /// What a line in one of the states of `lines` shows.
 fn shows(state: &str) -> Shows {
     let state = seen(state);
@@ -92,10 +112,10 @@ fn shows(state: &str) -> Shows {
 pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     let body = Some(g.body as u32);
     let rows = meaning.at.iter().zip(&g.nodes).filter_map(|(l, n)| Some(((*l)?, n.row))).collect();
-    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, (places, events)), column)| {
+    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, Behind { places, events, which, because }), column)| {
         let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: display_text(&d.name) }));
-        let mark = |kind, (a, b): (usize, usize), events, path, state, without| Mark { kind, body, on: on.clone(), to: None,
-            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without };
+        let mark = |kind, (a, b): (usize, usize), events, path, state, asked, because, without| Mark { kind, body, on: on.clone(), to: None,
+            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, asked, because, without };
         let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(&d, p, e)).collect::<Vec<_>>();
         let line = |p: &Piece| {
             let all = cuts(p);
@@ -106,9 +126,13 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
                 // It starts with what leaves its first row; where nothing
                 // does, with what came down to it.
                 let above = all.iter().map(|c| c.row).filter(|r| *r <= top).max();
+                let edges = |here: &dyn Fn(usize) -> bool| p.edges.iter().zip(&all).filter(|(_, c)| here(c.row)).map(|(&e, _)| e).collect::<Vec<_>>();
+                let mut beside = edges(&|r| r >= top && r < end.max(top + 1));
+                if beside.is_empty() { beside = edges(&|r| Some(r) == above); }
                 let (from, on) = all.iter().filter(|c| c.row < end || c.row == top).partition(|c| Some(c.row) == above);
+                let asked = beside.first().and_then(|&e| Some(Asked { place: places.get(which.get(e).copied().unwrap_or(0))?.clone(), at: meaning.cut(&d, p, e).at }));
                 let state = LineState { shows: shows(&p.state), waits: waits(&d, p.from, top, end), runs: !p.state.starts_with(super::lines::UNRUN) };
-                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new())
+                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), asked, all_of(because, &beside), Vec::new())
             }).collect()
         };
         let lines = d.pieces.iter().map(line).collect();
@@ -127,7 +151,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
             // (A value that is made here, but goes into its whole further down.)
             if d.pieces.iter().any(|p| p.from == dot.node && p.state == "soon") { gets.extend(&all); }
             Dot { on: all, gets, back: marked(&["back"]), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),
-                mark: mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without) }
+                mark: mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, None, Vec::new(), without) }
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
