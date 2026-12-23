@@ -140,3 +140,10 @@ B-rest29	trial-r9	1682_vec_macro_element_move	47	(parameter_1)	false	parameter-w
 B-rest29	trial-r9	1692_for_collect_through_shared_ref_b	3	v	false	last-use-on-another-line		
 B-rest29	trial-r9	1595_struct_arm_parts_moved	192	ap	false	state-changes-further-down		
 B-rest29	trial-r9	1714_while_chain_overwrite_order	3	o	misleading	two-loans-as-two-borrows		
+D-learner40	trial-s5	lifetimes_return_first_mut	5	first	false	returned-borrow-told-as-ended		
+D-learner40	trial-s5	arrays_copy_each_round	6	cells	misleading	one-of-two-left-out		
+D-learner40	trial-s5	vecs_remember_the_index	6	rows	misleading	one-of-two-left-out		
+D-learner40	trial-s5	option_take_or_backup	8	backup	misleading	none-dropped		
+B-rest18	trial-s5	1637_drop_holder_return	30	value	false	until-on-one-way-only		
+B-rest18	trial-s5	1694_nested_overlapping_loans	32	mixed_x	misleading	other-borrow-not-named		
+B-rest18	trial-s5	1588_field_repoint_in_arm	63	t	misleading	reason		

@@ -334,7 +334,10 @@ impl<'a> Account<'a, '_> {
             let edges: Vec<Spot> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == l.branch) && s.arm == Some(l.index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
             if !edges.is_empty() { sides = edges.into_iter().flat_map(|e| [self.behind_row(e, line, to, leg, column, &[]), e]).collect(); }
         }
-        let spot = if short == far && start.is_none() && leg.is_none() { short } else {
+        let spot = if short == far && start.is_none() && leg.is_none() {
+            // (The end of a temporary's borrow can come after all the row's code.)
+            if shown(&short) { short } else { self.further_on(short, &ends, &mut |s| shown(s)).unwrap_or(short) }
+        } else {
             // (A lane that leaves by a jump is drawn to the jump: what it shows
             // is so before the way's own end of it.)
             let over = leg.is_some() && column.first().is_some_and(|p| matches!(self.content(p, far, line), Some(super::ways::Told::One(super::ways::Content::Empty))));
@@ -412,6 +415,8 @@ impl Account<'_, '_> {
             if let Some(w) = self.facts.columns.iter().find(|c| c.name == label).and_then(|c| self.completed(c, line)) { return vec![w.into()]; }
         }
         // A parameter without a destructor has no event of its own at the end.
+        // (A function that never gets there, `exit(0)`, ends no scope.)
+        if !self.returns(rustc_middle::mir::START_BLOCK.start_location()) { return text; }
         if m.without.contains(&Without::ScopeEnds) && matches!(places, [p] if is_argument(p)) {
             return vec![Claim::OutOfScope { what: self.column_as(&places[0], label), drops: Drops::Nothing }.into()];
         }
