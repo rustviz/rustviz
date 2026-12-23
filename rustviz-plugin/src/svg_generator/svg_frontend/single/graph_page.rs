@@ -117,25 +117,12 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
         rails.push_str(&format!("        <path data-hash=\"{hash}\" class=\"{class} tooltip-trigger\" style=\"fill: transparent; stroke-width: 2px; pointer-events: all;\"{dash} d=\"M {} {} L {} {} V {} L {} {}\" data-tooltip-text=\"\"{rv}/>\n", p.0, p.1, q.0, q.1, r.1, s.0, s.1));
         rs.painted.brackets.extend([(p, q), (r, s)]);
     }
-    // A tick: a way ends at this dot, and the line of the others goes on.
-    let mut ticks = String::new();
-    for dot in d.dots.iter().filter(|dot| dot.spur) {
-        let (cx, cy) = (x(dot.lane), y(dot.row));
-        if dot.tick_falls == Falls::Always {
-            // (What is dropped on that way is dropped at its end, not on the line.)
-            let end = cx + 14.0;
-            ticks.push_str(&format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {cx} {cy} h 10\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n\
-                \x20       <g data-hash=\"{hash}\" class=\"tick\" data-rv-drop=\"true\" style=\"pointer-events: none;\"><circle cx=\"{end}\" cy=\"{cy}\" r=\"5\"/><polygon points=\"{},{} {},{} {end},{}\" style=\"fill: var(--rv-drop-notch); stroke: none;\"/></g>\n",
-                end - 3.0, cy - 1.0, end + 3.0, cy - 1.0, cy + 3.0));
-        } else {
-            ticks.push_str(&format!("        <path data-hash=\"{hash}\" class=\"tick\" d=\"M {cx} {cy} h 11 m 0 -5 v 10\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"/>\n"));
-        }
-    }
+    rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {
+        hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls == Falls::Always }));
     if !rs.plan_only {
         let entry = ensure_owner_entry(rs.output, owner_key);
         let panel = if is_member { &mut entry.1 } else { &mut entry.0 };
         panel.timelines.push_str(&ink);
-        panel.timelines.push_str(&ticks);
         panel.ref_line.push_str(&rails);
     }
     rs.col_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
