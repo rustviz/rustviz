@@ -970,7 +970,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The lines on which a part of it can have moved out before this point.
     fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
-        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q)) && self.can_reach(e.ev.occurrence.at, at)).filter_map(|e| self.line(e.row)).collect::<BTreeSet<_>>().into_iter().collect()
+        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.can_reach(e.ev.occurrence.at, at)).filter_map(|e| self.line(e.row)).collect::<BTreeSet<_>>().into_iter().collect()
     }
     fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<Name> {
         let mut out: Vec<(Name, usize)> = vec![];
@@ -1401,6 +1401,18 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             StatementKind::FakeRead(f) if f.0 == FakeReadCause::ForGuardBinding && f.1.local == l => Some((Location { block: b, statement_index: i }, None)), _ => None })).collect::<Vec<Point>>();
         made.iter().any(|(l, m)| self.slips(*m, here, &[]) && *m != here && over(*l).iter().any(|o| self.slips(here, o.0, &[])))
     }
+    /// The guard's own code reads through this reference.
+    fn guard_uses(&self, r: rustc_middle::mir::Local) -> bool {
+        use rustc_middle::mir::{visit::{PlaceContext, NonMutatingUseContext, Visitor}, StatementKind};
+        struct Uses(rustc_middle::mir::Local, bool);
+        impl<'t> Visitor<'t> for Uses {
+            fn visit_local(&mut self, l: rustc_middle::mir::Local, c: PlaceContext, _: Location) { self.1 |= l == self.0 && matches!(c, PlaceContext::NonMutatingUse(u) if !matches!(u, NonMutatingUseContext::FakeBorrow | NonMutatingUseContext::Inspect)); }
+            fn visit_statement(&mut self, s: &rustc_middle::mir::Statement<'t>, l: Location) { if !matches!(s.kind, StatementKind::FakeRead(..) | StatementKind::PlaceMention(..)) { self.super_statement(s, l); } }
+        }
+        let mut u = Uses(r, false);
+        u.visit_body(self.body);
+        u.1
+    }
     /// What is made here is the reference a guard reads its variable through.
     fn for_a_guard(&self, at: Location) -> bool {
         self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.body.local_decls[a.0.local].is_ref_for_guard()))
@@ -1475,7 +1487,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // (A guard looks at what its pattern found: a number is only read.)
         if self.for_a_guard(at) {
             let p = l.lender_place.as_ref()?;
-            return (!self.is_copy(p)).then(|| vec![Claim::BorrowMade { by: By::Call("the guard".into()), what: self.place(Some(p), &l.lender, at), how: how(l.kind), then: Then::Made }]);
+            // (rustc makes this reference for every variable of the pattern: only one the guard reads is told.)
+            let looks = self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if self.guard_uses(a.0.local)));
+            return (looks && !self.is_copy(p)).then(|| vec![Claim::BorrowMade { by: By::Call("the guard".into()), what: self.place(Some(p), &l.lender, at), how: how(l.kind), then: Then::Made }]);
         }
         let x = self.place(l.lender_place.as_ref().or(e.ev.place.as_ref()), &l.lender, at);
         let how = how(l.kind);

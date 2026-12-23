@@ -508,7 +508,13 @@ fn may_lack(what: &Name, ways: &[Lacks], surely: bool) -> String {
     all.sort_unstable(); all.dedup();
     let may = if surely { "" } else { "may have " };
     let mut said = vec![];
-    if ways.iter().any(|w| matches!(w, Lacks::MovedOut { .. })) { said.push(format!("{what} {may}moved{}", at(&all))); }
+    let (whole, part) = (ways.iter().any(|w| matches!(w, Lacks::MovedOut { .. })), ways.iter().any(|w| matches!(w, Lacks::Parts(..))));
+    if whole && part {
+        // (All of it on one way, parts on others: where, is enough.)
+        all.extend(ways.iter().flat_map(|w| if let Lacks::Parts(_, l) = w { l.clone() } else { vec![] }));
+        all.sort_unstable(); all.dedup();
+        said.push(format!("{what} or a part of it {may}moved{}", at(&all)));
+    } else if whole { said.push(format!("{what} {may}moved{}", at(&all))); }
     let parts: Vec<(&Vec<Name>, &Vec<usize>)> = ways.iter().filter_map(|w| if let Lacks::Parts(p, l) = w { Some((p, l)) } else { None }).collect();
     let mut lines: Vec<usize> = parts.iter().flat_map(|p| p.1).copied().collect();
     lines.sort_unstable(); lines.dedup();
@@ -519,7 +525,7 @@ fn may_lack(what: &Name, ways: &[Lacks], surely: bool) -> String {
         all if all.len() < 4 && all.iter().all(|(p, _)| p.len() == 1) => Some(list(&all.iter().map(|(p, _)| &p[0]).collect::<Vec<_>>(), "or")),
         _ => Some(format!("a part of {what}")),
     };
-    if let Some(p) = which { said.push(format!("{p} {may}moved{}", at(&lines))); }
+    if let Some(p) = which.filter(|_| !whole) { said.push(format!("{p} {may}moved{}", at(&lines))); }
     if ways.contains(&Lacks::Value) { said.push(if surely { format!("{what} has no value") } else { format!("{what} may have no value") }); }
     list(&said, "or")
 }
@@ -541,7 +547,7 @@ impl Claim {
                 To::Closure(None) => format!("{what} moves into the closure"),
                 To::ClosureFor(f) => format!("{what} moves into the closure, and {f} gets the closure"),
                 To::Match => format!("The match takes the value of {what}"),
-                To::Building => format!("{what} moves out here, into a value that is being built"),
+                To::Building => format!("{what} moves into a new value"),
                 To::Caller(c) => format!("{what} moves to {c}"),
                 To::ClosureForCaller(c) => format!("{what} moves into the closure that {c} gets"),
                 To::ValueForCaller(_) => format!("{what} moves out"),

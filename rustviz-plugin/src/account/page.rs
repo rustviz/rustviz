@@ -366,6 +366,8 @@ impl Account<'_, '_> {
         items.retain(|(e, _)| {
             if names(n, e, false) { return true; }
             if mine.iter().any(|&i| names(i, e, false)) { return false; }
+            // (The end of a loop's variable, at the loop's head: its next value is told there.)
+            if matches!(e.ev.fact, Fact::ScopeEnd { .. }) && e.row == line && self.loop_begins(line) && e.ev.place.as_ref().is_some_and(|p| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) && self.declared_on(p.local) == Some(line)) { return false; }
             twins.iter().position(|&i| names(i, e, true)).unwrap_or(0) == me.unwrap_or(0)
         });
         let text = self.own_side(self.tell(items, line), m, column, line);
