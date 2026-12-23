@@ -12,6 +12,7 @@
 use super::effects::EffectId;
 use super::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
+use rustc_middle::mir::Location;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -140,6 +141,30 @@ pub(crate) struct LineState {
     pub runs: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Asked { pub place: PlaceId, pub at: SegmentPoint }
+
+/// A loan that a line shows: one that restricts the value, or, on a refused
+/// line, one the value itself holds and that something came in the way of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Because {
+    /// The loan by rustc's number (`BorrowIndex`) in this body.
+    pub loan: usize,
+    /// Where it is made, and whether it is a `&mut`. (Until the call a
+    /// two-phase `&mut` is for, it only keeps the place from being changed.)
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub made: Location,
+    pub mutable: bool,
+    /// What is lent: the line's place, a part of it, or what it is a part of.
+    pub lent: PlaceId,
+    /// The columns that have it there and are still used. (On a refused line
+    /// the line's own column has it; it isn't listed.)
+    pub holders: Vec<PlaceId>,
+    /// The instruction that moved, dropped or changed what is lent.
+    #[serde(serialize_with = "crate::facts::schema::optional_location")]
+    pub against: Option<Location>,
+}
+
 /// What a dot shows that no statement of the MIR does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Without {
@@ -174,6 +199,12 @@ pub(crate) struct Mark {
     pub events: Vec<EffectId>,
     pub path: Path,
     pub state: Option<LineState>,
+    /// Where a line's state was asked: the place (a column can stand for
+    /// several variables of one name), and a point of the line. The state
+    /// holds on all of the line.
+    pub asked: Option<Asked>,
+    /// The loans behind a line's state.
+    pub because: Vec<Because>,
     pub without: Vec<Without>,
 }
 

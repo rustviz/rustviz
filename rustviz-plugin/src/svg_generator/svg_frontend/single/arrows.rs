@@ -466,7 +466,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
             let Some(tail) = end(bctx, st, &place(&e.lender), e.made, super::Does::Something) else { continue };
             if !hash(bctx, st, &e.holder).is_some_and(|h| returned.iter().any(|r| r.0.0 == h && r.1.0 == tail.0)) { continue; }
             // (The part that holds it before the whole.)
-            let mut held: Vec<&PlaceId> = e.held.iter().filter(|h| own_row || **h == e.holder).collect();
+            let mut held: Vec<&PlaceId> = e.held.iter().filter(|h| own_row || is_part(h, &e.holder) || is_part(&e.holder, h)).collect();
             held.sort_by_key(|p| std::cmp::Reverse(p.projection.len()));
             for holder in held {
                 let Some(to) = hash(bctx, st, holder) else { continue };
