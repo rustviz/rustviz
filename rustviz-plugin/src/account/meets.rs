@@ -7,7 +7,7 @@ use super::ways::{Case, Spot};
 use super::*;
 use crate::facts::marks::{Cut, Mark, MarkKind, Without};
 use crate::facts::{graph, EndProjection, Fact, FactBorrowKind, SegmentPoint};
-use rustc_middle::mir::BasicBlock;
+use rustc_middle::mir::{BasicBlock, TerminatorKind};
 use std::collections::BTreeSet;
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
@@ -36,6 +36,11 @@ impl Account<'_, '_> {
         if below.iter().any(|(_, t)| t.iter().any(|s| matches!(s.claim, Claim::NotInScope { .. }))) {
             return self.completed(self.facts.column(p)?, row).map(|c| vec![c.into()]);
         }
+        if below.is_empty() && self.never_goes_on(row) { return Some(vec![Claim::PathEnds.into()]); }
+        if m.without.contains(&Without::ScopeEnds) && !self.needs_drop(p) {
+            let what = self.column_as(p, self.told(column));
+            return Some(vec![if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } }.into()]);
+        }
         // (The storage of a parameter ends with the function, not at a statement.)
         if below.is_empty() && given && row == self.last_row() {
             let what = self.column_as(p, self.told(column));
@@ -54,6 +59,11 @@ impl Account<'_, '_> {
         let mut claims = now.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() });
         let first = claims.next()?;
         Some(std::iter::once(Sentence { when: None, claim: Claim::FromLine { line, claim: Box::new(first.claim) } }).chain(claims).collect())
+    }
+
+    /// No way from this row comes back to the caller (`panic!`, `exit`, `loop {}`).
+    fn never_goes_on(&self, row: usize) -> bool {
+        self.points.get(&row).is_some_and(|all| !all.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block))))
     }
 
     fn last_row(&self) -> usize { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 }

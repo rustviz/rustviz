@@ -76,7 +76,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
             // Where it is called: on the closure.
             for call in a.facts.call_relationships.calls.iter().filter(|k| matches!(k.kind, CallKind::Fn | CallKind::FnMut | CallKind::FnOnce) && a.calls(k.location) == Some(closure)) {
                 for (n, _) in on(call.row).filter(|(_, m)| m.column().is_some_and(|k| k.places.iter().any(|p| a.closure_in(p) == Some(closure)))) {
-                    for c in &captured { for d in inner.does(c).into_iter().filter(|d| d.does != Does::OnlyReads) { add(n, a.doing(Runs::ThisCall, c, &d)); } }
+                    for c in &captured { for d in inner.does(c).into_iter().filter(|d| !matches!(d.does, Does::OnlyReads | Does::Borrows)) { add(n, a.doing(Runs::ThisCall, c, &d)); } }
                 }
             }
         }

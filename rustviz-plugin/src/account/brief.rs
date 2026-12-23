@@ -169,7 +169,7 @@ impl Claim {
             Claim::Restricted { what, during, limits, either } => {
                 let limits = match limits {
                     Limits::NoUse { what: None } => format!("{what} can’t be used"),
-                    Limits::NoUse { what: Some(w) } => format!("neither {w} nor {what} as a whole can be used"),
+                    Limits::NoUse { what: Some(w) } => format!("no use of {w} or of {what} as a whole"),
                     Limits::NoMove => format!("{what} can’t be moved or assigned to"),
                     Limits::Read { what: Some(w), copy: true } => format!("{what} can be read, {w} not changed"),
                     Limits::Read { what: None, copy: true } => format!("{what} is read-only"),
@@ -209,6 +209,7 @@ impl Claim {
             }
             Claim::CameWith { what, whole } => format!("{what} comes with {whole} from the caller"),
             Claim::PathsMeet => "Paths meet".into(),
+            Claim::PathEnds => "This path ends here".into(),
             Claim::PathsPart => "Paths part".into(),
             Claim::Skips { from, to, tested } => match (from == to, tested) {
                 (true, false) => format!("Skips L{from}"),
@@ -218,12 +219,46 @@ impl Claim {
             },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.brief()),
             Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.brief())),
-            Claim::CallerGetsResult { of } => format!("The caller gets the result of {of}"),
+            Claim::CallerGetsResult { of } => format!("The caller gets what {of} returns"),
             Claim::ResultGoesOn { of } => format!("The result of {of} goes into the value for the caller"),
             Claim::ResultIsTemporary { of } => format!("The result of {of} is temporary"),
             Claim::Static { name, outside: true } => format!("{name}: a static from outside; reading it needs unsafe"),
             Claim::Static { name, outside: false } => format!("{name}: a static; lives as long as the program"),
             Claim::NeverRuns => "Never runs".into(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::ways::Case;
+
+    fn n(s: &str) -> Name { s.into() }
+
+    /// What a reader has to know is in both forms: the holder, the line, the condition.
+    #[test]
+    fn the_short_form_keeps_holder_line_and_condition() {
+        let keeps = Claim::BorrowMade { by: By::Call("push".into()), what: n("v"), how: How::Mutable, then: Then::Keeps { who: Names::All(vec![n("r")]), until: Until::LastUse { of: Names::All(vec![n("r")]), line: 7 } } };
+        assert_eq!(keeps.long(), "push borrows v mutably, and r keeps this borrow until r’s last use on L7");
+        assert_eq!(keeps.brief(), "push borrows v mutably for r, until r’s last use on L7");
+        let when = Some(Case("When c is true, ".into()));
+        let text = vec![
+            Sentence { when: when.clone(), claim: Claim::Moves { what: n("s"), to: To::Place(n("t")) } },
+            Sentence { when: when.clone(), claim: Claim::CantUseAfter { what: n("s"), whole: false, until_new: true } },
+            Claim::BorrowEnds { why: Some(Why::LastUse { of: n("r"), anew: false }), how: How::Shared, of: vec![n("v")] }.into(),
+        ];
+        assert_eq!(print_brief(&text), "When c is true, s moves to t; s can’t be used after this until it gets a new value. Either way, last use of r: immutable borrow of v ends.");
+    }
+
+    #[test]
+    fn a_closures_body_is_told_with_its_condition() {
+        let does = |runs, does, when: Option<&str>, sure| Claim::ClosureDoes { runs, does, what: n("count"), when: when.map(|w| Case(w.into())), sure };
+        assert_eq!(does(Runs::Each(n("inc")), Does::Changes, None, true).long(), "Each call of inc changes count");
+        assert_eq!(does(Runs::Closure, Does::CanChange, None, true).long(), "When the closure runs, it can change count");
+        let sometimes = does(Runs::ThisCall, Does::Changes, Some("When the condition on L4 is true, "), true);
+        assert_eq!(sometimes.long(), "This call changes count when the condition on L4 is true");
+        assert_eq!(sometimes.brief(), sometimes.long());
+        assert_eq!(does(Runs::Closure, Does::Moves, None, false).brief(), "When run, the closure may move count out");
     }
 }

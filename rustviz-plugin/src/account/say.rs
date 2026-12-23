@@ -154,7 +154,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => "value".into(),
         })
     }
-    fn needs_drop(&self, p: &PlaceId) -> bool {
+    pub(super) fn needs_drop(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| t.needs_drop(self.tcx, self.body.typing_env(self.tcx)))
     }
     fn generic(&self, p: &PlaceId) -> bool {

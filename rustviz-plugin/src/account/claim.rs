@@ -325,6 +325,7 @@ pub(crate) enum Claim {
     // ---- a mark of the page
     PathsMeet,
     PathsPart,
+    PathEnds,
     /// A part of a parameter, where the parameter arrives.
     CameWith { what: Name, whole: Name },
     /// The next thing that happens to it on one of the paths, `sure` or not.
@@ -595,6 +596,7 @@ impl Claim {
             }
             Claim::CameWith { what, whole } => format!("{what} is a part of {whole}, which the caller passes"),
             Claim::PathsMeet => "The paths meet here".into(),
+            Claim::PathEnds => "The program never gets past this line, so this path ends here".into(),
             Claim::PathsPart => "The paths part here".into(),
             Claim::Next { what, does, line, sure } => {
                 let (it, can) = match does {

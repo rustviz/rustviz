@@ -22,3 +22,24 @@ pub(crate) fn warning(marks: &Marks, texts: &Texts) -> Option<String> {
     Some(format!("This figure isn't complete: {it} {has} no explanation ({}; {}). Please report it at {} with your snippet.",
         some(lines.iter().map(|l| format!("L{l}")).collect()), some(names.iter().map(|n| (*n).to_owned()).collect()), crate::ISSUES_URL))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::facts::marks::{Column, Path};
+    use crate::row_space::ModelRow;
+
+    fn mark(kind: MarkKind, row: usize) -> Mark {
+        let on = Some(End::Column(Column { hash: 1, body: Some(1), places: vec![], label: "x".into() }));
+        Mark { kind, body: Some(1), on, to: None, rows: Some((ModelRow(row), ModelRow(row))), events: vec![], path: Path::default(), state: None, without: vec![] }
+    }
+
+    #[test]
+    fn a_page_warns_only_of_a_mark_that_needs_a_text() {
+        let marks = Marks { list: vec![mark(MarkKind::Header, 1), mark(MarkKind::Dot, 2), mark(MarkKind::Dot, 3)], elements: vec![] };
+        let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], unlinked: 0, unnamed: 0, too_many: 0 };
+        assert_eq!(warning(&marks, &texts(["", "a", "b"])), None);
+        let said = warning(&marks, &texts(["", "a", ""])).unwrap();
+        assert!(said.starts_with("This figure isn't complete: one mark has no explanation (L3; x)."), "{said}");
+    }
+}
