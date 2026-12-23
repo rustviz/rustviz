@@ -556,7 +556,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if self.outlived(e, l) || self.into_a_panic(e) { return None; }
         // (Its variable takes the same borrow again on this row: nothing has ended.)
         let holder = self.keeper(l).map(|k| k.local);
-        let anew = holder.is_some() && self.events.iter().any(|n| n.row == e.row && matches!(n.ev.fact, Fact::Borrow { loan, .. } if loan != l.loan && self.loan(loan).is_some_and(|o| o.kind == l.kind && o.lender_place == l.lender_place && self.keeper(o).map(|k| k.local) == holder)) && self.can_reach(self.point(e.ev).0, n.ev.occurrence.at));
+        let anew = holder.is_some() && self.events.iter().any(|n| n.row == e.row && matches!(n.ev.fact, Fact::Borrow { loan, .. } if (loan != l.loan || holder.and_then(|h| self.declared_on(h)) != Some(e.row)) && self.loan(loan).is_some_and(|o| o.kind == l.kind && o.lender_place == l.lender_place && self.keeper(o).map(|k| k.local) == holder)) && self.can_reach(self.point(e.ev).0, n.ev.occurrence.at));
         if anew && self.ending_by(e, l).is_some_and(|(_, f)| matches!(f, Fate::NewValue(_) | Fate::LastUse { .. } | Fate::NewUnused)) && l.issue.is_some_and(|at| self.row_at(at) == e.row) { return None; }
         // (The iterator of a `for` loop has it as well: only leaving the loop ends it.)
         let left = self.loop_has(&[l.loan], (self.point(e.ev).0, None)) && !self.exhausted(e.ev);
@@ -1204,7 +1204,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             return Some(vec![Claim::ArmGets { who: self.var(t), what: x, by: self.tested_by(t), line: self.line(e.row)? }]);
         }
         let made = |by: By, then: Then| Claim::BorrowMade { by, what: x.clone(), how, then };
-        if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(x.trim_start_matches('*')) { return Some(vec![made(By::ThisCall, if self.one_line(l) { self.the_calls_own(l) } else { Then::Made })]); }
+        // (`&mut |_| count += 1`: the closure has it, the call gets the closure.)
+        if keeper.is_none() && !returned && self.captured_in(l).is_some() {
+            let until = self.end_row(l.loan).filter(|r| *r > e.row).and_then(|r| self.line(r)).map_or(Then::Made, |line| Then::Lasts(Until::Line(line)));
+            return Some(vec![made(By::Call("the closure".into()), until)]);
+        }
+        let called = x.strip_prefix("what ").and_then(|w| w.strip_suffix(" points to")).unwrap_or(&x);
+        if by.as_deref().map(|f| f.trim_matches(['(', ')'])) == Some(called.trim_start_matches('*')) { return Some(vec![made(By::ThisCall, if self.one_line(l) { self.the_calls_own(l) } else { Then::Made })]); }
         // (`for word in &words`: the loop's own borrow, whoever keeps a value of it.)
         if (by.as_deref() == Some("the for loop") && self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan)) || by.is_some() && self.for_a_loop(l)) && !self.looped(l) {
             let keep: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(v)).collect();
