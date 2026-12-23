@@ -674,6 +674,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Fact::Move { path, to, .. } => {
                 let p = place?;
                 let x = self.place(Some(p), path, at);
+                if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT move {p:?} {path} as {x:?}"); }
                 let to = self.goes(e, to, &x);
                 // (Nothing about x is left to say.)
                 let last = matches!(to, Goal::Caller(_) | Goal::ClosureForCaller(_) | Goal::ValueForCaller(_));
@@ -931,6 +932,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if twins.is_empty() { return self.shown(column); }
         let Some(line) = self.line(at) else { return self.shown(column) };
         let rest = column.find(['.', '[']).map_or("", |i| &column[i..]);
+        // (`*b`: what the Box or the reference is to, not itself.)
+        let own = format!("{}{own}", &column[..column.len() - column.trim_start_matches('*').len()]);
         if !twins.contains(&at) { return format!("{own}{rest} from L{line}"); }
         // Several on one line: which of them, in the order they stand there.
         let place = |l: &rustc_middle::mir::Local| self.declared.get(l).map(|id| self.tcx.hir_span(*id).lo());
@@ -1803,11 +1806,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // The borrow checker says which variables keep it alive; where their
         // values point says whether it is their own borrow.
         let ids: Vec<usize> = use_.iter().map(|l| l.0).collect();
-        // (The mark names whoever gets the reference and is still used with it, also
-        // those whose last use is on this very row. Who has it already, the paths say.)
+        // (The mark names whoever has the reference here and is still used with it.
+        // Whether on every way, the paths say.)
         let marked: Vec<PlaceId> = seen.because.into_iter().flatten().filter(|b| ids.contains(&b.loan)).flat_map(|b| &b.holders).map(|h| PlaceId::local(h.local)).filter(|h| h.local != p.local && self.column_name(h.local).is_some()).collect();
-        let mut holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot);
-        for m in &marked { if !holders.contains(m) { holders.push(m.clone()); } }
+        let mut holders: Vec<PlaceId> = if marked.is_empty() { self.holders_of(&ids, p.local, spot) } else { marked.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect() };
         holders.retain(|h| self.let_ends(h.local).is_none_or(|r| r <= row));
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT borrowed {col} {row} at {spot:?} loans {ids:?} keepers {:?} holders {holders:?}", ids.iter().map(|l| (self.named_keepers(*l, spot), self.keepers(*l, spot, true))).collect::<Vec<_>>()); }
         // (The mark has only those that are there.)
@@ -2048,11 +2050,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => While::Used(Names::One(last)),
         } };
         if reserved { return Some(Some(first.into_iter().chain([Claim::Reserved { what: x }]).collect())); }
-        // A stronger borrow of it can begin before this one is over.
+        // A stronger borrow of it can begin before this one is over. (One of another
+        // part ends the reading of the whole, but not this one's limits.)
         let during = if strong { during } else {
-            let next = self.events.iter().filter(|e| e.row > row && e.row >= end).filter(|e| matches!(&e.ev.fact, Fact::Borrow { loan, .. } if self.loan(*loan).is_some_and(|l| l.kind != FactBorrowKind::Shared && l.lender_place.as_ref().is_some_and(|q| p.contains(q) || q.contains(p)))))
-                .filter(|e| self.slips(here, e.ev.occurrence.at, &backs)).map(|e| e.row).min();
-            match (next.and_then(|r| self.line(r)), &during) { (Some(n), While::Line(m)) if n < *m => While::Line(n), _ => during }
+            let next = self.events.iter().filter(|e| e.row > row && e.row >= end).filter_map(|e| match &e.ev.fact { Fact::Borrow { loan, .. } => self.loan(*loan).filter(|l| l.kind != FactBorrowKind::Shared).and_then(|l| l.lender_place.as_ref()).filter(|q| p.contains(q) || q.contains(p)).map(|q| (e, q)), _ => None })
+                .filter(|(e, _)| self.slips(here, e.ev.occurrence.at, &backs)).min_by_key(|(e, _)| e.row);
+            match (next.and_then(|(e, q)| Some((self.line(e.row)?, q))), &during) {
+                (Some((n, q)), While::Line(m)) if n < *m => if live.iter().any(|i| lenders[*i].contains(q) || q.contains(&lenders[*i])) { While::Line(n) } else { While::Open },
+                _ => during,
+            }
         };
         Some(Some(first.into_iter().chain([Claim::Restricted { what: x, during, limits, either }]).collect()))
     }

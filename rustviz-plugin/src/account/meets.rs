@@ -59,16 +59,28 @@ impl Account<'_, '_> {
     /// What broke the loans its value would need, as the mark has it: the last
     /// thing done to what it borrows before this row's end.
     pub(super) fn broken_by(&self, because: &[crate::facts::marks::Because], p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for b in because { eprintln!("ACCOUNT broken {name} {row} {b:?} lender {:?} there {:?}", self.loan(b.loan).map(|l| (&l.lender_place, l.source)), self.events.iter().filter(|e| Some(e.ev.occurrence.at) == b.against).map(|e| (e.row, &e.ev.place)).collect::<Vec<_>>()); } }
         let done = because.iter().filter_map(|b| {
             let l = self.loan(b.loan)?;
             let (of, by) = (l.lender_place.as_ref()?, b.against?);
-            let e = self.events.iter().find(|e| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of)))?;
-            Some((e.row, l, e, self.next(e, of)?))
+            let near = |e: &&Event<'_>| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of));
+            let row = self.events.iter().find(near).map_or_else(|| self.row_at(by), |e| e.row);
+            Some((row, l, self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
         });
-        let (at, l, e, does) = done.max_by_key(|d| d.0)?;
-        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let (at, l, does) = done.max_by_key(|d| d.0)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue?);
         let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
         Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+    }
+    /// What one instruction does to the place it is about, by itself.
+    fn does_at(&self, at: Location) -> Next {
+        use rustc_middle::mir::BorrowKind;
+        match self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) {
+            Some(StatementKind::Assign(a)) => match &a.1 { Rvalue::Ref(_, k, _) => Next::Borrowed { mutably: matches!(k, BorrowKind::Mut { .. }) }, _ => Next::Read },
+            Some(StatementKind::StorageDead(_)) => Next::Dropped,
+            Some(_) => Next::Read,
+            None => match self.body[at.block].terminator().kind { TerminatorKind::Drop { .. } => Next::Dropped, TerminatorKind::Call { .. } => Next::Gets, _ => Next::Read },
+        }
     }
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
