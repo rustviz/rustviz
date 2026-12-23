@@ -1718,7 +1718,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let when = cases.iter().find(|c| c.1 == Content::Has)?.0.clone();
                 Some(vec![Claim::GivenBack { what, gone, when }])
             }
-            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && self.given_back(p, spot, left) => Some(vec![Claim::WholeOnly { what, when: cases.iter().find(|c| c.1 == Content::Has)?.0.clone() }]),
+            Told::Split(cases) if cases.iter().filter(|c| c.1 == Content::Has).count() == 1 && self.given_back(p, spot, None) => Some(vec![Claim::WholeOnly { what, when: cases.iter().find(|c| c.1 == Content::Has)?.0.clone() }]),
             Told::Split(cases) if cases.iter().any(|c| c.1 == Content::Has) => Some(vec![Claim::LacksWhen { what,
                 ways: cases.iter().filter_map(|(c, v)| Some((lacks(v)?, c.clone()))).collect(), whole: cases.iter().any(|c| matches!(c.1, Content::Parts(_))) }]),
             // (All paths have something missing, not the same.)
