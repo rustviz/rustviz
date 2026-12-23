@@ -19,7 +19,7 @@ pub(crate) struct Points<'r, 'a, 'tcx> {
     exempt: &'r BTreeSet<Location>,
     /// Each `let`'s pattern, and the last row of what is right of its `=`.
     lets: Vec<(Span, usize)>,
-    /// Every expression, as written.
+    /// Every expression and every `let`, as written.
     exprs: Vec<Span>,
 }
 
@@ -30,6 +30,8 @@ impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Written<'tcx> {
         if let (Some(init), None, false) = (l.init, l.els, l.span.from_expansion()) {
             self.lets.push((l.pat.span, self.tcx.end_row_of(init.span.source_callsite()).0));
         }
+        // (The alternatives of its pattern meet where it is done.)
+        self.exprs.push(l.span.source_callsite());
         rustc_hir::intravisit::walk_local(self, l);
     }
     fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
