@@ -217,7 +217,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
             if lm and c.kind == "holder" and c.form in ("it", "has"): c.form, c.k["x"] = "borrows", c.k.get("h") or end      # ("It keeps a borrowed", beside a line: a state)
             if c.kind == "holder" and "h" not in c.k and c.form == "it": c.k["h"] = dst or end
             label = next((c.k[a] for a in ("x", "h", "y", "r") if isinstance(c.k.get(a), (claims.Name, claims.Names)) and c.k[a]), None) or c.k.get("x") or w[0]
-            first = claims.names(label)[0]
+            first = (claims.names(label) or [w[0]])[0]
             known = [b for b in prog.bodies_at(w[1]) if prog.find(b, first, w[1])[0]]
             if not known and c.kind in ("move", "drop", "reason"): known = [b for b in prog.bodies_at(w[1]) if prog.find(b, w[0], w[1])[0]] or prog.bodies_at(w[1])
             body = known[0] if known else None

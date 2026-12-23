@@ -326,8 +326,8 @@ class Moves:
         seen = set()
         for at, _, _, p in got: seen |= follow(body, at, via=p[0]); self.hit.add(at)
         self.dests = seen
-        # (`consume!(s)`, a macro of the program's own: what it does with s stands in the macro.)
-        if k["y"] == "this call" and re.search(r"\b(?!vec|println|print|format|write|writeln|assert|eprintln|panic|matches|dbg)\w+!\s*[({\[]", self.p.src.clean.split("\n")[line - 1]) and re.search(r"\bmacro_rules!", self.p.src.clean): return self.yes()
+        # (`consume!(s)`, `pin!(s)`: what it does with s stands in the macro.)
+        if k["y"] == "this call" and re.search(r"\b(?!vec|println|print|format|write|writeln|assert|eprintln|panic|matches|dbg)\w+!\s*[({\[]", self.p.src.clean.split("\n")[line - 1]): return self.yes()
         fit = self.matches(body, seen, k["y"], line, x == k["y"] or x.lstrip("*") == k["y"])
         if fit is None or not seen: return self.open(f"where {x} goes isn't clear from rustc's code")
         if not fit and k.get("inside") and any(d[0] in ("built", "closure") for d in seen): return self.open(f"{x} goes into a value that is built first")
@@ -407,7 +407,8 @@ class Moves:
             # (`x = (|| String::new())();`: a closure that is called where it is written.)
             inline = k["f"] == "the inline closure" and any(st["k"] == "call" and re.search(r"::call(_mut|_once)?$", st["f"]) for _, st in steps(body, line))
             # (`match parse(s) { Ok(n) => …`: n gets it on another row.)
-            if not inline and not k.get("into") and (a.cause != "act" or not any(st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"])) and self.matches(body, onward(body, tup(st["to"]), at), k["y"], line, True) for at, st in steps(body, line))): return a
+            # (`right: Some(Box::new(Node { … }))`: it is in what `Some` builds.)
+            if not inline and not k.get("into") and (a.cause not in ("act", "dest") or not any(st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"])) and self.matches(body, onward(body, tup(st["to"]), at), k["y"], line, True) for at, st in steps(body, line))): return a
         got = [(at, st) for at, st in steps(body, line) if st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or k["f"].endswith("!") and st["s"][4] or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"]) or st["fop"][0] != "const" or re.search(r"::call(_mut|_once)?$", st["f"]))]
         if not got: return self.open(f"no call of {k['f']} in rustc's code") if k["f"].endswith("!") or re.match(r"\W|the ", k["f"]) or self.elsewhere(body, "", line) else self.no(f"{k['f']} isn't called on L{line}", "act")
         if k["why"] == "temporary":
@@ -930,6 +931,8 @@ class Moves:
             if a.v != self.OK: return a
             here = [at for at in until.on_line(body, line)]
             xs = names(c.k["x"])
+            # ("changes front[index] through front": its own part, whatever front borrows.)
+            if all(re.search(rf"(?:^|of ){re.escape(c.k['r'])}(?=[.\[]|$)", x) for x in xs): return a
             b = self.J.targets(body, c.k["r"], xs, None, line, here, False)
             return a if b.v != self.NO else b
         ps = [p for x in names(c.k["x"]) for p in self.find(body, x, line)]

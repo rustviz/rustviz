@@ -127,6 +127,8 @@ class Program:
         # (Two variables of one name: the page says which it means, if its words fit it.)
         meant = getattr(label, "place", None)
         meant = meant and {(x[2], x[4]) for x in body.names if x[0] == root and x[1][0] == meant[0] and decl in (None, x[2])}
+        # (Not if the one it means is out of scope here, and its words "b" say another.)
+        if meant and not decl and any(x[2] <= line and x[3][0] <= line <= x[3][1] for x in mine) and not any(x[3][0] <= line <= x[3][1] for x in body.names if x[0] == root and (x[2], x[4]) in meant): meant = None
         if meant: mine = [x for x in body.names if x[0] == root and (x[2], x[4]) in meant]
         if not mine: return [], f"no {label} found"
         # (An or-pattern or a guard gives one name several places.)
@@ -1327,6 +1329,17 @@ class Judge:
 
     def at_gap(self, c, body, line):
         a = self.beside(c, body, line)
+        if a.v == NO and c.kind == "holder" and body.view is None and "way" not in c.k and not c.k.get("gray") and not c.k.get("uninit"):
+            # (Between two arms: also told of the way that comes to the arm below.)
+            src = self.p.src
+            top = src.starts[line] if line < len(src.starts) else 0
+            to = next((x for x in fork.tests(src) if x.kind == "match" and any(top <= y[0] < top + len(src.rows[line]) for y in x.arms[1:])), None)
+            if to:
+                own = next(y for y in to.arms if top <= y[0] < top + len(src.rows[line]))
+                c.k["way"] = sorted({q for p, r, _, q, s, _, again in self.p.pairs(body) if p and not again and own[0] <= self.p.off(body, q) < own[3][1] and not own[0] <= self.p.off(body, p) < own[3][1]})
+                b = self.at_points(c, body, line) if c.k["way"] else a
+                del c.k["way"]
+                if b.v == OK: return Answer(OPEN, f"true of the way to the arm below: {a.why}")
         # (`break; } }`: a line drawn as "no value here", with the ways that pass by this row on their way out.)
         return self.passing(c, body, line) or a if a.v == NO and c.form == "mayhave" and c.k.get("uninit") and body.view is None and "way" not in c.k else a
 

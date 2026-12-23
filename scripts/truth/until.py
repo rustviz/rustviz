@@ -189,6 +189,9 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
     Answer, OK, NO, OPEN = A
     how = c.k["how"]
     points, split = J.p.points(body, line)
+    if body.view is None and re.search(r"=>\s*\{?\s*return\b", J.p.src.clean.split("\n")[line - 1]):
+        # (`Ready(x) => return x,`: the only way over this row leaves the function.)
+        points = [(b, i + 1) for b in sorted(body.real) for i, st in enumerate(body.steps(b)) if st["s"][0] == st["s"][2] == line and st.get("to") and st["to"][0] == 0 and i + 1 < len(body.steps(b))] or points
     if not points and c.k["why"] == "gone":
         # (`} else {`: all this row has on this way is the end of a scope.)
         drops = [(b, i) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] in ("dead", "drop") and body.prog.ends_on(body, (b, i), line) and body.sees((b, i))]
