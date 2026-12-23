@@ -158,6 +158,7 @@ impl DotLayer {
             }
         }
         sides.sort_by_key(|s| !s.turns);
+        scene.calls = sides.iter().filter(|s| !s.turns).map(|s| s.dot).collect();
         let laid = lay(&scene, &between, &sides, taken);
         for s in &sides {
             let Some(&(other, d)) = laid.sides.get(&s.key) else { continue };
@@ -181,15 +182,19 @@ impl ArrowPass {
 impl DotLayer {
     /// A call's ƒ on its own row, beside the column its value goes to further
     /// down. (Where exactly, `place_signs` says once all arrows are known.)
-    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64) { self.lanes.ends.insert(key, (dot, (dot.0 - 40, y), y)); self.lanes.apart.insert(key); }
+    fn sign_apart(&mut self, key: (usize, usize), dot: (i64, i64), y: i64, function: u64) { self.lanes.ends.insert(key, (dot, (dot.0 - 40, y), y)); self.lanes.apart.insert(key, function); }
 
     /// Each of them goes to the first place no line or dot is on, and no other
     /// arrow has to pass: not between a dot of its row and where that one's
-    /// value goes.
+    /// value goes. What one call gives to several dots leaves from one ƒ, if
+    /// that isn't far from the next; two calls keep a distance.
     fn place_signs(&mut self) {
-        for key in std::mem::take(&mut self.lanes.apart) {
+        let mut placed: Vec<(i64, i64, u64)> = Vec::new();
+        for (key, function) in std::mem::take(&mut self.lanes.apart) {
             let Some(&(dot, (_, y), row)) = self.lanes.ends.get(&key) else { continue };
-            let taken = |x: i64| self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
+            let shared: Vec<i64> = placed.iter().filter(|p| p.1 == y && p.2 == function && (20..=90).contains(&(p.0 - dot.0).abs())).map(|p| p.0).collect();
+            let taken = |x: i64| placed.iter().any(|p| p.1 == y && (p.0 - x).abs() < 20 && !shared.contains(&x))
+                || self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
                 || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
             let passed = |x: i64| self.lanes.ends.iter().filter(|(k, (head, tail, _))| **k != key && head != tail && self.positions.contains(tail) && (tail.1 == y || head.1 == y)
                 && head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0 } else { 8 }).count();
@@ -197,7 +202,8 @@ impl DotLayer {
             let turns = self.lanes.corner_dots.values().any(|&(x, y)| (x as i64, y as i64) == dot);
             // (Beyond another column's dots it seems to belong there.)
             let beyond = |x: i64| self.positions.iter().any(|p| (p.0 > dot.0 + 30 && p.0 < x + 16 || p.0 < dot.0 - 30 && p.0 > x - 16) && p.1 >= y - LINE_SPACE && p.1 <= dot.1 + LINE_SPACE);
-            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d).filter(|&x| !taken(x)).min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
+            let x = shared.iter().copied().chain([-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d)).filter(|&x| !taken(x)).min_by_key(|&x| if shared.contains(&x) { 0 } else { 1 } + passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 }).unwrap_or(dot.0 - 40);
+            placed.push((x, y, function));
             self.lanes.ends.insert(key, (dot, (x, y), row));
         }
     }
@@ -1258,7 +1264,7 @@ struct ArrowLanes {
     /// has the arrow to the caller.
     gutter_signs: BTreeSet<ArrowKey>,
     /// The arrows from a ƒ on another row than their dot, to be placed.
-    apart: BTreeSet<ArrowKey>,
+    apart: BTreeMap<ArrowKey, u64>,
     /// The ƒ drawn on another row than their value's dot.
     signs_apart: BTreeSet<(i64, i64, u64)>,
     corners: HashMap<ArrowKey, (f64, i64)>,
@@ -1418,7 +1424,7 @@ fn render_generic_arrow(
             let y2 = y1;
             if ctx.arrows.sign_apart(id, *line_number, y1) {
                 let key = (id, *line_number);
-                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); }
+                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number), from_function.hash.to_owned() as u64); }
                 let (Some(&(_, (x, y), _)), Some(route)) = (dots.lanes.ends.get(&key), dots.lanes.routes.get(&key).cloned()) else { return };
                 draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
                 let sign = FunctionLogoData {

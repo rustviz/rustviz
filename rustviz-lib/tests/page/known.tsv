@@ -12,6 +12,8 @@ arrow-along-line	destructuring_assign_branches_1253	s@b4_p1>x@b4_p1@L22:arrow:mo
 arrow-along-line	edition2024/progen_1906_edge_holders	o>first@L19:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	edition2024/rv3_1955_nested_let_else	v@b3_p0>x@L6:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	edition2024/rv3_1955_nested_let_else	v@b4_p1>first@L14:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
+arrow-along-line	geometry_1907/rv3_1907_2711_24_arrow_along_leg	s4>id@L30:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	known_bugs/1677_drop_holder_rhs	new@b23_p4>p.h.0@L87:arrow:static_borrow#2	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	known_bugs/1686_let_else_unused_ref	v>x@L8:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	learner/lets_else_two_in_loop	line>fruit@L11:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
@@ -30,11 +32,11 @@ arrow-along-line	rv3_issues/1686_c_let_else_unused_index_borrow	v>x3@L6:arrow:st
 arrow-along-line	value_if_arm_reads_then_yields_1410	e>w.s@L58:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	wt1_destructuring_lets	g>b@b12_p0@L43:arrow:move	1	runs steeply past a neighbour's line, close beside it
 arrow-along-line	wt1_destructuring_lets	p@b8_p0.x>x@L24:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
-arrow-over-sign	*	*	34	the shaft runs over a call sign in a column between its ends
+arrow-over-sign	*	*	13	the shaft runs over a call sign in a column between its ends
+arrow-through-dot	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	its ways around the dot are taken by other arrows
 arrow-through-dot	rtfix1_rt06_match_or_pattern_move_and_ref	s₂>code@L11:arrow:mutable_die	1	its ways around the dot are taken by other arrows
-arrow-through-dot	rv3_1957_shared_payload_swap	right@b16_p3>left@b16_p4@L86:arrow:static_borrow	1	its ways around the dot are taken by other arrows
 arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s1@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
-arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s3@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
+arrows-on-one-shaft	field_two_lenders_siblings_1354	d.c>s2@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	inline/guard_split_tuple_guard_reads_flag_before_either_arm	x>caller@L3:arrow:copy	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	staged_residual_drop_1911	(temporary)@b6_p0>value@b6_p0.0.0.0@L5:arrow:move	1	more arrows between the same columns on one row than there are free tracks
 borrow-unsaid	*	into a call	2	no call sign where a call borrows
@@ -65,19 +67,8 @@ partly-wrong	or_pattern_let_reassign_holds	p@L9-10:line:full_privilege_uninit	1	
 sign-covered	edition2024/chain_assigns_call_ref_1068	as_str>q@L23:fn:copy	1	the bracket of the reference runs over the call sign
 sign-covered	edition2024/chain_assigns_call_ref_1068	first>r@L10:fn:copy	1	the bracket of the reference runs over the call sign
 sign-covered	edition2024/chain_assigns_ref_lenders_1068	longest>q@L24:fn:copy	1	a call sign beside a lane or a bracket: there is no free place on the row
-sign-covered	edition2024/if_let_chain_temp_exit_fork_1360	make>(temporary)@L10:fn:move	1	another way's line runs over the call sign
-sign-covered	edition2024/if_let_chain_temp_exit_fork_1360	pop>s@L10:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b11_p7@L92:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b13_p9@L120:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b4_p0@L12:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b8_p4@L52:fn:move	1	another way's line runs over the call sign
-sign-covered	if_let_temp_exit_fork_1360	make>(temporary)@b9_p5@L67:fn:move	1	another way's line runs over the call sign
-sign-covered	match_guard_assign_then_move_603	String::from>z@L9:fn:move	1	another way's line runs over the call sign
 sign-covered	match_guard_assigns_call_ref_1068	first>r@L11:fn:copy	1	the bracket of the reference runs over the call sign
-sign-covered	rv3_temporary_review	payload>(temporary)@b23_p3@L30:fn:move	1	another way's line runs over the call sign
-sign-covered	scrutinee_temp_taken_1367	make>(temporary)@b13_p4@L46:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	shapes/str8_loop_repoint_bottom_read_top	first>w@L28:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
-sign-covered	temporary_drop_early_exit	make>(temporary)@b6_p2@L36:fn:move	1	another way's line runs over the call sign
 texts-withheld	branch_extended_temp_1397	L158; (temporary).name	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
 texts-withheld	if_let_copy_and_move_out_of_scrutinee	L22; (temporary)	1	the texts have no sentence for this mark
 texts-withheld	inline/tooltip_jump_end_character_test	L11; v	1	the texts have no sentence for this mark
