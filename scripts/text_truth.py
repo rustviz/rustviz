@@ -11,9 +11,14 @@ reasons about them and asks rustc about inserted uses.
   --out FILE    all verdicts as a table (tab separated)
   --all         print confirmed and undecided sentences too
   --no-ask      only read, insert nothing
+  --gate        for the tests: fail only where rustc itself, asked about an
+                inserted use, says the claim is false (column `way`: asked, both).
+                What only the check's own reading contradicts (`read`) is printed
+                as "to look at" and doesn't fail: it is wrong more often.
   --jobs N      programs at the same time (default: STEVEDORE_THREADS or 4)
 
-The programs are compiled, never run. Exit 1 if a claim is contradicted."""
+The programs are compiled, never run. Exit 1 if a claim is contradicted.
+With --gate: 1 as above, else 2 if a program couldn't be checked."""
 import argparse, collections, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -316,8 +321,9 @@ def run(job):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("programs", nargs="+"); ap.add_argument("--pages"); ap.add_argument("--out"); ap.add_argument("--all", action="store_true")
-    ap.add_argument("--no-ask", action="store_true"); ap.add_argument("--jobs", type=int, default=int(os.environ.get("STEVEDORE_THREADS", 4)))
+    ap.add_argument("--no-ask", action="store_true"); ap.add_argument("--gate", action="store_true"); ap.add_argument("--jobs", type=int, default=int(os.environ.get("STEVEDORE_THREADS", 4)))
     a = ap.parse_args()
+    if a.gate and a.no_ask: ap.error("--gate needs rustc's answers: not with --no-ask")
     driver()
     t0 = time.time()
     jobs = [(p, Path(a.pages) / (Path(p).stem + ".txt") if a.pages else None, not a.no_ask) for p in a.programs]
@@ -329,12 +335,17 @@ def main():
         for i, s, kind, form, x in rows:
             count[kind][x.v] += 1
             table.append("\t".join((Path(path).stem, i, x.v, kind, form, x.way if x.v in ("confirmed", "contradicted") else "", x.cause or "" if x.v == "contradicted" else "", s, x.why)))
-            if x.v == "contradicted" or a.all: print(f"{Path(path).stem} {i}\n    {x.v} [{x.cause or x.way}] {s}\n    {x.why}")
+            look = a.gate and x.v == "contradicted" and x.way not in ("asked", "both")
+            total["stops" if x.v == "contradicted" and not look else "looks" if look else "fine"] += 1
+            if x.v == "contradicted" or a.all: print(f"{Path(path).stem} {i}\n    {'to look at' if look else x.v} [{x.cause or x.way}] {s}\n    {x.why}")
     if a.out: Path(a.out).write_text("program\tmark\tverdict\tkind\tform\tway\tcause\tsentence\treason\n" + "\n".join(table) + "\n")
     print(f"\n{len(jobs)} programs ({total['failed']} not checked), {total['questions']} questions in {total['compiles']} compiles, {time.time() - t0:.0f} s")
     for k in KINDS:
         c = count[k]; n = sum(c.values())
         if n: print(f"{k:7} {n:6}: " + ", ".join(f"{v} {c[v]} ({100 * c[v] / n:.1f} %)" for v in ("confirmed", "contradicted", "undecided") if c[v]))
+    if a.gate:
+        print(f"gate: {total['stops']} contradicted by rustc's own answer, {total['looks']} to look at, {total['failed']} programs not checked")
+        sys.exit(1 if total["stops"] else 2 if total["failed"] else 0)
     sys.exit(any(c["contradicted"] for c in count.values()))
 
 
