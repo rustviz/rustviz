@@ -371,7 +371,7 @@ fn with_fixture_columns(
         let single = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, &bwf.body, bwf, facts, &table, def_id, facts.first_line, &shared, &bindings,
         );
-        let mut annotated = BTreeMap::new();
+        let mut annotated = crate::annotated_source_gen::words::CodeLines::default();
         let mut owner_to_hash = HashMap::new();
         let empty_src = BTreeMap::new();
         crate::body_columns::finish_body(
