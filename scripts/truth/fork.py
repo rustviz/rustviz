@@ -104,7 +104,9 @@ def tests(src):
                     else:
                         e = x
                         while e < end and t[e] != ",": e = skip(e)
-                    while t[start].isspace() or t[start] == ",": start += 1
+                    # (`"hi" => …`: a string is blank in `t`, but the pattern begins with it.)
+                    start = src.code_from(start)
+                    if t[start] == ",": start = src.code_from(start + 1)
                     p = text[start:j].strip()
                     g = _top_if(t, start, j, skip)
                     arms.append((start, text[start:g].strip() if g else p, (g + 2, j) if g else None, (x, e)))

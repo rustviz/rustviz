@@ -230,5 +230,6 @@ def _guardreads(J, A, c, body, line):
         for a in t.arms:
             if not a[2] or not row(a[0]) <= line <= row(a[2][1]): continue
             seen = True
-            if re.search(rf"\b{name}\b", a[1]) and re.search(rf"\b{name}\b", src.clean[a[2][0]:a[2][1]]): return Answer(OK)
-    return Answer(NO, f"no guard on L{line} reads a {name} of its own pattern", cause="act")
+            # ("can read": whether it does is not said.)
+            if re.search(rf"\b{name}\b", a[1]): return Answer(OK)
+    return Answer(NO, f"no guard on L{line} has a {name} of its own pattern", cause="act")
