@@ -48,6 +48,12 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     }
 }
 
+/// It names a test further up whose ways have met again: no name for a way here.
+pub(super) fn past(when: &str) -> bool {
+    when.ends_with(" ran, ") || when.starts_with("When ") && when.trim_end_matches(", ").rsplit_once(" on L").is_some_and(|(_, l)| l.split(' ').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit())))
+        || when.starts_with("When the condition on L") || when.starts_with("When the if let on L") || when.starts_with("When the loop on L")
+}
+
 /// The column shows a static: on its own declaration, or in a function.
 fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m str, nowhere: bool) -> Option<&'m str> {
     let tcx = accounts.values().next()?.tcx;
@@ -318,20 +324,26 @@ impl Account<'_, '_> {
             // (A loop's variable is a new one on the next pass.)
             .filter(|(e, does)| !(*does == Next::Gets && e.row <= row && matches!(e.ev.fact, Fact::Init { reassign: false, .. }))).collect();
         let stops: Vec<Location> = touches.iter().map(|(e, _)| e.ev.occurrence.at).chain(shared.iter().copied()).collect();
-        let mut found: BTreeMap<(usize, Next), (Location, Vec<&Event<'_>>)> = BTreeMap::new();
+        let mut found: BTreeMap<(usize, Next), (Vec<Location>, Vec<&Event<'_>>)> = BTreeMap::new();
         for from in on.iter().filter(|l| !shared.contains(*l)) {
             let near = self.reached(*from, &stops);
             for &(e, next) in touches.iter().filter(|(e, _)| near.contains(&e.ev.occurrence.at) && !shared.contains(&e.ev.occurrence.at)) {
-                let all = &mut found.entry((e.row, next)).or_insert((*from, vec![])).1;
+                let (ways, all) = found.entry((e.row, next)).or_default();
+                if !ways.contains(from) { ways.push(*from); }
                 if !all.iter().any(|x| std::ptr::eq(*x, e)) { all.push(e); }
             }
         }
         let mut out: Vec<(bool, Next, Sentence)> = vec![];
         for ((r, does), (from, events)) in found {
-            let (when, sure) = self.on_which_ways(&[from], &given, &events, row);
-            // (On this way for sure: then the way itself is the condition.)
+            // (Certain is what every run of the ways it names comes to.)
+            let points: Vec<super::paths::Point> = events.iter().map(|e| self.point(e.ev)).collect();
+            let sure = from.iter().all(|f| self.reaches_always(*f, &points));
+            let mut names: Vec<Option<Case>> = from.iter().map(|f| self.way_name(*f, &given, row)).collect();
+            names.dedup();
             // (A way without a name: then the others must not stand there alone.)
-            let Some(when) = when.or_else(|| self.way_name(from, &given, row)) else { return vec![] };
+            let [Some(when)] = &names[..] else { return vec![] };
+            if past(&when.0) { return vec![]; }
+            let when = when.clone();
             let (e, Some(l)) = (events[0], self.line(r)) else { continue };
             let Some(q) = e.ev.place.as_ref() else { continue };
             // (Of the whole value only what the column shows of it.)
@@ -344,9 +356,15 @@ impl Account<'_, '_> {
         out.into_iter().map(|o| o.2).collect()
     }
 
+    /// All that this way has passed on this row: the whole condition, not its
+    /// first test (`a && b`).
     fn way_name(&self, from: Location, given: &[Step], row: usize) -> Option<Case> {
-        let step = self.steps(from, None).into_iter().find(|s| !given.contains(s))?;
-        self.name(step, row, from).map(Case)
+        let steps: Vec<Step> = self.steps(from, None).into_iter().filter(|s| !given.contains(s)).collect();
+        if let Some(s) = steps.iter().rev().find(|s| matches!(s, Step::Arm(_)) && self.test_row(**s) == Some(row)) { return self.name(*s, row, from).map(Case); }
+        let names: Vec<String> = steps.iter().map(|s| self.name(*s, row, from)).collect::<Option<_>>()?;
+        let (first, rest) = names.split_first()?;
+        if !rest.is_empty() && !names.iter().all(|n| n.starts_with("When ")) { return None; }
+        Some(Case(rest.iter().fold(first.clone(), |all, n| format!("{} and {}", all.trim_end_matches(", "), &n["When ".len()..]))))
     }
 
     /// All that can run from here on, up to these.

@@ -68,7 +68,9 @@ impl Account<'_, '_> {
             }
             let named = if everywhere || es.iter().all(|e| self.in_a_guard(e.ev, line)) { Some(String::new()) } else { self.heading(&es, line).or_else(|| self.whoever_comes(line, &es.iter().map(|e| self.point(e.ev)).filter(|p| p.1.is_none()).collect::<Vec<_>>()).then(String::new)) };
             // Its ways have no name: what one of them does must not stand there alone.
-            let Some(head) = named else { nameless = true; let c = self.perhaps(&es, &drops, s); perhaps.extend(c.iter().cloned()); if !c.is_empty() { told.push((String::new(), c.into())); } continue };
+            // (Ways that have met since: "may", not their old condition.)
+            let met = named.as_ref().is_some_and(|n| super::meets::past(n));
+            let Some(head) = named.filter(|_| !met) else { nameless = true; let c = self.perhaps(&es, &drops, met, s); perhaps.extend(c.iter().cloned()); if !c.is_empty() { told.push((String::new(), c.into())); } continue };
             // (A guard decides: it can happen, and what follows from it is the arm's.)
             let guard = self.guard_before(es[0].ev, line).is_some_and(|g| head.to_lowercase().ends_with(&g.to_lowercase()));
             if guard {
@@ -162,7 +164,7 @@ impl Account<'_, '_> {
     }
 
     /// What these events say if all that is known is that they can happen here.
-    fn perhaps(&self, es: &[&Event<'_>], drops: &[&Event<'_>], s: Said) -> Vec<Claim> {
+    fn perhaps(&self, es: &[&Event<'_>], drops: &[&Event<'_>], met: bool, s: Said) -> Vec<Claim> {
         let e = es[0];
         match (&e.ev.fact, s) {
             (Fact::BorrowEnd { .. }, Said::End { how, of, .. }) => vec![Claim::MayEnd { how, of }],
@@ -173,7 +175,12 @@ impl Account<'_, '_> {
                     let Some(p) = e.ev.place.as_ref().filter(|p| self.needs_drop(p)) else { return vec![Claim::OutOfScope { what, drops: Drops::Nothing }] };
                     let left: Vec<Option<ToDrop>> = drops.iter().filter(|d| d.ev.place.as_ref() == Some(p)).flat_map(|d| match self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row) { Some(t) => t.any().into_iter().map(|w| Some(w.0)).collect(), None => vec![None] }).collect();
                     let all = |x: ToDrop| !left.is_empty() && left.iter().all(|l| *l == Some(x));
-                    if all(ToDrop::Whole) { return vec![Claim::IfScopeEnds { what, noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) }]; }
+                    // (Nothing of it can have moved out before: then it is dropped, whichever way came here.)
+                    let here: Vec<rustc_middle::mir::Location> = self.points.get(&e.row).into_iter().flatten().copied().chain(drops.iter().map(|d| d.ev.occurrence.at)).collect();
+                    let moved = self.events.iter().any(|m| matches!(m.ev.fact, Fact::Move { .. }) && m.ev.place.as_ref().is_some_and(|q| q.contains(p) || p.contains(q)) && here.iter().any(|h| self.can_reach(m.ev.occurrence.at, *h)));
+                    let noun = || self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure"));
+                    if all(ToDrop::Whole) && met && !moved { return vec![Claim::OutOfScope { what, drops: noun().map_or(Drops::Value, Drops::Noun) }]; }
+                    if all(ToDrop::Whole) && !met { return vec![Claim::IfScopeEnds { what, noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) }]; }
                     let rest = if all(ToDrop::Nothing) { None } else if left.iter().any(|l| matches!(l, Some(ToDrop::Rest | ToDrop::Perhaps) | None)) { Some(Claim::LeftDroppedIfAny) } else { Some(Claim::DroppedIfThere) };
                     std::iter::once(Claim::OutOfScope { what, drops: Drops::Nothing }).chain(rest).collect()
                 }
@@ -398,6 +405,10 @@ impl Account<'_, '_> {
         }
         let mut claims = self.state(state, p, name, line, at, end).unwrap_or_default();
         if claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) && !self.surely_unused(p, line, end, !m.path.arms.is_empty()) { claims = self.plainly(p).unwrap_or_default(); }
+        // (Beside another way: what it is, not whether anything still uses it.)
+        if matches!(m.kind, MarkKind::Line { beside: true }) && claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) {
+            claims = self.plainly(p).unwrap_or_else(|| vec![Claim::Holds { what: self.column_as(p, name), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") }]);
+        }
         if let Some(when) = self.of_its_way(at, m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
         }
