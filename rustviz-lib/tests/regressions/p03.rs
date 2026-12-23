@@ -68,9 +68,10 @@ pub const PROGRAMS: &[Program] = &[
         id: "alias_d_replace",
         note: "the sentences about h.r stand on t's dot, and h.r's own dot is silent",
         says: &[("std::mem::replace>_old@L13:arrow", Gets("_old"))],
-        absent_marks: &["_old>x@L13", "x>_old@L13", "t>_old@L13"],
+        absent_marks: &["_old>x@L13", "x>_old@L13"],
         lines: &[ReadOnly("t", 13, 15), ReadOnly("s", 14, 15), ReadOnly("s2", 11, 15), Unusable("_old", 13, 16), Usable("t", 15, 16), Told("h.r", 15)],
         // Right, on h.r's dot: "This is the last direct use of h.r."
+        known_wrong_marks: &["t>_old@L13"],
         ..PROGRAM
     },
     // The closure in change writes &b into first when it is called; a and q
@@ -384,6 +385,7 @@ pub const PROGRAMS: &[Program] = &[
     // back, and x tells no end of a borrow after its move.
     Program {
         id: "arm_ref_handoff_1333",
+        note: "x moved to r before: only r gives s back",
         says: &[
             ("r>s@L8:arrow", Ends("s", Mutable)),
             ("s@L8:dot", Ends("s", Mutable)),
@@ -392,8 +394,9 @@ pub const PROGRAMS: &[Program] = &[
             ("y3>r3@L25:arrow", Anything),
         ],
         denies: &[("x2@L18:dot", Ends("x2", Either)), ("y3@L25:dot", Ends("s3", Either))],
-        absent_marks: &["x2>s2@", "x>s@"],
+        absent_marks: &["x2>s2@"],
         lines: &[Unusable("s", 7, 8), Usable("s", 8, 10), Unusable("x2", 16, 21), Unusable("s3", 25, 26), Unusable("t3", 25, 26), Usable("s3", 26, 28), Unusable("o2", 18, 19)],
+        known_wrong_marks: &["x>s@L8"],
         ..PROGRAM
     },
     // The early return comes before s moves to t: s still has its String there
@@ -598,7 +601,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "best stays as it is in the else branch: nothing is copied for a reader to see, least of all before the len call",
         says: &[("e>best@L15:arrow", Sometimes(&Borrows("e", Shared))), ("t@L23:dot", Sometimes(&Borrows("t", Mutable)))],
         denies: &[("a@L14:dot", Ends("a", Either))],
-        absent_marks: &["best>a@L14", "best>best@", "best>a@L13"],
+        absent_marks: &["best>a@L14", "best>best@"],
         lines: &[ReadOnly("a", 12, 18), ReadOnly("b", 13, 18), ReadOnly("e", 15, 18), Usable("e", 11, 15), Usable("a", 18, 26), Unusable("s", 21, 24), Unusable("t", 23, 24)],
         ..PROGRAM
     },

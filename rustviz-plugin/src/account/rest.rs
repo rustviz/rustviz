@@ -156,10 +156,22 @@ impl Account<'_, '_> {
         // (The drawing can call it by another name: a write that points a
         // reference elsewhere is a first value to the account.)
         let same = |e: &Event<'_>, id: &EffectId| super::page::matches(e, id, false) || e.ev.occurrence.at == id.occurrence.at && match &id.slot { EffectSlot::Place(p) => e.ev.place.as_ref() == Some(p), EffectSlot::Operand(_) => EffectKind::of(&e.ev.fact) == id.role, _ => false };
-        for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id))) {
+        // (An arrow for a value that goes over tells no borrow's end.)
+        let ends = m.events.iter().any(|id| matches!(id.role, EffectKind::BorrowEnd | EffectKind::HoldEnd));
+        for e in self.events.iter().filter(|e| m.events.iter().any(|id| same(e, id)) && (ends || m.kind != MarkKind::Arrow || !matches!(e.ev.fact, Fact::BorrowEnd { .. }))) {
             let Some(claims) = self.one_event(m, e) else { continue };
-            let when = Some(self.heading(&[e], row).unwrap_or_else(|| "On some of the paths here, ".into())).filter(|h| !h.is_empty()).map(Case);
-            for claim in claims { let s = Sentence { when: when.clone(), claim }; if !out.contains(&s) { out.push(s); } }
+            let when = self.heading(&[e], row).or_else(|| self.whoever_comes(row, &[(e.ev.occurrence.at, None)]).then(String::new));
+            for claim in claims {
+                // (On ways without a name: it may happen here.)
+                let claim = match (&when, claim) {
+                    (Some(_), c) => c,
+                    (None, Claim::BorrowEnds { how, of, .. }) => Claim::MayEnd { how, of },
+                    (None, c) if super::page::can_be(&c) => Claim::May(Box::new(c)),
+                    _ => continue,
+                };
+                let s = Sentence { when: when.clone().filter(|h| !h.is_empty()).map(Case), claim };
+                if !out.contains(&s) { out.push(s); }
+            }
         }
         if out.is_empty() { out = self.with_its_whole(m).map(Sentence::from).into_iter().collect(); }
         out
@@ -185,7 +197,7 @@ impl Account<'_, '_> {
                 Fact::Move { .. } => Claim::Goes { what: from, to, copied: false },
                 Fact::Copy { .. } => Claim::Goes { what: from, to, copied: true },
                 Fact::Borrow { loan, .. } => Claim::BorrowMade { by: By::Holder(to), what: from, how: how(*loan), then: Then::Made },
-                Fact::BorrowEnd { loan, .. } => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
+                Fact::BorrowEnd { loan, .. } if self.loan(*loan).and_then(|l| l.lender_place.as_ref()).zip(to.place.as_ref()).is_some_and(|(l, t)| l.local == t.local) => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
                 _ => return None,
             }]);
         }

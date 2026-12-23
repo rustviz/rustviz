@@ -48,8 +48,10 @@ pub(super) fn reached(flows: &BTreeMap<usize, BTreeSet<usize>>, from: usize) -> 
 }
 
 /// Per loan, where rustc lets it end though nothing happened to it: the last
-/// point it is live at, and the one after that.
-pub(super) fn live_ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>) -> BTreeMap<usize, BTreeSet<(Location, Location)>> {
+/// point it is live at, and the one after that. And the loans live at each point.
+#[allow(clippy::type_complexity)]
+pub(super) fn live_ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>) -> (BTreeMap<usize, BTreeSet<(Location, Location)>>, BTreeMap<Location, BTreeSet<usize>>) {
+    let mut live = BTreeMap::new();
     let body = &bwf.body;
     let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
     let mut ends: BTreeMap<usize, BTreeSet<(Location, Location)>> = BTreeMap::new();
@@ -63,10 +65,11 @@ pub(super) fn live_ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tc
                 on.seek_before_primary_effect(q);
                 let still: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
                 for &l in after.difference(&still) { ends.entry(l).or_default().insert((p, q)); }
+                live.insert(q, still);
             }
         }
     }
-    ends
+    (ends, live)
 }
 
 pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, variables: &BTreeSet<Local>) -> Barred {
@@ -94,7 +97,7 @@ pub(super) fn barred<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>,
         }
     }
 
-    let ends = live_ends(tcx, bwf);
+    let (ends, _) = live_ends(tcx, bwf);
     let flows = flows(bwf);
 
     for (&loan, from) in &ends {

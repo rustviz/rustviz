@@ -49,6 +49,18 @@ pub enum Fact {
     MayBeGone(&'static str),
     /// The rest can still be used.
     StillUsable(&'static str),
+    /// (At the variable's name.) Its type is `Copy`: assigning it copies it.
+    CopyType(&'static str),
+    /// Its type isn't `Copy`: assigning it to another variable moves it.
+    MoveType(&'static str),
+    /// Its type isn't `Copy`, and it can't move out of what it is a part of.
+    CantMoveOut(&'static str),
+    /// It must be `mut`, and this is the first line that needs it (0: any line).
+    MustBeMut(&'static str, usize),
+    /// Its `let`, pattern or parameter has no `mut`.
+    NotMut(&'static str),
+    /// It has no `mut`, and holds a mutable reference.
+    HoldsMutRef(&'static str),
     /// It has a text at all.
     Anything,
     /// The fact holds on some of the ways here, and the text names them.
@@ -248,6 +260,12 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         },
         MayBeGone(x) => matches!(s.kind, "LacksWhen" | "Unclear" | "GivenBack") && s.has("what", x) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
         StillUsable(x) => s.kind == "StillUsable" && s.has("what", x),
+        CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
+        MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "LetMoves") && s.has("what", x),
+        CantMoveOut(x) => s.kind == "StaysIn" && s.has("what", x),
+        MustBeMut(x, line) => s.kind == "MustBeMut" && s.has("what", x) && (line == 0 || s.of["line"] == line),
+        NotMut(x) => matches!(s.kind, "IsntMut" | "OnlyHoldsMut") && s.has("what", x),
+        HoldsMutRef(x) => s.kind == "OnlyHoldsMut" && s.has("what", x),
         Anything => true,
         On(_, inner) | Sometimes(inner) => any(&[*s], inner),
     })

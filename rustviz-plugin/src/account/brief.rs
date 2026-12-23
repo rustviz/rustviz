@@ -199,6 +199,12 @@ impl Claim {
             Claim::Holds { what, owns, noun } => format!("{what} {} {}", verb(*owns), some(noun, if *owns { "its value" } else { "a value" })),
             Claim::CanChange { through } => format!("Can be read and changed{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("Read-only: {because} is an immutable reference"),
+            Claim::Assigning { what, noun, copies, .. } => format!("{what}: {}, {} when assigned or passed by value", some(noun, "a value"), if *copies { "copied" } else { "moved" }),
+            Claim::LetMoves { what, told: _ } => format!("let {} = {} moves it", what.another(), what.bare()),
+            Claim::StaysIn { what, noun, because } => format!("{what}: {}, can’t move out of {}", some(noun, "a value"), match because { Keeps::Reference(r) => r.to_string(), Keeps::Drop { noun } => format!("{}: it implements Drop", article(noun)) }),
+            Claim::MustBeMut { what, by, line } => format!("{what} must be mut: {}", by.why(*line)),
+            Claim::IsntMut { what } => format!("{what} isn’t mut"),
+            Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut: {}", if *cell { "no assignment" } else { "read-only" }),
 
             Claim::ClosureDoes { runs, does, what, when, sure } => {

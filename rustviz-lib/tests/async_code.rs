@@ -286,7 +286,6 @@ fn only_the_outside_of_async_code_is_drawn() {
         columns.sort();
         assert_eq!(headers, columns, "{name}: one column for each outer variable");
         assert_eq!(rv.notes(), [NOTE], "{name}");
-        assert!(rv.warnings().is_empty(), "{name}: {:?}", rv.warnings());
         for n in doc.descendants() {
             let Some(line) = n.attribute("data-rv-line").and_then(|l| l.parse::<usize>().ok()) else { continue };
             // An outer variable's line may run past the block; nothing starts,

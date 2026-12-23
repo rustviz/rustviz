@@ -14,6 +14,7 @@
 //! `arrows`: arrows and call signs without an event of their own.
 //! `rest`: the plainest sentence for what is left.
 //! `meets`: a dot at which only the line changes. `notes`: what a page says of itself.
+//! `names`: what the name at the head of a line says.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_index::bit_set::DenseBitSet;
@@ -28,6 +29,7 @@ mod closures;
 mod page;
 mod keepers;
 mod meets;
+mod names;
 pub(crate) mod notes;
 mod paths;
 mod place;

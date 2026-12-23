@@ -152,14 +152,11 @@ impl Preprocessor for RustvizPlugin {
 	fn run(&self, ctx: &PreprocessorContext, mut book: Book) -> Result<Book, Error> {
 		use std::fs;
 		let assets_dir = self.src_dir.join("examples");
-		if let Err(err) = fs::create_dir(self.src_dir.join("examples")){
-			warn!("Error creating assets directory: {}", err);
-		}
-		else {
-			info!("Assets dir created successfully.")
+		// (It is there already from the second build on.)
+		if let Err(err) = fs::create_dir_all(&assets_dir) {
+			error!("can't create {}, where the figures go: {}", assets_dir.display(), err);
 		}
 
-		
 		let mut ex_counter :u32 = 0;
 		
 		// 0.5 dropped the `get_preprocessor` shortcut. `Config::get`
@@ -187,7 +184,7 @@ impl Preprocessor for RustvizPlugin {
 					                                              trace!("chapter '{}' processed", &chapter.name);
 				                                              })
 				                                              .map_err(|err| {
-					                                              error!("I'm blue dabodee {}", err);
+					                                              error!("chapter '{}' is left as it was, without figures: {}", chapter.name, err);
 				                                              });
 			    }
 		    });
@@ -228,8 +225,7 @@ fn base64url(bytes: &[u8]) -> String {
 	out
 }
 
-/// Right-aligned (to the figure's edge: same -75px side margins as the
-/// figure block, so the link lines up with the box above it) small "Open in Playground" link placed under a figure;
+/// Right-aligned small "Open in Playground" link placed under a figure;
 /// empty when `playground_url` is empty (links disabled). `code` is the
 /// figure's source exactly as written in the block.
 fn playground_link(playground_url: &str, code: &str) -> String {
@@ -237,7 +233,7 @@ fn playground_link(playground_url: &str, code: &str) -> String {
 		return String::new();
 	}
 	format!(
-		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em -75px 0 -75px; font-size: 0.85em\">\
+		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em calc(-1 * var(--rv-room, 0px)) 0 0; font-size: 0.85em\">\
 		<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
 		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a></div>",
 		html_attr_escape(playground_url),
@@ -264,18 +260,41 @@ fn svg_width(svg: &str) -> Option<u32> {
 /// that is less (#1212): a timeline about as wide as the content column
 /// left it ~30px, with the code scrolled out of view. When both don't
 /// fit, the whole figure scrolls sideways instead.
-fn figure_div(id_attr: &str, height: i32, dir: &str, code_width: Option<u32>) -> String {
+///
+/// It is as wide as the text's column, and wider by `--rv-room` on each side
+/// where the page has the room (theme.js).
+///
+/// `to_root` leads from the chapter's page to the book's root (`../` for each
+/// folder), where `examples/` is.
+fn figure_div(id_attr: &str, figure: &Figure, to_root: &str, dir: &str) -> String {
+	let Figure { height, code_width, name } = figure;
 	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {}px)", w));
-	format!("<div class=\"flex-container vis_block\"{} 
-      style=\"position:relative; margin-left:-75px; margin-right:-75px; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {}px\">
-      <div style=\"flex: 1 1 auto; min-width: {}; overflow-x: auto; overflow-y: hidden\">
-      <object type=\"image/svg+xml\" class=\"{} code_panel\" data=\"examples/{}/vis_code.svg\" style=\"display: block; min-width: 100%\"></object>
-      </div>
-      <object type=\"image/svg+xml\" class=\"{} tl_panel\" data=\"examples/{}/vis_timeline.svg\" style=\"width: auto; flex-grow: 0; flex-shrink: 0\" onmouseenter=\"helpers('{}')\"></object>
-      </div>", id_attr, height, floor, dir, dir, dir, dir, dir)
+	let name = html_attr_escape(name);
+	// (`min-height`: a scroll bar takes room of its own, not the last line's.
+	// `tabindex`: nothing in a panel can be reached by keyboard yet.)
+	format!("<div class=\"flex-container vis_block\"{id_attr} role=\"group\" aria-label=\"RustViz figure\" \
+		style=\"position: relative; margin: 0 calc(-1 * var(--rv-room, 0px)); display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; min-height: {height}px\">\
+		<div role=\"group\" aria-label=\"Rust code\" style=\"flex: 1 1 auto; min-width: {floor}; overflow-x: auto; overflow-y: hidden\">\
+		<object type=\"image/svg+xml\" class=\"{dir} code_panel\" data=\"{to_root}examples/{dir}/vis_code.svg\" tabindex=\"-1\" style=\"display: block; min-width: 100%\"></object>\
+		</div>\
+		<object type=\"image/svg+xml\" class=\"{dir} tl_panel\" data=\"{to_root}examples/{dir}/vis_timeline.svg\" tabindex=\"-1\" role=\"img\" aria-label=\"{name}\" style=\"width: auto; flex-grow: 0; flex-shrink: 0\" onmouseenter=\"helpers('{dir}')\"></object>\
+		</div>")
 }
 
-fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playground_url: &str, figure_id: Option<&str>) -> String{
+/// What the page has to know of a figure.
+struct Figure<'a> {
+	height: i32,
+	code_width: Option<u32>,
+	name: &'a str,
+}
+
+/// `../` for each folder the chapter at `path` is in.
+fn to_root(path: Option<&Path>) -> String {
+	"../".repeat(path.and_then(Path::parent).map_or(0, |dir| dir.components().count()))
+}
+
+/// The figure of `code_string`, or why there is none, as HTML.
+fn rustviz_handler(code_string: &str, a_dir: &PathBuf, to_root: &str, ex_counter: u32, playground_url: &str, figure_id: Option<&str>) -> String{
 	// create new example directory: src/assets/example-x/
 	let example_dir_str = format!("example-{}", ex_counter);
 	let example_dir = a_dir.join(example_dir_str.clone());
@@ -300,25 +319,21 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf,  ex_counter: u32, playgro
       info!("successfully created visualization for example {}", ex_counter);
       // Only with telemetry on: names the figure in usage events.
       let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
-      let visualization_div = figure_div(&id_attr, rv.height(), &example_dir_str, svg_width(&rv.code_panel_string()));
+      let visualization_div = figure_div(&id_attr, &Figure { height: rv.height(), code_width: svg_width(&rv.code_panel_string()), name: rv.description() }, to_root, &example_dir_str);
     
-      // (Logged as errors: the default log level hides warnings.)
-      let warnings: String = rv.warnings().iter().map(|w| {
-        error!("example {}: {}", ex_counter, w);
-        format!("\n<p class=\"rv-warning\"><b>Warning:</b> {}</p>", html_escape(w))
-      }).collect();
       let notes: String = rv.notes().iter()
         .map(|n| format!("\n<p class=\"rv-note\"><b>Note:</b> {}</p>", html_escape(n))).collect();
-      format!("{}{}{}{}", visualization_div, warnings, notes, playground_link(playground_url, code_string))
+      format!("{}{}{}", visualization_div, notes, playground_link(playground_url, code_string))
     }
     Err(e) =>{
       warn!("example {} failed: {}", ex_counter, e);
       warn!("example code {}", code_string);
       // The message is multi-line rustc output full of `<`/`>` (generics,
-      // `&str`), so escape it and keep its layout.
+      // `&str`), so escape it and keep its layout. (Its line ends as
+      // entities: `process_code_blocks` puts the HTML on one line.)
       format!(
-        "<p><b>Error generating visualization</b></p>\n<pre>{}</pre>",
-        html_escape(&e.to_string())
+        "<p><b>Error generating visualization</b></p>\n<pre style=\"overflow-x: auto\">{}</pre>",
+        html_escape(&e.to_string()).replace('\n', "&#10;")
       )
     }
   }
@@ -340,22 +355,17 @@ ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
 	// pulldown-cmark 0.10+ split end-tags into a separate `TagEnd`
 	// enum (start-tags carry data like the code-block language;
 	// end-tags don't need it). We don't have to re-check the
-	// language at the close because our state machine already
-	// remembers we're inside an `rv` block.
-	use pulldown_cmark::{CodeBlockKind, Event, CowStr, Tag, TagEnd};
+	// language at the close: `program` says that we're inside an
+	// `rv` block.
+	use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 	use pulldown_cmark_to_cmark::cmark;
 
-	enum State {
-		None,
-		Open,
-		Closing,
-	}
-
-	let mut state = State::None;
-	// On narrow screens the -75px side margins would push the link past the
-	// viewport edge, so keep it inside the text column there.
+	// The program of the `rv` block we are in, as far as it has come: inside a
+	// list or a quote every line is a text event of its own.
+	let mut program: Option<String> = None;
+	let to_root = to_root(chapter.path.as_deref());
 	let mut buf = format!(
-		"<style>@media (max-width: 640px) {{ .rv-playground-row {{ margin-left: 0 !important; margin-right: 0 !important; }} }}</style>\n{}\n{}",
+		"{}\n{}",
 		helpers_script(),
 		telemetry.map_or("", |t| t.script.as_str())
 	); // inject the helpers script (and, if configured, telemetry) directly into the page
@@ -374,48 +384,37 @@ ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
 		&chapter.content,
 		&mdbook_markdown::MarkdownOptions::default(),
 	);
-	// Clippy false-positive issue:
-	// https://github.com/rust-lang/rust-clippy/issues/9211#issuecomment-1335173323
-	#[allow(clippy::unnecessary_filter_map)]
-	let events = parser.filter_map(|e| {
-		                use State::*;
-		                use CowStr::*;
-		                use CodeBlockKind::*;
-		                use Tag::{CodeBlock, Paragraph};
-
-
-						// info!("event {:#?}", e);
-
-		                match (&e, &mut state) {
-			                (Event::Start(CodeBlock(Fenced(Borrowed(mark)))), None) if mark == &cfg.code_block => {
-			                   state = Open;
-			                   Some(Event::Start(Paragraph))
-		                   },
-
-		                   (Event::Text(Borrowed(text)), Open) => {
-                          state = Closing;
-                          let fid = telemetry.map(|_| figure_id(text));
-                          if let Some(id) = &fid {
-                              manifest.insert(id.clone(), text.to_string().into());
-                          }
-                          let res = rustviz_handler(text, &assets_dir, *ex_counter, &cfg.playground_url, fid.as_deref());
-                          *ex_counter += 1;
-                          Some(Event::Html(res.into()))
-		                   },
-
-		                   // 0.13: `Event::End` takes `TagEnd::CodeBlock`
-		                   // (no language payload — the language was on
-		                   // the matching `Tag::CodeBlock` start). We're
-		                   // already gated by the `Closing` state set
-		                   // when our `rv` opener fired, so the bare
-		                   // `TagEnd::CodeBlock` is enough.
-		                   (Event::End(TagEnd::CodeBlock), Closing) => {
-                          state = None;
-                          Some(Event::End(TagEnd::Paragraph))
-		                   },
-		                   _ => Some(e),
-		                }
-	                });
+	let events = parser.flat_map(|e| {
+		match (&e, &mut program) {
+			(Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(mark))), None) if **mark == *cfg.code_block => {
+				program = Some(String::new());
+				vec![]
+			}
+			(Event::Text(text), Some(code)) => {
+				code.push_str(text);
+				vec![]
+			}
+			(Event::End(TagEnd::CodeBlock), Some(_)) => {
+				let code = program.take().unwrap_or_default();
+				if code.trim().is_empty() {
+					error!("chapter '{}': an empty `{}` block has no figure", chapter.name, cfg.code_block);
+					return vec![];
+				}
+				let fid = telemetry.map(|_| figure_id(&code));
+				if let Some(id) = &fid {
+					manifest.insert(id.clone(), code.as_str().into());
+				}
+				let res = rustviz_handler(&code, assets_dir, &to_root, *ex_counter, &cfg.playground_url, fid.as_deref());
+				*ex_counter += 1;
+				// On one line: an empty one would end the block of HTML, and
+				// in a list each needs its indent. (As a paragraph: after an
+				// `HtmlBlock` no empty line is written, and the next paragraph
+				// would belong to it.)
+				vec![Event::Start(Tag::Paragraph), Event::Html(res.replace('\n', " ").into()), Event::End(TagEnd::Paragraph)]
+			}
+			_ => vec![e],
+		}
+	});
 	cmark(events, &mut buf).map(|_| buf)
 }
 
@@ -431,11 +430,16 @@ mod tests {
 		std::env::set_var("RV_RUNNER", "local");
 		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();
-		let html = rustviz_handler("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n", &dir, 0, "", None);
+		let html = rustviz_handler(MOVED, &dir, "", 0, "", None);
 		let timeline = fs::read_to_string(dir.join("example-0/vis_timeline.svg"));
+		let code = fs::read_to_string(dir.join("example-0/vis_code.svg"));
 		fs::remove_dir_all(&dir).unwrap();
 		let timeline = timeline.unwrap_or_else(|e| panic!("{e}: {html}"));
-		assert!(rustviz_lib::mark_text(&timeline, "s>t@L3:arrow:move").is_some(), "{timeline}");
+		assert!(rustviz_lib::mark_text(&timeline, "s>t@L4:arrow:move").is_some(), "{timeline}");
+		// Both panels are the plugin's, whole and unchanged.
+		let plugin = Rustviz::new(MOVED).unwrap();
+		assert_eq!(timeline, plugin.timeline_panel_string());
+		assert_eq!(code.unwrap(), plugin.code_panel_string());
 	}
 
 	/// What a figure leaves out is said under it, once.
@@ -444,26 +448,121 @@ mod tests {
 		std::env::set_var("RV_RUNNER", "local");
 		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-note-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();
-		let html = rustviz_handler("async fn len(s: String) -> usize {\n    s.len()\n}\nfn main() {\n    drop(len(String::from(\"a\")));\n}\n", &dir, 0, "", None);
+		let html = rustviz_handler("async fn len(s: String) -> usize {\n    s.len()\n}\nfn main() {\n    drop(len(String::from(\"a\")));\n}\n", &dir, "", 0, "", None);
 		fs::remove_dir_all(&dir).unwrap();
 		let note = "<p class=\"rv-note\"><b>Note:</b> RustViz doesn't draw what happens inside async code.</p>";
 		assert!(html.contains("vis_timeline.svg") && html.ends_with(note), "{html}");
-		assert!(!html.contains("rv-warning"), "{html}");
 	}
 
-	/// A figure drawn without its text says so under the figure.
+	/// A note under a figure is text, whatever is in it.
 	#[cfg(unix)]
 	#[test]
-	fn a_figure_without_text_has_a_warning_under_it() {
+	fn a_note_under_a_figure_is_escaped() {
 		// (Other programs still reach the real cargo: see the script.)
-		let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/failed_emit");
+		let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../rustviz-lib/tests/fixtures/a_note");
 		std::env::set_var("PATH", format!("{fake}:{}", std::env::var("PATH").unwrap()));
 		std::env::set_var("RV_RUNNER", "local");
-		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-warning-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-escaped-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();
-		let html = rustviz_handler("// emit fails\nfn main() {}\n", &dir, 0, "", None);
+		let html = rustviz_handler("// a note\nfn main() {}\n", &dir, "", 0, "", None);
 		fs::remove_dir_all(&dir).unwrap();
-		assert!(html.contains("vis_timeline.svg") && html.ends_with("<p class=\"rv-warning\"><b>Warning:</b> RustViz couldn't check the explanations &lt;here&gt;</p>"), "{html}");
+		assert!(html.contains("vis_timeline.svg") && html.ends_with("<p class=\"rv-note\"><b>Note:</b> RustViz left out &lt;this&gt;</p>"), "{html}");
+	}
+
+	/// The chapter `content` at `path` as mdBook will show it, and the
+	/// timelines of its figures.
+	fn chapter(name: &str, path: &str, content: &str) -> (String, Vec<String>) {
+		std::env::set_var("RV_RUNNER", "local");
+		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-{name}-{}", std::process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		let mut figures = 0;
+		let chapter = Chapter::new(name, content.into(), path, vec![]);
+		let out = process_code_blocks(&chapter, &Cfg::default(), None, &mut Default::default(), &dir, &mut figures).unwrap();
+		let timelines = (0..figures).map(|n| fs::read_to_string(dir.join(format!("example-{n}/vis_timeline.svg"))).unwrap_or_default()).collect();
+		fs::remove_dir_all(&dir).unwrap();
+		// (Without the scripts at the top.)
+		let out = &out[out.rfind("</script>").unwrap() + 9..];
+		let mut html = String::new();
+		pulldown_cmark::html::push_html(&mut html, mdbook_markdown::new_cmark_parser(out, &Default::default()));
+		(html, timelines)
+	}
+
+	const MOVED: &str = "fn main() {\n    let s = String::from(\"a\");\n\n    let t = s;\n    println!(\"{t}\");\n}\n";
+
+	/// `MOVED` in a block whose lines start with `first`, then `then`.
+	fn block(first: &str, then: &str) -> String {
+		let all = format!("```rv\n{MOVED}```\n");
+		all.lines().enumerate().map(|(i, l)| format!("{}{l}\n", if i == 0 { first } else { then })).collect()
+	}
+
+	#[test]
+	fn a_program_in_a_list_or_a_quote_is_drawn_whole() {
+		for (name, first, then, inside) in [("plain", "", "", ""), ("list", "- ", "  ", "<li>"), ("quote", "> ", "> ", "<blockquote>"), ("both", "> 1. ", ">    ", "<li>")] {
+			let (html, timelines) = chapter(name, "a.md", &format!("{}\nAfter `it`.\n", block(first, then)));
+			assert_eq!(timelines.len(), 1, "{name}: {html}");
+			assert!(rustviz_lib::mark_text(&timelines[0], "s>t@L4:arrow:move").is_some(), "{name}: {html}");
+			assert!(html.contains(&format!("#code={}\"", base64url(MOVED.as_bytes()))), "{name}: the link has another program: {html}");
+			let figure = html.find("<object").unwrap();
+			assert!(html[..figure].contains(inside), "{name}: {html}");
+			assert!(!html.contains("let t") && html.contains("After <code>it</code>."), "{name}: loose text: {html}");
+			assert!(!html.contains("&lt;div") && !html.contains("&lt;object"), "{name}: the figure is shown as text: {html}");
+		}
+	}
+
+	#[test]
+	fn an_empty_block_takes_nothing_with_it() {
+		for (name, empty) in [("empty", "```rv\n```\n"), ("blank", "```rv\n\n```\n")] {
+			let (html, timelines) = chapter(name, "a.md", &format!("Before.\n\n{empty}\nA paragraph.\n\n```rust\nlet kept = 1;\n```\n\n{}", block("", "")));
+			assert_eq!(timelines.len(), 1, "{html}");
+			assert!(html.contains("<p>A paragraph.</p>") && html.contains("<code class=\"language-rust\">let kept = 1;"), "{html}");
+			assert!(!html.contains("Error generating"), "{html}");
+		}
+	}
+
+	/// rustc's message has empty lines: they don't end the HTML.
+	#[test]
+	fn an_error_stays_in_its_box() {
+		for (first, then) in [("", ""), ("- ", "  ")] {
+			let block = block(first, then).replace("let t = s;", "let t = s; drop(s);");
+			let (html, _) = chapter("error", "a.md", &format!("{block}\nAfter `it`.\n"));
+			assert!(html.contains("After <code>it</code>."), "{html}");
+			let (_, rest) = html.split_once("<pre style=\"overflow-x: auto\">").unwrap_or_else(|| panic!("{html}"));
+			let (shown, _) = rest.split_once("</pre>").unwrap();
+			assert!(shown.contains("error[E0382]") && shown.contains("rustc --explain E0382"), "{html}");
+			assert!(!shown.contains("<p>") && !shown.contains("<code"), "{html}");
+		}
+	}
+
+	/// The figure sticks out of the text's column only as far as there is room,
+	/// and scrolls there, whole; it has a name, and Tab doesn't stop on its panels.
+	#[test]
+	fn a_figure_keeps_to_its_column_and_has_a_name() {
+		let (html, _) = chapter("column", "a.md", &block("", ""));
+		assert!(!html.contains("-75px") && html.contains("margin: 0 calc(-1 * var(--rv-room, 0px))"), "{html}");
+		assert!(THEME_JS.contains("--rv-room"));
+		let figure = html.split_once("<div class=\"flex-container vis_block\"").unwrap().1;
+		let style = figure.split_once("style=\"").unwrap().1.split_once('"').unwrap().0;
+		assert!(style.contains("overflow-x: auto") && style.contains("min-height: ") && !style.contains("; height: "), "{style}");
+		// (Both boxes can scroll; then Tab stops there, and says at what.)
+		assert_eq!(figure.matches("role=\"group\" aria-label=\"").count(), 2, "{html}");
+		assert_eq!(html.matches("<object").count(), html.matches("tabindex=\"-1\"").count(), "{html}");
+		assert!(html.contains("aria-label=\"Timeline of ownership and borrowing for the variables s and t, beside 6 lines of Rust code.\""), "{html}");
+	}
+
+	#[test]
+	fn a_book_opened_from_disk_says_what_is_missing() {
+		assert!(THEME_JS.contains("location.protocol === 'file:'") && THEME_JS.contains("rv-from-disk"));
+	}
+
+	/// A chapter's figures are where its page finds them.
+	#[test]
+	fn figures_are_found_from_a_folder() {
+		for (path, to) in [("a.md", ""), ("ch01/sub.md", "../"), ("ch01/deep/README.md", "../../")] {
+			let (html, _) = chapter(&path.replace('/', "-"), path, &block("", ""));
+			for panel in ["vis_code", "vis_timeline"] {
+				assert!(html.contains(&format!("data=\"{to}examples/example-0/{panel}.svg\"")), "{path}: {html}");
+			}
+		}
 	}
 
 	#[test]
@@ -483,11 +582,11 @@ mod tests {
 		// its own width), and the figure scrolls when both don't fit.
 		let svg = "<svg width=\"715px\" height=\"455px\" xmlns=\"http://www.w3.org/2000/svg\">";
 		assert_eq!(svg_width(svg), Some(715));
-		let div = figure_div("", 455, "example-0", svg_width(svg));
+		let div = figure_div("", &Figure { height: 455, code_width: svg_width(svg), name: "" }, "", "example-0");
 		assert!(div.contains("min-width: min(50%, 715px)"), "{}", div);
 		assert!(!div.contains("min-width: 0;"), "{}", div);
-		assert!(div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 455px"), "{}", div);
-		assert!(figure_div("", 1, "e", None).contains("min-width: 50%"));
+		assert!(div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; min-height: 455px"), "{}", div);
+		assert!(figure_div("", &Figure { height: 1, code_width: None, name: "" }, "", "e").contains("min-width: 50%"));
 	}
 
 	#[test]

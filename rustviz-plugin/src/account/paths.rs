@@ -263,6 +263,27 @@ impl<'tcx> Account<'_, 'tcx> {
         out
     }
 
+    /// The code of the rows from `line` to `end`.
+    pub(super) fn code_between(&self, line: usize, end: usize) -> BTreeMap<usize, &Vec<Location>> {
+        self.points.range(line..=end).map(|(r, l)| (*r, l)).collect()
+    }
+
+    /// The rows on which a `return`, `break` or `continue` stands.
+    pub(super) fn jump_rows(&self) -> std::collections::BTreeSet<usize> {
+        use crate::row_space::RowOf;
+        use rustc_hir::{intravisit::{walk_expr, Visitor}, Expr, ExprKind};
+        struct Jumps(Vec<rustc_span::Span>);
+        impl<'v> Visitor<'v> for Jumps {
+            fn visit_expr(&mut self, e: &'v Expr<'v>) {
+                if matches!(e.kind, ExprKind::Ret(_) | ExprKind::Break(..) | ExprKind::Continue(_)) && !e.span.from_expansion() { self.0.push(e.span); }
+                walk_expr(self, e);
+            }
+        }
+        let mut jumps = Jumps(vec![]);
+        if let Some(d) = self.facts.def_id.as_local() { if let Some(b) = self.tcx.hir_maybe_body_owned_by(d) { jumps.visit_expr(b.value); } }
+        jumps.0.into_iter().map(|s| self.tcx.row_of(s).0).collect()
+    }
+
     /// Can `to` be reached from `from` without passing one of `avoid`?
     pub(super) fn slips(&self, from: Location, to: Location, avoid: &[Point]) -> bool {
         // (The two questions asked most are known for all blocks.)
@@ -283,6 +304,11 @@ impl<'tcx> Account<'_, 'tcx> {
     /// Every way to `at` has passed one of these.
     pub(super) fn passed(&self, at: Location, these: &[Point]) -> bool {
         !these.is_empty() && !self.slips(rustc_middle::mir::START_BLOCK.start_location(), at, these)
+    }
+    /// Every way that has code on this row passes one of these points: what
+    /// happens there is certain on it. (A `continue` alone has no code.)
+    pub(super) fn whoever_comes(&self, row: usize, these: &[Point]) -> bool {
+        !these.is_empty() && self.points.get(&row).is_none_or(|l| l.iter().filter(|l| !self.facts.dead_blocks.contains(&l.block)).all(|l| these.iter().any(|e| e.0.block == l.block) || self.reaches_always(*l, these) || self.passed(*l, these)))
     }
     pub(super) fn can_reach(&self, from: Location, to: Location) -> bool { self.slips(from, to, &[]) }
     /// Every normal way on from `from` passes one of these.

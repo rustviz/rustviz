@@ -16,7 +16,7 @@
 //! (`rustviz-plugin/tests/learner/README.md`).
 //!
 //! A mark is named as in `marks::legacy`: `x@L4:dot`, `x@L4-6:line`,
-//! `f>x@L4:arrow`. Its Explain and its Brief text both count.
+//! `f>x@L4:arrow`, `x:name` (the name at the head of its line). Its Explain and its Brief text both count.
 //!
 //! The plugin runs with incremental compilation on, as `cargo` does for a
 //! user: some crashes need it (a type with a lifetime in a query key).

@@ -137,5 +137,5 @@ pub(super) fn name(site: &Site) -> String {
     }
     if stars == 0 { return text; }
     // (A word for it, not the stars of the source: "the List behind rest".)
-    match &site.noun { Some(n) => format!("the {n} {} {text}", if boxed && stars == 1 { "in" } else { "behind" }), None => format!("what {text} {}", if boxed && stars == 1 { "holds" } else { "points to" }) }
+    match site.noun.as_ref().filter(|n| !n.ends_with("reference") && !n.starts_with('&')) { Some(n) => format!("the {n} {} {text}", if boxed && stars == 1 { "in" } else { "behind" }), None => format!("what {text} {}", if boxed && stars == 1 { "holds" } else { "points to" }) }
 }

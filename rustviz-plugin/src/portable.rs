@@ -66,6 +66,8 @@ pub(crate) enum WhyLeftOut {
 struct CapturedBody {
   facts: Pin<Box<BodyWithBorrowckFacts<'static>>>,
   full: OnceCell<Rc<PoloniusOutput>>,
+  /// The variables whose `mut` nothing needs (`crate::used_mut`).
+  unused_mut: std::collections::BTreeSet<rustc_middle::mir::Local>,
   /// `nll_uses`.
   uses: OnceCell<Option<Rc<crate::facts::nll_uses::NllUses>>>,
 }
@@ -91,6 +93,7 @@ impl Drop for SessionGuard {
 }
 
 pub(crate) fn clear_session() {
+  crate::used_mut::clear();
   SESSION.with(|s| {
     let mut s = s.borrow_mut();
     s.borrowck_facts.clear();
@@ -139,13 +142,14 @@ fn mir_borrowck(
     SESSION.with(|s| s.borrow_mut().unchecked.insert(def_id.local_def_index.as_u32()));
     return (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_borrowck)(tcx, def_id);
   }
-  let bodies_with_facts = rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
+  let (bodies_with_facts, caught) = crate::used_mut::catching(|| rustc_borrowck::consumers::get_bodies_with_borrowck_facts(
     tcx,
     def_id,
     ConsumerOptions::PoloniusInputFacts,
-  );
+  ));
   #[expect(clippy::iter_over_hash_type, reason = "inserting each distinct LocalDefId into a BTreeMap; order does not matter")]
   for (def_id, body_with_facts) in bodies_with_facts {
+    let unused_mut = crate::used_mut::give_back(tcx, &body_with_facts.body, &caught);
     // SAFETY: `get_body_with_borrowck_facts` casts `'static` back to `'tcx`
     // within the same compiler session, and `SESSION` is cleared when the
     // session ends (and before any subsequent compilation starts).
@@ -155,12 +159,23 @@ fn mir_borrowck(
       s.borrow_mut()
         .borrowck_facts
         .entry(def_id.local_def_index.as_u32())
-        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), uses: OnceCell::new() });
+        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), unused_mut, uses: OnceCell::new() });
     });
   }
   let mut providers = Providers::default();
   rustc_borrowck::provide(&mut providers.queries);
-  (providers.queries.mir_borrowck)(tcx, def_id)
+  // (Its `unused_mut` was told above.)
+  crate::used_mut::catching(|| (providers.queries.mir_borrowck)(tcx, def_id)).0
+}
+
+/// Whether the borrow checker found a use for the `mut` of this variable.
+/// `None`: it never says (a name that starts with `_`), or there is no `mut`.
+pub(crate) fn uses_its_mut(body: &rustc_middle::mir::Body<'_>, local: rustc_middle::mir::Local) -> Option<bool> {
+  let decl = &body.local_decls[local];
+  let name = body.var_debug_info.iter().find(|v| matches!(v.value, rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(local)))?.name;
+  if decl.mutability.is_not() || !decl.is_user_variable() || name.as_str().starts_with('_') || decl.source_info.span.desugaring_kind().is_some() { return None; }
+  let key = body.source.def_id().expect_local().local_def_index.as_u32();
+  SESSION.with(|s| s.borrow().borrowck_facts.get(&key).map(|b| !b.unused_mut.contains(&local)))
 }
 
 /// Whether `def_id` has a body `get_body_with_borrowck_facts` can give:
@@ -344,6 +359,9 @@ pub fn override_queries(_session: &rustc_session::Session, providers: &mut Provi
     let mut lints = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.lints_that_dont_need_to_run)(tcx, ());
     lints.insert(rustc_session::lint::LintId::of(rustc_session::lint::builtin::TAIL_EXPR_DROP_ORDER));
     lints
+  };
+  providers.queries.shallow_lint_levels_on = |tcx, owner| {
+    crate::used_mut::levels(owner, (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.shallow_lint_levels_on)(tcx, owner))
   };
   providers.queries.adt_drop_tys = |tcx, def_id| {
     if is_platform_sync(tcx, def_id) {

@@ -46,8 +46,9 @@ function helpers(classname) {
         // leaking attribute fragments into the visible text).
         tooltip.style.cssText = "position: absolute; padding: 0.5em; font-size: 0.75em; border-radius: 8px;" +
                                 "font-family: 'Trebuchet MS', Helvetica, sans-serif;" +
-                                "background: rgb(70, 70, 70, 0.6); color: white; z-index: 100; display: none;" +
-                                "max-width: 360px; overflow-wrap: break-word;" +
+                                "background: rgb(70, 70, 70); color: white; z-index: 100; display: none;" +
+                                // (in a narrow window: its padding, the gaps and a scroll bar beside it)
+                                "max-width: min(360px, calc(100vw - 50px)); overflow-wrap: break-word;" +
                                 // never intercept the mouse: if the tooltip sits under the cursor it would
                                 // steal the hover, hiding itself and flickering
                                 "pointer-events: none;" +
@@ -122,6 +123,8 @@ function displayTooltip(tooltip, classname) {
     let tl_svg = panelRoot(tl_obj);
     if (!tl_svg) return;
     let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
+    let shared = textsOfOneSpot(triggers);
+    giveSignsRoom(tl_svg);
 
     var time_start = null;
 
@@ -140,7 +143,8 @@ function displayTooltip(tooltip, classname) {
 
         // Fill in the text and show the box first: its size decides where it
         // can go without leaving the viewport.
-        let text = e.currentTarget.getAttributeNS(null, "data-tooltip-text");
+        let text = shared.get(e.currentTarget) || e.currentTarget.getAttribute('data-tooltip-text');
+        if (!text) return;
         tooltip.innerHTML = text;
         themeTooltip(tooltip, tl_svg);
         tooltip.style.display = "block";
@@ -196,6 +200,63 @@ function displayTooltip(tooltip, classname) {
     }
 }
 
+// The pointer hits a letter's whole box, not its ink: the ƒ above a dot hid
+// the line behind it from one row to the next. An unseen circle about the
+// size of the letter takes the pointer instead: it leaves some of the line,
+// and shows beside an arrow. A sign that made way for an arrow stands on the
+// line between two dots: a smaller one leaves a strip of it to point at. (Not
+// where another arrow runs over the sign: that would hide a smaller one.)
+function giveSignsRoom(tl_svg) {
+    for (const sign of tl_svg.querySelectorAll('#functionDot')) {
+        if (sign.querySelector('.sign-target')) continue;
+        for (const seen of sign.children) seen.style.pointerEvents = 'none';
+        const target = sign.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        target.setAttribute('class', 'sign-target');
+        target.setAttribute('r', 7);
+        target.style.cssText = 'transform: scale(var(--sign-size, 1)); fill: transparent; stroke: none; pointer-events: all;';
+        sign.appendChild(target);
+    }
+    const dots = new Set([...tl_svg.querySelectorAll('circle.tooltip-trigger, .tooltip-trigger circle')].map(d => d.getAttribute('cx') + ' ' + d.getAttribute('cy')));
+    const shafts = [...tl_svg.querySelectorAll('.arrow-shaft')].map(l => (l.getAttribute('points') || l.getAttribute('d')).match(/-?[\d.]+/g).map(Number));
+    for (const sign of tl_svg.querySelectorAll('use.tooltip-trigger')) {
+        const at = [sign.getAttribute('x'), sign.getAttribute('y')];
+        if (dots.has(at.join(' ')) || shafts.some(p => passes(p, Number(at[0]), Number(at[1]), 7))) continue;
+        sign.style.setProperty('--sign-size', '0.6');
+    }
+}
+
+// Does a line through `points` (x, y, x, y, ...) come nearer than `far` to x, y?
+function passes(points, x, y, far) {
+    for (let i = 0; i + 3 < points.length; i += 2) {
+        const [ax, ay, bx, by] = points.slice(i, i + 4), dx = bx - ax, dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(ax + t * dx - x, ay + t * dy - y) < far) return true;
+    }
+    return false;
+}
+
+// Dots and call signs drawn on one spot: the pointer finds only the last, so
+// it says what all of them say, each sentence once. (The plugin already gives
+// a dot and the one sign on it the same text.)
+function textsOfOneSpot(triggers) {
+    const spots = new Map();
+    for (const mark of triggers) {
+        if (!/^(dot|call)$/.test(mark.getAttribute('data-rv-kind'))) continue;
+        const at = mark.matches('circle, use') ? mark : mark.querySelector('circle, use');
+        if (!at) continue;
+        const spot = (at.getAttribute('cx') || at.getAttribute('x')) + ' ' + (at.getAttribute('cy') || at.getAttribute('y'));
+        spots.set(spot, [...(spots.get(spot) || []), mark]);
+    }
+    const shared = new Map();
+    for (const marks of spots.values()) {
+        const texts = new Set(marks.map(m => m.getAttribute('data-tooltip-text')).filter(t => t));
+        if (texts.size < 2) continue;
+        const sentences = new Set([...texts].flatMap(t => t.replace(/\. /g, '.\n').split('\n')));
+        for (const m of marks) shared.set(m, [...sentences].join(' '));
+    }
+    return shared;
+}
+
 // The lines a mark is about (`data-rv-line`, `data-rv-line-end`; a header has
 // none). A stroke ends at the next line's dot. On its way to or from another
 // lane it passes other arms' lines: only its upright part counts.
@@ -214,13 +275,13 @@ function isAbout(mark, line, y) {
 // The tooltip lives in the host page, outside the panels' stylesheet, so
 // take its colours from the timeline panel's theme (the plugin's
 // themes.rs: --rv-tooltip-bg/-fg/-border). Panels from before themes
-// don't set them and keep the original translucent grey box.
+// don't set them and get a grey box.
 function themeTooltip(tooltip, svg) {
     let view = svg.ownerDocument && svg.ownerDocument.defaultView;
     if (!view) return;
     let cs = view.getComputedStyle(svg);
     let v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
-    tooltip.style.background = v('--rv-tooltip-bg', 'rgb(70, 70, 70, 0.6)');
+    tooltip.style.background = v('--rv-tooltip-bg', 'rgb(70, 70, 70)');
     tooltip.style.color = v('--rv-tooltip-fg', 'white');
     // an outline that takes no layout space (transparent in light)
     tooltip.style.boxShadow = '0 0 0 1px ' + v('--rv-tooltip-border', 'transparent');
@@ -241,7 +302,9 @@ function mousePos(evt, obj) {
 // Gaps between the pointer and the tooltip box, like a native tooltip: by
 // default 12px right of and 16px below the pointer; flipped left its right
 // edge is 12px left of the pointer, flipped up its bottom edge 8px above it.
-const TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
+// (`var`: mdBook's print page has this script once for each chapter, and a
+// second `const` would be an error.)
+var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
 function placeTooltip(tooltip, mouse) {
     const margin = 8;
@@ -250,7 +313,7 @@ function placeTooltip(tooltip, mouse) {
     const w = tooltip.offsetWidth;
     const h = tooltip.offsetHeight;
     let x = mouse.x + TOOLTIP_DX;
-    if (x + w > vw - margin) x = mouse.x - w;
+    if (x + w > vw - margin) x = mouse.x - TOOLTIP_DX - w;
     x = Math.max(margin, Math.min(x, vw - margin - w));
     let y = mouse.y + TOOLTIP_DY;
     if (y + h > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - h;
@@ -268,42 +331,5 @@ function removeUnderline(e, classname) {
     let arr = code_root.getElementsByClassName('emph');
     for (let i = arr.length-1; i >= 0; --i) {
         arr[i].remove();
-    }
-}
-
-
-function toggleAll(turn_on) {
-    let evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    let arr = document.getElementsByClassName('toggle-button');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
-    }
-}
-
-function toggleStruct(turn_on) {
-    var evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    var arr = document.getElementsByClassName('non-struct');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
     }
 }

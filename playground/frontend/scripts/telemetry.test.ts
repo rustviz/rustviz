@@ -710,6 +710,7 @@ assert.equal(classifyOutcome({ status: 429 }), 'rate_limited');
 assert.equal(classifyOutcome({ status: 422, errorKind: 'does-not-compile' }), 'compile_error');
 assert.equal(classifyOutcome({ status: 422, errorKind: 'unsupported', message: '(internal error at a.rs:1: x)' }), 'crash');
 assert.equal(classifyOutcome({ status: 422, errorKind: 'unsupported', message: 'not supported' }), 'refused');
+assert.equal(classifyOutcome({ status: 422, errorKind: 'too-large' }), 'refused');
 assert.equal(classifyOutcome({ status: 504, errorKind: 'timeout' }), 'timeout');
 assert.equal(classifyOutcome({ status: 503, errorKind: 'sandbox-unavailable' }), 'server_error');
 

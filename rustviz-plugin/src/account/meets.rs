@@ -31,6 +31,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
         if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| m.kind == MarkKind::Header && t.is_empty()) {
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { *text = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); }
+    }
     let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
         let m = &marks[n];
@@ -123,11 +126,12 @@ impl Account<'_, '_> {
             let claim = if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } };
             // (A `continue` or `return` leaves the scope; the other paths stay in it.)
             // Which path: by the test on this row, if it has one (a `?`).
-            let when = m.without.contains(&Without::PathEnds).then(|| {
-                let at = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None)));
-                let named = at.filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
-                Case(named.unwrap_or_else(|| "On this path, ".into()))
-            });
+            if !m.without.contains(&Without::PathEnds) { return Some(vec![claim.into()]); }
+            let at: Vec<_> = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => (from, Some(to)) }).chain(m.events.iter().map(|e| (e.occurrence.exit.unwrap_or(e.occurrence.at), None))).collect();
+            // (The line itself runs on this way only: nothing to add.)
+            if self.whoever_comes(row, &at.iter().map(|a| (a.0, None)).collect::<Vec<_>>()) { return Some(vec![claim.into()]); }
+            let named = at.into_iter().filter_map(|(l, to)| self.steps(l, to).into_iter().rev().find(|s| self.test_row(*s) == Some(row)).and_then(|s| self.name(s, row, l))).next();
+            let (when, claim) = match named { Some(n) => (Some(Case(n)), claim), None => (None, Claim::May(Box::new(claim))) };
             return Some(vec![Sentence { when, claim }]);
         }
         if !m.events.is_empty() { return None; }
@@ -168,7 +172,7 @@ impl Account<'_, '_> {
         // Paths that meet or part and show the same: nothing differs for the value.
         let shown = |l: &Mark| l.state.map(|s| s.shows);
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
-        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return None; }
+        if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
             let one = Some(Case("On one of them, ".into()));
             let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
@@ -179,8 +183,11 @@ impl Account<'_, '_> {
         }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
+        // (Which rows its line goes by isn't what changes here.)
+        let now = &plain(now).into_iter().filter(|s| !matches!(s.claim, Claim::Skips { .. })).collect::<Text>();
+        if now.is_empty() { return if above.len() > 1 { Some(vec![Claim::PathsMeet.into()]) } else { None }; }
         if above.is_empty() { return Some(plain(now)); }
-        if above.iter().all(|(_, t)| t == now) { return None; }
+        if above.iter().all(|(_, t)| *t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
         let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
         if back { return Some(vec![Claim::NotBorrowedAfter { of: vec![self.in_words(p, self.told(column))] }.into()]); }
@@ -196,7 +203,12 @@ impl Account<'_, '_> {
         // (A macro's own statements belong to no row: where the lines into the dot end.)
         let own = self.points.get(&row).filter(|all| !all.is_empty()).cloned();
         let from = own.unwrap_or_else(|| m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect());
-        !from.is_empty() && !from.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block)))
+        !from.is_empty() && from.iter().all(|l| self.no_way_back(*l))
+    }
+
+    /// Nothing from here on comes back to the caller.
+    pub(super) fn no_way_back(&self, from: Location) -> bool {
+        !self.reached(from, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block))
     }
 
     /// `below`: what the one line below the dot says. It holds from here on, so the

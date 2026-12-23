@@ -16,7 +16,8 @@
 //! for coal/navy, `ayu-highlight.css` for ayu), so a panel looks like
 //! a code block of the book around it (navy takes ayu's bluer panel
 //! background, see `NAVY`). `light` is RustViz's original
-//! palette, unchanged.
+//! palette (only the hover box is opaque now). On paper every theme is
+//! `light`.
 
 /// The value of every themed colour in one theme.
 pub struct Theme {
@@ -94,7 +95,7 @@ pub const LIGHT: Theme = Theme {
     // The page's text colour, as before themes: black in an <object>,
     // the surrounding text colour when inlined.
     underline: "currentColor",
-    tooltip_bg: "rgba(70, 70, 70, 0.6)",
+    tooltip_bg: "#464646",
     tooltip_fg: "#ffffff",
     tooltip_border: "transparent",
     columns: [
@@ -243,6 +244,10 @@ pub fn theme_css() -> String {
         css.push_str(&declarations(t, "        "));
         css.push_str("    }\n");
     }
+    // Last, and as specific as each rule above: paper is white.
+    css.push_str("    @media print {\n        :root,\n        :root:not([data-rv-theme]),\n        [data-rv-theme] {\n");
+    css.push_str(&declarations(DEFAULT_THEME, "            "));
+    css.push_str("        }\n    }\n");
     css
 }
 
@@ -279,7 +284,7 @@ mod tests {
             ("#f1f1f1", "#6e6b5e", "#8a8a8a", "#3a6bb5", "#aaaaaa", "#000000", "#808080"),
         );
         assert_eq!((l.drop_notch, l.struct_fill, l.struct_stroke), ("#ffffff", "#ffffff", "#000000"));
-        assert_eq!((l.tooltip_bg, l.tooltip_fg), ("rgba(70, 70, 70, 0.6)", "#ffffff"));
+        assert_eq!((l.tooltip_bg, l.tooltip_fg), ("#464646", "#ffffff"));
         assert_eq!(
             l.columns,
             [
@@ -320,6 +325,30 @@ mod tests {
                 let min = if dark { 4.5 } else { 3.0 };
                 assert!(r >= min, "{}: column {} {c} is {r:.2}:1 on {}", t.name, i + 1, t.bg);
             }
+        }
+    }
+
+    /// Nothing shines through the box, and its text is readable, in `light` too.
+    #[test]
+    fn the_hover_box_is_opaque() {
+        for t in THEMES {
+            let r = contrast(t.tooltip_fg, t.tooltip_bg);
+            assert!(r >= 4.5, "{}: tooltip text is {r:.2}:1", t.name);
+        }
+    }
+
+    /// Paper is white, whatever theme the page is read in: the rule for print
+    /// comes last and covers every way a theme is chosen.
+    #[test]
+    fn print_is_light() {
+        let css = theme_css();
+        let (_, print) = css.split_once("@media print {").expect("a rule for print");
+        assert!(!print.contains("prefers-color-scheme") && !print.contains("data-rv-theme=\""));
+        for selector in [":root,", ":root:not([data-rv-theme]),", "[data-rv-theme] {"] {
+            assert!(print.contains(selector), "{selector}");
+        }
+        for (name, value) in LIGHT.vars() {
+            assert!(print.contains(&format!("{name}: {value};")), "{name}");
         }
     }
 

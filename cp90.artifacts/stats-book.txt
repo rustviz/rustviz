@@ -1,6 +1,0 @@
-kind       marks  words/text today trial | silent today trial | over 25 words today trial
-line        1007     6.6  11.4 |     7    29 |     0     0
-arrow/call   552     8.7   8.7 |     9     7 |     3     0
-dot         1146    10.8   8.8 |    51    52 |    52    12
-left out for lack of a name: 2
-{'reborrow': (57, 0), 'checker': (0, 0), 'direct use': (68, 0), 'On this path': (0, 0), 'initialized': (3, 0), 'the comparison': (6, 0), 'tracking': (0, 0)}

@@ -1,0 +1,107 @@
+# What the pages say and rustc contradicts today: form, program, mark, cause. See truth.rs.
+# Written 2026-12-23 at 8eee648b. The list only shrinks: an entry whose claim is true again
+# must be taken off. The Book has none. TRUTH_FINDINGS=<file> writes all findings with the
+# page's sentence and rustc's answer.
+back	learner/threads_scope_result	s@L6:call:pass_by_static_reference	another holder of the borrow is named than the one on this way
+back	learner/threads_scope_result	s@L6:dot:use	another holder of the borrow is named than the one on this way
+barred	alias_d_slot_capture	change@L16-17:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	alias_d_slot_capture	change@L17-18:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	arm_local_lender_outer_holder_1498	vr@b7_p4@L58-59:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	arm_local_lender_outer_holder_1498	vr@b7_p4@L58:dot	“can’t use h” names another line than the one rustc refuses it for
+barred	borrow_into_element	w@L25-26:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	borrow_into_element	w@L26-27:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	borrow_into_element	w@L27-28:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	borrow_into_element	w@L28-29:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+barred	borrow_stored_by_call	m@b18_p1@L38-39:line:full_privilege_uninit	“can’t use h” names another line than the one rustc refuses it for
+borrowed	aggregate_operand_loans_1657	x@b17_p0@L9-11:line:revoked_privilege	another holder of the borrow is named than the one on this way
+borrowed	aggregate_operand_loans_1657	x@b18_p1@L23-25:line:revoked_privilege	another holder of the borrow is named than the one on this way
+borrowed	assign_branch_reborrow_holder_1482	a@b5_p1@L62:dot	a condition
+borrowed	assign_branch_struct_fields_1483	a@b21_p3@L97:dot	a condition
+borrowed	assign_branch_vec_holder_1477	a@L34:dot	a condition
+borrowed	assign_branch_vec_holder_1477	b@L34:dot	a condition
+borrowed	borrow_made_in_arm_match	x@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
+borrowed	borrow_struct_field_overwrite_var	b@L46-47:line:partial_privilege	told on the row above an arm what the arm does
+borrowed	learner/cow_match_in_loop	words@L10-11:line:partial_privilege	another holder of the borrow is named than the one on this way
+borrowed	learner/match_none_arm_fills_then_returns	title@L3-4:line:full_privilege	told on the row above an arm what the arm does
+borrowed	learner/methods_sell_one_item	self.items@L13-16:line:revoked_privilege	told on the row above an arm what the arm does
+borrowed	learner/methods_sell_one_item	self@L13-16:line:revoked_privilege	told on the row above an arm what the arm does
+borrowed	learner/option_park_or_give_back	self.slots@L8-11:line:revoked_privilege	told on the row above an arm what the arm does
+borrowed	learner/option_park_or_give_back	self@L8-11:line:revoked_privilege	told on the row above an arm what the arm does
+borrowed	learner/slices_windows_deepest_fall	prices@L12-13:line:partial_privilege	another holder of the borrow is named than the one on this way
+borrowed	rv3_issues/1708_field_repoint_other_ref_borrows_lender	s@L10-11:line:partial_privilege	another holder of the borrow is named than the one on this way
+borrowed	shapes/v13_s39_big150	self@b13_p3.items@L54-57:line:revoked_privilege	told on the row above an arm what the arm does
+borrowed	shapes/v13_s39_big150	self@b13_p3@L54-57:line:revoked_privilege	told on the row above an arm what the arm does
+borrows	learner/y17	slot@L7-9:line:full_privilege	told on the row above an arm what the arm does
+lend	arm_binding_value_1327	o4>x4@L34:arrow:copy	another holder of the borrow is named than the one on this way
+lend	arm_local_ref_caller_end_1502	o>x@b3_p0@L12:arrow:static_borrow	another holder of the borrow is named than the one on this way
+limit	arm_join_boundaries_1966	trace@b15_p2@L79-80:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	break_join_boundaries_1966	text@b9_p0@L16-17:branch_line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	known_bugs/1637_drop_holder_return	value@L30-31:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	known_bugs/1637_drop_holder_return	value@L31-32:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	known_bugs/1637_drop_holder_return	value@L32-33:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	known_bugs/1637_drop_holder_return	value@L33-35:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	known_bugs/1637_drop_holder_return	value@L35-36:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	learner/box_tree_insert	self.root@L12-18:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	learner/box_tree_insert	self@L12-18:line:revoked_privilege	“Until Lx” names a line before the borrow’s last use
+limit	learner/option_lend_or_refuse	books@b6_p0@L7-9:line:revoked_privilege	told on the row above an arm what the arm does
+limit	learner/y35	self.items@L8:dot	told on the row above an arm what the arm does
+limit	learner/y35	self.name@L10:dot	told on the row above an arm what the arm does
+mayhave	known_bugs/1789_join_after_arm_loop	t@L16:dot	told usable though moved out or lent on a way here
+meet	box_partial_move_match_892	b7@L15:dot	“The paths meet here” where only one way arrives
+meet	box_partial_move_match_892	bq@L36:dot	“The paths meet here” where only one way arrives
+meet	copied_ref_field_end_1568	e@b15_p1@L59:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1582_maybe_held_assign_move_join	q@L129:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1582_maybe_held_assign_move_join	x@b10_p1@L113:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1582_maybe_held_assign_move_join	x@b7_p0@L71:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1582_maybe_held_assign_move_join	z@L100:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1587_maybe_held_reassign_after_loop	u@L48:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1595_struct_arm_parts_moved	de@L262:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1677_drop_holder_rhs	new@b16_p2@L60:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1789_join_after_arm_loop	s@L5:dot	“The paths meet here” where only one way arrives
+meet	known_bugs/1789_join_after_arm_loop	t@L16:dot	“The paths meet here” where only one way arrives
+meet	learner/closures_called_in_while	fuel@L13:dot	“The paths meet here” where only one way arrives
+meet	learner/iter_list_by_reference	node.next@L13:dot	“The paths meet here” where only one way arrives
+meet	learner/y28	v@L9:dot	“The paths meet here” where only one way arrives
+meet	learner/y31	s@L10:dot	“The paths meet here” where only one way arrives
+meet	shapes/str8_match_arm_after_continuation	b@b4_p0@L18:dot	“The paths meet here” where only one way arrives
+meet	shapes/str8_match_arm_after_continuation	r@b4_p0@L18:dot	“The paths meet here” where only one way arrives
+meet	shapes/v13_s36_loop_break_ref	v@L11:dot	“The paths meet here” where only one way arrives
+none	copy_local_exit_scope_1348	m@L39-40:line:full_privilege_uninit	“has no value here” told from behind the end of the variable’s scope
+none	learner/iter_list_by_reference	node.next@L13:dot	“has no value here” told from behind the end of the variable’s scope
+none	learner/moves_array_of_structs	team.points@L13:dot	“has no value here” told from behind the end of the variable’s scope
+none	learner/queues_front_mut	job.left@L14:dot	“has no value here” told from behind the end of the variable’s scope
+none	rv3_issues/1686_b_break_outer_box_deref_loan	i@L7:dot	“has no value here” told from behind the end of the variable’s scope
+none	shapes/v13_s08_labeled_continue_local	label@L12:dot	“has no value here” told from behind the end of the variable’s scope
+oneof	edition2024/chain_assigns_ref_lenders_1068	r@L11-13:line:full_privilege_gray	told on the row above an arm what the arm does
+part	known_bugs/1638_borrow_ref_scrutinee	n@b3_p0@L21:dot	“The paths part here” where only one way goes on
+partly	box_list_while_let_2018	cur@L8-11:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	box_list_while_let_link_only_2018	cur@L5-7:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	learner/enums_message_into_text	self@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	learner/match_assigns_itself_enum	hand@L8-13:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	learner/match_assigns_itself_option	slot@L3-5:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	learner/match_error_variants	result@L22-24:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	learner/match_state_in_variable	hand@L9-14:line:full_privilege_gray	told on the row above an arm what the arm does
+partly	rv3_issues/1804_or_pattern_irrefutable_first	t@L2-3:line:full_privilege	or-pattern: only one alternative’s bindings are counted
+points	branch_mut_lend_move_1132	r@b5_p2@L31-34:line:full_privilege_gray	told on the row above an arm what the arm does
+points	known_bugs/1580_repoint_later_use	r@L49-50:branch_line:full_privilege	told on the row above an arm what the arm does
+points	shapes/str8_match_arm_after_continuation	r@b4_p0@L18:dot	told on the row above an arm what the arm does
+readonly	arm_local_ref_caller_end_1502	o@L7-9:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
+readonly	arm_local_ref_caller_end_1502	p@L7-9:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
+readonly	borrow_made_in_arm_match	x@L9-11:line:full_privilege_gray	told on the row above an arm what the arm does
+readonly	closure_in_arm_nested_if_1528	s@b7_p2@L35-37:line:partial_privilege	told on the row above an arm what the arm does
+readonly	known_bugs/1588_field_repoint_in_arm	s@b12_p4@L61-63:line:partial_privilege	told on the row above an arm what the arm does
+readonly	known_bugs/1588_field_repoint_in_arm	t@b12_p4@L61-63:line:partial_privilege	told on the row above an arm what the arm does
+readonly	learner/lets_else_if_borrows	short@L8-11:line:full_privilege_gray	told on the row above an arm what the arm does
+readonly	learner/match_none_arm_fills_then_returns	title@L3-4:line:full_privilege	told on the row above an arm what the arm does
+readonly	learner/option_get_or_insert_with_branch	name@L5-6:line:full_privilege	told on the row above an arm what the arm does
+readonly	rv3_issues/1758_closure_two_field_captures	p@L5-6:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
+readonly	rv3_issues/1766_overwrite_sibling_field_same_row	p@L4-5:line:partial_privilege	“Until Lx” names a line before the borrow’s last use
+some	branch_extended_temp_1397	s@b28_p16@L230-231:line:full_privilege_uninit	told usable though moved out or lent on a way here
+some	known_bugs/1582_maybe_held_assign_move_join	x@b7_p0@L76-78:line:full_privilege_uninit	told usable though moved out or lent on a way here
+still	known_bugs/1724_try_and_or_pattern_let_chains	chain_pair@L13-14:line:full_privilege_uninit	or-pattern: only one alternative’s bindings are counted
+still	rv3_issues/1804_or_pattern_irrefutable_first	t@L3-5:line:full_privilege_uninit	or-pattern: only one alternative’s bindings are counted
+value	break_join_boundaries_1966	text@b10_p1@L32-35:line:full_privilege	told usable though moved out or lent on a way here
+value	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	told usable though moved out or lent on a way here
+value	known_bugs/1595_struct_arm_parts_moved	de@L262:dot	told usable though moved out or lent on a way here
+value	known_bugs/1595_struct_arm_parts_moved	de@L263-264:line:full_privilege_uninit	told usable though moved out or lent on a way here
+value	rv3_issues/1804_runtime_moved_or_unassigned	x@L7-8:branch_line:full_privilege	told usable though moved out or lent on a way here
