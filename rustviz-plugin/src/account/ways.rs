@@ -60,6 +60,9 @@ pub(crate) trait Question {
     fn answer(&self, s: &Self::State) -> Self::Value;
     /// The blocks in which something can change the state. (`None`: in any.)
     fn acts(&self) -> Option<Vec<BasicBlock>>;
+    /// A whole straight piece at once, if the answer has a short way for it.
+    /// (Never the piece the spot is in.)
+    fn along(&self, _piece: usize, _s: &mut Self::State) -> bool { false }
 }
 
 /// What a place holds.
@@ -234,8 +237,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if seen.len() > 3000 { self.gave_up.set(self.gave_up.get() + 1); return None; }
             seen.insert(now.clone());
             let (p, mut s, mut x) = now;
-            crate::work::work(crate::work::Work::Ways, 1 + stops.get(&p).map_or(0, Vec::len));
             let blocks = &pieces.blocks[p];
+            let at_once = ![Some(spot.0.block), seen_at].into_iter().flatten().any(|b| pieces.of[b].is_some_and(|o| o.0 == p)) && q.along(p, &mut s);
+            crate::work::work(crate::work::Work::Ways, 1 + if at_once { 0 } else if acts.is_some() { stops.get(&p).map_or(0, Vec::len) } else { blocks.len() });
             let mut run = |i: usize| {
                 let end = self.body.terminator_loc(blocks[i]);
                 for statement_index in 0..=end.statement_index {
@@ -248,7 +252,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 put(end.block, n, &mut x);
                 if spot == (end, Some(n)) { out.insert((q.answer(&s), x.clone())); }
             };
-            if acts.is_some() { stops.get(&p).into_iter().flatten().for_each(|i| run(*i)); } else { (0..blocks.len()).for_each(run); }
+            if at_once {} else if acts.is_some() { stops.get(&p).into_iter().flatten().for_each(|i| run(*i)); } else { (0..blocks.len()).for_each(run); }
             let end = self.body.terminator_loc(blocks[blocks.len() - 1]);
             for &n in self.ways_on(end.block) {
                 let (mut s, mut x) = (s.clone(), x.clone());

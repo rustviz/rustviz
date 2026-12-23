@@ -115,6 +115,7 @@ impl<'tcx> PoloniusData<'tcx> {
         for (o, untracked) in [(self.pol.as_deref(), false), (self.spol.as_ref(), true)] {
             let Some(m) = o.and_then(|o| o.origin_contains_loan_at.get(&p)) else { continue };
             for og in os {
+                crate::work::work(crate::work::Work::Holds, m.get(og).map_or(0, |ls| ls.len()));
                 out.extend(m.get(og).into_iter().flatten().map(|l| l.index()).filter(|l| (*l >= self.base) == untracked));
             }
         }
@@ -124,6 +125,27 @@ impl<'tcx> PoloniusData<'tcx> {
     /// Loans held by any origin of `local` at point `p`.
     pub(super) fn held_by(&self, local: Local, p: Point) -> BTreeSet<usize> {
         self.held_in(self.all_origins.get(&local).map(Vec::as_slice).unwrap_or(&[]), p)
+    }
+
+    /// Whether any of `os` contains this one loan at point `p` (`held_in`
+    /// would list all the others too).
+    pub(super) fn holds_in(&self, os: &[Origin], p: Point, loan: usize) -> bool {
+        crate::work::work(crate::work::Work::Holds, 1);
+        let o = if loan < self.base { self.pol.as_deref() } else { self.spol.as_ref() };
+        let Some(m) = o.and_then(|o| o.origin_contains_loan_at.get(&p)) else { return false };
+        let loan = BorrowIndex::from_usize(loan);
+        os.iter().any(|o| m.get(o).is_some_and(|ls| ls.contains(&loan)))
+    }
+
+    /// Whether any origin of `local` contains this loan at point `p`.
+    pub(super) fn holds(&self, local: Local, p: Point, loan: usize) -> bool {
+        self.all_origins.get(&local).is_some_and(|os| self.holds_in(os, p, loan))
+    }
+
+    /// Whether the origins of `place`'s own type contain this loan at point `p`.
+    pub(super) fn place_holds(&self, env: &BodyEnv<'_, '_, 'tcx>, place: Place<'tcx>, p: Point, loan: usize) -> bool {
+        let os = regions_of(decl_place_ty(env.tcx, env.body, place));
+        if place.projection.is_empty() || os.is_empty() { self.holds(place.local, p, loan) } else { self.holds_in(&os, p, loan) }
     }
 
     /// Loans held by the origins of `place`'s own type at point `p`.

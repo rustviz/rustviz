@@ -1829,7 +1829,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
                         continue;
                     }
                     let Some(to) = e.occurrence.successor else { continue };
-                    if held_by_place(storage, t.start_index(to)).contains(&loan) {
+                    if pol_data.place_holds(env, storage, t.start_index(to), loan) {
                         binding.handoffs.push(IteratorHandoff {
                             loan, occurrence: e.occurrence,
                             next_on_all_paths: crate::facts::iterators::proceeds_to_next(body, to, it.next),

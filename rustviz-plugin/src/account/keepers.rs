@@ -53,8 +53,9 @@ impl<'a> Alive<'a> {
     }
 }
 
-/// The variables that kept the loan alive last, on the path so far.
-struct Last<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, loan: usize, span: &'q Span }
+/// The variables that kept the loan alive last, on the path so far. (`busy`:
+/// the straight pieces in which the loan starts or ends.)
+struct Last<'q, 'a, 'tcx> { account: &'q Account<'a, 'tcx>, loan: usize, span: &'q Span, busy: BTreeSet<usize> }
 impl Question for Last<'_, '_, '_> {
     type State = (bool, BTreeSet<Local>);
     type Value = Option<BTreeSet<Local>>;
@@ -64,12 +65,16 @@ impl Question for Last<'_, '_, '_> {
         if self.span.made == at { *s = (true, BTreeSet::new()); }
         if !s.0 { return; }
         let Some(next) = self.account.just_behind(at) else { return };
-        let mut now = self.account.named_keepers(self.loan, next);
-        if now.is_empty() { now = self.account.rule_keepers(self.loan, next); }
+        let now = self.account.keepers_by_any(self.loan, next);
         if !now.is_empty() { s.1 = now; }
     }
     fn answer(&self, s: &Self::State) -> Self::Value { s.0.then(|| s.1.clone()) }
     fn acts(&self) -> Option<Vec<BasicBlock>> { None }
+    fn along(&self, piece: usize, s: &mut Self::State) -> bool {
+        if self.busy.contains(&piece) { return false; }
+        if s.0 { if let Some(k) = &*self.account.kept_along(self.loan, piece) { s.1.clone_from(k); } }
+        true
+    }
 }
 
 /// Where a variable is read, and where it gets a whole new value or ends.
@@ -183,16 +188,45 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The variable's value is read again, on some way from here.
     pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
+        if let Some(is) = self.memo.again.borrow().get(&(v, spot)) { return *is; }
         let from = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
         // (`v = f(v)` reads it first.)
-        self.touches(v, |reads, writes| reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>())))
+        let is = self.touches(v, |reads, writes| reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>())));
+        self.memo.again.borrow_mut().insert((v, spot), is);
+        is
+    }
+    /// Those with a name, or else those rustc's rule has.
+    fn keepers_by_any(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
+        let now = self.named_keepers(loan, spot);
+        if now.is_empty() { self.rule_keepers(loan, spot) } else { now }
+    }
+    /// Who keeps the loan last on a straight piece, if anybody does there.
+    fn kept_along(&self, loan: usize, piece: usize) -> Rc<Option<BTreeSet<Local>>> {
+        if let Some(k) = self.memo.along.borrow().get(&(loan, piece)) { return k.clone(); }
+        let blocks = &self.pieces().blocks[piece];
+        let last = (0..blocks.len()).rev().find_map(|i| {
+            let end = self.body.terminator_loc(blocks[i]);
+            let on = blocks.get(i + 1).map(|n| (end, Some(*n)));
+            on.into_iter().chain((1..=end.statement_index).rev().map(|statement_index| (Location { statement_index, ..end }, None)))
+                .map(|spot| { crate::work::work(crate::work::Work::Ways, 1); self.keepers_by_any(loan, spot) }).find(|k| !k.is_empty())
+        });
+        let last = Rc::new(last);
+        self.memo.along.borrow_mut().insert((loan, piece), last.clone());
+        last
     }
     /// The variables that keep the loan when it ends at this event.
     pub(super) fn last_keepers(&self, e: &Event<'_>, loan: usize, span: &Span) -> Option<BTreeSet<Local>> {
+        let (at, gave_up) = (self.point(e.ev).0, self.gave_up.get());
+        if let Some(k) = self.memo.last.borrow().get(&(loan, at, e.row)) { return k.clone(); }
+        let pieces = self.pieces();
+        let busy = span.ends.iter().chain([&span.made]).filter_map(|p| pieces.of[p.0.block]).map(|p| p.0).collect();
         // (Ways without the loan have nothing to end.)
-        let told = self.ask(&Last { account: self, loan, span }, (self.point(e.ev).0, None), e.row)?;
+        let told = self.ask(&Last { account: self, loan, span, busy }, (at, None), e.row)?;
         let all: BTreeSet<&BTreeSet<Local>> = told.any().into_iter().flatten().collect();
-        if all.len() == 1 { all.first().map(|x| (*x).clone()) } else { None }
+        let one = if all.len() == 1 { all.first().map(|x| (*x).clone()) } else { None };
+        // (A question given up is asked again: each text that needs it says so.)
+        if self.gave_up.get() == gave_up { self.memo.last.borrow_mut().insert((loan, at, e.row), one.clone()); }
+        one
     }
     /// The variables that keep the loan first, over all ways on from the
     /// borrow, and where. The flag: some way ends it before any has it.

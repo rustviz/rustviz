@@ -777,22 +777,22 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
                 let hp = *hp;
                 let mut item_iterators = for_loops.iter().filter(|it| collection_loan && hp.projection.is_empty()
                     && decl_place_ty(tcx, body, hp).is_ref()
-                    && it.bindings.iter().any(|b| b.local == hp.local && held_by(hp.local, t.mid_index(b.at)).contains(&l.loan)));
+                    && it.bindings.iter().any(|b| b.local == hp.local && pol_data.holds(hp.local, t.mid_index(b.at), l.loan)));
                 let iterator = item_iterators.next().filter(|_| item_iterators.next().is_none())
                     .and_then(|it| Some((it.storage, move_data.rev_lookup.find_local(it.storage)?)));
                 for (&loc, &row) in &cx.rows.row {
                     if !runs.contains(&loc.block) {
                         continue;
                     }
-                    let held_here = held_by_place(hp, t.start_index(loc)).contains(&l.loan)
-                        || held_by_place(hp, t.mid_index(loc)).contains(&l.loan);
+                    let held_here = pol_data.place_holds(env, hp, t.start_index(loc), l.loan)
+                        || pol_data.place_holds(env, hp, t.mid_index(loc), l.loan);
                     if !held_here {
                         continue;
                     }
                     let succs = succs_of(loc);
                     let executable = executed_successors(loc);
                     for s in succs {
-                        if held_by_place(hp, t.start_index(s)).contains(&l.loan) {
+                        if pol_data.place_holds(env, hp, t.start_index(s), l.loan) {
                             continue;
                         }
                         // (The loan itself ends here: its `BorrowEnd` says so.)
@@ -822,8 +822,8 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
                         }
                         if executable.contains(&s) {
                             if let Some((storage, path)) = iterator {
-                                if held_by(storage, t.mid_index(loc)).contains(&l.loan)
-                                    && held_by(storage, t.start_index(s)).contains(&l.loan)
+                                if pol_data.holds(storage, t.mid_index(loc), l.loan)
+                                    && pol_data.holds(storage, t.start_index(s), l.loan)
                                     && flow.state(&[loc], true, path).history() == Init::Own
                                 {
                                     f.1.continuing_iterator = Some(storage);

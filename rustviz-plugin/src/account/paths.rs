@@ -264,6 +264,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// is; `end` the last block of a piece and the ways on. Whether one of the
     /// two said that it has its answer.
     fn on_ways(&self, from: Location, avoid: &[Point], here: &mut dyn FnMut(usize, (usize, usize), Option<(usize, usize, u8)>) -> bool, end: &mut dyn FnMut(BasicBlock, &[BasicBlock]) -> bool) -> bool {
+        crate::work::work(crate::work::Work::Ways, avoid.len());
         // (An edge that is stopped at lies behind all of its block.)
         let mut stops: Vec<(usize, (usize, usize, u8))> = avoid.iter().filter_map(|p| {
             let (piece, i) = self.pieces().of[p.0.block]?;

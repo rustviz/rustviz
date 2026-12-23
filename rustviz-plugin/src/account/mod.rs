@@ -88,6 +88,12 @@ struct Memo {
     /// Per loan, who keeps it first, and whether a loop does.
     keeper: std::cell::RefCell<BTreeMap<usize, Option<PlaceId>>>,
     looped: std::cell::RefCell<BTreeMap<usize, bool>>,
+    /// Whether a variable is read again from here on.
+    again: std::cell::RefCell<BTreeMap<(rustc_middle::mir::Local, ways::Spot), bool>>,
+    /// Per loan and straight piece, who keeps it last there; and per loan and
+    /// end (with its row), who keeps it then.
+    along: std::cell::RefCell<BTreeMap<(usize, usize), std::rc::Rc<Option<std::collections::BTreeSet<rustc_middle::mir::Local>>>>>,
+    last: std::cell::RefCell<BTreeMap<(usize, Location, usize), Option<std::collections::BTreeSet<rustc_middle::mir::Local>>>>,
     /// The last row of the loop that closes first around an instruction.
     closes: std::cell::RefCell<BTreeMap<Location, Option<usize>>>,
     /// Every place that needs a `mut`.
