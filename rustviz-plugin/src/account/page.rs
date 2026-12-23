@@ -324,11 +324,17 @@ impl<'a> Account<'a, '_> {
                 (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
             }
         };
-        let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
+        // (The points of the row where this piece ends belong to the next one.)
+        let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.iter().filter(|c| c.row > line && c.row <= to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
+        let (short, far) = (self.behind_row(near, line, to, leg, column, &stop), self.behind_row(near, line, to, leg, column, &[]));
         // (The row's own events can lie on either side of a point the drawing
         // took: what the line shows says which side is meant.)
         let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
-        let mut sides = vec![short, far];
+        // (What its first row still does comes before the line, wherever the
+        // drawing took its points.)
+        let early = short != far && leg.is_none() && { let at = short.1.map_or(short.0, |b| b.start_location()); let behind = far.1.map_or(far.0, |b| b.start_location());
+            self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
+        let mut sides = if early { vec![far, short] } else { vec![short, far] };
         if start.is_some() { sides.push(near); }
         if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
             // (The piece ends before the test: its arm begins on the test's own way out.)
