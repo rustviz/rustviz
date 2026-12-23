@@ -566,7 +566,7 @@ impl Claim {
 
             Claim::Skips { from, to } => if from == to { format!("This path skips L{from}") } else { format!("This path skips L{from} to L{to}") },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
-            Claim::When { when, claim } => format!("{}{}", when.0, claim.long()),
+            Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.long())),
             Claim::CallerGetsResult { of } => format!("The caller gets what {of} returns"),
             Claim::ResultGoesOn { of } => format!("What {of} returns goes into the value that the caller gets"),
             Claim::ResultIsTemporary { of } => format!("What {of} returns is a temporary value"),
