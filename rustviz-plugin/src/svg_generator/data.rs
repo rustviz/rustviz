@@ -63,7 +63,6 @@ pub struct Owner {
     /// Field column tied to the reference through which
     /// it is accessed. It never inherits owner state or drop events.
     pub borrowed_via: Option<u64>,
-    pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,                     // let a = 42; vs let mut a = 42;
@@ -103,7 +102,6 @@ impl Hash for Struct {
 
 #[derive(Clone, Debug)]
 pub struct Struct {
-    pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
     pub owner: u64,
@@ -114,21 +112,9 @@ pub struct Struct {
     pub is_copy: bool,
 }
 
-/// Several sibling declarations can share a drawn column. Keep the MIR
-/// identity on the event without changing that column's equality or hash.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RefBinding {
-    pub local: Option<rustc_middle::mir::Local>,
-}
-
-impl PartialEq for RefBinding { fn eq(&self, _: &Self) -> bool { true } }
-impl Eq for RefBinding {}
-impl Hash for RefBinding { fn hash<H: Hasher>(&self, _: &mut H) {} }
-
 // a reference of type &mut T
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct MutRef {         // let (mut) r1 = &mut a;
-    pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
@@ -144,18 +130,9 @@ pub struct MutRef {         // let (mut) r1 = &mut a;
 }
 
 // a reference of type & T
-// Equality groups presentation columns; compiler places travel independently.
-impl PartialEq for MutRef {
-    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of) }
-}
-impl Eq for MutRef {}
-impl Hash for MutRef {
-    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of).hash(state); }
-}
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct StaticRef {                // let (mut) r1 = & a;
-    pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
@@ -165,15 +142,6 @@ pub struct StaticRef {                // let (mut) r1 = & a;
     /// field. Lets the layout pass include it in the parent's
     /// bounding box.
     pub member_of: Option<u64>,
-}
-
-// Equality groups presentation columns; compiler places travel independently.
-impl PartialEq for StaticRef {
-    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of) }
-}
-impl Eq for StaticRef {}
-impl Hash for StaticRef {
-    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of).hash(state); }
 }
 
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]

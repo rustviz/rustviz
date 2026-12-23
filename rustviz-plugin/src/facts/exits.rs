@@ -118,9 +118,6 @@ pub(crate) struct ExitPoint {
     /// `return`, or a `continue`'s head, which is not past anything).
     pub stops: BTreeSet<Location>,
     pub target: ExitTarget,
-    /// The tail met code that is not a scope's end before its target
-    /// (counted: the exit's path was not found).
-    pub stopped_at_code: bool,
 }
 
 /// One observation the place loop consumes: a sample on one route that
@@ -315,7 +312,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         for &i in &departure_samples { route.extend(x.samples[i].leg.iter().copied()); }
         sort_leg(tcx, &mut route);
         out.push(ExitPoint { id: ExitId(out.len() as u16), kind: e.kind, written: e.at, route, departure, departure_samples,
-            row: e.row, tail: BTreeSet::new(), stops: BTreeSet::new(), target, stopped_at_code: false });
+            row: e.row, tail: BTreeSet::new(), stops: BTreeSet::new(), target});
     }
     // The tails: from each departure to the target, through the scope ends
     // on the way out. A `break`'s path (out of a loop or a block, or a `?`'s
@@ -330,7 +327,6 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
             // (Never round a back edge: a `continue` stops at its loop's
             // head, and a path never goes round in its own tail.)
             if at.statement_index == 0 && from.block != at.block && doms.dominates(at.block, from.block) {
-                if head != Some(at.block) { e.stopped_at_code = true; }
                 continue;
             }
             if head == Some(at.block) && at.statement_index == 0 { continue; }
@@ -339,10 +335,6 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
                 if normal.contains(&at) || !here.is_dummy() && !span.contains(here.source_callsite()) { e.stops.insert(at); continue; }
             }
             if !scope_end(body, at) {
-                // (The loop's or block's own code after its value, a
-                // coercion of the `break`'s value, is the code after it.)
-                let own_span = target_span.is_some_and(|t| bare(body.source_info(at).span) == bare(t));
-                if !own_span { e.stopped_at_code = true; }
                 e.stops.insert(at);
                 continue;
             }
@@ -360,7 +352,7 @@ pub(crate) fn exit_points<C>(x: &ExitInputs<'_, '_, C>) -> (Vec<ExitPoint>, Vec<
         sort_leg(tcx, &mut route);
         let (written_row, written_col) = tcx.start_of(body.source_info(at).span.source_callsite());
         out.push(ExitPoint { id: ExitId(out.len() as u16), kind: ExitKind::Diverge, written: (written_row.0, written_col), route,
-            departure: vec![(at, at)], departure_samples, row, tail: BTreeSet::new(), stops: BTreeSet::new(), target: ExitTarget::Diverge, stopped_at_code: false });
+            departure: vec![(at, at)], departure_samples, row, tail: BTreeSet::new(), stops: BTreeSet::new(), target: ExitTarget::Diverge});
     }
     (out, unmapped, normal)
 }

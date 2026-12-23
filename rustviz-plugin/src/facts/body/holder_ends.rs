@@ -889,7 +889,6 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
         }
     }
 
-    let _ = &mut flow;
     loans_data.evs = evs;
     loans_data.inline_holder_ends = inline_holder_ends;
 }

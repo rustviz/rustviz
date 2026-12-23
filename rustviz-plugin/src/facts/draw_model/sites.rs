@@ -319,11 +319,6 @@ impl SiteArena {
         id
     }
 
-    /// The place's sites, in arena order (as filtering `sites` by place).
-    pub(crate) fn of_place(&self, place: PlaceIx) -> impl Iterator<Item = &Site> + '_ {
-        self.place_sites.get(&place).into_iter().flatten().map(|id| &self.sites[id.0 as usize])
-    }
-
     /// A site the planner derives from `of` (`SiteOrigin::Derived`), with
     /// its edge from `of`.
     pub(crate) fn derived(&mut self, place: PlaceIx, rule: &'static str, of: Option<SiteId>, route: RouteId, row: usize) -> SiteId {

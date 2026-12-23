@@ -242,8 +242,6 @@ pub struct JoinCell {
 }
 
 type Cells = Shared<BTreeMap<PlaceId, Shared<Cell>>>;
-type LegStates = Vec<(Vec<SourceArm>, (Cells, SyntheticCells))>;
-type EdgeStates = Vec<(Vec<SourceArm>, Vec<SourceArm>, Cells, SyntheticCells)>;
 
 /// An arm of a one-line branch on a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,15 +254,10 @@ struct RowCells {
     /// The row has a state of its own (MIR code runs on it on a way that
     /// goes on): a column missing from it is out of scope there.
     snapshot: bool,
-    leg_entries: LegStates,
-    leg_exits: LegStates,
-    continuations: BTreeMap<usize, EdgeStates>,
     cells: Cells,
-    before_scope_end: BTreeMap<PlaceId, Cells>,
     /// The row's events by column, each with the arm it happens in.
     why: BTreeMap<PlaceId, Vec<(Option<usize>, Why)>>,
     arms: Vec<(ArmInfo, Cells)>,
-    synthetic: SyntheticCells,
 }
 
 pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
@@ -764,20 +757,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let columns = b.columns.iter().enumerate().map(|(order, c)| (c.place.clone(), (c.name.clone(), order))).collect();
     let mut moved_places = BTreeMap::<_, BTreeSet<_>>::new();
     let mut rows = BTreeMap::new();
-    let leg_cells = |states: &[(Vec<SourceArm>, State)]| {
-        states.iter().map(|(path, state)| (path.clone(), (cells_of(state), state.synthetic.clone()))).collect()
-    };
     for r in &b.rows {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), cells: cells_of(&r.after), ..Default::default() };
-        rc.leg_entries = leg_cells(&r.leg_entries);
-        rc.leg_exits = leg_cells(&r.leg_exits);
-        rc.continuations = r.arm_continuations.iter().map(|(&next, edges)| {
-            (next, edges.iter().map(|edge| (edge.from.clone(), edge.to.clone(),
-                cells_of(&edge.state), edge.state.synthetic.clone())).collect())
-        }).collect();
-        rc.before_scope_end = r.before_scope_end.iter()
-            .filter_map(|(column, state)| Some((state.places.get(column)?.clone(), cells_of(state)))).collect();
-        rc.synthetic = r.after.synthetic.clone();
         for a in &r.arms {
             rc.arms.push((ArmInfo { edge: a.edge }, cells_of(&a.after)));
         }
@@ -921,7 +902,7 @@ pub(super) mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -941,7 +922,6 @@ pub(super) mod tests {
             activation_sites: Default::default(),
             diverging_scope: Default::default(),
             borrowed_result: false,
-            writes: BTreeMap::new(),
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
@@ -979,7 +959,6 @@ pub(super) mod tests {
              closure_capture_list: Default::default(),
             iterators: Vec::new(),
             loans: vec![LoanInfo {
-                trace: Default::default(),
                 place_words: Default::default(),
                 place_phrases: Default::default(),
                 issue: None,
@@ -1014,11 +993,9 @@ pub(super) mod tests {
                 source: LoanSource::Borrow,
                 made_through: Vec::new(),
                 direct_holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
-                direct_holder_focus: Some(PlaceId::local(Local::from_usize(2))),
                 holder_stores: Vec::new(),
                 via_call: BTreeSet::new(),
                 implicit: false,
-                lender_reassigned_while_live: false,
                 guard: None,
             }],
             rows,

@@ -211,7 +211,6 @@ fn extension(cx: &Cx<'_, '_>, scope: rustc_middle::middle::region::Scope) -> Opt
     Some(TempExtension {
         initializer: binding.init?.hir_id,
         borrow: None,
-        fields: String::new(),
     })
 }
 
@@ -322,13 +321,10 @@ pub(super) fn collect<'tcx>(
             || cx.vec_results.get(&span.ctxt().outer_expn()).is_some_and(|(_, place)| place.as_local() == Some(local));
         temps.insert(local, TempInfo {
             macro_output, local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
-            root_ends: BTreeMap::new(), has_root_drop: false,
+            root_ends: BTreeMap::new(),
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: shorten_expression(&what), ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()), created_line, held_by,
             needs_drop: ty.needs_drop(tcx, env), returned_by: None, returned_by_call: None,
-            statement_scope: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id), Node::Stmt(_))),
-            assign_desugar: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id),
-                Node::Stmt(rustc_hir::Stmt { kind: rustc_hir::StmtKind::Let(l), .. }) if matches!(l.source, rustc_hir::LocalSource::AssignDesugar))),
         });
     }
     // The callee whose result each local receives from a call's return.
@@ -428,17 +424,6 @@ pub(super) fn collect<'tcx>(
                     }
                     _ => None,
                 });
-                // (Named as `Fact::Move` names a destination: a user place, or the call.)
-                let to = match assignment {
-                    Some((lhs, Rvalue::Use(Operand::Move(_)))) => cx.name(*lhs),
-                    Some(_) => None,
-                    None => match &block.terminator().kind {
-                        TerminatorKind::Call { func, fn_span, args, .. }
-                            if args.iter().any(|arg| matches!(arg.node, Operand::Move(src) if src == p)) =>
-                            Some(format!("{}()", cx.call_name(*fn_span, func, at))),
-                        _ => None,
-                    },
-                };
                 if tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)) { continue; }
                 let LookupResult::Exact(root) = rt.md.rev_lookup.find(Place::from(p.local).as_ref()) else { continue };
                 let sites = runtime_sites(at);
@@ -453,18 +438,15 @@ pub(super) fn collect<'tcx>(
                     }
                 }
                 t.moves.push(TempMove {
-                    field: p.projection.iter().all(|step| matches!(step, ProjectionElem::Field(..)))
-                        .then(|| cx.names.name_in_temp(body, p, String::new())),
-                    at, from: PlaceId::new(tcx, p), into: transfer.map(|p| PlaceId::new(tcx, p)), after, to, enclosing,
+                    at, from: PlaceId::new(tcx, p), into: transfer.map(|p| PlaceId::new(tcx, p)), after, enclosing,
                 });
             }
         }
     }
     for (local, borrows) in borrows {
-        let [(id, fields)] = borrows.as_slice() else { continue };
+        let [(id, _)] = borrows.as_slice() else { continue };
         if let Some(ext) = temps.get_mut(&local).and_then(|t| t.extension.as_mut()) {
             ext.borrow = Some(*id);
-            ext.fields = fields.clone();
         }
     }
     for temp in temps.values_mut() {
@@ -600,7 +582,6 @@ pub(super) fn drop_event<'tcx>(
     }
     if remainder.value == TempValue::Empty { return None; }
     let iterator_rest = iterator_remainder(cx, rt, temp, place, sites, after);
-    temp.has_root_drop |= place.projection.is_empty() && route != DropRoute::Unwind;
     let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place, Fact::TempDrop {
         what: temp.what.clone(), created_line: temp.created_line, extended: temp.extended,
         early_exit: exit.filter(|_| route != DropRoute::Unwind).map(|(site, _, _)| cx.r.line_lo(site)),
@@ -611,7 +592,6 @@ pub(super) fn drop_event<'tcx>(
     ev.drop_route = route;
     if let Some((site, at, _)) = exit {
         row = cx.r.line_lo(site);
-        ev.display_location = at;
         ev.col = cx.rows.col.get(&at).copied().unwrap_or(0);
         ev.arm = cx.rows.arm_of(at);
     }

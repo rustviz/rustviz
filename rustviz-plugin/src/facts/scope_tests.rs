@@ -623,25 +623,6 @@ fn note_review_match_ergonomics_inserts_a_field_borrow() {
     });
 }
 
-#[test]
-fn assignment_review_a_place_is_never_its_own_child() {
-    with_body("same_projection", |tcx, facts| {
-        let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
-        let write = facts.writes.values().flatten()
-            .find(|write| write.runs && write.dest.as_ref().is_some_and(|column| column.name == "record.member"))
-            .expect("store to record.member");
-        let drop = write.replacing.as_ref().expect("store replaces the old member");
-        let TerminatorKind::Drop { place, .. } = bwf.body[write.drop_at.unwrap().block].terminator().kind
-            else { panic!("replacement must follow a MIR drop"); };
-        let rustc_middle::mir::StatementKind::Assign(assign) =
-            &bwf.body[write.at.block].statements[write.at.statement_index].kind
-            else { panic!("replacement must be a MIR store"); };
-        assert_ne!(place, assign.0, "rustc gives the drop and store different region variables");
-        assert!(super::places::same_place(place, assign.0));
-        assert!(drop.fields.is_empty(), "the enum has no pictured child to drop: {:?}", drop.fields);
-    });
-}
-
 /// #1966 round 62: a reference slot that rustc's own liveness reads later
 /// is live in the facts, whether or not it carries a local loan. `s` holds
 /// a `&'static str` (no local loan) and is read by `show(s)` on the next

@@ -92,7 +92,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
     let holders_any = &pol_data.holders_any;
     let origins_of = &pol_data.origins_of;
     let pol = &pol_data.pol;
-    let lender_reassigned_while_live = &flags.lender_reassigned_while_live;
     let table = bwf.location_table.as_ref();
     let storage = &mut cursors.storage;
     let issuance_path = |at: Location| env.issuance_path(&flags.exclusive_edges, at);
@@ -321,7 +320,6 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         let reference_phrase = cx.names.phrase(tcx, body, written);
         let path = issuance_path(*loc);
         loans.push(LoanInfo {
-            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
             issue: Some(*loc),
@@ -378,11 +376,9 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             source,
             made_through: Vec::new(),
             direct_holders: BTreeSet::new(),
-            direct_holder_focus: None,
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
-            lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: crate::facts::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
         });
     }
@@ -500,7 +496,6 @@ pub(super) fn collect_untracked_loans<'tcx>(
             cx.names.phrase(tcx, body, written)
         });
         loans.push(LoanInfo {
-            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
             issue: u.at,
@@ -549,11 +544,9 @@ pub(super) fn collect_untracked_loans<'tcx>(
             source: u.source,
             made_through: Vec::new(),
             direct_holders: BTreeSet::new(),
-            direct_holder_focus: None,
             holder_stores: Vec::new(),
             via_call: BTreeSet::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
-            lender_reassigned_while_live: false,
             guard: None,
         });
     }
@@ -620,33 +613,11 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     // points. In particular, do not restrict carriers to named locals.
     // Default last-use wording also needs the carrier trace. Keep the
     // evidence identical whether or not a claim sidecar was requested.
-    if let (Some(t), Some(f)) = (table, pfacts) {
-        let indices: BTreeMap<_, _> = loans.iter().enumerate().map(|(i, l)| (l.loan, i)).collect();
-        for (i, (at, data)) in bwf.borrow_set.location_map().iter().enumerate() {
-            let place = data.borrowed_place();
-            let Some(&index) = indices.get(&i) else { continue };
-            let trace = &mut loans[index].trace;
-            trace.place = Some(PlaceId::new(tcx, place));
-            trace.parents = pol_data.held_by_place(env, place, t.start_index(*at));
-        }
+    if let (Some(_), Some(_)) = (table, pfacts) {
         for (bb, block) in body.basic_blocks.iter_enumerated() {
             for statement_index in 0..=block.statements.len() {
                 let at = Location { block: bb, statement_index };
                 inscope.seek_before_primary_effect(at);
-                for k in inscope.get().iter() {
-                    if let Some(&i) = indices.get(&k.index()) { loans[i].trace.live.insert(at); }
-                }
-            }
-        }
-        for &(h, p) in &f.var_used_at {
-            let at = t.to_location(p);
-            for k in pol_data.held_by(h, t.start_index(at)) {
-                if let Some(&i) = indices.get(&k) {
-                    let l = &mut loans[i];
-                    if l.trace.live.contains(&at) {
-                        l.trace.uses.entry(at).or_default().insert(h);
-                    }
-                }
             }
         }
     }
@@ -731,27 +702,6 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     // doesn't hold: its base local is given a whole new value, `q = t`,
     // where the loan is in some origin (Polonius's liveness), as the
     // tracked loans' flag says for borrowck's in-scope loans.)
-    if let Some(t) = table {
-        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)) {
-            let stores = data.statements.iter().enumerate().filter_map(|(i, st)| match &st.kind {
-                StatementKind::Assign(a) => Some((i, a.0)),
-                _ => None,
-            }).chain(match &data.terminator().kind {
-                TerminatorKind::Call { destination, .. } => Some((data.statements.len(), *destination)),
-                _ => None,
-            });
-            for (i, dest) in stores {
-                let Some(local) = dest.as_local() else { continue };
-                let at = Location { block: bb, statement_index: i };
-                for b in untracked_at(t.start_index(at)) {
-                    let Some(u) = untracked.get(b.index() - base) else { continue };
-                    if u.place.is_some_and(|p| p.local == local && p.is_indirect()) {
-                        if let Some(l) = loans.iter_mut().find(|l| l.loan == b.index()) { l.lender_reassigned_while_live = true; }
-                    }
-                }
-            }
-        }
-    }
     let mut terminal_ends = BTreeSet::new();
     // The CFG edges each loan ends on (for `HoldEnd`s below).
     let mut ended_edges: BTreeSet<(Location, Location, usize)> = BTreeSet::new();
@@ -945,7 +895,6 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
                 ev.1.col = cx.rows.col.get(&at).copied().unwrap_or(0);
                 ev.1.arm = cx.rows.arm_of(at);
                 ev.1.location = at;
-                ev.1.display_location = at;
                 ev.1.occurrence.exit = Some(at);
                 if !li.end_lines.contains(&r) {
                     li.end_lines.push(r);

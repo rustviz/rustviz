@@ -3,7 +3,7 @@
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
 use crate::facts::graph_lines::lines::{seen, NOTHING};
-use crate::facts::graph_lines::marks::{Dot, Lines, Shown};
+use crate::facts::graph_lines::marks::{Dot, Shown};
 use crate::facts::marks::{Mark, MarkKind, Shows};
 use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
@@ -80,11 +80,11 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
 /// Draws the columns of every body and says where their dots are.
 pub(super) fn draw(rs: &mut RenderState<'_>) {
     for body in rs.bodies {
-        for (n, c) in body.graph.columns.iter().enumerate() { column(rs, body, &body.graph, n, c); }
+        for (n, c) in body.graph.columns.iter().enumerate() { column(rs, body, n, c); }
     }
 }
 
-fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, c: &Shown) {
+fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     let d = &c.drawn;
     let Some(data) = rs.layout.get(&d.hash) else { return };
     if d.pieces.is_empty() && d.dots.is_empty() { return; }
@@ -117,7 +117,6 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
         let d = format!("M {} {} L {} {} V {} L {} {}", p.0, p.1, q.0, q.1, r.1, s.0, s.1);
         // (Inside it is the line it belongs to, with a text of its own.)
         rails.push_str(&format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}><path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px;\"{dash} d=\"{d}\"/><path d=\"{d}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n"));
-        rs.painted.brackets.extend([(p, q), (r, s)]);
     }
     rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {
         hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls }));
@@ -130,13 +129,10 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
-    for (k, (dot, Dot { mark, does, gets, back, .. })) in d.dots.iter().zip(&c.dots).enumerate() {
+    for (k, (dot, Dot { mark, does, .. })) in d.dots.iter().zip(&c.dots).enumerate() {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.tips.insert((index, n, k), (place(dot.row), cx, cy));
         rs.bottom = rs.bottom.max(cy + 5);
-        if let Some(p) = model { rs.col_dots.entry((index, DotColumn(p.place_ix, hash), cy)).or_default().push((cx, cy)); }
-        if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default()
-            .extend([(does, Does::Something), (gets, Does::Gets), (back, Does::GetsBack)].into_iter().flat_map(|(all, what)| all.iter().map(move |&l| (l, cx, cy, what)))); }
         let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
         rs.pending_dots.push(SingleDot {
             body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
@@ -146,29 +142,6 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, 
             identity,
             mark: Some(mark.clone()),
         });
-    }
-    // Where each point of the compiler's graph is on this column: on the dot
-    // that stands for its instruction, else on the row's.
-    let Some(p) = model else { return };
-    let sites = rs.site_dots.entry((index, DotColumn(p.place_ix, hash))).or_insert_with(|| ColumnDots { at: BTreeMap::new(), acting: vec![] });
-    let (mut on, mut in_row): (BTreeMap<Location, Vec<_>>, BTreeMap<usize, Vec<_>>) = Default::default();
-    for (dot, m) in d.dots.iter().zip(&c.dots) {
-        for l in &m.on { on.entry(*l).or_default().push((dot, if m.does.contains(l) { 0u8 } else { 1 })); }
-        in_row.entry(dot.row).or_default().push((dot, 2u8));
-    }
-    let mut looked = None;
-    for site in body.model.sites.of_place(p.place_ix) {
-        let Some(l) = site_location(&body.model, site.id) else { continue };
-        if looked != Some(l) && !sites.at.contains_key(&l) {
-            let mut at: Vec<(i64, i64, i64, u8)> = vec![];
-            for &(dot, tier) in on.get(&l).into_iter().chain(lines.rows.get(&l).and_then(|r| in_row.get(r))).flatten() {
-                let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
-                if !at.iter().any(|q| (q.0, q.1) == (cx, cy) && q.3 <= tier) { at.push((cx, cy, cy, tier)); }
-            }
-            if !at.is_empty() { sites.at.insert(l, at); }
-        }
-        looked = Some(l);
-        if !site.effects.is_empty() || matches!(site.origin, SiteOrigin::Effect { .. }) { sites.acting.push(site.id); }
     }
 }
 

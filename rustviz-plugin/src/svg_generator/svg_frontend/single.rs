@@ -35,9 +35,9 @@ use super::*;
 use crate::facts::effects::EffectId;
 use crate::facts::draw_model::BodyModel;
 use crate::facts::table::{FunctionStart, StateTable};
-use crate::facts::{SegmentPoint, PlaceId};
+use crate::facts::PlaceId;
 use super::super::rv_attrs::{Identity, Stands};
-use crate::facts::draw_model::sites::{PlaceIx, SiteId, SiteOrigin};
+use crate::facts::draw_model::sites::SiteId;
 
 #[path = "single/render.rs"]
 mod render;
@@ -80,11 +80,6 @@ pub(crate) struct SingleBody {
     pub running: BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>,
     /// Operations on statics, in MIR order.
     static_uses: Vec<StaticUse>,
-    /// D58.4: the transfers into an element of a returned `vec!`'s `Vec`
-    /// and the returned constants, by index (`returned_parts`).
-    pub vec_elements: BTreeSet<usize>,
-    pub constant_returns: BTreeSet<usize>,
-    pub static_references: BTreeSet<usize>,
 }
 
 impl SingleBody {
@@ -437,7 +432,7 @@ pub(crate) fn single_body<'tcx>(
         *last = (*last).max((row, at));
     }
     let required = facts.required_arms(body);
-    let mut out = SingleBody {
+    let out = SingleBody {
         graph: Default::default(),
         selection: crate::facts::selection::Selection::collect(tcx, body),
         fn_line,
@@ -447,9 +442,6 @@ pub(crate) fn single_body<'tcx>(
             .map(|(&bb, path)| (bb, crate::facts::draw_model::leg_label(path))).collect(),
         closure_frame: None,
         static_uses: static_uses(tcx, body),
-        vec_elements: BTreeSet::new(),
-        constant_returns: BTreeSet::new(),
-        static_references: BTreeSet::new(),
         scope_end_sites: {
             use rustc_middle::mir::{Location, StatementKind, TerminatorKind};
             let mut sites: BTreeMap<rustc_middle::mir::Local, BTreeSet<Location>> = BTreeMap::new();
@@ -488,7 +480,6 @@ pub(crate) fn single_body<'tcx>(
         running,
         model,
     };
-    (out.vec_elements, out.constant_returns, out.static_references) = returned_parts(tcx, body, &out.model.transfers);
     out
 }
 
@@ -553,51 +544,9 @@ struct ModelArrows {
     caller_rows: BTreeSet<(rustc_hir::def_id::DefIndex, usize)>,
 }
 
-/// Task E: each painted dot's position under every site it stands for,
-/// by body and column: its x, its y, the y of its row, and how the dot
-/// stands for the site (`tier`): 0, one of its sites or a phase of the same
-/// instruction (`FlowRole::Within`); 1, an observation `Derived` from one
-/// (a loop exit's copy); 2, the place's site of a fact effect its clauses
-/// state (a loan end merged into a holder's dot). An endpoint is the dot
-/// of the lowest tier.
-// One compiler place can be drawn in more than one registered column.
-// Keep the registration as well as the compiler identity so their anchors
-// stay separate even when their places or display labels coincide.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct DotColumn(PlaceIx, u64);
-
-/// The dots a point of the MIR does something at, per column.
-type Doers = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), Vec<(rustc_middle::mir::Location, i64, i64, Does)>>;
-
-/// What an instruction does to the column on whose dot it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Does { Something, Gets, GetsBack }
-
-type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), ColumnDots>;
-
-/// A column's dots under the sites they stand for. All sites at one
-/// instruction have the same ones.
-struct ColumnDots {
-    at: BTreeMap<rustc_middle::mir::Location, Vec<(i64, i64, i64, u8)>>,
-    /// The painted sites at which an effect happens.
-    acting: Vec<SiteId>,
-}
-impl ColumnDots {
-}
-
-/// The MIR instruction a site observes or acts at.
-fn site_location(model: &BodyModel, site: SiteId) -> Option<rustc_middle::mir::Location> {
-    match &model.sites.get(site).origin {
-        SiteOrigin::Effect { effect, .. } => Some(model.effect_ids[effect.0 as usize].0.occurrence.at),
-        SiteOrigin::Mir { point: SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. }, .. } => Some(*at),
-        _ => None,
-    }
-}
-
 /// Compiler places already assigned by column registration. Holder consumers
 /// receive these places; display labels never become loan identities.
-pub(super) fn registered_places(vd: &VisualizationData, def: rustc_hir::def_id::DefId, rap: &ResourceAccessPoint) -> Vec<PlaceId> {
-    let _ = def; // The column hash is already registered within this compiler body.
+pub(super) fn registered_places(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Vec<PlaceId> {
     vd.column_places.get(rap.hash()).cloned().unwrap_or_default()
 }
 
@@ -755,7 +704,7 @@ pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -
             } else {
                 let ids = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))
                     .map(|(place, _)| body.model.sites.places[place.place_ix.0 as usize].typed.clone())
-                    .unwrap_or_else(|| registered_places(vd, start.body, rap));
+                    .unwrap_or_else(|| registered_places(vd, rap));
                 if ids.is_empty() { continue; }
                 serde_json::to_string(&ids).unwrap()
             };
@@ -773,7 +722,7 @@ pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -
         // field's spelling; the suffix below is presentation only.
         let mut registered: Vec<_> = vd.timelines.iter().filter_map(|(&hash, timeline)| {
             let body = vd.fn_source_lines.get(&hash)?.body;
-            let places = registered_places(vd, body, &timeline.resource_access_point);
+            let places = registered_places(vd, &timeline.resource_access_point);
             let depth = places.iter().map(|p| p.projection.len()).min()?;
             Some((depth, hash, body, places, crate::expr_visitor_utils::display_text(timeline.resource_access_point.name())))
         }).collect();
@@ -858,82 +807,6 @@ fn render_with(
     rctx: &mut RenderCtx,
 ) -> (i64, i32) {
     render::render_with(bodies, output, vd, layout, registry, width, plan_out, rctx)
-}
-
-/// A place reached through a static's address: `*_2` with `_2 = const
-/// {alloc: &T}`, also through the reborrows and copies MIR stages it in
-/// (rustc's static identity, `check_static_ptr`).
-fn through_static<'a, 'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, place: rustc_middle::mir::Place<'tcx>,
-    assigned: &dyn Fn(rustc_middle::mir::Local) -> Option<&'a rustc_middle::mir::Rvalue<'tcx>>, depth: usize) -> Option<rustc_hir::def_id::DefId> {
-    use rustc_middle::mir::{Operand, Rvalue};
-    if depth > 8 || place.projection.first() != Some(&rustc_middle::mir::ProjectionElem::Deref) { return None; }
-    match assigned(place.local) {
-        Some(Rvalue::Use(Operand::Constant(c))) => c.check_static_ptr(tcx),
-        Some(Rvalue::Ref(_, _, p)) => through_static(tcx, *p, assigned, depth + 1),
-        Some(Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _)) if p.projection.is_empty() =>
-            through_static(tcx, tcx.mk_place_deref(*p), assigned, depth + 1),
-        _ => None,
-    }
-}
-
-/// agg3 (D83): the static a reference made or passed on by `rvalue`
-/// points into (`&PRIMES`, `&ORIGIN.x`, the `&[i32]` cast of `&PRIMES`).
-fn static_reference_read<'a, 'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, rvalue: &rustc_middle::mir::Rvalue<'tcx>,
-    assigned: &dyn Fn(rustc_middle::mir::Local) -> Option<&'a rustc_middle::mir::Rvalue<'tcx>>) -> Option<rustc_hir::def_id::DefId> {
-    use rustc_middle::mir::{Operand, Rvalue};
-    match rvalue {
-        Rvalue::Ref(_, _, p) => through_static(tcx, *p, assigned, 0),
-        Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Cast(_, Operand::Copy(p) | Operand::Move(p), _) if p.projection.is_empty() =>
-            through_static(tcx, tcx.mk_place_deref(*p), assigned, 0),
-        _ => None,
-    }
-}
-
-/// D58.4: the transfers into an element of the `Vec` a returned `vec!`
-/// creates (`SingleBody::vec_elements`), the returned constants
-/// (`SingleBody::constant_returns`) and the references to a `static`
-/// (`SingleBody::static_references`), by index in the model's transfers:
-/// from the producing call's callee, the operand MIR reads, and the
-/// static's address that reference is taken through (rustc's static
-/// identity, `check_static_ptr`).
-fn returned_parts<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
-    transfers: &[crate::facts::draw_model::transfers::Transfer]) -> (BTreeSet<usize>, BTreeSet<usize>, BTreeSet<usize>) {
-    use rustc_middle::mir::{Local, Operand, Rvalue, StatementKind, TerminatorKind, RETURN_PLACE};
-    let assigned = |local: Local| body.basic_blocks.iter().flat_map(|data| &data.statements).find_map(|st| match &st.kind {
-        StatementKind::Assign(a) if a.0.as_local() == Some(local) => Some(&a.1), _ => None,
-    });
-    let reads_static = |t: &crate::facts::draw_model::transfers::Transfer| body[t.at.block].statements.get(t.at.statement_index).is_some_and(|s| match &s.kind {
-        StatementKind::Assign(a) => match &a.1 {
-            // (A field of a returned aggregate: the operand it reads.)
-            Rvalue::Aggregate(_, ops) => t.proof.operand.and_then(|o| ops.get(rustc_abi::FieldIdx::from_usize(o)))
-                .and_then(Operand::place).is_some_and(|p| p.projection.is_empty() && through_static(tcx, tcx.mk_place_deref(p), &assigned, 0).is_some()),
-            rvalue => static_reference_read(tcx, rvalue, &assigned).is_some(),
-        },
-        _ => false,
-    });
-    let mut statics = BTreeSet::new();
-    let into_vec = |at: &Location| *at == body.terminator_loc(at.block)
-        && matches!(&body[at.block].terminator().kind, TerminatorKind::Call { func, .. }
-            if func.const_fn_def().is_some_and(|(def, _)| tcx.is_diagnostic_item(rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe"), def)));
-    let (mut elements, mut constants) = (BTreeSet::new(), BTreeSet::new());
-    for (i, t) in transfers.iter().enumerate() {
-        if t.local == RETURN_PLACE && !t.returned && matches!(t.how, "move" | "copy") && t.producer.as_ref().is_some_and(into_vec) {
-            elements.insert(i);
-        }
-        if t.returned {
-            let read = body[t.at.block].statements.get(t.at.statement_index).and_then(|s| match &s.kind {
-                StatementKind::Assign(a) => match &a.1 {
-                    Rvalue::Use(op) => Some(op),
-                    Rvalue::Aggregate(_, ops) => t.proof.operand.and_then(|o| ops.get(rustc_abi::FieldIdx::from_usize(o))),
-                    _ => None,
-                },
-                _ => None,
-            });
-            if matches!(read, Some(Operand::Constant(_))) { constants.insert(i); }
-        }
-        if t.reference && reads_static(t) { statics.insert(i); }
-    }
-    (elements, constants, statics)
 }
 
 #[cfg(test)]

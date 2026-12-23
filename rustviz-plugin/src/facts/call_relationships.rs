@@ -182,8 +182,6 @@ pub(crate) struct CallRelationship {
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub holders: Option<super::CallHolders>,
     pub capture_fates: Vec<BTreeSet<CaptureFate>>,
-    #[serde(skip)]
-    pub receiver_borrow_ends: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -376,7 +374,6 @@ pub(super) fn collect<'tcx>(
             return_lender: target.and(return_lender),
             holders: None,
             capture_fates,
-            receiver_borrow_ends: false,
         });
     }
     facts

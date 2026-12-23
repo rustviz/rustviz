@@ -99,11 +99,6 @@ impl Operands {
 #[derive(Default)]
 pub(crate) struct ValueFlow {
     pub(crate) writes: BTreeMap<Location,(PlaceId,Option<Location>)>,
-    /// Stores through references, identified by MIR occurrence and typed place.
-    pub reference_writes: Vec<ReferenceWrite>,
-    /// A whole destination supplied by one Copy operand (not an aggregate operand).
-    pub whole_copies: BTreeSet<(Location, Local, String)>,
-    pub aggregate_copies: BTreeSet<(Location, Local, String)>,
     /// Executable operand transfers with exact binding/return component paths.
     /// Unlike the expression adapter, these proofs stop at value-changing casts.
     pub(crate) transfers: Vec<(Read, Vec<ResultDestination>)>,
@@ -112,10 +107,6 @@ pub(crate) struct ValueFlow {
     pub(crate) continuation_bindings: BTreeSet<Local>,
     operands: Operands,
     results: BTreeMap<Location, BTreeSet<Destination>>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ReferenceWrite {
 }
 
 impl ValueFlow {
@@ -291,21 +282,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         rows: &'a BTreeMap<Location, usize>,
         out: &mut ValueFlow,
     ) -> Self {
-        // Provenance can name an incoming reference after the reference slot
-        // has been moved. Its referent is still caller-provided, but that slot
-        // is not a usable spelling for the target. Conservatively omit such
-        // aliases even when the move is on another path.
-        #[derive(Default)]
-        struct MovedSlots(BTreeSet<Local>);
-        impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for MovedSlots {
-            fn visit_operand(&mut self, operand: &Operand<'tcx>, _: Location) {
-                if let Operand::Move(place) = operand {
-                    if let Some(local) = place.as_local() { self.0.insert(local); }
-                }
-            }
-        }
-        let mut moved_slots = MovedSlots::default();
-        rustc_middle::mir::visit::Visitor::visit_body(&mut moved_slots, body);
         let env = body.typing_env(tcx);
         let span_at = |at| body.source_info(at).span.with_parent(None);
 
@@ -521,35 +497,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         })
     }
 
-    /// Stage 2 helper of `value_flow::collect`: classifies a MIR store to an
-    /// indirect `destination` at `at` as a `ReferenceWrite`, resolving its
-    /// referent via `self.flow` and checking drop/update semantics.
-    fn reference_write(&self, destination: Place<'tcx>, at: Location) -> Option<ReferenceWrite> {
-        let body = self.body;
-        let written = self.source(destination, at)?;
-        if written.raw_pointer { return None; }
-        written.through?;
-        let (_, indexed, _, _) = self.normalize(destination, at);
-        // IndexMut's result denotes one element; normalization names its
-        // receiver. Do not invent suffixes for more complex projections.
-        if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
-        let mut inputs = BTreeSet::from([at]);
-        let mut input_at = at;
-        while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {
-            let input = match &a.1 {
-                Rvalue::Use(op) => op.place(),
-                Rvalue::Ref(_, _, p) if p.is_indirect() => Some(*p),
-                _ => None,
-            };
-            let Some(local) = input.filter(|p| self.names.root(*p).is_none()).map(|p| p.local) else { break };
-            let Some([(defined, Rvalue::Use(_) | Rvalue::Ref(..))]) = self.definitions.get(&local).map(Vec::as_slice) else { break };
-            if !self.dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
-            input_at = *defined;
-        }
-        Some(ReferenceWrite {    
-            })
-    }
-
     fn read(&self, op: &Operand<'tcx>, at: Location, operand: usize) -> Option<Read> {
         let place = op.place()?;
         let src = self.source(place, at).or_else(|| {
@@ -585,7 +532,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
     }
 
     /// Stage 3 of `value_flow::collect`: scans statements and call terminators in
-    /// `blocks` to record `reference_writes`, `whole_copies`, `aggregate_copies`,
+    /// `blocks` to record what a call writes through references,
     /// `calls`, temporary `uses`, `staged` reads, and call `results`.
     fn collect_staged_uses(&self, blocks: &BTreeSet<BasicBlock>, out: &mut ValueFlow) -> StagedFlow<'tcx> {
         let tcx = self.tcx;
@@ -609,17 +556,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                     continue;
                 };
                 let at = Location { block: bb, statement_index };
-                out.reference_writes.extend(self.reference_write(a.0, at));
-                if matches!(a.1, Rvalue::Use(Operand::Copy(_))) {
-                    if let Some(name) = self.names.name(body, a.0) {
-                        out.whole_copies.insert((at, a.0.local, name));
-                    }
-                }
-                if matches!(&a.1, Rvalue::Aggregate(_, operands) if operands.iter().any(|op| matches!(op, Operand::Copy(_)))) {
-                    if let Some(name) = self.names.name(body, a.0) {
-                        out.aggregate_copies.insert((at, a.0.local, name));
-                    }
-                }
                 let target = Target::Store(a.0);
                 match &a.1 {
                     Rvalue::Use(op) | Rvalue::Cast(_, op, _) => {
@@ -662,7 +598,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             let TerminatorKind::Call { func, args, destination, target, .. } = &term.kind else {
                 continue;
             };
-            out.reference_writes.extend(self.reference_write(*destination, body.terminator_loc(bb)));
             let at = body.terminator_loc(bb);
             let func = match *func.ty(&body.local_decls, tcx).kind() {
                 rustc_middle::ty::FnDef(id, args) => Some((id, args)),
@@ -825,20 +760,10 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
 
     /// Stage 4 of `value_flow::collect`: traces `staged` operand reads, and call
     /// `results` through `staged_flow.uses` to populate
-    /// `out.transfers`, `out.whole_copies`, `out.aggregate_copies`, and `out.results`.
+    /// `out.transfers` and `out.results`.
     fn trace_destinations(&self, staged_flow: StagedFlow<'tcx>, out: &mut ValueFlow) {
         let StagedFlow { uses, staged, results } = staged_flow;
         for (read, targets) in staged {
-            if matches!(read.effect, OperandEffect::Copy(_)) {
-                for destination in self.trace(&uses, read.site.at, None, targets.clone(), false, true, false) {
-                    if let Destination::Binding(local, parts, _) = destination {
-                        if let Some(name) = self.names.locals.get(&local) {
-                            let copies = if parts.is_empty() { &mut out.whole_copies } else { &mut out.aggregate_copies };
-                            copies.insert((read.site.at, local, name.clone()));
-                        }
-                    }
-                }
-            }
             let destinations = self.trace(&uses, read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), true, true)
                 .into_iter().map(|d| match d {
                     Destination::Binding(local, path, at) => ResultDestination::Binding(local, path, at),

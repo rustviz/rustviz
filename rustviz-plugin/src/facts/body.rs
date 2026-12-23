@@ -33,7 +33,7 @@ use rustc_middle::mir::{
 use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypingEnv};
 use rustc_middle::mir::visit::{MutatingUseContext, PlaceContext, Visitor};
 use rustc_mir_dataflow::impls::{
-    always_storage_live_locals, EverInitializedPlaces, MaybeBorrowedLocals, MaybeInitializedPlaces, MaybeStorageLive,
+    always_storage_live_locals, EverInitializedPlaces, MaybeInitializedPlaces, MaybeStorageLive,
     MaybeUninitializedPlaces,
 };
 use rustc_mir_dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
@@ -869,62 +869,6 @@ fn cleanup_drops<'tcx>(body: &Body<'tcx>, start: BasicBlock) -> Vec<(Location, P
     }).collect()
 }
 
-/// Trace the moves supplying a break result through MIR stores and
-/// aggregates. A call's destination is a new value: its moved inputs
-/// do not establish what it returns.
-fn break_result_moves<'tcx>(
-    body: &Body<'tcx>, result: Location, operand_span: Span, region: &BTreeMap<Location, Vec<Location>>,
-    mut may_alias: impl FnMut(Place<'tcx>, Location) -> bool,
-) -> Vec<(Location, Place<'tcx>)> {
-    let mut moves = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut work = vec![(result, None)];
-    while let Some((loc, need)) = work.pop() {
-        if !region.contains_key(&loc) || !operand_span.contains(body.source_info(loc).span)
-            || !seen.insert((loc, need)) { continue; }
-        let data = &body[loc.block];
-        let stmt = data.statements.get(loc.statement_index);
-        if let Some(StatementKind::Assign(assign)) = stmt.map(|s| &s.kind) {
-            if need.is_none_or(|place| place_under(place, assign.0) || place_under(assign.0, place)) {
-                // Follow whole stores. A projected use of a whole
-                // aggregate needs field-sensitive provenance.
-                if need.is_some_and(|place| place != assign.0) { continue; }
-                let operands: &[Operand<'tcx>] = match &assign.1 {
-                    Rvalue::Use(operand) => std::slice::from_ref(operand),
-                    Rvalue::Aggregate(_, operands) => operands.raw.as_slice(),
-                    _ => &[],
-                };
-                for operand in operands {
-                    let Operand::Move(place) = *operand else { continue; };
-                    moves.push((loc, place));
-                    work.extend(region[&loc].iter().map(|&prev| (prev, Some(place))));
-                }
-                continue;
-            }
-        }
-        let Some(place) = need else { continue; };
-        let overlaps = |other| place_under(place, other) || place_under(other, place);
-        let invalidates = match stmt.map(|s| &s.kind) {
-            Some(StatementKind::StorageLive(local) | StatementKind::StorageDead(local)) => *local == place.local,
-            Some(StatementKind::Assign(assign)) => assign.0.is_indirect(),
-            // A call or destructor can replace an intermediate value
-            // through a reference to its slot.
-            None => match data.terminator().kind {
-                TerminatorKind::Call { destination, .. } => overlaps(destination) || may_alias(place, loc),
-                TerminatorKind::Drop { place: dropped, .. } => overlaps(dropped) || may_alias(place, loc),
-                TerminatorKind::InlineAsm { .. } => true,
-                _ => false,
-            },
-            _ => false,
-        };
-        if invalidates {
-            continue;
-        }
-        work.extend(region[&loc].iter().map(|&prev| (prev, Some(place))));
-    }
-    moves
-}
-
 impl<'a, 'tcx> Cx<'a, 'tcx> {
     fn name(&self, p: Place<'tcx>) -> Option<String> {
         self.names.name(self.body, p)
@@ -1589,7 +1533,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: l, display_location: at, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: l, drop_route: DropRoute::Normal, place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], wording_end_places: vec![], continuing_places: vec![], continuing_iterator: None, fieldless_operand: None, caller_slot: None, col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -1778,7 +1722,7 @@ pub fn body_facts<'tcx>(
             let at = body.terminator_loc(bb);
             (at, scope_at_call(tcx, &mut cursors.flow, at))
         }).collect();
-    let flags = setup::collect_call_and_lender_flags(tcx, bwf, body, &rb, &switches, &mut cursors.inscope);
+    let flags = setup::collect_call_and_lender_flags(tcx, body, &rb, &switches, &mut cursors.inscope);
     let cols = setup::collect_columns_and_short_circuits(tcx, body, def_id, typing_env, &cx, &move_data, &rb.runs, &mut switches);
     crate::bound_cells(cols.column_info.len(), body.basic_blocks.iter_enumerated().filter(|(b, _)| cx.runs.contains(b)).map(|(_, data)| data.statements.len() + 1).sum());
 
@@ -1807,7 +1751,7 @@ pub fn body_facts<'tcx>(
         arms,
         rows_dead,
         loops,
-        residual_sites,
+        _,
         joins,
         segment_points,
         boundary_points,
@@ -1847,13 +1791,11 @@ pub fn body_facts<'tcx>(
         let mut events_data = events::collect_row_events(&env, &flags, &cols, &pol_data, &holders_data, &source_slots, &stores, &drop_ctx, &mut loans_data, &mut cursors);
 
         // Stage 7: State evaluation lookups and caches.
-        let (mut lookups, mut caches) = state::prepare_state_eval(&env, &cols, &pol_data, &loans_data, &stores, &holders_data, &events_data, &mut cursors);
+        let (lookups, mut caches) = state::prepare_state_eval(&env, &cols, &pol_data, &loans_data, &stores, &holders_data, &events_data);
 
         // Stage 8: Arm boundaries/legs, per-row snapshots, loops, joins, segment points, and finalization.
         let evs = std::mem::take(&mut loans_data.evs);
         let mut scope_partials = std::mem::take(&mut events_data.scope_partials);
-        let mut forward_edges = std::mem::take(&mut lookups.forward_edges);
-        let mut scoped_entries = std::mem::take(&mut lookups.scoped_entries);
         let (arms, mut rows_dead, loops, residual_sites, joins, segment_points, boundary_points) = {
             let mut eval = state::StateEval {
                 env: &env, flags: &flags, cols: &cols, pol_data: &pol_data, loans_data: &loans_data,
@@ -1862,7 +1804,7 @@ pub fn body_facts<'tcx>(
                 cursors: &mut cursors, caches: &mut caches,
             };
             let mut arms = legs_and_rows::collect_arm_boundaries_and_legs(&mut eval);
-            let mut rows_dead = legs_and_rows::build_out_rows_and_dead_regions(&mut eval, &mut arms, evs, &mut scope_partials, &mut forward_edges, &mut scoped_entries, &mut notes);
+            let mut rows_dead = legs_and_rows::build_out_rows_and_dead_regions(&mut eval, &mut arms, evs, &mut scope_partials, &mut notes);
             let loops = legs_and_rows::analyze_loop_boundaries(&mut eval, &mut arms, &mut rows_dead);
             let (residual_sites, joins) = legs_and_rows::collect_conditional_joins(&mut eval, &mut arms);
             let (segment_points, boundary_points) = legs_and_rows::collect_segment_and_boundary_points(&mut eval, &mut arms, &rows_dead, &joins, &loops);
@@ -1907,11 +1849,9 @@ pub fn body_facts<'tcx>(
             extras,
         )
     };
-    let _ = &residual_sites;
     BodyFacts {
         diverging_scope,
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
-        writes: events_data.writes,
         scope_ends: events_data.scope_ends,
         call_relationships,
         value_flow: extras.value_flow,

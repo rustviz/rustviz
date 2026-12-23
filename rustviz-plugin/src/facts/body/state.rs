@@ -32,8 +32,6 @@ pub(super) struct StateLookups<'a, 'tcx> {
     pub(super) unchanged_arguments: BTreeSet<Local>,
     pub(super) caller_reborrows: Vec<(Local, usize, Vec<usize>)>,
     pub(super) entries: BTreeMap<usize, BTreeSet<Location>>,
-    pub(super) forward_edges: BTreeMap<usize, Vec<(Location, Location, usize)>>,
-    pub(super) scoped_entries: BTreeMap<usize, BTreeMap<(Local, String), Vec<Location>>>,
     pub(super) reference_writes: Vec<(Location, Option<BasicBlock>, Place<'tcx>)>,
     pub(super) reborrow_slots: BTreeMap<Location, Place<'tcx>>,
     pub(super) address_taken: Vec<Place<'tcx>>,
@@ -304,7 +302,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     holders_data: &HoldersData<'tcx>,
     events_data: &EventsData<'tcx>,
-    cursors: &mut FlowCursors<'_, 'bwf, 'tcx>,
 ) -> (StateLookups<'a, 'tcx>, StateCaches<'bwf, 'tcx>) {
     let tcx = env.tcx;
     let bwf = env.bwf;
@@ -318,13 +315,11 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
     let untracked = &pol_data.untracked;
     let base = pol_data.base;
     let loans = &loans_data.loans;
-    let evs = &loans_data.evs;
     let reference_slots = &loans_data.reference_slots;
     let drop_origins = &holders_data.drop_origins;
     let reassign_drop_holders = &holders_data.reassign_drop_holders;
     let iterators = &holders_data.iterators;
     let synthetic_places = &events_data.synthetic_places;
-    let storage = &mut cursors.storage;
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
     let option_ref_region = |ty: Ty<'tcx>| env.option_ref_region(ty);
     let drop_route = |loc: Location, exits: &[(usize, Location)]| env.drop_route(loc, exits);
@@ -400,7 +395,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
         (!children.is_empty()).then_some((local, caller, children))
     }).collect();
     let mut entries: BTreeMap<usize, BTreeSet<Location>> = BTreeMap::new();
-    let mut forward_edges = BTreeMap::<_, Vec<_>>::new();
     let start = Location::START;
     entries.entry(cx.row_of(start)).or_default().insert(start);
     for (&from, &row) in &cx.rows.row {
@@ -410,28 +404,7 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
                 if next > row && !cx.rows.exit_only.contains(&to) && !cx.rows.early_exit.contains_key(&to)
                     && !cx.rows.shared_exits.get(&to).is_some_and(|sites| drop_route(to, sites) == DropRoute::ExitOnly) {
                     entries.entry(next).or_default().insert(to);
-                    if env.executes_edge(from, to) {
-                        forward_edges.entry(row).or_default().push((from, to, next));
-                    }
                 }
-            }
-        }
-    }
-    // A source row can join the end of a local's scope with a path
-    // that bypassed its declaration. Only exclude entry locations where
-    // MIR proves its storage dead. A location with both incoming paths
-    // retains both in the initialization dataflow.
-    let mut scoped_entries = BTreeMap::new();
-    for (&line, entries) in &entries {
-        for ev in evs.get(&line).into_iter().flatten() {
-            let Fact::Drop { path, how: DropHow::Drops, early_exit: None, at_reassign: false, .. } = &ev.fact else { continue };
-            let Some(local) = ev.changed_local().filter(|_| ev.drop_route == DropRoute::Normal) else { continue };
-            let active: Vec<_> = entries.iter().copied().filter(|&at| {
-                storage.seek_before_primary_effect(at);
-                storage.get().contains(local)
-            }).collect();
-            if !active.is_empty() && active.len() < entries.len() {
-                scoped_entries.entry(line).or_insert_with(BTreeMap::new).insert((local, path.clone()), active);
             }
         }
     }
@@ -515,8 +488,6 @@ pub(super) fn prepare_state_eval<'a, 'bwf, 'tcx>(
         unchanged_arguments,
         caller_reborrows,
         entries,
-        forward_edges,
-        scoped_entries,
         reference_writes,
         reborrow_slots,
         address_taken,
@@ -1340,7 +1311,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
     }
 
-        let _ = &mut flow;
         work.boundaries = boundaries;
         work.live = live;
     }
@@ -1361,7 +1331,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let body = env.body;
         let cx = env.cx;
         let runs = env.runs;
-        let move_data = env.move_data;
         let table = bwf.location_table.as_ref();
         let base = self.pol_data.base;
         let pol = &self.pol_data.pol;
@@ -1388,9 +1357,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         });
         let st = &mut work.st;
         let edge_to = work.edge_to;
-        let boundaries = &work.boundaries;
         let live = &work.live;
-        let _ = (boundaries, cx, move_data, imaginary, may_skip, pol, spol, adjacent, point, &mut declared);
     // What each variable's references hold where the next row of the
     // same path starts, as the borrow checker counts it: the loans its
     // origins contain both at the last point of the row's path and at
@@ -1823,7 +1790,5 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         _ => None,
     });
     liveness.mark(&mut st, &reference_slots, exits, after, read_edge);
-
-        let _ = &mut st;
     }
 }

@@ -17,9 +17,7 @@ pub(super) struct EventsData<'tcx> {
     pub(super) synthetic_places: BTreeMap<PlaceId, Place<'tcx>>,
     pub(super) synthetic_locals: BTreeSet<Local>,
     pub(super) synthetic_cleanup: SyntheticCleanup,
-    pub(super) terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     pub(super) terminal_points: BTreeMap<Span, BTreeSet<Location>>,
-    pub(super) writes: BTreeMap<Span, Vec<AssignmentWrite>>,
     pub(super) checked_drops: BTreeSet<(Location, PlaceId)>,
     pub(super) drop_flags: BTreeSet<Location>,
     pub(super) drop_part_flags: BTreeSet<(Location, String)>,
@@ -37,20 +35,17 @@ struct EventLookups<'bwf, 'tcx> {
     synthetic_locals: BTreeSet<Local>,
     leg_entries: BTreeMap<Span, BTreeSet<BasicBlock>>,
     no_glue_args: Vec<Local>,
-    replacement_sites: BTreeMap<Location, Vec<Location>>,
 }
 
 /// Mutable event accumulators updated during Stages 6b, 6c, and 6d.
 struct EventsAccum {
     scope_partials: BTreeMap<usize, Vec<(Option<Span>, PlaceId, PartialDrop)>>,
-    binding_sources: Vec<BindingSource>,
     residual_drops: Vec<ResidualDrop>,
     scope_ends: ScopeEnds,
     temps: BTreeMap<Local, TempInfo>,
     synthetic_cleanup: SyntheticCleanup,
     terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     terminal_points: BTreeMap<Span, BTreeSet<Location>>,
-    writes: BTreeMap<Span, Vec<AssignmentWrite>>,
     checked_drops: BTreeSet<(Location, PlaceId)>,
     drop_flags: BTreeSet<Location>,
     drop_part_flags: BTreeSet<(Location, String)>,
@@ -189,26 +184,6 @@ impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
 
     }
 
-    /// Maps an assignment target `place` to its `WriteColumn`, if any.
-    fn write_column(&self, env: &BodyEnv<'_, 'bwf, 'tcx>, place: Place<'tcx>) -> Option<WriteColumn> {
-        let tcx = env.tcx;
-        let body = env.body;
-        let cx = env.cx;
-    cx.names.root(place).filter(|(_, skip, _)| column_projection(body, place, *skip))?;
-    let payload = if let Some(ProjectionElem::Deref) = place.projection.last() {
-        let prefix = &place.projection[..place.projection.len() - 1];
-        let owner = Place::from(place.local).project_deeper(prefix, tcx);
-        owner.ty(&body.local_decls, tcx).ty.is_box().then_some(owner)
-    } else {
-        None
-    };
-    Some(WriteColumn {
-        name: cx.name(payload.unwrap_or(place))?,
-        #[cfg(test)]
-        payload: payload.is_some(),
-    })
-
-    }
 }
 
 /// Records a `?` residual-path drop for `place` at `at` (and any staged sources).
@@ -471,7 +446,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     let issuance_path = |at: Location| env.issuance_path(exclusive_edges, at);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
     let scope_partials: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    let binding_sources = Vec::new();
     // Resolve staging locals through single definitions. A projected
     // write is ambiguous except for rustc's initialization of a vec!
     // buffer, which is only followed through its conversion to Vec.
@@ -596,22 +570,11 @@ fn prepare_event_scan<'bwf, 'tcx>(
         leg_entries.entry(span).or_default().extend(targets);
     }
 
-    let _ = &mut rt;
     // Arguments have no StorageDead. Return ends their storage.
     let no_glue_args: Vec<_> = body.args_iter().filter(|arg| cx.names.locals.contains_key(arg)
         && !ty_info(body.local_decls[*arg].ty).1).collect();
     let terminal_calls = BTreeMap::<Local, Vec<(Span, usize)>>::new();
     let terminal_points = BTreeMap::<Span, BTreeSet<Location>>::new();
-    let writes = BTreeMap::<Span, Vec<AssignmentWrite>>::new();
-    let mut replacement_sites = BTreeMap::<Location, Vec<Location>>::new();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
-        if data.is_cleanup { continue; }
-        let TerminatorKind::Drop { place, target, replace, .. } = data.terminator().kind else { continue };
-        if let Some(store) = replacement_store(body, place, target).filter(|store|
-            replace || body.source_info(*store).span == data.terminator().source_info.span) {
-            replacement_sites.entry(store).or_default().push(body.terminator_loc(bb));
-        }
-    }
     let lookups = EventLookups {
         definitions,
         vec_payloads,
@@ -622,18 +585,15 @@ fn prepare_event_scan<'bwf, 'tcx>(
         synthetic_locals,
         leg_entries,
         no_glue_args,
-        replacement_sites,
     };
     let accum = EventsAccum {
         scope_partials,
-        binding_sources,
         residual_drops: Vec::new(),
         scope_ends,
         temps,
         synthetic_cleanup,
         terminal_calls,
         terminal_points,
-        writes,
         checked_drops:BTreeSet::new(),
         drop_flags: BTreeSet::new(),
         drop_part_flags: BTreeSet::new(),
@@ -666,22 +626,13 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let body = env.body;
     let cx = env.cx;
     let runs = env.runs;
-    let executes = env.executes;
-    #[cfg(test)]
-    let columns = &cols.columns;
-    #[cfg(test)]
-    let synth = &cols.synth;
-    let rt_body = env.rt_body;
     let rt_md = env.rt_md;
     let move_data = env.move_data;
 
     let table = bwf.location_table.as_ref();
     let published = &holders_data.published;
-    let executes_at = |block| env.executes_at(block);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
-    let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
-    let emptied_box = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, place: Place<'tcx>, how: DropHow| drop_ctx.emptied_box(rt, at, after, place, how);
     let partial_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, drop_at: Option<Location>, top: MovePathIndex, early_exit: bool| drop_ctx.partial_drops(rt, at, after, drop_at, top, early_exit);
     let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
@@ -689,13 +640,9 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let flow = &mut cursors.flow;
     let evs = &mut loans_data.evs;
     let binding_loans = &mut loans_data.binding_loans;
-    let replacement_sites = &lookups.replacement_sites;
-    let write_column = |place: Place<'tcx>| lookups.write_column(env, place);
     let boundary_inputs = |local, loc| lookups.boundary_inputs(env, local, loc);
     let EventsAccum {
         scope_partials,
-        binding_sources,
-        writes,
         scope_ends,
         ..
     } = accum;
@@ -704,84 +651,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     };
     let data = &body.basic_blocks[loc.block];
     let statement = data.statements.get(loc.statement_index);
-    if let Some((st, asg)) = statement.and_then(|st| match &st.kind {
-        StatementKind::Assign(asg) => Some((st, asg)), _ => None,
-    }) {
-        let (lhs, _) = &**asg;
-        if !data.is_cleanup && (cx.is_user(*lhs) || lhs.is_indirect()) {
-            let resolved = resolve_write_deref(tcx, body, *lhs);
-            let dest = write_column(resolved);
-            let drop_at = replacement_sites.get(&loc).and_then(|sites| match sites.as_slice() {
-                [at] => Some(*at),
-                _ => None,
-            });
-            let previous_option = drop_at.and_then(|at| {
-                let mut sites = runtime_locations(at).map(|site|
-                    crate::facts::runtime::previous_option(tcx, &rt_body, site, *lhs, &executes, &rt_md));
-                let first = sites.next()??;
-                sites.all(|option| option == Some(first)).then_some(first)
-            });
-            let replacing = drop_at.and_then(|at| {
-                let sites: Vec<_> = runtime_locations(at).collect();
-                if sites.is_empty() { return None; }
-                let exact = |place: Place<'tcx>| match rt_md.rev_lookup.find(place.as_ref()) {
-                    LookupResult::Exact(path) => Some(path),
-                    LookupResult::Parent(_) => None,
-                };
-                let how = if previous_option.is_some() { DropHow::NothingToDrop }
-                    else { exact(*lhs).map_or(DropHow::Drops, |path| rest_how(&mut rt, &sites, false, path)) };
-                let contents_gone = emptied_box(&mut rt, &sites, false, *lhs, how);
-                let how = if contents_gone { DropHow::Drops } else { how };
-                #[cfg(test)]
-                let fields = if how == DropHow::NothingToDrop || contents_gone || dest.is_none() {
-                    Vec::new()
-                } else {
-                    columns.iter().chain(synth).filter_map(|(_, field, _)| {
-                        if same_place(*field, resolved) || !place_under(*field, resolved)
-                            || !ty_info(field.ty(&body.local_decls, tcx).ty).1 {
-                            return None;
-                        }
-                        let column = write_column(*field)?;
-                        if column.payload { return None; }
-                        let kind = if same_place(resolved, *lhs) {
-                            match rt_md.rev_lookup.find(field.as_ref()) {
-                                LookupResult::Exact(path) => rest_how(&mut rt, &sites, false, path),
-                                LookupResult::Parent(Some(parent)) => {
-                                    let st = rt.state(&sites, false, parent);
-                                    match (st.may_init, st.may_uninit) {
-                                        (true, false) => DropHow::Drops,
-                                        (true, true) => DropHow::DropsIfInit,
-                                        _ => DropHow::NothingToDrop,
-                                    }
-                                }
-                                LookupResult::Parent(None) => how,
-                            }
-                        } else { how };
-                        (kind != DropHow::NothingToDrop).then_some(column)
-                    }).collect()
-                };
-                Some(ReplacementDrop {
-                    how,
-                    #[cfg(test)]
-                    fields,
-                })
-            });
-            let span = st.source_info.span.with_parent(None);
-            writes.entry(span).or_default().push(AssignmentWrite {
-                at: loc, row: cx.rows.event_row.get(&loc).copied().unwrap_or_else(|| cx.row_of(loc)),
-                runs: executes_at(loc.block),
-                copy: ty_info(lhs.ty(&body.local_decls, tcx).ty).0, direct: same_place(resolved, *lhs),
-                dest,
-                #[cfg(test)]
-                drop_at,
-                replacing,
-            });
-        }
-        if cx.names.locals.contains_key(&lhs.local) && lhs.projection.is_empty() {
-            binding_sources.push(BindingSource {
-            });
-        }
-    }
     if !runs.contains(&loc.block) { return true; }
     if let Some(st) = statement {
         let in_macro = cx.macro_at(loc);
@@ -957,7 +826,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
         return true;
     }
 
-    let _ = (&mut rt, flow, binding_loans, scope_partials);
     false
 }
 
@@ -1163,7 +1031,6 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
             _ => {}
         }
     }
-    let _ = (&mut rt, storage, flow);
     if let Some((place, target, replace)) = drop_args {
         scan_row_drop_terminator(
             env, cols, source_slots, stores, drop_ctx, lookups,
@@ -1400,7 +1267,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
                     // before `s` at `return`), which come before it
                     // in the CFG; one copy per exit site.
                     ev.1.order = cx.rows.order(loc);
-                    ev.1.display_location = *at;
                     ev.1.occurrence.exit = Some(*at);
                     if emptied_box(&mut rt, &edge, true, dropped, h) { emptied_box_drops.insert((ev.1.occurrence, n.clone())); }
                     push(evs, ev);
@@ -1470,7 +1336,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         }
     }
 
-    let _ = &mut rt;
 }
 
 /// Stage 6 driver: prepares staging/storage lookups, scans every row location's
@@ -1517,9 +1382,7 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
         synthetic_places: lookups.synthetic_places,
         synthetic_locals: lookups.synthetic_locals,
         synthetic_cleanup: accum.synthetic_cleanup,
-        terminal_calls: accum.terminal_calls,
         terminal_points: accum.terminal_points,
-        writes: accum.writes,
         checked_drops:accum.checked_drops,
         drop_flags: accum.drop_flags,
         drop_part_flags: accum.drop_part_flags,

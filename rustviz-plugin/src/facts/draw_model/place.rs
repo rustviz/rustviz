@@ -2223,17 +2223,11 @@ fn synthesize_lane_boundaries(
             // the paths that failed the test before it left it whole.)
             let moved_to = if span.state.init == Init::Maybe { moved_to.clone() } else { Vec::new() };
             if uses.is_empty() && moved_to.is_empty() && repoint.is_none() { continue; }
-            let why = CondWhy {     };
             // (The place's mark already on the row and lane says it.)
-            let here: Vec<usize> = boundaries.iter().enumerate()
-                .filter(|(_, b)| b.row == row && lane_of(&plan_branches, &b.leg, b.row, true) == lane).map(|(i, _)| i).collect();
-            if let Some(&i) = here.iter().find(|&&i| boundaries[i].structure == "join").or(here.first()) {
-                boundaries[i].cond_why = Some(why);
-                continue;
-            }
+            if boundaries.iter().any(|b| b.row == row && lane_of(&plan_branches, &b.leg, b.row, true) == lane) { continue; }
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.derived(place_ix, "guard_fail", span.sites.from, route, row);
-            boundaries.push(ModelBoundary { row, leg: span.leg.clone(), structure: "guard_fail", cond_why: Some(why), sites: vec![site], ..Default::default() });
+            boundaries.push(ModelBoundary { row, leg: span.leg.clone(), structure: "guard_fail", sites: vec![site], ..Default::default() });
         }
     }
     // A call that never returns, on the row a lane's line ends on with
@@ -2336,7 +2330,6 @@ fn trim_loop_exit_lanes_and_finalize(
     bpo: BranchPlanOutput,
     mut lanes: BTreeMap<Leg, PlaceLane>,
     never_rows: &BTreeSet<usize>,
-    arena: &mut SiteArena,
 ) -> PlaceModel {
     let i = p.input;
     let (name, locals, routes) = (i.name, i.locals, i.routes);
@@ -2346,14 +2339,14 @@ fn trim_loop_exit_lanes_and_finalize(
     let LegIntervals { legs, live, lane_points } = li;
     let BranchPlanOutput { cells, plan_branches} = bpo;
     let PlaceState {
-        mut boundaries, borrow_receipts,
+        mut boundaries,
         cell_after, cell_before,
         row_occurrences, ..
     } = st;
     // geo7c: scope-end runs before geo7b's loop-exit-start pass, so a
     // scope-end run never re-introduces a mid-air stroke starting on an
     // unmarked row inside a loop (`loop_back_edge_move_992` `u@L86-87`).
-    scope_end_runs(arena, &mut lanes, &boundaries, &cells, &plan_branches, &lane_points);
+    scope_end_runs(&mut lanes, &boundaries, &cells, &plan_branches, &lane_points);
     // geo7b (item 2): the line past a loop starts on the first row past
     // it, where the loop's exits land, never inside the loop. A stroke
     // that starts on a row of the loop after its head (up to its closing
@@ -2460,8 +2453,7 @@ fn trim_loop_exit_lanes_and_finalize(
     // that repeat instead run up to the brace, without joining the
     // break there. Keep both anchors of this span and its existing
     // row cuts. Its two pieces have no ownership event between them.
-    PlaceModel { name: name.to_owned(), place_ix, locals: locals.clone(), cell_after, cell_before, legs, borrow_receipts, boundaries, live,
-        contents: BTreeMap::new(), occurrences: row_occurrences,
+    PlaceModel { name: name.to_owned(), place_ix, locals: locals.clone(), cell_after, cell_before, legs, boundaries, live, occurrences: row_occurrences,
         alternative_stores: BTreeSet::new()}
 }
 
@@ -2528,9 +2520,9 @@ fn without_plan(p: &PlaceCtx<'_>, arena: &mut SiteArena) -> PlaceModel {
     let li = build_leg_intervals_and_terminals(p, &mut st, arena);
     let locals = p.input.locals;
     PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, locals: locals.clone(),
-        cell_after: st.cell_after, cell_before: BTreeMap::new(), legs: BTreeMap::new(), borrow_receipts: Vec::new(),
+        cell_after: st.cell_after, cell_before: BTreeMap::new(), legs: BTreeMap::new(),
         boundaries: st.boundaries, live: li.live,
-        contents: BTreeMap::new(), occurrences: BTreeMap::new(),
+        occurrences: BTreeMap::new(),
         alternative_stores: BTreeSet::new() }
 }
 
@@ -2556,5 +2548,5 @@ pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> Place
     bind_on_the_arm(&p, &mut li.lane_points, &bpo.plan_branches);
     let (lanes, never_rows) = plan_and_adjust_lanes(&p, &mut st, &mut li.lane_points, &mut bpo.plan_branches);
     synthesize_lane_boundaries(&p, &mut st, bf.tracked, &li.lane_points, &bpo.plan_branches, &lanes, arena);
-    trim_loop_exit_lanes_and_finalize(&p, st, bf, li, bpo, lanes, &never_rows, arena)
+    trim_loop_exit_lanes_and_finalize(&p, st, bf, li, bpo, lanes, &never_rows)
 }

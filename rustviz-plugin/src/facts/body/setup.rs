@@ -43,7 +43,6 @@ pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
 pub(super) struct CallAndLenderFlags {
     pub(super) exclusive_edges: Vec<(SwitchEdge, BTreeSet<BasicBlock>)>,
     pub(super) entered_together: Vec<(crate::facts::SourceArm, BTreeSet<BasicBlock>)>,
-    pub(super) lender_reassigned_while_live: BTreeSet<usize>,
 }
 
 /// Column inventory, synthetic field columns, and short-circuit branches.
@@ -359,7 +358,6 @@ fn entered_together(tcx: TyCtxt<'_>, rt_body: &Body<'_>, executes: &BTreeSet<Bas
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     tcx: TyCtxt<'tcx>,
-    bwf: &'bwf BodyWithBorrowckFacts<'tcx>,
     body: &'bwf Body<'tcx>,
     rb: &RuntimeBodies<'tcx>,
     switches: &[SwitchExit],
@@ -400,7 +398,6 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
         let TerminatorKind::Call { target: Some(target), .. } = &term.kind else { continue };
         inscope.seek_before_primary_effect(Location { block: *target, statement_index: 0 });
     }
-    let mut lender_reassigned_while_live = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         if !runs.contains(&bb) { continue; }
         for (si, stmt) in data.statements.iter().enumerate() {
@@ -412,28 +409,10 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
             let n = place.projection.len();
             if n > 0 && !place.projection.iter().all(|p| matches!(p, rustc_middle::mir::ProjectionElem::Field(..))) { continue; }
             inscope.seek_before_primary_effect(Location { block: bb, statement_index: si });
-            for idx in inscope.get().iter() {
-                let bp = bwf.borrow_set[idx].borrowed_place();
-                let through = bp.local == place.local && if n == 0 { bp.is_indirect() } else {
-                    // (Field by index: their types carry different regions.)
-                    bp.projection.len() > n && bp.projection[..n].iter().zip(place.projection.iter()).all(|(a, b)| matches!((a, b),
-                        (rustc_middle::mir::ProjectionElem::Field(i, _), rustc_middle::mir::ProjectionElem::Field(j, _)) if *i == j))
-                        && matches!(bp.projection[n], rustc_middle::mir::ProjectionElem::Deref)
-                };
-                if through {
-                    lender_reassigned_while_live.insert(idx.as_usize());
-                }
-            }
         }
         if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
             if destination.projection.is_empty() {
                 inscope.seek_before_primary_effect(body.terminator_loc(bb));
-                for idx in inscope.get().iter() {
-                    let bp = bwf.borrow_set[idx].borrowed_place();
-                    if bp.local == destination.local && bp.is_indirect() {
-                        lender_reassigned_while_live.insert(idx.as_usize());
-                    }
-                }
             }
         }
     }
@@ -441,7 +420,6 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     CallAndLenderFlags {
         exclusive_edges,
         entered_together: entered_together(tcx, rt_body, executes, switches),
-        lender_reassigned_while_live,
     }
 }
 

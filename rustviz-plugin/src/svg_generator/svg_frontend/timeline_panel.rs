@@ -98,7 +98,6 @@ pub(super) struct PaintedMarks {
     legs: Vec<Piece>,
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
-    brackets: Vec<Piece>,
     ticks: Vec<Tick>,
 }
 
@@ -197,7 +196,6 @@ fn draw_route(route: &[(f64, f64)], data: &ArrowData, from: &ResourceTy, output:
     let others: Vec<Vec<(f64, f64)>> = dots.lanes.routes.iter().filter(|(k, _)| **k != data.key).map(|(_, r)| r.clone()).collect();
     let drawn = super::arrow_layout::shaft(route, &|p| on_row.contains(&p), &on_row, &others, gap);
     dots.lanes.capture(Drawn {
-        key: data.key,  effect: String::new(),   
          pieces: drawn.pieces, tri: drawn.head.to_vec(), logo: None,
         arcs: drawn.hops.iter().map(|&(at, up)| Hop::half_circle(at, up)).collect(),
     }, arrows);
@@ -1010,11 +1008,6 @@ impl ArrowPass {
         self.identity.get(&id).cloned().unwrap_or_default()
     }
 
-    /// A given arrow's effects, as `data-rv-effect` says them.
-    fn given_effect(&self, id: usize) -> String {
-        self.identity.get(&id).map(Identity::effect_tokens).unwrap_or_default()
-    }
-
 }
 
 /// A way to the caller that no column shows (`graph_page::ways_out`), on a row
@@ -1055,7 +1048,7 @@ pub(super) fn render_given_arrows(
 ) -> (f64, i32) {
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
-    let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, brackets: _, ticks } = marks;
+    let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, ticks } = marks;
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
@@ -1269,10 +1262,6 @@ type ArrowKey = (usize, usize);
 /// (`rustviz-lib/tests/common/geometry.rs`).
 #[derive(Clone, Debug, Default)]
 struct Drawn {
-    key: ArrowKey,
-    /// A given arrow's `data-rv-effect` (`arrow_cost::one_arrow`; set by
-    /// `ArrowLanes::capture`).
-    effect: String,
     pieces: Vec<Piece>,
     tri: Vec<(f64, f64)>,
     logo: Option<(f64, f64)>,
@@ -1321,10 +1310,7 @@ impl ArrowLanes {
     }
 
     /// Keeps what a probing pass draws (`untangle`).
-    fn capture(&mut self, mut d: Drawn, arrows: &ArrowPass) {
-        if d.logo.is_none() {
-            d.effect = arrows.given_effect(d.key.0);
-        }
+    fn capture(&mut self, d: Drawn, _: &ArrowPass) {
         if !self.recording {
             self.painted_bottom = d.pieces.iter()
                 .map(|&(a, b)| a.1.max(b.1) + 2.5)
@@ -1470,7 +1456,6 @@ fn render_generic_arrow(
                     .identity(&ctx.arrows.arrow_identity(id))),
             };
             dots.lanes.capture(Drawn {
-                key,   
                 logo: Some((logo_x as f64, (y2 + 5) as f64)), ..Default::default()
             }, &ctx.arrows);
 
@@ -1556,7 +1541,6 @@ fn render_generic_arrow(
                     .identity(&ctx.arrows.arrow_identity(id))),
             };
             dots.lanes.capture(Drawn {
-                key,   
                 logo: Some((logo_x as f64, (y1 + 5) as f64)), ..Default::default()
             }, &ctx.arrows);
 
@@ -1647,7 +1631,6 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("init_ref_param")
             .on(Stands::Caller, "caller").to_for(*param.hash(), param.name(), &ctx.column_ids).row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
         dots.lanes.capture(Drawn {
-            key: (*id, *line_number),  effect: String::new(),   
             pieces: vec![((bend_x, top_y), (bend_x, cy)), ((bend_x, cy), (head_x, head_y))],
             tri: vec![bot_v1, bot_v2, bot_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
@@ -1705,12 +1688,10 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
         };
         let alone = dots.lanes.gutter_signs.contains(&key);
         if !alone { dots.lanes.capture(Drawn {
-            key,  effect: String::new(),   
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows); }
         dots.lanes.capture(Drawn {
-            key,    
             logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
         }, &ctx.arrows);
         let out = &mut output.get_mut(&-1).unwrap().0;
@@ -1763,7 +1744,6 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev)
             .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to(Stands::Caller, "caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
         dots.lanes.capture(Drawn {
-            key: (*id, *line_number),  effect: String::new(),   
             pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
@@ -1970,8 +1950,6 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
         );
         let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
         dots.lanes.capture(Drawn {
-            key: data.key,  effect: String::new(),   
-
             pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), 
         }, arrows);
@@ -2082,7 +2060,6 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
         bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
     );
     dots.lanes.capture(Drawn {
-        key, effect: String::new(),
         pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
         tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(),
     }, &ctx.arrows);

@@ -177,7 +177,6 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
             if let Some(holder) = label {
                 if let Some(info) = loans.iter_mut().find(|info| info.loan == loan) {
                     let slot = PlaceId::new(tcx, holder.0);
-                    info.direct_holder_focus.get_or_insert_with(|| slot.clone());
                     info.direct_holders.insert(slot);
                 }
                 holder_columns.entry(loan).or_default().push((holder.0, holder.0, holder.1));
@@ -224,7 +223,6 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
             // The reference slot is distinct from the column that displays
             // its enclosing value (an enum payload has no separate column).
             let slot = PlaceId::new(tcx, if alias.is_some() { install.place } else { shown });
-            loan.direct_holder_focus.get_or_insert_with(|| slot.clone());
             loan.direct_holders.insert(slot);
             let holders = holder_columns.entry(id).or_default();
             if !holders.iter().any(|(_, p, _)| *p == install.place) {
@@ -874,7 +872,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
             if *k == 0 && !matches!(body.local_decls[*local].ty.kind(), TyKind::Ref(..) | TyKind::Tuple(..) | TyKind::Array(..))
                 && !body.local_decls[*local].ty.ty_adt_def().is_some_and(|def| def.is_struct() && def.did().is_local() || def.is_enum())
             {
-                l.direct_holder_focus.get_or_insert_with(|| PlaceId::local(*local));
                 l.direct_holders.insert(PlaceId::local(*local));
                 holder_columns.entry(l.loan).or_default().push((Place::from(*local), Place::from(*local), n.clone()));
             }
@@ -1400,7 +1397,6 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
     }
 
     loans_data.evs = evs;
-    let _ = (&mut flow, inscope);
     holders_data.drop_origins = drop_origins;
     holders_data.drop_holders = drop_holders;
     holders_data.reassign_drop_holders = reassign_drop_holders;
