@@ -463,7 +463,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // In a loop those rows can also run before it, one pass earlier.)
         let looks_only = !sample.effect && effects.is_empty() && sample.input == sample.output;
         if looks_only && crate::text_oracle::v2::enabled() && point_locations(sample.output).first().is_some_and(|&at| per_leg.get(&label)
-            .and_then(|points| points.iter().rfind(|o| o.row < row))
+            .and_then(|points| points[..points.partition_point(|o| o.row < row)].last())
             .is_some_and(|o| o.state != output.map(|o| Drawn::of(o.cell).permission())
                 && !routes.loops.iter().any(|l| l.goes_round && l.head <= o.row && row <= l.end)
                 && o.at.is_some_and(|above| if at.block == above.block { at.statement_index < above.statement_index } else { dominates(at.block, above.block) }))) { continue; }
