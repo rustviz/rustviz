@@ -30,7 +30,6 @@ fn fixtures() -> BTreeMap<String, String> {
 
 fn render(src: &str) -> Result<Rustviz, String> {
     std::env::set_var("RV_RUNNER", "local");
-    std::env::remove_var("RV3_TOOLTIP_V2");
     Rustviz::new(src).map_err(|e| e.to_string())
 }
 
@@ -106,7 +105,6 @@ fn drive(src: &str, set: &[(&str, &str)]) -> serde_json::Value {
         .env("PLUGIN_ARGS", r#"{"write_to_cwd":false,"file":null}"#)
         .env("LD_LIBRARY_PATH", format!("{sysroot}/lib"))
         .env("DYLD_LIBRARY_PATH", format!("{sysroot}/lib"))
-        .env_remove("RV3_TOOLTIP_V2")
         .envs(set.iter().copied())
         .output()
         .unwrap();

@@ -163,7 +163,7 @@ pub(crate) fn render_crate(
   // V2 leaves async code out and says so (`body_columns::omits_async`).
   let mut drawn: HashSet<rustc_hir::def_id::LocalDefId> = owners.iter().copied()
     .filter(|d| !tcx.is_closure_like(d.to_def_id()))
-    .filter(|d| !crate::text_oracle::v2::enabled() || !crate::facts::in_async(tcx, *d)).collect();
+    .filter(|d| !crate::facts::in_async(tcx, *d)).collect();
   // clos1: a closure written directly in a drawn body (not an `async`
   // block's or closure's coroutine) is drawn inline, right after that body:
   // its own locals get columns on its rows, and its captures' effects are
@@ -225,7 +225,7 @@ pub(crate) fn render_crate(
     match &item.kind {
       ItemKind::Struct(_ident, _generics, rustc_hir::VariantData::Struct { fields, .. }) => steps.push(Step::Fields(fields)),
       ItemKind::Fn { .. } => steps.push(Step::Body(item.owner_id.def_id)),
-      _ if crate::text_oracle::v2::enabled() && drawn.contains(&item.owner_id.def_id) => steps.push(Step::Body(item.owner_id.def_id)),
+      _ if drawn.contains(&item.owner_id.def_id) => steps.push(Step::Body(item.owner_id.def_id)),
       ItemKind::Impl(imp) => steps.extend(imp.items.iter().map(|i| Step::Body(i.owner_id.def_id))),
       ItemKind::Trait { items, .. } => steps.extend(items.iter().map(|i| Step::Body(i.owner_id.def_id))),
       _ => {}
@@ -289,8 +289,7 @@ pub(crate) fn render_crate(
     let hir_body = tcx.hir_body_owned_by(def_id);
     let fn_start_line = match tcx.hir_node_by_def_id(def_id).fn_sig() {
       Some(fn_sig) => tcx.row_of(fn_sig.span).0,
-      None if closure || crate::text_oracle::v2::enabled() &&
-        matches!(tcx.def_kind(def_id),rustc_hir::def::DefKind::Const{..}|rustc_hir::def::DefKind::AssocConst{..}|rustc_hir::def::DefKind::Static{..}) =>
+      None if closure || matches!(tcx.def_kind(def_id),rustc_hir::def::DefKind::Const{..}|rustc_hir::def::DefKind::AssocConst{..}|rustc_hir::def::DefKind::Static{..}) =>
           tcx.row_of(tcx.def_span(def_id)).0,
       None => continue,
     };
@@ -311,8 +310,7 @@ pub(crate) fn render_crate(
       if let Some(&parent_line) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).and_then(|p| body_lines.get(&p)) {
         // (A closure in a closure: the columns of both follow those of the
         // function around them, whose lines run on past their code.)
-        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied())
-          .filter(|_| crate::text_oracle::v2::enabled());
+        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied());
         drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
       }
     }
@@ -337,18 +335,16 @@ pub(crate) fn render_crate(
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
           tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
-        {
-          use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
-          single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
-            .into_iter().filter(|m| !m.local).collect();
-          if closure {
-            single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
-            single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
-            if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
-              single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
-                .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
-              single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
-            }
+        use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
+        single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
+          .into_iter().filter(|m| !m.local).collect();
+        if closure {
+          single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
+          single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
+          if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
+            single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
+              .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
+            single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
           }
         }
         single_body
@@ -383,9 +379,7 @@ pub(crate) fn render_crate(
   // saying so is refused, never drawn as an empty or partial figure. V2
   // says it once, beside the figure.
   let mut reader_notes: Vec<String> = Vec::new();
-  if !crate::text_oracle::v2::enabled() {
-    crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
-  } else {
+  {
     // (Not for a fn the author hid or asked RustViz to skip.)
     let line = |d: rustc_hir::def_id::DefId| crate::expr_visitor_utils::span_to_line(&tcx.def_span(d), &tcx);
     let shown = |d: rustc_hir::def_id::LocalDefId| !hidden_source_lines.contains(&line(d.to_def_id()))
@@ -475,12 +469,10 @@ pub(crate) fn render_crate(
   }
 
   let facts = crate::facts::dump(&crate_facts);
-  // A failed optional facts serialization must never bypass the V2 audit.
-  let v2 = crate::text_oracle::v2::enabled();
-  let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
+  let facts = facts.or_else(|| Some(serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
-  if v2 { drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns); }
+  drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
@@ -489,7 +481,8 @@ pub(crate) fn render_crate(
       rv.notes = reader_notes;
       if let Some(facts) = &mut rv.facts {
         let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
-        let texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        let mut texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        texts.share(&crate::svg_generator::svg_frontend::page_texts::on_one_spot(&rv.timeline_panel, &ctx.marks));
         if let Some(warning) = crate::account::notes::warning(&ctx.marks, &texts) {
           rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, warning.clone()).emit();
           rv.notes.push(warning);
@@ -497,7 +490,7 @@ pub(crate) fn render_crate(
         if std::env::var_os("RV_CLAIMS").is_some_and(|v| v == "1") { rv.claims = Some(texts.as_data(&ctx.marks)); }
         rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
         if crate::account::enabled() {
-          crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
+          crate::account::write(&rv.timeline_panel, &ctx.marks, &texts);
         }
         crate::facts::write_dump(facts);
       }

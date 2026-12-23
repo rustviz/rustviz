@@ -115,7 +115,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
         let mark = Mark { kind: MarkKind::Bracket, rows: Some((ModelRow(b.rows.0), ModelRow(b.rows.1))), ..mark.clone() };
         let rv = rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&State::PartialPrivilege { s: LineState::Full }).var_for(hash, name, &rs.rctx.column_ids).rows(place(b.rows.0), place(b.rows.1)).standing_for(Some(mark)));
         let (class, dash) = if b.dashed { ("staticref", " stroke-dasharray=\"3\"") } else { ("mutref", "") };
-        rails.push_str(&format!("        <path data-hash=\"{hash}\" class=\"{class} tooltip-trigger\" style=\"fill: transparent; stroke-width: 2px; pointer-events: all;\"{dash} d=\"M {} {} L {} {} V {} L {} {}\" data-tooltip-text=\"\"{rv}/>\n", p.0, p.1, q.0, q.1, r.1, s.0, s.1));
+        let d = format!("M {} {} L {} {} V {} L {} {}", p.0, p.1, q.0, q.1, r.1, s.0, s.1);
+        // (Inside it is the line it belongs to, with a text of its own.)
+        rails.push_str(&format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}><path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px;\"{dash} d=\"{d}\"/><path d=\"{d}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n"));
         rs.painted.brackets.extend([(p, q), (r, s)]);
     }
     rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {

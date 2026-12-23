@@ -371,7 +371,7 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
                     if !tags.is_empty() && tags.iter().all(|t| unplaced_tag(t)) {
                         let same = c.effect.is_some() && c.effect == fallback.effect;
                         c = *fallback;
-                        if crate::text_oracle::v2::enabled() && same && !stmt.is_empty() {
+                        if same && !stmt.is_empty() {
                             c.original_stmt = Some(stmt.clone());
                         }
                     }

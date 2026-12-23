@@ -7,14 +7,13 @@ failures by (check, signature). See README.md.
     progen.py gen --count N --seed S --out DIR     (just write programs)
     progen.py check DIR                             (checks on a dir of .rs)
 
-The checks are those of rustviz-lib/tests/drawing.rs, on the pages users
-get (V2 text): well-formed pages, ownership invariants, geometry, row
-plans, dots without a line, lanes against the cell table. They run on our
-files through RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and
-other plugin errors come back as "programs the plugin failed on".
-`--oracle` (on `run` and `check`) adds `corpus_oracle_holds`: rustc's
-borrow checker as ground truth for each variable's drawn state
-(rustviz-lib/tests/common/oracle.rs).
+The checks are those of rustviz-lib/tests/drawing.rs (well-formed pages,
+ownership invariants, geometry, dots without a line) and of pages.rs (a mark
+without a text, a line or a drop that its text contradicts, a name no source
+has), on the pages users get. They run on our files through
+RV_INVARIANTS_EXTRA / RV_INVARIANTS_ONLY; plugin panics and other plugin
+errors come back as "programs the plugin failed on". Whether the texts are
+true is asked by scripts/text_truth.py (rustc is the judge).
 """
 import argparse
 import concurrent.futures as cf
@@ -35,8 +34,6 @@ import gen  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 JOBS = int(os.environ.get("PROGEN_JOBS") or max(2, os.cpu_count() or 4))
-# `--oracle`: also run the rustc oracle (`corpus_oracle_holds`).
-ORACLE = False
 
 
 @functools.lru_cache(None)
@@ -74,7 +71,7 @@ def compiles(src, workdir):
 @functools.lru_cache(None)
 def test_binary(name="drawing"):
     """Build rustviz-lib's test binary `name` once; its path."""
-    exe = os.environ.get("PROGEN_TEST_BIN" if name == "drawing" else "PROGEN_ORACLE_BIN")
+    exe = os.environ.get("PROGEN_TEST_BIN" if name == "drawing" else "PROGEN_PAGES_BIN")
     if exe:
         return exe
     p = subprocess.run(["cargo", "test", "-p", "rustviz-lib", "--test", name, "--locked", "--no-run",
@@ -128,15 +125,8 @@ def signature(inv, what, types):
         return re.sub(r"`[^`]*`|\d+", "_", what)[:100]
     if inv == "invalid-state":
         return " ".join(sorted({norm_var(m.group("var"), types) for m in ID.finditer(what)}))
-    if inv.startswith("oracle-"):
-        # `s after L5 `...`: drawn <state> ("<tooltip>"); rustc: error[E0502]: ...` or
-        # `...; rustc reports no borrow conflict or move for ...`. The verdict is after the last "; rustc".
-        m = re.match(r"(\S+) after L\d+ .*?: drawn ([^(]+?) \(", what)
-        if not m:
-            return re.sub(r"`[^`]*`|\d+", "_", what)[:100]
-        verdict = what[what.rfind("; rustc"):]
-        code = re.match(r"; rustc: error\[(E\d+)\]", verdict)
-        return "%s %s / %s" % (norm_var(m.group(1), types), m.group(2), code.group(1) if code else "none")
+    if inv == "text-gap":
+        return re.sub(r"L\d+|\d+", "_", what)[:100]
     if inv == "outside-figure":
         m = re.search(r": (\w+) = ", what)
         return m.group(1) if m else ""
@@ -173,7 +163,7 @@ def unescape_debug(s):
 
 
 def parse_check_output(out, key=lambda n: n):
-    """{program: [(check, what)]} from `corpus_oracle_holds`'s output:
+    """{program: [(check, what)]} from the output of a check:
     its NEW paragraphs and its list of snippets the plugin failed on (a
     panic becomes ("crash", "file.rs:line: message"))."""
     found = defaultdict(list)
@@ -211,6 +201,16 @@ def read_findings(path):
             yield program, kind, message
 
 
+def read_page_findings(path):
+    """(program, check, mark and what is wrong) per row of a PAGES_FINDINGS
+    file. (A page that doesn't draw is in the drawing's list.)"""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            check, program, mark, what = line.rstrip("\n").split("\t")
+            if check != "page":
+                yield program, "text-" + check, (mark + ": " if mark else "") + what
+
+
 def run_checks(paths, exe, plugin_env, workdir):
     """Run the drawing checks on `paths` (.rs files in one directory).
     Returns {stem path: [(inv, what)]}; crashes and plugin errors appear
@@ -224,23 +224,21 @@ def run_checks(paths, exe, plugin_env, workdir):
     # the test names a file by its canonical path, without `.rs`
     copies = {os.path.join(d, os.path.basename(p))[:-3]: p[:-3] for p in paths}
     found = defaultdict(list)
-    rows = os.path.join(d, "findings.tsv")
     # (Any one test of drawing.rs runs all its checks and writes all rows.)
-    tests = [(exe, "drawing_invariants_hold_on_v2")] + ([(test_binary("corpus"), "corpus_oracle_holds")] if ORACLE else [])
-    for exe, test in tests:
+    tests = [(exe, "drawing_invariants_hold_on_v2", "DRAWING_FINDINGS", read_findings),
+             (test_binary("pages"), "every_page_as_a_reader_gets_it", "PAGES_FINDINGS", read_page_findings)]
+    for exe, test, var, read in tests:
+        rows = os.path.join(d, var.lower() + ".tsv")
         p = subprocess.run([exe, test, "--exact", "--nocapture", "--test-threads=1"],
-                           env=dict(env, RV_ORACLE="1", DRAWING_FINDINGS=rows), capture_output=True, text=True, cwd=REPO)
+                           env=dict(env, **{var: rows}), capture_output=True, text=True, cwd=REPO)
         out = p.stdout + p.stderr
         if "running 0 tests" in out:
             raise RuntimeError("%s isn't in %s (a stale PROGEN_TEST_BIN?)" % (test, exe))
         got = parse_check_output(out, lambda name: copies.get(name, name))
-        if test.startswith("drawing_"):
-            if not os.path.exists(rows):
-                raise RuntimeError("check run failed:\n" + out[-3000:])
-            for name, kind, what in read_findings(rows):
-                got.setdefault(copies.get(name, name), []).append((kind, what))
-        elif p.returncode != 0 and not got and "violations differ" not in out and "Snippets the plugin" not in out:
+        if not os.path.exists(rows):
             raise RuntimeError("check run failed:\n" + out[-3000:])
+        for name, kind, what in read(rows):
+            got.setdefault(copies.get(name, name), []).append((kind, what))
         for k, v in got.items():
             # a crash shows up in both tests' lists
             found[k].extend(x for x in v if x not in found[k])
@@ -554,12 +552,7 @@ def main():
     g.add_argument("--out", required=True)
     c = sub.add_parser("check")
     c.add_argument("dir")
-    for x in (r, c):
-        x.add_argument("--oracle", action="store_true",
-                       help="also check each drawn state against rustc (corpus_oracle_holds)")
     a = ap.parse_args()
-    global ORACLE
-    ORACLE = getattr(a, "oracle", False)
     {"run": cmd_run, "gen": cmd_gen, "check": cmd_check}[a.cmd](a)
 
 

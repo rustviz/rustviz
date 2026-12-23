@@ -85,7 +85,10 @@ impl<'tcx> Account<'_, 'tcx> {
         outer.retain(|s| !matches!(s, Step::Arm(a) if single(a)));
         steps = outer;
         if let Some(to) = to.filter(|_| at == self.body.terminator_loc(at.block)) {
-            if let Some(a) = self.facts.entered(at, Some(to)) { steps.push(Step::Arm(a)); }
+            // (Of `a && let Some(x) = b` each part can lead to the other arm: which one
+            // did, the edge says.)
+            let several = |a: &SourceArm| self.facts.switches.iter().filter(|s| s.branch == Some(a.branch) && s.arm == Some(a.index)).map(|s| s.edge.switch).collect::<std::collections::BTreeSet<_>>().len() > 1;
+            if let Some(a) = self.facts.entered(at, Some(to)).filter(|a| !several(a)) { steps.push(Step::Arm(a)); }
             else if matches!(self.body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { steps.push(Step::Test(at.block, to.block)); }
         }
         steps.sort_by_key(|s| self.test_span(*s).map(|s| s.source_callsite().lo()));
@@ -139,8 +142,10 @@ impl<'tcx> Account<'_, 'tcx> {
         let goes_on = |l: Location| { let s = self.body.source_info(l).span.source_callsite(); then.span.contains(s) || cond.span.contains(s) && s.lo() > l_end(self.tcx, chain) };
         fn l_end(tcx: TyCtxt<'_>, id: HirId) -> rustc_span::BytePos { tcx.hir_span(id).hi() }
         let mut at = to;
-        let mut matched = false;
-        for _ in 0..8 {
+        // (An edge into the body has matched, one into `else` hasn't.)
+        let arm = self.facts.entered(self.body.terminator_loc(b), Some(to.start_location())).filter(|a| a.branch == e.hir_id).map(|a| a.index == 0);
+        let mut matched = arm.unwrap_or(false);
+        for _ in 0..if arm.is_some() { 0 } else { 8 } {
             let end = self.body.terminator_loc(at);
             // (The bindings are part of the match.)
             if (0..=end.statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { matched = true; break; }
@@ -319,7 +324,7 @@ impl<'tcx> Account<'_, 'tcx> {
         // A variable exists only in the arm that declares it.
         let home = first.ev.place.as_ref().map(|p| self.declared_in(p.local)).unwrap_or_default();
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
-              .filter(|s| self.always(*s) || self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
+              .filter(|s| self.always(*s) || line == row && self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
         if events.iter().all(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { .. } | crate::facts::Fact::TempDrop { .. } | crate::facts::Fact::HoldEnd { .. }) && self.exhausted(e.ev)) { return self.loops_end(first.ev); }
         // (A guard on this row can still refuse the arm.)
         let guard = self.guard_before(first.ev, row);
@@ -406,6 +411,22 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// Where the ways into an arm meet, if several tests lead to it.
+    pub(super) fn ways_meet(&self, branch: u32, index: usize) -> Option<Location> {
+        let ins: Vec<Point> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == branch) && s.arm == Some(index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
+        if ins.len() < 2 { return None; }
+        let starts: Vec<Location> = ins.iter().filter_map(|p| p.1).map(|b| b.start_location()).collect();
+        // (Between a test and the arm, what the pattern had bound may be dropped.)
+        self.body.basic_blocks.reverse_postorder().iter().map(|b| b.start_location())
+            .filter(|b| starts.iter().all(|s| s == b || self.can_reach(*s, *b)))
+            .find(|b| starts.iter().all(|s| s == b || self.reaches_always(*s, &[(*b, None)])))
+    }
+    /// The last row of the innermost loop around this place.
+    pub(super) fn loop_closes(&self, at: Location) -> Option<usize> {
+        use crate::row_space::RowOf;
+        let id = self.body.location_to_hir_id(at);
+        std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n { Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => Some(self.tcx.end_row_of(e.span.source_callsite()).0), _ => None })
+    }
     /// This place is inside a loop whose last row is not below this one.
     pub(super) fn closed_by(&self, at: Location, row: usize) -> bool {
         use crate::row_space::RowOf;
@@ -552,7 +573,10 @@ impl<'tcx> Account<'_, 'tcx> {
     /// guards and `let … else`: without them the variable doesn't exist.
     pub(super) fn home(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
         let Some(id) = self.declared.get(&local) else { return vec![] };
-        crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().map(Step::Arm).collect()
+        // (A `let` inside a guard or a condition is there before the arm is chosen.)
+        let own = |a: &SourceArm| self.tcx.hir_parent_iter(*id).take_while(|(p, _)| *p != a.branch).any(|(_, n)| matches!(n, Node::LetStmt(_)));
+        let inside = crate::facts::enclosing_arms(self.tcx, *id, false);
+        crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().filter(|a| inside.contains(a) || !own(a)).map(Step::Arm).collect()
     }
     /// The variable exists on the ways to this point.
     pub(super) fn exists(&self, local: rustc_middle::mir::Local, at: Location, to: Option<Location>) -> bool {
@@ -693,6 +717,32 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(if below { format!("When the {} or {end} arm ran, ", front.join(", ")) } else { format!("In the {} and {end} arms, ", front.join(", ")) })
     }
 
+    /// On a line of a condition that goes on below, only its parts down to there
+    /// are decided: they say what way this is.
+    pub(super) fn so_far(&self, branch: HirId, index: usize, row: usize) -> Option<Option<String>> {
+        use crate::row_space::RowOf;
+        let Node::Expr(e) = self.tcx.hir_node(branch) else { return None };
+        let ExprKind::If(cond, ..) = e.kind else { return None };
+        let rows = |e: &rustc_hir::Expr<'_>| { let s = e.span.source_callsite(); (self.tcx.row_of(s).0, self.tcx.end_row_of(s).0) };
+        let (from, to) = rows(cond);
+        if row < from || row >= to { return None; }
+        let (mut parts, mut rest) = (vec![], cond.peel_drop_temps());
+        while let ExprKind::Binary(op, l, r) = rest.kind { if op.node != rustc_hir::BinOpKind::And { break; } parts.push(r); rest = l.peel_drop_temps(); }
+        parts.push(rest);
+        parts.reverse();
+        let done: Vec<_> = parts.into_iter().filter(|p| rows(p).1 <= row).collect();
+        let last = rows(done.last()?).1;
+        if let [one] = done[..] { if let ExprKind::Let(l) = one.kind {
+            let verb = if index == 0 { "matches" } else { "doesn’t match" };
+            return Some(Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
+                (Some(init), Some(pat)) if from == row => format!("When {init} {verb} {pat}, "),
+                (_, Some(pat)) => format!("When {pat} {verb} on L{}, ", self.line(from)?),
+                _ => format!("When the let on L{} {verb}, ", self.line(from)?),
+            }));
+        } }
+        let value = index == 0;
+        Some(Some(if from == last { format!("When the condition on L{} is {value}, ", self.line(from)?) } else { format!("When the condition on L{} to L{} is {value}, ", self.line(from)?, self.line(last)?) }))
+    }
     /// How the condition of an `if` is called without its words: "this
     /// condition", "the second condition"; and its lines, if it has several.
     fn which_condition(&self, s: Step, tested: usize, row: usize) -> (String, Option<(usize, usize)>) {
@@ -712,15 +762,37 @@ impl<'tcx> Account<'_, 'tcx> {
             None => ("this condition".into(), whole),
         }
     }
-    /// An `if` without `else` on the way that skips it: the row of its test.
-    pub(super) fn skipped_if(&self, ev: &Ev, row: usize) -> Option<usize> {
+    /// The arm's guard stands below this row: a line from the test on comes
+    /// to it only later.
+    pub(super) fn guard_below(&self, branch: u32, index: usize, row: usize) -> bool {
         use crate::row_space::RowOf;
-        let steps = self.steps_of(ev);
-        let a = steps.iter().rev().find_map(|s| match s { Step::Arm(a) => Some(*a), _ => None })?;
-        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
-        let ExprKind::If(_, _, None) = e.kind else { return None };
-        let tested = self.test_row(Step::Arm(a))?;
-        (a.index == 1 && tested < row && self.tcx.end_row_of(e.span.source_callsite()).0 == row).then_some(tested)
+        self.facts.switches.iter().filter_map(|s| s.branch).find(|b| b.local_id.as_u32() == branch).is_some_and(|b| matches!(self.tcx.hir_node(b), Node::Expr(e)
+            if matches!(e.kind, ExprKind::Match(_, arms, _) if arms.get(index).and_then(|a| a.guard).is_some_and(|g| self.tcx.row_of(g.span.source_callsite()).0 > row))))
+    }
+    /// The event is what a test further up decides, before any code of the
+    /// source runs on that way: the row of the test.
+    pub(super) fn decided_above(&self, ev: &Ev, row: usize) -> Option<usize> {
+        use crate::row_space::RowOf;
+        use rustc_middle::mir::StatementKind as S;
+        let mut at = Self::site(ev);
+        for _ in 0..20 {
+            let quiet = |s: &S<'_>| matches!(s, S::StorageLive(_) | S::StorageDead(_) | S::FakeRead(..) | S::PlaceMention(_) | S::Nop | S::AscribeUserType(..));
+            // (On the edge itself, or behind it before anything is done.)
+            let end = self.body.terminator_loc(at.block);
+            let on = at == end && matches!(self.body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. });
+            if !on && !self.body[at.block].statements.iter().take(at.statement_index + 1).all(|s| quiet(&s.kind)) { return None; }
+            if !on && at == end && !matches!(self.body[at.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }) { return None; }
+            let from = if on { at.block } else { let [p] = self.preds(at.block)[..] else { return None }; p };
+            match self.body[from].terminator().kind {
+                TerminatorKind::SwitchInt { .. } => {
+                    let tested = self.tcx.row_of(self.body[from].terminator().source_info.span.source_callsite()).0;
+                    return (tested < row).then_some(tested);
+                }
+                TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. } => at = self.body.terminator_loc(from),
+                _ => return None,
+            }
+        }
+        None
     }
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
         if span.from_expansion() { return None; }

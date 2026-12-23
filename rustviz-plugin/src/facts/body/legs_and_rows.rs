@@ -2066,7 +2066,6 @@ pub(super) fn collect_segment_and_boundary_points<'e, 'a, 'bwf, 'tcx>(
                 && arms.branch_spans.labeled.contains(&span)
                 && body.terminator_loc(from.block) == from
                 && matches!(body[from.block].terminator().kind, TerminatorKind::Goto { .. })
-                && crate::text_oracle::v2::enabled()
             {
                 Some(cx.r.line_hi(span))
             } else {

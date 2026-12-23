@@ -1,7 +1,7 @@
 //! What is left: marks at which something happens that the other files have
 //! no sentence for, told in the plainest one, and pieces of a line without a
 //! point of their own, which say what the piece before or after them says.
-use super::claim::{By, Claim, Drops, How, Name, Names, Next, Sentence, Sure, Text, Then};
+use super::claim::{By, Claim, Drops, Either, How, Limits, Name, Names, Next, Sentence, Sure, Text, Then, While};
 use super::ways::Case;
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
@@ -29,25 +29,66 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if found.is_empty() { break; }
         for (n, t) in found { texts[n] = t; }
     }
-    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| line(m) && t.is_empty()) {
-        let (Some(a), Some(c), Some(state)) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state) else { continue };
-        if let Some(claim) = c.places.first().and_then(|p| a.as_drawn(p, a.told(c), state.shows)) { *text = vec![claim.into()]; }
+    // The piece is drawn in one state. A text that says another one was read at
+    // the wrong point (behind the dot the piece ends at, or in another arm).
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| line(m)) {
+        let (Some(a), Some(c), Some(state), Some((row, end))) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state, m.rows) else { continue };
+        if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
+        if !text.is_empty() && !contradicts(text, state.shows) { continue; }
+        let Some(p) = c.places.first() else { continue };
+        let own = m.path.from.iter().chain(&m.path.on).chain(&m.path.to).filter_map(|cut| {
+            let claims = a.state(None, p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
+            Some(claims.into_iter().map(Sentence::from).collect::<Text>())
+        }).find(|t| !t.is_empty() && says_state(t) && !contradicts(t, state.shows));
+        if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows)).filter(|t| !t.is_empty())) { *text = t; }
+    }
+}
+
+fn has(text: &Text, is: fn(&Claim) -> bool) -> bool { text.iter().any(|s| is(&s.claim)) }
+fn lent(c: &Claim) -> bool { matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. }) }
+fn no_use(c: &Claim) -> bool { matches!(c, Claim::Restricted { limits: Limits::NoUse { .. }, .. }) }
+fn free(c: &Claim) -> bool { matches!(c, Claim::CanChange { .. } | Claim::NotMut { .. } | Claim::OnlyReads { .. }) }
+fn gone(c: &Claim) -> bool {
+    matches!(c, Claim::MovedOut { .. } | Claim::CantUse { .. } | Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::Barred { .. } | Claim::GivenBack { .. } | Claim::NotInScope { .. })
+}
+/// It speaks of the value, not of the path or of a temporary.
+fn says_state(text: &Text) -> bool { has(text, |c| lent(c) || free(c) || gone(c) || matches!(c, Claim::Holds { .. } | Claim::HoldsBorrowing { .. } | Claim::IsReference { .. } | Claim::IsBorrowing { .. } | Claim::Is { .. } | Claim::PartsMovedOut { .. } | Claim::NotUsedAnyMore { .. })) }
+
+/// The text says another state than the piece shows. (The same question as in
+/// rustviz-lib/tests/pages.rs, which asks it of the finished page.)
+fn contradicts(text: &Text, shows: Shows) -> bool {
+    if !has(text, |c| lent(c) || free(c) || gone(c)) { return false; }
+    let is_free = has(text, free) && !has(text, lent);
+    match shows {
+        Shows::Lent => is_free,
+        Shows::ReadOnly => is_free || has(text, no_use),
+        Shows::All => has(text, gone) || has(text, no_use),
+        Shows::NoValue | Shows::Refused | Shows::CountedGone => is_free && !has(text, gone),
+        _ => false,
     }
 }
 
 impl Account<'_, '_> {
     /// What the piece itself shows.
-    fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Option<Claim> {
+    fn as_drawn(&self, p: &PlaceId, name: &str, shows: Shows) -> Text {
         let what = self.column_as(p, name);
         let lent = |how| Claim::Borrowed { what: vec![what.clone()], how, sure: Sure::Is, by: Names::All(vec![]), more: vec![], reads: false };
-        Some(match shows {
-            Shows::All => Claim::Holds { what, owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") },
-            Shows::ReadOnly => lent(How::Shared),
-            Shows::Lent => lent(How::Mutable),
-            Shows::Refused => Claim::CantUse { what, until_new: false },
-            Shows::CountedGone => Claim::DeadCodeCounts { what },
-            _ => return None,
-        })
+        let claims = match shows {
+            Shows::All => {
+                let holds = Claim::Holds { what: what.clone(), owns: self.needs_drop(p), noun: self.noun(p).filter(|n| n != "value") };
+                let behind = p.projection.contains(&crate::facts::EndProjection::Deref);
+                let mutable = self.body.local_decls[p.local].mutability.is_mut();
+                let can = (!behind && self.facts.bindings.locals.contains_key(&p.local)).then(|| if mutable { Claim::CanChange { through: None } } else { Claim::NotMut { what: self.column_as(&PlaceId::local(p.local), name.split('.').next().unwrap_or(name)), cell: self.cell(p) } });
+                std::iter::once(holds).chain(can).collect()
+            }
+            Shows::ReadOnly => vec![lent(How::Shared), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::Read { what: None, copy: self.is_copy(p) }, either: Either::No }],
+            Shows::Lent => vec![lent(How::Mutable), Claim::Restricted { what: what.clone(), during: While::Open, limits: Limits::NoUse { what: None }, either: Either::No }],
+            Shows::NoValue => vec![Claim::NoValue { what, yet: false }],
+            Shows::Refused => vec![Claim::CantUse { what, until_new: false }],
+            Shows::CountedGone => vec![Claim::DeadCodeCounts { what }],
+            _ => vec![],
+        };
+        claims.into_iter().map(Sentence::from).collect()
     }
 
     fn in_short(&self, m: &Mark, row: usize) -> Text {

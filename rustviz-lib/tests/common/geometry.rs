@@ -603,24 +603,6 @@ impl Geo {
         identity == selector || self.labels.get(identity).is_some_and(|label| label == selector)
     }
 
-    /// Centre-line endpoints and code-panel arm rows, in drawing order.
-    pub fn branch_segments<'a>(&'a self, var: &'a str) -> impl Iterator<Item = (Pt, Pt, Option<&'a str>)> + 'a {
-        self.segs.iter().filter(move |s| !s.main && self.selected_label(&s.var, var))
-            .map(|s| (s.a, s.b, s.arm_rows.as_deref()))
-    }
-
-    /// Centre-line endpoints of branch (lane) segments in the given state.
-    pub fn branch_segments_in<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
-        self.segs.iter().filter(move |s| !s.main && self.selected_label(&s.var, var) && s.state == state)
-            .map(|s| (s.a, s.b))
-    }
-
-    /// Centre-line endpoints of main column segments in the given state.
-    pub fn main_segments<'a>(&'a self, var: &'a str, state: &'a str) -> impl Iterator<Item = (Pt, Pt)> + 'a {
-        self.segs.iter().filter(move |s| s.main && self.selected_label(&s.var, var) && s.state == state)
-            .map(|s| (s.a, s.b))
-    }
-
     /// Whether a drawn path runs down a column from one of its dots on
     /// line `from` to one on line `to`: strokes that touch end to end, the
     /// grey ones that pass another arm's rows included. A gap ends the path.
@@ -687,29 +669,6 @@ impl Geo {
         false
     }
 
-    /// How many arrows go below both of their ends: those `arrow-past-later-row`
-    /// has something to say about.
-    pub fn dipping_arrows(&self) -> usize {
-        self.arrows.iter().filter(|a| a.dip().is_some()).count()
-    }
-
-    /// Check that the shaft starts at the source dot and the head reaches
-    /// the target dot. Both are set back a few pixels from the dot centres.
-    pub fn arrow_connects(
-        &self,
-        var: &str,
-        to: &str,
-        line: &str,
-        (from, target): (Pt, Pt),
-        matches_tip: impl Fn(&str) -> bool,
-    ) -> bool {
-        self.arrows.iter().any(|a| {
-            self.selected_label(&a.var, var) && self.selected_label(&a.to, to) && a.line == line && matches_tip(&a.tip)
-                && a.pieces.first().is_some_and(|&(start, _)| len(start, from) <= ARROW_REACH)
-                && a.head.is_some_and(|head| len(head, target) <= ARROW_REACH)
-        })
-    }
-
     fn endpoint_dots(&self, a: &Arrow) -> Option<(&Dot, &Dot)> {
         let dot = |var: &str, point| self.dots.iter()
             .find(|d| d.var == var && d.line == a.line && len((d.x, d.y), point) <= ARROW_REACH);
@@ -752,38 +711,6 @@ impl Geo {
         })
     }
 
-    /// On a displaced track, a hop leaves a gap in the straight shaft where
-    /// the branch leg crosses. Derive the intersection from the drawn leg.
-    /// (D81.3: the return may end on an arm's port below its source row,
-    /// where borrowck ends the loan; it never ends above it.)
-    pub fn return_clears_off_row_legs(&self, var: &str, to: &str, line: &str, branch: &str) -> bool {
-        self.arrows.iter().any(|a| {
-            if !self.selected_label(&a.var, var) || !self.selected_label(&a.to, to) || a.line != line || a.event != "static_die" { return false }
-            let Some((source, target)) = self.endpoint_dots(a) else { return false };
-            if target.y < source.y { return false }
-            let mut legs = self.segs.iter().filter(|s| !s.main && self.selected_label(&s.var, branch)).peekable();
-            legs.peek().is_some() && legs.all(|s| a.pieces.iter().all(|&(p, q)| {
-                if p.1 == source.y || p.1 != q.1 || s.a.1 == s.b.1 { return true }
-                let t = (p.1 - s.a.1) / (s.b.1 - s.a.1);
-                let x = s.a.0 + t * (s.b.0 - s.a.0);
-                !(0.0..=1.0).contains(&t) || x < p.0.min(q.0) || x > p.0.max(q.0)
-            }))
-        })
-    }
-
-    /// Keep every route between the columns it connects, with room for a
-    /// short head approach from the far side.
-    pub fn arrows_stay_between_columns(&self, from: &str, to: &str, line: &str, jog: f64) -> bool {
-        let mut arrows = self.arrows.iter().filter(|a| self.selected_label(&a.var, from) && self.selected_label(&a.to, to) && a.line == line).peekable();
-        arrows.peek().is_some() && arrows.all(|a| {
-            let Some((source, target)) = self.endpoint_dots(a) else { return false };
-            let span = (source.x.min(target.x) - jog)..=(source.x.max(target.x) + jog);
-            a.pieces.iter().flat_map(|&(p, q)| [p, q])
-                .chain(a.tri.iter().copied())
-                .chain(a.hops.iter().flat_map(|hop| [hop.chord.0, hop.chord.1]))
-                .all(|(x, _)| span.contains(&x))
-        })
-    }
 }
 
 #[derive(Default)]

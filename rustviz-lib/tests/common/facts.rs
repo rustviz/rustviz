@@ -215,7 +215,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Drops(x) => match s.kind {
             "OutOfScope" => s.variant("drops") != "Nothing" && (s.has("what", x) || s.has("drops", x)),
             "Moves" => s.has("what", x) && matches!(s.variant("to"), "Drop" | "DropHere"),
-            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Rest")) && about(i, x),
+            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Rest" | "Value")) && about(i, x),
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
             "GetsAsPart" => s.of["new"] == true && s.has("what", x),

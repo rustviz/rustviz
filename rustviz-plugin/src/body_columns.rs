@@ -340,7 +340,7 @@ impl<'tcx> DeclOrderCollector<'_, 'tcx> {
 
 impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
     fn visit_local(&mut self, local: &'tcx LetStmt<'tcx>) {
-        if local.span.from_expansion() && !(crate::text_oracle::v2::enabled() && matches!(local.source,hir::LocalSource::AsyncFn)) {
+        if local.span.from_expansion() && !(matches!(local.source,hir::LocalSource::AsyncFn)) {
             return;
         }
         if matches!(local.source, hir::LocalSource::AssignDesugar) {
@@ -1059,7 +1059,7 @@ fn register_local_column<'tcx>(
     idx.hash_to_name.insert(hash, name.to_owned());
     idx.by_local.insert(local, (hash, name.to_owned()));
 
-    if event_fields() && ty.is_ref() {
+    if ty.is_ref() {
         borrowed_fields(tcx,mir_body.typing_env(tcx),facts,fn_start,PlaceId::local(local),name,ty,hash,rap_hash_num,drawing);
     }
     // Register struct/tuple/partial-box members recursively.
@@ -1099,10 +1099,6 @@ fn register_local_column<'tcx>(
     }
 
     hash
-}
-
-pub(crate) fn event_fields() -> bool {
-    crate::text_oracle::v2::enabled()
 }
 
 // A separately named field is useful when its access diverges from
@@ -1602,52 +1598,7 @@ pub(crate) fn finish_body<'tcx>(
         line: fn_start_line,
     };
 
-    if event_fields(){
-        filter_members(tcx,mir_body,facts,single_body,idx,drawing);
-    }
-
-    // 0. If a `// rustviz: skip` variable participates in an arrow with a
-    //    non-skipped column (e.g. `let n = 5; // rustviz: skip` followed by
-    //    `match n { x => ... }`), register its column so the arrow draws while
-    //    keeping it in `idx.skip_raps` (unhighlighted in the code panel).
-    if !crate::text_oracle::v2::enabled() && !idx.skipped_locals.is_empty() {
-        let shadow_info = bindings.binding_names(&tcx, owner_id);
-        let skipped_list = idx.skipped_locals.clone();
-        for (local, col_name, is_mut) in skipped_list {
-            let referenced = single_body.model.arrows.iter().any(|a| match a {
-                Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => {
-                    (from.place().is_some_and(|p| p.local == local)
-                        && to.place().is_some_and(|p| idx.by_local.contains_key(&p.local)))
-                        || (to.place().is_some_and(|p| p.local == local)
-                            && from.place().is_some_and(|p| idx.by_local.contains_key(&p.local)))
-                }
-                Arrow::Borrow { lender, holder, .. } => {
-                    (lender.place().is_some_and(|p| p.local == local)
-                        && holder.place().is_some_and(|p| idx.by_local.contains_key(&p.local)))
-                        || (holder.place().is_some_and(|p| p.local == local)
-                            && lender.place().is_some_and(|p| idx.by_local.contains_key(&p.local)))
-                }
-                _ => false,
-            });
-            if referenced && !idx.by_local.contains_key(&local) {
-                register_local_column(
-                    tcx,
-                    mir_body,
-                    facts,
-                    owner_id,
-                    fn_start,
-                    &shadow_info.notes,
-                    local,
-                    &col_name,
-                    is_mut,
-                    true,
-                    rap_hash_num,
-                    drawing,
-                    idx,
-                );
-            }
-        }
-    }
+    filter_members(tcx,mir_body,facts,single_body,idx,drawing);
 
     // 1. Register temporary columns ONLY for temporaries that need drop and are:
     //    (a) lifetime-extended (`let r = &make();`),
@@ -1734,8 +1685,7 @@ pub(crate) fn finish_body<'tcx>(
                         && block.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::ForLoop))
                 }
             };
-            let own_drop = crate::text_oracle::v2::enabled()
-                && dropped_temps.contains(&place)
+            let own_drop = dropped_temps.contains(&place)
                 && ti.needs_drop
                 && (ti.macro_output || lowered_result() || ti.expression.is_some_and(|e|!tcx.hir_span(e).from_expansion()))
                 && single_body.model.drop_records.iter().any(|d|d.temporary && d.place==place
@@ -1817,7 +1767,7 @@ fn register_hir_call_hashes<'tcx>(
             if matches!(expr.kind, ExprKind::Closure(..)) {
                 return;
             }
-            if expr.span.from_expansion() && crate::text_oracle::v2::enabled() {
+            if expr.span.from_expansion() {
                 if let Some(name)=crate::facts::syntax_notes::user_macro_name(expr.span) {
                     self.drawing.get_or_alloc_fn_hash(fn_key(&name), self.rap_hash_num);
                 }
@@ -2772,28 +2722,6 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
 
     impl<'tcx> Visitor<'tcx> for Checker<'tcx> {
         fn visit_stmt(&mut self, stmt: &'tcx Stmt<'tcx>) {
-            if !crate::text_oracle::v2::enabled() && stmt.span.from_expansion() {
-                let data = stmt.span.ctxt().outer_expn_data();
-                if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
-                    && data.macro_def_id.is_some_and(|d| d.is_local())
-                {
-                    let init_expr = match stmt.kind {
-                        StmtKind::Let(l) => l.init,
-                        StmtKind::Expr(e) | StmtKind::Semi(e) => Some(e),
-                        StmtKind::Item(_) => None,
-                    };
-                    if let Some(e) = init_expr {
-                        if let Some((line, var)) = first_user_local_use(self.tcx, e) {
-                            let name =
-                                user_macro_name(stmt.span).unwrap_or_else(|| "a macro!".to_owned());
-                            crate::refuse(format!(
-                                "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
-                                var, line, name
-                            ));
-                        }
-                    }
-                }
-            }
             intravisit::walk_stmt(self, stmt);
         }
 
@@ -2811,7 +2739,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                 // V2 draws a user macro's uses of a variable, but a closure or
                 // `async` block the macro itself makes has no line of its own,
                 // so what its body does with the variable would go unsaid.
-                if let Some(name) = user_macro_name(expr.span).filter(|_| crate::text_oracle::v2::enabled()) {
+                if let Some(name) = user_macro_name(expr.span) {
                     let captured = self.tcx.upvars_mentioned(closure.def_id).into_iter().flatten()
                         .map(|(id, _)| *id).find(|id| !self.tcx.hir_span(*id).from_expansion());
                     if let Some(id) = captured {
@@ -2822,20 +2750,6 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
                     }
                 }
                 return;
-            }
-            if !crate::text_oracle::v2::enabled() && expr.span.from_expansion() {
-                let data = expr.span.ctxt().outer_expn_data();
-                if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
-                    && data.macro_def_id.is_some_and(|d| d.is_local())
-                {
-                    if let Some((line, var)) = first_user_local_use(self.tcx, expr) {
-                        let name = user_macro_name(expr.span).unwrap_or_else(|| "a macro!".to_owned());
-                        crate::refuse(format!(
-                            "user-defined macros that use a variable (`{}`, line {}) aren't supported yet (the use inside `{}` isn't visualized)",
-                            var, line, name
-                        ));
-                    }
-                }
             }
             match expr.kind {
                 ExprKind::Loop(..) => {

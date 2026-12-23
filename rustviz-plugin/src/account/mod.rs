@@ -34,6 +34,7 @@ mod place;
 mod points;
 mod rest;
 mod say;
+mod shared;
 mod ways;
 pub(crate) use page::write;
 pub(crate) use page::{texts, Texts};

@@ -88,7 +88,7 @@ impl Account<'_, '_> {
         let row = m.rows?.0.0;
         let given = (1..=self.body.arg_count).contains(&p.local.as_usize());
         if m.without.contains(&Without::ParameterArrives) && given && !p.projection.is_empty() {
-            return Some(vec![Claim::CameWith { what: self.column_as(p, self.told(column)), whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) }.into()]);
+            return Some(vec![Claim::CameWith { caller: self.caller(), what: self.column_as(p, self.told(column)), whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) }.into()]);
         }
         if m.without.contains(&Without::ScopeEnds) && !self.needs_drop(p) {
             let what = self.column_as(p, self.told(column));

@@ -88,8 +88,7 @@ fn join<'a>(
 }
 
 pub(super) fn trunk(strokes: &[PendingStroke], dots: &[(u64, i64, i64, usize)]) -> Vec<HollowEnds> {
-    if !crate::text_oracle::v2::enabled()
-        || !strokes
+    if !strokes
             .iter()
             .any(|s| matches!(s,PendingStroke::Line(l) if l.is_jump))
     {
@@ -119,7 +118,6 @@ pub(super) fn trunk(strokes: &[PendingStroke], dots: &[(u64, i64, i64, usize)]) 
 pub(super) fn arm(arm: &PendingArm, dots: &[(u64, i64, i64, usize)]) -> Vec<HollowEnds> {
     let connector = |s: &PendingArmSeg| s.seg.paint_only && s.seg.provenance.is_none();
     if arm.decorative
-        || !crate::text_oracle::v2::enabled()
         || !arm.segments.iter().any(|s| s.is_jump || connector(s))
     {
         return Vec::new();
@@ -152,9 +150,6 @@ pub(super) fn bridges(
     dots: &[(u64, i64, i64, usize)],
 ) -> BTreeMap<usize, Vec<(usize, HollowEnds)>> {
     let mut out = BTreeMap::new();
-    if !crate::text_oracle::v2::enabled() {
-        return out;
-    }
     for (i, item) in strokes.iter().enumerate() {
         let PendingStroke::Arm(arm) = item else {
             continue;

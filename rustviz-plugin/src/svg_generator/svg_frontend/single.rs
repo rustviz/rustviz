@@ -1367,7 +1367,6 @@ fn guard_arm_info<'tcx>(
                 && !matches!(body.basic_blocks[succ].terminator().kind, TerminatorKind::Unreachable)
         }).collect()
     };
-    let v2 = crate::text_oracle::v2::enabled();
     let mut bypassed_arms: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
     for ((branch_key, arm_idx), (branch_hir, gblocks)) in &guard_blocks {
         let mut past: BTreeSet<BasicBlock> = BTreeSet::new();
@@ -1380,7 +1379,7 @@ fn guard_arm_info<'tcx>(
             .map(|s| s.edge.switch.block)
             .filter(|bb| !gblocks.contains(bb) && !any_guard_switch.contains(bb))
             // (A test that only a failed guard leads to is no way past it.)
-            .filter(|bb| !v2 || past.contains(bb))
+            .filter(|bb| past.contains(bb))
             .collect();
         if switch_blocks.is_empty() { continue; }
         // Blocks reachable from this match's pattern switches without entering `gblocks`.
@@ -1410,7 +1409,7 @@ fn guard_arm_info<'tcx>(
         if let rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), span, .. }) = tcx.hir_node(*branch_hir) {
             let entry = |a: usize| facts.switches.iter().any(|s| s.branch == Some(*branch_hir) && s.arm == Some(a));
             let last = arms.len() - 1;
-            if v2 && last != *arm_idx && !entry(last) {
+            if last != *arm_idx && !entry(last) {
                 let entries: BTreeSet<BasicBlock> = facts.switches.iter()
                     .filter(|s| s.branch == Some(*branch_hir) && s.arm.is_some())
                     .map(|s| s.edge.successor).collect();
@@ -1457,7 +1456,7 @@ fn guard_arm_info<'tcx>(
         // scope bookkeeping, `StorageDead`s, the guard's false edge carries
         // with the body's span too.)
         // (`=> format!(..)`: the arm's body is the macro's call as written.)
-        let body_span = if v2 { arm.body.span.source_callsite() } else { arm.body.span };
+        let body_span = arm.body.span.source_callsite();
         let in_body = |span: rustc_span::Span| { let span = span.source_callsite(); !span.is_dummy() && body_span.contains(span) };
         let own: BTreeSet<BasicBlock> = body.basic_blocks.iter_enumerated()
             .filter(|(_, data)| !data.is_cleanup)
@@ -1503,38 +1502,36 @@ fn guard_arm_info<'tcx>(
     // from entry reaches one such copy. Least fixed point: successors
     // in cycles without a proven cut give no positive evidence.
     let mut forced = BTreeSet::new();
-    if crate::text_oracle::v2::enabled() {
-        let mut calls = BTreeMap::<_, BTreeSet<Location>>::new();
-        for (&loc, arm) in &guard_arm {
-            let block = &body.basic_blocks[loc.block];
-            if loc.statement_index != block.statements.len()
-                || !matches!(block.terminator().kind, TerminatorKind::Call { .. })
-            {
-                continue;
-            }
-            let span = body.source_info(loc).span;
-            if !span.is_dummy() && !span.from_expansion() {
-                calls.entry((*arm, span.lo(), span.hi())).or_default().insert(loc);
-            }
+    let mut calls = BTreeMap::<_, BTreeSet<Location>>::new();
+    for (&loc, arm) in &guard_arm {
+        let block = &body.basic_blocks[loc.block];
+        if loc.statement_index != block.statements.len()
+            || !matches!(block.terminator().kind, TerminatorKind::Call { .. })
+        {
+            continue;
         }
-        for sites in calls.values().filter(|s| s.len() > 1) {
-            let mut covers: BTreeSet<_> = sites.iter().map(|s| s.block).collect();
-            loop {
-                let prior = covers.len();
-                for bb in body.basic_blocks.indices().rev() {
-                    if covers.contains(&bb) || body.basic_blocks[bb].is_cleanup {
-                        continue;
-                    }
-                    let next = real_succs(bb);
-                    if !next.is_empty() && next.iter().all(|b| covers.contains(b)) {
-                        covers.insert(bb);
-                    }
+        let span = body.source_info(loc).span;
+        if !span.is_dummy() && !span.from_expansion() {
+            calls.entry((*arm, span.lo(), span.hi())).or_default().insert(loc);
+        }
+    }
+    for sites in calls.values().filter(|s| s.len() > 1) {
+        let mut covers: BTreeSet<_> = sites.iter().map(|s| s.block).collect();
+        loop {
+            let prior = covers.len();
+            for bb in body.basic_blocks.indices().rev() {
+                if covers.contains(&bb) || body.basic_blocks[bb].is_cleanup {
+                    continue;
                 }
-                if covers.len() == prior { break; }
+                let next = real_succs(bb);
+                if !next.is_empty() && next.iter().all(|b| covers.contains(b)) {
+                    covers.insert(bb);
+                }
             }
-            if covers.contains(&rustc_middle::mir::START_BLOCK) {
-                forced.extend(sites.iter().copied());
-            }
+            if covers.len() == prior { break; }
+        }
+        if covers.contains(&rustc_middle::mir::START_BLOCK) {
+            forced.extend(sites.iter().copied());
         }
     }
     (guard_arm, bypassed_arms, false_blocks, forced)
@@ -2070,9 +2067,7 @@ pub(crate) fn single_body<'tcx>(
         
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         
-        named_shared_returns:if crate::text_oracle::v2::enabled(){
-            crate::facts::semantics::named_shared_returns(tcx,body)
-        }else{BTreeSet::new()},
+        named_shared_returns: crate::facts::semantics::named_shared_returns(tcx,body),
         
         
         
@@ -3576,14 +3571,12 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     let to_sites = receipt.map_or_else(|| sites_at(to, &destination_at, false), |id| vec![vec![id]]);
     let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
     let mut identity = id.identity(body);
-    if crate::text_oracle::v2::enabled() {
-        // Keep every producer occurrence through folding. A title, event
-        // label or source line cannot identify an operand.
-        let records = recs.iter().filter_map(|r| model.arrow_records.iter()
-            .position(|other| std::ptr::eq(*r, other)))
-            .map(|i| format!("{body}:{i}")).collect::<Vec<_>>().join(" ");
-        identity.also("v2", records);
-    }
+    // Keep every producer occurrence through folding. A title, event
+    // label or source line cannot identify an operand.
+    let records = recs.iter().filter_map(|r| model.arrow_records.iter()
+        .position(|other| std::ptr::eq(*r, other)))
+        .map(|i| format!("{body}:{i}")).collect::<Vec<_>>().join(" ");
+    identity.also("v2", records);
     identity.from = first(&from_sites).into_iter().map(|s| (body, s)).collect();
     identity.to = first(&to_sites).into_iter().map(|s| (body, s)).collect();
     (identity, from_sites, to_sites)

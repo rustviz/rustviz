@@ -1024,24 +1024,22 @@ fn compute_column_layout<'a>(
         _=>None,
     };
     let mut borrowed_parents=BTreeSet::new();
-    if crate::body_columns::event_fields(){
-        for hashes in by_fn.values_mut(){
-            let mut children=BTreeMap::<u64,Vec<u64>>::new();
+    for hashes in by_fn.values_mut(){
+        let mut children=BTreeMap::<u64,Vec<u64>>::new();
+        for &h in hashes.iter(){
+            if let Some(parent)=via(&h).filter(|p|hashes.contains(p)){
+                children.entry(parent).or_default().push(h);
+                borrowed_parents.insert(parent);
+            }
+        }
+        if !children.is_empty(){
+            let mut ordered=Vec::with_capacity(hashes.len());
             for &h in hashes.iter(){
-                if let Some(parent)=via(&h).filter(|p|hashes.contains(p)){
-                    children.entry(parent).or_default().push(h);
-                    borrowed_parents.insert(parent);
-                }
+                if via(&h).is_some_and(|p|borrowed_parents.contains(&p)){continue}
+                ordered.push(h);
+                if let Some(fields)=children.get(&h){ordered.extend(fields)}
             }
-            if !children.is_empty(){
-                let mut ordered=Vec::with_capacity(hashes.len());
-                for &h in hashes.iter(){
-                    if via(&h).is_some_and(|p|borrowed_parents.contains(&p)){continue}
-                    ordered.push(h);
-                    if let Some(fields)=children.get(&h){ordered.extend(fields)}
-                }
-                *hashes=ordered;
-            }
+            *hashes=ordered;
         }
     }
     // If two functions share a source row, the next header is
@@ -1182,13 +1180,11 @@ fn compute_column_layout<'a>(
             structs_info.structs.push((owner, owner_x, last_x, owner_half, last_half));
         }
         max_x = cmp::max(max_x, x);
-        if crate::text_oracle::v2::enabled() {
-            for body in bodies.iter().filter(|b| b.closing_line > b.fn_line &&
-                hashes.iter().any(|h| starts.get(h).is_some_and(|start| start.body == b.function.body))) {
-                let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
-                let prior = boundary.entry(body.closing_line).or_default();
-                *prior = (*prior).max(edge + LABEL_GAP);
-            }
+        for body in bodies.iter().filter(|b| b.closing_line > b.fn_line &&
+            hashes.iter().any(|h| starts.get(h).is_some_and(|start| start.body == b.function.body))) {
+            let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
+            let prior = boundary.entry(body.closing_line).or_default();
+            *prior = (*prior).max(edge + LABEL_GAP);
         }
     }
 
@@ -1306,9 +1302,6 @@ fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64, arrows: &Ar
 /// and its italic f together if a branch shoulder runs through the f.
 /// The cap, stem and foot are offset from the text's baseline origin.
 fn clear_logo(dots: &DotLayer, x: i64, y: i64, right: bool, inward: i64) -> i64 {
-    if !crate::text_oracle::v2::enabled() {
-        return 0;
-    }
     let y = y as f64;
     let near = |&((a, b), (c, d)): &Piece| {
         b.min(d) < y + 9.0 && b.max(d) > y - 19.0
@@ -2646,7 +2639,7 @@ fn render_generic_arrow(
             // to a call and returning. The head extends ten units inwards
             // from the routed end. Keep its base off both hollow sides of
             // that bypass. The call icon must still fit at the new origin.
-            let ext = if crate::text_oracle::v2::enabled() && !flip
+            let ext = if !flip
                 && matches!(arrow, GivenArrow::Move { .. }) && origin >= 6
                 && dots.branch_cols.iter().any(|&((x, top), (u, end))| {
                     let base = (cx - 5 - arrow_length - ext) as f64 + head_offset;
@@ -3368,50 +3361,48 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
         // (the segment immediately preceding the endpoint
         // in the polyline traversal, both for 2-point lines
         // and for the kinked trapezoid form) to coord[0].
-        {
-            let ex = data.coordinates[0].0;
-            let ey = data.coordinates[0].1;
-            let dx = ex - data.coordinates[1].0;
-            let dy = ey - data.coordinates[1].1;
-            let len = (dx * dx + dy * dy).sqrt();
-            let (cos, sin) = if len > 0.0 { (dx / len, dy / len) } else { (1.0, 0.0) };
-            // V1 / V3 are the two base corners (perpendicular
-            // ±6 from the endpoint), V2 is the tip 12.75 along
-            // the line direction beyond the endpoint.
-            let v1 = (ex + 6.0 * sin, ey - 6.0 * cos);
-            let v2 = (ex + 12.75 * cos, ey + 12.75 * sin);
-            let v3 = (ex - 6.0 * sin, ey + 6.0 * cos);
-            data.head_points = format!(
-                "{},{} {},{} {},{}",
-                v1.0, v1.1, v2.0, v2.1, v3.0, v3.1
-            );
-            // A track off its dots' row hops the dots on it (#1344), the
-            // way an arrow level on its row does (`render_hopping_arrow`).
-            let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
-            let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, &dots.positions, &dots.raised_icons) };
-            if let Some((d, pieces, arcs, n)) = hops {
-                dots.lanes.capture(Drawn {
-                    key: data.key,  effect: String::new(),   
-                    
-                    pieces, tri: vec![v1, v2, v3], logo: None, arcs, 
-                }, arrows);
-                let rendered = format!(
-                    "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
-                        \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
-                        \x20           <polygon points=\"{head}\" class=\"arrow-head\"/>\n\
-                        \x20       </g>\n",
-                    title = super::statement::serialize_plain(&data.title), rv = data.rv, d = d, head = data.head_points,
-                );
-                file_arrow(rendered, from, output, resource_owners_layout);
-                return;
-            }
+        let ex = data.coordinates[0].0;
+        let ey = data.coordinates[0].1;
+        let dx = ex - data.coordinates[1].0;
+        let dy = ey - data.coordinates[1].1;
+        let len = (dx * dx + dy * dy).sqrt();
+        let (cos, sin) = if len > 0.0 { (dx / len, dy / len) } else { (1.0, 0.0) };
+        // V1 / V3 are the two base corners (perpendicular
+        // ±6 from the endpoint), V2 is the tip 12.75 along
+        // the line direction beyond the endpoint.
+        let v1 = (ex + 6.0 * sin, ey - 6.0 * cos);
+        let v2 = (ex + 12.75 * cos, ey + 12.75 * sin);
+        let v3 = (ex - 6.0 * sin, ey + 6.0 * cos);
+        data.head_points = format!(
+            "{},{} {},{} {},{}",
+            v1.0, v1.1, v2.0, v2.1, v3.0, v3.1
+        );
+        // A track off its dots' row hops the dots on it (#1344), the
+        // way an arrow level on its row does (`render_hopping_arrow`).
+        let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
+        let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, &dots.positions, &dots.raised_icons) };
+        if let Some((d, pieces, arcs, n)) = hops {
             dots.lanes.capture(Drawn {
                 key: data.key,  effect: String::new(),   
-                
-                pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
-                tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), 
+
+                pieces, tri: vec![v1, v2, v3], logo: None, arcs, 
             }, arrows);
+            let rendered = format!(
+                "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
+                    \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
+                    \x20           <polygon points=\"{head}\" class=\"arrow-head\"/>\n\
+                    \x20       </g>\n",
+                title = super::statement::serialize_plain(&data.title), rv = data.rv, d = d, head = data.head_points,
+            );
+            file_arrow(rendered, from, output, resource_owners_layout);
+            return;
         }
+        dots.lanes.capture(Drawn {
+            key: data.key,  effect: String::new(),   
+
+            pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
+            tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), 
+        }, arrows);
 
         while !data.coordinates.is_empty() {
             let recent = data.coordinates.pop();
@@ -3958,7 +3949,7 @@ fn render_struct_box(
     // override below to track their fn's label row.
     const DEFAULT_BOX_Y: i64 = FIRST_ROW_Y - 40;
     for (owner, owner_x, last_x, owner_half, last_half) in structs_info.structs.iter() {
-        if owner_x==last_x && crate::body_columns::event_fields(){continue}
+        if owner_x==last_x {continue}
         let owner_hash = *owner as u64;
         let y = match fn_start_lines.get(&owner_hash) {
             // Labels sit on the row directly above the fn signature

@@ -408,8 +408,7 @@ const LEARNER: &[Program] = &[
         note: "the \"rain\" test on L11 reads `weather` again",
         says: &[("letter@L3:dot", Moves("letter", "")), ("send@L15:dot", MayDrop("send"))],
         // Right: the line runs on from the first test to the second.
-        lines: &[Unusable("send", 13, 15), Unusable("letter", 7, 15)],
-        known_wrong_lines: &[Leads("weather", 10, 11)],
+        lines: &[Leads("weather", 10, 11), Unusable("send", 13, 15), Unusable("letter", 7, 15)],
         ..PROGRAM
     },
     Program {
@@ -1460,8 +1459,7 @@ const LEARNER: &[Program] = &[
         id: "jumps_label_block_moves_in_loop",
         note: "on the Ok path `input` is held at `break 'check`, and dropped on L14",
         says: &[("input@L10:dot", Moves("input", "push")), ("input@L13-14:line", MayBeGone("input"))],
-        lines: &[Unusable("input", 13, 14)],
-        known_wrong_lines: &[Leads("input", 7, 14)],
+        lines: &[Leads("input", 7, 14), Unusable("input", 13, 14)],
         ..PROGRAM
     },
     Program {
@@ -1625,8 +1623,7 @@ const LEARNER: &[Program] = &[
             leaves the chain at L4 or L5",
         says: &[("lines@L7:dot", Ends("lines", Shared))],
         // Right: told on L4, and on L5 for the third test.
-        lines: &[Usable("lines", 7, 12)],
-        known_wrong_lines: &[Forks("lines", 4, 7), Forks("lines", 5, 7)],
+        lines: &[Forks("lines", 5, 7), Forks("lines", 4, 7), Usable("lines", 7, 12)],
         ..PROGRAM
     },
     Program {
@@ -1644,8 +1641,7 @@ const LEARNER: &[Program] = &[
         says: &[("problem@L9:dot", Moves("problem", "")), ("answer@L12-13:line", MayBeGone("answer"))],
         denies: &[("answer@L6-8:line", MayBeGone("answer"))],
         // Right: "answer owns its Result." until the failed test joins on L7.
-        lines: &[Unusable("answer", 12, 13)],
-        known_wrong_lines: &[Forks("answer", 3, 6)],
+        lines: &[Forks("answer", 3, 6), Unusable("answer", 12, 13)],
         ..PROGRAM
     },
     Program {
@@ -1705,8 +1701,7 @@ const LEARNER: &[Program] = &[
         id: "lets_chain_two_parameters",
         note: "when the second test fails, `last` is whole and goes on to L7",
         says: &[("first@L6-8:line", MayBeGone("first"))],
-        lines: &[Usable("last", 6, 8), Notch("last₂", 5)],
-        known_wrong_lines: &[Leads("last", 3, 8)],
+        lines: &[Leads("last", 3, 8), Usable("last", 6, 8), Notch("last₂", 5)],
         ..PROGRAM
     },
     Program {
@@ -1832,8 +1827,7 @@ const LEARNER: &[Program] = &[
             ("word@L17:dot", Moves("word", "push")),
         ],
         // Right: told at the `continue` on L11.
-        lines: &[Notch("word", 15), Usable("kept", 18, 20)],
-        known_wrong_lines: &[Leads("pair", 12, 18)],
+        lines: &[Leads("pair", 12, 18), Notch("word", 15), Usable("kept", 18, 20)],
         ..PROGRAM
     },
     Program {
@@ -2339,8 +2333,7 @@ const LEARNER: &[Program] = &[
         id: "match_guard_struct_partly_moved",
         note: "a failed guard goes on to the third arm, which moves `note` and leaves `item`",
         says: &[("order@L15-17:line", MayBeGone("order")), ("order.item@L17:dot", MayDrop("order.item"))],
-        lines: &[Unusable("order.item", 15, 17), Unusable("order.note", 15, 17)],
-        known_wrong_lines: &[Leads("order", 9, 11)],
+        lines: &[Leads("order", 9, 11), Unusable("order.item", 15, 17), Unusable("order.note", 15, 17)],
         // The line is there, with a small arc over the second arm. But those
         // strokes have no id, so this check can't follow them.
         ..PROGRAM
@@ -2400,7 +2393,7 @@ const LEARNER: &[Program] = &[
         note: "the `None` arm runs only when the field holds None: there is no old String to drop",
         lines: &[Unusable("self.weapon", 7, 8)],
         says: &[("self.weapon@L10:dot", Gets("self.weapon"))],
-        denies: &[("self.weapon@L10:dot", Drops("self.weapon"))],
+        owed: &[("self.weapon@L10:dot", NoDrop("self.weapon"))], // (In the None arm: nothing is there to drop.)
         ..PROGRAM
     },
     Program {
@@ -2633,8 +2626,7 @@ const LEARNER: &[Program] = &[
         note: "the caption's second sentence starts in lowercase; no line for the failed guard",
         says: &[("name@L8:dot", Gets("name"))],
         // Right: "entry.0 was moved out, and the String in entry.1 may have been."
-        lines: &[Unusable("entry.1", 7, 10), Usable("entry.2", 7, 10)],
-        known_wrong_lines: &[Forks("entry.1", 4, 5)],
+        lines: &[Forks("entry.1", 4, 5), Unusable("entry.1", 7, 10), Usable("entry.2", 7, 10)],
         ..PROGRAM
     },
     Program {
@@ -2645,8 +2637,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_words_first_continues",
         note: "`command` is read again by the \"send\" test on L9",
-        lines: &[Usable("command", 3, 5), Usable("commands", 2, 14)],
-        known_wrong_lines: &[Leads("command", 5, 9)],
+        lines: &[Leads("command", 5, 9), Usable("command", 3, 5), Usable("commands", 2, 14)],
         ..PROGRAM
     },
     Program {
@@ -2654,8 +2645,7 @@ const LEARNER: &[Program] = &[
         note: "the \"rain\" test on L6 reads `weather` again",
         says: &[("note@L6:dot", Moves("note", "drop")), ("note@L8-9:line", MayBeGone("note"))],
         // Right: the line runs on from the first test to the second.
-        lines: &[Unusable("note", 8, 9)],
-        known_wrong_lines: &[Leads("weather", 5, 6)],
+        lines: &[Leads("weather", 5, 6), Unusable("note", 8, 9)],
         ..PROGRAM
     },
     Program {
@@ -2665,8 +2655,7 @@ const LEARNER: &[Program] = &[
         says: &[("draft@L11:dot", Moves("draft", "push"))],
         denies: &[("command@L15:dot", Scope("command"))],
         // Right: the first sentence on L9, at the `continue`.
-        lines: &[Usable("draft", 14, 17)],
-        known_wrong_lines: &[Leads("command", 7, 11)],
+        lines: &[Leads("command", 7, 11), Usable("draft", 14, 17)],
         ..PROGRAM
     },
     Program {
@@ -2917,8 +2906,8 @@ const LEARNER: &[Program] = &[
         id: "methods_match_mut_option_field",
         note: "the `None` arm runs only when the field holds None: there is no old String to drop",
         says: &[("self.weapon@L9:dot", Gets("self.weapon"))],
-        denies: &[("self.weapon@L9:dot", Drops("self.weapon"))],
         lines: &[Usable("self.weapon", 10, 12), Usable("self.name", 10, 12)],
+        owed: &[("self.weapon@L9:dot", NoDrop("self.weapon"))], // (In the None arm: nothing is there to drop.)
         ..PROGRAM
     },
     Program {
@@ -3367,7 +3356,7 @@ const LEARNER: &[Program] = &[
         id: "option_else_if_let",
         note: "the later arms are not joined to the line after the let; nothing is shadowed",
         says: &[("first@L11-13:line", MayBeGone("first"))],
-        known_wrong_lines: &[Leads("chosen", 8, 12), Leads("chosen", 10, 12)],
+        lines: &[Leads("chosen", 8, 12), Leads("chosen", 10, 12)],
         ..PROGRAM
     },
     Program {
@@ -3592,8 +3581,7 @@ const LEARNER: &[Program] = &[
         id: "option_take_guest_in_loop",
         note: "the drawing and rustc disagree there; the lines\' author has it",
         says: &[("seat.guest@L13:dot", Borrows("seat.guest", Mutable)), ("guest@L14:dot", Moves("guest", "push"))],
-        lines: &[Usable("seats", 24, 28)],
-        known_wrong_lines: &[Unusable("seats", 9, 16)],
+        lines: &[Unusable("seats", 9, 16), Usable("seats", 24, 28)],
         ..PROGRAM
     },
     Program {
@@ -3846,8 +3834,7 @@ const LEARNER: &[Program] = &[
         note: "a pass that doesn't break goes on to L17, where `name` is used",
         says: &[("cart@L13:dot", Sometimes(&Drops("cart"))), ("cart@L22:dot", Moves("cart", ""))],
         // Right: the line runs on past the `if`.
-        lines: &[Usable("cart", 10, 20), Notch("cart", 20), Usable("name", 14, 17)],
-        known_wrong_lines: &[Leads("name", 13, 17)],
+        lines: &[Leads("name", 13, 17), Usable("cart", 10, 20), Notch("cart", 20), Usable("name", 14, 17)],
         // The fn mark of a returned value has no data-rv-to.
         ..PROGRAM
     },
@@ -3864,8 +3851,7 @@ const LEARNER: &[Program] = &[
         note: "a pass that doesn't `continue` goes on to L12, where `name` is used",
         says: &[("cart@L8:dot", Sometimes(&Scope("cart")))],
         // Right: the line runs on past the `if`.
-        lines: &[Usable("cart", 6, 14), Usable("name", 9, 12)],
-        known_wrong_lines: &[Leads("name", 8, 12)],
+        lines: &[Leads("name", 8, 12), Usable("cart", 6, 14), Usable("name", 9, 12)],
         ..PROGRAM
     },
     Program {
@@ -5030,7 +5016,6 @@ const LEARNER: &[Program] = &[
         id: "vecs_retain_closure_rows",
         note: "the closure runs while retain borrows prices mutably, so prices can't be read there either",
         says: &[("removed@L12:dot", Ends("removed", Mutable))],
-        denies: &[("prices@L5-12:line", NoChange("prices"))],
         lines: &[Usable("prices", 3, 5), Unusable("prices", 5, 12), Usable("prices", 12, 14)],
         ..PROGRAM
     },
@@ -5046,7 +5031,6 @@ const LEARNER: &[Program] = &[
         id: "vecs_retain_small",
         note: "inside the closure even a read of `prices` is E0502",
         says: &[("limit@L6:dot", Ends("limit", Shared)), ("prices@L6:dot", Ends("prices", Mutable))],
-        denies: &[("prices@L4-6:line", NoChange("prices"))],
         lines: &[Usable("prices", 3, 4), Unusable("prices", 4, 6), Usable("prices", 6, 7)],
         ..PROGRAM
     },

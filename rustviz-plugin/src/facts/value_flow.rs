@@ -1003,24 +1003,22 @@ pub(super) fn collect<'tcx>(
     rows: &BTreeMap<Location, usize>,
 ) -> ValueFlow {
     let mut out = ValueFlow::default();
-    if crate::text_oracle::v2::enabled() {
-        let bindings=body.var_debug_info.iter().filter_map(|info|{
-            let rustc_middle::mir::VarDebugInfoContents::Place(p)=info.value else{return None};
-            p.as_local()
-        }).collect::<BTreeSet<_>>();
-        for (bb,data) in body.basic_blocks.iter_enumerated(){
-            for (statement_index,step) in data.statements.iter().enumerate(){
-                if let StatementKind::StorageDead(l)=step.kind{
-                    if !bindings.contains(&l){continue}
-                    out.storage_ends.insert(Location{block:bb,statement_index},l);
-                }
-                if let StatementKind::Assign(store)=&step.kind {
-                    out.writes.insert(Location{block:bb,statement_index},(PlaceId::new(tcx,store.0),None));
-                }
+    let bindings=body.var_debug_info.iter().filter_map(|info|{
+        let rustc_middle::mir::VarDebugInfoContents::Place(p)=info.value else{return None};
+        p.as_local()
+    }).collect::<BTreeSet<_>>();
+    for (bb,data) in body.basic_blocks.iter_enumerated(){
+        for (statement_index,step) in data.statements.iter().enumerate(){
+            if let StatementKind::StorageDead(l)=step.kind{
+                if !bindings.contains(&l){continue}
+                out.storage_ends.insert(Location{block:bb,statement_index},l);
             }
-            if let TerminatorKind::Call{destination,target:Some(next),..}=data.terminator().kind{
-                out.writes.insert(body.terminator_loc(bb),(PlaceId::new(tcx,destination),Some(next.start_location())));
+            if let StatementKind::Assign(store)=&step.kind {
+                out.writes.insert(Location{block:bb,statement_index},(PlaceId::new(tcx,store.0),None));
             }
+        }
+        if let TerminatorKind::Call{destination,target:Some(next),..}=data.terminator().kind{
+            out.writes.insert(body.terminator_loc(bb),(PlaceId::new(tcx,destination),Some(next.start_location())));
         }
     }
     let ctx = ValueFlowCtx::scan_definitions(tcx, body, names, blocks, rows, &mut out);

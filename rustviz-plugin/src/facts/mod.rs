@@ -86,8 +86,7 @@ pub fn enabled() -> bool {
 /// A written static item owns the result of its own initializer. The
 /// address temporaries in methods that refer to it have other owners.
 pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId) -> Option<rustc_span::Ident> {
-    if !crate::text_oracle::v2::enabled() ||
-        !matches!(tcx.def_kind(d), DefKind::Static { nested: false, .. }) ||
+    if !matches!(tcx.def_kind(d), DefKind::Static { nested: false, .. }) ||
         tcx.def_span(d).from_expansion() {
         return None;
     }
@@ -112,7 +111,7 @@ pub(crate) fn written_bodies(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) 
         .filter(|d| crate::portable::has_body(tcx, *d))
         .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) ||
             declared_static(tcx, *d).is_some() ||
-            crate::text_oracle::v2::enabled() && matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
+            matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
                 crate::portable::get_body_with_borrowck_facts(tcx,*d).body.local_decls.iter().any(|decl|
                     decl.is_user_variable() && !decl.source_info.span.from_expansion()))
         .filter(|d| {
@@ -172,7 +171,7 @@ pub(crate) fn in_async(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) 
 /// draws closures nested in those. Each frame keeps its own body identity.
 pub(crate) fn draws_inline(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
     let d = def_id.to_def_id();
-    if crate::text_oracle::v2::enabled() && tcx.def_kind(d)==DefKind::Closure {
+    if tcx.def_kind(d)==DefKind::Closure {
         if in_async(tcx,def_id) {return false}
         if tcx.opt_parent(d).is_some_and(|parent|tcx.def_kind(parent)==DefKind::Closure){
             return matches!(tcx.hir_node_by_def_id(def_id),rustc_hir::Node::Expr(rustc_hir::Expr{kind:rustc_hir::ExprKind::Closure(c),..})

@@ -1,9 +1,8 @@
-//! `rustviz svg` and `rustviz html` write V2 text with nothing set
-//! (`rustviz-lib/tests/default_text.rs` covers the opt-out).
+//! What `rustviz svg` and `rustviz html` write with nothing set.
 use std::{fs, path::Path, process::Command};
 
 #[test]
-fn the_cli_writes_v2_text() {
+fn the_marks_have_their_texts() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("default_text");
     fs::create_dir_all(&dir).unwrap();
     let input = dir.join("moved.rs");
@@ -15,12 +14,11 @@ fn the_cli_writes_v2_text() {
             .arg(command)
             .arg(&input)
             .env("RV_RUNNER", "local")
-            .env_remove("RV3_TOOLTIP_V2")
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let text = fs::read_to_string(&written).unwrap();
-        assert!(text.contains("data-rv-proofs=") && text.contains("data-tooltip-brief="), "{command} wrote V1 text");
+        assert!(rustviz_lib::mark_text(&text, "s>t@L3:arrow:move").is_some(), "{command}: the arrow from s to t says nothing");
     }
 }
 
@@ -36,7 +34,6 @@ fn the_cli_prints_the_note_on_async_code() {
         .arg("svg")
         .arg(&input)
         .env("RV_RUNNER", "local")
-        .env_remove("RV3_TOOLTIP_V2")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -62,7 +59,6 @@ fn the_html_page_says_what_is_left_out() {
             .arg("html")
             .arg(&input)
             .env("RV_RUNNER", "local")
-            .env_remove("RV3_TOOLTIP_V2")
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

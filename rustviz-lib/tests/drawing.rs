@@ -36,11 +36,10 @@ fn plugin_env() {
     static SET: Once = Once::new();
     SET.call_once(|| {
         env::set_var("RV_RUNNER", "local");
-        // (As `corpus.rs`: the facts and the contract's records change
+        // (The facts and the contract's records change
         // nothing drawn, and with them both binaries share cached renders.)
         env::set_var("RV3_FACTS", "1");
         env::set_var("RV3_CONTRACT", "1");
-        env::set_var("RV3_TOOLTIP_V2", "1");
         common::use_render_cache();
     });
 }

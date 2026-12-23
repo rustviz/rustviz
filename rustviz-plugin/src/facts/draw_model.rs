@@ -3986,7 +3986,7 @@ pub(crate) fn plan_branches(
     let mut exit_departures = cells::exit_departures(cells, &never, ends_nothing);
     // geo7a3: the arms a path ends the place entering, while a sibling's
     // goes on holding it (`cells::entry_departures`).
-    let edge_departures = cells::entry_departures(cells, &|arm, from, to| crate::text_oracle::v2::enabled() && boundaries.iter().any(|b| from < b.row && b.row < to
+    let edge_departures = cells::entry_departures(cells, &|arm, from, to| boundaries.iter().any(|b| from < b.row && b.row < to
         && !structural(b) && !b.effects.is_empty() && !leg_arm_list(&b.leg).contains(arm)));
     if ends_nothing {
         let moves = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
@@ -4049,7 +4049,7 @@ pub(crate) fn plan_branches(
                         .filter(|(leg, _)| leg_arm_list(leg).iter().any(|(br, i)| *br == key && *i != on)).map(|(_, row)| row).max().unwrap_or(0);
                     // (A field's borrow that ends inside the leaving arm changes
                     // the whole value there too, as a plain variable's does.)
-                    let field_end = |b: &ModelBoundary| crate::text_oracle::v2::enabled() && attached(b);
+                    let field_end = |b: &ModelBoundary| attached(b);
                     arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b) || field_end(b)) && !structural(b))
                         .all(|b| leg_arm_list(&b.leg).iter().find(|(br, _)| *br == key).is_none_or(|(_, i)| *i == on && b.row >= left_by
                             // (a leaving arm's exit path, stated on its exit dot:
@@ -4198,7 +4198,7 @@ pub(crate) fn plan_branches(
             let arms = leg_arm_list(l);
             let at = arms.iter().position(|(b, _)| *b == key)?;
             Some(Leg(arms[..at].to_vec()))
-        }).min_by_key(|p| std::cmp::Reverse(if tried || !crate::text_oracle::v2::enabled() { 0 } else { p.len() })).unwrap_or_default();
+        }).min_by_key(|p| std::cmp::Reverse(if tried { 0 } else { p.len() })).unwrap_or_default();
         // (All the branch's arms: the ones no leg runs too.)
         let all_arms: BTreeSet<usize> = (0..routes.arm_counts.get(&key).copied().unwrap_or(0)).chain(arms.iter().copied()).collect();
         let nested_of = |i: usize| -> Vec<BranchId> {
@@ -4279,7 +4279,7 @@ pub(crate) fn plan_branches(
             deferred: false, arms: vec![arm], join_cell: None, compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell,
             live_arm: None, loop_test: false });
     }
-    if crate::text_oracle::v2::enabled() { leave_by_nested(&mut out, routes); }
+    leave_by_nested(&mut out, routes);
     out
 }
 

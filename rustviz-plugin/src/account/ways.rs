@@ -137,7 +137,9 @@ impl Question for Remains<'_, '_, '_> {
                 q = b;
             }
         }
-        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if emptied => (ToDrop::Rest, true), d => (d, gone) }
+        // (A Box is freed whatever it holds.)
+        let boxed = || self.account.moves.move_paths.iter_enumerated().any(|(i, m)| self.mine[i.as_usize()] && p[i] == THERE && self.of.contains(&PlaceId::new(self.account.tcx, m.place)) && m.place.ty(self.account.body, self.account.tcx).ty.is_box());
+        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if emptied => (ToDrop::Rest, true), ToDrop::Nothing if boxed() => (if gone { ToDrop::Rest } else { ToDrop::Whole }, gone), d => (d, gone) }
     }
 }
 

@@ -64,8 +64,8 @@ jobs:
       - name: Install the plugin from this commit
         run: cargo install --locked --path rustviz-plugin --root "$RUNNER_TEMP/rv"
 
-      - name: Build the corpus test binary
-        run: cargo test -p rustviz-lib --test corpus --locked --no-run
+      - name: Build the test binaries of the checks
+        run: cargo test -p rustviz-lib --test drawing --test pages --locked --no-run
 
       - name: Generate, check, shrink (20 minutes, report only)
         continue-on-error: true

@@ -149,9 +149,7 @@ pub fn annotate_body<'tcx>(
     dead_code: &HashSet<HirId>,
     bindings: &BindingNameCache,
 ) {
-    if crate::text_oracle::v2::enabled() {
-        drawing.occurrences.collect(tcx,hir_body,source_map,cols,dead_code);
-    }
+    drawing.occurrences.collect(tcx,hir_body,source_map,cols,dead_code);
     let mut annotator = BodyAnnotator {
         tcx,
         source_map,
@@ -199,9 +197,6 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
         use crate::svg_generator::data::ResourceAccessPoint;
         use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 
-        if !crate::body_columns::event_fields() {
-            return None;
-        }
         let typeck = self.tcx.typeck(expr.hir_id.owner);
         let mut e = expr;
         let mut path = Vec::new();
@@ -300,11 +295,9 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
             return;
         }
         if expr.span.from_expansion() {
-            if crate::text_oracle::v2::enabled() {
-                if let Some((label,token))=macro_token(self.tcx,expr.span) {
-                    if let Some(&hash)=self.drawing.functions.get(&fn_key(&label)) {
-                        self.annotate_src(token,true,hash);
-                    }
+            if let Some((label,token))=macro_token(self.tcx,expr.span) {
+                if let Some(&hash)=self.drawing.functions.get(&fn_key(&label)) {
+                    self.annotate_src(token,true,hash);
                 }
             }
             if crate::facts::syntax_notes::user_macro_name(expr.span)
@@ -336,11 +329,9 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 // desugaring wrappers to each written argument and
                 // body, even on that lowering. The regular walk below
                 // also recovers the source pattern.
-                if crate::text_oracle::v2::enabled() {
-                    let mut written=UserArgs {args:Vec::new()};
-                    intravisit::walk_expr(&mut written,expr);
-                    for arg in written.args {self.annotate_expr(arg)}
-                }
+                let mut written=UserArgs {args:Vec::new()};
+                intravisit::walk_expr(&mut written,expr);
+                for arg in written.args {self.annotate_expr(arg)}
                 // `for pat in iter { body }` lowers to `match into_iter(iter) { mut iter => loop { match next(&mut iter) { None => break, Some(pat) => body } } }`
                 if let ExprKind::Match(ctor_call, [outer_arm], _) = expr.kind {
                     if let ExprKind::Call(_, [iter_arg]) = ctor_call.kind {
@@ -431,7 +422,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         res: rustc_hir::def::Res::Def(_, id),
                         ..
                     },
-                )) if !id.is_local() && (!crate::text_oracle::v2::enabled() || fn_expr.span.from_expansion()) => match fn_args {
+                )) if !id.is_local() && (fn_expr.span.from_expansion()) => match fn_args {
                     [Expr {
                         kind: ExprKind::Call(_, a),
                         ..
@@ -489,15 +480,13 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                                 // The call span includes explicit type arguments.
                                 // Colour just the callee and keep the type syntax.
                                 let mut token = fn_expr.span;
-                                if crate::text_oracle::v2::enabled() {
-                                    let tail = match fn_expr.kind {
-                                        ExprKind::Path(QPath::Resolved(_, p)) => p.segments.last(),
-                                        ExprKind::Path(QPath::TypeRelative(_, s)) => Some(s),
-                                        _ => None,
-                                    };
-                                    if let Some(s) = tail.filter(|s| s.args.is_some()) {
-                                        token = s.ident.span;
-                                    }
+                                let tail = match fn_expr.kind {
+                                    ExprKind::Path(QPath::Resolved(_, p)) => p.segments.last(),
+                                    ExprKind::Path(QPath::TypeRelative(_, s)) => Some(s),
+                                    _ => None,
+                                };
+                                if let Some(s) = tail.filter(|s| s.args.is_some()) {
+                                    token = s.ident.span;
                                 }
                                 self.annotate_src(token, true, hash);
                             }
@@ -562,8 +551,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         // The field can be the whole method receiver
                         // in one traversal and an individual field in
                         // another. Both refer to the same expression.
-                        let field = (crate::body_columns::event_fields()
-                            && matches!(rcvr.kind, ExprKind::Field(..)))
+                        let field = (matches!(rcvr.kind, ExprKind::Field(..)))
                             .then_some((rcvr.hir_id, true));
                         self.annotate_token(rcvr.span, false, hash, field);
                     } else {
@@ -625,8 +613,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 if let Some(hash) =
                     column.or_else(|| self.id_map.get(ident.as_str()).map(|h| *h as u64))
                 {
-                    let field = crate::body_columns::event_fields()
-                        .then_some((expr.hir_id, column.is_some()));
+                    let field = Some((expr.hir_id, column.is_some()));
                     self.annotate_token(ident.span, false, hash, field);
                 }
                 self.annotate_expr(exp);
