@@ -773,6 +773,9 @@ pub(crate) fn print(text: &Text) -> String {
             }
             c => c.long(),
         };
+        // ("On L12, value from L12 gets …": the row is said already.)
+        let row = when.as_ref().and_then(|w| w.words().strip_prefix("On ")).and_then(|w| w.split_once(", ")).map(|w| format!(" from {} ", w.0));
+        let s = match row.and_then(|r| s.split_once(&r).filter(|(name, _)| !name.contains(' ')).map(|(name, more)| format!("{name} {more}"))) { Some(short) => short, None => s };
         rest = &rest[with..];
         let same = !first && when.as_ref() == now;
         match when {

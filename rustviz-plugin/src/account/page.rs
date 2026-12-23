@@ -38,7 +38,7 @@ impl Account<'_, '_> {
         let some = |n: &Names| match n { Names::All(v) | Names::One(v) => v.iter().any(mine) };
         // (Of another variable, and not kept by this one.)
         let foreign = |c: &Claim| { let c = if let Claim::May(c) = c { &**c } else { c }; match c {
-            Claim::BorrowMade { by, what, then, .. } => !mine(what) && !matches!(by, By::Holder(h) | By::Closure(h) if mine(h)) && !matches!(then, Then::Keeps { who, .. } | Then::For(who) if some(who)) && !matches!(then, Then::Into(h) if mine(h)),
+            Claim::BorrowMade { by, what, then, .. } => !mine(what) && !matches!(by, By::Holder(h) | By::Closure(h) if mine(h)) && !matches!(by, By::Holders(v) if v.iter().any(mine)) && !matches!(then, Then::Keeps { who, .. } | Then::For(who) if some(who)) && !matches!(then, Then::Into(h) if mine(h)),
             // (What another variable hands to a call.)
             Claim::CopiedTo { what, to, into: true } => !mine(what) && !is(to),
             _ => false,
@@ -46,15 +46,9 @@ impl Account<'_, '_> {
         let goes_on = |c: &Claim| matches!(c, Claim::IfMatches { .. } | Claim::CanKeep { .. } | Claim::MayComeFrom { .. } | Claim::BorrowLasts(_));
         let mut kept: Text = vec![];
         let mut out = false;
-        let mut lent: Option<&Claim> = None;
         for s in &text {
-            let inner = if let Claim::May(c) = &s.claim { &**c } else { &s.claim };
-            if foreign(&s.claim) { (out, lent) = (true, Some(inner)); continue; }
+            if foreign(&s.claim) { out = true; continue; }
             if !(out && goes_on(&s.claim)) { out = false; kept.push(s.clone()); continue; }
-            // (The variable that gets it by a pattern says so itself: "x borrows o".)
-            if let (Claim::IfMatches { who: Names::All(v) | Names::One(v), .. }, Some(Claim::BorrowMade { what, how, .. })) = (&s.claim, lent) {
-                if let Some(me) = v.iter().find(|n| is(n)) { kept.push(Claim::BorrowMade { by: By::Holder(me.clone()), what: what.clone(), how: *how, then: Then::Made }.into()); }
-            }
         }
         let mut text = if kept.is_empty() { text } else { kept };
         // Several variables that borrow from it on this line.
@@ -308,6 +302,8 @@ impl Account<'_, '_> {
             // (Only on the line's own way.)
             let Some(at) = l.last().filter(|l| at.is_some_and(|s| self.reaches_always(s.1.map_or(s.0, |b| b.start_location()), &[(**l, None)]))).and_then(|l| self.next_of((*l, None)).first().copied()) else { continue };
             let Some(t) = self.state(state, p, name, *r, Some((at, None)), end).filter(|t| *t != last && points(t)) else { continue };
+            // (And only where something happens to it: behind this row another way can have joined.)
+            if !self.events_of(p.local).any(|e| e.row == *r) { continue; }
             let Some(n) = self.line(*r) else { continue };
             // ("From L7 on" stands before the first of them.)
             out.extend(t.iter().cloned().enumerate().map(|(i, c)| if i == 0 { Claim::FromLine { line: n, claim: Box::new(c) } } else { c }.into()));
@@ -338,7 +334,13 @@ impl Account<'_, '_> {
         let text = self.arrow_text(m, self.between_ends(m), line);
         if !text.is_empty() { return text; }
         let Some(claim) = self.result_text(m, line) else { return vec![] };
-        if m.on != Some(End::Returned) { return vec![claim.into()]; }
+        if m.on != Some(End::Returned) {
+            // (On the ways on which its variable gets it.)
+            let to = m.to.as_ref().and_then(End::column).and_then(|c| self.which(m, c)).map(|p| p.local);
+            let hits: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && to.is_some() && e.ev.place.as_ref().map(|p| p.local) == to).collect();
+            let when = match self.ways_of(&hits, line) { super::ways::Ways::On(c) if !hits.is_empty() => Some(c), _ => None };
+            return vec![super::claim::Sentence { when, claim }];
+        }
         // (`return Err(format!(…))`: what is made for it on this line; and a `?` gives it only where it returns early.)
         let into = self.unnamed_into_result(line);
         let when = self.only_fails(line);

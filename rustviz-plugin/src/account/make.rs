@@ -71,6 +71,8 @@ impl<'a> Account<'a, '_> {
                 if !out.contains(&s) { out.push(s); }
             }
         }
+        // (Each pass comes before what follows the last one, a match before none.)
+        out.sort_by_key(|s| s.when.as_ref().map_or(0, |w| if w.words().starts_with("After the l") { 2 } else { usize::from(w.words().contains(" doesn’t match ")) }));
         // (Two borrows of one place that end together: the reason says it for both.)
         let reasons: Vec<(Option<Case>, How, Vec<Name>)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { why: Some(_), how, of, .. } => Some((s.when.clone(), *how, of.clone())), _ => None }).collect();
         out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { why: None, how, of, .. } if reasons.iter().any(|r| r.0 == s.when && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
@@ -190,7 +192,8 @@ impl<'a> Account<'a, '_> {
             let aims = self.behind(e).and_then(|s| self.aims(p, s, e.row, &lenders));
             // (Where the borrow is made on this row, that says it.)
             if !alone && self.lent_here(e, p) { return vec![]; }
-            if let Some((to, into)) = aims { return vec![Claim::PointsTo { what: x.clone(), to: Names::One(to.into_iter().map(|t| t.1).collect()), into }]; }
+            // (A new variable gets its reference, and says what that borrows: 8 and 15.)
+            if let Some((to, into)) = aims.filter(|_| *reassign) { return vec![Claim::PointsTo { what: x.clone(), to: Names::One(to.into_iter().map(|t| t.1).collect()), into }]; }
         }
         // 8
         let own = self.assigned_from(at).filter(|q| self.facts.bindings.locals.contains_key(&q.local) && !self.hidden(q.local) && self.unwrapped(e.ev, q).is_none());
@@ -209,7 +212,8 @@ impl<'a> Account<'a, '_> {
     }
     /// The borrow that `p` gets on this row, made on it.
     fn lent_here(&self, e: &Event<'_>, p: &PlaceId) -> bool {
-        self.events_in(e.row).iter().any(|b| b.row == e.row && self.can_reach(b.ev.occurrence.at, e.ev.occurrence.at) && matches!(&b.ev.fact, Fact::Borrow { loan, .. } if self.loan(*loan).is_some_and(|l| !self.looped(l) && self.keeper(l).is_some_and(|k| p.contains(&k) || k.contains(p))
+        // (Where only a match hands it on, the test has borrowed it: the variable tells its own.)
+        self.events_in(e.row).iter().any(|b| b.row == e.row && !(matches!(b.ev.fact, Fact::Borrow { .. }) && self.lends(b).iter().any(|c| matches!(c, Claim::IfMatches { .. }))) && self.can_reach(b.ev.occurrence.at, e.ev.occurrence.at) && matches!(&b.ev.fact, Fact::Borrow { loan, .. } if self.loan(*loan).is_some_and(|l| !self.looped(l) && self.keeper(l).is_some_and(|k| p.contains(&k) || k.contains(p))
             && (self.copied(l).is_none() || matches!(&b.ev.dest, Some(FactDest::Place(q)) if p.contains(q) || q.contains(p))))))
     }
     /// The call a value comes from, by its name in the source.

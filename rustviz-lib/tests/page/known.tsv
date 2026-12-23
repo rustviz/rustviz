@@ -37,7 +37,6 @@ arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s1@b18_p1@L34:arrow:stat
 arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s3@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	inline/guard_split_tuple_guard_reads_flag_before_either_arm	x>caller@L3:arrow:copy	1	more arrows between the same columns on one row than there are free tracks
 arrows-on-one-shaft	staged_residual_drop_1911	(temporary)@b6_p0>value@b6_p0.0.0.0@L5:arrow:move	1	more arrows between the same columns on one row than there are free tracks
-borrow-unsaid	*	a temporary, nowhere	3	an unnamed value is lent to nobody who has a column (mostly `for x in [..]`)
 borrow-unsaid	*	into a call	2	no call sign where a call borrows
 borrow-unsaid	*	into a variable	1	no arrow to the variable that holds the loan
 borrow-unsaid	*	nowhere	9	lent to nobody who keeps it (`let _ = &x`, a raw pointer, a comparison): no sign for that yet
@@ -77,8 +76,6 @@ sign-covered	scrutinee_temp_taken_1367	make>(temporary)@b13_p4@L46:fn:move	1	a c
 sign-covered	shapes/str8_loop_repoint_bottom_read_top	first>w@L28:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	temporary_drop_early_exit	make>(temporary)@b6_p2@L36:fn:move	1	another way's line runs over the call sign
 texts-withheld	branch_extended_temp_1397	L158; (temporary).name	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
-texts-withheld	or_pattern_ref_last_use	L4; t.1	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
-texts-withheld	or_pattern_ref_mut_different_places	L4; t.1	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
 texts-withheld	straight_display_windows_1966	L145; (temporary 2).0, (temporary 2).0.1, (temporary 2).1, (temporary).0, (temporary).0.1 and 1 more	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
 tick-in-the-way	holder_tuple_literal_1459	r	1	the tick stands on the side where an arrow leaves on the same row
 tick-in-the-way	inline_exit_nested_body	input	1	the function inside the function is drawn on the columns of the outer one
