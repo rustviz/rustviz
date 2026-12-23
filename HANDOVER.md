@@ -29,7 +29,11 @@ rustc's MIR and borrow facts → a plain graph per function → lines, dots, arr
 - Changes to the fields of `Mark` are announced in PROGRESS.md first; the texts (j5923, j6421) are made from them.
 
 ## Next, in order
-@@NEXT@@
+1. Read `inbox/` of j5967-g1 for anything newer than coord-unseen-3 and round `@@HASH@@`.
+2. Known flaws (`known.tsv`, 201 findings; causes in its last column), largest first: `arrow-over-sign` 34 and `sign-covered` 16 (a row that grows when there is no free place: `arrow_layout::lay`, `extra`), `move-unsaid` 18 into a variable (`through.rs`), `arrow-along-line` 25, `way-broken` 11 (two jumps that share a clean-up: `rows.rs`, `unroll`).
+3. `arms-on-one-line`: an arm's event and the next arm's test on one row (`slices_command_patterns` L3).
+4. When the texts are rebuilt (28 sentences): merge, then the 19 `drop` lines of `pages_known.tsv` should go.
+5. Unused: `BodyFacts::diverging_scope`. Open marks of j5923: `reassign_same_loan` s4, `because` naming h (r5).
 
 ## Traps
 - Test binaries run without cargo need `RV3_STRICT=1` (set in `.cargo/config.toml`), else refused programs look drawn.

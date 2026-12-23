@@ -49,15 +49,6 @@ event-without-dot	learner/y46	cur.val@L9	1	the new value of `cur.val` comes with
 goes-unsaid	inline/loop_lanes_a_temporary_ends_in_the_arms_that_all_leave	(temporary)@L5	1	one arm of a pattern test leaves on the row where the others go on, and the dot has no tick for it
 goes-unsaid	inline/review_guards_a_renamed_binding_keeps_the_stored_value	a@L3	1	rustc moves the value on the row of the pattern, the drawing on the last row of the guard
 goes-unsaid	inline/same_row_tests_an_outer_test_can_precede_testing_the_same_value_twice	a@L2	1	one arm of a pattern test leaves on the row where the others go on, and the dot has no tick for it
-goes-unsaid	learner/lets_else_mut_row	board.cells@L19	1	a way ends on the row on which others go on, and the dot has no tick
-goes-unsaid	learner/structs_field_borrow_until_return	hero.health@L12	1	a way ends on the row on which others go on, and the dot has no tick
-goes-unsaid	mixed_stored_loans_exit_1884	pair@b4_p1.0@L17	1	a way ends on the row on which others go on, and the dot has no tick
-line-loose	edition2024/cn2w2_producers_batch_b	t@b24_p1.0.0@L70-71:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
-line-loose	edition2024/cn2w2_producers_batch_b	t@b24_p1.0@L70-71:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
-line-loose	edition2024/cn2w2_producers_batch_b	t@b24_p1.1.0@L70-71:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
-line-loose	edition2024/cn2w2_producers_batch_b	t@b24_p1.1@L70-71:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
-line-loose	self_field_reassign_1411	t.0@L30-31:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
-line-loose	self_field_reassign_1411	t.1@L30-31:line:full_privilege_uninit	1	the whole moved away before, and its parts' lines go on to the brace
 lines-on-one-another	inline_exit_nested_body	flag@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	flag@L9-10:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	s@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
