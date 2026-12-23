@@ -254,7 +254,7 @@ pub(crate) fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) 
             let [place] = model.sites.places[site.place.0 as usize].typed.as_slice() else {
                 return None;
             };
-            let exits = model.sites.exits.get(&(place.local, site.preferred_row))?;
+            let exits = model.sites.exits.get(&(place.local, site.preferred_row as usize))?;
             Some(exits.iter().copied().map(Cut::Before).collect())
         }
         // A copied last sample isn't the terminal of a returning or

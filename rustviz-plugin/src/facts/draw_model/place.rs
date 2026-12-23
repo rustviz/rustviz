@@ -2307,7 +2307,7 @@ fn synthesize_lane_boundaries(
             // (Only a line whose route reaches the call: its last run
             // ends at a site of the call's row, not one cut short there
             // beside a sibling arm's code.)
-            let Some(span) = l.spans.iter().find(|sp| sp.to == *row && sp.sites.to.is_some_and(|s| arena.get(s).preferred_row == *row)) else { continue };
+            let Some(span) = l.spans.iter().find(|sp| sp.to == *row && sp.sites.to.is_some_and(|s| arena.get(s).preferred_row as usize == *row)) else { continue };
             if l.spans.iter().any(|n| n.from == *row) { continue; }
             // (A storage boundary with nothing to state, a cell that
             // starts or ends with no effect on the row, draws no dot.)

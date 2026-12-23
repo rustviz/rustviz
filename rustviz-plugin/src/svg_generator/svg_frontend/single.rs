@@ -3712,7 +3712,7 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
                 let col = RowPlanColumn { places: &model.sites.places[place.place_ix.0 as usize].typed, synthetic: None };
                 let holds = |cref: Option<CellRef>| cref.and_then(|c| resolve_cell(table, function, col, c))
                     .is_some_and(|o| o.cell.is_ok_and(|c| c.holds.contains(&loan)));
-                model.sites.of_place(place.place_ix).filter(|s| holds(s.after) && !holds(s.before)).map(|s| s.id).collect()
+                model.sites.of_place(place.place_ix).filter(|s| holds(s.after()) && !holds(s.before())).map(|s| s.id).collect()
             }
             _ => Vec::new(),
         };

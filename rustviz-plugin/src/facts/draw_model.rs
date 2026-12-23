@@ -4741,9 +4741,9 @@ pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>
         for span in &mut lane.spans {
             span.cells = span.row_sites.iter().filter_map(|&(row, site)| {
                 let s = arena.get(site);
-                let cell = s.after.or(s.before)?;
+                let cell = s.after().or(s.before())?;
                 let leg = arena.routes.get(s.route.0 as usize).map(|r| r.drawn.clone())?;
-                Some((row, SpanCell { site, cell, key: (leg, s.preferred_row) }))
+                Some((row, SpanCell { site, cell, key: (leg, s.preferred_row as usize) }))
             }).collect();
         }
     }

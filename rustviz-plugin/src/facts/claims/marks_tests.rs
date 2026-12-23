@@ -153,7 +153,7 @@ fn post_join_stroke() {
         // the input cell there, even when the planner coalesces the run.
         let l = m.places.values().flat_map(|p| p.plan.lanes.values()).next().unwrap();
         let src = m.sites.get(l.spans[0].sites.from.unwrap());
-        let (place, route, row) = (src.place, src.route, src.preferred_row);
+        let (place, route, row) = (src.place, src.route, src.preferred_row as usize);
         let point = m.sites.site(
             place,
             SiteOrigin::Point { point: SegmentPoint::Before(loc(5, 0)), why: "join" },
@@ -265,7 +265,7 @@ fn self_entry_samples_abi() {
 fn derived_is_not_source() {
     model("join", |_, m| {
         let s = m.sites.sites.iter().find(|s| matches!(s.origin, SiteOrigin::Mir { .. })).unwrap().clone();
-        let d = m.sites.derived(s.place, "path_end", Some(s.id), s.route, s.preferred_row + 1);
+        let d = m.sites.derived(s.place, "path_end", Some(s.id), s.route, s.preferred_row as usize + 1);
         for mark in [MarkRef::DotEffect(d), MarkRef::Stroke { lane: LaneId(0), from: s.id, to: d }] {
             assert_eq!(witness(m, mark).1, Union(vec![]));
         }

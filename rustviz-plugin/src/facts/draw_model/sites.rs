@@ -156,11 +156,33 @@ pub(crate) struct Site {
     pub value: Option<Box<ValueId>>,
     pub origin: SiteOrigin,
     pub route: RouteId,
-    pub effects: Vec<EffectIx>,
-    pub before: Option<CellRef>,
-    pub after: Option<CellRef>,
+    pub effects: Box<[EffectIx]>,
+    #[serde(flatten)]
+    cells: SiteCells,
     /// A layout preference, never identity.
-    pub preferred_row: usize,
+    pub preferred_row: u32,
+}
+
+/// The cells a site sees before and after. (A function has a site for each
+/// column at each point: most see the cell of their own point or none.)
+#[derive(Clone, Debug, Serialize)]
+enum SiteCells {
+    /// The one at the site's own point, if it is there.
+    Own(bool),
+    Other(Box<(Option<CellRef>, Option<CellRef>)>),
+}
+impl Site {
+    fn cell(&self) -> Option<CellRef> { if let SiteOrigin::Mir { point, .. } = self.origin { Some(CellRef::Point(point)) } else { None } }
+    pub fn before(&self) -> Option<CellRef> { match &self.cells { SiteCells::Own(there) => self.cell().filter(|_| *there), SiteCells::Other(c) => c.0 } }
+    pub fn after(&self) -> Option<CellRef> { match &self.cells { SiteCells::Own(there) => self.cell().filter(|_| *there), SiteCells::Other(c) => c.1 } }
+}
+impl SiteCells {
+    fn new(origin: &SiteOrigin, before: Option<CellRef>, after: Option<CellRef>) -> Self {
+        let own = |c: &Option<CellRef>| matches!((c, origin), (Some(CellRef::Point(p)), SiteOrigin::Mir { point, .. }) if p == point);
+        if before.is_none() && after.is_none() { SiteCells::Own(false) }
+        else if own(&before) && own(&after) { SiteCells::Own(true) }
+        else { SiteCells::Other(Box::new((before, after))) }
+    }
 }
 
 /// How two sites of one place are connected.
@@ -292,7 +314,8 @@ impl SiteArena {
             if *slot != u32::MAX { return SiteId(*slot); }
             let id = SiteId(self.sites.len() as u32);
             *slot = id.0;
-            self.sites.push(Site { id, place, value: None, origin: key.1, route, effects, before, after, preferred_row: row });
+            let cells = SiteCells::new(&key.1, before, after);
+            self.sites.push(Site { id, place, value: None, origin: key.1, route, effects: effects.into(), cells, preferred_row: row as u32 });
             self.place_sites.entry(place).or_default().push(id);
             return id;
         }
@@ -302,7 +325,8 @@ impl SiteArena {
         };
         let id = SiteId(self.sites.len() as u32);
         let origin = entry.key().1.clone();
-        self.sites.push(Site { id, place, value: None, origin, route, effects, before, after, preferred_row: row });
+        let cells = SiteCells::new(&origin, before, after);
+        self.sites.push(Site { id, place, value: None, origin, route, effects: effects.into(), cells, preferred_row: row as u32 });
         self.place_sites.entry(place).or_default().push(id);
         entry.insert(id);
         id
@@ -316,7 +340,7 @@ impl SiteArena {
     /// A site the planner derives from `of` (`SiteOrigin::Derived`), with
     /// its edge from `of`.
     pub(crate) fn derived(&mut self, place: PlaceIx, rule: &'static str, of: Option<SiteId>, route: RouteId, row: usize) -> SiteId {
-        let cells = of.map(|s| (self.sites[s.0 as usize].after, self.sites[s.0 as usize].after)).unwrap_or((None, None));
+        let cells = of.map(|s| (self.sites[s.0 as usize].after(), self.sites[s.0 as usize].after())).unwrap_or((None, None));
         let id = self.site(place, SiteOrigin::Derived { rule, of }, route, row, cells.0, cells.1, Vec::new());
         if let Some(of) = of { self.edge(of, id, FlowRole::Derived, false); }
         id
@@ -445,7 +469,7 @@ impl crate::facts::draw_model::BodyModel {
     /// stands where the one it was derived from does; an effect's site
     /// stands behind the effect, on the edge it took if it took one.
     pub(crate) fn cut(&self, id: SiteId) -> Option<crate::facts::marks::Cut> {
-        let row = self.sites.sites.get(id.0 as usize)?.preferred_row;
+        let row = self.sites.sites.get(id.0 as usize)?.preferred_row as usize;
         let mut id = id;
         for _ in 0..9 {
             let at = match &self.sites.sites.get(id.0 as usize)?.origin {

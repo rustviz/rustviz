@@ -6265,7 +6265,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     // value (the definitions reaching its place at its MIR point).
     for i in if arena.proof { 0..arena.sites.len() } else { 0..0 } {
         let site = &arena.sites[i];
-        let point = match site.after.or(site.before) {
+        let point = match site.after().or(site.before()) {
             Some(CellRef::Point(p)) => Some(p),
             _ => arena.point(site.id),
         };
