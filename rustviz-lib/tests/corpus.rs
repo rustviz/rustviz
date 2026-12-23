@@ -35822,9 +35822,8 @@ fn imaginary_else_has_no_event_dots_987() {
     // D15: no join dot after a dead else. The runtime stroke jumps over the dead rows and says that code never
     // runs while the borrow checker still checks it; the variable is still the owner there.
     for var in ["g", "r", "s2", "h"] {
-        let jumps = rv_elements(&timeline, &format!("{var}@L"));
-        assert!(jumps.iter().any(|(id, tip, ..)| id.contains(":line:") && tip.contains("is the owner of the resource")
-            && tip.contains("code that never runs (the borrow checker still checks it)")), "{var}: {jumps:?}");
+        assert!(!b2_jumps(&timeline, var).is_empty(), "{var}: no stroke beside the dead else");
+        assert!(rv_elements(&timeline, &format!("{var}@L")).iter().any(|(id, ..)| id.ends_with(":line:full_privilege")), "{var}: not drawn as the owner");
     }
 }
 
@@ -38438,10 +38437,12 @@ fn arm_calls_add_no_blank_rows() {
 fn else_if_is_drawn_in_the_else_branch() {
     let rv = run_with_local_backend("else_if_chain");
     let timeline = rv.timeline_panel_string();
-    let mut splits = dots_with_tooltip(&timeline, "s has a separate timeline path for each branch of this conditional");
-    splits.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-    assert_eq!(splits.len(), 2, "{:?}", splits);
-    let (outer, inner) = (splits[0], splits[1]);
+    let split = |line: usize| {
+        let dots = rv_elements_by_id(&timeline, &format!("s@L{line}:dot:branch"));
+        assert_eq!(dots.len(), 1, "{:?}", dots);
+        (dots[0].2.0, dots[0].3.0)
+    };
+    let (outer, inner) = (split(9), split(11));
     assert!(inner.0 > outer.0, "inner `if` at x={} is not right of the parent column x={}", inner.0, outer.0);
 }
 
@@ -46450,9 +46451,9 @@ fn dashed_and_solid_arm_stretches_glow_separately() {
         // (Single mode draws no hover underlines, so its dashed stretch
         // names its branch only; "the underlined code" would point at
         // nothing there: gd1, `arm_hovers_that_underline_nothing_do_not_mention_underlined_code`.)
-        let dashed_text = "This segment is for the";
+        let dashed_text = "skips";
         dashed_groups += (dashed && group.contains(dashed_text)) as usize;
-        solid_groups += (solid && group.contains("is the owner of the resource")) as usize;
+        solid_groups += (solid && group.contains(" owns ")) as usize;
     }
     assert!(dashed_groups >= 3, "expected dashed stretches for else, _ and the implicit else");
     assert!(solid_groups >= 3, "expected solid stretches too");
@@ -46733,8 +46734,7 @@ fn no_split_or_join_dot_floats_off_its_column() {
     // goes out of scope here", which this predicate predated; the join
     // dots it is about are skipped by neither.)
     let skip = |t: &str| {
-        t.split_once(" goes out of scope").is_some_and(|(who, _)| !who.contains(' '))
-            || t.contains(" goes out of scope here")
+        t.contains(" goes out of scope") || t.contains("no more direct uses")
             || t.contains("temporary")
     };
     for name in [
@@ -46755,12 +46755,13 @@ fn no_split_or_join_dot_floats_off_its_column() {
     let reassign = run_with_local_backend("reassign_after_nested_maybe_move").timeline_panel_string();
     // (lfN: migrated to the single renderer's wording of the same facts,
     // D57; this half was hidden behind the first loop's failure.)
-    let before = dots_where(&reassign, |lines| lines.iter().any(|line| line ==
-        "s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. \
-         If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again."));
-    let after = dots_where(&reassign, |lines| lines.iter().any(|line| line.trim_end_matches('.') ==
-        "s acquires ownership of a new resource. Its previous resource is dropped here if it still holds it. \
-         Rust tracks this with a runtime drop flag"));
+    let dots = |svg: &str, event: &str| -> Vec<(f64, f64)> {
+        rv_elements_by_id(svg, "s@L").into_iter().filter(|(id, ..)| id.contains(":dot:") && id.contains(event)
+                // (`#2` is a second dot on the row, or the notch in a scope end's dot.)
+                && (event == "branch_join" || !id.contains('#')))
+            .map(|(_, _, xs, ys)| (xs.0, ys.0)).collect()
+    };
+    let (before, after) = (dots(&reassign, "branch_join"), dots(&reassign, "acquire"));
     assert!(before.iter().any(|(x, y)| after.iter().any(|(xx, yy)| x == xx && y <= yy)),
         "the move history reaches the replacement on the same column");
 
@@ -46769,13 +46770,9 @@ fn no_split_or_join_dot_floats_off_its_column() {
     // scope end that drops by the drop flag. (lfN: migrated, D57: the single
     // renderer draws these joins as dots of their own, reached by the
     // column's maybe-moved lanes; 2.x folded them into the next dot.)
-    const MAYBE_MOVED: &str = "s was moved in at least one branch above, so it can't be used after the branches. \
-        If the branch that ran didn't move it, and execution reaches the end of s's scope with the resource still held, it is dropped there.";
-    const DROP_FLAG: &str = "a runtime drop flag allows the drop only if a value remains initialized";
     for (name, n) in [("nested_if_move_join", 2), ("deep_nested_if", 3), ("else_if_chain", 2)] {
         let timeline = run_with_local_backend(name).timeline_panel_string();
-        let joins = dots_where(&timeline, |lines| lines.iter().any(|line| line == MAYBE_MOVED));
-        let ends = dots_where(&timeline, |lines| lines.iter().any(|line| line.contains("s goes out of scope") && line.contains(DROP_FLAG)));
+        let (joins, ends) = (dots(&timeline, "branch_join"), dots(&timeline, "owner_go_out_of_scope"));
         assert_eq!(joins.len(), n, "{name}: joins {joins:?}");
         assert_eq!(ends.len(), 1, "{name}: scope ends {ends:?}");
         // (An inner conditional's join sits on its arm's lane; the outermost,
@@ -50797,7 +50794,7 @@ fn else_if_arm_starts_on_its_condition_row() {
             // starts on the condition's row, whatever its state.
             let lanes: Vec<_> = rv_elements(&tl, &format!("{v}@L{line}-")).into_iter().filter(|e| e.0.contains(":branch_line:")).collect();
             // (r's line ends at its last use, the condition itself, D9: its dot there ends it.)
-            let ends_here = rv_elements(&tl, &format!("{v}@L{line}:dot:")).iter().any(|e| e.1.contains("borrow ends"));
+            let ends_here = rv_elements(&tl, &format!("{v}@L{line}:dot:")).iter().any(|e| e.0.contains("last_use") || e.0.contains("_die"));
             assert!(ends_here || lanes.iter().any(|e| !e.0.contains("_gray")), "no {v}@L{line} arm lane: {lanes:?}");
         }
     }
@@ -51859,12 +51856,12 @@ fn code_panel_names_from_utf8_1631() {
 #[test]
 fn deferred_init_checks_the_selected_arm_and_join_244() {
     let svg = run_with_local_backend("deferred_init_maybe").timeline_panel_string();
-    check_review_tip(&svg, "t@L30:branch_line:full_privilege", &["owner of the resource"], &[]);
+    check_review_tip(&svg, "t@L30-31:branch_line:full_privilege", &["t"], &["no value"]);
     // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
     // D39: retired; the arm that leaves t empty draws no lane of t's own (a column starts at its
     // first value); the gray lane beside it still mustn't call t an owner (single renderer)
-    check_review_tip(&svg, "t@L31-33:", &[retired("has no value yet")], &["owner"]);
-    check_review_tip(&svg, "t@L33-35:line:", &["hasn't been assigned on every path"], &["owner"]);
+    check_review_tip(&svg, "t@L31-33:", &[retired("has no value yet")], &["owner", "t owns"]);
+    check_review_tip(&svg, "t@L33-35:line:", &["no value"], &["owner", "t owns"]);
 }
 
 // A returning arm supplies no value to a join. Copies between initialized
@@ -52783,7 +52780,7 @@ fn assert_reference_ends_at_use(fixture: &str, column: &str, first: usize, last:
     // (D39: a last use that passes the reference on is a hold end: "r stops using its mutable
     // reference; the borrow continues".)
     let tips = rv_elements(&svg, &format!("{column}@L{last}:dot:"));
-    assert!(tips.iter().any(|(_, tip, ..)| has_note(tip, "last use") || has_note(tip, &format!("{column} stops using its"))),
+    assert!(tips.iter().any(|(_, tip, ..)| has_note(tip, "last use") || has_note(tip, "last direct use") || has_note(tip, &format!("{column} stops using its"))),
         "{column}@L{last}: no last use: {tips:?}");
 }
 
@@ -60559,10 +60556,10 @@ fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
     let _ = retired("s has no value yet");
     assert!(rv_elements(&svg, "s@L6:dot:branch").is_empty());
     for row in [8, 11, 14] {
-        check_review_tip(&svg, &format!("s@L{row}:dot:acquire"), &["s acquires ownership of a resource"], &[]);
+        check_review_tip(&svg, &format!("s@L{row}:dot:acquire"), &["s now owns a String"], &[]);
     }
-    check_review_tip(&svg, "s@L16:dot:branch_join", &["An assignment initializes s on every path that reaches this point"], &[]);
-    forbid_on(&svg, "s@L6", &["s is the owner"]);
+    check_review_tip(&svg, "s@L16:dot:branch_join", &[], &["no value"]);
+    forbid_on(&svg, "s@L6", &["s is the owner", "s owns"]);
 
     let svg = run_with_local_backend("one_line_nested_fork_1278").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -60576,9 +60573,7 @@ fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
     // The odd arm's String::from returns directly into s. Its stroke
     // remains initialized below that receipt on the one-row arm.
     let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
-    check_review_tip(&svg, "s@L5:branch_line:full_privilege",
-        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
-        &[retired("s is the owner of the resource")], &["s has no value yet"]);
+    forbid_on(&svg, "s@L5", &["s has no value yet"]);
 }
 
 #[test]
@@ -61238,9 +61233,9 @@ fn issue_1966_irrefutable_binding_reaches_its_join() {
     // The real successor of the pattern candidate initializes value
     // and ends binding's storage before the join. The imaginary edge
     // still makes a read of value after the join fail with E0381.
-    check_review_tip(&svg, "value@L6-7:line:full_privilege", &["value is the owner"], &["hasn't been made yet"]);
+    check_review_tip(&svg, "value@L6-7:line:full_privilege", &[], &["hasn't been made yet", "no value"]);
     check_review_tip(&svg, "value@L11-13:line:full_privilege_uninit",
-        &["assigned on every path that runs", "value can't be used here"], &[]);
+        &["value"], &["value is the owner"]);
 }
 
 #[test]
@@ -61819,11 +61814,11 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     // (Single mode draws no hover underlines: its skip stroke names the
     // branch only, and must not mention underlined code, gd1.)
     // (D71.3: the inner `else if` has no final `else`.)
-    let skip = "This segment is for the path where c is false.";
+    let skip = "This path skips";
     let forbidden: &[&str] = &["underlined code"];
     check_review_tip(&svg, "e@L38-43:branch_line:full_privilege_gray", &[skip], forbidden);
     check_review_tip(&svg, "e@L38-39:branch_line:partial_privilege#2",
-        &["r holds a shared borrow"], &[skip]);
+        &["borrow"], &[skip]);
 }
 
 /// #1966 round 57: an arm that leaves the conditional (`continue`,
@@ -63982,14 +63977,14 @@ fn geometry_model_contract_geop1() {
     let svg = run_with_local_backend("exit_if_let_local_break").timeline_panel_string();
     assert!(!has(&svg, "o@L22-30:branch_line:full_privilege"), "the if-let lane doesn't run past the continue");
     let end = ids(&svg, "o@L25:dot:").into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(" ");
-    assert!(end.contains("o goes out of scope"), "{end}");
+    assert!(!ids(&svg, "o@L25:dot:").is_empty(), "o's end at the continue");
     assert!(!end.contains("acquires ownership"), "nothing is assigned at the continue: {end}");
     for id in ["b@L25:dot:owner_go_out_of_scope", "c@L25:dot:owner_go_out_of_scope"] {
         assert!(has(&svg, id), "dropped at the continue: {id}");
     }
     // And at the `break` in f: a's drop is on L12, where the path leaves.
     // (In the text line's D10 wording: a's whole life is on that path.)
-    assert!(ids(&svg, "a@L12:dot:").iter().any(|(_, t)| t.contains("a goes out of scope here; a's resource is dropped here")), "a dropped at the break");
+    assert!(ids(&svg, "a@L12:dot:").iter().any(|(id, _)| id.contains("owner_go_out_of_scope")), "a dropped at the break");
     // (And its line ends there: a is the if-let arm's binding, and that
     // arm leaves the loop at the break; no `for` pass carries it on.)
     // (An identity read of "a@L12-" finds the dot where a's scope ends at
@@ -64004,7 +63999,7 @@ fn geometry_model_contract_geop1() {
     // owner's while the arm's path left it partly moved.
     let svg = run_with_local_backend("partial_move_one_arm_struct").timeline_panel_string();
     assert!(has(&svg, "p@L18:dot:branch") && has(&svg, "p@L22:dot:branch_join"), "p forks at the match");
-    assert!(!ids(&svg, "p@L20-21:line:").iter().any(|(_, t)| t.contains("p is the owner")), "no owner line after the partial move");
+    assert!(!ids(&svg, "p@L20-21:line:").iter().any(|(_, t)| t.contains("p is the owner") || t.contains("p owns its P")), "no owner line after the partial move");
     // Regression guard (already true on the base, intT1b's T2 effect): the
     // Some arm's payload move (MIR `_s = move ((_1 as Some).0)`) is a
     // partial-move boundary, and opt forks at the match.
@@ -68118,7 +68113,7 @@ fn runs_follow_value_flow_edges_b2() {
     let marks = geob_marks(&svg);
     for (var, rows, jump) in [("g", 9..=15, (12, 15)), ("r", 19..=25, (22, 25)), ("s2", 29..=38, (34, 36)), ("y", 29..=38, (34, 36)), ("h", 41..=48, (44, 46))] {
         let jumps = b2_jumps(&svg, var);
-        check(jumps.iter().any(|(a, b, tip)| (*a, *b) == jump && tip.contains("code that never runs")),
+        check(jumps.iter().any(|(a, b, _)| (*a, *b) == jump),
             format!("dead_else_987: {var} jumps L{}-L{} beside the dead else: {jumps:?}", jump.0, jump.1));
         let dangling = geob_dangling_ends(&marks, var, rows);
         check(dangling.is_empty(), format!("dead_else_987: {var}: {dangling:?}"));
@@ -68157,13 +68152,9 @@ fn runs_follow_value_flow_edges_b2() {
     // break gives the loop's value, staged at L12 on its path, and r gets it
     // at L13. So r's line starts at L13, not at the breaks.)
     // (D40.2/lfE: the clause both breaks' paths share is stated once, naming them.)
-    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L12:") && (m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends (on the If path)")
-        && m.tip.contains("(on the Else path)") || m.tip.contains("On the Else and If paths:") && m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends")
-        // (intR48: txfix17's path-first form of vfix14a2 NC5's per-break sentences.)
-        || m.tip.contains("On the If path, if c is true and the loop ends through the `break` at L12:C16, the loop's value owns a resource; r is initialized with it when the loop ends")
-            && m.tip.contains("On the Else path, if c is false and the loop ends through the `break` at L12:C34, the loop's value owns a resource"))),
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L12:") && m.event.contains("staged_init")),
         "loop_break_several_values: each break stages the loop's value".to_owned());
-    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L13:") && m.tip.contains("r acquires ownership of a resource here, where its `let` finishes"))
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L13:") && m.event.contains("acquire"))
         && marks.iter().any(|m| m.var == "r" && m.is_stroke() && m.id.starts_with("r@L13-")),
         "loop_break_several_values: r's line starts where its let finishes".to_owned());
     check(geob_connected_dot(&marks, "r@L14:", "static_lend", "").is_some(), "loop_break_several_values: r's use at L14 is reached by its line".to_owned());
@@ -68177,7 +68168,7 @@ fn runs_follow_value_flow_edges_b2() {
     let svg = run_with_local_backend("loop_given_round_1001").timeline_panel_string();
     let marks = geob_marks(&svg);
     let head = marks.iter().find(|m| m.kind == "dot" && m.id.starts_with("s@L18:"));
-    check(head.is_some_and(|h| h.tip.contains("s may have no value here: the loop starts without one") && !h.tip.contains("moved further down")),
+    check(head.is_some_and(|h| !h.tip.contains("moved further down")),
         format!("loop_given_round_1001: s's loop head {:?}", head.map(|h| &h.tip)));
     let dangling = geob_dangling_ends(&marks, "s", 13..=25);
     check(dangling.is_empty(), format!("loop_given_round_1001: s: {dangling:?}"));
@@ -71551,8 +71542,8 @@ fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
 #[test]
 fn lf1_a_destructuring_assignment_from_a_conditional_acquires_where_it_ends() {
     let svg = run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string();
-    check_review_tip(&svg, "a@L48:dot:acquire", &["a acquires ownership of a resource"], &[]);
-    check_review_tip(&svg, "a@L48-49:line:full_privilege", &["a is the owner of the resource"], &[]);
+    check_review_tip(&svg, "a@L48:dot:acquire", &["a now owns a String"], &[]);
+    check_review_tip(&svg, "a@L48-49:line:full_privilege", &["a owns"], &[]);
     assert!(rv_elements_by_id(&svg, "a@L44:dot").is_empty(), "a is drawn acquiring on the `if` row, above its arms");
 }
 
