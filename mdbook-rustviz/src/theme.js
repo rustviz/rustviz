@@ -45,6 +45,21 @@
         }
     }
 
+    // A figure's address leads from its chapter's folder. mdBook's print page
+    // has all chapters in one page at the root, and rewrites links but not
+    // <object>s: go by its own `path_to_root`.
+    function find(obj) {
+        if (typeof path_to_root !== 'string') return;
+        var from = obj.getAttribute('data');
+        var to = path_to_root + (from || '').replace(/^(\.\.\/)*/, '');
+        if (from && from !== to) obj.setAttribute('data', to);
+    }
+    function findAll() {
+        document.querySelectorAll('object.code_panel, object.tl_panel').forEach(find);
+    }
+    findAll();
+    document.addEventListener('DOMContentLoaded', findAll);
+
     var current = bookTheme();
     function themeAll() {
         document.querySelectorAll('object.code_panel, object.tl_panel').forEach(function (o) {
