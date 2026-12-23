@@ -91,8 +91,31 @@ fn macro_note_only_for_own_macros() {
     }
 }
 
-/// A function whose facts would take minutes is left out, and the page says
-/// so; the others are drawn. The driver itself, as the bound is a test's.
+/// What the driver itself prints for `src`, with more of its environment set.
+fn drive(src: &str, set: &[(&str, &str)]) -> serde_json::Value {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.rs");
+    fs::write(&file, src).unwrap();
+    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+    let sysroot = String::from_utf8(sysroot.stdout).unwrap().trim().to_owned();
+    let out = Command::new("rv-plugin-driver")
+        .args(["--edition=2024", "--crate-name=example", "--crate-type=lib", "--emit=metadata"])
+        .args([format!("--sysroot={sysroot}"), format!("--out-dir={}", dir.path().display())])
+        .arg(&file)
+        .env("CARGO_PRIMARY_PACKAGE", "1")
+        .env("PLUGIN_ARGS", r#"{"write_to_cwd":false,"file":null}"#)
+        .env("LD_LIBRARY_PATH", format!("{sysroot}/lib"))
+        .env("DYLD_LIBRARY_PATH", format!("{sysroot}/lib"))
+        .env_remove("RV3_TOOLTIP_V2")
+        .envs(set.iter().copied())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A function that is too large is left out, and the page says so; the
+/// others are drawn. The driver itself, as the bounds are a test's.
 #[test]
 fn too_large_function_is_left_out() {
     const SRC: &str = "fn big(s: String) -> usize {
@@ -103,31 +126,29 @@ fn too_large_function_is_left_out() {
 }
 fn small(n: u32) -> u32 { n }
 ";
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("example.rs");
-    fs::write(&file, SRC).unwrap();
-    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let sysroot = String::from_utf8(sysroot.stdout).unwrap().trim().to_owned();
-    let run = |work: &str| {
-        let out = Command::new("rv-plugin-driver")
-            .args(["--edition=2024", "--crate-name=example", "--crate-type=lib", "--emit=metadata"])
-            .args([format!("--sysroot={sysroot}"), format!("--out-dir={}", dir.path().display())])
-            .arg(&file)
-            .env("CARGO_PRIMARY_PACKAGE", "1")
-            .env("PLUGIN_ARGS", r#"{"write_to_cwd":false,"file":null}"#)
-            .env("LD_LIBRARY_PATH", format!("{sysroot}/lib"))
-            .env("DYLD_LIBRARY_PATH", format!("{sysroot}/lib"))
-            .env("RV3_MAX_WORK", work)
-            .env_remove("RV3_TOOLTIP_V2")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
-    };
-    let (all, some) = (run("15000000"), run("300"));
     let names = |v: &serde_json::Value| ["Move from s to a", "Copy from n to the return value"]
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
+    let all = drive(SRC, &[]);
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
-    assert_eq!(names(&some), [false, true]);
-    assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw: `big`."]));
+    // The borrow checker's work, known before the first solve, and the
+    // figure's cells, known with the columns and rows.
+    for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8")] {
+        let some = drive(SRC, &[bound]);
+        assert_eq!(names(&some), [false, true], "{bound:?}");
+        assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));
+    }
+}
+
+/// `*i += 50` writes behind the reference `i`, never the iterator `i` came
+/// out of (`IterMut` points to the elements, it doesn't own them): what `i`
+/// refers to stays known.
+#[test]
+fn write_through_an_item_leaves_the_iterator_alone() {
+    for example in ["c8_05_vec_for_mut", "c13_08_iter_mut"] {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../rustviz-plugin/tests/book/{example}.rs"));
+        let out = drive(&fs::read_to_string(file).unwrap(), &[("RV3_CONTRACT", "1")]);
+        let census = &out["facts"]["contract"]["identity"][0]["census"];
+        let kinds = |of: &str| census[of].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!((kinds("contents"), kinds("reference_provenance")), (vec!["known".to_owned()], vec!["Definite".to_owned()]), "{example}");
+    }
 }
