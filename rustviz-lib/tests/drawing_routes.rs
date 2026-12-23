@@ -20,3 +20,18 @@ fn drawings_say_what_rustc_does() { page::hold(&rules()); }
 
 #[test]
 fn each_rule_notices_its_damage() { damage::all_noticed(&rules()); }
+
+/// A Box is dropped whatever it holds, unless its contents moved out: then it
+/// is only freed, which has no sign.
+#[test]
+fn a_full_box_has_a_triangle_and_an_emptied_one_none() {
+    use page::read::Triangle;
+    let ends = |program: &str, line: usize| -> Vec<Triangle> {
+        let p = page::Program::of(program).unwrap();
+        p.page.dots.iter().filter(|d| d.said.line == line && d.said.id.starts_with("b@")).map(|d| d.triangle).collect()
+    };
+    assert_eq!(ends("box_deref_assign", 5), [Triangle::Filled]);
+    assert!(ends("box_contents_move_string", box_end("box_contents_move_string")).iter().all(|t| *t == Triangle::None));
+}
+
+fn box_end(program: &str) -> usize { common::fixtures::read_corpus(program).lines().position(|l| l == "}").unwrap() + 1 }

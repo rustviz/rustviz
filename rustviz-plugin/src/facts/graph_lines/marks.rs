@@ -35,6 +35,12 @@ pub(super) struct Meaning {
     /// Per column.
     pub columns: Vec<Behind>,
     pub ways: Vec<super::through::Way>,
+    pub flows: Vec<super::through::Flow>,
+    pub held: Vec<super::ends::Held>,
+    /// The loan made at an instruction.
+    pub loans: BTreeMap<Location, usize>,
+    /// The parameters that aren't references.
+    pub given: Vec<PlaceId>,
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
     pub back: Vec<super::ends::End>,
@@ -72,6 +78,7 @@ pub(crate) struct Lines {
     /// The values that go from column to column through what has none.
     pub ways: Vec<super::through::Way>,
     pub back: Vec<super::ends::End>,
+    pub arrows: Vec<super::arrows::Arrow>,
     /// From each block to the next ones, but for the loops' ways round.
     pub onward: super::ends::Onward,
 }
@@ -144,7 +151,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
             let on = if below.is_empty() { d.pieces.iter().zip(&cuts).filter(|(p, _)| p.to == dot.node).filter_map(|(_, c)| c.lowest()).copied().collect() } else { below };
             let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope"), (Without::GuardReads, "guard"),
                 (Without::Tested, "test"), (Without::PathEnds, "end"), (Without::NeverReturns, "never")].into_iter()
-                .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
+                .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).chain(dot.spur.then_some(Without::Tick)).collect();
             let beside = d.pieces.iter().filter(|p| p.from == dot.node).find_map(|p| Some((p, *p.edges.iter().next()?)))
                 .or_else(|| d.pieces.iter().filter(|p| p.to == dot.node).find_map(|p| Some((p, *p.edges.iter().next_back()?))));
             let asked = beside.and_then(|(p, e)| Some(Asked { place: places.get(which.get(e).copied().unwrap_or(0))?.clone(), at: meaning.cut(&d, p, e).at }));
@@ -159,6 +166,6 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: Default::default() }
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), arrows: Vec::new(), onward: Default::default() }
 }
 

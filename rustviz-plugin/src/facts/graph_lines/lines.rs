@@ -47,6 +47,9 @@ pub(crate) struct Column {
     pub given: bool,
     /// Per edge of the graph.
     pub states: Vec<State>,
+    /// The edges without a state on which its value is still there, only not
+    /// needed any more.
+    pub idle: BTreeSet<usize>,
     pub marks: Vec<Mark>,
 }
 #[derive(Clone, Debug, Default)]
@@ -80,6 +83,8 @@ pub(crate) struct Piece {
     pub rows: BTreeSet<usize>,
     /// The edges of MIR it stands for.
     pub edges: BTreeSet<usize>,
+    /// The row nodes it passes at which something happens to the variable.
+    pub passes: BTreeSet<usize>,
     pub lane: usize,
 }
 #[derive(Clone, Debug)]
@@ -171,7 +176,7 @@ fn reach(pieces: &[Piece], out: &Out, from: usize, by: &dyn Fn(&Piece) -> bool) 
 
 impl Piece {
     /// In the place of one that is gone.
-    const NONE: Piece = Piece { from: 0, to: 0, state: State::NOTHING, rows: BTreeSet::new(), edges: BTreeSet::new(), lane: 0 };
+    const NONE: Piece = Piece { from: 0, to: 0, state: State::NOTHING, rows: BTreeSet::new(), edges: BTreeSet::new(), passes: BTreeSet::new(), lane: 0 };
 }
 
 /// The pieces that leave each node, in their order.
@@ -209,24 +214,47 @@ fn other_way(pieces: &[Piece], out: &Out, row: &dyn Fn(usize) -> usize, i: usize
     Some(way)
 }
 
-/// R5: two paths share a line while they agree. Repeats until nothing changes:
-/// a node with one way in and one way out in the same state is no fork; a
-/// piece is no line of its own where another way in the same state leads
-/// from its start to its end.
-fn share(pieces: &mut Vec<Piece>, start: usize, row: &dyn Fn(usize) -> usize) {
+/// What happens to the variable, and which two of these nodes exclude each
+/// other: no line leads over both, since it would read "first this, then that".
+struct Events<'a> { event: &'a dyn Fn(usize) -> bool, exclude: &'a dyn Fn(usize, usize) -> bool }
+
+impl Events<'_> {
+    /// The events on some pieces, but for those at the ends of the whole.
+    fn on(&self, pieces: &[Piece], of: &[usize], but: &[usize]) -> BTreeSet<usize> {
+        of.iter().flat_map(|&i| pieces[i].passes.iter().copied().chain([pieces[i].from, pieces[i].to])).filter(|n| !but.contains(n) && (self.event)(*n)).collect()
+    }
+
+    /// Whether something on the row they part from excludes one of these.
+    fn after(&self, fork: usize, all: &BTreeSet<usize>) -> bool { (self.event)(fork) && all.iter().any(|&n| (self.exclude)(fork, n)) }
+
+    fn apart(&self, a: &BTreeSet<usize>, b: &BTreeSet<usize>) -> bool { a.iter().any(|&x| b.iter().any(|&y| (self.exclude)(x, y))) }
+}
+
+/// R5: two paths share a line while they agree and nothing happens on two
+/// of them that exclude each other. Repeats until nothing changes: a node with one way in and one
+/// way out in the same state is no fork; a piece is no line of its own where
+/// another way in the same state leads from its start to its end.
+fn share(pieces: &mut Vec<Piece>, start: usize, row: &dyn Fn(usize) -> usize, events: &Events<'_>) {
     // (Longest first: the way over the rows stays.)
     let sort = |pieces: &mut Vec<Piece>| pieces.sort_by_cached_key(|p| (std::cmp::Reverse(row(p.to) - row(p.from)), p.rows.len(), p.from, p.to));
     loop {
         sort(pieces);
         let mut out = Out::of(pieces);
         let mut gone = vec![false; pieces.len()];
-        // (One that has no other way gets none when another piece goes.)
+        // (One that has no other way gets none when another piece goes. One that
+        // is held apart from its other way may find a third: then from the start.)
+        let mut held = false;
         for i in 0..pieces.len() {
             let Some(way) = other_way(pieces, &out, row, i) else { continue };
+            let ends = [pieces[i].from, pieces[i].to];
+            let (own, others) = (events.on(pieces, &[i], &ends), events.on(pieces, &way, &ends));
+            if events.apart(&own, &others) || events.after(ends[0], &own) || events.after(ends[0], &others) { held = true; continue; }
             // What it stood for, the other way stands for from now on.
             let old = std::mem::replace(&mut pieces[i], Piece::NONE);
             if let Some(l) = out.0.get_mut(&old.from) { l.retain(|&j| j != i); }
             gone[i] = true;
+            // (What happens on it, the first of them passes that has its row.)
+            if let Some(&j) = way.iter().find(|&&j| old.passes.iter().all(|&n| row(pieces[j].from) <= row(n) && row(n) <= row(pieces[j].to))).or(way.first()) { pieces[j].passes.extend(&old.passes); }
             let mut moved = false;
             for j in way {
                 let (a, b, rows) = (row(pieces[j].from), row(pieces[j].to), pieces[j].rows.len());
@@ -235,23 +263,23 @@ fn share(pieces: &mut Vec<Piece>, start: usize, row: &dyn Fn(usize) -> usize) {
                 moved |= pieces[j].rows.len() != rows;
             }
             // (More rows: it has another place in the order now.)
-            if moved { break; }
+            if moved || held { break; }
         }
         if gone.contains(&true) {
             let mut i = 0;
             pieces.retain(|_| { i += 1; !gone[i - 1] });
             continue;
         }
-        if join(pieces, start, &sort) { continue; }
-        if whole_region(pieces) { continue; }
+        if join(pieces, start, &sort, events, held) { continue; }
+        if whole_region(pieces, events) { continue; }
         break;
     }
 }
 
 /// The nodes that are no fork, one after the other from the first: the piece
 /// behind goes into the one before. Until two pieces lead from one node to
-/// another: they could be one. Whether there was any.
-fn join(pieces: &mut Vec<Piece>, start: usize, sort: &dyn Fn(&mut Vec<Piece>)) -> bool {
+/// another: they could be one. (`one`: only the first.) Whether there was any.
+fn join(pieces: &mut Vec<Piece>, start: usize, sort: &dyn Fn(&mut Vec<Piece>), events: &Events<'_>, one: bool) -> bool {
     let mut into: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut out = Out::of(pieces).0;
     for (i, p) in pieces.iter().enumerate() { into.entry(p.to).or_default().push(i); }
@@ -271,20 +299,23 @@ fn join(pieces: &mut Vec<Piece>, start: usize, sort: &dyn Fn(&mut Vec<Piece>)) -
         pieces[a].to = after.to;
         pieces[a].rows.extend(after.rows);
         pieces[a].edges.extend(after.edges);
+        pieces[a].passes.extend(after.passes);
+        if (events.event)(n) { pieces[a].passes.insert(n); }
         gone[b] = true;
         any = true;
         for i in into.get_mut(&to).into_iter().flatten() { if *i == b { *i = a; } }
         into.remove(&n);
         out.remove(&n);
-        if beside { break; }
+        if beside || one { break; }
     }
     if any { let mut i = 0; pieces.retain(|_| { i += 1; !gone[i - 1] }); sort(pieces); }
     any
 }
 
 /// R5, for paths that cross each other: between a fork and the first node
-/// all its paths lead to, one line if every piece is in the same state.
-fn whole_region(pieces: &mut Vec<Piece>) -> bool {
+/// all its paths lead to, one line if every piece is in the same state (and
+/// no two events exclude each other).
+fn whole_region(pieces: &mut Vec<Piece>, events: &Events<'_>) -> bool {
     let out = Out::of(pieces);
     for fork in out.0.iter().filter(|(_, o)| o.len() > 1).map(|(n, _)| *n).collect::<Vec<_>>() {
         let all = reach(pieces, &out, fork, &|_| true);
@@ -301,9 +332,14 @@ fn whole_region(pieces: &mut Vec<Piece>) -> bool {
         // (Not if another path comes in from outside.)
         let within: BTreeSet<usize> = inside.iter().map(|&i| pieces[i].from).collect();
         if pieces.iter().enumerate().any(|(i, p)| !inside.contains(&i) && p.to != fork && within.contains(&p.to)) { continue; }
+        let inner = events.on(pieces, &inside, &[fork, meet]);
+        // (What happens on the row they part from can already be on one of
+        // them: `x if x > 0 => show(&s),` and the arm below it.)
+        if events.apart(&inner, &inner) || events.after(fork, &inner) { continue; }
         let mut one = pieces[inside[0]].clone();
         (one.from, one.to) = (fork, meet);
-        for &i in &inside { one.rows.extend(&pieces[i].rows); one.edges.extend(&pieces[i].edges); }
+        one.passes.extend(&inner);
+        for &i in &inside { one.passes.extend(&pieces[i].passes); one.rows.extend(&pieces[i].rows); one.edges.extend(&pieces[i].edges); }
         for &i in inside.iter().rev() { pieces.remove(i); }
         pieces.push(one);
         return true;
@@ -311,9 +347,10 @@ fn whole_region(pieces: &mut Vec<Piece>) -> bool {
     false
 }
 
-/// R6: an end that does nothing to the value is no way of its own: its path
+/// R6: an end on which nothing happens to the variable (and the value neither
+/// leaves nor is dropped: `goes`) is no way of its own: its path
 /// shares the line of the one that runs furthest, while they agree.
-fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, acts: &dyn Fn(usize) -> bool) {
+fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Events<'_>, goes: &dyn Fn(usize) -> bool) {
     loop {
         let out = Out::of(pieces);
         let ends: BTreeSet<usize> = pieces.iter().map(|p| p.to).filter(|&n| out.from(n).is_empty()).collect();
@@ -327,7 +364,12 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, acts: &dyn 
             // (The line it shares has to go on in its state for as long.)
             let until = beyond.iter().map(|&n| row(n)).max().unwrap_or(0);
             let beside = reach(pieces, &out, p.from, &|q| q.state == p.state && on.contains(&q.to));
-            beside.iter().any(|&n| row(n) >= until) && pieces.iter().filter(|q| beyond.contains(&q.from)).all(|q| q.state == p.state) && !beyond.iter().any(|&n| acts(n))
+            beside.iter().any(|&n| row(n) >= until) && pieces.iter().filter(|q| beyond.contains(&q.from)).all(|q| q.state == p.state) && !beyond.iter().chain(&p.passes).any(|&n| goes(n)) && !pieces.iter().filter(|q| beyond.contains(&q.from)).flat_map(|q| &q.passes).any(|&n| goes(n)) && {
+                let of = |from: &BTreeSet<usize>, all: bool| (0..pieces.len()).filter(|&j| from.contains(&pieces[j].from) && (all || on.contains(&pieces[j].to))).collect::<Vec<_>>();
+                let mut own = events.on(pieces, &of(&beyond, true), &[p.from]);
+                own.extend(p.passes.iter().chain([&p.to]).filter(|&&n| (events.event)(n)));
+                !events.apart(&own, &events.on(pieces, &of(&reach(pieces, &out, p.from, &|q| on.contains(&q.to)), false), &[p.from]))
+            }
         });
         let Some(i) = quiet else { return };
         let mut beyond = reach(pieces, &out, pieces[i].to, &|_| true);
@@ -342,6 +384,7 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, acts: &dyn 
             for p in pieces.iter_mut().filter(|p| p.state == g.state && row(p.from) < b && a < row(p.to)) {
                 p.edges.extend(&g.edges);
                 let (from, to) = (row(p.from), row(p.to));
+                p.passes.extend(g.passes.iter().chain([&g.to]).filter(|&&n| (from..=to).contains(&row(n)) && (events.event)(n)));
                 p.rows.extend(g.rows.iter().filter(|r| from <= **r && **r <= to));
             }
         }
@@ -350,8 +393,9 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, acts: &dyn 
 
 /// R7: which pieces show. A state with a value always; one with none only
 /// from a fork on, and only if it meets a path with a value and the place may
-/// have one after that.
-fn shown(pieces: &[Piece]) -> Vec<bool> {
+/// have one after that (or is dropped there if it has: `in_doubt`), or gets a
+/// new one before.
+fn shown(pieces: &[Piece], in_doubt: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let has = |p: &Piece| value(&p.state);
     let leave = Out::of(pieces);
     let mut arrive: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -360,26 +404,34 @@ fn shown(pieces: &[Piece]) -> Vec<bool> {
     let to = |n: usize| arrive.get(&n).into_iter().flatten().map(|&i| &pieces[i]);
     pieces.iter().map(|p| {
         if has(p) { return true; }
-        let (mut done, mut work, mut meets) = (BTreeSet::new(), vec![p.to], false);
+        let (mut done, mut work, mut meets, mut doubt) = (BTreeSet::new(), vec![p.to], false, false);
         while let Some(n) = work.pop() {
             if !done.insert(n) { continue; }
-            if to(n).any(has) { meets |= from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
+            if to(n).any(has) { doubt |= in_doubt(n); meets |= from(n).any(|q| seen(&q.state).starts_with("maybe")); continue; }
             work.extend(from(n).filter(|q| !has(q)).map(|q| q.to));
         }
-        let (mut done, mut work, mut leaves) = (BTreeSet::new(), vec![p.from], false);
+        let (mut done, mut work, mut leaves, mut had) = (BTreeSet::new(), vec![p.from], false, false);
         while let Some(n) = work.pop() {
             if !done.insert(n) { continue; }
+            had |= to(n).any(has);
             if to(n).any(has) || from(n).any(has) || from(n).count() > 1 { leaves = true; continue; }
             work.extend(to(n).map(|q| q.from));
         }
-        meets && leaves
+        // (Or it gets a new one on that way: a lane begins where the line of the
+        // old value parts, not out of nothing.)
+        let anew = || {
+            let (mut done, mut work) = (BTreeSet::new(), vec![p.to]);
+            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { if !to(n).any(has) { return true; } continue; } work.extend(from(n).map(|q| q.to)); } }
+            false
+        };
+        meets && leaves || doubt && had || from(p.from).any(has) && to(p.from).any(has) && anew()
     }).collect()
 }
 
 /// R8: lanes. The path that goes on furthest stays in its lane, and paths
 /// meet in the lane that was there first. Every other way out gets a lane to
 /// the right, the short ones nearest, so that lanes don't cross.
-fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize) -> BTreeMap<usize, usize> {
+fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize, events: &Events<'_>) -> BTreeMap<usize, usize> {
     struct Way { from: usize, to: usize, first: usize, depth: usize, parent: Option<usize>, lane: usize }
     let mut ways: Vec<Way> = Vec::new();
     let mut way_of: BTreeMap<usize, usize> = BTreeMap::new();
@@ -401,9 +453,11 @@ fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize) -> BT
         let end = |i: usize| ends.get(&i).copied().unwrap_or(0);
         let furthest = ends.values().copied().max().unwrap_or(0);
         let code = |i: usize| pieces[i].rows.iter().copied().find(|&x| x > r).unwrap_or(usize::MAX);
+        // (What can't happen after what is here goes aside.)
+        let aside = |i: usize| events.after(n, &events.on(pieces, &[i], &[n]));
         // (Where several go on as far, the one whose code comes first; never
         // the one no path runs.)
-        out.sort_by_key(|&i| (pieces[i].state.starts_with(UNRUN), end(i) < furthest, code(i), pieces[i].rows.len()));
+        out.sort_by_cached_key(|&i| (pieces[i].state.starts_with(UNRUN), end(i) < furthest, aside(i), code(i), pieces[i].rows.len()));
         for (k, &i) in out.iter().enumerate() {
             of_piece[i] = if k == 0 { own } else {
                 ways.push(Way { from: r, to: r, first: code(i), depth: ways[own].depth + 1, parent: Some(own), lane: 0 });
@@ -534,7 +588,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
             Some(&q) => { pieces[q].edges.insert(e); }
             None => {
                 known.insert((from, to, state), pieces.len());
-                pieces.push(Piece { from, to, state, rows: BTreeSet::from([at(a), at(b)]), edges: BTreeSet::from([e]), lane: 0 });
+                pieces.push(Piece { from, to, state, rows: BTreeSet::from([at(a), at(b)]), edges: BTreeSet::from([e]), passes: BTreeSet::new(), lane: 0 });
             }
         }
     }
@@ -551,6 +605,8 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     // loop's end.)
     let again = |n: usize| u.copies.contains(&n);
     let mut of: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    // The instructions of each at which something happens.
+    let mut acts: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (i, m) in c.marks.iter().enumerate() {
         // (Not the entry, which only stands for the way in.)
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
@@ -558,6 +614,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
             if gone || again(n) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             of.entry(group[n]).or_default().insert(i);
+            if !matches!(m.what.as_str(), "scope") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
         }
     }
     let start = group[0];
@@ -578,19 +635,49 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         if !goes_on { spurs.insert(group[n]); if jump.is_some() { leaves_by.insert(group[n]); } }
     }
     for &n in &spurs { marks.entry(n).or_default().insert("end".to_owned()); }
-    share(&mut pieces, start, &at);
-    quiet_ends(&mut pieces, &at, &|n| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never"))));
-    share(&mut pieces, start, &at);
-    let show = shown(&pieces);
+    let event = |n: usize| marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "end" => false, "never" => c.needs_drop, _ => true }));
+    // (Around a loop both can come first. Out of it only one can.)
+    let none = BTreeSet::new();
+    let at_all = |n: usize| acts.get(&n).unwrap_or(&none);
+    let forward = |a: usize, b: usize| {
+        let (to, mut met) = (at_all(b), at_all(a).clone());
+        let mut work: Vec<usize> = met.iter().copied().collect();
+        while let Some(n) = work.pop() { if to.contains(&n) { return true; } work.extend(u.out[n].iter().map(|&i| u.edges[i].1).filter(|&m| met.insert(m))); }
+        false
+    };
+    let later = |a: usize, b: usize| {
+        let of = |n: usize| at_all(n).iter().map(|&m| u.nodes[m].0).collect::<BTreeSet<_>>();
+        let (mut met, to) = (of(a), of(b));
+        let mut work: Vec<usize> = met.iter().copied().collect();
+        while let Some(n) = work.pop() { if to.contains(&n) { return true; } work.extend(g.edges.iter().enumerate().filter(|(e, x)| x.0 == n && g.dead.get(*e) != Some(&true)).map(|(_, x)| x.1).filter(|&m| met.insert(m))); }
+        false
+    };
+    let known: std::cell::RefCell<BTreeMap<(usize, usize), bool>> = Default::default();
+    let exclude = |a: usize, b: usize| {
+        let (up, low) = if (at(a), a) <= (at(b), b) { (a, b) } else { (b, a) };
+        if up == low { return false; }
+        if let Some(&x) = known.borrow().get(&(up, low)) { return x; }
+        let x = !forward(up, low) && !forward(low, up) && !(later(up, low) && !later(low, up));
+        known.borrow_mut().insert((up, low), x);
+        x
+    };
+    let events = Events { event: &event, exclude: &exclude };
+    share(&mut pieces, start, &at, &events);
+    let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
+    quiet_ends(&mut pieces, &at, &events, &goes);
+    share(&mut pieces, start, &at, &events);
+    let show = shown(&pieces, &|n| c.needs_drop && marks.get(&n).is_some_and(|m| m.contains("drop-if")));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
+    // (A reference that gets a new value on this way still has the old one.)
+    for p in &mut kept { if p.state == State::NOTHING && p.edges.iter().all(|e| c.idle.contains(e)) { p.state = State::of("own"); } }
     // (A fork of which only one way shows is none.)
-    share(&mut kept, usize::MAX, &at);
-    let lane = place(&mut kept, start, &at);
+    share(&mut kept, usize::MAX, &at, &events);
+    let lane = place(&mut kept, start, &at, &events);
     let mut dots: BTreeMap<usize, Dot> = BTreeMap::new();
     let nodes: BTreeSet<usize> = kept.iter().flat_map(|p| [p.from, p.to]).chain(marks.keys().copied()).collect();
     for n in nodes {
         let what = marks.get(&n).cloned().unwrap_or_default();
-        let on_line = lane.get(&n).copied().or_else(|| kept.iter()
+        let on_line = lane.get(&n).copied().or_else(|| kept.iter().find(|p| p.passes.contains(&n)).map(|p| p.lane)).or_else(|| kept.iter()
             .filter(|p| at(p.from) < at(n) && at(n) < at(p.to) && p.rows.contains(&at(n))).map(|p| p.lane).min())
             .or_else(|| kept.iter().filter(|p| at(p.from) < at(n) && at(n) < at(p.to)).map(|p| p.lane).min());
         let structure = kept.iter().any(|p| p.from == n || p.to == n);
@@ -636,9 +723,8 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
         let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what.starts_with("old") || m.what == "scope")).collect();
         let row = jump.map(|j| g.nodes[j].row);
         let own: Vec<&&Mark> = if all.iter().any(|m| m.exit == row) { all.iter().filter(|m| m.exit == row).collect() } else { all.iter().collect() };
-        let sure = into(n).all(|(_, s)| !s.starts_with("maybe"));
         if into(n).all(|(_, s)| *s == State::NOTHING) && into(n).next().is_some() { return Falls::Never; }
-        own.iter().map(|m| match m.what.as_str() { "drop" | "old" if sure => Falls::Always, "drop" | "drop-if" | "old" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
+        own.iter().map(|m| match m.what.as_str() { "drop" | "old" => Falls::Always, "drop-if" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
     };
     // (What only a guard can read isn't here yet.)
     let has = |s: &str| value(s) && !seen(s).starts_with("read");
@@ -754,7 +840,7 @@ impl Graph {
                 "J" => g.jumps.push(n(1)?),
                 "F" => g.fails.push(n(1)?),
                 "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", needs_drop: f[2] == "1", writable: f[3] == "1", enters: State::of(f[4]),
-                    states: f[5].split(' ').map(State::of).collect(), marks: Vec::new() }),
+                    states: f[5].split(' ').map(State::of).collect(), idle: BTreeSet::new(), marks: Vec::new() }),
                 "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: n(3) }),
                 _ => return None,
             }

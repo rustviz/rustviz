@@ -90,11 +90,16 @@ impl Stroke {
 }
 
 #[derive(Clone, Debug)]
-pub struct Dot { pub said: Said, pub at: Xy, pub triangle: bool }
+pub struct Dot { pub said: Said, pub at: Xy, pub triangle: Triangle }
+
+/// The triangle in a dot: filled (dropped on every way that comes there),
+/// hollow (on some), or none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Triangle { #[default] None, Hollow, Filled }
 
 /// The end of a way beside a line that goes on.
 #[derive(Clone, Debug)]
-pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub triangle: bool }
+pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub triangle: Triangle }
 
 #[derive(Clone, Debug)]
 pub struct Arrow {
@@ -297,24 +302,25 @@ impl Page {
         if n.has_tag_name("path") {
             let (lines, _) = path(n.attribute("d")?)?;
             let &(from, to) = lines.first()?;
-            self.ticks.push(Tick { hash, from, to, triangle: false });
+            self.ticks.push(Tick { hash, from, to, triangle: Triangle::None });
         } else {
             // The triangle at the end of a tick, drawn after it.
             let c = n.children().find(|c| c.has_tag_name("circle"))?;
             let at = (number(c, "cx"), number(c, "cy"));
-            let t = self.ticks.iter_mut().filter(|t| t.hash == hash && !t.triangle).min_by(|a, b| far(a.to, at).total_cmp(&far(b.to, at)))?;
-            if far(t.to, at) > 8.0 || !triangle(n) { return None }
-            t.triangle = true;
+            let t = self.ticks.iter_mut().filter(|t| t.hash == hash && t.triangle == Triangle::None).min_by(|a, b| far(a.to, at).total_cmp(&far(b.to, at)))?;
+            t.triangle = triangle(n);
+            if far(t.to, at) > 8.0 || t.triangle == Triangle::None { return None }
         }
         Some(())
     }
 }
 
-/// The white triangle in a dot. It is one only if it is on the dot.
-fn triangle(n: Node) -> bool {
-    let Some(c) = n.children().find(|c| c.has_tag_name("circle")) else { return false };
-    let at = (number(c, "cx"), number(c, "cy"));
-    n.children().filter(|p| p.has_tag_name("polygon")).any(|p| { let p = points(p.attribute("points").unwrap_or("")); p.len() == 3 && p.iter().all(|p| far(*p, at) <= 5.1) })
+/// The triangle in a dot, by its own ink. It is one only if it is on the dot.
+fn triangle(n: Node) -> Triangle {
+    let Some(c) = n.children().find(|c| c.has_tag_name("circle")) else { return Triangle::None };
+    let (at, r) = ((number(c, "cx"), number(c, "cy")), number(c, "r"));
+    n.children().filter(|p| p.has_tag_name("polygon")).filter(|p| { let p = points(p.attribute("points").unwrap_or("")); p.len() == 3 && p.iter().all(|p| far(*p, at) <= r + 0.1) })
+        .map(|p| if p.attribute("style").is_some_and(|s| s.contains("fill: none")) { Triangle::Hollow } else { Triangle::Filled }).max().unwrap_or_default()
 }
 
 fn rect(n: Node) -> Area {

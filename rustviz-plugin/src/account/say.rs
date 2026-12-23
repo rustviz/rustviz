@@ -589,74 +589,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
         text.match_indices(name).any(|(i, _)| !word(text[..i].chars().next_back()) && !word(text[i + name.len()..].chars().next())).then_some(name)
     }
-    /// On every way here the place got a variant without fields last (`None`):
-    /// written, or left by `take` or `replace`.
-    fn bare_before(&self, p: &PlaceId, at: Location) -> bool {
-        use rustc_middle::mir::{AggregateKind, Operand, Rvalue, StatementKind, TerminatorKind};
-        let bare = |v: &Rvalue<'tcx>| matches!(v, Rvalue::Aggregate(k, ops) if ops.is_empty() && matches!(**k, AggregateKind::Adt(d, ..) if self.tcx.adt_def(d).is_enum()));
-        let mut seen = BTreeSet::new();
-        let mut work = vec![(at.block, at.statement_index)];
-        let mut found = false;
-        while let Some((b, before)) = work.pop() {
-            let mut told = None;
-            for (i, s) in self.body[b].statements.iter().enumerate().take(before).rev() {
-                let StatementKind::Assign(a) = &s.kind else { continue };
-                let to = PlaceId::new(self.tcx, a.0);
-                if to == *p { told = Some(bare(&a.1)); break; }
-                if to.contains(p) || p.contains(&to) { told = Some(false); break; }
-                if let Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, of) = &a.1 {
-                    let of = PlaceId::new(self.tcx, *of);
-                    if of != *p { if of.contains(p) || p.contains(&of) { told = Some(false); break; } continue; }
-                    // (The call it goes to, at the end of this block.)
-                    let mut carried = vec![a.0.local];
-                    for s in &self.body[b].statements[i + 1..] {
-                        if let StatementKind::Assign(a) = &s.kind { if matches!(&a.1, Rvalue::Ref(_, _, q) | Rvalue::Use(Operand::Move(q) | Operand::Copy(q)) if carried.contains(&q.local)) { carried.push(a.0.local); } }
-                    }
-                    let TerminatorKind::Call { func, args, .. } = &self.body[b].terminator().kind else { told = Some(false); break };
-                    let mine = args.first().and_then(|a| a.node.place()).is_some_and(|q| carried.contains(&q.local));
-                    let name = func.const_fn_def().map(|(d, _)| (self.tcx.item_name(d), d.is_local()));
-                    told = Some(mine && match name {
-                        Some((n, false)) if n.as_str() == "take" => self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| self.tcx.is_diagnostic_item(rustc_span::sym::Option, d.did())),
-                        Some((n, false)) if n.as_str() == "replace" => args.get(1).and_then(|a| a.node.place()).is_some_and(|q| self.body[b].statements.iter().any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0 == q && bare(&a.1)))),
-                        _ => false,
-                    });
-                    break;
-                }
-            }
-            match told {
-                Some(true) => { found = true; continue; }
-                Some(false) => return false,
-                None => {}
-            }
-            let preds = self.preds(b);
-            if preds.is_empty() { return false; }
-            for q in preds {
-                // (`None => slot = …`: the test has just found the variant without fields.)
-                if self.tested_bare(p, q, b) { found = true; continue; }
-                if seen.insert(q) { work.push((q, self.body[q].statements.len())); }
-            }
-        }
-        found
-    }
-    /// On this edge a test has found that the place holds a variant without fields.
-    fn tested_bare(&self, p: &PlaceId, from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock) -> bool {
-        use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
-        let TerminatorKind::SwitchInt { discr, targets } = &self.body[from].terminator().kind else { return false };
-        let Some(d) = discr.place().and_then(|d| d.as_local()) else { return false };
-        let assigned = |v: rustc_middle::mir::Local| self.body.basic_blocks.iter().filter(|d| !d.is_cleanup).flat_map(|d| &d.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) if a.0.as_local() == Some(v) => Some(&a.1), _ => None }).collect::<Vec<_>>();
-        let [Rvalue::Discriminant(of)] = assigned(d)[..] else { return false };
-        let mut q = PlaceId::new(self.tcx, *of);
-        // (`match &mut self.weapon`: through the match's own reference.)
-        if q.projection == [EndProjection::Deref] && !self.facts.bindings.locals.contains_key(&q.local) {
-            let [Rvalue::Ref(_, _, r)] = assigned(q.local)[..] else { return false };
-            q = PlaceId::new(self.tcx, *r);
-        }
-        if q != *p { return false; }
-        let Some(def) = self.ty(p).and_then(|t| t.ty_adt_def()).filter(|d| d.is_enum()) else { return false };
-        let named: Vec<u128> = targets.iter().filter(|(_, b)| *b == to).map(|(v, _)| v).collect();
-        let mut here = def.discriminants(self.tcx).filter(|(_, x)| named.contains(&x.val) || targets.otherwise() == to && !targets.iter().any(|(v, _)| v == x.val)).peekable();
-        here.peek().is_some() && here.all(|(v, _)| def.variant(v).fields.is_empty())
-    }
+    /// On every way here the place got a variant without fields last (`None`).
+    fn bare_before(&self, p: &PlaceId, at: Location) -> bool { self.left.empty_before(p, at, &|b| self.preds(b)) }
     /// A replacement drop that belongs to this write.
     fn replaced(&self, e: &Event<'_>) -> Option<DropHow> {
         let p = e.ev.place.as_ref()?;

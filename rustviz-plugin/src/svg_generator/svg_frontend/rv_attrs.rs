@@ -19,6 +19,7 @@ use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
 use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg};
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
+use crate::facts::graph_lines::lines::Falls;
 use crate::facts::PlaceId;
 use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
 use crate::row_space::{ModelRow, SvgRow, SvgRows};
@@ -82,7 +83,7 @@ pub struct Rv {
     part: Option<&'static str>,
     /// A dot drawn with the drop mark (the column's value is dropped
     /// here).
-    drop: bool,
+    drop: Falls,
     /// Nodes with the same base id and the same `at` are parts of one
     /// element (a branch segment's lines and its hover polygon), and
     /// share its number when ids are made unique. Without it every node
@@ -119,6 +120,8 @@ pub(crate) enum Origin {
 /// planned, from wherever its parts come together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Identity {
+    /// The function it is in (its `DefIndex`), where that is known.
+    pub body: Option<u32>,
     /// Sites, each with its body (its `DefIndex`).
     pub sites: Vec<(u32, SiteId)>,
     pub effects: Vec<EffectId>,
@@ -326,7 +329,7 @@ impl Rv {
         self
     }
 
-    pub fn drop(mut self, d: bool) -> Self {
+    pub(crate) fn drop(mut self, d: Falls) -> Self {
         self.drop = d;
         self
     }
@@ -392,7 +395,7 @@ impl Rv {
                 FRAME => MarkKind::Frame,
                 other => unreachable!("no kind of mark: {other}"),
             },
-            body: on.as_ref().and_then(End::column).and_then(|c| c.body)
+            body: i.body.or_else(|| on.as_ref().and_then(End::column).and_then(|c| c.body))
                 .or_else(|| [&i.from, &i.to, &i.sites].into_iter().find_map(|s| s.first()).map(|s| s.0))
                 .or_else(|| i.effects.first().map(|e| e.body.def_index()))
                 .or_else(|| to.as_ref().and_then(End::column).and_then(|c| c.body)),
@@ -687,12 +690,17 @@ pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, pag
             }
         }
         if let Some(p) = rv.part { out.push_str(&format!(" data-rv-part=\"{p}\"")); }
-        if rv.drop { out.push_str(" data-rv-drop=\"true\""); }
+        if let Some(said) = drop_word(rv.drop) { out.push_str(&format!(" data-rv-drop=\"{said}\"")); }
         if !rv.apart { out.push_str(&rv.identity.attrs(&IDENTITY_ATTRS)); }
         marks.elements.push((unescape(&id), elems[n].1));
     }
     out.push_str(rest);
     (out, marks)
+}
+
+/// `data-rv-drop`: whether a value is dropped there, on every way or on some.
+pub(crate) fn drop_word(drops: Falls) -> Option<&'static str> {
+    match drops { Falls::Never => None, Falls::Always => Some("true"), Falls::Sometimes => Some("maybe") }
 }
 
 /// An id as a reader of the page has it (`escape` undone).
