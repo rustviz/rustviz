@@ -44,6 +44,8 @@ pub(crate) struct Graph {
     pub start: usize,
     /// The jumps, and with each the scope ends run on its way out.
     pub jumps: Vec<usize>,
+    /// Where a failed `assert!` ends. That way isn't told.
+    pub fails: Vec<usize>,
     pub tails: Vec<(usize, usize)>,
     pub columns: Vec<Column>,
 }
@@ -487,8 +489,11 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
 /// or ends there counts once, by the most that is dropped on it.
 fn falls(g: &Graph, u: &Unrolled, group: &[usize], states: &[String], c: &Column, dot: usize, ticks: bool) -> (Falls, Falls) {
     if !c.needs_drop { return (Falls::Never, Falls::Never); }
-    let out = |n: usize| u.out[n].iter().map(|&i| (&u.edges[i], &states[i]));
-    let into = |n: usize| u.into[n].iter().map(|&i| (&u.edges[i], &states[i]));
+    // (A way that never runs isn't counted, unless there is no other.)
+    let runs = |i: &&usize| g.dead.get(u.edges[**i].2) != Some(&true);
+    let every = !(0..group.len()).filter(|&n| group[n] == dot).any(|n| u.into[n].iter().chain(&u.out[n]).any(|i| runs(&i)));
+    let out = |n: usize| u.out[n].iter().filter(move |i| every || runs(i)).map(|&i| (&u.edges[i], &states[i]));
+    let into = |n: usize| u.into[n].iter().filter(move |i| every || runs(i)).map(|&i| (&u.edges[i], &states[i]));
     let here = |n: usize| -> Falls {
         if n == 0 { return Falls::Never; }
         let (orig, jump) = u.nodes[n];
@@ -518,7 +523,7 @@ fn falls(g: &Graph, u: &Unrolled, group: &[usize], states: &[String], c: &Column
             if group[x.1] == dot { work.push((x.1, now, held)); continue; }
             if value(s) { on.insert(now); } else if held || now > Falls::Never { end.insert(now); }
         }
-        if !any && (held || now > Falls::Never) { end.insert(now); }
+        if !any && (held || now > Falls::Never) && !g.fails.contains(&u.nodes[n].0) { end.insert(now); }
     }
     let all = |w: &BTreeSet<Falls>| match (w.first(), w.last()) {
         (_, None | Some(Falls::Never)) => Falls::Never,
@@ -586,6 +591,7 @@ impl Graph {
         for n in &self.nodes { let _ = writeln!(out, "N\t{}\t{}\t{:?}\t{}", n.row, n.loop_end, n.kind, n.label); }
         for ((a, b, back), dead) in self.edges.iter().zip(&self.dead) { let _ = writeln!(out, "E\t{a}\t{b}\t{}\t{}", u8::from(*back), u8::from(*dead)); }
         for j in &self.jumps { let _ = writeln!(out, "J\t{j}"); }
+        for n in &self.fails { let _ = writeln!(out, "F\t{n}"); }
         for (n, j) in &self.tails { let _ = writeln!(out, "T\t{n}\t{j}"); }
         for c in &self.columns {
             let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.join(" "), c.hash, c.reference, c.places, u8::from(c.given));
@@ -608,6 +614,7 @@ impl Graph {
                 "E" => { g.edges.push((n(1)?, n(2)?, f[3] == "1")); g.dead.push(f[4] == "1"); }
                 "T" => g.tails.push((n(1)?, n(2)?)),
                 "J" => g.jumps.push(n(1)?),
+                "F" => g.fails.push(n(1)?),
                 "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", needs_drop: f[2] == "1", writable: f[3] == "1", enters: f[4].to_owned(),
                     states: f[5].split(' ').map(str::to_owned).collect(), marks: Vec::new() }),
                 "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: n(3) }),

@@ -382,7 +382,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
             let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
-            if asserts { continue; }
+            if asserts { let n = at[&body.terminator_loc(bb)]; if !g.fails.contains(&n) { g.fails.push(n); } continue; }
             let l = body.terminator_loc(bb);
             let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
             mark("never");
