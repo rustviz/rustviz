@@ -100,6 +100,7 @@ impl Claim {
                     Then::FromHere => format!("{what} is borrowed {how} from here on"),
                     Then::Made => format!("{borrows} {what} {how}"),
                     Then::OnlyHere => format!("{borrows} {what} {how} until it returns"),
+                    Then::ResultOver => format!("{borrows} {what} {how}, only here"),
                     Then::ResultKeeps(_) => format!("{borrows} {what} {how}; its result keeps this"),
                     Then::WhenReady => format!("{borrows} {what} {how} once its arguments are ready"),
                     Then::ForLoop => format!("{borrows} {what} {how} until it ends"),

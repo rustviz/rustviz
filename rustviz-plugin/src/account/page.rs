@@ -188,7 +188,11 @@ impl Account<'_, '_> {
                 _ => vec![],
             },
             (Fact::TempDrop { place, .. }, _) => vec![Claim::TemporaryMaybe { noun: self.noun(place).unwrap_or_else(|| "value".into()) }],
-            (_, Said::Claims(c)) => c.into_iter().take(1).filter(can_be).map(|c| Claim::May(Box::new(c))).collect(),
+            (_, Said::Claims(c)) => {
+                // (With a new value goes the old one.)
+                let old = c.iter().any(|c| matches!(c, Claim::Old(super::claim::OldOne::Value | super::claim::OldOne::ValueOf { .. } | super::claim::OldOne::Dropped | super::claim::OldOne::Rest | super::claim::OldOne::IfAny)));
+                c.into_iter().take(1).filter(can_be).map(|c| Claim::May(Box::new(c))).chain(old.then_some(Claim::Old(super::claim::OldOne::IfAny))).collect()
+            }
             _ => vec![],
         }
     }
@@ -637,13 +641,28 @@ pub(crate) struct Texts {
     pub unlinked: usize,
     pub unnamed: usize,
     pub too_many: usize,
+    /// The variables of each function by rustc's number, for the page's data: "the value inside Some" names none.
+    pub vars: BTreeMap<u32, BTreeMap<usize, String>>,
 }
 
 impl Texts {
     /// The claims of each element that has any, by its id on the page; and as
     /// `repaired` the ids whose text the page had to read anew.
     pub(crate) fn as_data(&self, marks: &Marks) -> serde_json::Value {
-        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), serde_json::to_value(&self.claims[*n]).unwrap_or_default()))
+        // (Each name with the variable it is about.)
+        fn with_vars(v: &mut serde_json::Value, vars: &BTreeMap<usize, String>) {
+            match v {
+                serde_json::Value::Object(o) => {
+                    let var = o.get("place").and_then(|p| p.get("local")).and_then(serde_json::Value::as_u64).and_then(|l| vars.get(&(l as usize))).cloned();
+                    if let (Some(var), true) = (var, o.contains_key("text")) { o.insert("var".into(), var.into()); } else { o.values_mut().for_each(|v| with_vars(v, vars)); }
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(|v| with_vars(v, vars)),
+                _ => {}
+            }
+        }
+        let none = BTreeMap::new();
+        let told = |n: usize| { let mut v = serde_json::to_value(&self.claims[n]).unwrap_or_default(); with_vars(&mut v, marks.list[n].body.and_then(|b| self.vars.get(&b)).unwrap_or(&none)); v };
+        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), told(*n)))
             .chain([("repaired".to_owned(), marks.elements.iter().filter(|(_, n)| self.repaired.contains(n)).map(|(id, _)| id.as_str()).collect())]).collect::<serde_json::Map<_, _>>().into()
     }
 }
@@ -703,7 +722,8 @@ pub(crate) fn texts<'tcx>(
         crate::expr_visitor_utils::display_text(&print(t))
     }).collect();
     super::claim::PLAIN.take();
-    Texts { of, claims: texts, repaired, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
+    Texts { of, claims: texts, repaired, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many,
+        vars: accounts.iter().map(|(id, a)| (*id, a.facts.bindings.locals.iter().map(|(l, n)| (l.as_usize(), n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c)).to_owned())).collect())).collect() }
 }
 
 /// Writes the text of each element, long, brief and as claims, into the file

@@ -1215,7 +1215,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
                 Some(f) if f.ends_with('!') && shown(*a) == Some(f.clone()) => Then::OnlyHere,
                 Some(f) => Then::ResultKeeps(f),
-                None => Then::Made,
+                None => Then::ResultOver,
             },
             _ => Then::OnlyHere,
         }

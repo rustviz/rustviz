@@ -11,7 +11,7 @@ fn beside_the_point(c: &Claim) -> bool {
     match c {
         Claim::FromLine { claim, .. } => beside_the_point(claim),
         Claim::Next { does, .. } => *does == Next::Read,
-        Claim::Holds { owns, .. } | Claim::HoldsNow { owns, .. } => !owns,
+        Claim::Holds { owns, .. } => !owns,
         Claim::Reads { .. } | Claim::Tested { .. } | Claim::Is { .. } | Claim::ThisIs { .. } | Claim::LoopItems | Claim::Indexes { .. } | Claim::RunsWhenCalled { .. }
         | Claim::PathEnds | Claim::Skips { .. } | Claim::CanKeep { .. } | Claim::OnlyTheReference | Claim::CallerGetsThis { .. } => true,
         _ => false,

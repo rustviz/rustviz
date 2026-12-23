@@ -193,6 +193,8 @@ pub(crate) enum Then {
     OnlyHere,
     /// What the call gives back keeps it, until this other call returns.
     ResultKeeps(String),
+    /// Nothing uses what the call gives back after this line.
+    ResultOver,
     WhenReady,
     ForLoop,
     /// `who` has it from now on.
@@ -619,6 +621,7 @@ impl Claim {
                     Then::FromHere => format!("{what} is borrowed {how} from here on"),
                     Then::Made => format!("{by} borrows {what} {how}"),
                     Then::OnlyHere => format!("{by} borrows {what} {how} until it returns"),
+                    Then::ResultOver => format!("{by} borrows {what} {how}. Its result isn’t used after this line, so the borrow ends here"),
                     Then::ResultKeeps(f) => format!("{by} borrows {what} {how}, and its result keeps this borrow until {f} returns"),
                     Then::WhenReady => format!("{by} borrows {what} {how} once its arguments are ready"),
                     Then::ForLoop => format!("{by} borrows {what} {how} until it ends"),
