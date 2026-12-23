@@ -15,14 +15,14 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // A line rustc refuses any use of: why.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| matches!(shows(m), Some(Shows::Refused | Shows::CountedGone))) {
         let (Some(a), Some((row, _)), Some(c)) = (m.body.and_then(|b| accounts.get(&b)), m.rows, m.column()) else { continue };
-        let Some(p) = c.places.first() else { continue };
+        let Some(p) = a.which(m, c) else { continue };
         // (Its first row: where the refusal begins.)
         let same = |l: &&Mark| shows(l) == shows(m) && l.body == m.body && l.column() == m.column();
         let mut from = row.0;
         while let Some(up) = marks.iter().filter(same).filter_map(|l| l.rows).find(|r| r.1.0 == from && r.0.0 < from) { from = up.0.0; }
         if text.iter().any(|s| matches!(s.claim, Claim::CantUse { .. } | Claim::DeadCodeCounts { .. })) { continue; }
         if shows(m) == Some(Shows::CountedGone) { *text = vec![Claim::DeadCodeCounts { what: a.column_as(p, a.told(c)) }.into()]; }
-        else if let Some(b) = a.barred(p, a.told(c), from, false) { *text = vec![b.into()]; }
+        else if let Some(b) = a.broken_by(&m.because, p, a.told(c), usize::MAX).or_else(|| a.barred(p, a.told(c), from, false)) { *text = vec![b.into()]; }
     }
     // A piece that stands only for code that never runs.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
@@ -112,7 +112,7 @@ impl Account<'_, '_> {
     /// What a dot says that no event stands for.
     fn between(&self, m: &Mark, above: &[(&Mark, &Text)], below: &[(&Mark, &Text)]) -> Option<Text> {
         let column = m.column()?;
-        let p = column.places.first()?;
+        let p = self.which(m, column)?;
         let row = m.rows?.0.0;
         let given = (1..=self.body.arg_count).contains(&p.local.as_usize());
         if m.without.contains(&Without::ParameterArrives) && given && !p.projection.is_empty() {
@@ -135,7 +135,10 @@ impl Account<'_, '_> {
         // Its line goes on, but nothing can use the value.
         let refused = |l: &[(&Mark, &Text)], s: Shows| l.iter().any(|(l, _)| l.state.is_some_and(|x| x.shows == s));
         if refused(below, Shows::CountedGone) && !refused(above, Shows::CountedGone) { return Some(vec![Claim::DeadCodeCounts { what: self.column_as(p, self.told(column)) }.into()]); }
-        if refused(below, Shows::Refused) && !refused(above, Shows::Refused) { return self.barred(p, self.told(column), row, true).map(|c| vec![c.into()]); }
+        if refused(below, Shows::Refused) && !refused(above, Shows::Refused) {
+            let because = below.iter().find(|(l, _)| l.state.is_some_and(|x| x.shows == Shows::Refused)).map_or(&[][..], |(l, _)| &l.because);
+            return self.broken_by(because, p, self.told(column), row).or_else(|| self.barred(p, self.told(column), row, true)).map(|c| vec![c.into()]);
+        }
         if below.iter().any(|(_, t)| t.iter().any(|s| matches!(s.claim, Claim::NotInScope { .. }))) {
             return self.completed(self.facts.column(p)?, row).map(|c| vec![c.into()]);
         }
@@ -199,7 +202,7 @@ impl Account<'_, '_> {
     /// `below`: what the one line below the dot says. It holds from here on, so the
     /// dot says it too and asks nothing again.
     fn junction(&self, m: &Mark, below: Option<&Text>) -> Option<Text> {
-        let p = m.column()?.places.first()?;
+        let p = self.which(m, m.column()?)?;
         let name = Name::of(p, self.told(m.column()?));
         let (row, end) = m.rows.map(|(a, b)| (a.0, b.0 + 1))?;
         // (Where the lines below the dot start. Without one there is no way on.)

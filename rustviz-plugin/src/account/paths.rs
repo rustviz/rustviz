@@ -724,7 +724,8 @@ impl<'tcx> Account<'_, 'tcx> {
         use rustc_middle::mir::StatementKind as S;
         let mut at = Self::site(ev);
         for _ in 0..20 {
-            let quiet = |s: &S<'_>| matches!(s, S::StorageLive(_) | S::StorageDead(_) | S::FakeRead(..) | S::PlaceMention(_) | S::Nop | S::AscribeUserType(..));
+            // (A guard's borrow lasts until the arm is entered: rustc reads it there.)
+            let quiet = |s: &S<'_>| !matches!(s, S::FakeRead(f) if f.0 == rustc_middle::mir::FakeReadCause::ForGuardBinding) && matches!(s, S::StorageLive(_) | S::StorageDead(_) | S::FakeRead(..) | S::PlaceMention(_) | S::Nop | S::AscribeUserType(..));
             // (On the edge itself, or behind it before anything is done.)
             let end = self.body.terminator_loc(at.block);
             let on = at == end && matches!(self.body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. });
@@ -732,8 +733,14 @@ impl<'tcx> Account<'_, 'tcx> {
             if !on && at == end && !matches!(self.body[at.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }) { return None; }
             let from = if on { at.block } else { let [p] = self.preds(at.block)[..] else { return None }; p };
             match self.body[from].terminator().kind {
-                TerminatorKind::SwitchInt { .. } => {
-                    let tested = self.tcx.row_of(self.body[from].terminator().source_info.span.source_callsite()).0;
+                TerminatorKind::SwitchInt { ref discr, .. } => {
+                    // (A test over several lines is decided where its last value is made.)
+                    let of = |i: rustc_middle::mir::SourceInfo| self.tcx.row_of(i.span.source_callsite()).0;
+                    let made = discr.place().filter(|d| !self.facts.bindings.locals.contains_key(&d.local)).into_iter().flat_map(|d| self.body.basic_blocks.iter().flat_map(move |b| {
+                        let call = matches!(&b.terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == d.local).then(|| b.terminator().source_info);
+                        b.statements.iter().filter(move |s| matches!(&s.kind, S::Assign(a) if a.0.local == d.local)).map(|s| s.source_info).chain(call)
+                    })).map(of).filter(|r| *r < row).max();
+                    let tested = made.unwrap_or(0).max(of(self.body[from].terminator().source_info));
                     return (tested < row).then_some(tested);
                 }
                 TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. } => at = self.body.terminator_loc(from),

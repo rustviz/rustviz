@@ -173,6 +173,19 @@ impl<'a> Account<'a, '_> {
         let row = |p: &PlaceId| self.declared.get(&p.local).map(|id| { use crate::row_space::RowOf; self.tcx.row_of(self.tcx.hir_span(*id)).0 });
         places.iter().filter(|p| row(p).is_some_and(|r| r <= line)).max_by_key(|p| row(p)).or(places.first())
     }
+    /// Which variable of a column a mark is about, where several of one name
+    /// share it: the one the mark was asked for, else the one its events name,
+    /// else the one declared last.
+    pub(super) fn which<'c>(&self, m: &Mark, c: &'c Column) -> Option<&'c PlaceId> {
+        if c.places.len() < 2 { return c.places.first(); }
+        let same = |q: &PlaceId| c.places.iter().find(|p| *p == q).or(c.places.iter().find(|p| p.local == q.local));
+        let asked = m.asked.as_ref().filter(|_| m.column() == Some(c)).and_then(|a| same(&a.place));
+        let named = || self.events.iter().filter(|e| m.events.iter().any(|t| matches(e, t, false))).find_map(|e| {
+            let to = match &e.ev.dest { Some(crate::facts::FactDest::Place(p) | crate::facts::FactDest::ClosurePlace(p)) => same(p), _ => None };
+            to.or_else(|| same(e.ev.place.as_ref()?))
+        });
+        asked.or_else(named).or_else(|| self.on_the_line(&c.places, m.rows?.0.0))
+    }
     /// Of the edges a piece starts with, the one the others lead to: paths that
     /// meet on its first row have met there.
     fn last_of(&self, from: &[Cut]) -> Option<SegmentPoint> {
@@ -248,7 +261,7 @@ impl Account<'_, '_> {
         });
         let text = self.tell(items, line);
         let is_argument = |p: &PlaceId| (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
-        if let Some(p) = places.first().filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
+        if let Some(p) = self.which(m, column).filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
             return self.parameter(p, label).into_iter().map(Sentence::from).chain(text).collect();
         }
         if !text.is_empty() { return text; }
@@ -409,7 +422,10 @@ impl Account<'_, '_> {
             };
             let c = self.facts.column(&p).map_or(label, |c| c.name.as_str());
             if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_for(e, *loan, line, m.to.as_ref().and_then(End::column).and_then(|c| c.places.iter().find(|p| self.declared_on(p.local) == Some(line)).or(c.places.first())).map(|p| p.local)).map(Said::Claims); }
-            self.event(e, &[p], c, Rel::Is)
+            // (`change(*price)`: what is copied is behind the reference.)
+            let behind = p.projection.split_last().filter(|(l, _)| **l == crate::facts::EndProjection::Deref).map(|(_, q)| crate::facts::PlaceId { local: p.local, projection: q.to_vec() })
+                .filter(|q| self.is_ref(q) && self.facts.column(&p).is_none()).and_then(|q| self.facts.column(&q)).map(|c| format!("*{}", c.name));
+            self.event(e, &[p], behind.as_deref().unwrap_or(c), Rel::Is)
         };
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
         let text = self.tell(items, line);
@@ -425,7 +441,7 @@ impl Account<'_, '_> {
             }
             if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return vec![Claim::ResultIsTemporary { of: label.to_owned() }.into()]; }
         }
-        let Some(c) = m.to.as_ref().and_then(End::column).and_then(|to| self.facts.columns.iter().find(|c| to.places.contains(&c.place))) else { return text };
+        let Some(c) = m.to.as_ref().and_then(End::column).and_then(|to| { let q = self.which(m, to); self.facts.columns.iter().find(|c| Some(&c.place) == q).or(self.facts.columns.iter().find(|c| to.places.contains(&c.place))) }) else { return text };
         if m.on == Some(End::Caller) { return self.parameter(&c.place, &c.name).into_iter().map(Sentence::from).collect(); }
         // A result that arrives through a hidden step.
         let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })

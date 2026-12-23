@@ -39,7 +39,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); if std::env::var_os("RV3_ACCOUNT_WHO").is_some() { eprintln!("REPAIRED {} {row:?} {:?} {}", c.label, state.shows, super::claim::print(text)); } }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
-        let Some(p) = c.places.first() else { continue };
+        let Some(p) = a.which(m, c) else { continue };
         let own = m.path.from.iter().chain(&m.path.on).chain(&m.path.to).filter_map(|cut| {
             let claims = a.state(Default::default(), p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
             Some(claims.into_iter().map(Sentence::from).collect::<Text>())
@@ -99,7 +99,7 @@ impl Account<'_, '_> {
     fn of_a_silent_dot(&self, m: &Mark, above: &[Shows], below: &[Shows]) -> Vec<Claim> {
         let Some(c) = m.column() else { return vec![] };
         let part_of = |label: &str| label.rsplit_once('.').map(|(whole, _)| Name::from(whole));
-        let Some(p) = c.places.first() else {
+        let Some(p) = self.which(m, c) else {
             // (A private field: no place of this function is about it alone.)
             let came = part_of(&c.label).filter(|_| m.without.contains(&Without::ParameterArrives));
             return came.map(|whole| Claim::CameWith { caller: self.caller(), what: c.label.as_str().into(), whole }).into_iter().collect();
@@ -168,7 +168,7 @@ impl Account<'_, '_> {
     /// A part of a value (often of a temporary) that comes and goes with it.
     fn with_its_whole(&self, m: &Mark) -> Option<Claim> {
         let c = m.column().filter(|_| m.kind == MarkKind::Dot)?;
-        let p = c.places.first().filter(|p| !p.projection.is_empty())?;
+        let p = self.which(m, c).filter(|p| !p.projection.is_empty())?;
         let has = |roles: &[EffectKind]| m.events.iter().any(|e| roles.contains(&e.role));
         let (what, whole) = (self.column_as(p, self.told(c)), self.column_as(&PlaceId::local(p.local), self.told(c).split('.').next()?));
         if has(&[EffectKind::Init]) { return Some(Claim::GetsAsPart { what, new: false, whole }); }
@@ -177,7 +177,7 @@ impl Account<'_, '_> {
     }
 
     fn one_event(&self, m: &Mark, e: &Event<'_>) -> Option<Vec<Claim>> {
-        let name = |end: Option<&End>| { let c = end?.column()?; Some(self.column_as(c.places.first()?, self.told(c))) };
+        let name = |end: Option<&End>| { let c = end?.column()?; Some(self.column_as(self.which(m, c)?, self.told(c))) };
         let how = |loan: usize| if self.loan(loan).is_some_and(|l| l.kind != FactBorrowKind::Shared) { How::Mutable } else { How::Shared };
         if m.kind == MarkKind::Arrow {
             let (from, to): (Name, Name) = (name(m.on.as_ref())?, name(m.to.as_ref())?);
@@ -195,7 +195,7 @@ impl Account<'_, '_> {
             return match &e.ev.fact { Fact::Borrow { loan, .. } => Some(vec![Claim::BorrowMade { by: By::ThisCall, what, how: how(*loan), then: Then::Made }]), _ => None };
         }
         if matches!(e.ev.fact, Fact::Drop { .. }) && self.gone_before(e) { return Some(vec![Claim::OutOfScope { what, drops: Drops::Nothing }, Claim::NothingLeft]); }
-        let own = m.column().and_then(|c| c.places.first());
+        let own = m.column().and_then(|c| self.which(m, c));
         let does = self.next(e, own.filter(|p| p.contains(place) || place.contains(p)).unwrap_or(place))?;
         Some(vec![match does {
             Next::Borrowed { mutably } => Claim::BorrowMade { by: By::ThisLine, what, how: if mutably { How::Mutable } else { How::Shared }, then: Then::Made },

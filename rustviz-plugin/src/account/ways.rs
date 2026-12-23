@@ -143,13 +143,15 @@ impl Question for Remains<'_, '_, '_> {
     }
     fn answer(&self, s: &Vec<u8>) -> (ToDrop, bool) {
         let p = Parts::from_raw(s.clone());
-        let (mut gone, mut emptied) = (false, false);
+        // (A part rustc doesn't follow by itself has gone with what it is a part of.)
+        let around = self.account.moves.move_paths.iter_enumerated().filter(|(i, m)| self.mine[i.as_usize()] && PlaceId::new(self.account.tcx, m.place).contains(self.of)).max_by_key(|(_, m)| m.place.projection.len());
+        let (mut gone, mut emptied) = (around.is_some_and(|(i, _)| p[i] & GONE != 0), false);
         for (i, m) in self.account.moves.move_paths.iter_enumerated().filter(|(i, _)| self.mine[i.as_usize()]) {
             if !self.of.contains(&PlaceId::new(self.account.tcx, m.place)) || p[i] & GONE == 0 { continue; }
             gone = true;
             // (An emptied Box is still there, and is freed.)
             let mut q = i;
-            while let Some(b) = self.account.moves.move_paths[q].parent {
+            while let Some(b) = self.account.moves.move_paths[q].parent.filter(|b| self.of.contains(&PlaceId::new(self.account.tcx, self.account.moves.move_paths[*b].place))) {
                 emptied |= matches!(self.account.moves.move_paths[q].place.projection.last(), Some(rustc_middle::mir::ProjectionElem::Deref)) && p[b] == THERE;
                 q = b;
             }
