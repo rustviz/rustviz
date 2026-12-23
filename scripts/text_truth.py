@@ -166,6 +166,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
             line_mark = w[3] in ("line", "branch_line", "bracket")
             for n, c in enumerate(claims.read(said, text)):
                 if i in legs: c.k["leg"] = legs[i]
+                if c.kind == "path": c.k["top"] = w[1]
                 if w[3] == "branch_line": c.k["arm"] = 1
                 if line_mark and w[3] != "bracket": c.k["rows"] = (w[1], w[2])
                 if line_mark and gray: c.k["gray"] = 1      # (the line of a way that passes by the rows between)

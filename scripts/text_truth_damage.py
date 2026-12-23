@@ -1,36 +1,12 @@
 #!/usr/bin/env python3
-"""text_truth_damage.py --pages DIR PROGRAM.rs... : does the check notice a false sentence?
+"""text_truth_damage.py --pages DIR PROGRAM.rs... : does the check notice a false claim?
 
-Takes sentences the check confirmed, makes each false by a hand-written rule
-and counts how many it contradicts, by rule. The false word is taken from the
-page itself, from a mark whose own sentence was confirmed, so that the changed
-sentence is really false:
-  other holder   the holder is a variable that holds no borrow there
-  other target   a reference points to a variable it doesn't borrow
-  how            immutably / mutably, immutable / mutable turned round
-  other row      a borrow, or its limit, told where the variable is free
-  usable         "moved out" / "can't use" told of a variable that is usable
-  not usable     "owns …" told of a variable that is moved out, "You can read
-                 and change it" of one that is lent mutably
-  mut            "isn't mut" and "read and change" exchanged
-  other last user, other last line, ends too early, new value
-                 where a borrow ends, and by whose last use, told wrongly
-  part as whole  "an element of v" told as "v"
-  still          "you can still use" the part that moved out
-  condition turned round   true for false, matches for doesn't match, … (not for
-                 a sentence that the check itself finds true on both ways)
-  other arm      "In the A arm" told as another arm of the same match
-  condition too many       a condition from before put in front of what holds on
-                 both its ways
-  condition left out       (a stretch of line only)
-  moved for copied, copied for moved
-  other destination, other call, other type   of a move, a copy, a new value
-  dropped for not dropped, not dropped for dropped   (also of an old value)
-  part for whole  what is left of it is dropped, told of the whole variable
-  other scope end          "goes out of scope" told on another line
-  still used     "isn't used any more" of a variable with a use further down
-  reads for changes, changes for reads
-  other function  "This line calls f\""""
+Takes claims the check confirmed, makes each false by a hand-written rule and
+counts how many of them it contradicts, by rule. What is put in is taken from
+the page itself, from a claim that was confirmed too, so that the changed one is
+really false: a holder that holds nothing there, a row where the variable is
+free, a line where the ways don't part. What
+no rule covers is told in the report."""
 import argparse, collections, os, random, re, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -41,189 +17,265 @@ from truth import claims, fork
 from truth.source import Source
 
 ASK = os.environ.get("TRUTH_NO_ASK") != "1"
-
-
-def damage(items, good, rng, src):
-    """[(item, rule)] with the claim changed; `good`: (id, sentence) confirmed."""
-    ok = [x for x in items if x[2] and (x[0], x[3].sentence) in good and not x[3].heads]
-    events = [x for x in items if not x[2] and (x[0], x[3].sentence) in good and not x[3].heads]
-    sure = {x[0] for x in ok if x[3].form in ("change", "notmut")}      # ("owns a String" is true of a lent variable too)
-    free = collections.defaultdict(set)      # variables that hold nothing, usable, by row
-    for i, w, lm, c, n in ok:
-        if i in sure and c.form == "value" and re.fullmatch(r"[a-z_]\w*", c.k["x"]) and "borrows" not in c.sentence and re.search(r" (owns|holds) an? (String|i32|usize|Vec|bool|u32|char|u8|f64)\.$", c.sentence):
-            for r in range(w[1], max(w[2], w[1] + 1)): free[r].add(c.k["x"])
-    out = []
-    def put(x, rule, sentence, mark=None):
-        i, w, lm, c, n = x
-        new = [d for d in claims.read(sentence, lm) if d.kind != "unread"]
-        if new: out.append(((mark or i, w, lm, new[-1], n), rule))
-    line = lambda i: ":line:" in i
-    for x in ok:
-        i, w, lm, c, n = x
-        s, k = c.sentence, c.k
-        here = sorted(v for v in set.intersection(*[free[r] for r in range(w[1], max(w[2], w[1] + 1))]) if v not in s.split())
-        if c.form == "borrowed" and k.get("by") and re.fullmatch(r"[a-z_]\w*", k["by"]) and here:
-            put(x, "other holder", s.replace(f" by {k['by']}.", f" by {rng.choice(here)}."))
-        if c.form in ("points", "borrows") and re.fullmatch(r"[a-z_]\w*", k["of"]) and here:
-            put(x, "other target", s[:s.rindex(k["of"])] + rng.choice(here) + ".")
-        if c.form == "borrowed":
-            put(x, "how", s.replace(" mutably", " IM").replace(" immutably", " mutably").replace(" IM", " immutably"))
-        if c.form == "value" and line(i) and k["x"] in free[w[1]]:
-            put(x, "usable", rng.choice([f"{k['x']}’s value moved out.", f"You can’t use {k['x']}."]))
-            others = [y for y in ok if y[3].form in ("borrowed", "readonly", "limit") and y[3].k["x"] == k["x"] and y[1][0] == w[0]]
-            if others: put(x, "other row", rng.choice(others)[3].sentence)
-        # ("owns a String" stays true of a variable that is only lent.)
-        if c.form in ("moved", "limit", "gone") and line(i) and re.fullmatch(r"[a-z_]\w*", k["x"]): put(x, "not usable", f"{k['x']} owns a String." + (" You can read and change it." if c.form != "moved" else ""))
-        if c.form == "notmut" and line(i): put(x, "mut", f"{k['x']} owns a String. You can read and change it.")
-        if c.form == "change" and line(i): put(x, "mut", f"{k['x']} isn’t mut, so you can’t change it.")
-        if c.form == "points" and k["of"].startswith("an element of "): put(x, "part as whole", s.replace("an element of ", ""))
-        if c.form == "partly" and k.get("parts") and line(i): put(x, "still", f"You can still use {claims.names(k['parts'])[0]}.")
-    for x in events:
-        i, w, lm, c, n = x
-        s, k = c.sentence, c.k
-        until = re.search(r"until ([a-z_]\w*)’s last use on L(\d+)", s)
-        if until and not c.heads and k.get("how") and until[0] in c.part:
-            spare = sorted({v for r in free for v in free[r] if v not in s.split() and v != until[1] and r < int(until[2])} - {v for v in free[int(until[2])]})
-            other = sorted(v for v in free[int(until[2])] if v not in s.split() and v != until[1])
-            if spare: put(x, "other last user", s.replace(until[0], f"until {rng.choice(spare)}’s last use on L{until[2]}"))
-            elif other: put(x, "other last user", s.replace(until[0], f"until {rng.choice(other)}’s last use on L{until[2]}"))
-            put(x, "other last line", s.replace(until[0], f"until {until[1]}’s last use on L{int(until[2]) + rng.choice((-1, 1))}"))
-            how = "mutable" if k["how"] == "mutably" else "immutable"
-            put(x, "ends too early", f"{until[1]} isn’t used after this, so the {how} borrow of {k['x']} ends here.")
-        if c.form == "ends" and k["why"] == "used" and not c.heads: put(x, "new value", s.replace("isn’t used after this", "gets a new value"))
-    return out + conditions(items, good, rng, src) + acts(items, good, rng, src)
-
-
+PLAIN = re.compile(r"[a-z_]\w*")
+OWNERS = {"String", "i32", "usize", "Vec", "bool", "u32", "char", "u8", "f64", "Box"}
+FLIP = {"immutably": "mutably", "mutably": "immutably"}
 TURN = {"is true": "is false", "is false": "is true", "doesn’t match": "matches", "matches": "doesn’t match", "succeeds": "returns early", "returns early": "succeeds"}
 
 
-def _said(c, part=None, heads=None):
-    """The one claim as a sentence of its own."""
-    heads = c.heads if heads is None else heads
-    s = part or c.part
-    return ", ".join([*heads, s] if heads else [re.sub(r"^(the|this|it|its|nothing|what|if|one|a|an|you|until|while)\b", lambda m: m[1].capitalize(), s)]) + "."
+def plain(x): return isinstance(x, str) and PLAIN.fullmatch(x) is not None
 
 
-def _put(out, item, rule, sentence, mark=None, where=None, **more):
-    i, w, lm, c, n = item
-    new = [d for d in claims.read(sentence, lm) if d.kind != "unread"]
-    if len(new) != 1: return
-    # (What the sentence before it named: "its value", "the old one".)
-    for a in ("x", "it", "leg", "arm"):
-        if a in c.k and a not in new[0].k and a not in c.k.get("own", ()): new[0].k[a] = c.k[a]
-    new[0].k.update(more)
-    out.append(((mark or i, where or w, lm, new[0], n), rule))
+def listed(v):
+    n = claims.Names(v)
+    n.items = (claims.Name(v),)
+    return n
 
 
-def conditions(items, good, rng, src):
-    out = []
-    row = lambda o: src.clean.count("\n", 0, o) + 1
-    tests = fork.tests(src)
-    for x in items:
-        i, w, lm, c, n = x
-        if (i, c.sentence) not in good: continue
-        if len(c.heads) == 1 and not c.both and c.form not in ("back", "keeps"):
-            h = c.heads[0]
-            turned = re.sub(r" (is true|is false|doesn’t match|matches|succeeds|returns early)\b", lambda m: " " + TURN[m[1]], h)
-            if turned != h and not re.match(r"In the", h): _put(out, x, "condition turned round", _said(c, heads=[turned]))
-            m = re.match(r"In the (.+?) arm( on L(\d+))?$", h)
-            if m:
-                arms = [t.arms for t in tests if any(claims_same(m[1], a[1]) and (not m[3] or row(a[0]) == int(m[3]) or row(t.at) == int(m[3])) for a in t.arms)]
-                others = [a for a in (arms[0] if len(arms) == 1 else ()) if not claims_same(m[1], a[1])]
-                if others:
-                    a = rng.choice(others)
-                    _put(out, x, "other arm", _said(c, heads=[f"In the {a[1]} arm on L{row(a[0])}"]))
-            if lm and c.kind == "state": _put(out, x, "condition left out", _said(c, heads=()))
-        if not c.heads and not lm and c.kind in ("move", "drop") and c.form in ("moves", "result", "now", "owns", "dropped") and not c.k.get("z"):
-            here = src.around(w[1])
-            for t in tests:
-                # (An `if` in the same block, over before this line, and both its ways come here.)
-                if t.kind != "if" or row(t.end - 1) >= w[1] or t.ops[0][2] or len(t.ops) > 1: continue
-                block = next((b for b in reversed(src.blocks) if b[0] < t.at < b[1] and b[2] in ("fn", "block")), None)
-                mine = next((b for b in reversed(src.blocks) if b[0] < src.offset(w[1]) + 1 <= b[1] and b[2] in ("fn", "block")), None)
-                if block is None or block != mine or re.search(r"\b(return|break|continue|panic|unreachable|exit)\b|\?", src.clean[t.at:t.end]): continue
-                _put(out, x, "condition too many", _said(c, heads=[f"When the condition on L{row(t.at)} is {rng.choice(('true', 'false'))}"]))
-                break
-    return out
+class Page:
+    def __init__(self, items, good, both, rng, src):
+        self.src, self.rng, self.out = src, rng, []
+        self.items = [x for x in items if (x[0], x[3].sentence, x[3].form) in good]
+        self.lines = [x for x in self.items if x[2] and ":line:" in x[0] and not x[3].heads and x[3].line is None]
+        self.events = [x for x in self.items if not x[2] and x[3].line is None]
+        self.bare = [x for x in self.events if not x[3].heads]
+        self.both = both
+        self.row = lambda o: src.clean.count("\n", 0, o) + 1
+        self.tests = fork.tests(src)
+        usable = {x[0] for x in self.lines if x[3].form in ("change", "notmut")}
+        self.free = collections.defaultdict(set)      # row -> variables that own what they have, hold no borrow and are usable
+        for i, w, lm, c, n in self.lines:
+            if c.form == "value" and i in usable and plain(c.k["x"]) and c.k.get("t") in OWNERS:
+                for r in range(w[1], max(w[2], w[1] + 1)): self.free[r].add(str(c.k["x"]))
+        self.calls = sorted(set(re.findall(r"\b([a-z_]\w*)\(", src.clean)) - {"main"} - set(re.findall(r"\bfn (\w+)", src.clean)) | {"swap_remove"})
 
+    def fn(self, n): return next((b for b in self.src.around(n) if b[2] == "fn"), None)
 
-def claims_same(a, b): return re.sub(r"\s+", "", a) == re.sub(r"\s+", "", b)
+    def around(self, n):
+        """The variables of this function that have marks above this row."""
+        f = self.fn(n)
+        return sorted({x[1][0] for x in self.items if plain(x[1][0]) and x[1][1] < n and f and self.fn(x[1][1]) == f})
 
+    def calm(self, n):
+        """No way parts or meets on this row or before it in its function."""
+        f = self.fn(n)
+        if not f or "?" in self.src.clean[f[0]:self.src.offset(n) + len(self.src.rows[n - 1])]: return False
+        return not any(f[0] < t.at < f[1] and self.row(t.at) <= n + 1 for t in self.tests)
 
-def acts(items, good, rng, src):
-    """Moves, copies, drops, and what a line does."""
-    out = []
-    ok = [x for x in items if (x[0], x[3].sentence) in good]
-    plain = [x for x in ok if not x[3].heads]
-    vars_ = sorted({x[1][0] for x in ok if re.fullmatch(r"[a-z_]\w*", x[1][0])})
-    calls = sorted(set(re.findall(r"\b([a-z_]\w*)\(", src.clean)) - {"main"} - set(re.findall(r"\bfn (\w+)", src.clean)) | {"swap_remove"})
-    ends = collections.defaultdict(set)
-    for x in ok:
-        if x[3].kind == "drop" and x[3].k.get("x"): ends[x[3].k["x"]].add(x[1][1])
-    used = collections.defaultdict(set)      # plain variable -> rows of confirmed uses
-    for x in plain:
-        if not x[2] and (x[3].form in ("moves", "reads", "changes") and re.fullmatch(r"[a-z_]\w*", x[3].k.get("x", "")) or x[3].form == "lend"):
-            for v in claims.names(x[3].k["x"]): used[v].add(x[1][1])
-    block = lambda n: next((b for b in reversed(src.blocks) if b[0] < src.offset(n) + 1 <= b[1] and b[2] in ("fn", "block", "closure", "match")), None)
-    kinds = ("String", "Vec", "bool", "i32", "HashMap", "char")
-    for x in ok:
-        i, w, lm, c, n = x
-        k, p, f = c.k, c.part, c.form
-        if c.kind == "move":
-            if f in ("moves", "inside", "next", "building"):
-                if " moves" in p: _put(out, x, "copied for moved", _said(c, re.sub(r" moves (into|to|out)", lambda m: " is copied " + {"out": ""}.get(m[1], m[1]), p, count=1).replace("copied  here", "copied here")))
-                elif " is copied" in p: _put(out, x, "moved for copied", _said(c, p.split(", so what ")[0].replace(" is copied here", " moves out here").replace(" is copied", " moves", 1)))
-            if f in ("moves", "result", "inside") and k.get("y") and k.get("why", "to") == "to":
-                spare = [v for v in vars_ if v not in p.split() and v != k["y"] and not re.search(rf"\b{re.escape(v)}\b", i)]
-                if spare: _put(out, x, "other destination", _said(c, rng.choice(spare).join(p.rsplit(k["y"], 1))))
-            if f == "result" and k.get("f"):
-                line = src.rows[w[1] - 1]
-                far = [g for g in calls if g not in line and g != k["f"]]
-                if far and p.count(k["f"] + " ") == 1: _put(out, x, "other call", _said(c, p.replace(k["f"] + " ", rng.choice(far) + " ")))
-            if f in ("result", "owns", "now") and k.get("t") and p.count(k["t"]) == 1 and "reference" not in k["t"]:
-                far = [t for t in kinds if t not in k["t"]]
-                _put(out, x, "other type", _said(c, p.replace(k["t"], rng.choice(far))))
-        if c.kind == "drop" and k.get("x"):
-            var = k["x"]
-            if f == "dropped": _put(out, x, "not dropped for dropped", _said(c, rng.choice([f"its value moved out on L{max(1, w[1] - 1)}, so nothing is dropped here", "nothing is left to drop"])), x=var)
-            if f in ("itsmoved", "nothing", "notdropped", "novalue") and "so nothing" in p + ", so nothing" and re.fullmatch(r"[a-z_]\w*", var): _put(out, x, "dropped for not dropped", _said(c, f"{var} goes out of scope and is dropped"))
-            if f == "rest" and re.fullmatch(r"[a-z_]\w*", var): _put(out, x, "whole for part", _said(c, f"{var} goes out of scope and is dropped"))
-            if f == "old": _put(out, x, "not dropped for dropped", _said(c, f"the old one moved out on L{max(1, w[1] - 1)}, so there is nothing to drop"), x=var)
-            if f in ("scope", "dropped") and not k.get("z") and re.fullmatch(r"[a-z_]\w*", var) and not c.heads:
-                far = [y for y in plain if not y[2] and not re.search(r"\b(return|break|continue)\b|\?", src.clean.split("\n")[y[1][1] - 1]) and y[1][1] not in ends[var] and y[1][1] < w[1] and block(y[1][1]) and block(w[1]) and block(y[1][1])[0] >= block(w[1])[0] and re.search(rf"\b{var}\b", src.clean[block(w[1])[0]:src.offset(y[1][1])])]
-                if far:
-                    y = rng.choice(far)
-                    _put(out, x, "other scope end", _said(c), mark=y[0], where=y[1])
-        if c.kind == "reason" and not c.heads:
-            if f == "reads" and re.fullmatch(r"[a-z_]\w*", k["x"]): _put(out, x, "changes for reads", f"This line changes {k['x']}, so {k['x']} must be mut." if rng.random() < .5 else f"This line changes {k['x']}.")
-            if f == "changes" and "r" not in k and re.fullmatch(r"[a-z_]\w*", k["x"]): _put(out, x, "reads for changes", f"This only reads {k['x']}.")
-            if f == "calls":
-                far = [g for g in calls if g not in src.rows[w[1] - 1]]
-                if far: _put(out, x, "other function", f"This line calls {rng.choice(far)}.")
-    for x in plain:
-        i, w, lm, c, n = x
-        if not lm or ":line:" not in i or c.kind not in ("state", "holder") or not re.fullmatch(r"[a-z_]\w*", w[0]): continue
-        a = block(w[2])
-        late = [r for r in used[w[0]] if r > w[2] and a and block(r) and block(r)[0] <= a[0] and a[1] <= block(r)[1] and not re.search(r"\b(return|break|continue)\b|\?", src.clean[src.offset(w[1]):src.offset(r)])]
-        if late: _put(out, x, "still used", f"{w[0]} isn’t used any more.")
-    return out
+    def put(self, item, rule, /, form=None, kind=None, heads=None, at=None, **k):
+        """The claim of this item with these parts changed; `at`: another mark of the page to tell it on."""
+        i, w, lm, c, n = at or item
+        old = item[3]
+        d = claims.Claim(kind or old.kind, form or old.form, "", old.heads if heads is None else heads, **{**{a: b for a, b in old.k.items() if a not in ("rows", "leg", "gray", "arm", "top")}, **{a: b for a, b in c.k.items() if a in ("rows", "leg", "gray", "arm", "top")}, **k})
+        d.k = {a: b for a, b in d.k.items() if b is not None}
+        told = ", ".join(f"{a}: {b}" for a, b in [("form", form), ("heads", heads), *k.items()] if b is not None)
+        d.sentence, d.said, d.either, d.line = f"{old.sentence} [{told}]" + (f" [told on L{w[1]}]" if at else ""), old.said, None, old.line
+        self.out.append(((i, w, lm, d, n), rule))
 
+    def here(self, w, sentence):
+        """Free variables all along this line, not named in the claim."""
+        said = set(re.findall(r"\w+", sentence))
+        return sorted(set.intersection(*[self.free[r] for r in range(w[1], max(w[2], w[1] + 1))]) - said)
+
+    # -- lines ------------------------------------------------------------
+    def on_lines(self):
+        put, rng = self.put, self.rng
+        for x in self.lines:
+            i, w, lm, c, n = x
+            k, f = c.k, c.form
+            spare = self.here(w, c.sentence)
+            if f == "borrowed":
+                if plain(k.get("by")) and spare: put(x, "other holder", by=listed(rng.choice(spare)))
+                put(x, "how", how=FLIP[k["how"]])
+            if f in ("points", "borrows") and k.get("of") and len(claims.names(k["of"])) == 1 and plain(k["of"]) and spare: put(x, "other target", of=listed(rng.choice(spare)), more=None)
+            if f == "value" and plain(k["x"]) and all(k["x"] in self.free[r] for r in range(w[1], max(w[2], w[1] + 1))):
+                put(x, "usable", kind="state", form=rng.choice(["moved", "gone", "none", "limit"]), t=None, owns=None)
+                far = [y for y in self.lines if y[3].form in ("borrowed", "readonly", "limit") and y[3].k["x"] == k["x"] and y[1][0] == w[0]]
+                if far: put(rng.choice(far), "other row", at=x)
+                kinds = [t for t in ("String", "Vec", "bool", "i32", "HashMap", "char") if t != k.get("t")]
+                put(x, "other type", t=rng.choice(kinds))
+            if f in ("moved", "gone") and plain(k["x"]): put(x, "not usable", form=rng.choice(["value", "change", "still"]), l=None)
+            if f == "limit" and plain(k["x"]) and not k.get("whole"): put(x, "not usable", form=rng.choice(["change", "readonly"]), during=None, dl=None, dby=None)
+            if f == "readonly" and plain(k["x"]): put(x, "not usable", form="change", during=None, dl=None, dby=None)
+            if f == "notmut": put(x, "mut", form="change")
+            if f == "change" and plain(k.get("x")) and not k.get("r"): put(x, "mut", form="notmut")
+            if f == "partly" and k.get("parts"): put(x, "still", form="still", x=listed(claims.names(k["parts"])[0]), parts=None)
+            if f in ("limit", "readonly") and k.get("during") == "Line" and k.get("dl"):
+                rows = [r for r in (k["dl"] + 1, k["dl"] + 2, k["dl"] - 1) if r > w[2] and self.fn(r) == self.fn(w[1]) and self.src.clean.split("\n")[r - 1].strip(" }),;")]
+                if rows: put(x, "limit to another line", dl=rng.choice(rows))
+            if f in ("limit", "readonly") and k.get("during") == "Used" and spare: put(x, "limit by another variable", dby=listed(rng.choice(spare)))
+            if f == "early" and k.get("l"): put(x, "other let", l=k["l"] + 1)
+            if plain(w[0]) and c.kind in ("state", "holder"):
+                late = [y for y in self.bare if y[1][1] > w[2] and (y[3].form in ("moves", "reads", "lend") and any(v == w[0] for v in claims.names(y[3].k.get("x", "")))) and self.same_way(w[2], y[1][1])]
+                if late: put(x, "still used", kind="reason", form="unused", x=claims.Name(w[0]), t=None)
+
+    def same_way(self, a, b):
+        """Row b is come to from row a whatever happens."""
+        blocks = [x for x in self.src.around(b) if x[2] in ("fn", "block", "closure", "match")]
+        lo, hi = self.src.offset(a), self.src.offset(b)
+        return bool(blocks) and all(x[0] < lo for x in blocks) and not re.search(r"\b(return|break|continue|panic|loop|while|for)\b|\?", self.src.clean[lo:hi])
+
+    # -- borrows ------------------------------------------------------------
+    def on_borrows(self):
+        put, rng = self.put, self.rng
+        for x in self.bare:
+            i, w, lm, c, n = x
+            k, f = c.k, c.form
+            if f == "lend":
+                put(x, "how", how=FLIP[k["how"]])
+                if isinstance(k.get("h"), claims.Name) and plain(k["h"]):
+                    spare = sorted(self.free[w[1]] - set(re.findall(r"\w+", c.sentence)))
+                    if spare: v = rng.choice(spare); put(x, "other holder", h=claims.Name(v), keep=k.get("keep") and listed(v))
+                elif isinstance(k.get("h"), str) and re.fullmatch(r"[\w:]+", k["h"]):
+                    far = [g for g in self.calls if not re.search(rf"\b{g}\b", self.src.rows[w[1] - 1])]
+                    if far and k["h"] not in ("this line", "this call"): put(x, "other call", h=rng.choice(far))
+                if k.get("end") == "use" and k.get("end_line") and plain(k.get("end_of")) and k["end_line"] > w[1]:
+                    l, h = k["end_line"], str(k["end_of"])
+                    others = [v for v in self.around(w[1]) if v != h and v not in re.findall(r"\w+", c.sentence) and not re.search(rf"\b{v}\b", self.src.rows[l - 1])]
+                    if others: put(x, "other last user", end_of=listed(rng.choice(others)), keep=None)
+                    rows = [r for r in (l - 1, l + 1) if r > w[1] and not re.search(rf"\b{h}\b", self.src.rows[r - 1]) and self.src.rows[r - 1].strip()]
+                    if rows: put(x, "other last line", end_line=rng.choice(rows))
+                    if self.same_way(w[1], l):
+                        put(x, "ends too early", kind="until", form="ends", h=claims.Name(h), why="used", keep=None, end=None)
+                        put(x, "ends too early", kind="until", form="ended", keep=None, end=None, h=None, how=None)
+                if not k.get("here") and k.get("end") == "use" and k.get("end_line", 0) > w[1] and self.same_way(w[1], k["end_line"]): put(x, "only here", here=True, end=None, keep=None)
+            if f == "ends":
+                if k["why"] == "used": put(x, "new value", why="new")
+                put(x, "how", how=FLIP[k["how"]])
+                others = [v for v in self.around(w[1]) if v not in re.findall(r"\w+", c.sentence) and v in self.free[w[1]]]
+                if others and k["why"] in ("used", "value", "gone") and plain(k.get("h")): put(x, "ends by another variable", h=claims.Name(rng.choice(others)))
+            if f == "stays":
+                spare = sorted(self.free[w[1]] - set(re.findall(r"\w+", c.sentence)))
+                if spare: put(x, "other holder", by=listed(rng.choice(spare)))
+            if c.kind == "holder" and f in ("now", "has", "it") and k.get("of"):
+                spare = sorted(self.free[w[1]] - set(re.findall(r"\w+", c.sentence)))
+                if spare and len(claims.names(k["of"])) == 1: put(x, "other target", of=listed(rng.choice(spare)), more=None)
+            if f == "back" and not k.get("ref"):
+                spare = sorted(self.free[w[1]] - set(re.findall(r"\w+", c.sentence)) - {str(k.get("x"))})
+                if spare: put(x, "other target", x=claims.Name(rng.choice(spare)))
+
+    # -- moves, drops, what a line does ---------------------------------------
+    def on_acts(self):
+        put, rng, src = self.put, self.rng, self.src
+        ends = collections.defaultdict(set)
+        for y in self.items:
+            if y[3].kind == "drop" and y[3].k.get("x"): ends[str(y[3].k["x"])].add(y[1][1])
+        for x in self.bare:
+            i, w, lm, c, n = x
+            k, f, said = c.k, c.form, set(re.findall(r"\w+", c.sentence))
+            if c.kind == "move":
+                if f in ("moves", "inside", "next", "building") and k.get("how") in ("moves", "copied"): put(x, "copied for moved" if k["how"] == "moves" else "moved for copied", how={"moves": "copied", "copied": "moves"}[k["how"]])
+                if f in ("moves", "result", "inside") and plain(k.get("y")) and k.get("why", "to") == "to":
+                    spare = [v for v in self.around(w[1]) if v not in said and v != k["y"] and not re.search(rf"\b{v}\b", src.rows[w[1] - 1])]
+                    if spare: put(x, "other destination", y=claims.Name(rng.choice(spare)))
+                if f == "moves" and plain(k.get("x")):
+                    spare = [v for v in self.around(w[1]) if v not in said and not re.search(rf"\b{v}\b", src.rows[w[1] - 1])]
+                    if spare: put(x, "other value", x=claims.Name(rng.choice(spare)))
+                if f == "result" and re.fullmatch(r"[\w:]+", k.get("f") or ""):
+                    far = [g for g in self.calls if not re.search(rf"\b{g}\b", src.rows[w[1] - 1])]
+                    if far: put(x, "other call", f=rng.choice(far))
+                if f in ("result", "owns", "now", "newvalue") and k.get("t") in OWNERS: put(x, "other type", t=rng.choice([t for t in ("String", "Vec", "bool", "i32", "HashMap", "char") if t != k["t"]]))
+                if f == "late": put(x, "other let", l=k["l"] + 1)
+            if c.kind == "drop" and plain(k.get("x") or w[0]):
+                v = claims.Name(k.get("x") or w[0])
+                if f == "dropped": put(x, "not dropped for dropped", form="nothing", x=v, t=None, parts=None)
+                if f in ("itsmoved", "notdropped"): put(x, "dropped for not dropped", form="dropped", x=v, l=None)
+                if f == "rest": put(x, "whole for part", form="dropped", x=v)
+                if f == "old": put(x, "not dropped for dropped", form="oldmoved", x=v)
+                if f == "oldmoved": put(x, "dropped for not dropped", form="old", x=v, l=None)
+                if f in ("scope", "dropped") and not k.get("z"):
+                    far = [y for y in self.bare if y[1][1] < w[1] and y[1][1] not in ends[str(v)] and self.fn(y[1][1]) == self.fn(w[1]) and re.search(rf"\b{v}\b", src.clean[self.fn(w[1])[0]:src.offset(y[1][1])])
+                           and not re.search(r"\b(return|break|continue)\b|\?", src.clean.split("\n")[y[1][1] - 1])] if self.fn(w[1]) else []
+                    if far: put(x, "other scope end", at=rng.choice(far), x=v)
+            if c.kind == "reason" and plain(k.get("x")) and "inside" not in c.sentence:
+                if f == "reads": put(x, "changes for reads", form="changes", only=None, also=None)
+                if f == "changes" and "r" not in k: put(x, "reads for changes", form="reads", only=True)
+
+    # -- conditions ---------------------------------------------------------
+    def on_conditions(self):
+        put, rng = self.put, self.rng
+        for x in self.items:
+            i, w, lm, c, n = x
+            if c.kind == "closure" or c.line is not None: continue
+            if len(c.heads) == 1 and (i, c.sentence, c.form) not in self.both and c.form not in ("back", "keeps"):
+                h = c.heads[0]
+                turned = re.sub(r" (is true|is false|doesn’t match|matches|succeeds|returns early)\b", lambda m: " " + TURN[m[1]], h)
+                if turned != h and not re.match(r"In the", h): put(x, "condition turned round" + (", what comes next" if c.kind == "path" else ""), heads=[turned])
+                m = re.match(r"In the (.+?) arm( on L(\d+))?$", h)
+                same = lambda a, b: re.sub(r"\s+", "", a) == re.sub(r"\s+", "", b)
+                if m:
+                    arms = [t.arms for t in self.tests if any(same(m[1], a[1]) and (not m[3] or self.row(a[0]) == int(m[3]) or self.row(t.at) == int(m[3])) for a in t.arms)]
+                    others = [a for a in (arms[0] if len(arms) == 1 else ()) if not same(m[1], a[1])]
+                    if others: a = rng.choice(others); put(x, "other arm", heads=[f"In the {a[1]} arm on L{self.row(a[0])}"])
+                if ":line:" in i and c.kind == "state": put(x, "condition left out", heads=())
+
+    # -- where ways part and meet -------------------------------------------
+    def on_paths(self):
+        put, rng, src = self.put, self.rng, self.src
+        calm = [y for y in self.bare if ":dot" in y[0] and self.calm(y[1][1]) and y[3].kind in ("move", "holder")]
+        for x in self.events:
+            i, w, lm, c, n = x
+            k, f = c.k, c.form
+            if c.kind != "path": continue
+            mine = [y for y in calm if self.fn(y[1][1]) == self.fn(w[1])]
+            if f in ("meet", "part", "over", "tested", "guardreads") and mine: put(x, {"meet": "meet where nothing meets", "part": "part where nothing parts", "over": "never past this line", "tested": "tests nothing", "guardreads": "tests nothing"}[f], at=rng.choice(mine))
+            if f == "next":
+                put(x, "next: does another thing", does="Gets" if k["does"] != "Gets" else "Moves")
+                rows = [r for r in range(w[1] + 1, self.row(self.fn(w[1])[1]) if self.fn(w[1]) else 0) if r != k.get("l") and src.rows[r - 1].strip(" })") and not re.search(rf"\b{re.escape(re.findall(r'[A-Za-z_]\w*', k['x'])[0])}\b", src.rows[r - 1])]
+                if k.get("l") and rows: put(x, "next: on another line", l=rng.choice(rows))
+        for x in self.items:
+            i, w, lm, c, n = x
+            k = c.k
+            if c.kind != "path": continue
+            if c.form == "skips":
+                rows = sorted({y[1][1] for y in calm if self.fn(y[1][1]) == self.fn(w[1])})
+                if rows: r = rng.choice(rows); put(x, "skips what no way skips", a=r, b=r)
+            if c.form == "barred" and k.get("l"):
+                root = re.findall(r"[A-Za-z_]\w*", k["lender"])
+                rows = [r for r in range(1, len(src.rows) + 1) if self.fn(r) == self.fn(w[1]) and src.rows[r - 1].strip(" })") and r != k["l"] and not (root and re.search(rf"\b{root[0]}\b", src.rows[r - 1]))]
+                if rows: put(x, "barred by another line", l=rng.choice(rows))
+                put(x, "barred: does another thing", does="Moves" if k["does"] != "Moves" else "Gets")
+                put(x, "how", how=FLIP[k["how"]]) if k.get("how") else None
+
+    # -- closures -----------------------------------------------------------
+    def on_closures(self):
+        put, rng = self.put, self.rng
+        for x in self.items:
+            i, w, lm, c, n = x
+            k, f = c.k, c.form
+            if c.kind != "closure": continue
+            if f == "owns": put(x, "closure: borrows for owns", form="borrows", how=rng.choice(["immutably", "mutably"]))
+            if f == "borrows":
+                put(x, "closure: owns for borrows", form="owns", how=None)
+                put(x, "how", how=FLIP[k["how"]])
+            if f in ("owns", "borrows"):
+                spare = [v for v in sorted(self.free[w[1]]) if not re.search(rf"\b{v}\b", self.src.rows[w[1] - 1]) and v not in c.sentence]
+                if spare and re.search(r"[;}]\s*$", self.src.clean.split("\n")[w[1] - 1]): put(x, "closure takes nothing of it", x=claims.Name(rng.choice(spare)))
+            if f == "does":
+                if k["does"] == "OnlyReads": put(x, "closure: does another thing", does="Changes")
+                elif k["does"] in ("Changes", "CanChange", "Moves"): put(x, "closure: does another thing", does="OnlyReads")
+                if k.get("when"):
+                    turned = re.sub(r" (is true|is false|doesn’t match|matches)\b", lambda m: " " + TURN[m[1]], k["when"][0])
+                    if turned != k["when"][0]: put(x, "closure: condition turned round", when=[turned])
+
+    def all(self):
+        for part in (self.on_lines, self.on_borrows, self.on_acts, self.on_conditions, self.on_paths, self.on_closures): part()
+        return self.out
 
 
 def run(job):
     path, page, seed = job
     rows, stats = text_truth.check(path, page, ASK)
     if stats.get("failed"): return []
-    good = {(i, s) for i, s, k, f, a in rows if a.v == "confirmed"}
-    bad = {(i, s) for i, s, k, f, a in rows if a.v != "confirmed"}
+    good = {(i, s, f) for i, s, k, f, a in rows if a.v == "confirmed"} - {(i, s, f) for i, s, k, f, a in rows if a.v != "confirmed"}
+    both = {(i, s, f) for i, s, k, f, a in rows if getattr(a, "both", False) or getattr(a, "also", False)}
     rules, src = [], Source(Path(path).read_text())
-    both = {(r[0], c.sentence, c.part) for r, c in zip(rows, stats["claims"]) if getattr(r[4], "both", False)}
     def extra(items):
-        for x in items: x[3].both = (x[0], x[3].sentence, x[3].part) in both
-        got = damage(items, good - bad, random.Random(seed + Path(path).stem), src)
+        got = Page(items, good, both, random.Random(seed + Path(path).stem), src).all()
         rules.extend(got)
         return [x for x, _ in got]
-    rows, _ = text_truth.check(path, page, ASK, extra=extra)
+    rows, stats = text_truth.check(path, page, ASK, extra=extra)
+    if stats.get("failed"): return [(Path(path).stem, "FAILED", "", "", "failed", stats["why"][-200:].replace("\n", " "))]
     return [(Path(path).stem, r, x[0], x[3].sentence, a.v, a.why) for (x, r), (*_, a) in zip(rules, rows)]
 
 
@@ -236,20 +288,19 @@ def main():
     with ProcessPoolExecutor(a.jobs) as pool: res = [x for r in pool.map(run, [(p, Path(a.pages) / (Path(p).stem + ".txt"), a.seed) for p in a.programs]) for x in r]
     rng, by = random.Random(a.seed), collections.defaultdict(list)
     for x in sorted(res): by[x[1]].append(x)
-    lines = []
-    print("rule                      false  contradicted  undecided  confirmed")
-    total = collections.Counter()
+    lines, total = [], collections.Counter()
+    print(f"{'rule':38} {'there':>6} {'tried':>6}  contradicted  undecided  confirmed")
     for rule, xs in sorted(by.items()):
         # (Few from one program, or one long program decides the number.)
         rng.shuffle(xs); per = collections.Counter(); pick = []
         for x in xs:
             if per[x[0]] < 2 and len(pick) < a.per_rule: per[x[0]] += 1; pick.append(x)
         c = collections.Counter(x[4] for x in pick); total += c
-        print(f"{rule:24} {len(pick):6} {c['contradicted']:7} {100 * c['contradicted'] / len(pick):4.0f} %  {c['undecided']:8} {c['confirmed']:10}")
+        print(f"{rule:38} {len(xs):6} {len(pick):6} {c['contradicted']:6} {100 * c['contradicted'] / len(pick):4.0f} %  {c['undecided']:8} {c['confirmed']:10}")
         lines += ["\t".join(x) for x in pick]
     n = sum(total.values())
-    print(f"{'all':24} {n:6} {total['contradicted']:7} {100 * total['contradicted'] / max(1, n):4.0f} %  {total['undecided']:8} {total['confirmed']:10}")
-    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse sentence\tverdict\treason\n" + "\n".join(lines) + "\n")
+    print(f"{'all':38} {len(res):6} {n:6} {total['contradicted']:6} {100 * total['contradicted'] / max(1, n):4.0f} %  {total['undecided']:8} {total['confirmed']:10}")
+    if a.out: Path(a.out).write_text("program\trule\tmark\tfalse claim\tverdict\treason\n" + "\n".join(lines) + "\n")
 
 
 if __name__ == "__main__": main()

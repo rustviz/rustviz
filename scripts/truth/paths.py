@@ -12,7 +12,7 @@ A way is one of rustc's own graph (`Program.pairs`: each step with a line of its
 own, and the next one). A "no" is only given if no way of the program fits."""
 import re
 from . import fork, moves, until
-from .mir import overlap, prefix, tup
+from .mir import index_free, overlap, prefix, tup
 
 DOES = {"Moves": "moves out", "Dropped": "is dropped", "Gets": "gets a new value", "Borrowed": "is borrowed", "BorrowedMut": "is borrowed mutably", "Read": "is read"}
 
@@ -74,6 +74,29 @@ def _skips(J, A, c, body, line):
     on = lambda r: r is not None and a <= r[0] and r[1] <= b
     pairs = J.p.pairs(body)
     if not any(on(s) for p, r, _, q, s, *_ in pairs): return Answer(OPEN, "no step on these rows in rustc's code")
+    # (Told of a way that is on this line, or comes to it: what lies above, it can't pass by.)
+    top = c.k.get("top") or line
+    # (The head of the loop this way leaves is on it: what it skips begins behind.)
+    def past(r, q):
+        r = (r[0], r[0]) if r in J.p.fors else r
+        # (`}`: what the head made ends there for rustc, also on the way that never came in.)
+        over = b > a and r[0] == r[1] == b and body.steps(q[0])[q[1]]["k"] in ("dead", "drop", "goto") and re.match(r"\s*\}", J.p.src.rows[b - 1])
+        return on(r) and not r[0] == r[1] == a == top and not over
+    if b < top and not any(m in body.real and J.p.off(body, (m, 0)) <= J.p.src.offset(a) for _, m in body.back): return Answer(NO, f"L{a}" + (f" to L{b}" if b > a else "") + f" lies above L{top}, where this way begins", cause="place")
+    # Every way from the start to the end, or round a loop, that has no step there.
+    by, first, last = {}, [], [p for p, *_ in pairs if p and not body.edges(p[0])]
+    for x in pairs: by.setdefault(x[0], []).append(x)
+    seen, todo, free = set(), [None], False
+    while todo:
+        p = todo.pop()
+        if p in seen: continue
+        seen.add(p)
+        if p is not None and not by.get(p): free = True
+        for x in by.get(p, ()):
+            if past(x[4], x[3]): continue
+            if x[6] or not body.edges(x[3][0]) or not by.get(x[3]): free = True
+            todo.append(x[3])
+    if not free: return Answer(NO, f"every way of the program comes to L{a}" + (f" to L{b}" if b > a else ""), cause="act")
     if any((r is None or r[0] < a or r[0] > b) and not on(s) and (s[0] > b or again or (r and r[0] > b)) for p, r, _, q, s, away, again in pairs): return Answer(OK)
     if any(not body.edges(q[0]) and q[1] == len(body.steps(q[0])) - 1 and not on(s) for p, r, _, q, s, *_ in pairs): return Answer(OK)
     return Answer(NO, f"every way of the program comes to L{a}" + (f" to L{b}" if b > a else ""), cause="act")
@@ -122,6 +145,7 @@ def _next(J, A, c, body, line):
         # ("s is dropped", told of this very row)
         at = sorted(until.entering(J.p, body, line)) or at
         ways = until.after(body, at)
+        if body.view is not None: ways = {q for q in ways if body.tags[q] in body.view}
     if not on & ways: return Answer(NO, f"no way from here comes to L{l}" if l else f"no way from here where {x} {DOES[want]}", cause="paths")
     if c.k.get("sure"):
         # Every way on from here has it, or goes round for ever.
@@ -156,10 +180,27 @@ def _barred(J, A, c, body, line):
     here, rest = got
     if not here and not rest: return Answer(NO, f"rustc accepts `let _ = &{text};` behind L{line}", "asked", "state")
     if not rest: return Answer(OPEN, f"rustc refuses it for another reason ({', '.join(here)})")
+    bad = _bars(J, A, c, body, line, l)
+    if bad: return bad
     if any(r == l for _, r in rest): return Answer(OK, "", "asked")
     # (A longer statement: told where it begins or ends.)
-    if any(st["s"][0] <= l <= st["s"][2] and st["s"][0] <= r <= st["s"][2] for _, r in rest for b in body.real for st in body.steps(b)): return Answer(OK, "", "asked")
+    if any(st["s"][0] <= l <= st["s"][2] and st["s"][0] <= r <= st["s"][2] for _, r in rest for b in body.real for st in body.steps(b) if st["k"] == "call" or st["k"] == "assign" and st["v"]["r"] in ("agg", "ref")): return Answer(OK, "", "asked")
     return Answer(NO, f"rustc refuses it for what L{rest[0][1]} does", "asked", "place")
+
+
+def _bars(J, A, c, body, line, l):
+    """"x needs the immutable borrow of v, and L5 changes v": the kind of the borrow, and what L5 does."""
+    Answer, OK, NO, OPEN = A
+    lender, want, how = c.k.get("lender"), c.k.get("does"), c.k.get("how")
+    ps = lender and J.p.find(body, lender, l)[0]
+    if not ps: return None
+    kinds = {x["kind"] for x in body.loans if any(overlap(index_free(tup(x["of"])), index_free(p)) for p in ps)}
+    if how and kinds and ("mut" if how == "mutably" else "shared") not in kinds: return Answer(NO, f"{lender} is never borrowed {how}", cause="how")
+    got = set().union(*[does(J, body, ps, st) for _, st in moves.steps(body, l, every=True)], set())
+    drops = {"Dropped"} if any(st["k"] in ("drop", "dead") and l in (st["s"][0], st["s"][2]) and any(p[0] == (st["p"][0] if st["k"] == "drop" else st["l"]) for p in ps) for b in body.real for st in body.steps(b)) else set()
+    if not got and not drops: return None
+    if want in DOES and want not in got | drops and not J.moves.elsewhere(body, lender, l): return Answer(NO, f"L{l} doesn't do that to {lender}", cause="act")
+    return None
 
 
 def _tested(J, A, c, body, line):

@@ -1196,12 +1196,15 @@ class Judge:
                 if not here: return Answer(NO, f"rustc makes no borrow of {x} on L{line}", cause="state")
                 right = here & loans_of(body, ps, how)
                 if not right: return Answer(NO, f"{x} isn't borrowed {how} on L{line}", cause="state")
+                if self.uncalled(body, k["h"], line): return Answer(NO, f"{k['h']} isn't called on L{line}", cause="holder")
                 if not any(body.locals[p[0]]["ref"] for p in ps) and not self.gets(body, k["h"], line, right): return Answer(NO, f"{k['h']} doesn't get this borrow of {x}: another step of L{line} makes it", cause="holder")
                 # (`let a = &x; let b = &x;`: of two borrows on one line, the one this variable gets.)
                 field = lambda p: {r for b in body.real for st in body.steps(b) if st["k"] == "assign" and st["v"]["r"] == "agg" and st["s"][0] <= line <= st["s"][2] and (st["to"][0], tuple(st["to"][1])) == (p[0], p[1][:-1])
                                    for f, o in zip(st["v"]["fields"], st["v"]["ops"]) if o[0] != "const" and p[1] and f == p[1][-1] for r in body.locals[o[1][0]]["regions"]}
                 own = {r for p in (self.p.find(body, by, line)[0] or [] if by and not by.startswith("the ") else []) for r in field(p) or body.locals[p[0]]["regions"]}
                 mine = {l for l in right if own and not body.flows(body.loans[l]["region"]).isdisjoint(own)}
+                # ("r borrows s": rustc's types let nothing of it into r.)
+                if isinstance(k["h"], Name) and re.fullmatch(r"\w+", k["h"]) and by == k["h"] and not mine and not k.get("keep") and self.p.find(body, by, line)[0] and not self.p.find(body, by, line)[0][0][1]: return Answer(NO, f"{by} gets no borrow of {x} by its type", cause="holder")
                 right = mine or right
                 if k.get("here"):
                     if points and right <= self.force(body, points):
@@ -1260,6 +1263,13 @@ class Judge:
                 for d in moves.follow(body, (b, i)):
                     if d[0] == "call" and moves.tail(d[1]) == moves.tail(f): out.add({"shared": "immutably", "mut": "mutably"}.get(v["kind"]))
         return out
+
+    def uncalled(self, body, f, line):
+        """The text names a function, and rustc's code calls others on this line, not this one."""
+        if isinstance(f, Name) or f.lower() in ("indexing", "slicing", "comparing") or not re.fullmatch(r"[a-z_][\w:]*|[A-Z]\w*::[\w:]+", f) or self.p.find(body, f, line)[0]: return False
+        if self.moves.elsewhere(body, "", line) or re.search(rf"\b{re.escape(f.split('::')[-1])}\b", self.p.src.clean.split("\n")[line - 1]): return False
+        calls = [bl["t"] for b, bl in enumerate(body.blocks) if b in body.real and bl["t"]["k"] == "call" and bl["t"]["s"][0] <= line <= bl["t"]["s"][2]]
+        return bool(calls) and not any(moves.tail(t["f"]) == moves.tail(f) or t["s"][4] for t in calls)
 
     def gets(self, body, f, line, loans):
         """If f is a function called on this line: an argument carries one of the loans."""
@@ -1395,6 +1405,7 @@ class Judge:
         if split and a.v == NO and c.kind != "state": return Answer(OPEN, "the row is inside a statement")
         if c.kind == "state":
             xs = names(c.k["x"]) if c.form in ("limit", "still") else [c.k["x"]]
+            if a.v == NO and a.cause in ("until", "holder") and line not in body.loose and not split: return a      # (`during`: which line, by whom)
             if a.v == NO and a.cause in ("type", "part"): return a      # (a use of x says nothing about that)
             asked = [self.by_asking(c, body, x, line) for x in xs] if c.form != "early" and not mine else [None]
             if c.form == "limit" and c.k.get("whole"): asked = asked[-1:]
