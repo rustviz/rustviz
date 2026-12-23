@@ -80,8 +80,9 @@ fn puts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, part: &[EndPro
             let how = match kind { BorrowKind::Mut { .. } => How::Mut, BorrowKind::Shared => How::Shared, BorrowKind::Fake(_) => return Vec::new() };
             let place = PlaceId::new(tcx, *of);
             // (Of what a reference without a name points to: that goes on.)
-            let of_reference = place.projection.first() == Some(&EndProjection::Deref) && !body.local_decls[place.local].is_user_variable() && place.local.index() > body.arg_count && body.local_decls[place.local].ty.is_ref();
-            vec![if of_reference { Taken { place: PlaceId::local(place.local), how, here: false, within: Vec::new(), listed: false } } else { Taken { place, how, here: true, within: Vec::new(), listed: false } }]
+            let reference = place.projection.iter().position(|e| *e == EndProjection::Deref).map(|i| PlaceId { local: place.local, projection: place.projection[..i].to_vec() })
+                .filter(|r| !body.local_decls[r.local].is_user_variable() && r.local.index() > body.arg_count && type_of(tcx, body, r).is_some_and(|t| t.is_ref()));
+            vec![if let Some(place) = reference { Taken { place, how, here: false, within: Vec::new(), listed: false } } else { Taken { place, how, here: true, within: Vec::new(), listed: false } }]
         }
         Rvalue::Aggregate(kind, operands) => {
             let (variant, part) = match part { [EndProjection::Downcast(v), rest @ ..] => (Some(*v), rest), all => (None, all) };
