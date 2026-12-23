@@ -151,7 +151,12 @@ impl Graph {
 
     /// Reach a frontier in either direction. The visitor returns true to
     /// continue along this way, false to stop it. Each point is asked once.
-    pub fn visit(&self, start: impl IntoIterator<Item=Point>, direction: Direction, repeat: bool, mut visit: impl FnMut(Point) -> bool) {
+    pub fn visit(&self, start: impl IntoIterator<Item=Point>, direction: Direction, repeat: bool, visit: impl FnMut(Point) -> bool) {
+        self.through(start, direction, |e| repeat || !self.edges[e].again, visit);
+    }
+
+    pub fn through(&self, start: impl IntoIterator<Item=Point>, direction: Direction,
+                   mut follows: impl FnMut(Way) -> bool, mut visit: impl FnMut(Point) -> bool) {
         let mut todo: Vec<_> = start.into_iter().collect();
         let mut seen = BTreeSet::new();
         while let Some(n) = todo.pop() {
@@ -161,7 +166,7 @@ impl Graph {
             let outgoing = if direction == Direction::Forward { &self.nodes[n].after } else { &self.nodes[n].before };
             for &e in outgoing {
                 let edge = self.edges[e];
-                if !edge.again || repeat {
+                if follows(e) {
                     todo.push(if direction == Direction::Forward { edge.to } else { edge.from });
                 }
             }

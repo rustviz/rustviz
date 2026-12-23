@@ -14,3 +14,5 @@
 2026-12-23T22:49:36Z Separate reaching references from live loans and moved paths
 2026-12-23T22:49:36Z da18ef77836e6c2468a5074d69039a94c233439a Separate reaching references from live loans and moved paths
 2026-12-23T22:52:37Z Inventory detached instructions and recover saved locals from coroutine layout
+2026-12-23T22:52:37Z ba35051e7608bfe7c59a241647dc1df3de1f085e Inventory detached instructions and recover saved locals from coroutine layout
+2026-12-23T22:55:01Z Index common borrow ends, last named carriers and limits per incoming edge

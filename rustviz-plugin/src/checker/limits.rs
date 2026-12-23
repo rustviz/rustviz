@@ -1,0 +1,163 @@
+//! An ending is a change of state **on an edge**. Index the endings
+//! reachable while a loan remains in force. A joined line can name a
+//! last point only when all its ways have that same ending.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Mode { Shared, Exclusive, Reserved, Fixed }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Limit {
+    pub loan: usize,
+    pub mode: Mode,
+    pub by: Vec<Slot>,
+    /// Index into Relations.ends, unique even when two arms end on one row.
+    pub end: Option<usize>,
+    pub for_drop: bool,
+}
+
+/// The state *and* the evidence needed to say why. No changes to an
+/// expression, its type, or the captures in the surrounding function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct State {
+    pub value: Value,
+    pub lost: Vec<Taken>,
+    pub limits: Vec<Limit>,
+    pub carries: Vec<usize>,
+    pub blocked: Vec<(usize, Point)>,
+    pub target: Option<Slot>,
+    pub writable: bool,
+    pub readable: bool,
+    pub movable: bool,
+    pub assignable: bool,
+    pub direct_read_known: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct EndReason {
+    /// The last bindings on the live-origin chain before the end. The
+    /// terminal carrier itself may be an operand temporary.
+    pub last: Vec<Slot>,
+    pub unused_after: bool,
+    pub by_drop: bool,
+}
+
+pub(crate) struct Limits {
+    pub ends: Vec<EndReason>,
+    pub future: Vec<BTreeMap<usize, BTreeSet<usize>>>,
+    pub by: Vec<Rc<BTreeMap<usize,BTreeSet<Slot>>>>,
+}
+
+fn binder(v: &Variable) -> bool {
+    matches!(v.storage, Storage::Argument | Storage::Binding | Storage::Static)
+}
+
+pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
+                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>) -> Limits {
+    // Follow each origin along the MIR. Keep the binding at a handoff
+    // through unnamed values, e.g. a formatting argument's reference.
+    type Carriers = BTreeMap<usize,BTreeSet<Slot>>;
+    let by = g.solve(Direction::Forward, Carriers::new(),
+        |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
+        |n, last| {
+            let mut names = Carriers::new();
+            for k in &rel.kept[n] {
+                if binder(&vars[k.by]) { names.entry(k.loan).or_default().insert(k.by); }
+            }
+            let live = |id| flow.borrows[n].iter().any(|b| b.id == id) ||
+                rel.kept[n].iter().any(|k| k.loan == id);
+            if !names.is_empty() || last.keys().any(|&l| !live(l)) {
+                let last = Rc::make_mut(last);
+                last.retain(|&l,_| live(l));
+                last.extend(names);
+            }
+        });
+    // A fresh value in r can make r live later even though its current
+    // value isn't live. For "r isn't used after this" ask about the name,
+    // including later assignments. Keep the answer on each successor.
+    let candidate: BTreeSet<_> = by.iter().flat_map(|m| m.values().flatten().copied()).collect();
+    let later = g.solve(Direction::Backward, BTreeSet::<Slot>::new(), |a,b| a.extend(b),
+        |n, seen| {
+            if steps[n].form == Form::Check { return; }
+            for u in &steps[n].uses {
+                if matches!(u.op, Operation::Begin | Operation::Close | Operation::Mention | Operation::Check | Operation::Drop) { continue; }
+                let root = vars[u.slot].root();
+                if candidate.contains(&root) && !seen.contains(&root) { Rc::make_mut(seen).insert(root); }
+            }
+        });
+    let mut future = vec![BTreeMap::<usize, BTreeSet<usize>>::new();g.nodes.len()];
+    let mut ends = Vec::new();
+    for (i,r) in rel.ends.iter().enumerate() {
+        let id = r.loan;
+        let last: Vec<_> = by[r.at].get(&id).into_iter().flatten().copied().collect();
+        let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
+        let by_drop = drops.get(&r.at).is_some_and(|d| d.frequency != Frequency::Never &&
+            rel.kept[r.at].iter().any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
+        ends.push(EndReason { last, unused_after, by_drop });
+        if !borrows[id].tracked { continue; }
+        g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
+            future[n].entry(id).or_default().insert(i);
+            steps[n].loan != Some(id)
+        });
+    }
+    Limits { ends, future, by }
+}
+
+impl Table {
+    pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
+        let n = match at { At::Before(n) => n, At::Along(e) => self.graph.edges[e].to };
+        self.flow.loans(at).iter().filter_map(move |force| {
+            let loan = force.id;
+            if !self.flow.conflicts(place, loan) { return None; }
+            let b = &self.borrows[loan];
+            let mode = match b.how {
+                None if b.guard == Some(Guard::Shallow) &&
+                    self.vars[place].key.projection.len() > self.vars[b.place].key.projection.len() => return None,
+                None => Mode::Fixed,
+                Some(How::Shared) => Mode::Shared,
+                Some(How::Mutable) if !force.active => Mode::Reserved,
+                Some(How::Mutable) => Mode::Exclusive,
+            };
+            let end = self.limits.future[n].get(&loan).and_then(|set| {
+                let i = *set.first()?;
+                let r = &self.relations.ends[i];
+                (r.certain && set.iter().all(|&j| self.relations.ends[j].at == r.at)).then_some(i)
+            });
+            let for_drop = end.is_some_and(|i| self.limits.ends[i].by_drop);
+            let by = self.limits.by[n].get(&loan).into_iter().flatten().copied().collect();
+            Some(Limit { loan, mode, end, by, for_drop })
+        })
+    }
+
+    pub fn state(&self, place: Slot, at: At) -> State {
+        crate::work::work(crate::work::Work::State,1);
+        let v = &self.vars[place];
+        let value = self.flow.value(&self.graph, place, at);
+        let history = self.reaching.get(&self.graph,at);
+        let lost = if value.absent || value.partial {
+            history.moves(&self.vars,&v.key).collect()
+        } else { vec![] };
+        let limits = self.limits(place, at).collect::<Vec<_>>();
+        let mut carries = BTreeSet::new();
+        let mut blocked = BTreeSet::new();
+        let mut direct_read_known = true;
+        for r in history.contents(&v.key) {
+            carries.insert(r.loan);
+            if let Some(point) = r.invalidated { blocked.insert((r.loan,point)); }
+            let b = &self.borrows[r.loan];
+            if !b.tracked || !self.flow.loans(at).iter().any(|l| l.id == r.loan) { direct_read_known = false; }
+        }
+        let readable = value.whole() && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
+        let writable = readable && v.writable && limits.is_empty();
+        let movable = readable && (v.ty.copy || v.can_move_out && limits.is_empty());
+        let previous = v.parent.is_none_or(|s| {
+            let base = self.flow.value(&self.graph,s,at);
+            base.present && !base.absent
+        });
+        let assignable = value.stored && previous && (v.writable || !value.ever && v.parent.is_none()) &&
+            limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
+                .any(|p| *p == Part::Deref));
+        State { value, lost, limits, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+            target: history.target(&v.key), writable, readable, movable, assignable, direct_read_known }
+    }
+}

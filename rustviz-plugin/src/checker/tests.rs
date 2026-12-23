@@ -251,3 +251,60 @@ fn reading_a_shared_reference_does_not_invent_a_conflict() {
         assert!(t.flow.borrows.iter().all(|set| set.is_empty()));
     });
 }
+
+#[test]
+fn the_old_loan_ends_without_claiming_the_binding_is_finished() {
+    debate("ends",|t| {
+        let n = var(t,"n");
+        let r = var(t,"r");
+        let issue = stores(t,r).next().unwrap();
+        let loan = t.borrows.iter().find(|l| l.place == n).unwrap().id;
+        let e = t.graph.nodes[issue].after[0];
+        let state = t.state(n,At::Along(e));
+        assert_eq!(state.limits.len(),1);
+        assert_eq!(state.limits[0].by,[r]);
+        assert_eq!(state.limits[0].end,None);
+        assert!(state.readable && !state.writable);
+        let ends = t.relations.ends.iter().enumerate().filter(|(_,r)| r.loan == loan).collect::<Vec<_>>();
+        assert_eq!(ends.len(),2);
+        for (i,release) in ends {
+            assert!(!t.limits.ends[i].unused_after);
+            assert!(t.state(n,At::Along(release.edge.unwrap())).writable);
+        }
+    });
+}
+
+#[test]
+fn a_later_invalidation_bars_an_old_reference_but_is_not_an_active_loan() {
+    debate("change",|t| {
+        let n = var(t,"n");
+        let r = var(t,"r");
+        let issue = stores(t,r).next().unwrap();
+        let active = t.state(n,At::Along(t.graph.nodes[issue].after[0]));
+        let end = active.limits[0].end.unwrap();
+        let release = &t.relations.ends[end];
+        assert_eq!(t.graph.nodes[release.at].row,3);
+        assert!(t.limits.ends[end].unused_after);
+        let write = stores(t,n).next().unwrap();
+        assert!(t.state(n,At::Before(write)).writable);
+        let after = At::Along(t.graph.nodes[write].after[0]);
+        let old = t.state(r,after);
+        assert_eq!(old.blocked,[(release.loan,write)]);
+        assert!(old.value.whole() && !old.readable);
+        assert!(t.state(n,after).limits.is_empty());
+    });
+}
+
+#[test]
+fn the_last_binding_before_a_closure_call_keeps_the_capture() {
+    debate("closure", |t| {
+        if t.name != "call" { return; }
+        let n = var(t,"n");
+        let f = var(t,"f");
+        let a = t.state(n, At::Along(t.graph.nodes[stores(t,f).next().unwrap()].after[0]));
+        let i = a.limits[0].end.unwrap();
+        assert_eq!(a.limits[0].by,[f]);
+        assert_eq!(t.limits.ends[i].last,[f]);
+        assert!(t.limits.ends[i].unused_after);
+    });
+}
