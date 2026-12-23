@@ -98,7 +98,7 @@ impl Account<'_, '_> {
             // (The end of one value, told once for all of its ways: as it may be.)
             let what = |c: &Claim| match c { Claim::OutOfScope { what, .. } | Claim::IfScopeEnds { what, .. } => Some(what.clone()), _ => None };
             let ends: Vec<Name> = perhaps.iter().filter_map(what).collect();
-            let of_the_end = |c: &Claim| matches!(c, Claim::DroppedIfThere | Claim::DroppedIfNeeded | Claim::LeftDropped | Claim::LeftDroppedIfAny | Claim::NothingLeft | Claim::ItMovedOut { .. } | Claim::MovedBefore { .. } | Claim::RestDropped { .. } | Claim::OnlyBoxes { .. });
+            let of_the_end = |c: &Claim| matches!(c, Claim::DroppedIfThere | Claim::DroppedIfNeeded | Claim::LeftDropped | Claim::LeftDroppedIfAny | Claim::NothingLeft | Claim::ItMovedOut { .. } | Claim::MovedBefore { .. } | Claim::RestDropped { .. });
             let (mut over, mut kept, mut said) = (false, vec![], vec![]);
             for x in out {
                 match what(&x.claim) { Some(w) => { over = ends.contains(&w); if over && !said.contains(&w) { said.push(w); } } None if !of_the_end(&x.claim) => over = false, _ => {} }

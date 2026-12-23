@@ -788,16 +788,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     DropHow::Drops => vec![ends(Drops::Noun(t))],
                     DropHow::DropsIfInit => vec![ends(Drops::Nothing), Claim::DroppedIfThere],
                     DropHow::DropsRest => {
-                        let boxed = self.ty(p).is_some_and(|t| t.is_box()) && self.emptied(p, at) > 0;
                         match self.gone(p, at) {
-                            Some(moved) if boxed => vec![ends(Drops::Nothing), Claim::OnlyBoxes { moved, many: self.emptied(p, at) > 1 }],
                             Some(moved) => vec![ends(Drops::Nothing), Claim::MovedBefore { moved }, Claim::RestDropped { of: x.clone() }],
                             None => vec![ends(Drops::Nothing), Claim::LeftDropped],
                         }
                     }
                     DropHow::NothingToDrop => vec![ends(Drops::Nothing), match self.moved_on(p, at) {
                         Some(r) => Claim::ItMovedOut { line: self.line(r), nothing_dropped: true },
-                        None => Claim::NothingLeft,
+                        None => match self.gone(p, at) { Some(moved) if !moved.is_empty() => Claim::MovedBefore { moved }, _ => Claim::NothingLeft },
                     }],
                 }
             }
@@ -950,10 +948,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// The lines on which a part of it can have moved out before this point.
     fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
         self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q)) && self.can_reach(e.ev.occurrence.at, at)).filter_map(|e| self.line(e.row)).collect::<BTreeSet<_>>().into_iter().collect()
-    }
-    /// How many Boxes stay behind empty.
-    fn emptied(&self, p: &PlaceId, at: Location) -> usize {
-        match self.content(p, (at, None), 0) { Some(Told::One(Content::Parts(q))) if q.iter().all(|(q, _)| q.projection[p.projection.len()..].iter().all(|s| *s == EndProjection::Deref)) => q.iter().map(|(q, _)| (0..q.projection.len()).rev().take_while(|i| q.projection[*i] == EndProjection::Deref && self.ty(&PlaceId { local: q.local, projection: q.projection[..*i].to_vec() }).is_some_and(|t| t.is_box())).count()).max().unwrap_or(0), _ => 0 }
     }
     fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<Name> {
         let mut out: Vec<(Name, usize)> = vec![];
@@ -1623,6 +1617,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 Some(_) if self.bare_before(p, at) => OldOne::WasEmpty,
                 Some(DropHow::Drops) => OldOne::Dropped,
                 Some(DropHow::DropsIfInit) => OldOne::IfAny,
+                // (Its Box alone is left: that is freed, nothing is dropped.)
+                Some(DropHow::DropsRest) if self.events.iter().find(|d| matches!(d.ev.fact, Fact::Drop { at_reassign: true, .. }) && d.row == e.row && d.ev.place.as_ref() == Some(p))
+                    .is_some_and(|d| matches!(self.to_drop(p, d.ev.occurrence.at, None, d.row), Some(Told::One((crate::facts::left::ToDrop::Nothing, _))))) => OldOne::HadNone,
                 Some(DropHow::DropsRest) => OldOne::Rest,
                 _ => match self.content(p, (at, None), e.row) {
                     Some(Told::One(Content::Moved(r))) if r != e.row => OldOne::MovedOut { line: self.line(r) },

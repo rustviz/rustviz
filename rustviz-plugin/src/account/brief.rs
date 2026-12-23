@@ -139,7 +139,6 @@ impl Claim {
             },
             Claim::DroppedIfNeeded => "Dropped if its value needs it".into(),
             Claim::DroppedIfThere => "Dropped if it still has its value".into(),
-            Claim::OnlyBoxes { moved, many } => format!("{} moved out before: only the empty {} dropped", list(moved, "and"), if *many { "Boxes" } else { "Box" }),
             Claim::MovedBefore { moved } => format!("{} moved out before", list(moved, "and")),
             Claim::RestDropped { of } => format!("Rest of {of} dropped"),
             Claim::LeftDropped => "What is left is dropped".into(),

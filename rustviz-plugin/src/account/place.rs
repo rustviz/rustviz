@@ -33,7 +33,8 @@ pub(crate) enum Part {
     /// What an enum's variant holds, and the variant as the source writes it.
     Payload(Payload, String),
 }
-pub(crate) enum Payload { Whole, Only, Named(String), OneOf }
+/// (`Typed`: the only one of its type there.)
+pub(crate) enum Payload { Whole, Only, Named(String), Typed(String), OneOf }
 
 impl Account<'_, '_> {
     pub(super) fn exact_place(&self, p: &PlaceId, at: Location) -> Site {
@@ -75,7 +76,10 @@ impl Account<'_, '_> {
                             match fields.get(*f) {
                                 _ if fields.len() == 1 => Payload::Only,
                                 Some(n) if n.parse::<usize>().is_err() => Payload::Named(n.clone()),
-                                _ => Payload::OneOf,
+                                _ => {
+                                    let nouns: Vec<Option<String>> = (0..fields.len()).map(|f| { let mut q = front(i); q.projection.push(P::Field(f)); self.noun(&q) }).collect();
+                                    match &nouns[*f] { Some(n) if n != "value" && nouns.iter().filter(|m| m.as_ref() == Some(n)).count() == 1 => Payload::Typed(n.clone()), _ => Payload::OneOf }
+                                }
                             }
                         }
                         _ => Payload::Whole,
@@ -131,6 +135,7 @@ pub(super) fn name(site: &Site) -> String {
             Part::Slice => { text = format!("a slice of {text}"); code = false; }
             Part::Payload(Payload::Whole | Payload::Only, v) => { text = format!("the value inside {v}"); code = false; }
             Part::Payload(Payload::Named(f), v) => { text = format!("the field {f} inside {v}"); code = false; }
+            Part::Payload(Payload::Typed(n), v) => { text = format!("the {n} inside {v}"); code = false; }
             Part::Payload(Payload::OneOf, v) => { text = format!("one of the values inside {v}"); code = false; }
         }
         stars = 0;

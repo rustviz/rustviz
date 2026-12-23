@@ -367,7 +367,6 @@ pub(crate) enum Claim {
     IfScopeEnds { what: Name, noun: Option<String> },
     DroppedIfNeeded,
     DroppedIfThere,
-    OnlyBoxes { moved: Vec<Name>, many: bool },
     MovedBefore { moved: Vec<Name> },
     RestDropped { of: Name },
     LeftDropped,
@@ -669,7 +668,6 @@ impl Claim {
             Claim::IfScopeEnds { what, noun } => format!("If {what} goes out of scope here, {} is dropped", noun.as_ref().map_or("it".to_owned(), |n| format!("its {n}"))),
             Claim::DroppedIfNeeded => "If its value needs a drop, it is dropped here".into(),
             Claim::DroppedIfThere => "If it still has its value, that is dropped here".into(),
-            Claim::OnlyBoxes { moved, many } => format!("{} moved out before, so only the empty {} dropped", list(moved, "and"), if *many { "Boxes are" } else { "Box is" }),
             Claim::MovedBefore { moved } => format!("{} moved out before", list(moved, "and")),
             Claim::RestDropped { of } => format!("The rest of {of} is dropped"),
             Claim::MayLack { what, ways, surely } => {

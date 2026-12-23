@@ -145,20 +145,15 @@ impl Question for Remains<'_, '_, '_> {
         let p = Parts::from_raw(s.clone());
         // (A part rustc doesn't follow by itself has gone with what it is a part of.)
         let around = self.account.moves.move_paths.iter_enumerated().filter(|(i, m)| self.mine[i.as_usize()] && PlaceId::new(self.account.tcx, m.place).contains(self.of)).max_by_key(|(_, m)| m.place.projection.len());
-        let (mut gone, mut emptied) = (around.is_some_and(|(i, _)| p[i] & GONE != 0), false);
+        let mut gone = around.is_some_and(|(i, _)| p[i] & GONE != 0);
         for (i, m) in self.account.moves.move_paths.iter_enumerated().filter(|(i, _)| self.mine[i.as_usize()]) {
             if !self.of.contains(&PlaceId::new(self.account.tcx, m.place)) || p[i] & GONE == 0 { continue; }
             gone = true;
-            // (An emptied Box is still there, and is freed.)
-            let mut q = i;
-            while let Some(b) = self.account.moves.move_paths[q].parent.filter(|b| self.of.contains(&PlaceId::new(self.account.tcx, self.account.moves.move_paths[*b].place))) {
-                emptied |= matches!(self.account.moves.move_paths[q].place.projection.last(), Some(rustc_middle::mir::ProjectionElem::Deref)) && p[b] == THERE;
-                q = b;
-            }
         }
-        // (A Box is freed whatever it holds.)
-        let boxed = || self.account.moves.move_paths.iter_enumerated().any(|(i, m)| self.mine[i.as_usize()] && p[i] == THERE && self.of.contains(&PlaceId::new(self.account.tcx, m.place)) && m.place.ty(self.account.body, self.account.tcx).ty.is_box());
-        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if emptied => (ToDrop::Rest, true), ToDrop::Nothing if boxed() => (if gone { ToDrop::Rest } else { ToDrop::Whole }, gone), ToDrop::Nothing if !gone => (self.other_variant(&p), false), d => (d, gone) }
+        // (A Box with its value is dropped, whatever that is. An empty one is only freed: nothing to tell.)
+        let empty = |i: rustc_mir_dataflow::move_paths::MovePathIndex| { let mut c = self.account.moves.move_paths[i].first_child; while let Some(k) = c { if p[k] & GONE != 0 { return true; } c = self.account.moves.move_paths[k].next_sibling; } false };
+        let boxed = || self.account.moves.move_paths.iter_enumerated().any(|(i, m)| self.mine[i.as_usize()] && p[i] == THERE && !empty(i) && self.of.contains(&PlaceId::new(self.account.tcx, m.place)) && m.place.ty(self.account.body, self.account.tcx).ty.is_box());
+        match self.account.left.to_drop(self.of, &p) { ToDrop::Nothing if boxed() => (if gone { ToDrop::Rest } else { ToDrop::Whole }, gone), ToDrop::Nothing if !gone => (self.other_variant(&p), false), d => (d, gone) }
     }
 }
 

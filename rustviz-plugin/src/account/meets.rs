@@ -330,7 +330,8 @@ impl Account<'_, '_> {
         for ((r, does), (from, events)) in found {
             let (when, sure) = self.on_which_ways(&[from], &given, &events, row);
             // (On this way for sure: then the way itself is the condition.)
-            let Some(when) = when.or_else(|| self.way_name(from, &given, row)) else { continue };
+            // (A way without a name: then the others must not stand there alone.)
+            let Some(when) = when.or_else(|| self.way_name(from, &given, row)) else { return vec![] };
             let (e, Some(l)) = (events[0], self.line(r)) else { continue };
             let Some(q) = e.ev.place.as_ref() else { continue };
             // (Of the whole value only what the column shows of it.)
