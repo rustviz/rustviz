@@ -1801,7 +1801,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // The borrow checker says which variables keep it alive; where their
         // values point says whether it is their own borrow.
         let ids: Vec<usize> = use_.iter().map(|l| l.0).collect();
-        let holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot).into_iter().filter(|h| self.let_ends(h.local).is_none_or(|r| r <= row)).collect();
+        // (The mark names whoever gets the reference and is still used with it, also
+        // those whose last use is on this very row. Who has it already, the paths say.)
+        let marked: Vec<PlaceId> = seen.because.into_iter().flatten().filter(|b| ids.contains(&b.loan)).flat_map(|b| &b.holders).map(|h| PlaceId::local(h.local)).filter(|h| h.local != p.local && self.column_name(h.local).is_some()).collect();
+        let mut holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot);
+        for m in &marked { if !holders.contains(m) { holders.push(m.clone()); } }
+        holders.retain(|h| self.let_ends(h.local).is_none_or(|r| r <= row));
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT borrowed {col} {row} at {spot:?} loans {ids:?} keepers {:?} holders {holders:?}", ids.iter().map(|l| (self.named_keepers(*l, spot), self.keepers(*l, spot, true))).collect::<Vec<_>>()); }
         // (The mark has only those that are there.)
         use_.retain(|l| seen.because.is_some() || self.in_force(l.0, spot));
@@ -1847,7 +1852,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (A call's result has what its signature ties it to.)
                 for i in tied {
                     let c = &holders[*i];
-                    if !live.iter().any(|l| lenders[*l] == *place && self.named_keepers(infos[*l].loan, spot).contains(&c.local)) { continue; }
+                    if !marked.contains(c) && !live.iter().any(|l| lenders[*l] == *place && self.named_keepers(infos[*l].loan, spot).contains(&c.local)) { continue; }
                     let n = self.root(c);
                     if !mine.contains(&n) { mine.push(n); }
                 }
@@ -1936,14 +1941,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if self.loop_has(&ids, spot) && !names.iter().any(|n| n.text == "the loop") { names.push("the loop".into()); }
         let one = matches!(told, Told::One(_)) || !always.is_empty();
         if !always.is_empty() { names = always; }
-        // (Who got the reference and still uses it, the mark knows.)
-        let told_of: BTreeSet<usize> = live.iter().map(|i| use_[*i].0).collect();
-        for h in seen.because.into_iter().flatten().filter(|b| told_of.contains(&b.loan)).flat_map(|b| &b.holders).filter(|h| h.local != p.local && self.column_name(h.local).is_some()) {
-            let n = self.root(h);
-            if names.contains(&n) || ways.iter().any(|w| w.contains(&n)) { continue; }
-            let at = names.iter().position(|n| n.text == "the loop").unwrap_or(names.len());
-            names.insert(at, n);
-        }
         let every = told.any().iter().all(|v| !v.is_empty());
         let mut either = Either::No;
         let borrowed = |sure: Sure, by: Names, more: Vec<Held>| Claim::Borrowed { what: subject.clone(), how, sure, by, more, reads };
@@ -2182,7 +2179,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 Some((r, false)) if !self.has_cell(p) => Some(Claim::OnlyReads { because: r }),
                 _ => None,
             } }
-            else { Some(Claim::NotMut { what: self.root(p), cell: self.has_cell(p) }) };
+            else { Some(Claim::NotMut { what: self.root(p), cell: self.has_cell(p) || self.shares(p) }) };
         Some(std::iter::once(Claim::Holds { what: x, owns, noun }).chain(can).collect())
     }
 }
