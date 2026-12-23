@@ -1119,7 +1119,19 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let who = if both.len() > 1 { both } else { vec![h[0].clone()] };
                 vec![made(By::Call(f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned())), if arms.len() > 1 { Then::Made } else { Then::For(who) })]
             }
-            (Some(f), Some(who)) => vec![made(By::Call(f), Then::For(who))],
+            (Some(f), Some(mut who)) => {
+                // (`self.rest = self.rest.trim()`: the field gets it.)
+                if let ([one], Some(v)) = (&who[..], local) { if one.text == self.var(v).text {
+                    let parts: Vec<&PlaceId> = self.events_in(e.row).iter().filter(|i| i.row == e.row && matches!(i.ev.fact, Fact::Init { .. }) && self.can_reach(at, i.ev.occurrence.at)).filter_map(|i| i.ev.place.as_ref()).filter(|p| p.local == v).collect();
+                    if let [p] = parts[..] { if !p.projection.is_empty() { who = vec![self.place(Some(p), "", at)]; } }
+                } }
+                // (Through a reference rustc follows no borrow: all that the pattern takes the result apart to.)
+                if !self.is_tracked(l.loan) && who.len() == 1 {
+                    let bound: Vec<Name> = self.bound_from(self.passes_through(l).0.last().filter(|c| c.1).map(|c| c.0)).into_iter().map(|v| self.var(v)).collect();
+                    if bound.contains(&who[0]) { who = bound; }
+                }
+                vec![made(By::Call(f), Then::For(who))]
+            }
             (None, Some(h)) if matches!(e.ev.dest, Some(FactDest::ClosurePlace(_))) => { let _ = h; vec![made(By::Call("the closure".into()), Then::Made)] }
             (None, Some(h)) => h.into_iter().map(|h| made(By::Holder(Name { text: crate::expr_visitor_utils::display_text(&h.to_string()), place: h.place.clone() }), Then::Made)).collect(),
             (Some(f), None) if self.one_line(l) => vec![made(By::Call(f), self.the_calls_own(l))],

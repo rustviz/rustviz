@@ -308,8 +308,12 @@ impl Account<'_, '_> {
         if m.on != Some(End::Returned) {
             // (On the ways on which its variable gets it.)
             let to = m.to.as_ref().and_then(End::column).and_then(|c| self.which(m, c)).map(|p| p.local);
-            let hits: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && to.is_some() && e.ev.place.as_ref().map(|p| p.local) == to).collect();
+            let given: Vec<&Event<'_>> = self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. }) && to.is_some() && e.ev.place.as_ref().map(|p| p.local) == to).collect();
+            let hits: Vec<&Event<'_>> = given.iter().copied().filter(|e| e.row == line).collect();
             let when = match self.ways_of(&hits, line) { super::ways::Ways::On(c) if !hits.is_empty() && c.words() != "In this arm, " => Some(c), _ => None };
+            // (Bound further down, in an arm: the arrow begins at the head of the `match`.)
+            let below = to.filter(|_| hits.is_empty()).and_then(|v| self.declared_on(v)).filter(|r| *r > line).and_then(|r| self.line(r)).map(|l| super::ways::Case::on_line(l, None));
+            let when = when.or(below);
             return vec![super::claim::Sentence { when, claim }];
         }
         // (`return Err(format!(…))`: what is made for it on this line; and a `?` gives it only where it returns early.)

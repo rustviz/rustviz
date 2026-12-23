@@ -62,6 +62,9 @@ impl<'a> Account<'a, '_> {
         }
         // (Each pass comes before what follows the last one, what a match brings before what may be over.)
         out.sort_by_key(|s| s.when.as_ref().map_or(usize::from(matches!(s.claim, Claim::MayEnd { .. })), |w| if w.words().starts_with("After the l") { 2 } else { usize::from(w.words().contains(" doesn’t match ")) }));
+        // (Free of the old borrow, and lent again on this line: only the new one is told.)
+        let lent: Vec<Name> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowMade { what, .. } => Some(what.clone()), _ => None }).collect();
+        out.retain(|s| !matches!(&s.claim, Claim::NotBorrowedAfter { of } if of.iter().all(|o| lent.contains(o))));
         // (Two borrows of one place that end together: the reason says it for both.)
         let reasons: Vec<(Option<Case>, How, Vec<Name>)> = out.iter().filter_map(|s| match &s.claim { Claim::BorrowEnds { last: Some(_), how, of } => Some((s.when.clone(), *how, of.clone())), _ => None }).collect();
         out.retain(|s| !matches!(&s.claim, Claim::BorrowEnds { last: None, how, of } if reasons.iter().any(|r| r.0 == s.when && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
