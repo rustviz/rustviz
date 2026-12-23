@@ -1,5 +1,5 @@
 //! A body as a plain graph, for `lines`.
-use super::lines::{Column, Graph, Mark, Node};
+use super::lines::{Column, Graph, Mark, Node, State};
 use super::rows::Kind;
 use crate::facts::left::{is_part, type_of, ToDrop};
 use super::states::{accesses, until, writable, Act, Guards, Made, Point, States};
@@ -271,17 +271,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // (A `static` is there whenever the program runs: it has no
             // place in any body, only its row.)
             g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
-                enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
+                enters: State::NOTHING, given: true, states: vec![State::NOTHING; points.len()], marks: Vec::new() });
             columns.push((Vec::new(), Vec::new()));
             continue;
         };
         let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
         let reference = match rap { ResourceAccessPoint::MutRef(_) => "mut", ResourceAccessPoint::StaticRef(_) => "ref", _ => "own" };
-        let of = |edge: usize, p: Point| column.iter().map(|c| states.of(c, edge, p)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned());
-        let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
+        let looks: Vec<_> = column.iter().map(|c| states.look(c)).collect();
+        let of = |edge: usize, p: Point| looks.iter().map(|c| states.of(c, edge, p)).find(|s| *s != State::NOTHING).unwrap_or(State::NOTHING);
+        let list: Vec<State> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
-        let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { "-".to_owned() };
+        let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { State::NOTHING };
         let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
         let mut marks: Vec<Mark> = Vec::new();
         let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned(), exit: None });
@@ -292,7 +293,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         // line any more, there is nothing to give back to.)
         for (l, ..) in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)) {
             let Some(&node) = at.get(l) else { continue };
-            let has = |s: &String| s != "-" && s != "soon";
+            let has = |s: &State| *s != "-" && *s != "soon";
             if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }
         }
         // An event belongs to its place, to all that place is a part of, and

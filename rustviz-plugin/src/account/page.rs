@@ -279,18 +279,20 @@ impl<'a> Account<'a, '_> {
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
         let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
-        for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
+        // (The later one on the way: what the graph says, not the row.)
+        // (The line begins on this row: a point of it counts before one above.
+        // But not one in a loop that is closed on it: the line comes out of the loop.)
+        let straight = |p: Spot| !self.closed_by(p.0, line) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, &backs));
+        for (first, &Cut { at: c, row }) in m.path.from.iter().map(|c| (true, c)).chain(m.path.on.iter().map(|c| (false, c))) {
             if row > line { continue; }
+            // (No point above can follow one on the line's own row.)
+            if !first && row < line && best.as_ref().is_some_and(|b| b.0 == line && straight(self.cut_point(b.3))) { break; }
             let p = self.cut_point(c);
             let fits = leg.is_some() && entered(&p) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if again(p.0) { &backs } else { &[] }));
             if !fits { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
             let key = (row, at, after, c);
-            // The later one on the way: what the graph says, not the row.
             let later = best.as_ref().is_none_or(|b| {
-                // (The line begins on this row: a point of it counts before one above.)
-                // (But not one in a loop that is closed on it: the line comes out of the loop.)
-                let straight = |p: Spot| !self.closed_by(p.0, line) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, &backs));
                 let rank = |c: SegmentPoint, r: usize| (straight(self.cut_point(c)), r == line);
                 let (mine, its) = (rank(c, row), rank(b.3, b.0));
                 if mine != its && (mine.1 || its.1) { return mine > its; }
@@ -329,7 +331,7 @@ impl<'a> Account<'a, '_> {
             }
         };
         // (The points of the row where this piece ends belong to the next one.)
-        let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.iter().filter(|c| c.row > line && c.row <= to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
+        let stop: Vec<Location> = ends.iter().copied().chain(m.path.on.on_rows(line + 1..=to).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from })).collect();
         let (short, far) = (self.behind_row(near, line, to, leg, column, &stop), self.behind_row(near, line, to, leg, column, &[]));
         // (The row's own events can lie on either side of a point the drawing
         // took: what the line shows says which side is meant.)

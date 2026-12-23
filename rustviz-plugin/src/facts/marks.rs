@@ -84,6 +84,61 @@ pub(crate) struct Cut {
     pub row: usize,
 }
 
+/// The points of a mark. All stretches of one line share a table: each has
+/// those of some of its rows. (A line down a long function has thousands.)
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Cuts { all: std::rc::Rc<CutTable>, rows: CutRows }
+#[derive(Debug, Default)]
+pub(crate) struct CutTable { list: Vec<Cut>, by_row: std::collections::BTreeMap<usize, Vec<u32>> }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CutRows {
+    #[default]
+    All,
+    /// On this row. (`None`: on none.)
+    On(Option<usize>),
+    /// Above `end` or on `top`, but not on `not`.
+    Others { not: Option<usize>, end: usize, top: usize },
+}
+impl CutTable {
+    pub(crate) fn new(list: Vec<Cut>) -> std::rc::Rc<Self> {
+        let mut by_row: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+        for (i, c) in list.iter().enumerate() { by_row.entry(c.row).or_default().push(i as u32); }
+        std::rc::Rc::new(CutTable { list, by_row })
+    }
+    pub(crate) fn on_row(&self, row: usize) -> impl Iterator<Item = &Cut> { self.by_row.get(&row).into_iter().flatten().map(|i| &self.list[*i as usize]) }
+    /// The last one on the lowest row.
+    pub(crate) fn lowest(&self) -> Option<&Cut> { self.by_row.last_key_value().and_then(|(_, l)| l.last()).map(|i| &self.list[*i as usize]) }
+}
+impl Cuts {
+    /// Those a stretch from `top` to `end` starts with, and the others it
+    /// passes: it starts with what leaves its first row; where nothing does,
+    /// with what came down to it.
+    pub(crate) fn stretch(all: &std::rc::Rc<CutTable>, top: usize, end: usize) -> (Cuts, Cuts) {
+        let above = all.by_row.range(..=top).next_back().map(|r| *r.0);
+        (Cuts { all: all.clone(), rows: CutRows::On(above) }, Cuts { all: all.clone(), rows: CutRows::Others { not: above, end, top } })
+    }
+    fn has(&self, row: usize) -> bool {
+        match self.rows { CutRows::All => true, CutRows::On(r) => r == Some(row), CutRows::Others { not, end, top } => (row < end || row == top) && Some(row) != not }
+    }
+    /// In the order of the graph's edges.
+    pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = &Cut> + '_> {
+        match self.rows {
+            CutRows::All => Box::new(self.all.list.iter()),
+            CutRows::On(r) => Box::new(r.into_iter().flat_map(|r| self.all.on_row(r))),
+            CutRows::Others { .. } => Box::new(self.all.list.iter().filter(|c| self.has(c.row))),
+        }
+    }
+    /// Those on some rows, row by row.
+    pub(crate) fn on_rows(&self, rows: std::ops::RangeInclusive<usize>) -> impl Iterator<Item = &Cut> {
+        let rows = if rows.is_empty() { None } else { Some(self.all.by_row.range(rows)) };
+        rows.into_iter().flatten().filter(|(r, _)| self.has(**r)).flat_map(|(_, l)| l).map(|i| &self.all.list[*i as usize])
+    }
+    pub(crate) fn is_empty(&self) -> bool { !self.all.by_row.keys().any(|r| self.has(*r)) }
+}
+impl From<Vec<Cut>> for Cuts { fn from(list: Vec<Cut>) -> Self { Cuts { all: CutTable::new(list), rows: CutRows::All } } }
+impl PartialEq for Cuts { fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.all, &other.all) && self.rows == other.rows || self.iter().eq(other.iter()) } }
+impl Eq for Cuts {}
+
 /// One arm of a branch: the branch by its HIR id within the body's owner
 /// (`SourceArm::branch.local_id`), the arm by its index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,8 +154,8 @@ pub(crate) struct Arm {
 pub(crate) struct Path {
     /// The arms it is in where a branch divides its column, outer first.
     pub arms: Vec<Arm>,
-    pub from: Vec<Cut>,
-    pub on: Vec<Cut>,
+    pub from: Cuts,
+    pub on: Cuts,
     pub to: Vec<Cut>,
 }
 

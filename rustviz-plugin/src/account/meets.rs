@@ -27,7 +27,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // A piece that stands only for code that never runs.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
         let Some(a) = m.body.and_then(|b| accounts.get(&b)) else { continue };
-        let mut at = m.path.from.iter().chain(&m.path.on).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
+        let mut at = m.path.from.iter().chain(m.path.on.iter()).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
         let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
         if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
