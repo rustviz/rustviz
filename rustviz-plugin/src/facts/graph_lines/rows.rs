@@ -21,6 +21,8 @@ pub(crate) enum Kind {
 /// The graph the rows are read off: every edge goes down. Each edge and
 /// node names the one of the input it stands for.
 pub(super) struct Unrolled { pub nodes: Vec<(usize, Option<usize>)>, pub edges: Vec<(usize, usize, usize)>, pub kinds: Vec<(usize, Kind)>,
+    /// A loop's start again, at the loop's end.
+    pub copies: std::ops::Range<usize>,
     /// Per node, the edges into it and out of it (`joined`).
     pub into: Vec<Vec<usize>>, pub out: Vec<Vec<usize>> }
 
@@ -118,7 +120,8 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         edges.retain(|e| !(copies.contains(&e.0) && copies.contains(&e.1) && !from.contains(&e.1)));
         if edges.len() == before { break; }
     }
-    Unrolled { nodes, edges, kinds, into: Vec::new(), out: Vec::new() }
+    let copies = index.len()..nodes.len();
+    Unrolled { nodes, edges, kinds, copies, into: Vec::new(), out: Vec::new() }
 }
 
 /// Whether a way out of a loop is a jump written inside it.

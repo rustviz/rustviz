@@ -6,7 +6,7 @@
 //! the last row of its right side, a loop's own scope ends run at its end,
 //! and paths meet where the smallest expression that holds them all ends.
 use super::Rows;
-use crate::facts::graph_lines::rows::Kind;
+use crate::facts::graph_lines::{rows::Kind, states::looked_at};
 use crate::row_space::RowOf;
 use rustc_middle::mir::{BasicBlock, Body, CastKind, FakeReadCause, Local, Location, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -68,7 +68,7 @@ impl<'r, 'a, 'tcx> Points<'r, 'a, 'tcx> {
             return (if looped { self.rows.tcx.end_row_of(sp).0 } else { self.rows.raw_row(l) }, Kind::ScopeEnd);
         }
         let silent = self.exempt.contains(&l) || unit_value(body, l) || adjustment(body, l)
-            || statement.is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_)));
+            || statement.is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) && looked_at(body, l).is_none();
         (self.rows.raw_row(l), if silent { Kind::Silent } else { Kind::Code })
     }
 

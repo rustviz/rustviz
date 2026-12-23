@@ -120,9 +120,9 @@ impl Claim {
             Claim::ResultBorrows { what, how, root } => format!("The result borrows {what} {}: {root} stays borrowed while it is used", how.adverb()),
             Claim::ResultInto { how, what, root } => format!("The caller gets {} reference into {what}: {root} stays borrowed while it is used", article(how.adjective())),
 
-            Claim::BorrowEnds { why, how, of } => {
-                let ends = format!("{} borrow{} of {} {}", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and"), if of.len() == 1 { "ends" } else { "end" });
-                match why { Some(Why::LastUse { of, anew: false }) => format!("Last use of {of}: {ends}"), Some(w) => format!("{w}: {ends}"), None => format!("{}{}", ends[..1].to_uppercase(), &ends[1..]) }
+            Claim::BorrowEnds { why, how, of, line } => {
+                let ends = format!("{} borrow{} of {} {}", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and"), match line { Some(l) => format!("ended on L{l}"), None => if of.len() == 1 { "ends".into() } else { "end".into() } });
+                match why { Some(Why::LastUse { of, anew: false }) => format!("Last use of {of}{}: {ends}", on(line)), Some(w) => format!("{w}: {ends}"), None => format!("{}{}", ends[..1].to_uppercase(), &ends[1..]) }
             }
             Claim::NotBorrowedAfter { of } => format!("{} no longer borrowed after this", list(of, "and")),
             Claim::StaysBorrowed { what, through } => format!("{what} stays borrowed through {}", list(through, "and")),
@@ -256,6 +256,7 @@ impl Claim {
             Claim::Static { name, outside: true } => format!("{name}: a static from outside; reading it needs unsafe"),
             Claim::Static { name, outside: false } => format!("{name}: a static; lives as long as the program"),
             Claim::WayNeverRuns => "This way never runs".into(),
+            Claim::NoName => "This parameter has no name, so the function can’t use it".into(),
             Claim::NeverRuns => "Never runs".into(),
         })
     }
@@ -278,7 +279,7 @@ mod tests {
         let text = vec![
             Sentence { when: when.clone(), claim: Claim::Moves { what: n("s"), to: To::Place(n("t")) } },
             Sentence { when: when.clone(), claim: Claim::CantUseAfter { what: n("s"), whole: false, until_new: true } },
-            Claim::BorrowEnds { why: Some(Why::LastUse { of: n("r"), anew: false }), how: How::Shared, of: vec![n("v")] }.into(),
+            Claim::BorrowEnds { why: Some(Why::LastUse { of: n("r"), anew: false }), how: How::Shared, of: vec![n("v")], line: None }.into(),
         ];
         assert_eq!(print_brief(&text), "When c is true, s moves to t; s can’t be used after this until it gets a new value. Either way, last use of r: immutable borrow of v ends.");
     }

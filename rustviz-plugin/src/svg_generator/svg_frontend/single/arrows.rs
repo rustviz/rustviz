@@ -58,9 +58,10 @@ pub(super) fn model_arrow_events(
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: &SiteDots,
+    doers: &Doers,
     contract: &mut contract::ContractState,
 ) -> ModelArrows {
-    let mut st = ArrowEmitState::new(vd, body_cols, y_of, col_dots, site_dots, contract);
+    let mut st = ArrowEmitState::new(vd, body_cols, y_of, col_dots, site_dots, doers, contract);
     for body in bodies {
         collect_body_arrows(body, &mut st);
     }
@@ -77,6 +78,7 @@ struct ArrowEmitState<'a> {
     y_of: &'a dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &'a BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: &'a SiteDots,
+    doers: &'a Doers,
     contract: &'a mut contract::ContractState,
     next_hash: u64,
     made: std::collections::HashMap<MadeFnKey, u64>,
@@ -113,6 +115,7 @@ impl<'a> ArrowEmitState<'a> {
         y_of: &'a dyn Fn(usize) -> Option<(usize, i64)>,
         col_dots: &'a BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
         site_dots: &'a SiteDots,
+        doers: &'a Doers,
         contract: &'a mut contract::ContractState,
     ) -> Self {
         let next_hash = vd.timelines.keys().copied()
@@ -121,7 +124,7 @@ impl<'a> ArrowEmitState<'a> {
             .chain(vd.macro_raps.values().map(|f| *f.hash()))
             .max().unwrap_or(0) + 1;
         Self {
-            vd, body_cols, y_of, col_dots, site_dots, contract, next_hash,
+            vd, body_cols, y_of, col_dots, site_dots, doers, contract, next_hash,
             made: std::collections::HashMap::new(),
             out: Vec::new(),
             ends: BTreeMap::new(),
@@ -910,8 +913,9 @@ fn resolve_arrow_raw_endpoints<'b>(
     let own_column_place = |p: &PlaceId| !p.projection.contains(&crate::facts::schema::EndProjection::Deref)
         && !p.projection.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_)))
         && bctx.bound_endpoint(vd, body_cols, &Endpoint::Place(p.clone())).is_some()
+        // (What a call lends out of the whole it was given comes from the whole.)
         && (rec.is_none_or(|r| r.via.is_none())
-            || bctx.dot_key_ep(vd, body_cols, &Endpoint::Place(p.clone())).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y))));
+            || !crate::facts::graph_lines::enabled() && bctx.dot_key_ep(vd, body_cols, &Endpoint::Place(p.clone())).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y))));
     let mut t2_projected = false;
     let mut contract_from: Option<String> = None;
     let from = match rec.filter(|_| named.is_some()).and_then(|r| r.source_place.as_ref()) {
@@ -1238,7 +1242,8 @@ fn resolve_arrow_dots_and_types<'b>(
             && body.branch_hirs.get(k).and_then(|h| body.branch_keywords.get(h)) == Some(&"match"))
         || recs.iter().filter_map(|r| r.loan).any(|l| body.scrutinee_loans.contains_key(&l))
         || bctx.column_local_ep(st.vd, st.body_cols, &to).is_some_and(|l| body.let_else_stores.iter().any(|s| s.local == l)));
-    if bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none() || bctx.bound_endpoint(st.vd, st.body_cols, &to).is_some() && to_dots.is_none() { bctx.skip(arrow, if bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none() { "no_source_dot" } else { "no_destination_dot" }); return None; }
+    let no_dot = (bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none(), bctx.bound_endpoint(st.vd, st.body_cols, &to).is_some() && to_dots.is_none());
+    if !crate::facts::graph_lines::enabled() && (no_dot.0 || no_dot.1) { bctx.skip(arrow, if no_dot.0 { "no_source_dot" } else { "no_destination_dot" }); return None; }
     let from_ty = bctx.column_endpoint(st.vd, st.body_cols, &from).or_else(|| (!is_release).then(|| bctx.function_endpoint(st, &from, true, inline_at)).flatten());
     // (agg2, RESULT-WRAP: where inside the returned value a returned
     // call's result goes, `Some(m())`, from the value flow.)
@@ -1387,6 +1392,20 @@ fn resolve_arrow_dots_and_types<'b>(
     let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
         bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))), bctx.bound_endpoint(st.vd, st.body_cols, &to_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))),
         matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function, receipt);
+    // (A call's result taken out of the temporary that holds it leaves there,
+    // not where the call put it in.)
+    let from_sites = if crate::facts::graph_lines::enabled() && contract_from.is_some() {
+        let left: BTreeSet<Location> = recs.iter().flat_map(|r| r.destination_stores.iter().copied()).collect();
+        let taken: Vec<SiteId> = bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(_, p)| p).into_iter()
+            .flat_map(|p| body.model.sites.of_place(p.place_ix)).map(|s| s.id).filter(|&s| site_location(&body.model, s).is_some_and(|l| left.contains(&l))).collect();
+        [vec![taken], from_sites].concat().into_iter().filter(|t| !t.is_empty()).collect()
+    } else { from_sites };
+    // (An end can stand on another row than the arrow's: a value made in an
+    // arm arrives where the arms meet.)
+    let elsewhere = |ep: &Endpoint, sites: &[Vec<SiteId>]| bctx.dot_key_ep(st.vd, st.body_cols, ep)
+        .is_some_and(|n| painted_end(&body.model, site_dots.get(&(body.function.body.index, n)), sites, y).is_ok());
+    if no_dot.0 && !elsewhere(&from_ep, &from_sites) { bctx.skip(arrow, "no_source_dot"); return None; }
+    if no_dot.1 && !elsewhere(&to_ep, &to_sites) { bctx.skip(arrow, "no_destination_dot"); return None; }
     // Synthesized temporary arrows have no model ArrowRecord.
     // Retain their drawing identity only. The checker verifies the
     // actual call, destination and return edge from MIR.
@@ -1431,6 +1450,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     let body_cols = st.body_cols;
     let col_dots = st.col_dots;
     let site_dots = st.site_dots;
+    let st_doers = st.doers;
     let recs = &res.recs;
     let copied = res.copied;
     let named = &res.named;
@@ -1756,6 +1776,17 @@ fn prepare_arrow_call_titles_and_sites<'b>(
         let call_row_dot = (side == "from" && matches!(arrow, Arrow::Borrow { .. }) && to_ep.is_call())
             .then(|| col_dots.get(&(body.function.body.index, n.clone(), y)))
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
+        // (It leaves its source where the instruction that takes it acts on
+        // the source.)
+        if side == "from" && res.from_ep.call_at().is_none() && recs.iter().all(|r| r.from_call.is_none()) {
+            let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).collect();
+            let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0)).map(|d| (d.1, d.2)).collect();
+            if let [(x, dy)] = found.into_iter().collect::<Vec<_>>()[..] {
+                ends.insert((id, *rap.hash()), x);
+                if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                continue;
+            }
+        }
         match painted_end(&body.model, site_dots.get(&(body.function.body.index, n.clone())), sites, y)
             .map(|(x, dy)| match call_row_dot { Some((cx, cy)) if dy < y => (cx, cy), _ => (x, dy) }) {
             Ok((x, dy)) => {

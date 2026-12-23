@@ -126,8 +126,8 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
     }
 
     /// The smallest parts of a place that rustc moves apart, each with what is
-    /// left of it and whether its type needs a drop. One, if nothing was ever
-    /// taken out of it.
+    /// left of it (0: it is a part of another variant and says nothing) and
+    /// whether its type needs a drop. One, if nothing was ever taken out of it.
     pub(crate) fn parts(&self, place: &PlaceId, bits: &Parts) -> Vec<(u8, bool)> {
         let mut out = Vec::new();
         self.parts_of(place, type_of(self.tcx, self.body, place), bits, &mut out);
@@ -143,7 +143,9 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
         let n = out.len();
         match ty.kind() {
-            TyKind::Adt(adt, _) if adt.is_enum() => for step in steps {
+            TyKind::Adt(adt, _) if adt.is_enum() => {
+                let known: BTreeSet<usize> = steps.iter().filter_map(|s| if let EndProjection::Downcast(v) = s { Some(*v) } else { None }).collect();
+                for step in steps {
                 let EndProjection::Downcast(v) = step else { continue };
                 let inside = with(step.clone());
                 for f in 0..adt.variant(VariantIdx::from_usize(*v)).fields.len() {
@@ -151,7 +153,18 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
                     p.projection.push(EndProjection::Field(f));
                     self.parts_of(&p, field(self.tcx, self.body, ty, VariantIdx::from_usize(*v), f), bits, out);
                 }
-            },
+                }
+                // Only what the variant it is has says something. If it is
+                // none of those something was taken out of, it is whole.
+                if out.len() > n && out[n..].iter().all(|p| p.0 == OTHER) {
+                    let rest = (0..adt.variants().len()).filter(|v| !known.contains(v)).any(|v| (0..adt.variant(VariantIdx::from_usize(v)).fields.len())
+                        .any(|f| field(self.tcx, self.body, ty, VariantIdx::from_usize(v), f).is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx)))));
+                    out[n..].fill((0, false));
+                    out[n] = (THERE, rest);
+                } else {
+                    for p in &mut out[n..] { if p.0 == OTHER { *p = (0, false); } }
+                }
+            }
             _ if ty.is_box() => self.parts_of(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
             TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts_of(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
             TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },

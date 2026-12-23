@@ -37,8 +37,10 @@ pub(super) fn render_with(
         &y_of_fn,
         &rs.col_dots,
         &rs.site_dots,
+        &rs.doers,
         &mut rs.rctx.contract,
     );
+    graph_page::settle(&mut arrows);
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
@@ -73,6 +75,7 @@ struct RenderState<'a> {
     painted: PaintedMarks,
     col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: SiteDots,
+    doers: Doers,
     col_lanes: BTreeMap<u64, BTreeSet<i64>>,
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
@@ -110,6 +113,7 @@ impl<'a> RenderState<'a> {
             painted: PaintedMarks::default(),
             col_dots: BTreeMap::new(),
             site_dots: BTreeMap::new(),
+            doers: BTreeMap::new(),
             col_lanes: BTreeMap::new(),
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),

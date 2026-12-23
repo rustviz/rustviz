@@ -362,7 +362,7 @@ pub(crate) fn render_crate(
         def_id, fn_start_line, &mut rap_hash_num,
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
-      single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &|b| single_body.required_arms.get(&b).into_iter()
+      single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &single_body.model.loan_ends(), &|b| single_body.required_arms.get(&b).into_iter()
         .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(), &drawing_columns);
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);

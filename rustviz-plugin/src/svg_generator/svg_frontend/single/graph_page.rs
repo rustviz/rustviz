@@ -133,6 +133,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.bottom = rs.bottom.max(cy + 5);
         if let Some(p) = model { rs.col_dots.entry((index, DotColumn(p.place_ix, hash), cy)).or_default().push((cx, cy)); }
+        if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default().extend(does.iter().map(|&l| (l, cx, cy))); }
         let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
         rs.pending_dots.push(SingleDot {
             staged_stem: None, exit_spur: false, exit_junction: None, projected_access: false,
@@ -159,6 +160,34 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
             if !at.iter().any(|q| (q.0, q.1) == (cx, cy) && q.3 <= tier) { at.push((cx, cy, cy, tier)); }
         }
     }
+}
+
+/// An arrow is on the row its ends stand on, whatever row its event has.
+pub(super) fn settle(arrows: &mut ModelArrows) {
+    // (Two of one kind between the same two dots, one of them with no event of
+    // its own: that says again what the other says.)
+    let ends = |(row, e): &(usize, GivenArrow)| arrows.ends.range((e.id(), 0)..=(e.id(), u64::MAX)).map(|(k, x)| (k.1, *x, arrows.end_ys.get(k).copied().unwrap_or(get_y_axis_pos(*row)))).collect::<Vec<_>>();
+    let same = |a: &(usize, GivenArrow), b: &(usize, GivenArrow)| {
+        let name = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::given_arrow_event_name(e), rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
+        name(&a.1) == name(&b.1) && !ends(a).is_empty() && ends(a) == ends(b)
+    };
+    let bare = |e: &GivenArrow| arrows.identities.get(&e.id()).is_none_or(|i| i.effect_tokens().is_empty());
+    let twice: BTreeSet<usize> = arrows.events.iter().filter(|a| bare(&a.1) && arrows.events.iter().any(|b| a.1.id() != b.1.id() && same(a, b) && (!bare(&b.1) || b.1.id() < a.1.id()))).map(|a| a.1.id()).collect();
+    arrows.events.retain(|e| !twice.contains(&e.1.id()));
+    let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
+    for (row, ev) in &mut arrows.events {
+        let id = ev.id();
+        let own = get_y_axis_pos(*row);
+        let ys: BTreeSet<i64> = arrows.ends.range((id, 0)..=(id, u64::MAX)).map(|(k, _)| arrows.end_ys.get(k).copied().unwrap_or(own)).collect();
+        let (Some(&y), 1) = (ys.first(), ys.len()) else { continue };
+        // (An end can stand between rows only where a lane leans.)
+        if y == own || (y - own) % LINE_SPACE != 0 { continue; }
+        *row = (*row as i64 + (y - own) / LINE_SPACE) as usize;
+        arrows.end_ys.retain(|k, _| k.0 != id);
+        moved.insert(id, *row);
+    }
+    for (_, row, id, _) in &mut arrows.logos { if let Some(&r) = moved.get(id) { *row = r; } }
+    for (_, row, id, ..) in &mut arrows.caller_arrows { if let Some(&r) = moved.get(id) { *row = r; } }
 }
 
 /// A value no column ever holds: the calls it comes from and goes into, or
@@ -226,20 +255,23 @@ pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows
     use crate::svg_generator::svg_frontend::statement::{OwnMark, OwnMarkKind, OWN_MARK_BASE};
     for body in rs.bodies {
         let ix = body.function.body.index;
-        if !rs.pending_dots.iter().any(|d| d.body == ix && !d.dead) { continue; }
         let one = |at: &Location| *body.model.macro_sites.get(at).unwrap_or(at);
         let shown = |at: &BTreeSet<Location>| arrows.logos.iter().any(|(b, _, _, l)| *b == ix && l.records.iter().chain(&l.endpoint).any(|r| at.contains(r) || at.contains(&one(r))));
         let display = &rs.display;
         let page_row = |row: usize| display.get(&ModelRow(row)).map(|&SvgRow(r)| r);
         for u in unseen(body, arrows, &rs.pending_dots, &page_row) {
             let Some(row) = page_row(u.row) else { continue };
-            let all: BTreeSet<Location> = u.from.iter().chain(&u.into).flat_map(|l| [*l, one(l)]).collect();
             let call = if u.returned { None } else {
-                if shown(&all) { continue; }
-                // (The one that was written; receiving before giving.)
+                // (The one that was written; receiving before giving, a macro last.)
                 let written = |at: &&Location| body.model.calls.get(*at).is_some_and(|c| c.protocol.is_none());
+                let calls = |at: &&Location| written(at) && !body.model.calls[*at].is_macro;
                 let (into, from): (Vec<_>, Vec<_>) = (u.into.iter().map(one).collect(), u.from.iter().map(one).collect());
-                let Some(at) = into.iter().find(written).or_else(|| from.iter().find(written)).or(into.first()).or(from.first()).copied() else { continue };
+                let Some(at) = into.iter().find(calls).or_else(|| from.iter().find(calls)).or_else(|| into.iter().chain(&from).find(written)).or(into.first()).or(from.first()).copied() else { continue };
+                // (One that is shown says it already. That a call it gets a
+                // value from is shown is enough for a macro, which only looks
+                // at it.)
+                let has = |calls: &[Location]| shown(&calls.iter().flat_map(|l| [*l, one(l)]).collect());
+                if has(&[at]) || body.model.calls.get(&at).is_some_and(|c| c.is_macro) && has(&from) { continue; }
                 Some(at)
             };
             // (An arrow has it already: this very value, not one of its parts.)
@@ -251,6 +283,14 @@ pub(super) fn calls_between_calls(rs: &mut RenderState<'_>, arrows: &ModelArrows
             let Some(kind) = (match call { Some(at) => call_sign(rs.vd, body, at), None => Some(OwnMarkKind::Return) }) else { continue };
             let id = OWN_MARK_BASE + rs.own_marks.len();
             rs.own_marks.push((ix, call, u.row, OwnMark { id, row, kind, identity: Identity::default() }, identity));
+        }
+        // (Every call that was written and runs has its sign somewhere.)
+        for (at, c) in &body.model.calls {
+            if c.protocol.is_some() || c.is_macro || body.model.macro_sites.contains_key(at) || shown(&BTreeSet::from([*at])) || rs.own_marks.iter().any(|(b, a, ..)| *b == ix && *a == Some(*at)) { continue; }
+            let Some((model_row, row)) = body.graph.rows.get(at).and_then(|&r| Some((r, page_row(r)?))) else { continue };
+            let Some(kind) = call_sign(rs.vd, body, *at) else { continue };
+            let id = OWN_MARK_BASE + rs.own_marks.len();
+            rs.own_marks.push((ix, Some(*at), model_row, OwnMark { id, row, kind, identity: Identity::default() }, MarkIdentity::default()));
         }
     }
 }

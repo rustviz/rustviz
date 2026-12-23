@@ -63,7 +63,7 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
             if to == b && xb != xl { points.push((xl, y(to) - SLANT)); }
             points.push((if to == b { xb } else { xl }, y(to)));
             let brush = brush(d, seen(&p.state));
-            let waits = !matches!(brush, Brush::Part | Brush::Unusable | Brush::Lent) && waits(d, from, to);
+            let waits = !matches!(brush, Brush::Part | Brush::Unusable | Brush::Lent) && waits(d, p.from, from, to);
             out.push(Stroke { points, brush, waits, dim: p.state.starts_with(UNRUN), of: (i, k), rows: (from, to) });
         }
     }

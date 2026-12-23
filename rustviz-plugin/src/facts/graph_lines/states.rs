@@ -8,7 +8,7 @@ use crate::facts::graph::View;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
-use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Operand, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 use rustc_mir_dataflow::move_paths::MoveData;
 use rustc_mir_dataflow::Analysis;
@@ -101,7 +101,39 @@ impl Guards {
     }
 }
 
-struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, found: Vec<Access> }
+/// The references no one named, each with the one place it is made from. What
+/// is reached through one is that place. (`match &self.from { File(p) => .. }`
+/// borrows from `self.from` in the arm, through the reference it tests.)
+fn unnamed<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<Local, PlaceId> {
+    let mut made: BTreeMap<Local, Vec<Option<PlaceId>>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for s in &data.statements {
+            let StatementKind::Assign(a) = &s.kind else { continue };
+            let Some(l) = a.0.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count && l != RETURN_PLACE) else { continue };
+            made.entry(l).or_default().push(match &a.1 {
+                Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => Some(PlaceId::new(tcx, *p)),
+                Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if a.0.ty(body, tcx).ty.is_ref() => {
+                    let mut p = PlaceId::new(tcx, *p);
+                    p.projection.push(EndProjection::Deref);
+                    Some(p)
+                }
+                _ => None,
+            });
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind { if let Some(l) = destination.as_local() { made.entry(l).or_default().push(None); } }
+    }
+    made.into_iter().filter_map(|(l, m)| match m.as_slice() { [Some(p)] => Some((l, p.clone())), _ => None }).collect()
+}
+
+/// What a `match` with several arms looks at, where it is written. (The
+/// comparisons can be written further down, at the arms.)
+pub(crate) fn looked_at<'tcx>(body: &Body<'tcx>, at: Location) -> Option<Place<'tcx>> {
+    let data = &body[at.block];
+    let Some(StatementKind::PlaceMention(place)) = data.statements.get(at.statement_index).map(|s| &s.kind) else { return None };
+    matches!(data.terminator().kind, TerminatorKind::SwitchInt { .. } | TerminatorKind::FalseEdge { .. }).then_some(**place)
+}
+
+struct Accesses<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, guards: &'a Guards, unnamed: BTreeMap<Local, PlaceId>, found: Vec<Access> }
 
 impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
     fn visit_statement(&mut self, s: &Statement<'tcx>, at: Location) {
@@ -111,6 +143,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
             if let (Some(of), Rvalue::Ref(_, _, p)) = (a.0.as_local().and_then(|l| self.guards.names.get(&l)), &a.1) { if p.as_local() == Some(*of) { return; } }
         }
         if matches!(s.kind, StatementKind::Assign(_) | StatementKind::Intrinsic(_)) { self.super_statement(s, at); }
+        if let Some(place) = looked_at(self.body, at) { self.visit_place(&place, PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect), at); }
     }
     fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, at: Location) {
         use NonMutatingUseContext as Read;
@@ -126,6 +159,11 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
         };
         if let Some(act) = act {
             let mut place = PlaceId::new(self.tcx, *place);
+            while let (Some(from), Some(EndProjection::Deref)) = (self.unnamed.get(&place.local), place.projection.first()) {
+                let mut whole = from.clone();
+                whole.projection.extend(place.projection.drain(1..));
+                place = whole;
+            }
             // (What a guard reads through its name for a binding is the binding.)
             if let (Some(&of), Some(EndProjection::Deref)) = (self.guards.names.get(&place.local), place.projection.first()) {
                 place = PlaceId { local: of, projection: place.projection.split_off(1) };
@@ -140,7 +178,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'_, 'tcx> {
 
 /// Every place the body's code touches, exactly.
 pub(super) fn accesses<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, guards: &Guards) -> Vec<Access> {
-    let mut out = Accesses { tcx, body, guards, found: Vec::new() };
+    let mut out = Accesses { tcx, body, guards, unnamed: unnamed(tcx, body), found: Vec::new() };
     for (b, data) in body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { out.visit_basic_block_data(b, data); }
     out.found
 }
@@ -256,7 +294,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         // Each part as it is, and as the borrow checker counts it.
         let mut parts: Vec<(u8, u8)> = of(&self.left).into_iter().zip(of(&self.counted)).collect();
         // (A part of a variant it isn't says nothing about it.)
-        if parts.iter().any(|p| p.0 != OTHER) { parts.retain(|p| p.0 != OTHER); }
+        parts.retain(|p| p.0 != 0);
         let there = |p: &(u8, u8)| p.0 & (THERE | OTHER) != 0;
         // (What rustc counts as gone can't be used, there or not.)
         let gone = |p: &(u8, u8)| (p.0 | p.1) & GONE != 0;

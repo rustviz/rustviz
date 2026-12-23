@@ -72,7 +72,7 @@ impl Account<'_, '_> {
                 Fact::Move { .. } => Claim::Goes { what: from, to, copied: false },
                 Fact::Copy { .. } => Claim::Goes { what: from, to, copied: true },
                 Fact::Borrow { loan, .. } => Claim::BorrowMade { by: By::Holder(to), what: from, how: how(*loan), then: Then::Made },
-                Fact::BorrowEnd { loan, .. } => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to] },
+                Fact::BorrowEnd { loan, .. } => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
                 _ => return None,
             }]);
         }
