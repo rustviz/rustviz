@@ -254,7 +254,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.ty(p).is_some_and(|t| self.tcx.type_is_copy_modulo_regions(self.body.typing_env(self.tcx), t))
     }
     /// Its content can change behind an immutable reference (`Cell`, `RefCell`).
-    fn cell(&self, p: &PlaceId) -> bool {
+    pub(super) fn cell(&self, p: &PlaceId) -> bool {
         !self.ty(p).is_some_and(|t| type_parts::is_freeze(self.tcx, self.body, t))
     }
     pub(super) fn is_ref(&self, p: &PlaceId) -> bool { self.ty(p).is_some_and(|t| t.is_ref()) }

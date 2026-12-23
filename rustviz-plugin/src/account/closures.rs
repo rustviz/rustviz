@@ -3,6 +3,7 @@
 //! own and has its own account; what a call of it runs is in the callee's
 //! type, and which variable a capture is, in the MIR that makes the closure.
 use super::claim::{Claim, Name, Runs, Sentence, Text};
+use super::paths::Step;
 use super::ways::Case;
 use super::*;
 use crate::facts::marks::{Mark, MarkKind};
@@ -17,7 +18,10 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Does {
     Changes,
-    BorrowsMutably,
+    /// It has a mutable reference to it made, or calls something with one.
+    CanChange,
+    /// Immutably, but what is inside can change all the same (a `Cell`).
+    Borrows,
     /// Nothing but this, on any way.
     OnlyReads,
     /// To whoever called it.
@@ -45,8 +49,13 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let on = |row: usize| marks.iter().enumerate().filter(move |(_, m)| m.kind == MarkKind::Dot && m.body == Some(*body) && m.rows.is_some_and(|r| r.0.0 == row));
         let mut add = |n: usize, claim: Claim| {
             let text = &mut texts[n];
-            let when = text.last().and_then(|s| s.when.clone());
-            if !text.is_empty() && !text.iter().any(|s| s.claim == claim) { text.push(Sentence { when, claim }); }
+            if text.is_empty() || text.iter().any(|s| s.claim == claim) { return; }
+            // Behind what is said of the borrow, the move or the call itself.
+            let call = matches!(claim, Claim::ClosureDoes { runs: Runs::ThisCall, .. });
+            let about = |s: &Sentence| if call { matches!(s.claim, Claim::ClosureDoes { .. } | Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CantUseAfter { .. }) } else { !matches!(s.claim, Claim::OutOfScope { .. }) };
+            let at = text.iter().rposition(about).unwrap_or(0);
+            let when = text[at].when.clone();
+            text.insert(at + 1, Sentence { when, claim });
         };
         for closure in a.closures() {
             let Some(inner) = closure.is_local().then(|| accounts.get(&closure.index.as_u32())).flatten() else { continue };
@@ -56,7 +65,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
                 let columns: Vec<(usize, &PlaceId)> = on(c.row).flat_map(|(n, m)| m.column().into_iter().flat_map(move |k| k.places.iter().map(move |p| (n, p)))).filter(|(_, p)| p.contains(&c.place)).collect();
                 let Some(nearest) = columns.iter().map(|(_, p)| p.projection.len()).max() else { continue };
                 let runs = match &c.holder {
-                    Some(h) if inner.runs_once() => Runs::Once(a.named(h, c.at)),
+                    Some(h) if inner.called_once() => Runs::Once(a.named(h, c.at)),
                     Some(h) => Runs::Each(a.named(h, c.at)),
                     None => Runs::Closure,
                 };
@@ -75,7 +84,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
 }
 
 impl<'tcx> Account<'_, 'tcx> {
-    fn named(&self, p: &PlaceId, at: Location) -> Name { Name::of(p, super::place::name(&self.exact_place(p, at))) }
+    pub(super) fn named(&self, p: &PlaceId, at: Location) -> Name { Name::of(p, super::place::name(&self.exact_place(p, at))) }
 
     /// The closures this function makes, in the order of the source.
     fn closures(&self) -> Vec<DefId> {
@@ -108,7 +117,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     /// Its body takes what it captured: it can be called only once.
-    fn runs_once(&self) -> bool {
+    fn called_once(&self) -> bool {
         matches!(self.tcx.type_of(self.facts.def_id).instantiate_identity().skip_norm_wip().kind(), TyKind::Closure(_, args) if args.as_closure().kind_ty().to_opt_closure_kind() == Some(ClosureKind::FnOnce))
     }
 
@@ -128,7 +137,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 Fact::Init { .. } => Does::Changes,
                 Fact::Move { .. } if matches!(e.ev.dest, Some(FactDest::Return)) => Does::Returns,
                 Fact::Move { .. } => Does::Moves,
-                Fact::Borrow { loan, .. } => match self.loan(*loan).map(|l| l.kind) { Some(FactBorrowKind::Shared) | None => Does::OnlyReads, Some(_) => Does::BorrowsMutably },
+                Fact::Borrow { loan, .. } => match self.loan(*loan).map(|l| l.kind) { Some(FactBorrowKind::Shared) | None if e.ev.place.as_ref().is_some_and(|p| self.cell(p)) => Does::Borrows, Some(FactBorrowKind::Shared) | None => Does::OnlyReads, Some(_) => Does::CanChange },
                 Fact::Copy { .. } => Does::OnlyReads,
                 Fact::Drop { at_reassign: false, .. } => Does::Drops,
                 _ => continue,
@@ -143,17 +152,23 @@ impl<'tcx> Account<'_, 'tcx> {
         }).collect()
     }
 
-    /// The condition these events have for the whole body, if one test names it.
+    /// The condition these events have for the whole body.
     fn on_which_runs(&self, events: &[&Event<'_>]) -> (Option<Case>, bool) {
-        let points: Vec<_> = events.iter().map(|e| self.point(e.ev)).collect();
-        if self.reaches_always(START_BLOCK.start_location(), &points) { return (None, true); }
-        let [e] = events else { return (None, false) };
-        let steps = self.steps(Self::site(e.ev), None);
-        let [one] = steps[..] else { return (None, false) };
-        // All that the test leads to has the event, or has had it.
-        let all = self.points.values().flatten().filter(|q| self.steps(**q, None).contains(&one)).all(|q| self.reaches_always(*q, &points) || self.passed(*q, &points));
         // (Told on another row: with its line.)
-        match self.name(one, 0, points[0].0).filter(|_| all) { Some(n) => (Some(Case(n)), true), None => (None, false) }
+        self.on_which_ways(&[START_BLOCK.start_location()], &[], events, 0)
+    }
+
+    /// On which of the ways from here these events happen, and whether they
+    /// do on every one of them. All these ways have passed `given`.
+    pub(super) fn on_which_ways(&self, from: &[Location], given: &[Step], events: &[&Event<'_>], row: usize) -> (Option<Case>, bool) {
+        let points: Vec<_> = events.iter().map(|e| self.point(e.ev)).collect();
+        if from.iter().all(|f| self.reaches_always(*f, &points)) { return (None, true); }
+        // The first test that all of them have passed.
+        let mut first = events.iter().map(|e| self.steps(Self::site(e.ev), None).into_iter().find(|s| !given.contains(s)));
+        let Some(Some(one)) = first.next().filter(|o| first.all(|s| s == *o)) else { return (None, false) };
+        // All that it leads to has the event, or has had it.
+        let all = self.points.values().flatten().filter(|q| self.steps(**q, None).contains(&one)).all(|q| self.reaches_always(*q, &points) || self.passed(*q, &points));
+        match self.name(one, row, points[0].0) { Some(n) => (Some(Case(n)), all), None => (None, false) }
     }
 
     fn doing(&self, runs: Runs, c: &Captured, d: &Doing) -> Claim {

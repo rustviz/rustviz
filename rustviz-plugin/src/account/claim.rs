@@ -46,7 +46,7 @@ impl std::fmt::Display for Names {
 pub(crate) enum How { Shared, Mutable }
 impl How {
     pub fn adverb(self) -> &'static str { if self == How::Shared { "immutably" } else { "mutably" } }
-    fn adjective(self) -> &'static str { if self == How::Shared { "immutable" } else { "mutable" } }
+    pub fn adjective(self) -> &'static str { if self == How::Shared { "immutable" } else { "mutable" } }
 }
 
 /// What a value borrows on every way here.
@@ -200,6 +200,10 @@ pub(crate) enum Runs { Each(Name), Once(Name), Closure, ThisCall }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Catches { Owns(Name), Borrows(Name, How) }
 
+/// What happens to a variable next, on one of several paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum Next { Moves, Gets, Borrowed { mutably: bool }, Read, Dropped }
+
 /// One sentence. (`noun`: a type in the words of the source, `None` if it has
 /// no name a reader would know.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -320,7 +324,14 @@ pub(crate) enum Claim {
     ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
     // ---- a mark of the page
     PathsMeet,
-    Skips { from: usize, to: usize },
+    PathsPart,
+    /// A part of a parameter, where the parameter arrives.
+    CameWith { what: Name, whole: Name },
+    /// The next thing that happens to it on one of the paths, `sure` or not.
+    /// (`line`: `None` if the condition has named it.)
+    Next { what: Name, does: Next, line: Option<usize>, sure: bool },
+    /// `tested`: a guard on these rows can have run on this way as well.
+    Skips { from: usize, to: usize, tested: bool },
     FromLine { line: usize, claim: Box<Claim> },
     /// On these ways only.
     When { when: Case, claim: Box<Claim> },
@@ -343,13 +354,13 @@ pub(super) fn article(noun: &str) -> String {
     let an = noun.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || noun == "H" || noun.starts_with("Rc") || noun.starts_with("Rw") || noun.starts_with("Rng");
     format!("{} {noun}", if an { "an" } else { "a" })
 }
-fn on(line: &Option<usize>) -> String { line.map_or(String::new(), |l| format!(" on L{l}")) }
+pub(super) fn on(line: &Option<usize>) -> String { line.map_or(String::new(), |l| format!(" on L{l}")) }
 /// "a String", "a value", "its value".
-fn some(noun: &Option<String>, without: &str) -> String { noun.as_deref().map_or(without.to_owned(), article) }
-fn new(noun: &Option<String>) -> String { noun.as_ref().map_or("a new value".to_owned(), |t| format!("a new {t}")) }
-fn verb(owns: bool) -> &'static str { if owns { "owns" } else { "holds" } }
+pub(super) fn some(noun: &Option<String>, without: &str) -> String { noun.as_deref().map_or(without.to_owned(), article) }
+pub(super) fn new(noun: &Option<String>) -> String { noun.as_ref().map_or("a new value".to_owned(), |t| format!("a new {t}")) }
+pub(super) fn verb(owns: bool) -> &'static str { if owns { "owns" } else { "holds" } }
 /// Our own words start a sentence with a capital; code keeps its own.
-fn up(s: String) -> String {
+pub(super) fn up(s: String) -> String {
     let ours = ["the value inside ", "the field ", "the last element of ", "an element of ", "a slice of ", "one of the values inside ", "what ", "the temporary ", "a temporary value", "the function’s ", "the ? ", "the for loop ", "the match ", "the if let ", "the while let ", "this line ", "indexing "];
     if ours.iter().any(|w| s.starts_with(w)) || s.starts_with("the ") && s.split(' ').nth(2) == Some("operator") { format!("{}{}", s[..1].to_uppercase(), &s[1..]) } else { s }
 }
@@ -358,7 +369,7 @@ impl std::fmt::Display for Catches {
         match self { Catches::Owns(n) => write!(f, "owns {n}"), Catches::Borrows(n, how) => write!(f, "borrows {n} {}", how.adverb()) }
     }
 }
-fn lacks(l: &Lacks, what: &Name, when: &Case) -> String {
+pub(super) fn lacks(l: &Lacks, what: &Name, when: &Case) -> String {
     let c = when.clause();
     match l {
         Lacks::Value => format!("{what} has no value {c}"),
@@ -575,14 +586,30 @@ impl Claim {
             Claim::ClosureDoes { runs, does, what, when, sure } => {
                 let who = match runs { Runs::Each(f) => format!("Each call of {f}"), Runs::Once(f) => format!("The call of {f}"), Runs::Closure => "When the closure runs, it".into(), Runs::ThisCall => "This call".into() };
                 let (verb, end) = match does {
-                    Does::Changes => ("change", ""), Does::BorrowsMutably => ("borrow", " mutably"), Does::OnlyReads => ("only read", ""),
+                    Does::Changes => ("change", ""), Does::CanChange => ("change", ""), Does::OnlyReads => ("only read", ""), Does::Borrows => ("borrow", " immutably"),
                     Does::Returns => ("return", ""), Does::Moves => ("move", " out of the closure"), Does::Drops => ("drop", " at its end"),
                 };
                 let when = when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()));
-                if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
+                if *does == Does::CanChange { format!("{who} can {verb} {what}{end}{when}") }
+                else if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
             }
+            Claim::CameWith { what, whole } => format!("{what} is a part of {whole}, which the caller passes"),
             Claim::PathsMeet => "The paths meet here".into(),
-            Claim::Skips { from, to } => if from == to { format!("This path skips L{from}") } else { format!("This path skips L{from} to L{to}") },
+            Claim::PathsPart => "The paths part here".into(),
+            Claim::Next { what, does, line, sure } => {
+                let (it, can) = match does {
+                    Next::Moves => ("moves out", "move out"), Next::Gets => ("gets a new value", "get a new value"),
+                    Next::Borrowed { mutably: true } => ("is borrowed mutably", "be borrowed mutably"), Next::Borrowed { mutably: false } => ("is borrowed", "be borrowed"),
+                    Next::Read => ("is read", "be read"), Next::Dropped => ("is dropped", "be dropped"),
+                };
+                if *sure { format!("{what} {it}{}", on(line)) } else { format!("{what} may {can}{}", on(line)) }
+            }
+            Claim::Skips { from, to, tested } => match (from == to, tested) {
+                (true, false) => format!("This path skips L{from}"),
+                (false, false) => format!("This path skips L{from} to L{to}"),
+                (true, true) => format!("This path doesn’t take the arm on L{from}"),
+                (false, true) => format!("This path doesn’t take an arm on L{from} to L{to}"),
+            },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.long())),
             Claim::CallerGetsResult { of } => format!("The caller gets what {of} returns"),
@@ -609,12 +636,15 @@ impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when:
 pub(crate) type Text = Vec<Sentence>;
 
 /// A mark's text: what holds on the same ways is one sentence with them.
-pub(crate) fn print(text: &Text) -> String {
+pub(crate) fn print(text: &Text) -> String { join(text, Claim::long) }
+/// The same in fewer words: every claim, with its ways.
+pub(crate) fn print_brief(text: &Text) -> String { join(text, Claim::brief) }
+fn join(text: &Text, say: impl Fn(&Claim) -> String) -> String {
     let mut out = String::new();
     let mut now: Option<&Case> = None;
     let mut first = true;
     for Sentence { when, claim } in text {
-        let s = claim.long();
+        let s = say(claim);
         let same = !first && when.as_ref() == now;
         match when {
             Some(c) if same => { out.pop(); out.push_str("; "); out.push_str(&low(&s)); let _ = c; }
@@ -632,8 +662,10 @@ pub(crate) fn print(text: &Text) -> String {
 }
 
 /// Our own words lose their capital inside a sentence; code keeps its own.
-fn low(s: &str) -> String {
-    let ours = ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value "];
+pub(super) fn low(s: &str) -> String {
+    let ours = ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value ", "Each call ", "When the closure ",
+        // (The short form's.)
+        "Copy of ", "Copy from ", "Next ", "Immutable borrow", "Mutable borrow", "Borrows ", "Borrowed ", "Changes ", "Reads ", "Also reads ", "Last use of ", "Old one ", "Rest of ", "Temporary ", "No ", "Runs only ", "When run, ", "Dropped if ", "Can be ", "Read-only"];
     if ours.iter().any(|w| s.starts_with(w)) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() }
 }
 

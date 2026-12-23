@@ -112,7 +112,7 @@ impl Account<'_, '_> {
 
 impl Account<'_, '_> {
     /// A field whose value is ready before its struct is.
-    fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
+    pub(super) fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         Some(Claim::Completed { what: self.column_as(&c.place, &c.name), whole: self.column_as(&PlaceId::local(c.place.local), c.name.split('.').next()?), line: self.line(whole.row)? })
     }
@@ -141,7 +141,7 @@ impl<'a> Account<'a, '_> {
     }
     /// A line from a row on starts behind all the row still does, as long
     /// as there is one way on and no later row begins.
-    fn behind_row(&self, from: Spot, line: usize, to: usize, leg: Option<crate::facts::marks::Arm>, own: &[PlaceId]) -> Spot {
+    fn behind_row(&self, from: Spot, line: usize, to: usize, leg: Option<crate::facts::marks::Arm>, own: &[PlaceId], stop: &[Location]) -> Spot {
         let mut best = from;
         let mut now = from;
         for _ in 0..400 {
@@ -169,6 +169,8 @@ impl<'a> Account<'a, '_> {
                 }
                 (l, None) => l,
             };
+            // (Where the piece ends, the next one begins.)
+            if stop.contains(&at) { return best; }
             let mut here = false;
             // (Behind a `return` the variable is gone; the line ends before that.)
             if let Some(rustc_middle::mir::StatementKind::StorageDead(l)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) { if own.iter().any(|p| p.local == *l) { return best; } }
@@ -235,8 +237,20 @@ impl<'a> Account<'a, '_> {
     /// is not below the line's first row.
     fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
+        // (Of a line along one way: a point from which its end can come only on
+        // the next pass of a loop is on another way. A lane's points lie on its
+        // arm's way, wherever the next piece begins.)
+        let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
+        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
+        // (An end on a loop's way out lies behind the loop.)
+        let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
+        let backs: Vec<super::paths::Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
         for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
             if row > line { continue; }
+            let p = self.cut_point(c);
+            let fits = leg.is_some() && entered(&p) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if again(p.0) { &backs } else { &[] }));
+            if !fits { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
             let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
@@ -269,12 +283,18 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
-        let spot = self.behind_row(near, line, to, m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true })), column);
-        // (A piece known only by its end: what it shows says on which side of
-        // its row's own events it lies.)
-        let spot = match (m.state, column.first()) {
-            (Some(s), Some(p)) if start.is_some() && spot != near && !alike(self.permission(p, name, spot, line), s.shows) && alike(self.permission(p, name, near, line), s.shows) => near,
-            _ => spot,
+        let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
+        // (The row's own events can lie on either side of a point the drawing
+        // took: what the line shows says which side is meant.)
+        let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
+        let mut sides = vec![short, far];
+        if start.is_some() { sides.push(near); }
+        if sides.iter().any(entered) { sides.retain(entered); }
+        let spot = if short == far && start.is_none() && leg.is_none() { short } else {
+            // (A lane that leaves by a jump is drawn to the jump: what it shows
+            // is so before the way's own end of it.)
+            let over = leg.is_some() && column.first().is_some_and(|p| matches!(self.content(p, far, line), Some(super::ways::Told::One(super::ways::Content::Empty))));
+            sides.iter().copied().find(shown).or_else(|| if over { self.before(near, &mut |s| shown(s) && entered(s)) } else { None }).unwrap_or(far)
         };
         // The one line of a variable that no arm touches runs beside a body its
         // own way skips: what it says has to hold there.
@@ -399,8 +419,9 @@ impl Account<'_, '_> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
         let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
+        let tested = rows.iter().any(|r| self.runs_before(*r, super::paths::arm(branch, own.index)));
         let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
-        Some(Claim::Skips { from: a, to: b })
+        Some(Claim::Skips { from: a, to: b, tested })
     }
 
     /// An arrow or a call: the events it stands for.
@@ -459,7 +480,7 @@ impl Account<'_, '_> {
     }
 
     /// A column's name in the source.
-    fn told<'c>(&'c self, column: &'c Column) -> &'c str {
+    pub(super) fn told<'c>(&'c self, column: &'c Column) -> &'c str {
         column.places.first().and_then(|p| self.facts.column(p)).map_or(&column.label, |c| c.name.as_str())
     }
 }
@@ -568,7 +589,7 @@ pub(crate) fn write<'tcx>(
         if mark.is_none() { missing.push(id.as_str()); }
         let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
         // (For whoever checks what is said, not how.)
-        if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "claims: {}", serde_json::to_string(c).unwrap_or_default()); }
+        if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "brief: {}\nclaims: {}", crate::expr_visitor_utils::display_text(&super::claim::print_brief(c)).replace('\n', " "), serde_json::to_string(c).unwrap_or_default()); }
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
     if let Some(w) = super::notes::warning(marks, &all) { let _ = writeln!(out, "warning {w}"); }

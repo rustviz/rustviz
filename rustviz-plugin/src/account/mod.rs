@@ -10,13 +10,15 @@
 //! `say`: what there is to say about an event or a state, as claims.
 //! `claim`: a sentence as a value, and the one place that words it.
 //! `closures`: what a closure's body does, told on the variables around it.
-//! `meets`: a dot where paths only meet. `notes`: what a page says of itself.
+//! `brief`: the claims in fewer words.
+//! `meets`: a dot at which only the line changes. `notes`: what a page says of itself.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
+mod brief;
 mod claim;
 mod closures;
 mod page;
