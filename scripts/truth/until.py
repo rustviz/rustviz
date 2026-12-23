@@ -60,6 +60,16 @@ def entering(prog, body, n, strict=False):
     return {x for x in out if body.sees(x) or body.view is not None and body.way.count and body.tags[x] in ("T", "U") and body.view <= {"F", "L"}}
 
 
+def coming(prog, body, n):
+    """The first steps of line n, on ways the view shows or that lead into them."""
+    come = {q: s for p, r, a, q, s, *_ in prog.pairs(body) if s[0] <= n <= s[1] and not (r and r[0] <= n <= r[1])}
+    come = {q for q, s in come.items() if s == (n, n)} or set(come)      # (not the head of the `for` around it)
+    if body.view is None: return come
+    # ("When c is true, …" at the row of the test itself: from the test on.)
+    from . import fork
+    return {q for q in come if body.tags[q] in body.view} or fork.first_seen(body, come)
+
+
 def read_on(body, local, n):
     """The variable is read or borrowed on line n."""
     for b in body.real:
@@ -178,8 +188,7 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
             again = [used_again(body, p, [at], c.k["why"] == "value", inside) for at in points for p in ps]
             if c.k["why"] == "value" and written_on(body, ps, line):
                 # ("with this value": the one it has before this line gives it another)
-                first = {q for p, r, a, q, s, *_ in J.p.pairs(body) if s[0] <= line <= s[1] and not (r and r[0] <= line <= r[1]) and body.sees(q)}
-                first = {q for q in first if body.row(body.steps(q[0])[q[1]]) == (line, line)} or first      # (not the head of the `for` around it)
+                first = coming(J.p, body, line)
                 again = [used_again(body, p, first, True, line) for p in ps]
             if again and all(again): return Answer(NO, f"{h} is used again on L{again[0]}", cause="kept")
     note = ""

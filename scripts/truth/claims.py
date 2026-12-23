@@ -37,8 +37,8 @@ def place(p):
     """rustc's place, in the spelling of `facts.rs`."""
     out = []
     for e in p.get("projection", ()):
-        if e == "Deref": out.append("*")
-        elif isinstance(e, dict) and "Field" in e: out.append(".%s" % e["Field"])
+        if e == "deref": out.append("*")
+        elif isinstance(e, dict) and "field" in e: out.append(".%s" % e["field"])
         else: out.append(None)      # (an index or a variant: not told apart by it)
     return (p["local"], tuple(out))
 
@@ -285,7 +285,7 @@ def one(t, v, ctx):
     if t == "ComesFromOneOf": return q("holder", "oneof", x=n("what"), of=several(v["from"], True), t=v["noun"])
     if t == "Is": return q("state", "value", x=n("what"), t=v["noun"])
     if t == "Holds": return q("state", "value", x=n("what"), t=v["noun"], owns=v["owns"])
-    if t == "CanChange": return q("state", "change", r=v["through"] and name(v["through"]))
+    if t == "CanChange": return q("state", "change", x=ctx.get("about"), r=v["through"] and name(v["through"]))
     if t == "NoName": return q("reason", "noname")
     if t == "OnlyReads": return q("state", "onlyread", r=n("because"))
     if t == "NotMut": return q("state", "notmut", x=n("what"), cell=v["cell"])
@@ -357,6 +357,7 @@ def read(line, text=""):
         either = tested if not when and tested else None      # ("Either way": with the condition named before it, and without it)
         if when: tested = heads[0] if len(heads) == 1 else None
         if t == "OutOfScope": ctx["scope"] = name(v["what"])
+        if isinstance(v, dict) and isinstance(v.get("what"), dict) and "text" in v["what"]: ctx["about"] = name(v["what"])      # ("s owns a String. You can read and change it")
         for kind, form, k in one(t, v, ctx):
             w = k.pop("when", None)
             if kind == "closure" and w: k["when"], w = cut(w), None      # (a test in the closure's body)
@@ -372,5 +373,5 @@ def read(line, text=""):
 
 def test(h):
     """The test a condition names, without its outcome."""
-    if h.lower().startswith("in the"): return "In the arm"
+    if h.lower().startswith("in the") or re.search(r" arms?( on L\d+)? ran$", h): return "In the arm"
     return re.sub(r" (is true|is false|matches|doesn’t match|succeeds|returns early|runs|doesn’t run|was true|was false|ran|let[s]? it through)\b", " ?", h)

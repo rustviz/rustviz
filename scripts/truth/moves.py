@@ -309,6 +309,8 @@ class Moves:
             hit = want and [o for o in parts if o[2] == want]
             if hit: return self.no(f"only {body.shown(hit[0][3]) or 'a part'} {'moves' if want == 'move' else 'is copied'}, not {x} as a whole", "part")
             if parts: return self.open(f"only parts of {x} are used on this line")
+            # (`let (t, n) = loop { … break (line, 1); … };`: told where t gets it.)
+            if any(d[0] == "var" and any(overlap(d[1], p) for p in ps) and (not want or d[2] == want) for at, _ in self.writes(body, k["y"], line)[1] for d in origin(body, at, whole=True)): return self.yes()
             return self.open(f"rustc's code does nothing with {x} on L{line}") if self.elsewhere(body, x, line) else self.no(f"nothing is done with {x} on L{line}", "act")
         seen = set()
         for at, _, _, p in got: seen |= follow(body, at, via=p[0]); self.hit.add(at)
@@ -672,7 +674,7 @@ class Moves:
         left = {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}
         if left == {"part"}: return self.yes()
         if left == {"none"}: return self.no(f"nothing of {x} is left", "drop")
-        if left == {"all"}: return self.no(f"all of {x} is there: it is dropped as a whole", "drop")
+        if left == {"all"}: return self.no(f"all of {x} is there: it is dropped as a whole", "drop") if not c.k.get("when") and body.view is None else self.yes("all of it is left")
         return self.open("what is left of it isn't clear")
 
     def old_state(self, c, body, line, lineno=None):
@@ -800,7 +802,15 @@ class Moves:
         fit += [f for _, f in self.hidden(c, body, line)]
         if any(fit): return self.yes()
         return self.open("no hidden value of this type in rustc's code here")
-    drop_temphere = drop_tempmaybe = drop_temponly = temporary
+    drop_temphere = drop_tempmaybe = temporary
+
+    def drop_temponly(self, c, body, line):
+        """"This temporary String exists only when c is true": a hidden value that is there now."""
+        pts = self.p.points(body, line)[0]
+        ls = [n for n, l in enumerate(body.locals) if n and not body.shown((n, ())) and is_type(self.p.src, l["ety"], c.k["t"])]
+        if not pts or not ls: return self.open("no hidden value of this type in rustc's code here")
+        if any(all(any(s[0] == "init" for s in body.status((n, ())).get(q, ())) for q in pts) for n in ls): return self.yes()
+        return self.open("no hidden value of this type is there on every way")
 
     def drop_temporary(self, c, body, line):
         t = c.k["t"]
@@ -902,11 +912,15 @@ class Moves:
     def reason_unused(self, c, body, line):
         anew = bool(c.k.get("anew"))
         ps = self.find(body, c.k["x"], line)
-        pts = self.p.points(body, line)[0]
+        pts = c.k.get("way") or self.p.points(body, line)[0]
         # (Beside a `match`: behind an arm's own code, not on the way to the next pattern.)
         arms = [a[3] for x in fork.tests(self.p.src) for a in x.arms if self.p.src.clean.count("\n", 0, a[3][1]) + 1 == line]
         if arms: pts = [at for at in pts if any(p and at == a and any(lo <= self.p.off(body, p) < hi for lo, hi in arms) for p, r, a, *_ in self.p.pairs(body))] or pts
         if not ps or not pts: return self.open(f"{c.k['x']} is no variable here" if not ps else "no way passes here")
+        if anew and until.written_on(body, ps, line):
+            # ("with this value": the one it had before this line gives it another)
+            first = until.coming(self.p, body, line)
+            if first: pts = first
         again = [until.used_again(body, p, [at], anew) for at in pts for p in ps]
         again = [a for a in again if a]
         if not again: return self.yes()
@@ -960,8 +974,19 @@ class Moves:
             # A lane: does any way of the program go from its first row to its last?
             a, z, _ = c.k["lane"]
             return self.open("some way of the program goes from its first row to its last: maybe another lane's") if self.p.straight(b, a, z) else self.yes()
-        if on and all(at[0] not in taken(b) for at in on): return self.yes("the test before it is a constant")
+        if any(at[0] not in taken(b) for at in on): return self.yes("the test before it is a constant")
         return self.no("a program can come to this line", "act") if on else self.yes()
+
+
+def goes(body, b):
+    """Where a program goes on from this block: a test of a constant goes one way."""
+    t, go = body.blocks[b]["t"], body.edges(b)
+    if t["k"] == "switch":
+        v = t["on"][1] if t["on"][0] == "const" else next((st["v"]["ops"][0][1] for st in reversed(body.blocks[b]["st"]) if st["k"] == "assign" and st["to"] == t["on"][1] and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const"), None)
+        if v in ("const true", "const false"):
+            to = next((n for x, n in t["vals"] if str(x) == ("1" if v == "const true" else "0")), t.get("otherwise"))
+            if to in go: return [to]
+    return go
 
 
 def taken(body):
@@ -973,13 +998,7 @@ def taken(body):
             b = todo.pop()
             if b in seen: continue
             seen.add(b)
-            t, go = body.blocks[b]["t"], body.edges(b)
-            if t["k"] == "switch":
-                v = t["on"][1] if t["on"][0] == "const" else next((st["v"]["ops"][0][1] for st in reversed(body.blocks[b]["st"]) if st["k"] == "assign" and st["to"] == t["on"][1] and st["v"]["r"] == "use" and st["v"]["ops"][0][0] == "const"), None)
-                if v in ("const true", "const false"):
-                    to = next((n for x, n in t["vals"] if str(x) == ("1" if v == "const true" else "0")), t.get("otherwise"))
-                    if to in go: go = [to]
-            todo += go
+            todo += goes(body, b)
         body._flow["taken"] = seen
     return body._flow["taken"]
 

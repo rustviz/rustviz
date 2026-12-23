@@ -33,6 +33,11 @@ def in_row(src, way, n):
     return all(row(a) == n == row(max(a, b - 1)) for a, b in (way.test, *way.yes, *way.no))
 
 
+def fits(steps, want):
+    """The page numbers fields, rustc's names here have them by name."""
+    return len(steps) == len(want) and all(a == b or a[0] == b[0] == "." and not a[1:].isdigit() for a, b in zip(steps, want))
+
+
 class Program:
     def __init__(self, src, bodies):
         self.src, self.bodies = src, bodies
@@ -82,6 +87,13 @@ class Program:
 
     def find(self, body, label, line, decl=None):
         """The places a label means there: (places, reason if none)."""
+        at = getattr(label, "place", None)
+        if at and re.match(r"(?:what|the (?:value|field)) ", label) and at[1]:
+            # ("the value inside o", "what r points to": the page's own steps, if its root has the name the words say)
+            want = [e for e in at[1] if e]
+            root = re.findall(r"[A-Za-z_]\w*", re.sub(r"\b(?:what|the|value|field \w+|of|inside|points? to|from L\d+)\b", " ", label))
+            got = [q for qs in body.by_name.values() for q in qs if q[0] == at[0] and fits([e for e in q[1] if not e.startswith("@")], want)]
+            if got and root and any(n[0] == root[0] and n[1][0] == at[0] for n in body.names): return sorted(set(got)), None
         inner = re.match(r"the field (\w+) (?:inside|of) (.+)$", label.strip())
         lent = re.match(r"what (.+) points? to$", label.strip())
         if lent:
@@ -317,19 +329,37 @@ class Program:
             # From a step on row a itself, if there is one; else what crosses it.
             todo = [x for x in pairs if x[0] and x[1][0] <= a and (x[4][1] > a or x[6])]
             todo = [x for x in todo if x[1][1] == a and x[1][0] == a] or [x for x in todo if x[1][1] == a] or [x for x in todo if x[1][1] <= a or x[1][0] == a] or todo
+            todo_ = list(todo)
             while todo:
                 x = todo.pop()
                 if x in seen: continue
                 seen.add(x); out.append(x)
                 if a <= x[4][1] < b and not x[6]: todo += by[x[3]]
             # Only what gets to b (or behind it), not what turns off before.
-            good, more = {x for x in out if x[4][0] <= b <= x[4][1] or not exact and (x[4][1] >= b or x[6])}, True
+            good, more = {x for x in out if x[4][0] <= b <= x[4][1] or exact is not True and (x[4][1] >= b or x[6])}, True
             while more:
                 more = {x for x in out if x not in good and any(y in good for y in by[x[3]])}
                 good |= more
+            if exact == "past":
+                good = {x for x in todo_ if x[4][1] >= b or x[6]}
+                good = {x for x in good if not x[5]} or good
             body._flow[key] = good
         got = [x for x in body._flow[key] if x[1][1] <= n and (n < x[4][1] or x[6])] or [x for x in body._flow[key] if x[1][0] <= n < x[4][1]]
         return sorted({x[2] or x[3] for x in got if body.sees(x[2] or x[3])})
+
+    def pruned(self, body):
+        """The body without the ways a constant test shuts (`if false { … }`), or None."""
+        if "pruned" not in body._flow:
+            body._flow["pruned"] = None
+            if moves.taken(body) != body.real:
+                d = dict(body.d, blocks=[])
+                for b, bl in enumerate(body.blocks):
+                    go = moves.goes(body, b)
+                    d["blocks"].append(bl if go == body.edges(b) else dict(bl, t=dict(bl["t"], next=go)))
+                new = Body(d, body.crate)
+                for f in ("names", "made", "by_name", "lets", "prog"): setattr(new, f, getattr(body, f))
+                body._flow["pruned"] = new
+        return body._flow["pruned"]
 
     def straight(self, body, a, b):
         """A way goes from row a to row b without a step between."""
@@ -759,7 +789,7 @@ class Judge:
             return Answer(NO, f"{x} " + ("has a value" if bare else off(s for s in never if s[0] != "none") or "has a value") + " on a path here", cause="paths")
         if f in ("gone", "gonewhole") and mut: return Answer(OK)      # (someone else holds it: no use of it passes)
         if f == "gonewhole": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if not any(has(s) for s in real) else Answer(NO, f"{x} still has its value on a path here", cause="paths")
-        if f == "mayhave": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if any(s[0] == "moved" or s[1] for s in never) else Answer(NO, f"{x} {off(never)}", cause="paths")
+        if f == "mayhave": return Answer(NO, f"{x} has its value", cause="state") if bare else Answer(OK) if any(s[0] == "moved" or s[1] or has(s) for s in never) else Answer(NO, f"{x} {off(never)}", cause="paths")
         if f in ("moved", "gone"):
             if all(s[0] in ("moved", "gone") for s in never) or f == "gone" and all(not has(s) for s in never):
                 l = c.k.get("l")
@@ -875,7 +905,7 @@ class Judge:
                 b, theirs = ask(fork.view(u, w.without), strict="1")
                 # (`if c { f(a) } else { f(b) }`: the other side's call is another call.)
                 # ("True without it too" is only said if the very same step, on ways with and without it, shows it.)
-                here = lambda side: {(u.orig[p[0]], p[1]) for p in self.p.points(fork.view(u, side), line)[0]}
+                here = lambda side: {(u.orig[p[0]], p[1]) for p in (until.entering(self.p, fork.view(u, side), line) if c.form == "ends" else self.p.points(fork.view(u, side), line)[0])}
                 a.both = b.v == OK and b.why != until.JUMP and bool(mine & theirs if mine or theirs else here(w.with_) & here(w.without)) and not self.own_ends(c, u, w, line) and not w.count
                 if c.kind in ("move", "drop") and not mine & theirs: a.both = False
                 if a.both and not c.paired and not getattr(c, "told", False) and not self.goes_on(c, w, line) and c.form not in ("back", "late"): a.also = True      # (see `only`)
@@ -1148,6 +1178,7 @@ class Judge:
             # (Beside a closure's body: the closures around this row, the innermost last.)
             got = [closures.tell(self, (Answer, OK, NO, OPEN), c, b, line) for b in self.p.bodies for m in closures.made(self, b) if m[1]["s"][0] <= line <= m[1]["s"][2]]
             if got: return next((a for a in got if a.v == OK), next((a for a in got if a.v == OPEN), got[0]))
+        if c.kind == "until" or c.form in ("lend", "from", "going", "back"): return self.event(c, body, line)
         if c.kind in ("move", "drop"):
             # ("This is a temporary tuple", told beside its line.)
             a = self.moves.tell(c, body, line)
@@ -1157,21 +1188,41 @@ class Judge:
             # Beside other lines of the same variable: one of the ways from a to b.
             def on(ways):
                 out = []
+                # ("may have moved out", "borrows a or b": told of all of them together)
+                if c.form in ("mayhave", "some", "maybe", "oneof") or c.k.get("may") or getattr(c.k.get("of"), "one", False) and len(c.k["of"].items) > 1:
+                    c.k["way"] = ways
+                    a = ways and [self.at_points(c, body, line)]
+                    del c.k["way"]
+                    return a
                 for p in ways:
                     c.k["way"] = [p]
                     out.append(self.at_points(c, body, line))
                     del c.k["way"]
                 return out
+            # Which of the ways isn't written on the page. Read one after the other: a gray
+            # line as what passes by the rows between, the ways with a step on row b itself,
+            # and all of them. "No" only if none of these ways, nor the row by itself, fits.
+            past = c.k.get("gray") and on(self.p.way(body, lane[0], lane[1], line, "past"))
+            if past and all(a.v == OK for a in past): return past[0]
             got = on(self.p.way(body, lane[0], lane[1], line))
-            if got and all(a.v == got[0].v for a in got): return got[0]
-            # (The ways with a step on row b itself, before those that only pass it.)
+            if got and all(a.v == OK for a in got): return got[0]
             sure = got and on(self.p.way(body, lane[0], lane[1], line, True))
             if sure and all(a.v == OK for a in sure): return sure[0]
-            if got and {a.v for a in got} == {OK, OPEN}: return next(a for a in got if a.v == OPEN)
-            a = self.at_points(c, body, line) if c.k.get("leg") else None
-            if a and a.v == OK: return a
+            a = self.at_points(c, body, line)
+            if a.v == OK and c.k.get("leg"): return a
+            if got and all(b.v == NO for b in [*got, *(past or []), a]): return (past or got)[0]
             return Answer(OPEN, f"several ways lead from L{lane[0]} to L{lane[1]}, and it isn't true of all" if got else f"rustc's code has no way of its own from L{lane[0]} to L{lane[1]}")
         a = self.at_points(c, body, line)
+        row = c.k.get("rows")
+        if a.v == NO and row and c.kind not in ("path",) and c.form != "never":
+            # (The line leads from its first row to its last: what turns off between isn't on it.)
+            got = []
+            for p in self.p.way(body, *row, line, True) or self.p.way(body, *row, line):
+                c.k["way"] = [p]
+                got.append(self.at_points(c, body, line))
+                del c.k["way"]
+            if got and all(b.v == OK for b in got): return got[0]
+            if any(b.v == OK for b in got): return Answer(OPEN, f"true of one way from L{row[0]} to L{row[1]}, not of all: {a.why}")
         if a.v == NO and c.k.get("arm") and not (c.k.get("leg") and (self.p.leg(body, line, *c.k["leg"]) or c.k["leg"][1] and self.p.in_leg(line, c.k["leg"]))):
             # An arm's lane, and the page doesn't say whose: "no" only if no arm fits.
             for n in range(12):

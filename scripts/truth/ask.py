@@ -55,11 +55,19 @@ def compiled(source, name, work, stats, lib):
 def code(m): return (m.get("code") or {}).get("code") or "syntax"
 
 
+def at(s):
+    """A span in this very file: for one inside a macro of the library, where the program calls it."""
+    x = s
+    while x and not x["file_name"].endswith(("/q.rs", "/w.rs")): x = (x.get("expansion") or {}).get("span")
+    return dict(s, line_start=x["line_start"], text=s["text"]) if x and x is not s else s
+
+
 def told(errors, row, top=0):
     """[codes, who, others] of the line `row` from the errors of its own program;
     others: [code, line of the program] of the errors this use brings about elsewhere
     (`v.push(1)` above it, if it still needs a borrow of v)."""
     if any(code(m) not in OWN for m in errors): return [None, None, None]
+    errors = [dict(m, spans=[at(s) for s in m["spans"]]) for m in errors]
     others = sorted({(code(m), s["line_start"] - top - (s["line_start"] > row)) for m in errors for s in m["spans"] if s["is_primary"] and s["line_start"] != row})
     here = [m for m in errors if any(s["is_primary"] and s["line_start"] == row for s in m["spans"])]
     codes = sorted({code(m) for m in here})

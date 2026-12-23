@@ -31,7 +31,11 @@ def _meet(J, A, c, body, line):
     """Two different steps lead to the same next one, across this line."""
     Answer, OK, NO, OPEN = A
     by = {}
-    for p, r, a, q, s, *_ in J.p.pairs(body): by.setdefault(q, {})[p] = (r, s)
+    for p, r, a, q, s, *_ in J.p.pairs(body):
+        # (`let r = if … { … } else { … };`: r gets its value where the statement ends.)
+        at = body.steps(q[0])[q[1]]["s"]
+        k = max([k for lo, hi, k in body.lets if tuple(lo) <= (at[0], at[1]) and (at[2], at[3]) <= tuple(hi)], default=0)
+        by.setdefault(q, {})[p] = (r, (max(s[0], k), max(s[1], k)))
     for q, ps in by.items():
         if len(ps) > 1 and any(covers(s, line) or r and r[0] <= line <= s[0] or r and s[0] <= line <= r[1] for r, s in ps.values()): return Answer(OK)
     return Answer(OPEN, "a scope's end stands between") if line in body.loose else Answer(NO, f"no two ways of the program meet around L{line}", cause="act")

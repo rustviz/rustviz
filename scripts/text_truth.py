@@ -54,7 +54,7 @@ def dump(path, text):
 def asked(text, questions, work, stats):
     """rustc's answers, kept by source: they don't depend on what the page says."""
     slow = os.environ.get("TRUTH_ONE_BY_ONE")
-    key = hashlib.sha256((text + str(ask.home()) + "2").encode()).hexdigest()[:32]
+    key = hashlib.sha256((text + str(ask.home()) + "3").encode()).hexdigest()[:32]
     kept = CACHE / key[:2] / (key + ".asked.json")
     old = {}
     if kept.exists() and not slow and not os.environ.get("TRUTH_NO_CACHE"): old = {(n, use): a for n, use, a in json.loads(kept.read_text())}
@@ -161,11 +161,14 @@ def check(path, page=None, asking=True, text=None, extra=None):
             w = where(i)
             if not w or not said or re.search(r"/(line|side\d|bevel\d|hit)$", i): continue
             w = (w[0], at.get(w[1], w[1]), at.get(w[2], w[2]), w[3])
+            gray = "gray" in st or i.endswith("_gray")
             if at: text, said = number(text, at), json.dumps(moved_rows(json.loads(said), at))
             line_mark = w[3] in ("line", "branch_line", "bracket")
             for n, c in enumerate(claims.read(said, text)):
                 if i in legs: c.k["leg"] = legs[i]
                 if w[3] == "branch_line": c.k["arm"] = 1
+                if line_mark and w[3] != "bracket": c.k["rows"] = (w[1], w[2])
+                if line_mark and gray: c.k["gray"] = 1      # (the line of a way that passes by the rows between)
                 items.append((i, w, line_mark, c, n))
         if extra: items = extra(items)
         # ("When c is true, …" here, "When c is false, …" the same on another row, or in the
@@ -193,6 +196,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
         for i, w, lm, c, n in items:
             if lm and w[3] != "bracket":
                 beside = {g for g in range(w[1], w[2]) for j, a, b in drawn[re.sub(r"@L\d.*", "", i)] if j != i and a <= g < b}
+                if c.k.get("gray"): beside = set(range(w[1], w[2]))
                 if beside: c.k["lane"] = (w[1], w[2], beside)
         rows = collections.Counter((w[0], w[1], w[3]) for i, w in {(i, w) for i, w, lm, *_ in items if lm})
         answers = {}
@@ -207,6 +211,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
             if c.kind == "drop" and "x" not in c.k and c.form not in ("before", "emptybox") and not c.form.startswith("temp"): c.k["x"] = dst or end
             if c.kind == "state" and "x" not in c.k: c.k["x"] = end
             if c.form == "back" and "x" not in c.k: c.k["x"] = end
+            if lm and c.kind == "holder" and c.form in ("it", "has"): c.form, c.k["x"] = "borrows", c.k.get("h") or end      # ("It keeps a borrowed", beside a line: a state)
             if c.kind == "holder" and "h" not in c.k and c.form == "it": c.k["h"] = dst or end
             label = next((c.k[a] for a in ("x", "h", "y", "r") if isinstance(c.k.get(a), (claims.Name, claims.Names)) and c.k[a]), None) or c.k.get("x") or w[0]
             first = claims.names(label)[0]
@@ -239,6 +244,13 @@ def check(path, page=None, asking=True, text=None, extra=None):
         judge.asked = codes
         if asking: judge.who, judge.asked_all = who, everything
         # Judged with what is known; what turns out to be missing is asked together.
+        def live(c, body, tell):
+            """A "no" that rests on code behind a constant test (`if false { … }`) is none."""
+            a = tell(body)
+            if a.v == "contradicted" and prog.pruned(body):
+                b = tell(prog.pruned(body))
+                if b.v != "contradicted": return verdict.Answer("undecided", f"only code behind a constant test says otherwise: {a.why}")
+            return a
         while True:
             said.update(asked(src, {(q[0], q[-1]) for q in more}, work, stats) if asking and more else {})
             stats["questions"] += len(more)
@@ -250,7 +262,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                 elif not lm:
                     try:
                         tell = lambda c, b: judge.under(c, b, w[1], lambda c, b: judge.event(c, b, w[1])) if c.heads and c.form != "keeps" else judge.event(c, b, w[1])
-                        a = tell(c, body)
+                        a = live(c, body, lambda b: tell(c, b))
                         if getattr(c, "either", None) and a.v != "contradicted": a = judge.both(c, body, w[1], a)
                         for b in others.get(id(c), ()):      # (a closure's capture: a borrow in the outer function)
                             if a.v == "contradicted" or a.v == "undecided" and (c.kind in ("move", "drop", "reason") or "behind a shared reference" in a.why):
@@ -258,7 +270,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                                 if a.v == "contradicted" or n.v == "confirmed" or n.v == "contradicted" and body.name in prog.nested and judge.captured(body, c, w[1]): a = n
                     except RecursionError: a = verdict.Answer("undecided", "too deep")
                 else:
-                    got = [(g, judge.under(c, body, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, body, g)) for g in gaps]
+                    got = [(g, live(c, body, lambda b: judge.under(c, b, g, lambda c, b, g=g: judge.at_gap(c, b, g)) if c.heads else judge.at_gap(c, b, g))) for g in gaps]
                     no = [(g, a) for g, a in got if a.v == "contradicted"]
                     ok = [(g, a) for g, a in got if a.v == "confirmed"]
                     if no:
@@ -275,7 +287,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                 out.append((i, c.sentence, "when" if c.heads else c.kind, c.form, a))
             sentences = collections.defaultdict(list)
             for n, (i, s, _, _, a) in enumerate(out):
-                if plan[n][0][3].heads: sentences[i, s].append(a)
+                if plan[n][0][3].heads: sentences[i, plan[n][0][3].heads].append(a)
             for parts in sentences.values(): judge.only(parts)
             more = missing
             if not more or not asking: break
