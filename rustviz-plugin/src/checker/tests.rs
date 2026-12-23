@@ -445,3 +445,26 @@ fn the_expected_type_changes_the_route_but_the_spelling_does_not() {
         }
     });
 }
+
+#[test]
+fn a_borrow_can_be_uncertain_but_restrict_the_joined_line() {
+    debate("../blind/01_either", |t| {
+        let r = var(t,"r");
+        for name in ["a","b"] {
+            let x = var(t,name);
+            let intervals = t.intervals(x);
+            assert!(intervals.iter().any(|a| a.mode==Some(Mode::Shared) &&
+                a.may && a.until==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
+            assert!(intervals.iter().any(|a| a.mode==Some(Mode::Shared) && !a.may));
+        }
+    });
+}
+
+#[test]
+fn a_refill_on_all_ways_is_a_bound_on_not_having_the_value() {
+    debate("join",|t| {
+        let s = t.intervals(var(t,"s"));
+        assert!(s.iter().any(|i| i.state.value.present && i.state.value.absent && i.until_new));
+        assert!(s.iter().any(|i| !i.state.lost.is_empty() && !i.until_new));
+    });
+}

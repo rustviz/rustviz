@@ -27,6 +27,8 @@ mod routes;
 pub(crate) use routes::*;
 mod history;
 pub(crate) use history::*;
+mod intervals;
+pub(crate) use intervals::Interval;
 mod limits;
 pub(crate) use limits::*;
 mod signature;

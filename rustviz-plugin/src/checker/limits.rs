@@ -43,6 +43,7 @@ pub(crate) struct EndReason {
 }
 
 pub(crate) struct Limits {
+    pub(super) certain: Vec<Rc<intervals::Must>>,
     pub ends: Vec<EndReason>,
     pub future: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub by: Vec<Rc<BTreeMap<usize,BTreeSet<Slot>>>>,
@@ -100,7 +101,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             steps[n].loan != Some(id)
         });
     }
-    Limits { ends, future, by }
+    Limits { certain:intervals::certain(g,flow,steps), ends, future, by }
 }
 
 impl Table {

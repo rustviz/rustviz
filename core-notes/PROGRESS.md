@@ -37,3 +37,6 @@
 2026-12-23T23:18:20Z e994143e7b5e7e6a2a927bc30b5ed295d37bcff9 Separate graph layout from the old facts without changing its geometry
 2026-12-23T23:22:14Z Received 12 and going ahead with first pages. Huge derive Debug passed in release. Saturating-casts pair reach 2 GB while keeping reaching moves for 33938 MIR points and 18417 places, attempted shared storage before 12, other two initial TooLarge. Early graphs for the debate and blind sets next.
 2026-12-23T23:23:22Z Retain both operands of a transfer and share unchanged local histories
+2026-12-23T23:23:22Z a595488e8514bc57de0efcacbb388c5ec50aaf6d Retain both operands of a transfer and share unchanged local histories
+2026-12-23T23:25:19Z Received 13 and enabled the unread note indicator. 25 core tests pass incl. both a and b on 01_either may be borrowed until L11, and a joined missing value until its guaranteed reassignment.
+2026-12-23T23:25:19Z Compute continuous restrictions and guaranteed refills by edge

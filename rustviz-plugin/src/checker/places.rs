@@ -30,6 +30,9 @@ pub(crate) struct Type {
     pub noun: Option<String>,
     pub copy: bool,
     pub reference: Option<How>,
+    pub pointee_copy: bool,
+    pub pointee_freeze: bool,
+    pub indexed_noncopy: bool,
     pub outer: Option<usize>,
     pub mutable_inside: bool,
     pub needs_drop: bool,
@@ -54,6 +57,8 @@ pub(crate) struct Variable {
     pub can_move_out: bool,
     pub behind_ref: Option<How>,
     pub field: bool,
+    /// Closures carry the debug binding on a projection of the environment.
+    pub captured: Option<Slot>,
     #[serde(skip)] pub span: Span,
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
@@ -69,6 +74,7 @@ pub(super) struct Places<'tcx> {
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
     paths: BTreeMap<PlaceId, Slot>,
+    debug: std::collections::HashMap<Place<'tcx>, String>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
 
@@ -107,9 +113,15 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let t = tcx.erase_and_anonymize_regions(ty);
     let env = body.typing_env(tcx);
     let traits = tcx.lang_items().copy_trait().is_some() && !t.has_escaping_bound_vars();
+    let copies = |ty| traits && tcx.type_is_copy_modulo_regions(env,ty);
+    let (pointee_copy,pointee_freeze) = match *t.kind() {
+        ty::Ref(_,x,_) => (copies(x), traits && tcx.lang_items().freeze_trait().is_some() && x.is_freeze(tcx,env)),
+        _ => (false,false),
+    };
+    let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
     Type {
-        noun, reference, outer, has_destructor,
-        copy: traits && tcx.type_is_copy_modulo_regions(env, t),
+        pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,
+        copy: copies(t),
         mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !t.is_freeze(tcx, env),
         needs_drop: traits && t.needs_drop(tcx, env),
         generic: t.has_param() || t.has_aliases(),
@@ -121,11 +133,12 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>) -> Self {
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), debug: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         for info in &body.var_debug_info {
             if let VarDebugInfoContents::Place(q) = info.value {
                 if let Some(l) = q.as_local() { names.insert(l, info.name.to_string()); }
+                else { p.debug.insert(q,info.name.to_string()); }
             }
         }
         for (local, decl) in body.local_decls.iter_enumerated() {
@@ -146,9 +159,11 @@ impl<'tcx> Places<'tcx> {
             } else {
                 (Storage::Temporary, format!("t₍{}₎", local.index()))
             };
-            let name = Name { text: label.clone(), var: Some(label.clone()), place: Some(key.source()) };
+            let unnamed = matches!(storage,Storage::Temporary|Storage::Generated);
+            let text = if unnamed { format!("the temporary on L{}",tcx.row_of(span.source_callsite()).0.max(1)) } else { label.clone() };
+            let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
-                key, storage, name, label, ty, field: false,
+                key, storage, name, label, ty, field: false, captured:None,
                 row: tcx.row_of(span.source_callsite()).0, parent: None, span,
                 writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
                 can_move_out: true, behind_ref: None,
@@ -210,7 +225,11 @@ impl<'tcx> Places<'tcx> {
                     }
                     v.field = !v.key.projection.iter().any(|p| matches!(p, Part::Downcast(_) | Part::Index(_) | Part::ConstantIndex { .. } | Part::Subslice { .. }));
                     v.label = format!("{}.{label}", v.label);
-                    v.name.text = if v.field { v.label.clone() } else { format!("the field {label} of {}", v.name.text) };
+                    if v.field {
+                        v.name.text = if v.temporary() { format!("field {label} of {}",v.name.text) } else { v.label.clone() };
+                    } else if !matches!(v.key.projection.last(),Some(Part::Downcast(_))) || label!="0" {
+                        v.name.text = format!("the field {label} of {}",v.name.text);
+                    }
                     Part::Field(field.index())
                 }
                 Projection::Deref => {
@@ -219,16 +238,16 @@ impl<'tcx> Places<'tcx> {
                         v.behind_ref = Some(if v.writable { How::Mutable } else { How::Shared });
                     }
                     v.can_move_out &= v.ty.is_box;
-                    v.name.text = match ty.noun.as_deref() {
-                        Some(noun) => format!("the {noun} behind {}", v.label),
-                        None => format!("what {} points to", v.label),
-                    };
+                    if v.storage != Storage::Static {
+                        v.name.text = if v.ty.is_box { format!("the value inside {}",v.name.text) }
+                            else { format!("what {} points to",v.name.text) };
+                    }
                     Part::Deref
                 }
                 Projection::Downcast(_, i) => {
                     if let ty::Adt(def, _) = *base_ty.ty.kind() {
                         if let Some(variant) = def.variants().get(i) {
-                            v.name.text = format!("the value inside {}::{}", tcx.item_name(def.did()), variant.name);
+                            v.name.text = format!("the value inside {}", variant.name);
                         }
                     }
                     Part::Downcast(i.index())
@@ -251,6 +270,15 @@ impl<'tcx> Places<'tcx> {
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
+            if v.storage == Storage::Capture {
+                if let Some(label) = self.debug.get(&current) {
+                    v.name.text = label.clone();
+                    v.label = label.clone();
+                    v.name.var = Some(label.clone());
+                    v.captured = Some(self.vars.len());
+                    v.field = false;
+                }
+            }
             v.name.place = Some(v.key.source());
             v.ty = ty;
             slot = self.add(current, v);
