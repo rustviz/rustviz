@@ -54,6 +54,20 @@ fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m 
 }
 
 impl Account<'_, '_> {
+    /// What broke the loans its value would need, as the mark has it: the last
+    /// thing done to what it borrows before this row's end.
+    pub(super) fn broken_by(&self, why: &crate::facts::marks::Why, p: &PlaceId, name: &str, row: usize) -> Option<Claim> {
+        let done = why.barred.iter().filter_map(|b| {
+            let l = self.loan(b.loan)?;
+            let of = l.lender_place.as_ref()?;
+            let e = self.events.iter().find(|e| e.ev.occurrence.at == b.by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of)))?;
+            Some((e.row, l, e, self.next(e, of)?))
+        });
+        let (at, l, e, does) = done.max_by_key(|d| d.0)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+    }
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
     fn barred(&self, p: &PlaceId, name: &str, row: usize, here: bool) -> Option<Claim> {
@@ -234,7 +248,7 @@ impl Account<'_, '_> {
     /// What holds behind the dot, if the paths into it differ in that.
     fn where_paths_meet(&self, first: BasicBlock, on: &[Location], p: &PlaceId, name: &str, row: usize, end: usize) -> Option<Vec<Claim>> {
         let into = self.meeting(first, on, row)?;
-        let at = |spot: Spot| self.state(None, p, name, row, Some(spot), end);
+        let at = |spot: Spot| self.state(Default::default(), p, name, row, Some(spot), end);
         let mut ways = self.preds(into).into_iter().map(|b| at((self.body.terminator_loc(b), Some(into))));
         let one = ways.next()?;
         if ways.all(|w| w == one) { return None; }

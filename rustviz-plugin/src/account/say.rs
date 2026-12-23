@@ -6,9 +6,15 @@ use super::claim::{Caller, By, Borrows, Catches, Claim, Drops, Either, Held, How
 use super::paths::Point;
 use super::ways::{Case, Content, Span, Spot, Told};
 use super::points::To;
+use crate::facts::marks::Shows;
 use crate::facts::{table::Init, type_parts, DropHow, EndProjection, Fact, FactBorrowKind, FactDest, LentKind, LoanInfo, LoanSource};
 use rustc_middle::ty::TyKind;
 use std::collections::BTreeSet;
+
+/// What is known of a piece of a line: what its mark says (its state's edge,
+/// loans and reasons), and the facts' own sample there.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Seen<'a> { pub state: Option<&'a State>, pub why: Option<&'a crate::facts::marks::Why>, pub shows: Option<Shows> }
 
 /// What one event has to say. Loan ends stay in parts until the text is put
 /// together: several with one cause are one sentence.
@@ -1130,6 +1136,12 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && for_it(i))
             || self.events.iter().any(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan) && self.exhausted(e.ev)) && !self.kept_beside_loops(l.loan)
     }
+    /// The loop that has this loan comes back to its next element from here. (Behind
+    /// `return` or `break` it has nothing any more.)
+    fn still_goes_on(&self, l: &LoanInfo, spot: Spot) -> bool {
+        let here = spot.1.map_or(spot.0, |b| b.start_location());
+        self.facts.iterators.iter().any(|i| (i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan))) && (self.can_reach(here, i.next) || here == i.next))
+    }
     /// The borrow is made for what a `for` loop goes over, in its first line.
     pub(super) fn for_a_loop(&self, l: &LoanInfo) -> bool {
         self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) && l.issue.is_some_and(|at| i.site.source_callsite().contains(self.body.source_info(at).span.source_callsite())))
@@ -1584,7 +1596,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => Claim::GetsFromResult { what, of },
         }
     }
-    fn row_at(&self, l: Location) -> usize { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(l).span.source_callsite()).0 }
+    pub(super) fn row_at(&self, l: Location) -> usize { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(l).span.source_callsite()).0 }
     /// What this reference points to is of the type of the collection's elements.
     fn is_element(&self, p: &PlaceId, of: &PlaceId) -> bool {
         let (Some(to), Some(mut of)) = (self.ty(p).and_then(|t| t.builtin_deref(true)), self.ty(of)) else { return false };
@@ -1675,7 +1687,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     // ---- states ------------------------------------------------------
 
     /// What a place holds, where it isn't simply its value.
-    fn contents_line(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Spot) -> Option<Option<Vec<Claim>>> {
+    fn contents_line(&self, seen: Seen<'_>, p: &PlaceId, col: &str, row: usize, spot: Spot) -> Option<Option<Vec<Claim>>> {
+        let st = seen.state;
         let x = Name::of(p, self.told_as(p.local, col));
         let init = st.and_then(|st| st.state.get(col)).copied().unwrap_or(Init::Own);
         if init == Init::Departed { return None; }
@@ -1758,36 +1771,55 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         })
     }
     /// Who borrows a place, on every path here. `None`: nobody.
-    fn borrowed_line(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Spot, end: usize) -> Option<Option<Vec<Claim>>> {
+    fn borrowed_line(&self, seen: Seen<'_>, p: &PlaceId, col: &str, row: usize, spot: Spot, end: usize) -> Option<Option<Vec<Claim>>> {
+        let st = seen.state;
         let x = Name::of(p, self.told_as(p.local, col));
         // (Without a sample here: every loan that restricts it somewhere. Which
         // of them are there, the paths say.)
-        let mut lent: Vec<&crate::facts::Lent> = match st.filter(|st| st.state.contains_key(col)) {
-            Some(st) => st.lent.get(col).into_iter().flatten().collect(),
-            None => self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten()).filter(|l| l.kind != LentKind::Reserved).collect(),
+        let mut lent: Vec<(usize, LentKind)> = match (seen.why, st.filter(|st| st.state.contains_key(col))) {
+            (Some(w), _) => w.loans.iter().map(|l| (l.loan, if l.reserved { LentKind::Reserved } else if l.exclusive { LentKind::Mut } else { LentKind::Shared })).collect(),
+            (_, Some(st)) => st.lent.get(col).into_iter().flatten().map(|l| (l.loan, l.kind)).collect(),
+            _ => self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten()).filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind)).collect(),
         };
-        let mut seen = BTreeSet::new();
-        lent.retain(|l| seen.insert(l.loan) && self.loan(l.loan).is_some());
+        let mut met = BTreeSet::new();
+        lent.retain(|l| met.insert(l.0) && self.loan(l.0).is_some());
         let reference = self.is_ref(p);
-        let strong: Vec<_> = lent.iter().filter(|l| l.kind.is_exclusive()).copied().collect();
+        let strong: Vec<_> = lent.iter().filter(|l| l.1.is_exclusive()).copied().collect();
         let mut use_ = if strong.is_empty() { lent } else { strong.clone() };
         if use_.is_empty() || reference && strong.is_empty() { return Some(None); }
         // The borrow checker says which variables keep it alive; where their
         // values point says whether it is their own borrow.
-        let ids: Vec<usize> = use_.iter().map(|l| l.loan).collect();
+        let ids: Vec<usize> = use_.iter().map(|l| l.0).collect();
         let holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot).into_iter().filter(|h| self.let_ends(h.local).is_none_or(|r| r <= row)).collect();
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT borrowed {col} {row} at {spot:?} loans {ids:?} keepers {:?} holders {holders:?}", ids.iter().map(|l| (self.named_keepers(*l, spot), self.keepers(*l, spot, true))).collect::<Vec<_>>()); }
-        use_.retain(|l| self.in_force(l.loan, spot));
+        // (The mark has only those that are there.)
+        use_.retain(|l| seen.why.is_some() || self.in_force(l.0, spot));
         if use_.is_empty() { return Some(None); }
-        use_.retain(|l| self.loan(l.loan).is_some_and(|i| self.span(i).is_some() && i.lender_place.is_some()));
-        let infos: Vec<&LoanInfo> = use_.iter().filter_map(|l| self.loan(l.loan)).collect();
+        use_.retain(|l| self.loan(l.0).is_some_and(|i| self.span(i).is_some() && i.lender_place.is_some()));
+        let infos: Vec<&LoanInfo> = use_.iter().filter_map(|l| self.loan(l.0)).collect();
         let spans: Vec<Span> = infos.iter().filter_map(|i| self.span(i)).collect();
         let lenders: Vec<PlaceId> = infos.iter().filter_map(|i| i.lender_place.clone().map(|p| self.exact(p))).collect();
         let told = self.held(&spans, &lenders, &holders, spot, row)?;
         let there: BTreeSet<&PlaceId> = told.any().into_iter().flatten().map(|v| &v.0).collect();
-        if there.is_empty() { return Some(None); }
+        if there.is_empty() {
+            // (The mark says that it is lent. Who has it, rustc's liveness says; a
+            // closure whose code stands beside the line says it itself.)
+            if seen.why.is_none() { return Some(None); }
+            let strong = !strong.is_empty();
+            let how = if strong { How::Mutable } else { How::Shared };
+            let mut what: Vec<Name> = vec![];
+            for (i, l) in infos.iter().zip(&lenders) { let n = if l.contains(p) { x.clone() } else { self.place(i.lender_place.as_ref(), &i.lender, i.issue.unwrap_or(spot.0)) }; if !what.contains(&n) { what.push(n); } }
+            if what.is_empty() { what.push(x.clone()); }
+            if infos.iter().any(|i| self.captured_in(i).is_some_and(|(from, to)| from <= row && row < to)) { return Some(Some(vec![Claim::ClosureBorrows { what: what[0].clone(), how }])); }
+            let mut by: Vec<Name> = holders.iter().map(|h| self.root(h)).collect();
+            if self.loop_has(&ids, spot) { by.push("the loop".into()); }
+            let parts = (!what.contains(&x)).then(|| Names::One(what.clone()));
+            let limits = if strong { Limits::NoUse { what: parts } } else if self.has_cell(p) { Limits::NoMove } else { Limits::Read { what: parts, copy: self.is_copy(p) } };
+            return Some(Some(vec![Claim::Borrowed { what, how, sure: Sure::Is, by: Names::All(by), more: vec![], reads: false },
+                Claim::Restricted { what: x, during: While::Open, limits, either: Either::No }]));
+        }
         let live: Vec<usize> = (0..infos.len()).filter(|i| there.contains(&lenders[*i])).collect();
-        if live.iter().all(|i| use_[*i].kind == LentKind::Reserved) { return None; }
+        if live.iter().all(|i| use_[*i].1 == LentKind::Reserved) { return None; }
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         // One path's holders. (A value nobody can look into may hold another one.)
@@ -1816,7 +1848,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
                 if mine.is_empty() {
                     for l in live.iter().filter(|l| lenders[**l] == *place) {
-                        if self.looped(infos[*l]) { mine.push("the loop".into()); }
+                        if self.looped(infos[*l]) { if self.still_goes_on(infos[*l], spot) { mine.push("the loop".into()); } }
                         // Before its arms part, the match itself holds it.
                         else if let Some(k) = self.keeper(infos[*l]).filter(|k| !self.exists(k.local, spot.0, spot.1.map(|b| b.start_location()))) {
                             let t = self.tested_by(k.local);
@@ -1864,7 +1896,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         let strong = !strong.is_empty();
         // (`v.insert(i, v.len())`: rustc has the borrow, and it counts from the call on.)
-        let reserved = !strong && live.iter().any(|i| use_[*i].kind == LentKind::Reserved);
+        let reserved = !strong && live.iter().any(|i| use_[*i].1 == LentKind::Reserved);
         let how = if strong || reserved { How::Mutable } else { How::Shared };
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
@@ -2052,7 +2084,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         self.is_ref(p).then(|| self.noun(p)).flatten().map(|noun| vec![Claim::Is { what: self.place(Some(p), "", rustc_middle::mir::START_BLOCK.start_location()), noun }])
     }
 
-    pub fn state(&self, st: Option<&State>, p: &PlaceId, col: &str, row: usize, spot: Option<Spot>, end: usize) -> Option<Vec<Claim>> {
+    pub fn state(&self, seen: Seen<'_>, p: &PlaceId, col: &str, row: usize, spot: Option<Spot>, end: usize) -> Option<Vec<Claim>> {
         let x = Name::of(p, self.told_as(p.local, col));
         let t = self.thing(p);
         let mutable = self.body.local_decls[p.local].mutability.is_mut();
@@ -2071,8 +2103,18 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 _ => Claim::ThisIs { noun },
             }]);
         }
-        if let Some(s) = self.contents_line(st, p, col, row, spot)? { return Some(s); }
-        if let Some(s) = self.borrowed_line(st, p, col, row, spot, end)? { return Some(s); }
+        // (Its mark says whether the value is there; the paths only say why it isn't.)
+        let there = matches!(seen.shows, Some(Shows::All | Shows::ReadOnly | Shows::Lent));
+        if !there {
+            let lacks = self.contents_line(seen, p, col, row, spot);
+            if let Some(s) = if seen.shows.is_some() { lacks.flatten() } else { lacks? } { return Some(s); }
+            match seen.shows {
+                Some(Shows::NoValue) => return Some(vec![Claim::CantUse { what: x, until_new: false }]),
+                Some(Shows::Partly) => return Some(vec![Claim::Unclear { what: x, why: Unclear::PartMoved }]),
+                _ => {}
+            }
+        }
+        if let Some(s) = self.borrowed_line(seen, p, col, row, spot, end)? { return Some(s); }
         let reference = self.is_ref(p);
         if reference {
             let lenders = self.targets(p, Some(spot), row);

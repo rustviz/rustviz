@@ -140,6 +140,35 @@ pub(crate) struct LineState {
     pub runs: bool,
 }
 
+/// What a line's state comes from: the text words it and asks nothing again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Why {
+    /// The edge of the piece all this was read on.
+    pub at: Option<SegmentPoint>,
+    /// What restricts the place, a part of it, or what it is a part of.
+    pub loans: Vec<Lent>,
+    /// `Refused`: a loan its value holds, and what broke it.
+    pub barred: Vec<Broken>,
+    /// The smallest parts rustc moves apart, as they are and as it counts
+    /// them (`left::{THERE, GONE, OTHER}`).
+    pub parts: Vec<(u8, u8)>,
+}
+/// A loan by its number in rustc's borrow set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Lent {
+    pub loan: usize,
+    pub place: PlaceId,
+    pub exclusive: bool,
+    /// A `&mut` for a call that hasn't begun: the place can still be read.
+    pub reserved: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Broken {
+    pub loan: usize,
+    #[serde(skip)]
+    pub by: rustc_middle::mir::Location,
+}
+
 /// What a dot shows that no statement of the MIR does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Without {
@@ -174,6 +203,8 @@ pub(crate) struct Mark {
     pub events: Vec<EffectId>,
     pub path: Path,
     pub state: Option<LineState>,
+    /// For a line: what its state comes from.
+    pub why: Option<Why>,
     pub without: Vec<Without>,
 }
 

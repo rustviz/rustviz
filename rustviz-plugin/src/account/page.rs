@@ -270,9 +270,48 @@ impl<'a> Account<'a, '_> {
         }
         None
     }
+    /// Where a piece of a line is asked: on the edge its state was read on, and
+    /// from there to the end of what its first row still does. Nothing on the
+    /// way touches the column (else the piece would end there), and where the
+    /// way divides, it hasn't yet.
+    fn where_drawn(&self, at: SegmentPoint, line: usize, column: &[PlaceId]) -> Spot {
+        use rustc_middle::mir::{StatementKind as S, TerminatorKind as T};
+        let mut best = match at {
+            SegmentPoint::Edge { from, to } => self.edge(from, to),
+            SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
+            SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None),
+        };
+        let mut now = best;
+        let mut seen = std::collections::BTreeSet::new();
+        loop {
+            let l = now.1.map_or(now.0, |b| b.start_location());
+            if !seen.insert(l) { return best; }
+            // (Other ways come in here: the line would stand for those too.)
+            if now.1.is_some_and(|b| self.preds(b).len() > 1) { return best; }
+            if column.iter().any(|c| self.touches(c.local, |reads, writes| reads.contains(&l) || writes.contains(&(l, None)))) { return best; }
+            let statement = self.body[l.block].statements.get(l.statement_index);
+            // (Storage markers and jumps have a whole block's span, and do nothing.)
+            let does = match statement {
+                Some(s) => !matches!(s.kind, S::StorageLive(_) | S::StorageDead(_) | S::Nop | S::FakeRead(..) | S::PlaceMention(_) | S::AscribeUserType(..) | S::Coverage(_)),
+                None => !matches!(self.body[l.block].terminator().kind, T::Goto { .. } | T::FalseEdge { .. } | T::FalseUnwind { .. }),
+            };
+            if does && self.row_at(l) != line { return best; }
+            now = if statement.is_some() { (l.successor_within_block(), None) } else {
+                let [one] = self.executable(l.block)[..] else { return best };
+                (l, Some(one))
+            };
+            if does { best = now; }
+        }
+    }
     /// The state along a line: read at the last observation of its run that
     /// is not below the line's first row.
     fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
+        // (One answer: the edge the drawing read the line's state on.)
+        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT why {name} {line}-{to} at {:?} from {:?} on {:?} to {:?} loans {:?} barred {:?} parts {:?}", m.why.as_ref().map(|w| w.at), m.path.from, m.path.on, m.path.to, m.why.as_ref().map(|w| &w.loans), m.why.as_ref().map(|w| &w.barred), m.why.as_ref().map(|w| &w.parts)); }
+        if std::env::var_os("RV3_ONE").is_some() { if let Some(at) = m.why.as_ref().and_then(|w| w.at) {
+            let state = self.state_at(at).filter(|s| s.state.contains_key(name));
+            return (Some(self.where_drawn(at, line, column)), state);
+        } }
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
         // (Of a line along one way: a point from which its end can come only on
         // the next pass of a loop is on another way. A lane's points lie on its
@@ -467,11 +506,19 @@ impl Account<'_, '_> {
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
+        let one = std::env::var_os("RV3_ONE").is_some();
+        let state = super::say::Seen { state, why: m.why.as_ref().filter(|_| one), shows: m.state.map(|s| s.shows).filter(|_| one && m.why.is_some()) };
+        // (rustc refuses any use of it, though the value is there: the mark says why.)
+        match state.shows {
+            Some(Shows::CountedGone) => return vec![Claim::DeadCodeCounts { what: self.column_as(p, known.map_or(self.told(column), |c| c.name.as_str())) }.into()],
+            Some(Shows::Refused) => if let Some(c) = state.why.and_then(|w| self.broken_by(w, p, known.map_or(self.told(column), |c| c.name.as_str()), line)) { return vec![c.into()]; },
+            _ => {}
+        }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }
         let name = known.map_or(self.told(column), |c| c.name.as_str());
         // (It has its value on every way that runs, and rustc refuses it all the
         // same: that is what the line shows.)
-        if m.state.is_some_and(|s| s.shows == Shows::NoValue) && p.projection.is_empty() && self.let_ends(p.local).is_none_or(|r| r <= line)
+        if state.shows.is_none() && m.state.is_some_and(|s| s.shows == Shows::NoValue) && p.projection.is_empty() && self.let_ends(p.local).is_none_or(|r| r <= line)
             && at.is_some_and(|s| matches!(self.content(p, s, line), Some(super::ways::Told::One(super::ways::Content::Has)))) {
             return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
         }
@@ -480,7 +527,7 @@ impl Account<'_, '_> {
         if let Some(when) = self.of_its_way(at, m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
         }
-        if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
+        if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.state.is_some()); }
         if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.
         if m.kind == MarkKind::Bracket && end > line + 1 && !claims.is_empty() {
@@ -519,7 +566,7 @@ impl Account<'_, '_> {
     /// A lane's text that isn't true on the ways beside it, where the reader
     /// can't see whose lane it is: the way it holds on (`None`: it has no
     /// short name). Nothing if the text needs none.
-    fn of_its_way(&self, spot: Option<Spot>, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: Option<&State>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
+    fn of_its_way(&self, spot: Option<Spot>, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: super::say::Seen<'_>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
         if !matches!(m.kind, MarkKind::Line { beside: true }) || claims.is_empty() { return None; }
         // (These say already on which ways.)
         if claims.iter().any(|c| matches!(c, Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::When { .. })) { return None; }

@@ -5,7 +5,7 @@ use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING};
 use super::strokes::stretches;
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
+use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Why, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
 use rustc_middle::mir::{BasicBlock, Location};
@@ -21,7 +21,8 @@ pub(super) struct Meaning {
     pub at: Vec<Option<Location>>,
     /// Per column: its places, and the event of each of its marks. (A call
     /// that never returns is a mark, but no event of a column.)
-    pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>)>,
+    /// And per edge, what the column's state there comes from.
+    pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>, Vec<Why>)>,
     pub ways: Vec<super::through::Way>,
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
@@ -92,11 +93,26 @@ fn shows(state: &str) -> Shows {
 pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     let body = Some(g.body as u32);
     let rows = meaning.at.iter().zip(&g.nodes).filter_map(|(l, n)| Some(((*l)?, n.row))).collect();
-    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, (places, events)), column)| {
+    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, (places, events, why)), column)| {
         let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: display_text(&d.name) }));
         let mark = |kind, (a, b): (usize, usize), events, path, state, without| Mark { kind, body, on: on.clone(), to: None,
-            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without };
+            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, why: None, without };
         let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(&d, p, e)).collect::<Vec<_>>();
+        // Of the edges a stretch starts with, the one the others lead to: what
+        // its first row does is done there, and the ways above have met.
+        let last = |p: &Piece, of: &[usize]| -> Option<usize> {
+            let ends = |e: usize| g.edges.get(e).map(|x| (x.0, x.1));
+            let leads = |a: usize, b: usize| {
+                let (Some((_, from)), Some((to, _))) = (ends(a), ends(b)) else { return false };
+                let (mut seen, mut work) = (BTreeSet::new(), vec![from]);
+                while let Some(n) = work.pop() {
+                    if n == to { return true; }
+                    if seen.insert(n) { work.extend(p.edges.iter().filter_map(|&e| g.edges.get(e)).filter(|x| x.0 == n && !x.2).map(|x| x.1)); }
+                }
+                false
+            };
+            of.iter().copied().max_by_key(|&b| (of.iter().filter(|&&a| a != b && leads(a, b)).count(), b))
+        };
         let line = |p: &Piece| {
             let all = cuts(p);
             // It is in the arms that all of it is in.
@@ -106,9 +122,11 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
                 // It starts with what leaves its first row; where nothing
                 // does, with what came down to it.
                 let above = all.iter().map(|c| c.row).filter(|r| *r <= top).max();
+                let starts: Vec<usize> = p.edges.iter().zip(&all).filter(|(_, c)| Some(c.row) == above).map(|(e, _)| *e).collect();
+                let reason = last(p, &starts).and_then(|e| why.get(e)).cloned();
                 let (from, on) = all.iter().filter(|c| c.row < end || c.row == top).partition(|c| Some(c.row) == above);
                 let state = LineState { shows: shows(&p.state), waits: waits(&d, p.from, top, end), runs: !p.state.starts_with(super::lines::UNRUN) };
-                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new())
+                Mark { why: reason, ..mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new()) }
             }).collect()
         };
         let lines = d.pieces.iter().map(line).collect();

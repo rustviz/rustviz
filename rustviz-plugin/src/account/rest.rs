@@ -37,7 +37,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
         let Some(p) = c.places.first() else { continue };
         let own = m.path.from.iter().chain(&m.path.on).chain(&m.path.to).filter_map(|cut| {
-            let claims = a.state(None, p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
+            let claims = a.state(Default::default(), p, a.told(c), row.0, Some(a.cut_point(cut.at)), end.0 + usize::from(end == row))?;
             Some(claims.into_iter().map(Sentence::from).collect::<Text>())
         }).find(|t| !t.is_empty() && says_state(t) && !contradicts(t, state.shows));
         if let Some(t) = own.or_else(|| Some(a.as_drawn(p, a.told(c), state.shows)).filter(|t| !t.is_empty())) { *text = t; }

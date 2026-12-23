@@ -9,7 +9,7 @@ use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
 use crate::facts::exits::{ExitPoint, ExitTarget};
 use crate::facts::graph::View;
-use crate::facts::marks::Arm;
+use crate::facts::marks::{Arm, Why};
 use crate::facts::rows::{points::Points, Rows};
 use crate::facts::schema::{DropHow, EndProjection, Fact, PlaceId, SegmentPoint, TempValue};
 use crate::facts::BodyFacts;
@@ -305,13 +305,15 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // place in any body, only its row.)
             g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
                 enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
-            columns.push((Vec::new(), Vec::new()));
+            columns.push((Vec::new(), Vec::new(), Vec::new()));
             continue;
         };
         let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
         let reference = match rap { ResourceAccessPoint::MutRef(_) => "mut", ResourceAccessPoint::StaticRef(_) => "ref", _ => "own" };
         let of = |edge: usize, p: Point| column.iter().map(|c| states.of(c, edge, p)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned());
         let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
+        // (Of the variables of one name: the one that shows there.)
+        let why: Vec<Why> = points.iter().enumerate().map(|(i, &p)| column.iter().find(|c| states.of(c, i, p) != "-").or(column.first()).map_or_else(Why::default, |c| states.why(c, i, p))).collect();
         let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
         let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
         let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { "-".to_owned() };
@@ -416,7 +418,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         g.columns.push(Column { name, hash, reference: reference.to_owned(),
             places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
-        columns.push((column, events));
+        columns.push((column, events, why));
     }
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
