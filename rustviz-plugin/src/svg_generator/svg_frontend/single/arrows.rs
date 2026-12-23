@@ -852,7 +852,7 @@ fn resolve_arrow_raw_endpoints<'b>(
         Arrow::Return { from, .. } => (from.clone(), Endpoint::Caller),
         Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
         Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
-            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.place().zip(holder.place()).filter(|_| crate::facts::graph_lines::enabled())
+            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.place().zip(holder.place())
                 .and_then(|(l, h)| body.model.lent_part(l, h)).map_or_else(|| l.clone(), Endpoint::Place)),
         _ => return None,
     };
@@ -1004,8 +1004,7 @@ fn resolve_arrow_raw_endpoints<'b>(
         && !p.projection.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_)))
         && bctx.bound_endpoint(vd, body_cols, &Endpoint::Place(p.clone())).is_some()
         // (What a call lends out of the whole it was given comes from the whole.)
-        && (rec.is_none_or(|r| r.via.is_none())
-            || !crate::facts::graph_lines::enabled() && bctx.dot_key_ep(vd, body_cols, &Endpoint::Place(p.clone())).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y))));
+        && rec.is_none_or(|r| r.via.is_none());
     let mut t2_projected = false;
     let mut contract_from: Option<String> = None;
     let from = match rec.filter(|_| named.is_some()).and_then(|r| r.source_place.as_ref()) {
@@ -1248,7 +1247,7 @@ fn resolve_arrow_dots_and_types<'b>(
             let mut proj = p.projection.clone();
             while proj.last() == Some(&crate::facts::schema::EndProjection::Deref) { proj.pop(); }
             // (A copied number that a value is made of: its text says so.)
-            let lines = crate::facts::graph_lines::enabled() && (matches!(arrow, Arrow::Move { .. })
+            let lines = (matches!(arrow, Arrow::Move { .. })
                 || bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some_and(|(r, _)| r.is_ref()));
             let valid = !proj.is_empty()
                 && (lines || !proj.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_))));
@@ -1336,7 +1335,6 @@ fn resolve_arrow_dots_and_types<'b>(
         || recs.iter().filter_map(|r| r.loan).any(|l| body.scrutinee_loans.contains_key(&l))
         || bctx.column_local_ep(st.vd, st.body_cols, &to).is_some_and(|l| body.let_else_stores.iter().any(|s| s.local == l)));
     let no_dot = (bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none(), bctx.bound_endpoint(st.vd, st.body_cols, &to).is_some() && to_dots.is_none());
-    if !crate::facts::graph_lines::enabled() && (no_dot.0 || no_dot.1) { bctx.skip(arrow, if no_dot.0 { "no_source_dot" } else { "no_destination_dot" }); return None; }
     let from_ty = bctx.column_endpoint(st.vd, st.body_cols, &from).or_else(|| (!is_release).then(|| bctx.function_endpoint(st, &from, true, inline_at)).flatten());
     // (agg2, RESULT-WRAP: where inside the returned value a returned
     // call's result goes, `Some(m())`, from the value flow.)
@@ -1487,7 +1485,7 @@ fn resolve_arrow_dots_and_types<'b>(
         matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function, receipt);
     // (A call's result taken out of the temporary that holds it leaves there,
     // not where the call put it in.)
-    let from_sites = if crate::facts::graph_lines::enabled() && contract_from.is_some() {
+    let from_sites = if contract_from.is_some() {
         let left: BTreeSet<Location> = recs.iter().flat_map(|r| r.destination_stores.iter().copied()).collect();
         let taken: Vec<SiteId> = bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(_, p)| p).into_iter()
             .flat_map(|p| body.model.sites.of_place(p.place_ix)).map(|s| s.id).filter(|&s| site_location(&body.model, s).is_some_and(|l| left.contains(&l))).collect();
@@ -1499,7 +1497,7 @@ fn resolve_arrow_dots_and_types<'b>(
         .is_some_and(|n| painted_end(&body.model, site_dots.get(&(body.function.body.index, n)), sites, y).is_ok());
     // (A loan goes back to a lender whose line goes on. Where that has ended
     // there is nothing to go back to.)
-    if crate::facts::graph_lines::enabled() && matches!(arrow, Arrow::Release { .. }) {
+    if matches!(arrow, Arrow::Release { .. }) {
         let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).chain(bctx.way.map(|w| w.1)).collect();
         let goes_on = bctx.dot_key_ep(st.vd, st.body_cols, &to_ep).and_then(|n| st.doers.get(&(body.function.body.index, n)))
             .is_some_and(|all| all.iter().any(|d| at.contains(&d.0) && d.3 == super::Does::GetsBack));
@@ -1880,7 +1878,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
         // (With the lines from rustc's graph a dot knows its instructions:
         // the value goes where the one that stores it is.)
-        if crate::facts::graph_lines::enabled() && (way.is_some() || !matches!(arrow, Arrow::Borrow { .. })) {
+        if (way.is_some() || !matches!(arrow, Arrow::Borrow { .. })) {
             use super::Does;
             let does = |at: &BTreeSet<Location>, what: Does| -> Option<(i64, i64)> {
                 let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0) && d.3 == what).map(|d| (d.1, d.2)).collect();

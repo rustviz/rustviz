@@ -222,7 +222,7 @@ impl DotLayer {
 impl ArrowPass {
     /// Whether a call's ƒ is on another row than the dot its value goes to.
     fn sign_apart(&self, id: usize, row: usize, dot: i64) -> bool {
-        crate::facts::graph_lines::enabled() && get_y_axis_pos(row) < dot && (dot - get_y_axis_pos(row)) % LINE_SPACE == 0 && self.end_ys.keys().any(|k| k.0 == id)
+        get_y_axis_pos(row) < dot && (dot - get_y_axis_pos(row)) % LINE_SPACE == 0 && self.end_ys.keys().any(|k| k.0 == id)
     }
 }
 
@@ -1681,7 +1681,7 @@ pub(super) fn render_given_arrows(
     let mut line_map: BTreeMap<usize, Vec<GivenArrow>> = BTreeMap::new();
     for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
     // D50, D59: the arrows that would lie on each other, by identity.
-    let bundles = if crate::facts::graph_lines::enabled() { Bundles::default() } else { Bundles::of(&line_map, instances) };
+    let bundles = Bundles::default();
     if std::env::var_os("RV3_TRACK_DUMP").is_some() {
         for b in &bundles.list {
             for (rank, id) in b.members.iter().enumerate() {
@@ -1759,7 +1759,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     for (row, ev) in &planned.events {
         line_map.entry(*row).or_default().push(ev.clone());
     }
-    let bundles = if crate::facts::graph_lines::enabled() { Bundles::default() } else { Bundles::of(&line_map, &planned.instances) };
+    let bundles = Bundles::default();
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
         .ends
         .into_iter()
@@ -1819,87 +1819,11 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
         }
     }
     render_all_arrows(&mut scratch, vd, &layout, &mut dots, &registry, ctx);
-    if crate::facts::graph_lines::enabled() {
-        ctx.arrows.clear();
-        let rows = vd.svg_rows();
-        let (extra, taken) = dots.lay_out(&BTreeSet::new(), &BTreeMap::new());
-        ctx.arrow_ways = taken;
-        return extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect();
-    }
-
-    let mut by_row: BTreeMap<usize, Vec<LaneItem>> = BTreeMap::new();
-    for item in std::mem::take(&mut dots.lanes.items) {
-        by_row.entry(item.key.1).or_default().push(item);
-    }
-    let mut dots_by_row: BTreeMap<usize, DotPositions> = BTreeMap::new();
-    for &(_, x, y, row) in &planned.dots {
-        dots_by_row.entry(row).or_default().insert((x, y));
-    }
-    let svg_rows = vd.svg_rows();
-    for (row, row_items) in by_row {
-        let src_line = svg_rows.model_row(SvgRow(row)).0;
-        if src_line == 0 {
-            continue;
-        }
-        let line_y = get_y_axis_pos(row);
-        let mut row_ends = BTreeMap::new();
-        for it in &row_items {
-            if let Some(&e) = dots.lanes.ends.get(&it.key) {
-                row_ends.insert(it.key, e);
-            }
-        }
-        let mut row_dots = dots_by_row.remove(&row).unwrap_or_default();
-        for &(_, x, y, dr) in &planned.dots {
-            if dr != row && y > line_y - LINE_SPACE && y < line_y + LINE_SPACE {
-                row_dots.insert((x, y));
-            }
-        }
-        let mut row_lanes = ArrowLanes {
-            recording: true,
-            items: row_items,
-            ends: row_ends,
-            rows: Some(svg_rows.clone()),
-            ..Default::default()
-        };
-        let placed = row_lanes.resolve(&row_dots, &ctx.arrows);
-        let mut max_dy: i64 = 0;
-        for (key, y) in placed {
-            let dy = match row_lanes.ends.get(&key) {
-                Some(&((_, y1), (_, y2), _)) => {
-                    let same_row =
-                        (y1 - line_y).abs() < LINE_SPACE && (y2 - line_y).abs() < LINE_SPACE;
-                    if same_row {
-                        (y - line_y).max(0)
-                    } else if y > y1.max(y2) {
-                        y - y1.max(y2)
-                    } else {
-                        0
-                    }
-                }
-                None => (y - line_y).max(0),
-            };
-            max_dy = max_dy.max(dy);
-        }
-        // When an arrow starts below the baseline on an arm slant,
-        // a neighboring return may dip a full row below the arm dot.
-        // The recorder groups those returns independently. Count the
-        // distinct shifted endpoints across the entire original row.
-        let shifted = ctx.arrows.line_map.get(&row).into_iter().flatten()
-            .flat_map(|ev| ctx.arrows.end_ys.range((ev.id(), 0)..=(ev.id(), u64::MAX)))
-            .filter(|(_, y)| **y > line_y && **y < line_y + LINE_SPACE).count();
-        if shifted >= 3 {
-            max_dy = max_dy.max(LINE_SPACE);
-        }
-        let extra = (max_dy as usize) / (LINE_SPACE as usize);
-        if extra > 0 {
-            out.entry(src_line)
-                .and_modify(|e| *e = (*e).max(extra))
-                .or_insert(extra);
-        }
-    }
-
     ctx.arrows.clear();
-    out
+    let rows = vd.svg_rows();
+    let (extra, taken) = dots.lay_out(&BTreeSet::new(), &BTreeMap::new());
+    ctx.arrow_ways = taken;
+    extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect()
 }
 
 fn fetch_timeline<'a>(hash: &u64, ro_layout: &'a BTreeMap<u64, TimelineColumnData>, id: usize, arrows: &'a ArrowPass) -> &'a TimelineColumnData {
@@ -5035,47 +4959,8 @@ fn render_arrows_string_external_events_version(
     dots.plan_raised_icons();
     // (From the compiler's graph every dot stands by now: the arrows are laid
     // out once, and drawn.)
-    if crate::facts::graph_lines::enabled() {
-        dots.lay_out(&ctx.arrows.own_marks.iter().filter(|m| matches!(m.kind, super::statement::OwnMarkKind::Call { .. })).map(|m| m.id).collect(), &ctx.arrow_ways);
-        render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry, ctx);
-        return;
-    }
-    if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), ctx.arrows.events.len()); }
-    let positions = dots.positions.clone();
-    dots.lanes.resolve(&positions, &ctx.arrows);
-    if timing { eprintln!("RV3_ARROW_TIMING resolve {:?}", t0.elapsed()); }
-    if timing {
-        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
-        eprintln!("RV3_ARROW_TIMING start: {cost:?}");
-        for f in findings.iter().take(4) { eprintln!("RV3_ARROW_TIMING {} {:?} on {:?}", f.invariant.name(), drawn[f.mark].key, f.on); }
-    }
-    // (`RV3_NO_UNTANGLE`: the tracks as `resolve` picked them, to check
-    // the arrow cost's reading against the checker's on a tangled
-    // drawing.)
-    if std::env::var_os("RV3_NO_UNTANGLE").is_none() {
-        untangle(visualization_data, resource_owners_layout, dots, registry, ctx);
-    }
-    if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
-    // (`RV3_COST_DUMP`: the violations the drawing's cost counts, by the
-    // checker's name, line and ends, to compare with the checker's.)
-    if std::env::var_os("RV3_COST_DUMP").is_some() {
-        dots.lanes.probe_hops = true;
-        let (drawn, findings, cost) = probe(visualization_data, resource_owners_layout, dots, registry, ctx);
-        eprintln!("RV3_COST total {cost:?}");
-        for f in &findings {
-            let d = &drawn[f.mark];
-            let on = match f.on { On::Seg(k) => format!("{:?}", dots.legs.iter().chain(&dots.cols).nth(k)), on => format!("{on:?}") };
-            eprintln!("RV3_COST\t{}\t{}\t{}>{}\t{on}", f.invariant.name(), dots.lanes.line(d.key.1), d.var, d.to);
-        }
-    }
+    dots.lay_out(&ctx.arrows.own_marks.iter().filter(|m| matches!(m.kind, super::statement::OwnMarkKind::Call { .. })).map(|m| m.id).collect(), &ctx.arrow_ways);
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry, ctx);
-    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); ctx.arrows.budget_report("render"); }
-    // (`RV3_SPENT_DUMP`: the lines whose arrows used a stage's probes.)
-    if std::env::var_os("RV3_SPENT_DUMP").is_some() {
-        for row in ctx.arrows.budget_spent_rows() {
-            eprintln!("RV3_SPENT\t{}", dots.lanes.line(row));
-        }
-    }
 }
 
 fn render_all_arrows(
