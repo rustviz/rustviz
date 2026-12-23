@@ -279,6 +279,10 @@ impl Needed {
     }
 }
 
+/// What is left of a value where it is dropped: all of it, all or nothing, a rest, or perhaps a rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Left { All, IfAny, Rest, RestIfAny }
+
 /// One sentence. (`noun`: a type in the words of the source, `None` if it has
 /// no name a reader would know.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -294,7 +298,7 @@ pub(crate) enum Claim {
     CopiedIntoClosure { what: Name, to: To },
     Reads { what: Name, only: bool, also: bool },
     // ---- a value arrives
-    Gets { what: Name, noun: Option<String>, from: Name },
+    Gets { what: Name, noun: Option<String>, from: Name, copied: bool },
     GetsAsPart { what: Name, new: bool, whole: Name },
     ChangesBehind { through: Name },
     Changes { what: Name, needs_mut: Option<Name> },
@@ -339,11 +343,14 @@ pub(crate) enum Claim {
     // ---- a scope ends
     OutOfScope { what: Name },
     ItsDropped { noun: Option<String> },
+    /// A type parameter: whether it needs a drop, only the caller knows.
+    DroppedIfNeeded,
     /// With the value it is a part of.
-    PartDropped { what: Name, whole: Name },
+    PartDropped { what: Name, whole: Name, left: Left },
     PartMoves { what: Name, whole: Name },
     DroppedIfThere,
-    LeftDropped,
+    /// `moved`: the parts that are gone, if a few words name them.
+    LeftDropped { moved: Vec<Name> },
     LeftDroppedIfAny,
     ItMovedOut { line: Option<usize>, nothing_dropped: bool },
     /// `rest`: a part of it moved out before.
@@ -512,7 +519,7 @@ impl Claim {
             Claim::CopiedIntoNew { what, noun: None } => format!("{what} is copied"),
             Claim::CopiedIntoNew { what, noun: Some(n) } => format!("{what} is copied into the new {n}"),
             Claim::Reads { what, only, also } => format!("This {}{}reads {what}", if *only { "only " } else { "line " }, if *also { "also " } else { "" }),
-            Claim::Gets { what, noun, from } => format!("{what} gets {} from {from}", some(noun, "its value")),
+            Claim::Gets { what, noun, from, copied: _ } => format!("{what} gets {} from {from}", some(noun, "its value")),
             Claim::GetsAsPart { what, new, whole } => format!("{what} gets {} value with {whole}", if *new { "a new" } else { "its" }),
             Claim::ChangesBehind { through } => format!("This line changes the value that {through} points to"),
             Claim::Changes { what, needs_mut } => format!("This line changes {what}{}", needs_mut.as_ref().map_or(String::new(), |r| format!(", so {r} must be mut"))),
@@ -587,8 +594,14 @@ impl Claim {
             Claim::Happens(why) => why.to_string(),
 
             Claim::OutOfScope { what } => format!("{what} goes out of scope"),
+            Claim::DroppedIfNeeded => "If its value needs a drop, it is dropped here".into(),
             Claim::ItsDropped { noun } => format!("Its {} is dropped here", noun.as_deref().unwrap_or("value")),
-            Claim::PartDropped { what, whole } => format!("{what} is dropped with {whole}"),
+            Claim::PartDropped { what, whole, left } => match left {
+                Left::All => format!("{what} is dropped with {whole}"),
+                Left::IfAny => format!("If {what} still has its value, that is dropped with {whole}"),
+                Left::Rest => format!("What is left of {what} is dropped with {whole}"),
+                Left::RestIfAny => format!("If anything is left of {what}, that is dropped with {whole}"),
+            },
             Claim::PartMoves { what, whole } => format!("{what} moves with {whole}"),
             Claim::DroppedIfThere => "If it still has its value, that is dropped here".into(),
             Claim::MayLack { what, ways, surely } => {
@@ -601,7 +614,8 @@ impl Claim {
             }
             Claim::AllEnd { many: 2 } => "Neither is used after this line, so both borrows end here".into(),
             Claim::AllEnd { .. } => "None of them is used after this line, so all of these borrows end here".into(),
-            Claim::LeftDropped => "What is left of it is dropped here".into(),
+            Claim::LeftDropped { moved } if moved.is_empty() => "What is left of it is dropped here".into(),
+            Claim::LeftDropped { moved } => format!("{} moved before, so only the rest of it is dropped here", list(moved, "and")),
             Claim::LeftDroppedIfAny => "If anything is left of it, that is dropped here".into(),
             Claim::ItMovedOut { line, nothing_dropped } => format!("Its value moved{}{}", on(line), if *nothing_dropped { ", so nothing is dropped here" } else { "" }),
             Claim::TemporaryLeft { noun } => format!("If anything is left of the temporary {noun}, that is dropped here"),
@@ -791,9 +805,9 @@ mod tests {
         let text = vec![
             out(&when, Claim::Moves { what: n("s"), to: To::Place(n("t")) }),
             out(&when, Claim::CantUseAfter { what: n("s"), whole: false, until_new: true }),
-            out(&None, Claim::NothingLeft),
+            out(&None, Claim::DroppedIfThere),
         ];
-        assert_eq!(print(&text), "When c is true, s moves to t; you can’t use s after this until it gets a new value. Nothing is left to drop.");
+        assert_eq!(print(&text), "When c is true, s moves to t; you can’t use s after this until it gets a new value. If it still has its value, that is dropped here.");
         assert_eq!(print(&text[..1].to_vec()), "When c is true, s moves to t.");
         assert_eq!(print(&vec![]), "");
     }

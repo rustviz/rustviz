@@ -1637,8 +1637,7 @@ const LEARNER: &[Program] = &[
         note: "after drop(w) nothing is left to drop at the brace, so the notch is not for every arrival",
         says: &[("w@L6:dot", Moves("w", "drop"))],
         owed: &[("w@L7:dot", Drops("w"))],
-        lines: &[NoNotch("word", 8)],
-        known_wrong_lines: &[NoNotch("w", 7)],
+        lines: &[NoNotch("word", 8), NoNotch("w", 7)],
         ..PROGRAM
     },
     Program {
@@ -1653,7 +1652,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "lets_chain_moves_before_test",
         note: "on the lane that skips the branch, L4-5 is reached only when `coupon` is None: nothing was moved",
-        says: &[("coupon@L10-13:line", MayBeGone("coupon")), ("code@L8:dot", Sometimes(&Drops("code")))],
+        says: &[("coupon@L10-13:line", MayBeGone("coupon")), ("code@L8:dot", Drops("code"))],
         denies: &[("coupon@L4-5:line", MayBeGone("coupon"))],
         // Right: "coupon owns its Option.", with a solid line, until the failed test joins on L5.
         lines: &[Unusable("coupon", 10, 13), NoNotch("coupon", 13)],
@@ -1663,7 +1662,7 @@ const LEARNER: &[Program] = &[
         id: "lets_chain_moves_payload",
         note: "after push(task) nothing is left to drop on L13",
         says: &[("task@L12:dot", Moves("task", "push"))],
-        known_wrong_lines: &[NoNotch("task", 13)],
+        lines: &[NoNotch("task", 13)],
         ..PROGRAM
     },
     Program {
@@ -2446,8 +2445,8 @@ const LEARNER: &[Program] = &[
         note: "once the borrow in `list` is over the field can be changed (L15-16); in the None arm the match has \
             shown that the old value holds nothing to drop",
         says: &[("item@L9:dot", Moves("item", "push")), ("item@L13:dot", Moves("item", ""))],
-        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17)],
-        known_wrong_lines: &[Solid("self.items", 15, 16), NoNotch("self.items", 13)],
+        lines: &[Unusable("self.items", 8, 10), NoNotch("item", 17), NoNotch("self.items", 13)],
+        known_wrong_lines: &[Solid("self.items", 15, 16)],
         ..PROGRAM
     },
     Program {
@@ -2483,7 +2482,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "match_none_arm_fills_then_returns",
-        says: &[("title>text@L4:arrow", Gets("text")), ("title@L5:dot", Gets("title")), ("title@L5:dot", NoDrop("title"))],
+        says: &[("title>text@L4:arrow", Gets("text")), ("title@L5:dot", Gets("title"))],
         denies: &[("title@L5:dot", Drops("title"))],
         lines: &[Usable("title", 6, 7), Usable("title", 9, 10)],
         ..PROGRAM
@@ -2491,7 +2490,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_none_assigns_shortest",
         note: "the `None` arm runs only when `shortest` holds None: there is no old value to drop",
-        says: &[("shortest@L8:dot", NoDrop("shortest")), ("words:name", CopyType("words")), ("words:name", NotMut("words")), ("shortest:name", MoveType("shortest")), ("shortest:name", MustBeMut("shortest", 7)), ("shortest@L7:dot", Drops("shortest")), ("shortest@L8:dot", Gets("shortest"))],
+        says: &[("shortest@L8:dot", Gets("shortest")), ("words:name", CopyType("words")), ("words:name", NotMut("words")), ("shortest:name", MoveType("shortest")), ("shortest:name", MustBeMut("shortest", 7)), ("shortest@L7:dot", Drops("shortest")), ("shortest@L8:dot", Gets("shortest"))],
         lines: &[Usable("shortest", 4, 5), Usable("shortest", 9, 11)],
         ..PROGRAM
     },
@@ -2558,8 +2557,8 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_ref_mut_guard",
         note: "slot is None in this arm, so nothing is dropped; no line for the failed guard",
-        says: &[("slot@L10:dot", NoDrop("slot")), ("slot@L10:dot", Gets("slot"))],
-        known_wrong_lines: &[NoNotch("slot", 10)],
+        says: &[("slot@L10:dot", Gets("slot"))],
+        lines: &[NoNotch("slot", 10)],
         ..PROGRAM
     },
     Program {
@@ -2571,7 +2570,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "match_refill_when_none",
         note: "in the None arm there is no old String to drop",
-        says: &[("slot@L8:dot", Drops("slot")), ("slot@L5:dot", Gets("slot")), ("slot@L5:dot", NoDrop("slot"))],
+        says: &[("slot@L8:dot", Drops("slot")), ("slot@L5:dot", Gets("slot"))],
         denies: &[("slot@L5:dot", Drops("slot"))],
         lines: &[NoNotch("slot", 5), Notch("slot", 8)],
         ..PROGRAM

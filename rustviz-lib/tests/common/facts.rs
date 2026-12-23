@@ -158,7 +158,7 @@ impl Said<'_> {
             }
         }
         let text = plain(&self.of["to"]).to_string();
-        to.is_empty() || self.has("to", to) || to == "drop" && matches!(self.variant("to"), "Drop" | "DropHere") || text.contains(&format!("\"{to}\"")) || to == "caller" && (self.variant("to").ends_with("Caller") || self.kind.contains("ToCaller"))
+        to.is_empty() || self.has("to", to) || to == "drop" && matches!(self.variant("to"), "Drop" | "DropHere") || text.contains(&format!("\"{to}\"")) || to == "caller" && (matches!(self.variant("to"), "New" | "Out") || self.kind == "CopiedIntoNew" || self.variant("to").ends_with("Caller") || self.kind.contains("ToCaller"))
     }
 }
 
@@ -227,14 +227,15 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             _ => false,
         },
         Moves(x, to) => match s.kind {
-            "Moves" => s.has("what", x) && s.goes(to),
+            // (`pair[0]`: a part of pair without a column of its own.)
+            "Moves" => (s.has("what", x) || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && w.starts_with(&format!("{x}[")))) && s.goes(to),
             // (A field into its new struct, a value into a pattern's variable: told on the side that gets it.)
             "OwnsNow" => x.is_empty() || s.has("who", to) && !to.is_empty(),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == false,
             "GoesAlong" => (s.has("what", x) || s.has("from", x)) && (to.is_empty() || s.has("whole", to)) && s.of["copied"] == false,
             "GoesWithIt" | "PartMoves" => s.has("what", x),
             // (The variable that gets it says from whom.)
-            "Gets" => s.has("from", x) && (to.is_empty() || s.has("what", to)),
+            "Gets" => s.of["copied"] == false && s.has("from", x) && (to.is_empty() || s.has("what", to)),
             "ClosureDoes" => s.has("what", x) && to.is_empty() && matches!(s.variant("does"), "Moves" | "Returns"),
             "Arrives" => s.of["copied"] == false && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "NextMoves" => x.is_empty() && s.goes(to),
@@ -243,7 +244,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
-            "Gets" => s.has("from", x) && (to.is_empty() || s.has("what", to)),
+            "Gets" => s.of["copied"] == true && s.has("from", x) && (to.is_empty() || s.has("what", to)),
             // ("longest now points to the same text as *word".)
             "SameReference" => s.has("like", x) && (to.is_empty() || s.has("who", to)),
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
@@ -270,8 +271,10 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
             "GetsAsPart" => s.of["new"] == true && s.has("what", x),
-            "LeftDropped" | "ItsDropped" => about(i, x),
-            "PartDropped" => s.has("what", x),
+            // ("p.a moved before, so only the rest of it is dropped here.": every other part of it.)
+            "LeftDropped" => about(i, x) || about(i, x.split(['.', '[']).next().unwrap_or(x)) && !s.has("moved", x) && s.of["moved"].as_array().is_some_and(|m| !m.is_empty()),
+            "ItsDropped" => about(i, x),
+            "PartDropped" => matches!(s.of["left"].as_str(), Some("All" | "Rest")) && s.has("what", x),
             "TemporaryDropped" => x.is_empty() || x.starts_with('('),
             "Happens" | "BorrowEnds" => s.of.to_string().contains("\"Dropped\"") && { let mut all = vec![]; names(s.of, &mut all); all.iter().any(|n| is(n, x)) },
             _ => false,
@@ -282,7 +285,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
             // (Told with the way it happens on.)
             "ItsDropped" => !s.when.is_empty() && about(i, x),
-            "PartDropped" => !s.when.is_empty() && s.has("what", x),
+            "PartDropped" => (!s.when.is_empty() || matches!(s.of["left"].as_str(), Some("IfAny" | "RestIfAny"))) && s.has("what", x),
             "Old" => matches!(s.of.as_str(), Some("IfAny" | "Rest")) && about(i, x),
             "TemporaryDropped" => !s.of["when"].is_null(),
             _ => false,
@@ -298,6 +301,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Scope(x) => matches!(s.kind, "OutOfScope" | "IfScopeEnds" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),
         Gone(x) => match s.kind {
             "MovedOut" | "PartMovedBefore" => s.has("what", x),
+            "LeftDropped" => s.has("moved", x),
             "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
             "MovedBefore" => s.has("moved", x) || about(i, x),
             "ItMovedOut" => about(i, x),

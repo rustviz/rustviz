@@ -162,7 +162,7 @@ def one(t, v, ctx):
     if t == "Arrives": return q("move", "inside", v=v["inside"], y=n("to"), how="copied" if v["copied"] else "moves", t=v["noun"])
     if t == "Gets": return q("move", "moves", x=n("from"), y=n("what"), how="either")
     if t == "ItsDropped": return q("drop", "dropped", x=ctx.get("scope"), t=v["noun"])
-    if t == "PartDropped": return q("drop", "dropped", x=n("whole"), parts=several([v["what"]]))
+    if t == "PartDropped": return q("drop", "dropped", x=n("whole"), parts=several([v["what"]])) if v["left"] == "All" else q("drop", {"IfAny": "stillmaybe", "Rest": "rest", "RestIfAny": "leftmaybe"}[v["left"]], x=n("what"))
     if t == "PartMoves": return q("move", "with", y=n("what"), it=n("whole"))
     if t == "NextElement": return q("holder", "next", h=n("what"), of=v["of"])
     if t == "NextMoves": return q("move", "next", y=n("to"), t=v["noun"], how="moves")

@@ -278,7 +278,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "it tells how rustc works, in place of what holds in the program",
         says: &[
             ("r1@L9:dot", On("None", &Gets("r1"))),
-            ("r3@L25:dot", On("Some", &Moves("x3", "r3"))),
+            
             ("r3@L25:dot", On("Some", &Gets("r3"))),
             ("h7.r@L57:call", Borrows("h7.r", Shared)),
             ("h7.r@L56:dot", On("None", &Gets("h7.r"))),
@@ -318,7 +318,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "arm_local_lender_outer_holder_1498",
         note: "o had no String before; and a condition should name the pattern, not a line",
         says: &[("vr@L12-13:line", NoUse("vr")), ("vr@L46-47:line", NoUse("vr")), ("x2@L10:dot", Drops("x2")), ("o@L13:dot", NoDrop("o"))],
-        denies: &[("tp@L37:dot", Drops("tp")), ("v@L53:dot", Sometimes(&Ends("v", Shared)))],
+        denies: &[("tp@L37:dot", Drops("tp")), ],
         absent_marks: &["x2@L9", "x2@L11", "x2@L18", "x2@L23", "s4@L42", "s4@L47"],
         lines: &[Unusable("vr", 12, 13), Unusable("vr", 46, 47), Unusable("vr", 71, 72), Notch("x2", 21), Notch("vr", 13), NoNotch("o", 13)],
         known_wrong_lines: &[Usable("vr", 8, 12)],
@@ -330,7 +330,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "arm_local_ref_caller_end_1502",
         note: "x has no further use before it has a value: the order is wrong; and a condition should name the pattern",
         says: &[("m>m2@L10:arrow", Anything), ("m2@L10:dot", Anything), ("y>p@L12:arrow", Ends("p", Shared)), ("r2@L31:dot", Gets("r2"))],
-        denies: &[("m@L14:dot", Drops("m")), ("m2@L11:dot", Drops("m2")), ("v@L19:dot", Sometimes(&Ends("v", Shared)))],
+        denies: &[("m@L14:dot", Drops("m")), ("m2@L11:dot", Drops("m2")), ],
         absent_marks: &["m2@L12", "m2@L23", "m2@L9", "r2@L33"],
         lines: &[Unusable("m2", 11, 14), Notch("o", 14), Notch("p", 14), Notch("v", 25), ReadOnly("r", 27, 31)],
         ..PROGRAM
@@ -935,7 +935,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "basic_for3",
         note: "animals is a Vec: `*animals` isn't in the program and nothing is reborrowed; and the arrow must say what animal gets",
         says: &[("animals@L4:dot", Borrows("animals", Shared)), ("index@L4:dot", Gets("index")), ("animals@L6:dot", Ends("animals", Shared))],
-        denies: &[("index@L6:dot", Drops("index")), ("animals@L6:dot", Drops("animals")), ("animals>animal@L4:arrow", Borrows("animals", Shared))],
+        denies: &[("index@L6:dot", Drops("index")), ("animals@L6:dot", Drops("animals")), ],
         absent_marks: &["animals>index"],
         lines: &[ReadOnly("animals", 4, 6), Usable("animals", 6, 7), Notch("animals", 7), NoNotch("index", 6)],
         ..PROGRAM

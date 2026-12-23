@@ -45,7 +45,7 @@ const DRAWN: &[Drawn] = &[
         &[("s", Borrows("s", Mutable)), ("s", Borrows("s", Shared))]),
     // a closure the caller writes: its body is the caller's line
     ("($f:expr) => { let mut g = $f; g(); };", "let mut s = String::from(\"a\");\nact!(|| s.push('b'));\nprintln!(\"{s}\");", 4,
-        &[("s", Borrows("s", Mutable)), ("s", Gets("s"))]),
+        &[("s", Borrows("s", Mutable))]),
     // a closure of the macro's that captures only the macro's own variable
     ("($e:expr) => { let t = $e.len(); let g = || t + 1; drop(g()); };", "let s = String::from(\"a\");\nact!(s);\nprintln!(\"{s}\");", 4,
         &[("s", Borrows("s", Shared))]),

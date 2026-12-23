@@ -30,7 +30,7 @@ pub const PROGRAMS: &[Program] = &[
     // ends where it was bound; the chain's never exists when p is None.
     Program {
         id: "edition2024/if_let_chain_reused_name",
-        says: &[("a@L14:dot", Sometimes(&Drops("a")))],
+        says: &[("a@L14:dot", Drops("a"))],
         lines: &[Notch("a", 11), Notch("a", 14)],
         ..PROGRAM
     },
@@ -41,7 +41,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "edition2024/chain_multiline_split_1291",
         note: "where x is an i32 (L21, L33, L46, L60, L90) its end names no path, though x exists only where o matched",
-        says: &[("x@L70:dot", Sometimes(&Drops("x")))],
+        says: &[("x@L70:dot", Drops("x"))],
         denies: &[
             ("x@L21:dot", Drops("x")),
             ("d@L42-44:line", NoUse("d")),

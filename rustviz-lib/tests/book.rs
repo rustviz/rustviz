@@ -128,7 +128,7 @@ const BOOK: &[Program] = &[
     // Chapter 5: structs and methods
     Program {
         id: "c5_01_struct_field_read",
-        says: &[("user1:name", MoveType("user1")), ("user1:name", NotMut("user1")), ("user1.active:name", CopyType("user1.active")), ("user1.username@L16:dot", Scope("user1.username")), ("user1.email@L16:dot", Scope("user1.email"))],
+        says: &[("user1:name", MoveType("user1")), ("user1:name", NotMut("user1")), ("user1.active:name", CopyType("user1.active")), ("user1.username@L16:dot", Drops("user1.username")), ("user1.email@L16:dot", Drops("user1.email"))],
         ..PROGRAM
     },
     Program {
@@ -137,8 +137,8 @@ const BOOK: &[Program] = &[
             ("user1:name", MoveType("user1")),
             ("user1:name", MustBeMut("user1", 11)),
             ("user1.email@L11:dot", Drops("user1.email")),
-            ("user1.username@L13:dot", Scope("user1.username")),
-            ("user1.email@L13:dot", Scope("user1.email")),
+            ("user1.username@L13:dot", Drops("user1.username")),
+            ("user1.email@L13:dot", Drops("user1.email")),
         ],
         ..PROGRAM
     },
@@ -151,8 +151,8 @@ const BOOK: &[Program] = &[
             ("email@L7:dot", Gets("email")),
             ("username>caller@L10:arrow", Moves("username", "caller")),
             ("email>caller@L11:arrow", Moves("email", "caller")),
-            ("u.username@L18:dot", Scope("u.username")),
-            ("u.email@L18:dot", Scope("u.email")),
+            ("u.username@L18:dot", Drops("u.username")),
+            ("u.email@L18:dot", Drops("u.email")),
         ],
         denies: &[("email@L13:dot", Drops("email")), ("username@L13:dot", Drops("username"))],
         ..PROGRAM
@@ -163,9 +163,9 @@ const BOOK: &[Program] = &[
             ("user1:name", MoveType("user1")),
             ("user1:name", NotMut("user1")),
             ("user1.active:name", CopyType("user1.active")),
-            ("user2.username@L18:dot", Scope("user2.username")),
+            ("user2.username@L18:dot", Drops("user2.username")),
             ("user1.email@L18:dot", Drops("user1.email")),
-            ("user2.email@L18:dot", Scope("user2.email")),
+            ("user2.email@L18:dot", Drops("user2.email")),
             ("user1@L18:dot", Gone("user1.username")),
             ("user1@L18:dot", Drops("user1.email")),
         ],
@@ -319,7 +319,7 @@ const BOOK: &[Program] = &[
     // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c8_05_vec_for_mut",
-        says: &[("i@L4:dot", Borrows("v", Either)), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
+        says: &[("i@L4:dot", Gets("v")), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
         ..PROGRAM
     },
     Program {
@@ -464,12 +464,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c10_03_trait_impl",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.username:name", CantMoveOut("self.username")), ("t:name", MoveType("t")), ("self@L11:dot", Gets("self")), ("t@L18:dot", Ends("t", Shared)), ("t.username@L19:dot", Scope("t.username"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.username:name", CantMoveOut("self.username")), ("t:name", MoveType("t")), ("self@L11:dot", Gets("self")), ("t@L18:dot", Ends("t", Shared)), ("t.username@L19:dot", Drops("t.username"))],
         ..PROGRAM
     },
     Program {
         id: "c10_04_trait_default",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("s:name", MoveType("s")), ("a@L15:dot", Ends("a", Shared)), ("a.title@L17:dot", Scope("a.title"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("s:name", MoveType("s")), ("a@L15:dot", Ends("a", Shared)), ("a.title@L17:dot", Drops("a.title"))],
         ..PROGRAM
     },
     Program {
@@ -599,7 +599,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c15_04_mybox_deref_coercion",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.0:name", CantMoveOut("self.0")), ("m:name", MoveType("m")), ("self@L7:dot", Gets("self")), ("name@L12:dot", Gets("name")), ("m@L18:dot", Ends("m", Shared)), ("m.0@L19:dot", Scope("m.0"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.0:name", CantMoveOut("self.0")), ("m:name", MoveType("m")), ("self@L7:dot", Gets("self")), ("name@L12:dot", Gets("name")), ("m@L18:dot", Ends("m", Shared)), ("m.0@L19:dot", Drops("m.0"))],
         ..PROGRAM
     },
     Program {
@@ -749,7 +749,7 @@ const BOOK: &[Program] = &[
             ("self@L6:dot", Gets("self")),
             ("s.items@L13:dot", Ends("s", Mutable)),
             ("s.items@L14:dot", Ends("s.items", Shared)),
-            ("s.items@L15:dot", Scope("s.items")),
+            ("s.items@L15:dot", Drops("s.items")),
         ],
         ..PROGRAM
     },

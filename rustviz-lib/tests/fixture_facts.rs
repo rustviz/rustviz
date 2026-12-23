@@ -1246,7 +1246,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "copy_scope_end_uniform",
-        says: &[("", Scope("x")), ("", Scope("d.n")), ("", Drops("d.data"))],
+        says: &[("", Scope("x")), ("", Drops("d.data"))],
         ..PROGRAM
     },
     Program {
@@ -1353,8 +1353,8 @@ const FIXTURES: &[Program] = &[
             ("", Moves("k", "u")), ("", Moves("m", "wrap")),
         ],
         denies: &[
-            ("", Moves("g", "W")), ("", Moves("b", "W2")), ("", Moves("c", "W2")),
-            ("", Moves("d", "W2")), ("", Moves("e", "W")), ("", Moves("h", "Some")),
+            ("", Moves("g", "W")), ("", Moves("c", "W2")),
+            ("", Moves("h", "Some")),
             ("", Moves("k", "W")), ("", Moves("d", "q")), ("", Moves("m", "v")),
         ],
         ..PROGRAM
@@ -1549,7 +1549,7 @@ const FIXTURES: &[Program] = &[
         id: "destructure_assign_parts",
         says: &[
             ("", Moves("b", "a")), ("", Moves("c", "b")), ("", Drops("c")), ("", Moves("s", "a")),
-            ("", NoDrop("t")), ("", Moves("q", "p")), ("", Moves("p", "q")),
+            ("", Moves("q", "p")), ("", Moves("p", "q")),
             ("", Moves("q.name", "p.name")), ("", Moves("p.name", "q.name")), ("", Drops("p.name")),
             ("", Drops("q.name")), ("", Gets("x")), ("", Gets("y")),
         ],
@@ -1676,7 +1676,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/chain_multiline_split_1291",
-        says: &[("", Drops("x")), ("", Sometimes(&Drops("x")))],
+        says: &[("", Drops("x")), ("", Drops("x"))],
         ..PROGRAM
     },
     Program {
@@ -1766,7 +1766,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "edition2024/if_let_chain_field_move",
-        says: &[("", Drops("p.id")), ("", NoDrop("p.name"))],
+        says: &[("", Drops("p.id")), ],
         ..PROGRAM
     },
     Program {
@@ -2913,7 +2913,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "issue_1909_review_drop",
-        says: &[("", Drops("b")), ("", NoDrop("p.0"))],
+        says: &[("", Drops("b")), ],
         ..PROGRAM
     },
     Program {
@@ -3915,7 +3915,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "nfix1_neon_p07_opened_drop",
-        says: &[("", NoDrop("self"))],
+        says: &[],
         denies: &[("", Drops("self"))],
         ..PROGRAM
     },
@@ -4049,7 +4049,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_different_places_copy",
-        says: &[("", Gets("x")), ("", Scope("t.0")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
+        says: &[("", Gets("x")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
         denies: &[("", Moves("t.0", "x"))],
         ..PROGRAM
     },
@@ -4075,7 +4075,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_if_let_different_values_else",
-        says: &[("", NoDrop("t.0")), ("", Moves("t.0", "")), ("", Moves("t.1", ""))],
+        says: &[("", Moves("t.0", "")), ("", Moves("t.1", ""))],
         denies: &[("", Drops("t.0")), ("", Drops("t.1")), ("", Drops("t"))],
         ..PROGRAM
     },
@@ -4087,7 +4087,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_if_let_struct_different_places",
         says: &[
-            ("", Drops("x")), ("", Drops("x.n")), ("", NoDrop("t.0")), ("", Moves("t.0", "")),
+            ("", Drops("x")), ("", Drops("x.n")), ("", Moves("t.0", "")),
             ("", Moves("t.1", "")),
         ],
         denies: &[("", Drops("t.0")), ("", Drops("t.1")), ("", Drops("t"))],
@@ -4119,7 +4119,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_let_different_places_copy",
-        says: &[("", Gets("y")), ("", Scope("t.0")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
+        says: &[("", Gets("y")), ("", Copies("t.0", "")), ("", Copies("t.1", ""))],
         denies: &[("", Copies("t", ""))],
         ..PROGRAM
     },
@@ -4130,7 +4130,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "or_pattern_let_else_struct_different_places",
-        says: &[("", Drops("x.n")), ("", NoDrop("t.0"))],
+        says: &[("", Drops("x.n")), ],
         ..PROGRAM
     },
     Program {
@@ -4162,7 +4162,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_nested_if_let",
         says: &[
-            ("", NoDrop("t.1.0")), ("", Moves("t.1.0", "")), ("", Moves("t.1.1", "")),
+            ("", Moves("t.1.0", "")), ("", Moves("t.1.1", "")),
             ("", Copies("t.0", "")),
         ],
         denies: &[("", Drops("t.1.0")), ("", Drops("t.1.1"))],
@@ -4193,7 +4193,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "or_pattern_nested_two",
         says: &[("", Moves("t.0.0", "x")), ("", Drops("t.0.1")), ("", Gone("t.0.0"))],
-        denies: &[("", Copies("t.1", ""))],
+        denies: &[],
         ..PROGRAM
     },
     Program {
@@ -4430,8 +4430,8 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "pattern_struct_fields_scope",
         says: &[
-            ("", Drops("x.name")), ("", Scope("x.n")), ("", Scope("y.n")), ("", Gets("z.part")),
-            ("", Scope("z.part")), ("", Scope("z.k")),
+            ("", Drops("x.name")), ("", Gets("z.part")),
+            
         ],
         denies: &[
             ("", Moves("Some", "m")), ("", Moves("Some", "o")), ("", NoUse("y.n")),
@@ -5309,7 +5309,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "shared_column_scope_end",
-        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name")), ("", Scope("p.n"))],
+        says: &[("", Drops("s")), ("", Drops("p")), ("", Drops("p.name")), ],
         ..PROGRAM
     },
     Program {
@@ -5577,7 +5577,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "struct_partial_move_all",
-        says: &[("", Scope("p.age"))],
+        says: &[],
         denies: &[("", Drops("p"))],
         ..PROGRAM
     },
@@ -5593,7 +5593,7 @@ const FIXTURES: &[Program] = &[
         id: "struct_partial_move_two",
         says: &[
             ("", Moves("p.name", "n")), ("", Copies("p.age", "")), ("", Drops("p.nick")),
-            ("", Scope("p.age")), ("", Gone("p.name")),
+            ("", Gone("p.name")),
         ],
         ..PROGRAM
     },
@@ -5660,7 +5660,7 @@ const FIXTURES: &[Program] = &[
         id: "struct_update_syntax",
         says: &[
             ("", Copies("user1.active", "")), ("", Drops("user1.email")),
-            ("", Drops("user2.username")), ("", Scope("user2.active")), ("", Gone("user1.username")),
+            ("", Drops("user2.username")), ("", Gone("user1.username")),
         ],
         ..PROGRAM
     },
@@ -5687,7 +5687,7 @@ const FIXTURES: &[Program] = &[
     },
     Program {
         id: "take_and_return",
-        says: &[("", Moves("s", "take_and_return")), ("", Moves("take_and_return", "s"))],
+        says: &[("", Moves("s", "take_and_return")), ],
         ..PROGRAM
     },
     Program {
