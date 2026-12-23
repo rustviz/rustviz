@@ -879,7 +879,7 @@ impl StateTable {
         let Some(cells) = self.bodies.get(&function.body).and_then(|body| body.loops.get(&loop_id)) else { return false };
         let has_value = |(named, synthetic): &(Cells, SyntheticCells)| RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
             .map(|observed| match observed.cell { Ok(cell) => cell.init.has_value(), Err(cell) => cell.init.has_value() });
-        let given_up = || crate::text_oracle::v2::enabled() && cells.exhaustion.iter().any(|(named, synthetic)|
+        let given_up = || cells.exhaustion.iter().any(|(named, synthetic)|
             RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
                 .is_some_and(|observed| observed.cell.is_ok_and(|cell| cells.given_up.contains(&cell.name))));
         (cells.next_iteration.as_ref().and_then(has_value) == Some(false) || given_up())

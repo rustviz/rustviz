@@ -103,7 +103,7 @@ pub(crate) fn guarded_arm_attempt(tcx: TyCtxt<'_>, id: HirId, span: rustc_span::
             Node::Arm(_) => attempt = None,
             // (`Some(s) if gate? => ..`: the match a `?` stands for is
             // itself in the guard. Look on for the arm the guard is of.)
-            Node::Expr(e) => if matches!(e.kind, ExprKind::Match(..)) && attempt.is_none() && crate::text_oracle::v2::enabled() {
+            Node::Expr(e) => if matches!(e.kind, ExprKind::Match(..)) && attempt.is_none() {
             } else if let ExprKind::Match(_, arms, _) = e.kind {
                 return attempt.and_then(|arm| arms.iter().position(|a| a.hir_id == arm))
                     .map(|index| SourceArm { branch: enclosing_while(tcx, parent).unwrap_or(parent), index });
@@ -420,7 +420,7 @@ pub(super) fn conditional_joins<'hir>(
                     });
                     locals
                 }).collect();
-                let departs = if crate::text_oracle::v2::enabled() { departures(tcx, expr) } else { BTreeSet::new() };
+                let departs = departures(tcx, expr);
                 let mut candidates = body.basic_blocks.indices().filter(|&target| {
                     let preds = crate::facts::graph::incoming(body, target);
                     if preds.is_empty() || !checked.contains(&target) { return false; }
@@ -1089,7 +1089,7 @@ pub(super) fn completion_joins<'hir>(
         // entry that commits to no arm, a guard's test, reaches several.)
         let mut met = BTreeSet::new();
         let mut reached = BTreeSet::new();
-        for starts in entries.iter().filter(|(arm, _)| arm.is_some() && crate::text_oracle::v2::enabled()).map(|(_, starts)| starts) {
+        for starts in entries.iter().filter(|(arm, _)| arm.is_some()).map(|(_, starts)| starts) {
             let mut seen = BTreeSet::new();
             let mut work: Vec<BasicBlock> = starts.iter().copied().collect();
             while let Some(bb) = work.pop() {

@@ -1,7 +1,6 @@
 //! Owned, body-local truth behind a clause. Marks locate observations,
 //! predicates partition them and only Stated describes existing wording.
 //! Ids are local to this compilation. No dependency on layout or text.
-#![allow(dead_code)] // Consumers land in R-core-b and the family rounds.
 
 /// Ordered draw-model branch/arm pairs. Wording only, never a guard.
 pub use super::draw_model::Leg;
@@ -15,6 +14,7 @@ use rustc_borrowck::consumers::BorrowIndex;
 use rustc_middle::mir::{BasicBlock, Local, Location};
 use std::collections::BTreeSet;
 mod access;
+pub(crate) mod exposures;
 pub(crate) mod loans;
 mod cfg;
 pub(crate) mod stated;
@@ -30,7 +30,6 @@ mod solver;
 mod support;
 pub(crate) use cfg::freeze;
 pub use cfg::Cfg;
-#[allow(unused_imports)]
 pub use solver::solve;
 #[cfg(test)]
 mod marks_tests;

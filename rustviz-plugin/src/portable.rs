@@ -311,7 +311,6 @@ pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<PoloniusOut
   use polonius_engine::{Algorithm, Output};
   let solve = || Rc::new(Output::compute(input, Algorithm::Naive, true));
   // With only one consumer, release each result at the end of that body.
-  if !crate::text_oracle::v2::enabled() { return solve(); }
   SESSION.with(|s| {
     let session = s.borrow();
     let body = def.as_local().and_then(|id| session.borrowck_facts.get(&id.local_def_index.as_u32()));

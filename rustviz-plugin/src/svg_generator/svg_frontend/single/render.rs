@@ -163,7 +163,7 @@ fn finalize_dots_and_render_arrows(
             } else {
                 let item = (s.item.krate.as_u32(), s.item.index.as_u32());
                 marks.entry((item, &s.name, row)).or_default().push(&s.text);
-                if crate::text_oracle::v2::enabled() && s.item.is_local() {
+                if s.item.is_local() {
                     note_bodies.entry((item, row)).or_default().insert(body.function.body.index.as_u32());
                 }
             }
@@ -322,26 +322,22 @@ fn finalize_dots_and_render_arrows(
             }
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
-        if rctx.contract.enabled() || crate::text_oracle::v2::enabled() {
-        }
         let mut identity = dot.identity.identity(dot.body.as_u32());
-        if crate::text_oracle::v2::enabled() {
-            if let Some((x, y)) = dot.exit_junction {
-                identity.also("v2-exit-junction", format!("{x}:{y}"));
-            }
-            if dot.exit_spur {
-                identity.also("v2-exit-spur", 1);
-            }
-            if let Some((x,hollow)) = dot.staged_stem {
-                let brush = if hollow { "hollow" } else { "solid" };
-                identity.also("v2-stem", format!("{x}:{brush}"));
-            }
-            if dot.locals.len() == 1 {
-                let local = dot.locals.first().unwrap().as_u32();
-                identity.also("v2-local", local);
-                if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
-                    identity.also("v2-capture", format!("{}:{}",dot.body.as_u32(),i));
-                }
+        if let Some((x, y)) = dot.exit_junction {
+            identity.also("v2-exit-junction", format!("{x}:{y}"));
+        }
+        if dot.exit_spur {
+            identity.also("v2-exit-spur", 1);
+        }
+        if let Some((x,hollow)) = dot.staged_stem {
+            let brush = if hollow { "hollow" } else { "solid" };
+            identity.also("v2-stem", format!("{x}:{brush}"));
+        }
+        if dot.locals.len() == 1 {
+            let local = dot.locals.first().unwrap().as_u32();
+            identity.also("v2-local", local);
+            if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
+                identity.also("v2-capture", format!("{}:{}",dot.body.as_u32(),i));
             }
         }
         let pale = dot.dead && dot.mark.is_some();
@@ -370,31 +366,29 @@ fn finalize_dots_and_render_arrows(
     // return L-arrows take the inner gutter slot (bend_x = 44) rather than
     // being pushed out beside column 1 dots by call `f` icons on that row.
     let mut own_marks = own_marks;
-    if crate::text_oracle::v2::enabled() {
-        let tokens = &rctx.source_functions;
-        own_marks.retain(|(body, call, _, glyph, id)| {
-            use crate::facts::effects::{EffectKind, EffectSlot};
-            use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
-            // A transfer out of the success binding of a question mark
-            // does not establish a second function invocation. Protect
-            // linked calls and marks with any independent witness.
-            let OwnMarkKind::Call { hash, .. } = &glyph.kind else { return true };
-            let [effect] = id.effects.as_slice() else { return true };
-            let EffectSlot::Place(source) = &effect.slot else { return true };
-            if call.is_none()
-                || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
-                || !source.projection.is_empty() || !id.loans.is_empty()
-                || !id.v2_returns.is_empty() || !id.v2_captures.is_empty() {
-                return true;
-            }
-            !bodies.iter().any(|b| b.function.body.index == *body
-                && b.try_payloads.contains_key(&source.local)
-                && (!tokens.contains(hash) || call.and_then(|at| b.model.calls.get(&at))
-                    .is_some_and(|c| c.protocol == Some("try")))
-                && b.model.arrow_records.iter().any(|r| r.effect.as_ref() == Some(effect)
-                    && r.source_place.as_ref() == Some(source)))
-        });
-    }
+    let tokens = &rctx.source_functions;
+    own_marks.retain(|(body, call, _, glyph, id)| {
+        use crate::facts::effects::{EffectKind, EffectSlot};
+        use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
+        // A transfer out of the success binding of a question mark
+        // does not establish a second function invocation. Protect
+        // linked calls and marks with any independent witness.
+        let OwnMarkKind::Call { hash, .. } = &glyph.kind else { return true };
+        let [effect] = id.effects.as_slice() else { return true };
+        let EffectSlot::Place(source) = &effect.slot else { return true };
+        if call.is_none()
+            || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
+            || !source.projection.is_empty() || !id.loans.is_empty()
+            || !id.v2_returns.is_empty() || !id.v2_captures.is_empty() {
+            return true;
+        }
+        !bodies.iter().any(|b| b.function.body.index == *body
+            && b.try_payloads.contains_key(&source.local)
+            && (!tokens.contains(hash) || call.and_then(|at| b.model.calls.get(&at))
+                .is_some_and(|c| c.protocol == Some("try")))
+            && b.model.arrow_records.iter().any(|r| r.effect.as_ref() == Some(effect)
+                && r.source_place.as_ref() == Some(source)))
+    });
     own_marks.sort_by_key(|(_, _, row, m, _)| {
         (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
     });
@@ -403,18 +397,15 @@ fn finalize_dots_and_render_arrows(
     // stands for its own argument.
     let call_key = |body: u32, at: Location| format!("{body}:{}:{}", at.block.as_u32(), at.statement_index);
     let mut identities = arrows.identities;
-    let v2 = crate::text_oracle::v2::enabled();
-    if v2 {
-        for (body, _, id, sites) in &arrows.logos {
-            if let Some(at) = sites.endpoint.filter(|_| sites.column.is_none()) {
-                identities.entry(*id).or_default().also("v2-call", call_key(body.as_u32(),at));
-            }
+    for (body, _, id, sites) in &arrows.logos {
+        if let Some(at) = sites.endpoint.filter(|_| sites.column.is_none()) {
+            identities.entry(*id).or_default().also("v2-call", call_key(body.as_u32(),at));
         }
     }
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, identities, arrows.paths, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, at, _, m, id)| {
             let mut identity = id.identity(b.as_u32());
-            if let Some(at) = at.filter(|_| v2) {
+            if let Some(at) = at {
                 identity.also("v2-call", call_key(b.as_u32(), at));
             } else if !id.v2_returns.is_empty() {
                 let keys = id.v2_returns.iter().map(|i| format!("{}:{i}", b.as_u32())).collect::<Vec<_>>();

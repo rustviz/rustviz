@@ -210,7 +210,7 @@ impl RV1Helper {
         // (`span_line_bytes` maps its columns through this text), and the
         // code panel shouldn't show one either.
         let contents = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
-        let markers=crate::text_oracle::v2::enabled().then(||source_markers(contents));
+        let markers=Some(source_markers(contents));
         for (i, line) in contents.lines().enumerate() {
           let marker=markers.as_ref().map_or_else(||line_skip_marker(line),|m|m.get(&(i+1)).copied());
           if let Some((idx, kind)) = marker {

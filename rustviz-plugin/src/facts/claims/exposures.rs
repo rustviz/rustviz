@@ -1,6 +1,7 @@
+//! Where a reference local's address can be written through another one.
 //! A negative test only. Shared by the two rustc invocations. Never use
 //! absence of an exposure as evidence of the identity of a loan.
-#[path = "identity.rs"]
+
 mod identity;
 use rustc_middle::{
     mir::{visit::*, *},

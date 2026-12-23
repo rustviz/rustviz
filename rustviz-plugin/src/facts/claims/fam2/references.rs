@@ -129,7 +129,7 @@ pub(crate) struct References {
     changes: BTreeMap<Local, Vec<(Location, String, bool)>>,
     // A mutable alias can supply a different input. Neither the result
     // nor its later read identifies which argument loan was installed.
-    pub exposure: crate::holders::Exposures,
+    pub exposure: crate::facts::claims::exposures::Exposures,
     pub exact_writes: BTreeSet<Local>,
     pub uncertain_stores: BTreeMap<Location, PlaceId>,
 }
@@ -422,7 +422,7 @@ impl Operands {
         tcx: TyCtxt<'tcx>,
         b: &Body<'tcx>,
         mut local: Local,
-        exposure: &crate::holders::Exposures,
+        exposure: &crate::facts::claims::exposures::Exposures,
     ) -> Option<(BTreeSet<Location>, PlaceId)> {
         let mut issues = BTreeSet::new();
         let mut seen = BTreeSet::new();
@@ -481,7 +481,7 @@ impl Operands {
         b: &Body<'tcx>,
     ) -> References {
         let mut out = References {
-            exposure: crate::holders::Exposures::collect(tcx, b),
+            exposure: crate::facts::claims::exposures::Exposures::collect(tcx, b),
             ..Default::default()
         };
 
@@ -646,7 +646,7 @@ impl Operands {
         b: &Body<'tcx>,
         call: Location,
         def: rustc_hir::def_id::DefId,
-        exposure: &crate::holders::Exposures,
+        exposure: &crate::facts::claims::exposures::Exposures,
     ) -> Option<Replacement> {
         let callee = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
         if callee.basic_blocks.len() != 1

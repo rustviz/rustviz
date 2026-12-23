@@ -256,27 +256,25 @@ pub(super) fn collect<'tcx>(
     // and normal destruction in the student's own code. No column
     // is created for the macro's internal operands.
     let mut borrowed_outputs=BTreeSet::new();
-    if crate::text_oracle::v2::enabled(){
-        let visible_drops=body.basic_blocks.iter().filter_map(|bb|{
-            let t=bb.terminator();
-            let TerminatorKind::Drop{place,replace:false,..}=t.kind else{return None};
-            (!bb.is_cleanup && !t.source_info.span.from_expansion()).then(||place.as_local()).flatten()
-        }).collect::<BTreeSet<_>>();
-        for bb in body.basic_blocks.iter().filter(|bb|!bb.is_cleanup){
-            for stmt in &bb.statements{
-                let rustc_middle::mir::StatementKind::Assign(a)=&stmt.kind else{continue};
-                let rustc_middle::mir::Rvalue::Ref(_,_,source)=a.1 else{continue};
-                let Some(local)=source.as_local() else{continue};
-                if !visible_drops.contains(&local){continue}
-                let decl=&body.local_decls[local];
-                let owner=decl.source_info.span;
-                let at=stmt.source_info.span;
-                if !at.from_expansion() && !at.is_dummy() && owner.from_expansion() &&
-                    owner.ctxt().outer_expn().expn_data().macro_def_id.is_some() &&
-                    at.contains(owner.source_callsite()) &&
-                    tcx.erase_and_anonymize_regions(decl.ty).needs_drop(tcx,env){
-                    borrowed_outputs.insert(local);
-                }
+    let visible_drops=body.basic_blocks.iter().filter_map(|bb|{
+        let t=bb.terminator();
+        let TerminatorKind::Drop{place,replace:false,..}=t.kind else{return None};
+        (!bb.is_cleanup && !t.source_info.span.from_expansion()).then(||place.as_local()).flatten()
+    }).collect::<BTreeSet<_>>();
+    for bb in body.basic_blocks.iter().filter(|bb|!bb.is_cleanup){
+        for stmt in &bb.statements{
+            let rustc_middle::mir::StatementKind::Assign(a)=&stmt.kind else{continue};
+            let rustc_middle::mir::Rvalue::Ref(_,_,source)=a.1 else{continue};
+            let Some(local)=source.as_local() else{continue};
+            if !visible_drops.contains(&local){continue}
+            let decl=&body.local_decls[local];
+            let owner=decl.source_info.span;
+            let at=stmt.source_info.span;
+            if !at.from_expansion() && !at.is_dummy() && owner.from_expansion() &&
+                owner.ctxt().outer_expn().expn_data().macro_def_id.is_some() &&
+                at.contains(owner.source_callsite()) &&
+                tcx.erase_and_anonymize_regions(decl.ty).needs_drop(tcx,env){
+                borrowed_outputs.insert(local);
             }
         }
     }

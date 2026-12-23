@@ -1224,7 +1224,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         if arrow { for r in roles.iter_mut() { let n = r.names[0].clone(); r.stated.push(("arrow".to_owned(), var.clone(), line, n)); } }
         self.push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: vec![line], required: None,
-            argument: crate::text_oracle::v2::enabled().then(||param.place.clone()),
+            argument: Some(param.place.clone()),
             from: Some("<caller>".to_owned()), to: Some(var.clone()), status: Some(format!("param {status}")), effect: None,
             disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("param:{var}"))), token: Some(format!("param:{var}")), limitation: None, fold_dest: None, roles, ..Default::default()
             });
@@ -1342,7 +1342,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         let disposition = match &fold_target { Some((true, _)) => format!("unresolved:fold_target({status})"), _ => disposition };
         let fold_dest = fold_target.and_then(|(_, d)| d);
         self.push_census(Census {
-            result_arrow: (r.effect.is_none() && crate::text_oracle::v2::enabled()).then_some((body.function.body.index.as_u32(), arrow_id)),
+            result_arrow: (r.effect.is_none()).then_some((body.function.body.index.as_u32(), arrow_id)),
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(disposition), why: None, targets, target: None, producer: None,
             // (D46: a result no receiving call's mark on its row states, where it went.)
@@ -1683,7 +1683,7 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
                 && e.occurrence.at == drop.id.occurrence.at && e.occurrence.exit.is_some())
                 .map(crate::facts::draw_model::sites::effect_stmt).collect()
         } else { Vec::new() };
-        let disposition = if no_op && drop.static_use && crate::text_oracle::v2::enabled() { "checked_drop_use".to_owned() }
+        let disposition = if no_op && drop.static_use { "checked_drop_use".to_owned() }
             else if no_op { "proven_no_op".to_owned() }
             else if optional { "optional:unwind_note_off".to_owned() }
             else { "owed".to_owned() };

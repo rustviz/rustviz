@@ -48,8 +48,6 @@ pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
-mod holders;
-mod text_oracle;
 mod account;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
@@ -856,10 +854,7 @@ mod render_ctx_tests {
               let without = portable::full_polonius(id.to_def_id(), &changed);
               assert!(!without.loan_live_at.values().any(|live| live.contains(&loan)));
               let again = portable::full_polonius(id.to_def_id(), input);
-              assert_eq!(std::rc::Rc::ptr_eq(&full, &again), crate::text_oracle::v2::enabled());
-              if !crate::text_oracle::v2::enabled() {
-                assert_eq!(std::rc::Rc::strong_count(&full), 1);
-              }
+              assert!(std::rc::Rc::ptr_eq(&full, &again));
               checked = true;
               break;
             }

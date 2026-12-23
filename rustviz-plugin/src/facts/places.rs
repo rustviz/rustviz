@@ -82,7 +82,7 @@ impl<'tcx> Names<'tcx> {
             // a `for`, `args` of `format_args!` (MIR's own).
             if span.from_expansion() && span.desugaring_kind().is_none()
                 || span.desugaring_kind().is_some_and(|k| !matches!(k, rustc_span::DesugaringKind::ForLoop) &&
-                    !(crate::text_oracle::v2::enabled() && k==rustc_span::DesugaringKind::Async &&
+                    !(k==rustc_span::DesugaringKind::Async &&
                     body.args_iter().any(|a|a==place.local) && tcx.coroutine_kind(owner).is_none() &&
                     matches!(tcx.def_kind(owner),rustc_hir::def::DefKind::Fn|rustc_hir::def::DefKind::AssocFn) &&
                     tcx.asyncness(owner).is_async()))
@@ -100,7 +100,7 @@ impl<'tcx> Names<'tcx> {
             }
             // The async resume argument appears in debug info even
             // though only the compiler can supply it. Keep captures.
-            if crate::text_oracle::v2::enabled() && place.local.index()==2 &&
+            if place.local.index()==2 &&
                 body.args_iter().any(|l|l==place.local) &&
                 matches!(tcx.coroutine_kind(owner),Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_))){
                 continue
@@ -112,7 +112,7 @@ impl<'tcx> Names<'tcx> {
         // custom_mir constructs the ABI directly and omits the debug
         // declarations. Only recover a plain, by-value HIR argument
         // when the ABI index and exact declaration span both agree.
-        if crate::text_oracle::v2::enabled() && body.is_custom_mir() && body.spread_arg.is_none() {
+        if body.is_custom_mir() && body.spread_arg.is_none() {
             let params=tcx.hir_body_owned_by(owner).params;
             if params.len()==body.arg_count {
                 for (param,l) in params.iter().zip(body.args_iter()){

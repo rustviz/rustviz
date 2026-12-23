@@ -581,15 +581,13 @@ fn prepare_body_arrow_inputs<'b>(
             // a result arrow. Anchor that arrow to the call's own Init,
             // even when the enclosing expression ends at a later drop.
             let mut row = t.row;
-            if crate::text_oracle::v2::enabled() {
-                if !t.created_at.contains(&call_at) { return None; }
-                if let Some(place) = column {
-                    let mut receipts = place.boundaries.iter()
-                        .filter(|b| b.at == Some(call_at) && b.effects.contains(&Fx::Init))
-                        .map(|b| b.row);
-                    if let Some(first) = receipts.next().filter(|r| receipts.all(|s| s == *r)) {
-                        row = first;
-                    }
+            if !t.created_at.contains(&call_at) { return None; }
+            if let Some(place) = column {
+                let mut receipts = place.boundaries.iter()
+                    .filter(|b| b.at == Some(call_at) && b.effects.contains(&Fx::Init))
+                    .map(|b| b.row);
+                if let Some(first) = receipts.next().filter(|r| receipts.all(|s| s == *r)) {
+                    row = first;
                 }
             }
             Some((Arrow::Move { from: body.model.call_endpoint(call_at), to: Endpoint::Temporary(temp_place), row }, c.clone()))
@@ -643,9 +641,7 @@ fn prepare_body_arrow_inputs<'b>(
         }
         model_instances.push((InstanceArrow::Model(instance.arrow), instance.records.clone(), instance.folded, instance.exec));
     }
-    if crate::text_oracle::v2::enabled() {
-        call_input::combine(body,&mut model_instances);
-    }
+    call_input::combine(body,&mut model_instances);
     model_instances.sort_by(|(a, ..), (b, ..)| {
         let a = match a { InstanceArrow::Model(i) => &body.model.arrows[*i], InstanceArrow::Derived(a) => a };
         let b = match b { InstanceArrow::Model(i) => &body.model.arrows[*i], InstanceArrow::Derived(b) => b };
@@ -1069,7 +1065,6 @@ fn aggregate_receipt(
     to: &Endpoint,
     y: i64,
 ) -> Option<(Endpoint, SiteId)> {
-    if !crate::text_oracle::v2::enabled() { return None; }
     let body = bctx.body;
     let model = &body.model;
     let at_receipt = |endpoint: Endpoint, receipt| {
@@ -1508,7 +1503,7 @@ fn resolve_arrow_dots_and_types<'b>(
     // Synthesized temporary arrows have no model ArrowRecord.
     // Retain their drawing identity only. The checker verifies the
     // actual call, destination and return edge from MIR.
-    let identity = if crate::text_oracle::v2::enabled() && recs.is_empty() {
+    let identity = if recs.is_empty() {
         match (&from_ep, &to_ep) {
             (from, Endpoint::Temporary(p)) if p.projection.is_empty() && from.call_at().is_some()
                 && body.model.temporaries.get(&p.local.index()).is_some_and(|t| t.returned_by_call == from.call_at()) => {
@@ -2070,7 +2065,7 @@ fn build_transfer_or_borrow_event<'b>(
         // The legacy Return drawing uses a Copy arrow even when
         // every transfer behind it is a borrow. Keep it only for a
         // bare immutable reference copied to the return place.
-        Arrow::Return{..} if crate::text_oracle::v2::enabled() && res.return_reborrow
+        Arrow::Return{..} if res.return_reborrow
             && body.model.return_is_ref
             && !recs.iter().all(|r|r.at.is_some_and(|at|body.named_shared_returns.contains(&at)))
             && rec.is_some_and(|head|recs.iter().all(|other|
@@ -3568,9 +3563,7 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
-    // The optional coverage export cannot decide whether V2 knows
-    // the endpoints of a visible arrow.
-    if (contract.enabled() || crate::text_oracle::v2::enabled()) && !call_to_call {
+    if !call_to_call {
         let (f, t) = ev.endpoints();
         // (S5d: the arrow's contract handle, `data-rv-mark`.)
         let handle = contract::MarkHandle::Arrow { body: body.function.body.index.as_u32(),
@@ -3584,7 +3577,7 @@ fn finalize_arrow_event_and_notes<'b>(
         if let Some(identity) = identities.get_mut(&id) { identity.also("mark", handle.token()); }
         if contract.enabled() {
             bctx.drawn.insert(arrow.clone());
-            if matches!(arrow, Arrow::Release { .. }) || crate::text_oracle::v2::enabled() && matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
+            if matches!(arrow, Arrow::Release { .. }) || matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
         }
     }
     // G3: a transfer on one outcome of a boolean test (an
