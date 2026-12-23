@@ -146,7 +146,7 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let drops = facts::holds(said, &Fact::Drops(""));
         // (An emptied Box is freed on one way: its text says what is left.)
         let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
-            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "WayNeverRuns"].contains(&k.as_str()));
+            || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
         if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
         if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }

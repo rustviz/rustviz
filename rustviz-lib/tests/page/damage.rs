@@ -282,7 +282,7 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "borrow-unsaid", what: "the arrow or the call sign of a loan is missing", hurt: |p| unsay(p, &["borrow", "static_borrow", "mutable_borrow"]) },
     // Texts.
     Damage { rule: "mark-without-text", what: "a line has lost its text", hurt: |p| lines(p, |s| !s.said.text.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, blank)) },
-    Damage { rule: "mark-without-text", what: "a dot has lost its text", hurt: |p| dots(p, |d| !d.said.text.is_empty(), |r, d| edit(&mut r.timeline, &d.said.id, blank)) },
+    Damage { rule: "mark-without-text", what: "a dot has lost its text", hurt: |p| dots(p, |d| !d.said.text.is_empty() && p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty()), |r, d| edit(&mut r.timeline, &d.said.id, blank)) },
     Damage { rule: "mark-without-text", what: "an arrow has lost its text", hurt: |p| arrows(p, |a| !a.said.text.is_empty(), |r, a| edit(&mut r.timeline, &a.said.id, blank)) },
     // What a line says of its value.
     Damage { rule: "gone-looks-alive", what: "a line goes on as if a value weren't moved or dropped", hurt: |p| states(p, &[Shows::Nothing], |w| !w.is_empty() && w.iter().all(|h| *h <= Has::Emptied), "All") },

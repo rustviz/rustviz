@@ -189,9 +189,20 @@ fn arms_on_one_line(p: &Program) -> Vec<Found> {
     let same_lane = |a: &super::read::Dot, b: &super::read::Dot| (a.at.0 - b.at.0).abs() < 1.0;
     let mut out: BTreeMap<String, Found> = BTreeMap::new();
     for (up, low) in excluding(p) {
-        if same_lane(up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }
+        if same_lane(up, low) && joined(p, up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }
     }
     out.into_values().collect()
+}
+
+/// Whether the column's line runs on this lane all the way from one to the other.
+fn joined(p: &Program, up: &super::read::Dot, low: &super::read::Dot) -> bool {
+    let mut y = up.at.1;
+    let on: Vec<(f64, f64)> = p.lines(up.said.hash).iter().flat_map(|(s, _)| s.points.windows(2)).map(|w| (w[0], w[1])).filter(|(a, b)| (a.0 - up.at.0).abs() < 3.0 && (b.0 - up.at.0).abs() < 3.0).map(|(a, b)| (a.1.min(b.1), a.1.max(b.1))).collect();
+    while y < low.at.1 - 1.0 {
+        let Some(end) = on.iter().filter(|(a, b)| *a <= y + 1.0 && *b > y + 1.0).map(|x| x.1).max_by(f64::total_cmp) else { return false };
+        y = end;
+    }
+    true
 }
 
 /// The pairs of dots of a column whose events exclude each other, the upper
@@ -215,9 +226,9 @@ pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
     out
 }
 
-/// The blocks of a body that run, how they follow each other, and its loops:
-/// the first block of each, and all.
-struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>>, loops: Vec<(usize, BTreeSet<usize>)> }
+/// The blocks of a body that run, how they follow each other, its loops (the
+/// first block of each, and all), and those from which it still returns.
+struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>>, loops: Vec<(usize, BTreeSet<usize>)>, returns: BTreeSet<usize> }
 
 impl Ways {
     fn of(body: &Body) -> Ways {
@@ -242,7 +253,13 @@ impl Ways {
                 loops.push((head, all));
             }
         }
-        Ways { next, above, loops }
+        let mut returns: BTreeSet<usize> = next.iter().filter(|(b, to)| to.is_empty() && body.never_returns(body.end(**b)).is_none()).map(|(b, _)| *b).collect();
+        loop {
+            let more: Vec<usize> = next.iter().filter(|(b, to)| !returns.contains(b) && to.iter().any(|x| returns.contains(x))).map(|(b, _)| *b).collect();
+            if more.is_empty() { break; }
+            returns.extend(more);
+        }
+        Ways { next, above, loops, returns }
     }
 
     fn leads(&self, from: usize, to: usize, not: &BTreeSet<usize>) -> bool {
@@ -261,8 +278,10 @@ impl Ways {
         let both: BTreeSet<usize> = x & y;
         let none = BTreeSet::new();
         // (Out of a loop that only the one is in, one comes over its start.)
-        let by = |a: usize, b: usize| both.iter().copied().filter(|h| !self.loops.iter().any(|(head, all)| head == h && all.contains(&a) && !all.contains(&b))).collect::<BTreeSet<usize>>();
-        both.contains(&a) || both.contains(&b) || self.leads(a, b, &by(a, b)) || self.leads(b, a, &by(b, a)) || self.leads(a, b, &none) && !self.leads(b, a, &none)
+        let by = |a: usize, b: usize| both.iter().copied().filter(|h| !self.loops.iter().any(|(_, all)| all.contains(h) && all.contains(&a) && !all.contains(&b))).collect::<BTreeSet<usize>>();
+        // (What only a way into a panic does has no line of its own.)
+        let returns = |x: usize| self.returns.contains(&x);
+        returns(a) != returns(b) || both.contains(&a) || both.contains(&b) || self.leads(a, b, &by(a, b)) || self.leads(b, a, &by(b, a)) || self.leads(a, b, &none) && !self.leads(b, a, &none)
     }
 }
 

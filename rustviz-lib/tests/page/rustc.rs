@@ -380,8 +380,20 @@ impl Body {
                 if let Some(t) = to(&v["tag"]) { let w = ways.entry(t).or_insert(true); *w &= nothing; }
             }
             let end = self.end(l.0);
+            // (`match &mut self.weapon`: through the match's own reference.)
+            let of = self.behind(&of).unwrap_or(of);
             self.empty_ways.extend(ways.into_iter().filter(|w| w.1).map(|(t, _)| ((end, (t as usize, 0)), of.clone())));
         }
+    }
+
+    /// What a reference without a name, made once, is to.
+    fn behind(&self, of: &Place) -> Option<Place> {
+        let (Some(Step::Deref), false) = (of.path.first(), self.is_named(of.local)) else { return None };
+        let own = Place { local: of.local, path: Vec::new() };
+        let mut made = self.deeds.values().filter(|d| d.iter().any(|d| d.act == Act::Write && d.place == own));
+        let (Some(at), None) = (made.next(), made.next()) else { return None };
+        let to = at.iter().find(|d| d.act == Act::Borrow)?.place.clone();
+        Some(Place { local: to.local, path: [&to.path[..], &of.path[1..]].concat() })
     }
 
     /// `x.take()`, `mem::replace(&mut x, ..)`: what is in `x` then is a variant

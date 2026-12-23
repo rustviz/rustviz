@@ -666,7 +666,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let goes = |n: usize| marks.get(&n).is_some_and(|m| m.contains("move") || m.contains("part") || c.needs_drop && (m.contains("drop") || m.contains("drop-if") || m.contains("never")));
     quiet_ends(&mut pieces, &at, &events, &goes);
     share(&mut pieces, start, &at, &events);
-    let show = shown(&pieces, &|n| c.needs_drop && marks.get(&n).is_some_and(|m| m.contains("drop-if")));
+    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes);
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A reference that gets a new value on this way still has the old one.)
     for p in &mut kept { if p.state == State::NOTHING && p.edges.iter().all(|e| c.idle.contains(e)) { p.state = State::of("own"); } }

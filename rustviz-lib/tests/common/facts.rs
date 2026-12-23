@@ -244,7 +244,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "DroppedWhen" | "LeftDroppedWhen" | "RestDropped" | "OnlyBoxes" => about(i, x),
             // (Told with the way it happens on.)
             "OutOfScope" => !s.when.is_empty() && s.variant("drops") != "Nothing" && s.has("what", x),
-            "Old" => s.of == "IfAny" && about(i, x),
+            "Old" => matches!(s.of.as_str(), Some("IfAny" | "Rest")) && about(i, x),
+            "TemporaryDropped" => !s.of["when"].is_null(),
             _ => false,
         },
         NoDrop(x) => match s.kind {
