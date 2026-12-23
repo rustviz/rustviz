@@ -458,6 +458,12 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// A loop begins on this row of the source.
+    pub(super) fn loop_begins(&self, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.backs().iter().map(|b| self.body.location_to_hir_id(self.body.terminator_loc(b.0))).any(|id| std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1))
+            .any(|n| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && self.tcx.row_of(e.span.source_callsite()).0 == row)))
+    }
     /// The value read here reaches the function's result on a straight way,
     /// and the caller's loan in `param` never ends after it.
     pub(super) fn handed_back(&self, from: Location, param: rustc_middle::mir::Local) -> bool {
@@ -671,6 +677,34 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(if below { format!("When the {} or {end} arm ran, ", front.join(", ")) } else { format!("In the {} and {end} arms, ", front.join(", ")) })
     }
 
+    /// How the condition of an `if` is called without its words: "this
+    /// condition", "the second condition"; and its lines, if it has several.
+    fn which_condition(&self, s: Step, tested: usize, row: usize) -> (String, Option<(usize, usize)>) {
+        use crate::row_space::RowOf;
+        let span = |b: HirId| match self.tcx.hir_node(b) { Node::Expr(e) => match e.kind { ExprKind::If(c, ..) if !e.span.from_expansion() => Some(c.peel_drop_temps().span.source_callsite()), _ => None }, _ => None };
+        let plain = ("this condition".to_owned(), None);
+        let Step::Arm(a) = s else { return plain };
+        let Some(own) = span(a.branch) else { return plain };
+        let last = self.tcx.end_row_of(own).0;
+        // (A line of the condition says "this" only of itself.)
+        let whole = if last > tested { self.line(tested).zip(self.line(last)) } else { None };
+        let mut all: Vec<rustc_span::Span> = vec![];
+        for b in self.facts.switches.iter().filter_map(|s| s.branch) { if let Some(s) = span(b) { if self.tcx.row_of(s).0 == tested && !all.contains(&s) { all.push(s); } } }
+        all.sort_by_key(|s| s.lo());
+        match all.iter().position(|s| *s == own).filter(|_| all.len() > 1) {
+            Some(i) => (format!("the {} condition", ["first", "second", "third", "fourth"].get(i).copied().unwrap_or("last")), whole),
+            None => ("this condition".into(), whole),
+        }
+    }
+    /// An `if` without `else` on the way that skips it: the row of its test.
+    pub(super) fn skipped_if(&self, ev: &Ev, row: usize) -> Option<usize> {
+        use crate::row_space::RowOf;
+        let Step::Arm(a) = *self.steps_of(ev).last()? else { return None };
+        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+        let ExprKind::If(_, _, None) = e.kind else { return None };
+        let tested = self.test_row(Step::Arm(a))?;
+        (a.index == 1 && tested < row && self.tcx.end_row_of(e.span.source_callsite()).0 == row && self.point(ev).1.is_some()).then_some(tested)
+    }
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
         if span.from_expansion() { return None; }
         let s = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
@@ -696,6 +730,7 @@ impl<'tcx> Account<'_, 'tcx> {
         let tested = self.test_row(step)?;
         let here = tested == row;
         let on = if here { String::new() } else { format!(" on L{}", self.line(tested)?) };
+        let (which, whole) = self.which_condition(step, tested, row);
         let a = match step {
             Step::Arm(a) => a,
             // A plain yes/no test: `stop && ...`.
@@ -753,7 +788,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 }
                 ExprKind::If(cond, ..) => {
                     let cond = cond.peel_drop_temps();
-                    if here && self.overtaken(cond, row) { return Some(format!("When this condition was {}, ", a.index == 0)); }
+                    if here && whole.is_none() && self.overtaken(cond, row) { return Some(format!("When {which} was {}, ", a.index == 0)); }
                     if let ExprKind::Let(l) = cond.kind {
                         let verb = if a.index == 0 { "matches" } else { "doesn’t match" };
                         return Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
@@ -766,8 +801,8 @@ impl<'tcx> Account<'_, 'tcx> {
                     let value = a.index == 0;
                     Some(match self.quote(cond.span) {
                         Some(c) if here => format!("When {c} is {value}, "),
-                        _ if here => format!("When this condition is {value}, "),
-                        _ => format!("When the condition{on} is {value}, "),
+                        _ if here && whole.is_none() => format!("When {which} is {value}, "),
+                        _ => match whole { Some((a, z)) => format!("When the condition on L{a} to L{z} is {value}, "), None => format!("When {}{on} is {value}, ", which.replacen("this ", "the ", 1)) },
                     })
                 }
                 ExprKind::Binary(op, lhs, _) => {

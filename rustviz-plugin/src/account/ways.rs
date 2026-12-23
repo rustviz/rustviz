@@ -219,6 +219,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(Told::Mixed(all))
     }
 
+    /// One place comes behind another within one pass of every loop.
+    pub(super) fn before_next_pass(&self, from: Location, to: Location) -> bool {
+        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        self.slips(from, to, &backs)
+    }
     /// The jumps back to a loop's head.
     pub(super) fn backs(&self) -> &[(BasicBlock, BasicBlock)] { self.memo.backs.get_or_init(|| self.jumps_back()) }
     fn jumps_back(&self) -> Vec<(BasicBlock, BasicBlock)> {

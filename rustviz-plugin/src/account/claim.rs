@@ -266,7 +266,8 @@ pub(crate) enum Claim {
     ResultBorrows { what: Name, how: How, root: Name },
     ResultInto { how: How, what: Name, root: Name },
     // ---- a borrow ends
-    BorrowEnds { why: Option<Why>, how: How, of: Vec<Name> },
+    /// `line`: it ended there already, on a way without a mark of its own.
+    BorrowEnds { why: Option<Why>, how: How, of: Vec<Name>, line: Option<usize> },
     NotBorrowedAfter { of: Vec<Name> },
     StaysBorrowed { what: Name, through: Vec<Name> },
     Happens(Why),
@@ -323,6 +324,8 @@ pub(crate) enum Claim {
     Is { what: Name, noun: String },
     Holds { what: Name, owns: bool, noun: Option<String> },
     CanChange { through: Option<Name> },
+    /// (`_: T`)
+    NoName,
     OnlyReads { because: Name },
     NotMut { what: Name, cell: bool },
     // ---- a mark of the page
@@ -491,7 +494,11 @@ impl Claim {
             Claim::ResultBorrows { what, how, root } => format!("What the caller gets back borrows {what} {}, so {root} stays borrowed while the result is used", how.adverb()),
             Claim::ResultInto { how, what, root } => format!("The caller gets back {} reference into {what}, so {root} stays borrowed while the result is used", article(how.adjective())),
 
-            Claim::BorrowEnds { why, how, of } => {
+            Claim::BorrowEnds { why, how, of, line: Some(l) } => {
+                let what = format!("he {} borrow{} of {} ended on L{l}", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and"));
+                match why { Some(Why::LastUse { of, .. }) => format!("{of} isn’t used after L{l}, so t{what}"), Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
+            }
+            Claim::BorrowEnds { why, how, of, line: None } => {
                 let (s, v) = if of.len() == 1 { ("", "ends") } else { ("s", "end") };
                 let what = format!("he {} borrow{s} of {} {v} here", how.adjective(), list(of, "and"));
                 match why { Some(w) => format!("{w}, so t{what}"), None => format!("T{what}") }
@@ -595,6 +602,7 @@ impl Claim {
             Claim::HoldsBorrowing { what, owns, noun, borrows } => format!("{what} {} {} that {borrows}", verb(*owns), some(noun, "a value")),
             Claim::Is { what, noun } => format!("{what} is {}", article(noun)),
             Claim::Holds { what, owns, noun } => format!("{what} {} {}", verb(*owns), some(noun, if *owns { "its value" } else { "a value" })),
+            Claim::NoName => "This parameter has no name, so the function can’t use it".into(),
             Claim::CanChange { through } => format!("You can read and change it{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut, so you can’t {}", if *cell { "assign to it" } else { "change it" }),

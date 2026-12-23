@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub(super) enum Said {
     Claims(Vec<Claim>),
     /// `still`: what borrows the place besides.
-    End { why: Option<Why>, how: How, of: Vec<Name>, still: Vec<Claim>, when: When },
+    End { why: Option<Why>, how: How, of: Vec<Name>, still: Vec<Claim>, when: When, line: Option<usize> },
 }
 impl From<Vec<Claim>> for Said { fn from(c: Vec<Claim>) -> Self { Said::Claims(c) } }
 impl From<Claim> for Said { fn from(c: Claim) -> Self { Said::Claims(vec![c]) } }
@@ -27,7 +27,7 @@ impl Said {
             // Only some of the ways here have this borrow.
             Said::End { why, of, still, when: When::Some, .. } => why.map(Claim::Happens).into_iter()
                 .chain(if still.is_empty() { vec![Claim::NotBorrowedAfter { of }] } else { still }).collect(),
-            Said::End { why, how, of, still, .. } => std::iter::once(Claim::BorrowEnds { why, how, of }).chain(still).collect(),
+            Said::End { why, how, of, still, line, .. } => std::iter::once(Claim::BorrowEnds { why, how, of, line }).chain(still).collect(),
         }
     }
 }
@@ -574,7 +574,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if self.one_line(l) || self.copied(l).is_some() || why == "non-returning call" { return None; }
                 let x = self.place(l.lender_place.as_ref(), &l.lender, l.issue?);
                 if self.outlived(e, l) { return None; }
+                // (The iterator of a `for` loop has it as well: only leaving the loop ends it.)
+                let left = self.loop_has(&[l.loan], (self.point(e.ev).0, None)) && !self.exhausted(e.ev);
                 let mut why = match self.ending_by(e, l) {
+                    _ if left && self.loop_over(l, e) => Some(Why::LoopOver),
                     Some((v, f)) => Some(self.why(v, &f)),
                     None => self.loop_over(l, e).then_some(Why::LoopOver),
                 };
@@ -587,7 +590,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (The condition says whether the old value is still there.)
                 if let (When::Case(_), Some(Why::Dropped { unsure, .. })) = (&when, &mut why) { *unsure = false; }
                 if when == When::Some && self.others_left(l, e) { return why.map(|w| Claim::Happens(w).into()); }
-                return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when });
+                return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when, line: self.skipped_if(e.ev, e.row).and_then(|r| self.line(r)) });
             }
             Fact::HoldEnd { holder, .. } => {
                 if !self.is_var(holder) || self.shown(holder) != me.text || !column.iter().any(|c| self.is_ref(c)) { return None; }
@@ -657,7 +660,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let p = place?;
                 let what = self.place(Some(p), path, at);
                 // An early way out before the variable got its value.
-                let given = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.can_reach(i.ev.occurrence.at, Self::site(e.ev)));
+                let given = self.events.iter().any(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.place.as_ref().is_some_and(|q| q.local == p.local) && self.before_next_pass(i.ev.occurrence.at, Self::site(e.ev)));
                 if !given && p.local.as_usize() > self.body.arg_count { return e.ev.occurrence.exit.is_some().then(|| Claim::NeverGetsValue { what }.into()); }
                 let moved = self.moved_on(p, at).filter(|_| !self.is_copy(p)).map(|r| Claim::ItMovedOut { line: self.line(r), nothing_dropped: false });
                 std::iter::once(Claim::OutOfScope { what, drops: Drops::Nothing }).chain(moved).collect()
@@ -720,7 +723,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let own = |p: &PlaceId| p.local == v && (0..p.projection.len()).all(|i| p.projection[i] != EndProjection::Deref || !self.is_ref(&PlaceId { local: v, projection: p.projection[..i].to_vec() }));
         let brought = l.and_then(|l| self.issue_point(l)).is_some_and(|i| self.events.iter().any(|n| matches!(n.ev.fact, Fact::Init { reassign: true, .. }) && n.row == e.row && n.ev.place.as_ref().is_some_and(own)
             && self.goes_on(i, n.ev.occurrence.at, &[]) && (n.ev.occurrence.at == at || self.goes_on(self.point(n.ev), at, &[i])) && self.row_of_point(i) == Some(e.row)));
-        if brought && !self.next_of(self.point(e.ev)).into_iter().any(|l| self.read_again(v, (l, None))) { return Some(Fate::NewUnused); }
+        let used = || l.and_then(|l| self.issue_point(l)).is_some_and(|i| self.touches(v, |reads, _| reads.iter().any(|r| self.goes_on(i, *r, &[]) && (*r == at || self.goes_on((*r, None), at, &[i])))));
+        if brought && !used() && !self.next_of(self.point(e.ev)).into_iter().any(|l| self.read_again(v, (l, None))) { return Some(Fate::NewUnused); }
         if let Some(i) = same(&|i| matches!(i.ev.fact, Fact::Init { reassign: true, .. }) && i.ev.place.as_ref().is_some_and(own)) { return Some(Fate::NewValue(self.place(i.ev.place.as_ref(), "", at))); }
         if self.next_of(self.point(e.ev)).into_iter().any(|l| self.read_again(v, (l, None))) { return None; }
         if same(&|i| matches!(i.ev.fact, Fact::ScopeEnd { .. }) && i.ev.place.as_ref().is_some_and(|p| p.local == v)).is_some() { return Some(Fate::Scope); }
@@ -1012,7 +1016,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let Some(line) = self.line(*row).filter(|_| *row > from) else { return Lasting::Unsaid };
             let of = |v: &rustc_middle::mir::Local| self.var(*v);
             let until = match one {
-                Some((v, Fate::LastUse { .. })) => Until::LastUse { of: Names::All(vec![of(v)]), line },
+                // (`v.iter()` over several rows: what it gave goes on, v is read above.)
+                Some((v, Fate::LastUse { .. })) if self.read_on(*v, *row) => Until::LastUse { of: Names::All(vec![of(v)]), line },
                 Some((_, Fate::NewValue(p))) => Until::NewValue { of: p.clone(), line },
                 Some((v, Fate::Dropped { old: true, .. })) => Until::NewValue { of: of(v), line },
                 Some((v, Fate::Dropped { .. })) => Until::Dropped { what: of(v), line },
@@ -1454,7 +1459,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             Told::One(Content::Parts(q)) => {
                 let left: Vec<Name> = self.facts.columns.iter().filter(|c| p.contains(&c.place) && c.place.projection.len() == p.projection.len() + 1)
-                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.is_none_or(|st| st.lent.get(&c.name).is_none_or(Vec::is_empty))).map(|c| self.column_as(&c.place, &c.name)).collect();
+                    // (A pattern moves it on another way: rustc can count that here too.)
+                    .filter(|c| !self.events.iter().any(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.row == row && e.ev.place.as_ref().is_some_and(|m| m.contains(&c.place) || c.place.contains(m)) && !self.can_reach(e.ev.occurrence.at, spot.0)))
+                    .filter(|c| !q.iter().any(|(m, _)| m.contains(&c.place) || c.place.contains(m)) && st.is_none_or(|st| st.lent.get(&c.name).is_none_or(Vec::is_empty) && !st.borrowck_maybe.contains(&c.name)) && !self.by_hand(&c.place)).map(|c| self.column_as(&c.place, &c.name)).collect();
                 let rest = (!left.is_empty()).then_some(Claim::StillUsable { what: left });
                 Some(std::iter::once(Claim::PartsMovedOut { parts: self.parts(q, spot.0), whole: x }).chain(rest).collect())
             }
@@ -1556,7 +1563,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // behind which nothing of the borrow is left.
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
-        let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs))?))).collect();
+        let further: Vec<(usize, Location)> = self.points.range(row + 1..end).filter_map(|(r, l)| Some((*r, *l.iter().rev().find(|l| self.slips(here, **l, &backs) && !self.points.range(r + 1..=end).any(|(_, b)| b.contains(l)))?))).collect();
         let over = further.iter().find(|(_, at)| { let next = self.next_of((*at, None)); !next.is_empty() && next.iter().all(|l| !live.iter().any(|i| self.in_force(infos[*i].loan, (*l, None)))) }).map(|r| r.0);
         // On a row of the closure that holds it, the closure's code runs.
         if let [one] = live[..] {
@@ -1567,6 +1574,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let whole = what.iter().any(|w| *w == x) || live.iter().any(|i| lenders[*i].contains(p));
         let reads = strong && !holders.is_empty() && holders.iter().all(|h| self.ty(h).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not())));
         let parts = (!whole).then(|| Names::One(what.clone()));
+        // (rustc doesn't tell the elements of a slice or an array apart.)
+        let parts = parts.map(|n| Names::One(live.iter().zip(n.of()).map(|(i, n)| self.all_elements(&lenders[*i], infos[*i].issue.unwrap_or(spot.0)).unwrap_or_else(|| n.clone())).fold(vec![], |mut v, n| { if !v.contains(&n) { v.push(n); } v })));
         let limits = if strong { Limits::NoUse { what: parts } } else if self.has_cell(p) { Limits::NoMove } else { Limits::Read { what: parts, copy: self.is_copy(p) } };
         let subject = if whole { vec![x.clone()] } else { what };
         let mut names: Vec<Name> = vec![];
@@ -1614,6 +1623,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let last: Vec<Name> = last.filter(|l| l.iter().all(|v| self.exists(*v, spot.0, spot.1.map(|b| b.start_location())))).into_iter().flatten().map(|v| self.var(v)).collect();
         let during = match over.and_then(|r| self.line(r)) { Some(n) => While::Line(n), None => match (ends.len(), ends.first().copied().flatten().and_then(|(r, on)| Some((self.line(r)?, on)))) {
             (1, Some((n, false))) => While::Line(n),
+            // (Read again only on a later pass: this one's borrow ends there.)
+            (1, Some((n, true))) if self.printed.iter().find(|p| *p.1 == n).is_some_and(|p| !self.loop_begins(*p.0)) => While::Line(n),
             (1, Some((n, true))) => While::LoopOn(n),
             _ if matches!(&names[..], [n] if n.text == "the loop") => While::Loop,
             _ if last.is_empty() && dropped.len() == 1 => While::Dropped(self.var(*dropped.first()?)),
@@ -1637,6 +1648,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         kinds.retain(|(l, _)| self.in_force(*l, spot) && self.loan(*l).and_then(|l| self.span(l)).and_then(|s| self.lent(&[s], spot, row)).is_some_and(|t| t.any().into_iter().any(|x| *x)));
         if kinds.iter().any(|k| k.1) { Shows::Lent } else if !kinds.is_empty() || self.ty(p).is_some_and(|t| t.ref_mutability().is_some_and(|m| m.is_not())) { Shows::ReadOnly } else { Shows::All }
     }
+    /// Its value can have been dropped by hand: rustc doesn't know.
+    fn by_hand(&self, p: &PlaceId) -> bool { self.ty(p).and_then(|t| t.ty_adt_def()).is_some_and(|d| d.is_manually_drop()) }
+    /// "any element of v": the place is one element of it.
+    fn all_elements(&self, p: &PlaceId, at: Location) -> Option<Name> {
+        let i = p.projection.iter().position(|s| matches!(s, EndProjection::Index(_) | EndProjection::ConstantIndex { .. } | EndProjection::Subslice { .. }))?;
+        let whole = PlaceId { local: p.local, projection: p.projection[..i].to_vec() };
+        Some(Name::of(p, format!("any element of {}", super::place::name(&self.exact_place(&whole, at)).trim_start_matches('*'))))
+    }
     /// No variable of the source, and not what a closure captured either.
     fn temporary(&self, l: rustc_middle::mir::Local) -> bool {
         !self.facts.bindings.locals.contains_key(&l) && !(self.facts.kind == crate::facts::BodyKind::Closure && l.as_usize() == 1)
@@ -1656,6 +1675,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             return self.line(end).map(|line| vec![Claim::NotInScope { what: x, line }]);
         }
         let spot = spot?;
+        if self.temporary(p.local) && (1..=self.body.arg_count).contains(&p.local.as_usize()) { return Some(vec![Claim::NoName]); }
         if self.temporary(p.local) {
             if self.facts.iterators.iter().any(|i| i.storage == p.local) { return Some(vec![Claim::LoopItems]); }
             if !p.projection.is_empty() || t == "value" { return None; }

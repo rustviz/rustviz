@@ -122,3 +122,21 @@ B-old20	today	1732_choose_id_two_lenders	13-14	a,b	misleading	no-holder	a is mut
 B-old20	today	1732_ref_to_one_of_two_holders	8-13	a,x,y	misleading	no-holder	The checker stops tracking	
 B-old20	today	1782_iflet_brace_own_line	4-6	v	misleading	no-holder	While the immutable borrow of v from L4 lasts	
 B-old20	today	1802_letchain_mut_of_ref_local	4-5	a	misleading	no-holder	a is immutably borrowed	
+C-learner40	trial-r9	lets_chain_two_parameters	3	last	false	which-condition		
+C-learner40	trial-r9	question_then_break_smallest	8	n	false	scope-end-of-a-let-that-never-got-its-value		
+C-learner40	trial-r9	question_then_continue_in_loop	8	cost	false	scope-end-of-a-let-that-never-got-its-value		
+C-learner40	trial-r9	structs_field_borrow_until_break	8	hero	false	until-the-loop		
+C-learner40	trial-r9	closures_boxed_steps	9	steps	misleading	holder-instead-of-the-loop		
+C-learner40	trial-r9	generics_display_question	16	m	misleading	one-element-lent-means-all		
+C-learner40	trial-r9	methods_slice_pattern_param	2	values	misleading	one-element-lent-means-all		
+C-learner40	trial-r9	mem_replace_state	22	post	misleading	one-end-told-on-two-lines		
+C-learner40	trial-r9	option_as_ref_or_title	20	label	misleading	one-end-told-on-two-lines		
+C-learner40	trial-r9	results_order_paid_or_short	17	order	misleading	end-of-one-way-without-condition		
+B-rest29	trial-r9	aggregate_reborrow_1657	4	b	false	until-one-line-early		
+B-rest29	trial-r9	1621_two_phase_reborrow	22	q	false	new-value-used-on-its-line		
+B-rest29	trial-r9	1668_repoint_read_oneline	6	r	false	new-value-used-on-its-line		
+B-rest29	trial-r9	1804_or_pattern_irrefutable_first	3	t	false	still-usable-by-rustc		
+B-rest29	trial-r9	1682_vec_macro_element_move	47	(parameter_1)	false	parameter-without-a-name		
+B-rest29	trial-r9	1692_for_collect_through_shared_ref_b	3	v	false	last-use-on-another-line		
+B-rest29	trial-r9	1595_struct_arm_parts_moved	192	ap	false	state-changes-further-down		
+B-rest29	trial-r9	1714_while_chain_overwrite_order	3	o	misleading	two-loans-as-two-borrows		
