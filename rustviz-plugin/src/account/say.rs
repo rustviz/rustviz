@@ -1626,6 +1626,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                         mine.push(self.root(c));
                     }
                 }
+                // (A loan of this place that none of these accounts for: whoever the
+                // borrow checker says.)
+                for l in live.iter().filter(|l| lenders[**l] == *place) {
+                    if self.loop_has(&[infos[*l].loan], spot) { continue; }
+                    let k = self.named_keepers(infos[*l].loan, spot);
+                    if to.iter().chain(tied).any(|i| k.contains(&holders[*i].local) && mine.contains(&self.root(&holders[*i]))) { continue; }
+                    for v in k { let n = self.var(v); if v != p.local && holders.iter().any(|h| h.local == v) && !mine.contains(&n) { mine.push(n); } }
+                }
                 if mine.is_empty() {
                     for l in live.iter().filter(|l| lenders[**l] == *place) {
                         if self.looped(infos[*l]) { mine.push("the loop".into()); }
@@ -1657,7 +1665,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         let strong = !strong.is_empty();
         // (`v.insert(i, v.len())`: rustc has the borrow, and it counts from the call on.)
-        let reserved = !strong && live.iter().all(|i| use_[*i].kind == LentKind::Reserved || infos[*i].kind == FactBorrowKind::Mut);
+        let reserved = !strong && live.iter().any(|i| use_[*i].kind == LentKind::Reserved);
         let how = if strong || reserved { How::Mutable } else { How::Shared };
         // The rows the line goes on over, on its own way; and the first of them
         // behind which nothing of the borrow is left.
@@ -1718,7 +1726,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                     } }
                 }
                 // (More than one besides only confuses.)
-                if !all.is_empty() { names = all.clone(); if on.len() > 1 { on.clear(); } }
+                if !all.is_empty() { names = all.clone(); if on.len() > 1 { let rows = |o: &(Name, usize, usize)| o.2.min(end) - o.1.min(end); let longest = on.iter().map(rows).max(); on = on.into_iter().filter(|o| Some(rows(o)) == longest).take(1).collect(); } }
                 let more: Vec<Held> = on.iter().filter_map(|(by, from, to)| Some(Held { by: by.clone(),
                     from: if *from == row { None } else { Some(self.line(*from)?) }, to: if *from != row && (*to == end || *to == usize::MAX) { None } else { Some(self.line(*to)?) } })).collect();
                 if more.is_empty() || names.is_empty() || reads { vec![borrowed(Sure::Is, if one { Names::All(names.clone()) } else { Names::One(names.clone()) }, vec![])] }

@@ -304,6 +304,14 @@ impl<'a> Account<'a, '_> {
             });
             if later { best = Some(key); }
         }
+        // (The column's own event on the line's first row, where no point was taken
+        // behind it: a value nobody reads.)
+        if best.as_ref().is_none_or(|b| b.0 < line) {
+            let mine = |e: &&Event<'_>| e.row == line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| column.iter().any(|c| c.contains(p) || p.contains(c)));
+            if let Some(e) = self.events.iter().filter(mine).filter(|e| best.as_ref().is_none_or(|b| self.goes_on(self.cut_point(b.3), e.ev.occurrence.at, &backs)) && ends.iter().any(|to| self.goes_on(self.point(e.ev), *to, &backs))).last() {
+                if leg.is_none() && !ends.is_empty() { best = Some((line, e.ev.occurrence.at, 1, SegmentPoint::After(e.ev.occurrence.at))); }
+            }
+        }
         // (Some samples hold only the columns they were taken for.)
         let sampled = |p: SegmentPoint| self.state_at(p).filter(|s| s.state.contains_key(name));
         let first = rustc_middle::mir::START_BLOCK.start_location();
@@ -339,7 +347,7 @@ impl<'a> Account<'a, '_> {
             self.events.iter().any(|e| e.row == line && matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && { let p = self.point(e.ev); self.before_next_pass(at, p.0) && self.reaches_always(at, &[p]) && self.goes_on(p, behind, &backs) }) };
         let mut sides = if early { vec![far, short] } else { vec![short, far] };
         // (`else` after `a && let Some(x) = b`: from the place on where all the ways into it have met.)
-        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs)) && self.before_next_pass(near.1.map_or(near.0, |b| b.start_location()), *p)) {
+        if let Some(met) = leg.and_then(|l| self.ways_meet(l.branch, l.index)).filter(|p| ends.iter().all(|e| p == e || self.goes_on((*p, None), *e, &backs) || self.goes_on((*e, None), *p, &backs)) && self.before_next_pass(near.1.map_or(near.0, |b| b.start_location()), *p)) {
             let met = (met, None);
             sides.insert(0, met);
             sides.insert(0, self.behind_row(met, line, to, leg, column, &stop));
