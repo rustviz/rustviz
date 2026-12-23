@@ -7,13 +7,15 @@
 //! `place`: an exact place, and the one function that names it.
 //! `points`: what a reference points to, from the MIR.
 //! `ways`: a question about the graph, answered with the paths it holds on.
-//! `say`: the grammar. One sentence form per kind of event or state.
+//! `say`: what there is to say about an event or a state, as claims.
+//! `claim`: a sentence as a value, and the one place that words it.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
+mod claim;
 mod page;
 mod keepers;
 mod paths;

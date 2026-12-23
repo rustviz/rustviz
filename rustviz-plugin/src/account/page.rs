@@ -4,8 +4,9 @@
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
+use super::claim::{print, Claim, Drops, Sentence, Text};
 use super::say::{Rel, Said, When};
-use super::ways::Spot;
+use super::ways::{Case, Spot};
 use crate::facts::{Fact, SegmentPoint};
 use std::fmt::Write;
 
@@ -25,13 +26,10 @@ fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
     }
 }
 
-/// A text's sentences, without their full stops. (`?` belongs to the code.)
-fn split(s: &str) -> Vec<&str> { s.trim_end_matches('.').split(". ").collect() }
-
 impl Account<'_, '_> {
-    /// Several events' sentences in the order of the graph: what holds on
-    /// more ways once, one heading for what shares it.
-    fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize) -> String {
+    /// What several events say, in the order of the graph: what holds on
+    /// more ways once, each with the ways it holds on.
+    fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize) -> Text {
         let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
         for (e, s) in items {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
@@ -51,40 +49,23 @@ impl Account<'_, '_> {
                 }
             }
             // Loans that end for one reason end in one sentence.
-            if let Said::End { because, kind, of, still, when } = &s {
-                if let Some((h, Said::End { because: b, kind: k, of: o, still: t, when: u })) = told.last_mut() {
-                    if *h == head && b == because && k == kind && u == when { o.extend(of.clone()); t.push_str(still); continue; }
+            if let Said::End { why, how, of, still, when } = &s {
+                if let Some((h, Said::End { why: b, how: k, of: o, still: t, when: u })) = told.last_mut() {
+                    if *h == head && b == why && k == how && u == when { o.extend(of.clone()); t.extend(still.clone()); continue; }
                 }
             }
             told.push((head, s));
         }
-        let mut out = String::new();
-        let mut now = String::new();
-        // Our own words change their case; code keeps its own.
-        let own = |s: &str| ["The ", "This ", "It ", "Nothing ", "If ", "What ", "You ", "Rust ", "Its ", "On ", "An element ", "A slice ", "A temporary ", "One of ", "Indexing ", "Only ", "A value "].iter().any(|w| s.starts_with(w));
-        let low = |s: &str| if own(s) { format!("{}{}", s[..1].to_lowercase(), &s[1..]) } else { s.to_owned() };
-        for (head, s) in told {
-            let s = s.text();
-            if head.is_empty() {
-                if !out.is_empty() { out.push(' '); }
-                if now.is_empty() { out.push_str(&s); } else { out.push_str("Either way, "); out.push_str(&low(&s)); }
-                now = head;
-                continue;
-            }
-            // All that depends on the test is one sentence with it.
-            let s = split(&s).iter().map(|x| low(x)).collect::<Vec<_>>().join("; ");
-            if head == now && out.ends_with('.') { out.pop(); out.push_str("; "); out.push_str(&s); }
-            else { if !out.is_empty() { out.push(' '); } out.push_str(&head); out.push_str(&s); }
-            out.push('.');
-            now = head;
-        }
+        let mut out: Text = told.into_iter().flat_map(|(head, s)| {
+            let when = (!head.is_empty()).then_some(Case(head));
+            s.claims().into_iter().map(move |claim| Sentence { when: when.clone(), claim })
+        }).collect();
         // Two fields leave together: what that means for the whole, once.
-        if let Some(i) = out.rfind(" You can’t use ") {
-            let tail = out[i..].split_inclusive(". ").next().unwrap_or("").trim_end().to_owned();
-            if tail.ends_with(" as a whole after this.") && out.matches(tail.as_str()).count() > 1 {
-                let keep = out.rfind(tail.as_str()).unwrap_or(0);
-                out = format!("{}{}", out[..keep].replace(tail.as_str(), ""), &out[keep..]);
-            }
+        let after = |s: &Sentence| s.when.is_none() && matches!(s.claim, Claim::CantUseAfter { .. });
+        if let Some(last) = out.iter().rposition(after).filter(|i| matches!(out[*i].claim, Claim::CantUseAfter { whole: true, .. })) {
+            let one = out[last].clone();
+            let mut n = 0;
+            out.retain(|s| { n += 1; n > last || *s != one });
         }
         out
     }
@@ -131,16 +112,16 @@ impl Account<'_, '_> {
 
 impl Account<'_, '_> {
     /// A field whose value is ready before its struct is.
-    fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<String> {
+    fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
-        Some(format!("{} gets its value when {} is complete, on L{}.", self.shown(&c.name), self.shown(c.name.split('.').next()?), self.line(whole.row)?))
+        Some(Claim::Completed { what: self.column_as(&c.place, &c.name), whole: self.column_as(&PlaceId::local(c.place.local), c.name.split('.').next()?), line: self.line(whole.row)? })
     }
     /// A call's result that waits for the value it becomes a part of.
-    fn prepared(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> Option<String> {
+    fn prepared(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> Option<Text> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         let from = self.events.iter().filter(|e| e.row == line).map(|e| e.ev.occurrence.at).next().or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
             .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
-        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, Said::Plain(self.delivered(f, c, line)))], line)).filter(|t| !t.is_empty())
+        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, self.delivered(f, c, line).into())], line)).filter(|t| !t.is_empty())
     }
 }
 
@@ -343,8 +324,8 @@ fn today(svg: &str) -> Vec<(String, String, String)> {
 impl Account<'_, '_> {
     /// A dot: what happens to its column on its row. An event that several
     /// dots could tell is told once, by the one that stands for it.
-    fn dot(&self, marks: &[Mark], n: usize, column: &Column, line: usize) -> String {
-        if self.facts.dead_lines.contains(&line) { return "This line never runs.".into(); }
+    fn dot(&self, marks: &[Mark], n: usize, column: &Column, line: usize) -> Text {
+        if self.facts.dead_lines.contains(&line) { return vec![Claim::NeverRuns.into()]; }
         let (m, places) = (&marks[n], &column.places[..]);
         let label = self.told(column);
         let names = |i: usize, e: &Event<'_>, loose: bool| marks[i].events.iter().any(|t| matches(e, t, loose));
@@ -360,68 +341,70 @@ impl Account<'_, '_> {
         let text = self.tell(items, line);
         let is_argument = |p: &PlaceId| (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
         if let Some(p) = places.first().filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
-            let first = self.parameter(p, label);
-            return if text.is_empty() { first } else { format!("{first} {text}") };
+            return self.parameter(p, label).into_iter().map(Sentence::from).chain(text).collect();
         }
         if !text.is_empty() { return text; }
         if m.without.contains(&Without::FieldReady) {
-            if let Some(w) = self.facts.columns.iter().find(|c| c.name == label).and_then(|c| self.completed(c, line)) { return w; }
+            if let Some(w) = self.facts.columns.iter().find(|c| c.name == label).and_then(|c| self.completed(c, line)) { return vec![w.into()]; }
         }
         // A parameter without a destructor has no event of its own at the end.
         if m.without.contains(&Without::ScopeEnds) && matches!(places, [p] if is_argument(p)) {
-            return format!("{} goes out of scope.", self.shown(label));
+            return vec![Claim::OutOfScope { what: self.column_as(&places[0], label), drops: Drops::Nothing }.into()];
         }
         text
     }
 
     /// A piece of a line: what can be done with the value along it.
-    fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> String {
-        if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return w; } }
-        let Some(p) = self.on_the_line(&column.places, line) else { return String::new() };
+    fn stretch(&self, m: &Mark, column: &Column, line: usize, end: usize) -> Text {
+        let text = |claims: Option<Vec<Claim>>| claims.into_iter().flatten().map(Sentence::from).collect::<Text>();
+        if m.state.is_some_and(|s| s.waits) { if let Some(w) = self.waiting(m, line, end) { return vec![w.into()]; } }
+        let Some(p) = self.on_the_line(&column.places, line) else { return vec![] };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
         let (at, state) = self.along(m, line, end, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
-        if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return "This line never runs.".into(); }
+        if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }
         let name = known.map_or(self.told(column), |c| c.name.as_str());
-        let text = self.state(state, p, name, line, at, end).unwrap_or_default();
-        if text.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
-        if text.is_empty() && m.kind == MarkKind::Bracket { return self.plainly(p).unwrap_or_default(); }
+        let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
+        if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.
-        if m.kind == MarkKind::Bracket && end > line + 1 && !text.is_empty() {
+        if m.kind == MarkKind::Bracket && end > line + 1 && !claims.is_empty() {
             let same = self.points.range(line + 1..end).all(|(r, l)| {
                 let Some(at) = l.last().and_then(|l| self.next_of((*l, None)).first().copied()) else { return true };
-                self.state(state, p, name, *r, Some((at, None)), end).is_none_or(|t| t == text)
+                self.state(state, p, name, *r, Some((at, None)), end).is_none_or(|t| t == claims)
             });
-            if !same { return self.plainly(p).unwrap_or_default(); }
+            if !same { return text(self.plainly(p)); }
         }
         // Further down the same line a part of the value can point elsewhere.
-        if m.kind != MarkKind::Bracket && !text.is_empty() && !text.contains(" borrowed ") {
-            let mut last = text.clone();
-            let mut all = text;
-            for (r, l) in self.points.range(line + 1..end) {
-                // (Only on the line's own way.)
-                let Some(at) = l.last().filter(|l| at.is_some_and(|s| self.reaches_always(s.1.map_or(s.0, |b| b.start_location()), &[(**l, None)]))).and_then(|l| self.next_of((*l, None)).first().copied()) else { continue };
-                let Some(t) = self.state(state, p, name, *r, Some((at, None)), end).filter(|t| *t != last && (t.contains(" that ") && last.contains(" that ")) && !t.contains(" borrowed ") && !t.contains("isn’t used")) else { continue };
-                if let Some(n) = self.line(*r) { all.push_str(&format!(" From L{n} on: {t}")); last = t; }
-            }
-            return all;
+        let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::HoldsBorrowing { .. }));
+        let mut last = claims.clone();
+        let mut out = text(Some(claims));
+        if m.kind == MarkKind::Bracket || !points(&last) { return out; }
+        for (r, l) in self.points.range(line + 1..end) {
+            // (Only on the line's own way.)
+            let Some(at) = l.last().filter(|l| at.is_some_and(|s| self.reaches_always(s.1.map_or(s.0, |b| b.start_location()), &[(**l, None)]))).and_then(|l| self.next_of((*l, None)).first().copied()) else { continue };
+            let Some(t) = self.state(state, p, name, *r, Some((at, None)), end).filter(|t| *t != last && points(t)) else { continue };
+            let Some(n) = self.line(*r) else { continue };
+            // ("From L7 on" stands before the first of them.)
+            out.extend(t.iter().cloned().enumerate().map(|(i, c)| if i == 0 { Claim::FromLine { line: n, claim: Box::new(c) } } else { c }.into()));
+            last = t;
         }
-        text
+        out
     }
 
     /// A line that goes on beside another arm's code: which rows it skips.
-    fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<String> {
+    fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<Claim> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
         let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
         let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
-        Some(if a == b { format!("This path skips L{a}.") } else { format!("This path skips L{a} to L{b}.") })
+        Some(Claim::Skips { from: a, to: b })
     }
 
     /// An arrow or a call: the events it stands for.
-    fn arrow(&self, m: &Mark, line: usize) -> String {
+    fn arrow(&self, m: &Mark, line: usize) -> Text {
         let label = match &m.on {
             Some(End::Column(c)) => c.label.as_str(),
             Some(End::Function(f)) => f.as_str(),
@@ -445,7 +428,7 @@ impl Account<'_, '_> {
                 _ => return None,
             };
             let c = self.facts.column(&p).map_or(label, |c| c.name.as_str());
-            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_on(e, *loan, line).map(Said::Plain); }
+            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_on(e, *loan, line).map(Said::Claims); }
             self.event(e, &[p], c, Rel::Is)
         };
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
@@ -457,12 +440,13 @@ impl Account<'_, '_> {
                 use rustc_middle::mir::{TerminatorKind, RETURN_PLACE};
                 let whole = self.body.basic_blocks.iter().any(|b| matches!(&b.terminator().kind, TerminatorKind::Call { destination, func, .. }
                     if destination.local == RETURN_PLACE && func.const_fn_def().is_some_and(|(d, _)| self.tcx.item_name(d).as_str() == label.rsplit("::").next().unwrap_or(label))));
-                return if whole { format!("The caller gets what {label} returns.") } else { format!("What {label} returns goes into the value that the caller gets.") };
+                let of = label.to_owned();
+                return vec![if whole { Claim::CallerGetsResult { of } } else { Claim::ResultGoesOn { of } }.into()];
             }
-            if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return format!("What {label} returns is a temporary value."); }
+            if m.to.as_ref().and_then(End::column).is_some_and(|c| c.label.starts_with("(temporary")) { return vec![Claim::ResultIsTemporary { of: label.to_owned() }.into()]; }
         }
         let Some(c) = m.to.as_ref().and_then(End::column).and_then(|to| self.facts.columns.iter().find(|c| to.places.contains(&c.place))) else { return text };
-        if m.on == Some(End::Caller) { return self.parameter(&c.place, &c.name); }
+        if m.on == Some(End::Caller) { return self.parameter(&c.place, &c.name).into_iter().map(Sentence::from).collect(); }
         // A result that arrives through a hidden step.
         let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
             && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
@@ -481,9 +465,9 @@ impl Account<'_, '_> {
 }
 
 /// A static has no owner and no end of its own.
-fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> String {
+fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
     let own = tcx.hir_crate_items(()).foreign_items().any(|i| tcx.item_name(i.owner_id).as_str() == name && matches!(tcx.def_kind(i.owner_id), rustc_hir::def::DefKind::Static { .. }));
-    if own { format!("{name} is a static from outside this program, so reading it needs unsafe.") } else { format!("{name} is a static. It lives as long as the program.") }
+    vec![Claim::Static { name: name.to_owned(), outside: own }.into()]
 }
 
 /// Two states a line shows are the same as far as both drawings tell them
@@ -505,6 +489,8 @@ fn without_state(id: &str) -> String {
 pub(crate) struct Texts {
     /// `of[n]` belongs to `marks.list[n]`. Empty: there is nothing to say.
     pub of: Vec<String>,
+    /// The same as values, before a word of it was written.
+    pub claims: Vec<Text>,
     /// For the measurement: marks without a function, statements left out
     /// because their path has no short name, marks with too many paths.
     pub unlinked: usize,
@@ -526,7 +512,7 @@ pub(crate) fn texts<'tcx>(
         accounts.insert(id.index.as_u32(), Account::new(tcx, raw, f, printed.clone()));
     }
     let (mut unlinked, mut too_many) = (0, 0);
-    let mut texts = vec![String::new(); marks.list.len()];
+    let mut texts: Vec<Text> = vec![vec![]; marks.list.len()];
     for (n, m) in marks.list.iter().enumerate() {
         if let Some(End::Static(name)) = &m.on { texts[n] = of_a_static(tcx, name); continue; }
         if !matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Function) { continue; }
@@ -541,12 +527,11 @@ pub(crate) fn texts<'tcx>(
             (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
             (MarkKind::Line { .. } | MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
             (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
-            _ => String::new(),
+            _ => vec![],
         };
-        texts[n] = crate::expr_visitor_utils::display_text(&texts[n]);
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
-    Texts { of: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
+    Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
 /// Writes both texts of each element into the file `RV3_ACCOUNT_OUT`.
@@ -558,7 +543,7 @@ pub(crate) fn write<'tcx>(
 ) {
     let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
     path.push(suffix);
-    let Texts { of: texts, unlinked, unnamed, too_many } = texts(tcx, marks, bodies, facts, rows);
+    let Texts { of: texts, claims, unlinked, unnamed, too_many } = texts(tcx, marks, bodies, facts, rows);
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
@@ -579,6 +564,8 @@ pub(crate) fn write<'tcx>(
         let mark = mine.get(id.as_str()).copied().or_else(|| renamed(id));
         if mark.is_none() { missing.push(id.as_str()); }
         let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
+        // (For whoever checks what is said, not how.)
+        if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "claims: {}", serde_json::to_string(c).unwrap_or_default()); }
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
     // (Drawn by today's text stage, not by the drawing.)
