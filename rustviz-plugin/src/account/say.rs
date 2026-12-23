@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 /// What is known of a piece of a line: what its mark says (its state's edge,
 /// loans and reasons), and the facts' own sample there.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Seen<'a> { pub state: Option<&'a State>, pub why: Option<&'a crate::facts::marks::Why>, pub shows: Option<Shows> }
+pub(super) struct Seen<'a> { pub state: Option<&'a State>, pub because: Option<&'a [crate::facts::marks::Because]>, pub shows: Option<Shows> }
 
 /// What one event has to say. Loan ends stay in parts until the text is put
 /// together: several with one cause are one sentence.
@@ -572,9 +572,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The function's name, if the source shows it at this call.
     fn called<'n>(&self, name: &'n str, at: Location) -> Option<&'n str> {
+        use rustc_middle::mir::{CallSource, TerminatorKind};
+        // (rustc knows a written call from an operator's.)
+        if self.body.stmt_at(at).right().is_some_and(|t| matches!(&t.kind, TerminatorKind::Call { call_source, .. } if *call_source != CallSource::Normal)) { return None; }
         let span = self.body.source_info(at).span.source_callsite();
         let text = self.tcx.sess.source_map().span_to_snippet(span).unwrap_or_default();
-        text.contains(name).then_some(name)
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        text.match_indices(name).any(|(i, _)| !word(text[..i].chars().next_back()) && !word(text[i + name.len()..].chars().next())).then_some(name)
     }
     /// On every way here the place got a variant without fields last (`None`):
     /// written, or left by `take` or `replace`.
@@ -1471,7 +1475,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             },
             (None, Some(h)) => {
                 let closure = matches!(e.ev.dest, Some(FactDest::ClosurePlace(_)));
-                let who = Name { text: h.to_string(), place: h.of().first().filter(|_| h.of().len() == 1).and_then(|n| n.place.clone()) };
+                let who = Name { text: crate::expr_visitor_utils::display_text(&h.to_string()), place: h.of().first().filter(|_| h.of().len() == 1).and_then(|n| n.place.clone()) };
                 let (until, more) = lasts();
                 with(made(if closure { By::Closure(who) } else { By::Holder(who) }, until.map_or(Then::Made, Then::Lasts)), more)
             }
@@ -1783,8 +1787,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let x = Name::of(p, self.told_as(p.local, col));
         // (Without a sample here: every loan that restricts it somewhere. Which
         // of them are there, the paths say.)
-        let mut lent: Vec<(usize, LentKind)> = match (seen.why, st.filter(|st| st.state.contains_key(col))) {
-            (Some(w), _) => w.loans.iter().map(|l| (l.loan, if l.reserved { LentKind::Reserved } else if l.exclusive { LentKind::Mut } else { LentKind::Shared })).collect(),
+        let mut lent: Vec<(usize, LentKind)> = match (seen.because, st.filter(|st| st.state.contains_key(col))) {
+            (Some(b), _) => b.iter().map(|l| (l.loan, match (l.mutable, seen.shows) { (true, Some(Shows::ReadOnly)) => LentKind::Reserved, (true, _) => LentKind::Mut, _ => LentKind::Shared })).collect(),
             (_, Some(st)) => st.lent.get(col).into_iter().flatten().map(|l| (l.loan, l.kind)).collect(),
             _ => self.facts.rows.iter().map(|r| &r.after).chain(self.facts.row_plan_points.values()).chain(self.facts.segment_points.values()).flat_map(|s| s.lent.get(col).into_iter().flatten()).filter(|l| l.kind != LentKind::Reserved).map(|l| (l.loan, l.kind)).collect(),
         };
@@ -1800,7 +1804,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let holders: Vec<PlaceId> = self.holders_of(&ids, p.local, spot).into_iter().filter(|h| self.let_ends(h.local).is_none_or(|r| r <= row)).collect();
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT borrowed {col} {row} at {spot:?} loans {ids:?} keepers {:?} holders {holders:?}", ids.iter().map(|l| (self.named_keepers(*l, spot), self.keepers(*l, spot, true))).collect::<Vec<_>>()); }
         // (The mark has only those that are there.)
-        use_.retain(|l| seen.why.is_some() || self.in_force(l.0, spot));
+        use_.retain(|l| seen.because.is_some() || self.in_force(l.0, spot));
         if use_.is_empty() { return Some(None); }
         use_.retain(|l| self.loan(l.0).is_some_and(|i| self.span(i).is_some() && i.lender_place.is_some()));
         let infos: Vec<&LoanInfo> = use_.iter().filter_map(|l| self.loan(l.0)).collect();
@@ -1811,14 +1815,16 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if there.is_empty() {
             // (The mark says that it is lent. Who has it, rustc's liveness says; a
             // closure whose code stands beside the line says it itself.)
-            if seen.why.is_none() { return Some(None); }
+            if seen.because.is_none() { return Some(None); }
             let strong = !strong.is_empty();
             let how = if strong { How::Mutable } else { How::Shared };
             let mut what: Vec<Name> = vec![];
             for (i, l) in infos.iter().zip(&lenders) { let n = if l.contains(p) { x.clone() } else { self.place(i.lender_place.as_ref(), &i.lender, i.issue.unwrap_or(spot.0)) }; if !what.contains(&n) { what.push(n); } }
             if what.is_empty() { what.push(x.clone()); }
-            if infos.iter().any(|i| self.captured_in(i).is_some_and(|(from, to)| from <= row && row < to)) { return Some(Some(vec![Claim::ClosureBorrows { what: what[0].clone(), how }])); }
-            let mut by: Vec<Name> = holders.iter().map(|h| self.root(h)).collect();
+            if infos.iter().any(|i| self.captured_in(i).is_some_and(|(from, to)| from <= row && row < to)) { return Some(Some(what.into_iter().map(|what| Claim::ClosureBorrows { what, how }).collect())); }
+            // (Who got the reference, the mark says.)
+            let mut by: Vec<Name> = vec![];
+            for h in seen.because.into_iter().flatten().flat_map(|b| &b.holders).chain(&holders) { let n = self.root(h); if h.local != p.local && !by.contains(&n) { by.push(n); } }
             if self.loop_has(&ids, spot) { by.push("the loop".into()); }
             let parts = (!what.contains(&x)).then(|| Names::One(what.clone()));
             let limits = if strong { Limits::NoUse { what: parts } } else if self.has_cell(p) { Limits::NoMove } else { Limits::Read { what: parts, copy: self.is_copy(p) } };

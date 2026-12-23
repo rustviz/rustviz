@@ -270,6 +270,12 @@ impl<'a> Account<'a, '_> {
         }
         None
     }
+    /// Of the edges a piece starts with, the one the others lead to: paths that
+    /// meet on its first row have met there.
+    fn last_of(&self, from: &[Cut]) -> Option<SegmentPoint> {
+        let ends = |c: &Cut| match c.at { SegmentPoint::Edge { from, to } => (from, self.edge(from, to)), SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, (l, None)) };
+        from.iter().max_by_key(|b| from.iter().filter(|a| a.at != b.at && { let (at, (_, spot)) = (ends(b).0, ends(a)); self.before_next_pass(spot.1.map_or(spot.0, |b| b.start_location()), at) }).count()).map(|c| c.at)
+    }
     /// Where a piece of a line is asked: on the edge its state was read on, and
     /// from there to the end of what its first row still does. Nothing on the
     /// way touches the column (else the piece would end there), and where the
@@ -307,11 +313,12 @@ impl<'a> Account<'a, '_> {
     /// is not below the line's first row.
     fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         // (One answer: the edge the drawing read the line's state on.)
-        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT why {name} {line}-{to} at {:?} from {:?} on {:?} to {:?} loans {:?} barred {:?} parts {:?}", m.why.as_ref().map(|w| w.at), m.path.from, m.path.on, m.path.to, m.why.as_ref().map(|w| &w.loans), m.why.as_ref().map(|w| &w.barred), m.why.as_ref().map(|w| &w.parts)); }
-        if std::env::var_os("RV3_ONE").is_some() { if let Some(at) = m.why.as_ref().and_then(|w| w.at) {
-            let state = self.state_at(at).filter(|s| s.state.contains_key(name));
-            return (Some(self.where_drawn(at, line, column)), state);
-        } }
+        if std::env::var_os("RV3_ONE").is_some() && m.asked.is_some() {
+            if let Some(at) = self.last_of(&m.path.from).or(m.asked.as_ref().map(|a| a.at)) {
+                let state = self.state_at(at).filter(|s| s.state.contains_key(name));
+                return (Some(self.where_drawn(at, line, column)), state);
+            }
+        }
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
         // (Of a line along one way: a point from which its end can come only on
         // the next pass of a loop is on another way. A lane's points lie on its
@@ -506,12 +513,17 @@ impl Account<'_, '_> {
         if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
-        let one = std::env::var_os("RV3_ONE").is_some();
-        let state = super::say::Seen { state, why: m.why.as_ref().filter(|_| one), shows: m.state.map(|s| s.shows).filter(|_| one && m.why.is_some()) };
+        let one = std::env::var_os("RV3_ONE").is_some() && m.asked.is_some();
+        // (A column can stand for several variables of one name: the mark says which.)
+        let p = m.asked.as_ref().filter(|_| one).map_or(p, |a| &a.place);
+        let state = super::say::Seen { state, because: one.then_some(&m.because[..]), shows: m.state.map(|s| s.shows).filter(|_| one) };
+        if std::env::var_os("RV3_ACCOUNT_WHO").is_some() && !m.because.is_empty() {
+            eprintln!("WHO\t{}\t{line}-{end}\t{:?}\t{}", self.told(column), m.state.map(|s| s.shows), m.because.iter().flat_map(|b| &b.holders).map(|h| self.column_as(h, self.column_name(h.local).unwrap_or("?")).text).collect::<Vec<_>>().join("|"));
+        }
         // (rustc refuses any use of it, though the value is there: the mark says why.)
         match state.shows {
             Some(Shows::CountedGone) => return vec![Claim::DeadCodeCounts { what: self.column_as(p, known.map_or(self.told(column), |c| c.name.as_str())) }.into()],
-            Some(Shows::Refused) => if let Some(c) = state.why.and_then(|w| self.broken_by(w, p, known.map_or(self.told(column), |c| c.name.as_str()), line)) { return vec![c.into()]; },
+            Some(Shows::Refused) => if let Some(c) = state.because.and_then(|b| self.broken_by(b, p, known.map_or(self.told(column), |c| c.name.as_str()), line)) { return vec![c.into()]; },
             _ => {}
         }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }

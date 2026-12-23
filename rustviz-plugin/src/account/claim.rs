@@ -25,7 +25,16 @@ impl Name {
 }
 impl From<String> for Name { fn from(text: String) -> Self { Name { text, place: None } } }
 impl From<&str> for Name { fn from(text: &str) -> Self { Name { text: text.to_owned(), place: None } } }
-impl std::fmt::Display for Name { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.text) } }
+thread_local! { static WORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// (While a sentence is put into words, a name from the code carries a mark that `display_text` takes away: so a
+/// variable called `what` isn't taken for a word of ours, see `up`.)
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = self.place.is_some() && self.text.split_once(' ').is_none_or(|(_, rest)| rest.starts_with("from L"));
+        if code && WORDING.get() { write!(f, "{}", crate::expr_visitor_utils::SCOPE_MARK)?; }
+        f.write_str(&self.text)
+    }
+}
 impl std::ops::Deref for Name { type Target = str; fn deref(&self) -> &str { &self.text } }
 // (Two names are the same if a reader can't tell them apart.)
 impl PartialEq for Name { fn eq(&self, other: &Self) -> bool { self.text == other.text } }
@@ -439,7 +448,8 @@ impl Claim {
     /// The sentence as it explains, without its full stop.
     #[deny(unused_variables)]
     pub fn long(&self) -> String {
-        up(match self {
+        let outer = WORDING.replace(true);
+        let said = up(match self {
             Claim::Moves { what, to } => match to {
                 To::Place(t) => format!("{what} moves to {t}"),
                 To::Call(f) => format!("{what} moves into {f}"),
@@ -729,7 +739,9 @@ impl Claim {
             Claim::Static { name, outside: false } => format!("{name} is a static. It lives as long as the program"),
             Claim::WayNeverRuns => "This way never runs".into(),
             Claim::NeverRuns => "This line never runs".into(),
-        })
+        });
+        WORDING.set(outer);
+        said
     }
 }
 

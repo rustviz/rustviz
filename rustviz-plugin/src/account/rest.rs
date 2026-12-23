@@ -200,6 +200,7 @@ impl Account<'_, '_> {
         Some(vec![match does {
             Next::Borrowed { mutably } => Claim::BorrowMade { by: By::ThisLine, what, how: if mutably { How::Mutable } else { How::Shared }, then: Then::Made },
             Next::Read => Claim::Reads { what, only: false, also: false },
+            Next::Gets if matches!(e.ev.fact, Fact::Init { reassign: false, .. }) => Claim::HoldsNow { what, owns: self.needs_drop(place), noun: self.noun(place).filter(|n| n != "value") },
             Next::Gets => Claim::Changes { what, needs_mut: None },
             does => Claim::Next { what, does, line: None, sure: true },
         }])
