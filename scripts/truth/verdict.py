@@ -1087,18 +1087,25 @@ class Judge:
     def both(self, c, body, line, a):
         """"Either way, x …": also on each side of the condition named before."""
         if c.form in ("oldmaybe", "leftmaybe", "stillmaybe", "mayhave", "maybe"): return a      # ("If it still had …": left open by the words themselves)
+        # (Two tests the words fit: the one that bears the sentence out is meant.)
+        no = None
         for w in fork.ways(self.p, body, c.either, line):
-            u = fork.unfold(self.p, body, w)
-            for side, word in ((w.with_, "with"), (w.without, "without")):
-                b = side and self.event(c.bare(), fork.view(u, side), line)
-                if b and b.v == NO and c.form == "now" and len(names(c.k.get("of"))) > 1:
-                    # ("Either way, a points to s1 or s2": on each side to one of them.)
-                    each = [self.event(c.bare(of=x), fork.view(u, side), line) for x in names(c.k["of"])]
-                    b = next((e for e in each if e.v == OK), None) or next((e for e in each if e.v == OPEN), None) or b
-                if b and b.v == NO and c.form == "ended" and b.cause == "until": continue      # (over already on this side: "not borrowed any more" is true there)
-                if b and b.v != NO and "no way passes" in b.why and in_row(self.p.src, w, line): return Answer(OPEN, f"both sides stand on this row: {b.why}")
-                if b and (b.v == NO or "no way passes" in b.why): return Answer(NO, f"not {word} the condition: {b.why}", cause="condition")
-        return a
+            b = self.on_both(c, body, line, w)
+            if b is None: return a
+            no = no or b
+        return no or a
+
+    def on_both(self, c, body, line, w):
+        """The answer that speaks against one of this test's two sides, or None."""
+        u = fork.unfold(self.p, body, w)
+        for side, word in ((w.with_, "with"), (w.without, "without")):
+            b = side and self.event(c.bare(), fork.view(u, side), line)
+            if b and b.v == NO and c.form == "now" and len(names(c.k.get("of"))) > 1:
+                # ("Either way, a points to s1 or s2": on each side to one of them.)
+                each = [self.event(c.bare(of=x), fork.view(u, side), line) for x in names(c.k["of"])]
+                b = next((e for e in each if e.v == OK), None) or next((e for e in each if e.v == OPEN), None) or b
+            if b and b.v == NO and c.form == "ended" and b.cause == "until": continue      # (over already on this side: "not borrowed any more" is true there)
+            if b and (b.v == NO or "no way passes" in b.why): return Answer(NO, f"not {word} the condition: {b.why}", cause="condition")
 
     @staticmethod
     def only(parts):
