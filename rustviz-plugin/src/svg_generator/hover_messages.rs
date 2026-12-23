@@ -2166,11 +2166,6 @@ pub fn approx_note_async_fn(fn_name: &str) -> String {
     )
 }
 
-/// Whether `name` is a temporary's column label (`temporary_label`).
-pub fn is_temporary_name(name: &str) -> bool {
-    name == "(temporary)" || (name.starts_with("(temporary ") && name.ends_with(')'))
-}
-
 /// Present an exact call-result place. Names and offsets come from typed MIR
 /// projections, never from the destination's name or an `inside` string.
 pub(crate) fn projected_call_result(

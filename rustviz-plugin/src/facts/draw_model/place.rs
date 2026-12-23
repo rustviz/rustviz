@@ -1734,7 +1734,6 @@ fn build_cells_and_plan_branches(
                 // failure included; the join is on the arm's own leg.)
                 let entry_samples: Vec<_> = samples.iter().filter(|s| matches!(s.boundary, LegBoundary::ArmEntry(a)
                         if branch_key(a.branch) == *key && a.index == arm.index)).collect();
-                let entry_points: Vec<SegmentPoint> = entry_samples.iter().map(|s| s.output).collect();
                 let entering: Vec<Permission> = entry_samples.into_iter()
                     .filter_map(|s| table.row_plan_cell(function, column, s.output).map(|c| Drawn::of(c.cell).permission())).collect();
                 let own_leg = arm.legs.iter().filter(|l| leg_arm_list(l).last() == Some(&(key.clone(), arm.index)) && lane_points.contains_key(*l))
@@ -1790,7 +1789,7 @@ fn build_cells_and_plan_branches(
                     let (moved, unassigned) = (entering.iter().any(|p| p.init == Init::Moved), entering.iter().any(|p| p.init == Init::Unassigned));
                     let merge_cause = EmptyCause::single(moved, unassigned);
                     boundaries.push(ModelBoundary { row: first, leg: leg.clone(), structure: "join", changed: true, merge: true, entry: true, imaginary,
-                        entering: if imaginary { Vec::new() } else { entry_points.clone() }, merge_cause, sites: vec![site], ..Default::default() });
+                         merge_cause, sites: vec![site], ..Default::default() });
                 }
             }
         }
@@ -2347,7 +2346,7 @@ fn synthesize_lane_boundaries(
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
             if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
-            boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope,  sites: vec![site], ..Default::default() });
+            boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp),   sites: vec![site], ..Default::default() });
         }
     }
     if debug().seam_census {
@@ -2535,7 +2534,7 @@ fn trim_loop_exit_lanes_and_finalize(
         } }
     }
     let plan = PlacePlan { branches: plan_branches, cover, lanes };
-    PlaceModel { name: name.to_owned(), place_ix,  local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells,  cell_before, legs,    borrow_receipts, boundaries,     live, carried,  plan,
+    PlaceModel { name: name.to_owned(), place_ix,  local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after,   cell_before, legs,    borrow_receipts, boundaries,     live, carried,  plan,
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences,  
         alternative_stores: BTreeSet::new(),  left_arms: BTreeSet::new() }
 

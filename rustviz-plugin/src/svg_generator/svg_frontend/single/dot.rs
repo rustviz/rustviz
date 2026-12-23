@@ -19,6 +19,3 @@ impl LineMeta {
     }
 }
 
-impl<'a> Ctx<'a> {
-
-}

@@ -221,14 +221,6 @@ fn ty_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> boo
     tcx.type_is_copy_modulo_regions(env, ty)
 }
 
-fn ty_is_manually_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    matches!(ty.kind(), TyKind::Adt(def, _) if tcx.is_lang_item(def.did(), hir::LangItem::ManuallyDrop))
-}
-
-fn ty_is_maybe_uninit<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    matches!(ty.kind(), TyKind::Adt(def, _) if tcx.is_lang_item(def.did(), hir::LangItem::MaybeUninit))
-}
-
 fn ty_union_info<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> (bool, bool) {
     match ty.kind() {
         TyKind::Adt(def, _) if def.is_union() => (true, def.has_dtor(tcx)),
@@ -1017,10 +1009,10 @@ fn register_local_column<'tcx>(
             is_plain_value: parent_plain,
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: parent_im,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_union,
-            union_drop,
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
+            
+            
+            
+            
             
             
             
@@ -1044,10 +1036,10 @@ fn register_local_column<'tcx>(
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut,
             is_closure,
-            is_union,
-            union_drop,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
+            
+            
+            
+            
             
             
             
@@ -1276,10 +1268,10 @@ fn register_member_columns<'tcx>(
                 is_plain_value: field_plain,
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: field_im,
-                is_manually_drop: ty_is_manually_drop(tcx, field_ty),
-                is_union,
-                union_drop,
-                is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
+                
+                
+                
+                
                 
                 
                 
@@ -1378,10 +1370,10 @@ fn register_temp_member_columns<'tcx>(
                 is_plain_value: ty_is_plain(tcx, field_ty, owner_id),
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty),
-                is_manually_drop: ty_is_manually_drop(tcx, field_ty),
-                is_union,
-                union_drop,
-                is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
+                
+                
+                
+                
                 
                 
                 
@@ -1464,10 +1456,10 @@ fn register_temp_column<'tcx>(
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_union,
-            union_drop,
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
+            
+            
+            
+            
             
             
             
@@ -1486,10 +1478,10 @@ fn register_temp_column<'tcx>(
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
             is_closure: matches!(ty.kind(), TyKind::Closure(..)),
-            is_union,
-            union_drop,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
+            
+            
+            
+            
             
             
             

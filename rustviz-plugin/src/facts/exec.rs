@@ -80,10 +80,6 @@ impl From<SegmentPoint> for ExecPos {
 pub(crate) struct NaturalLoop {
     pub head: BasicBlock,
     pub blocks: BTreeSet<BasicBlock>,
-    /// Every MIR location inside the loop's span reachable from `head`
-    /// without leaving the loop (including statements in blocks that also
-    /// contain an exit terminator such as `return`).
-    pub body_locs: BTreeSet<Location>,
     pub exits: BTreeSet<BasicBlock>,
     pub exit_at: BTreeSet<Location>,
 }
@@ -233,7 +229,7 @@ impl ExecOrder {
             // (A block the loop's last code shares with the code after it
             // is the code after it's.)
             blocks.retain(|b| !exits.contains(b));
-            drawn.push(NaturalLoop { head, blocks, body_locs, exits, exit_at, });
+            drawn.push(NaturalLoop { head, blocks,  exits, exit_at, });
         }
         let loops = drawn;
         // D13: a loop's exits run after its last pass.
@@ -394,31 +390,6 @@ impl ExecOrder {
             || self.block_dag_reaches(a.at.block, b.at.block)
     }
 
-    /// Whether `mid` can execute on some real CFG path from `from` to `to`
-    /// (inclusive of endpoints; includes loop back-edges).
-    pub(crate) fn between(&self, from: impl Into<ExecPos>, mid: impl Into<ExecPos>, to: impl Into<ExecPos>) -> bool {
-        let (a, m, b) = (from.into(), mid.into(), to.into());
-        self.can_reach(a, m) && self.can_reach(m, b)
-    }
-
-    /// The natural loop with the given header block, if any.
-    pub(crate) fn loop_of_head(&self, head: BasicBlock) -> Option<&NaturalLoop> {
-        self.loops.iter().find(|lp| lp.head == head)
-    }
-
-    /// Whether `pos` lies inside the natural loop headed at `head`.
-    pub(crate) fn in_loop(&self, head: BasicBlock, pos: impl Into<ExecPos>) -> bool {
-        let p = pos.into().at;
-        self.loop_of_head(head).is_some_and(|lp| lp.body_locs.contains(&p) || lp.blocks.contains(&p.block))
-    }
-
-    /// Whether `pos` executes before entering the loop headed at `head`
-    /// (outside the loop and able to reach `head` without back-edges).
-    pub(crate) fn before_loop(&self, head: BasicBlock, pos: impl Into<ExecPos>) -> bool {
-        let p = pos.into();
-        !self.in_loop(head, p) && self.strictly_acyclic_reaches(p, head.start_location())
-    }
-
     /// The DAG's predecessors of a block (no back edge, no imaginary one).
     pub(crate) fn preds(&self, block: BasicBlock) -> &[BasicBlock] {
         self.preds.get(&block).map_or(&[][..], Vec::as_slice)
@@ -487,46 +458,6 @@ mod tests {
 
     fn loc(bb: usize, stmt: usize) -> Location {
         Location { block: BasicBlock::from_usize(bb), statement_index: stmt }
-    }
-
-    #[test]
-    fn loop_back_edge_orders_bottom_before_next_pass_top() {
-        // bb0 (entry) -> bb1 (loop head / read) -> bb2 (loop bottom / repoint) -> bb1 (back-edge)
-        //                                       -> bb3 (exit)
-        let lp = NaturalLoop {
-            head: BasicBlock::from_usize(1),
-            blocks: BTreeSet::from([BasicBlock::from_usize(1), BasicBlock::from_usize(2)]),
-            body_locs: BTreeSet::from([loc(1, 0), loc(2, 0)]),
-            exits: BTreeSet::from([BasicBlock::from_usize(3)]),
-            exit_at: BTreeSet::from([loc(3, 0)]),
-            
-        };
-        let order = from_graph(
-            4,
-            &[(0, 1), (1, 2), (2, 1), (1, 3)],
-            &[(2, 1)],
-            &[(0, 0), (0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3), (2, 2), (3, 3)],
-            &[0, 1, 2, 3],
-            vec![lp],
-        );
-        assert!(order.acyclic);
-        // Single-pass DAG order: top (bb1) before bottom (bb2), both before exit (bb3).
-        assert!(order.before(loc(1, 0), loc(2, 0)));
-        assert!(order.before(loc(2, 0), loc(3, 0)));
-        // Full CFG reachability (with back-edge): bottom (bb2) reaches top (bb1)!
-        assert!(order.strictly_can_reach(loc(2, 0), loc(1, 0)));
-        assert!(order.strictly_can_reach(loc(2, 1), loc(2, 0)));
-        // Acyclic reachability (same pass): bottom does NOT reach top.
-        assert!(!order.strictly_acyclic_reaches(loc(2, 0), loc(1, 0)));
-        // Between: bb2 runs between bb0 (init) and bb1 (next pass read).
-        assert!(order.between(loc(0, 0), loc(2, 0), loc(1, 0)));
-        // Dominance & loop membership.
-        assert!(order.dominates(loc(1, 0), loc(2, 0)));
-        assert!(!order.dominates(loc(2, 0), loc(1, 0)));
-        assert!(order.in_loop(BasicBlock::from_usize(1), loc(2, 0)));
-        assert!(order.before_loop(BasicBlock::from_usize(1), loc(0, 0)));
-        assert!(!order.before_loop(BasicBlock::from_usize(1), loc(2, 0)));
-        assert!(!order.before_loop(BasicBlock::from_usize(1), loc(3, 0)));
     }
 
     #[test]

@@ -457,7 +457,6 @@ struct BodyTable {
     parents: BTreeMap<PlaceId, PlaceId>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<PlaceId>>,
     column_types: BTreeMap<PlaceId, super::semantics::ValueType>,
-    boxes: BTreeSet<PlaceId>,
     /// K3/K10: `BodyFacts::constant_ref_holders`.
     constant_ref_holders: BTreeSet<PlaceId>,
     uniform_option_refs: BTreeMap<PlaceId, bool>,
@@ -836,13 +835,6 @@ impl StateTable {
         made && skipped
     }
 
-    pub(crate) fn join_cell(&self, body: DefId, id: rustc_hir::HirId, places: &[PlaceId]) -> Option<&JoinCell> {
-        let cells = self.joins.get(&body)?.joins.get(&id)?;
-        let mut selected = places.iter().filter_map(|p| cells.get(p));
-        let cell = selected.next()?;
-        selected.next().is_none().then_some(cell)
-    }
-
     pub(crate) fn join_row(&self, body: DefId, branch: rustc_hir::HirId) -> Option<usize> {
         self.joins.get(&body)?.continuations.get(&branch).copied()
     }
@@ -970,10 +962,6 @@ impl StateTable {
     #[cfg(test)]
     pub fn is_within(&self, _function: FunctionStart, column: &PlaceId, ancestor: &PlaceId) -> bool {
         ancestor.contains(column)
-    }
-
-    pub fn is_box(&self, function: FunctionStart, places: &[PlaceId]) -> bool {
-        self.bodies.get(&function.body).is_some_and(|b| !places.is_empty() && places.iter().all(|place| b.boxes.contains(place)))
     }
 
     /// K3/K10: a column whose value may refer to constant data, which no
@@ -1166,7 +1154,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         rows.insert(r.line, rc);
     }
     let column_types = b.columns.iter().map(|c| (c.place.clone(), c.value_type)).collect();
-    let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.place.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.place.clone()).collect();
     let parents = b.columns.iter().filter(|c| c.kind == ColumnKind::Field).filter_map(|c| {
@@ -1271,7 +1258,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
          branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
-         column_types, boxes,  constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
+         column_types,   constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
         dead_arms: b.dead_arms.clone() }
 }
@@ -1321,18 +1308,18 @@ pub(super) mod tests {
             "p.other" => (2, vec![Field(2)]), "q" => (3, vec![]), _ => panic!("unregistered test column {name}"),
         };
         let place = PlaceId { local: Local::from_usize(local), projection };
-        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false,   hidden_fields: false }
+        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None },    hidden_fields: false }
     }
 
     pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
-            reference_limits: Default::default(),
+            
             activation_sites: Default::default(),
             diverging_scope: Default::default(),
-            checked_ends: Default::default(),
+            
             cfgs: Default::default(),
             claim_guards: Default::default(),
-            nll_rows: Default::default(),
+            
             borrowed_result: false,
             writes: BTreeMap::new(),
             scope_ends: Default::default(),

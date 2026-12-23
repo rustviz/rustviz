@@ -3488,11 +3488,6 @@ pub(crate) struct ModelBoundary {
     /// A loop's closing brace (`loop_end`): the loop the place's line goes
     /// round, or runs on in.
     pub looped: Option<LoopSpan>,
-    /// D31: at a `loop_end`, the place's storage is inside the loop body
-    /// (a binding declared in it), so it goes out of scope at the end of
-    /// every pass, not once after the loop.
-    #[serde(skip)]
-    pub pass_scope: bool,
     /// geoM: a `break` whose path is drawn beside the code it skips
     /// (`break_jump`): the row of the join where it goes on.
     pub jumps_to: Option<usize>,
@@ -3502,10 +3497,6 @@ pub(crate) struct ModelBoundary {
     /// geoM: that join is an arm's entry, reached by several edges (a
     /// let-chain's `else`, entered from each test that fails).
     pub entry: bool,
-    /// fx7 (the contract check's evidence, nothing drawn): the cells of the
-    /// edges that enter that join, whose union is what its merged state states.
-    #[serde(skip)]
-    pub entering: Vec<SegmentPoint>,
     /// geoM: that join is a loop's exit row, where its exits meet.
     pub looped_exit: Option<LoopSpan>,
     /// geoM: that entry join is the borrow checker's path from an earlier
@@ -3540,7 +3531,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), lender_ends: Vec::new(), lender_effect: false, last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false,  jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None,   jumps_to: None, merge: false, entry: false,  looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
     }
 }
 
@@ -3704,10 +3695,6 @@ pub(crate) struct PlaceModel {
     pub locals: BTreeSet<Local>,
     /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
     pub cell_after: BTreeMap<(Leg, usize), CellRef>,
-    /// t5b: per `(leg, row)`, the first cell there that keeps a loan only
-    /// borrowck's imaginary edges make (`LoanInfo::runs`): the state a
-    /// run arriving there holds, which the row's last cell no longer shows.
-    pub checked_loan_cells: BTreeMap<(Leg, usize), CellRef>,
     /// First observed input `SegmentPoint` per `(leg, row)` (the state before `row`).
     pub cell_before: BTreeMap<(Leg, usize), SegmentPoint>,
     /// Per leg (`leg_label`), its intervals in leg order.
@@ -4494,19 +4481,10 @@ pub(crate) struct LaneSpan {
 /// of that site are read at.
 #[derive(Clone, Debug)]
 pub(crate) struct SpanCell {
-    pub site: SiteId,
-    pub cell: CellRef,
-    pub key: (Leg, usize),
 }
 
 impl LaneSpan {
 
-    /// cn2 F6: the cell the stroke from `row` (a row of the span) is drawn
-    /// from: its row's run's, or the nearest row above's in the span.
-    pub(crate) fn cell_at(&self, row: usize) -> Option<&SpanCell> {
-        if row < self.from || row >= self.to { return None; }
-        self.cells.iter().rev().find(|(r, _)| *r <= row).map(|(_, c)| c)
-    }
 }
 
 /// The sites one row of a lane is drawn from (`lane_plan`): the
@@ -4741,7 +4719,7 @@ pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>
                 let s = arena.get(site);
                 let cell = s.after.or(s.before)?;
                 let leg = arena.routes.get(s.route.0 as usize).map(|r| r.drawn.clone())?;
-                Some((row, SpanCell { site, cell, key: (leg, s.preferred_row) }))
+                Some((row, SpanCell {   }))
             }).collect();
         }
     }
@@ -5078,9 +5056,6 @@ pub(crate) struct BodyModel {
     pub body_id: BodyId,
     /// Shared MIR topology for mapping per-place arrivals to join edges.
     pub(crate) arrival_cfgs: [Option<super::claims::Cfg>; 4],
-    /// hfix1 C4: which variables rustc counts as used after each row, and
-    /// which hold each loan (`NllRows`).
-    pub(crate) nll_rows: crate::facts::nll_uses::NllRows,
     pub(crate) place_words: BTreeMap<PlaceId, String>,
     pub(crate) place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase>,
     /// Static item names keyed by `DefId`.
@@ -5188,8 +5163,6 @@ pub(crate) struct BodyModel {
     /// The caller sees this type after all return coercions/reborrows.
     pub return_type: super::semantics::ValueType,
     pub return_paths: Vec<edge_truth::ReturnPath>,
-    /// Writes through a reference no variable holds (`OwnerWrite`).
-    pub owner_writes: Vec<OwnerWrite>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
     /// Each compiler temporary's value type (no named fact column).
@@ -5226,10 +5199,6 @@ pub(crate) struct BodyModel {
     pub places_by_locals: PlaceModels,
     /// The `for` loops' heads (`for_loop_heads`).
     pub loop_heads: BTreeMap<BranchId, (usize, usize)>,
-    /// fubatch1 item 3: the closing-brace rows of the loops control can
-    /// leave (`LoopSpan::ends`: every `while` and `for`, a `loop` with a
-    /// `break`).
-    pub loop_ends: BTreeSet<usize>,
     /// S8 (CR50): execution order and CFG dominance/reachability for this body.
     pub exec_order: exec::ExecOrder,
     /// MIR locations of each branch's fork switch and join, keyed by `BranchId`.
@@ -6741,10 +6710,6 @@ impl BodyModel {
         }
     }
 
-    pub(crate) fn endpoint_is(&self, endpoint: &Endpoint, place: &PlaceModel) -> bool {
-        self.endpoint_column(endpoint).is_some_and(|p| self.sites.places[place.place_ix.0 as usize].typed.contains(p))
-    }
-
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
     }
@@ -6829,15 +6794,6 @@ impl BodyModel {
             }
         }
         None
-    }
-
-    /// Resolve a `CellRef` to its MIR execution position.
-    pub(crate) fn cell_ref_pos(&self, c: CellRef) -> Option<exec::ExecPos> {
-        match c {
-            CellRef::Point(pt) => Some(exec::ExecPos::from(pt)),
-            CellRef::Join(hir) => self.branch_joins.get(&branch_key(hir)).copied()
-                .map(|loc| exec::ExecPos::from(SegmentPoint::Before(loc))),
-        }
     }
 
     /// Resolve an `ArrowRecord` to its MIR execution position.

@@ -138,16 +138,8 @@ fn successors(body: &Body<'_>, at: Location) -> Vec<Location> {
 /// use" on a stroke after row R is true only where X is used after R.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NllRows {
-    /// Row -> the named locals (a temporary borrowing one counting as it) used at a point reachable from a point on
-    /// or before the row once the path has gone past it (a later row, or
-    /// back around a loop).
-    after: BTreeMap<usize, BTreeSet<Local>>,
-    /// Row -> the named locals (a temporary borrowing one counting as it) used on it.
-    on: BTreeMap<usize, BTreeSet<Local>>,
     /// Loan -> the named locals rustc's facts carry it into.
     holders: BTreeMap<usize, BTreeSet<Local>>,
-    /// Named local -> the first row a value is stored in it.
-    first_store: BTreeMap<Local, usize>,
     /// Location -> the named locals (a temporary borrowing one counting as it) used at a location reachable from it
     /// (strictly after it, around a loop too): the ones live there.
     live_after: BTreeMap<Location, BTreeSet<Local>>,
@@ -160,7 +152,6 @@ pub(crate) struct NllRows {
     stored_at: BTreeMap<Location, BTreeSet<Local>>,
     pub(crate) names: BTreeMap<Local, String>,
 }
-
 
 impl NllRows {
     /// `row`: the body's row of a MIR location (its row model's).
@@ -273,18 +264,12 @@ impl NllRows {
         }
         let stored_before = locs.iter().map(|l| (*l, predecessors(body, *l).iter()
             .flat_map(|p| stored_by.get(p).into_iter().flatten().copied()).collect())).collect();
-        NllRows {  after, on, holders, first_store, live_after, used_at, stored_before, stored_at, names }
+        NllRows {    holders,  live_after, used_at, stored_before, stored_at, names }
     }
 
     /// Whether rustc tracks the loan (it has facts of its own).
     pub(crate) fn tracks(&self, loan: usize) -> bool {
         self.holders.contains_key(&loan)
-    }
-
-    /// Whether `local` is used after row `row` (a stroke that starts after
-    /// it) or, with `on_row`, on it too (a mark on the row).
-    pub(crate) fn used_after(&self, row: usize, local: Local, on_row: bool) -> bool {
-        self.after.get(&row).is_some_and(|ls| ls.contains(&local)) || on_row && self.on.get(&row).is_some_and(|ls| ls.contains(&local))
     }
 
     /// Whether `local` is used after location `at` has run (`at`, a cell's
@@ -313,12 +298,4 @@ impl NllRows {
             || !inclusive && self.stored_at.get(&at).is_some_and(|s| s.contains(&local))
     }
 
-    /// The named locals other than `except` that rustc's facts carry the
-    /// loan into, that were given a value by row `row` and are used after
-    /// it (`on_row`: or on it): the variables keeping the loan there.
-    pub(crate) fn keepers(&self, loan: usize, row: usize, on_row: bool, except: &dyn Fn(Local) -> bool) -> Vec<Local> {
-        self.holders.get(&loan).into_iter().flatten().copied()
-            .filter(|l| !except(*l) && self.first_store.get(l).is_some_and(|f| *f <= row) && self.used_after(row, *l, on_row))
-            .collect()
-    }
 }

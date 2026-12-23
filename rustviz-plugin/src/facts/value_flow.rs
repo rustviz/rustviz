@@ -148,18 +148,6 @@ pub(crate) struct ValueFlow {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReferenceWrite {
-    pub site: Site,
-    pub local: Local,
-    pub column: String,
-    pub place: String,
-    pub referent: Option<String>,
-    /// A definite whole local, from the slot contents at this store.
-    /// The loan set can also include a superseded loop item.
-    pub target_local: Option<Local>,
-    /// The resolved place is reached through an incoming reference parameter.
-    pub caller_referent: bool,
-    pub whole_referent: bool,
-    pub drops_old: bool,
 }
 
 impl ValueFlow {
@@ -343,17 +331,6 @@ fn aggregate_path<'tcx>(body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<Ret
     Some(path)
 }
 
-/// Resolve a reference at this store, not from all assignments sharing a
-/// source name or lifetime: the value-flow service's one definite referent
-/// (M0). Alternatives, address-taken reference slots and cycles are
-/// inconclusive.
-fn write_referent<'tcx>(flow: &super::flow::Flow<'_, 'tcx>, place: Place<'tcx>, at: Location) -> Option<Place<'tcx>> {
-    match &flow.place_of(place, at, super::flow::Stop::Contents).definite()?.origin {
-        super::flow::Origin::Place(p) => Some(*p),
-        _ => None,
-    }
-}
-
 /// Shared compiler and pre-scanned MIR definition tables for `value_flow::collect`.
 struct ValueFlowCtx<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
@@ -361,8 +338,6 @@ struct ValueFlowCtx<'a, 'tcx> {
     names: &'a Names<'tcx>,
     rows: &'a BTreeMap<Location, usize>,
     env: TypingEnv<'tcx>,
-    flow: super::flow::Flow<'a, 'tcx>,
-    moved_slots: BTreeSet<Local>,
     writes: BTreeMap<Local, Vec<(Location, Place<'tcx>)>>,
     definitions: BTreeMap<Local, Vec<(Location, &'a Rvalue<'tcx>)>>,
     temporary_results: BTreeMap<Local, Vec<Span>>,
@@ -391,7 +366,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         rows: &'a BTreeMap<Location, usize>,
         out: &mut ValueFlow,
     ) -> Self {
-        let flow = super::flow::Flow::over(tcx, body, Some(blocks));
         // Provenance can name an incoming reference after the reference slot
         // has been moved. Its referent is still caller-provided, but that slot
         // is not a usable spelling for the target. Conservatively omit such
@@ -487,8 +461,8 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             names,
             rows,
             env,
-            flow,
-            moved_slots: moved_slots.0,
+            
+            
             writes,
             definitions,
             temporary_results,
@@ -643,34 +617,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
-        let place = if indexed { format!("{reference}[_]") } else { written.label };
-        let resolved = write_referent(&self.flow, normalized, at);
-        let caller_referent = resolved.is_some_and(|p| body.args_iter().any(|arg| arg == p.local)
-            && body.local_decls[p.local].ty.is_ref() && p.projection.first() == Some(&ProjectionElem::Deref));
-        // An incoming reference is a useful target too (`self.field`).
-        // Its slot may since have been repointed: in that case the old
-        // incoming value must not be named as the slot's current referent.
-        let current_parameter = resolved.is_some_and(|p| !caller_referent ||
-            !self.moved_slots.contains(&p.local)
-                && self.flow.value(Place::from(p.local), at, super::flow::Stop::Contents).definite()
-                    .is_some_and(|t| t.origin == super::flow::Origin::Place(Place::from(p.local))));
-        let referent = resolved.filter(|p| current_parameter
-                // Incoming nested reference slots can be overwritten
-                // through their outer reference while a reborrow of the
-                // old pointee survives. Provenance names that incoming
-                // value, not the current contents of every nested slot.
-                && (!caller_referent || *p == normalized
-                    || p.projection.iter().filter(|step| *step == ProjectionElem::Deref).count() <= 1)
-                // The generic place printer uses MIR downcast notation.
-                // Until a source-level payload display is available here,
-                // keep the written destination rather than leaking it.
-                && !p.projection.iter().any(|step| matches!(step, ProjectionElem::Downcast(..)))
-                && (caller_referent || self.names.through(tcx, body, *p).is_none()))
-            .and_then(|p| self.names.name(tcx, body, p).map(|name| {
-                if !indexed { name }
-                else if p.projection.last() == Some(&ProjectionElem::Deref) { format!("({name})[_]") }
-                else { format!("{name}[_]") }
-            }));
         // Syntax supplies only assignment-vs-update wording. The written
         // place, reference, row and old-value drop all come from MIR.
         let id = body.location_to_hir_id(at);
@@ -682,12 +628,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                 _ => None,
             }
         }).unwrap_or(false);
-        let drops_old = written.needs_drop && body.basic_blocks.iter().any(|bb| {
-            !bb.is_cleanup && matches!(bb.terminator().kind,
-                TerminatorKind::Drop { place, target, .. }
-                if super::places::same_place(place, destination)
-                    && super::places::replacement_store(body, place, target) == Some(at))
-        });
         let mut inputs = BTreeSet::from([at]);
         let mut input_at = at;
         while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {
@@ -701,10 +641,10 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             if !self.dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
             input_at = *defined;
         }
-        Some(ReferenceWrite { site: self.site(at, 0),  local: written.local, column: written.column,
-             place, referent, caller_referent,  
-            target_local: resolved.filter(|_| !indexed && !caller_referent).and_then(|p| p.as_local()),
-            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref],  drops_old,
+        Some(ReferenceWrite {    
+                 
+            
+              
             })
     }
 

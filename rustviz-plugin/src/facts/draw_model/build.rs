@@ -6467,7 +6467,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
         arrival_cfgs: facts.cfgs.clone(),
-        nll_rows: facts.nll_rows.clone(),
+        
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,
         place_phrases,
@@ -6480,7 +6480,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         
         
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
-        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,  owner_writes,  temporaries, synthetic_types, identity,
+        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,    temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
         
         transfers,  constructions, transfer_exemptions, transfer_inventory, reborrow_kills,   union_reads: transfer_census::union_reads(tcx, body), 
@@ -6536,7 +6536,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         
         tied_only,
         places_by_locals, loop_heads,
-        loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
+        
         
         
         binding_rows: let_bindings.completions.iter().map(|(&l, c)| (l, c.row)).collect(),
