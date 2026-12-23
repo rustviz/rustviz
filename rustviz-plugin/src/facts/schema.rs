@@ -367,12 +367,6 @@ pub struct BodyFacts {
     /// boolean indicates whether all their move paths hold a value.
     #[serde(skip)]
     pub(crate) diverging_scope: BTreeMap<Location, Vec<(PlaceId,bool)>>,
-    /// Reference last reads and branch-local loss of liveness.
-    #[serde(skip)]
-    pub(crate) reference_limits: Vec<super::liveness::ReferenceLimit>,
-    /// BorrowSet boundaries in the unprojected borrow-check graph.
-    #[serde(skip)]
-    pub(crate) checked_ends: BTreeSet<(Location, Location, usize)>,
     /// Retain activations even when the receiver is not a named column.
     #[serde(skip)]
     pub(crate) activation_sites: BTreeMap<usize,Location>,
@@ -385,10 +379,6 @@ pub struct BodyFacts {
     pub cfgs: [Option<super::claims::Cfg>; 4],
     #[serde(skip)]
     pub(crate) claim_guards: Vec<(SwitchEdge,super::draw_model::BranchId)>,
-    /// hfix1: which variables rustc's facts count as used after each row,
-    /// and which hold each loan (`NllRows`).
-    #[serde(skip)]
-    pub(crate) nll_rows: crate::facts::nll_uses::NllRows,
     /// The MIR result can carry a non-static lifetime back to the caller.
     #[serde(skip)]
     pub(crate) borrowed_result: bool,
@@ -950,8 +940,6 @@ pub struct ColumnInfo {
     /// they have no columns, so its field columns aren't all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden_fields: bool,
-    #[serde(skip)]
-    pub is_box: bool,
 }
 
 impl BodyFacts {

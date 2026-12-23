@@ -314,7 +314,6 @@ fn finalize_dots_and_render_arrows(
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
         if rctx.contract.enabled() || crate::text_oracle::v2::enabled() {
-            if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }
         }
         let mut identity = dot.identity.identity(dot.body.as_u32());
         if crate::text_oracle::v2::enabled() {
@@ -333,13 +332,6 @@ fn finalize_dots_and_render_arrows(
                 identity.also("v2-local", local);
                 if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
                     identity.also("v2-capture", format!("{}:{}",dot.body.as_u32(),i));
-                }
-            }
-            // The actual leg of this painted dot, independent of a
-            // sample site that can be shared by several drawn paths.
-            if let Some(contract::MarkHandle::Dot { leg, .. }) = &dot.contract_mark {
-                if let Some((branch, arm)) = leg.0.last() {
-                    identity.also("v2", format!("{}:{}:{}", dot.body.as_u32(), branch.0, arm));
                 }
             }
         }

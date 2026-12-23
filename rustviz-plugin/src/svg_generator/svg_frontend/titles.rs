@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use rustc_hir::def_id::DefId;
-use crate::facts::table::{Cell, Init, };
 use crate::svg_generator::data::{
     ApproxNote, NoteEvent, ResourceAccessPoint, 
     
@@ -21,11 +20,6 @@ pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
 pub(crate) trait ColumnIndex {
     fn places(&self, body: DefId, rap: &ResourceAccessPoint) -> Vec<crate::facts::PlaceId>;
     fn column_for_place(&self, body: DefId, place: &crate::facts::PlaceId) -> Option<&ResourceAccessPoint>;
-}
-
-pub(crate) fn has_partial_move(cell: &Cell) -> bool {
-    cell.init == Init::Partly
-        || cell.parts.as_ref().is_some_and(|p| !p.moved.is_empty() || !p.maybe.is_empty())
 }
 
 /// Labels are presentation of the model's complete typed target set. Region

@@ -500,7 +500,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         } else {
             ColumnKind::Field
         };
-        column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(),   hidden_fields: false });
+        column_info.push(ColumnInfo { place: PlaceId::new(tcx, mp.place), local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty),    hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -600,7 +600,7 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
             // D29: the first `p`'s `p.name` got no init or drop mark.)
             if !column_info.iter().any(|c| c.place == PlaceId::new(tcx, fp)) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: ColumnKind::Field, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(),   hidden_fields: false });
+                column_info.push(ColumnInfo { place: PlaceId::new(tcx, fp), local: fp.local, name: n.clone(), parent: None, root, kind: ColumnKind::Field, copy, needs_drop, value_type: crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), fty),    hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a

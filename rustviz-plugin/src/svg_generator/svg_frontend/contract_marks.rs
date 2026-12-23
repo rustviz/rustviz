@@ -14,28 +14,11 @@
 //! a merged mark's handles, one record each).
 
 use super::*;
-use crate::facts::permission::Permission;
 use crate::facts::draw_model::{BranchId, Leg};
-use rustc_middle::mir::{BasicBlock, Location};
-use crate::facts::availability::Init;
 
 /// What a mark stands for, by model identity (`data-rv-mark`, one token).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MarkHandle {
-    /// A dot of column `hash` on `leg` at model row `row`: the place's
-    /// boundaries it draws (`(false, i)`: `PlaceModel::boundaries[i]`;
-    /// `(true, j)`: tr3's j-th transfer of a part drawn on the column,
-    /// `part_transfer_boundaries`) and its MIR locations (`SingleDot::at`).
-    /// (S5e: a scope note appended to it is no flag here: the note's
-    /// statement carries the binding's `scope:<local>` tag.)
-    Dot { body: u32, hash: u64, leg: Leg, row: usize, members: Vec<(bool, usize)>, at: Vec<Location> },
-    /// A stroke (a line, a branch line, a reference's bracket) of column
-    /// `hash` on `leg` from model row `row` to `end`, in the model's
-    /// permission `state` (none: its cell's), or an inactive arm's lane,
-    /// whose path label is `inactive`.
-    Stroke { body: u32, hash: u64, leg: Leg, row: usize, end: usize, state: Option<Permission>, inactive: Option<String> },
-    /// An arm's stop bar on column `hash`.
-    Stop { body: u32, hash: u64 },
     /// An arrow: its model arrow (`BodyModel::arrows`), or for an arrow the
     /// pass derives from the model (a call's result into a temporary, a
     /// field carried by its whole) its kind; its record
@@ -52,8 +35,6 @@ pub(crate) enum MarkHandle {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ArrowRef { Model(usize), Move, Copy }
-
-const INITS: [Init; 6] = [Init::Own, Init::Maybe, Init::Partly, Init::Moved, Init::Unassigned, Init::Departed];
 
 /// A handle field: percent-encoded, so a token has no space, `;`, `=`,
 /// `,` or markup.
@@ -83,8 +64,6 @@ fn dec(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-fn leg_str(leg: &Leg) -> String { leg.to_string() }
-
 fn parse_leg(s: &str) -> Option<Leg> {
     if s.is_empty() { return Some(Leg::default()); }
     s.split('/').map(|arm| {
@@ -93,43 +72,10 @@ fn parse_leg(s: &str) -> Option<Leg> {
     }).collect::<Option<Vec<_>>>().map(Leg)
 }
 
-fn loc_str(at: &Location) -> String { format!("{}.{}", at.block.as_usize(), at.statement_index) }
-
-fn parse_loc(s: &str) -> Option<Location> {
-    let (b, i) = s.split_once('.')?;
-    Some(Location { block: BasicBlock::from_usize(b.parse().ok()?), statement_index: i.parse().ok()? })
-}
-
-fn perm_str(p: &Permission) -> String {
-    let b = |x: bool| if x { '1' } else { '0' };
-    format!("{}.{}{}{}{}{}", p.init, b(p.partial), b(p.shared), b(p.mutable), match p.reference_live { None => 'n', Some(true) => '1', Some(false) => '0' }, b(p.reserved))
-}
-
-fn parse_perm(s: &str) -> Option<Permission> {
-    let (init, flags) = s.split_once('.')?;
-    let init = *INITS.iter().find(|i| i.as_str() == init)?;
-    let f: Vec<char> = flags.chars().collect();
-    if f.len() != 5 { return None; }
-    Some(Permission { init, partial: f[0] == '1', shared: f[1] == '1', mutable: f[2] == '1',
-        reference_live: match f[3] { 'n' => None, c => Some(c == '1') }, reserved: f[4] == '1' })
-}
-
-fn list<T>(items: &[T], f: impl Fn(&T) -> String) -> String { items.iter().map(f).collect::<Vec<_>>().join(",") }
-
 impl MarkHandle {
     /// The handle's `data-rv-mark` token.
     pub(crate) fn token(&self) -> String {
         let fields: Vec<(&str, String)> = match self {
-            Self::Dot { body, hash, leg, row, members, at } => vec![("k", "dot".into()), ("b", body.to_string()), ("h", hash.to_string()),
-                ("g", leg_str(leg)), ("r", row.to_string()), ("m", list(members, |(part, i)| if *part { format!("p{i}") } else { i.to_string() })), ("at", list(at, loc_str))],
-            Self::Stroke { body, hash, leg, row, end, state, inactive } => {
-                let mut v = vec![("k", "stroke".into()), ("b", body.to_string()), ("h", hash.to_string()), ("g", leg_str(leg)),
-                    ("r", row.to_string()), ("e", end.to_string())];
-                if let Some(p) = state { v.push(("p", perm_str(p))); }
-                if let Some(i) = inactive { v.push(("i", i.clone())); }
-                v
-            }
-            Self::Stop { body, hash } => vec![("k", "stop".into()), ("b", body.to_string()), ("h", hash.to_string())],
             Self::Arrow { body, arrow, rec, from, to, copied } => {
                 let mut v = vec![("k", "arrow".into()), ("b", body.to_string()), ("a", match arrow {
                     ArrowRef::Model(i) => i.to_string(), ArrowRef::Move => "move".into(), ArrowRef::Copy => "copy".into() })];
@@ -151,13 +97,6 @@ impl MarkHandle {
         let num = |k: &str| get(k)?.parse::<u64>().ok();
         let body = num("b")? as u32;
         Some(match get("k")?.as_str() {
-            "dot" => Self::Dot { body, hash: num("h")?, leg: parse_leg(&get("g")?)?, row: num("r")? as usize,
-                members: get("m")?.split(',').filter(|s| !s.is_empty()).map(|s| match s.strip_prefix('p') {
-                    Some(j) => j.parse().ok().map(|j| (true, j)), None => s.parse().ok().map(|i| (false, i)) }).collect::<Option<_>>()?,
-                at: get("at")?.split(',').filter(|s| !s.is_empty()).map(parse_loc).collect::<Option<_>>()? },
-            "stroke" => Self::Stroke { body, hash: num("h")?, leg: parse_leg(&get("g")?)?, row: num("r")? as usize, end: num("e")? as usize,
-                state: match get("p") { Some(p) => Some(parse_perm(&p)?), None => None }, inactive: get("i") },
-            "stop" => Self::Stop { body, hash: num("h")? },
             "arrow" => Self::Arrow { body, arrow: match get("a")?.as_str() { "move" => ArrowRef::Move, "copy" => ArrowRef::Copy, i => ArrowRef::Model(i.parse().ok()?) },
                 rec: match get("rec") { Some(r) => Some(r.parse().ok()?), None => None }, from: get("f")?, to: get("t")?, copied: get("c").is_some() },
             "param" => Self::Param { body, name: get("n")? },
@@ -165,40 +104,6 @@ impl MarkHandle {
             _ => return None,
         })
     }
-}
-
-/// geo7c: every stroke the final SVG draws, by its column (the stroke
-/// handle's `h`, `MarkHandle::Stroke`; the element's `data-hash` for an
-/// exit stub, which carries no handle): a line, a branch line (an inactive
-/// arm's dashed lane, a fork's diagonal and an exit's stub included) or a
-/// reference's bracket. A jump stroke (`data-rv-jump`, D15) is marked
-/// so.
-pub(crate) fn drawn_strokes(svg: &str) -> BTreeMap<u64, Vec<crate::facts::draw_model::cells::DrawnStroke>> {
-    use crate::facts::draw_model::cells::DrawnStroke;
-    let mut out: BTreeMap<u64, Vec<DrawnStroke>> = BTreeMap::new();
-    let mut add = |hash: u64, stroke: DrawnStroke| {
-        let list = out.entry(hash).or_default();
-        if !list.contains(&stroke) { list.push(stroke); }
-    };
-    for el in marked_elements(svg) {
-        if !matches!(el.get("data-rv-kind").unwrap_or(""), "line" | "branch_line" | "bracket") { continue; }
-        let jump = el.get("data-rv-jump") == Some("true");
-        for token in el.get("data-rv-mark").unwrap_or("").split(' ').filter(|t| !t.is_empty()) {
-            let Some(MarkHandle::Stroke { hash, leg, row, end, state, .. }) = MarkHandle::parse(&unescape(token)) else { continue };
-            add(hash, DrawnStroke { lane: leg, from: row.min(end), to: row.max(end), jump, holds: state.as_ref().is_none_or(Permission::has_value) });
-        }
-    }
-    // (geo7a2's exit stubs: one row's stroke from the lane the exit leaves
-    // to the exit's mark, on the stub's own lane, in a state that holds the
-    // value the exit ends.)
-    for el in elements_with(svg, " data-rv-exit-stub=\"true\"") {
-        let num = |k: &str| el.get(k).and_then(|v| v.parse::<usize>().ok());
-        let (Some(hash), Some(lane), Some(row)) = (el.get("data-hash").and_then(|h| h.parse::<u64>().ok()),
-            el.get("data-rv-leg").and_then(parse_leg), num("data-rv-line")) else { continue };
-        let end = num("data-rv-line-end").unwrap_or(row);
-        add(hash, DrawnStroke { lane, from: row.min(end), to: row.max(end), jump: false, holds: true });
-    }
-    out
 }
 
 /// One element of the final SVG: its `data-*` attributes (the tooltip's
@@ -251,7 +156,6 @@ impl ContractState {
 /// comment): the per-mark requirements of each handle the SVG carries.
 pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodies: &[SingleBody]) {
     if !self.enabled() { return; }
-    let body_cols = BodyColumns::from_registration(vd);
     let mut unresolved = Vec::new();
     // (Each record's element, by its index in the records: the record is
     // that element's, keyed as the SVG shows it.)
@@ -265,7 +169,6 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
     let mut arrow_lines: Vec<(u32, usize, usize)> = Vec::new();
     for el in marked_elements(svg) {
         let line: usize = el.get("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0);
-        let line_end: usize = el.get("data-rv-line-end").and_then(|l| l.parse().ok()).unwrap_or(line);
         let first = self.out.marks.len();
         let key = SvgKey::of(&el);
         for (n, token) in el.get("data-rv-mark").unwrap_or("").split(' ').filter(|t| !t.is_empty()).enumerate() {
@@ -277,9 +180,7 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
             // arrow mark; the transfer census judges its transfer.)
             let kind = el.get("data-rv-kind").unwrap_or("");
             let fits = match &handle {
-                MarkHandle::Dot { .. } | MarkHandle::Note { .. } => kind == "dot",
-                MarkHandle::Stroke { .. } => matches!(kind, "line" | "branch_line" | "bracket"),
-                MarkHandle::Stop { .. } => kind == "stop_bar",
+                MarkHandle::Note { .. } => kind == "dot",
                 MarkHandle::Arrow { .. } | MarkHandle::Param { .. } => kind == "arrow",
             };
             // (A bevel is the joint of two stroke pieces: it carries both
@@ -290,85 +191,14 @@ pub(crate) fn marks_from_svg(&mut self, svg: &str, vd: &VisualizationData, bodie
                 *self.out.handles_elsewhere.entry(format!("{}@{kind}{}", token.split(';').next().unwrap_or(""), if bevel { "/bevel" } else { "" })).or_default() += 1;
                 continue;
             }
-            let body_ix = match &handle { MarkHandle::Dot { body, .. } | MarkHandle::Stroke { body, .. } | MarkHandle::Stop { body, .. }
-                | MarkHandle::Arrow { body, .. } | MarkHandle::Param { body, .. } | MarkHandle::Note { body } => *body };
+            let body_ix = match &handle { MarkHandle::Arrow { body, .. } | MarkHandle::Param { body, .. } | MarkHandle::Note { body } => *body };
             match &handle {
-                MarkHandle::Dot { .. } | MarkHandle::Note { .. } => { dot_lines.insert((body_ix, line)); }
+                MarkHandle::Note { .. } => { dot_lines.insert((body_ix, line)); }
                 MarkHandle::Arrow { arrow: ArrowRef::Model(i), .. } => arrow_lines.push((body_ix, *i, line)),
                 _ => {}
             }
             let Some(body) = bodies.iter().find(|b| b.function.body.index.as_u32() == body_ix) else { unresolved.push(format!("no_body:{token}")); continue };
-            // The column a dot, a stroke or a stop bar is on, as the
-            // renderer registered it (`render_with`).
-            let column = |hash: u64| -> Option<(ResourceAccessPoint, &crate::facts::draw_model::PlaceModel)> {
-                let rap = &vd.timelines.get(&hash)?.resource_access_point;
-                let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
-                Some((typed_rap(rap, &vd.state_table, body, Some(place)), place))
-            };
-            macro_rules! ctx { ($rap:expr, $place:expr) => { Ctx { body, table: &vd.state_table, rap: $rap, place: $place, 
-                   
-                cols: &body_cols,   } } }
             match handle {
-                MarkHandle::Dot { body: body_u32, hash, leg, row, members, at } => {
-                    let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
-                    let ctx = ctx!(&rap, place);
-                    let parts = if members.iter().any(|(part, _)| *part) {
-                        part_transfer_boundaries(body, place, &|p: &crate::facts::PlaceId| body_cols.column_for_place(body.function.body, p).is_some())
-                    } else { Vec::new() };
-                    let members: Vec<&ModelBoundary> = members.iter().filter_map(|&(part, i)| if part { parts.get(i).map(|(b, _)| b) } else { place.boundaries.get(i) }).collect();
-                    // (Less the checker-only end tags, T5's: they state nothing.)
-                    let events: Vec<&str> = el.get("data-rv-event").unwrap_or("").split(' ')
-                        .filter(|e| !e.is_empty() && !matches!(*e, "runs_no_further" | "exits_only")).collect();
-                    let at: BTreeSet<Location> = at.into_iter().collect();
-                    self.dot(&ctx, &leg, row, line, hash, &events, &at, &members);
-                    // (S5e, item 2: each event requirement's effect tags.)
-                    let first_new = self.out.marks.len().saturating_sub(1);
-                    if let Some(m) = self.out.marks.get_mut(first_new).filter(|_| first_new >= first) {
-                        for (rule, role) in [("MOVE.R1", Fx::Move), ("COPY.R1", Fx::Copy), ("LEND.R1", Fx::Borrow), ("DROP.R2", Fx::Drop), ("REL.R1", Fx::BorrowEnd)] {
-                            if !m.required.iter().any(|q| q.rule == rule) { continue; }
-                            let tags: Vec<String> = body.model.effect_ids.iter().map(|(e, _)| e).filter(|e| e.role == role && at.contains(&e.occurrence.at)
-                                && match &e.slot { crate::facts::effects::EffectSlot::Place(p) => place.locals.contains(&p.local), _ => true })
-                                .map(crate::facts::draw_model::sites::effect_stmt).collect();
-                            if !tags.is_empty() { m.stmts.insert(rule, tags); }
-                        }
-                    }
-                    // (S5e: what its statements carry, `data-rv-stmt`. A scope
-                    // note on it, tagged `scope:<local>` with a local of its
-                    // column, states the binding's scope end: it owes "goes
-                    // out of scope". A transport's statement on it, tagged
-                    // `transport:<i>`, owes the transport's clause on it.)
-                    let tags = stmt_tags(el.get("data-rv-stmt").unwrap_or(""));
-                    let scope_note = place.locals.iter().any(|l| tags.contains(&scope_stmt(body_u32, *l)));
-                    let carried: Vec<Req> = all_transports(body).into_iter().filter(|(t, x)| tags.contains(t) && transport_runs(body, x)).map(|(_, t)| transport_req(body, &t)).collect();
-                    // (S5e: nor does it claim a scope end falsely where one of
-                    // its statements is tagged with a scope end of its column's
-                    // binding, a drop that isn't a reassignment's or a
-                    // `ScopeEnd`: an exit fold's "If the loop goes on through the
-                    // `continue` at L52, o goes out of scope here", whose drop
-                    // MIR places at the loop body's `}`.)
-                    let scope_end_tagged = body.model.effect_ids.iter().map(|(e, _)| e)
-                        .filter(|e| matches!(e.role, Fx::Drop | Fx::ScopeEnd) && matches!(&e.slot, crate::facts::effects::EffectSlot::Place(p) if place.locals.contains(&p.local)))
-                        .filter(|e| tags.contains(&crate::facts::draw_model::sites::effect_stmt(e)))
-                        .any(|e| self.with_index(body.function.body, |ix| ix.facts.values().flatten().any(|(f, occ, _)| occ.at == e.occurrence.at
-                            && matches!(f, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. }))).unwrap_or(false));
-                    if let Some(m) = self.out.marks.last_mut() {
-                        if scope_note { scope_end_owed(m); }
-                        if scope_end_tagged { m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope")); }
-                        for q in carried { if !m.required.contains(&q) { m.required.push(q); } }
-                    }
-                }
-                MarkHandle::Stroke { hash, leg, row, end, state, inactive, .. } => {
-                    let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
-                    let ctx = ctx!(&rap, place);
-                    let elem = match el.get("data-rv-kind") { Some("bracket") => rv_attrs::BRACKET, Some("branch_line") => rv_attrs::BRANCH_LINE, _ => rv_attrs::LINE };
-                    let detail = el.get("data-rv-state").unwrap_or("").to_owned();
-                    self.stroke(&ctx, elem, &leg, row, end, state.as_ref(), detail, (line, line_end), hash, inactive.as_deref());
-                }
-                MarkHandle::Stop { hash, .. } => {
-                    let Some((rap, place)) = column(hash) else { unresolved.push(format!("no_column:{token}")); continue };
-                    let ctx = ctx!(&rap, place);
-                    self.stop_bar(&ctx, line, hash);
-                }
                 MarkHandle::Arrow { arrow, rec, from, to, copied, .. } => {
                     let rec = rec.and_then(|r| body.model.arrow_records.get(r));
                     let derived;
@@ -446,14 +276,6 @@ impl SvgKey {
 }
 
 fn marks_leg(s: &str) -> Option<Leg> { parse_leg(s) }
-
-/// `scope_end_stated`'s rule: the dot owes "goes out of scope" and may say so.
-fn scope_end_owed(m: &mut Mark) {
-    if !m.kinds.contains(&"dot:drop") { m.kinds.push("dot:drop"); }
-    let q = req("DROP.R1", "dot:drop", "scope_end", &[]);
-    if !m.required.contains(&q) { m.required.push(q); m.required.sort(); }
-    m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope"));
-}
 
 /// S5e: the statement tags an element's `data-rv-stmt` carries (as written
 /// in the SVG: entities, then each segment's percent-encoded tokens).

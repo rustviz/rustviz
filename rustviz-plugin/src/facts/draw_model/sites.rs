@@ -370,10 +370,6 @@ pub(crate) fn note_stmt(def_index: u32, kind: &str, line: usize) -> String {
     body_stmt(def_index, &format!("{kind}@{line}"))
 }
 
-pub(crate) fn scope_stmt(def_index: u32, local: rustc_middle::mir::Local) -> String {
-    body_stmt(def_index, &format!("scope:{}", local.as_usize()))
-}
-
 /// An `EffectId` as an attribute token, without its body (the mark's
 /// column names the body): `{role}@{location}[~{successor}][^{exit}]/{slot}`,
 /// e.g. `Move@bb3[4]/_2` or `BorrowEnd@bb5[0]~bb6[0]/loan3`.

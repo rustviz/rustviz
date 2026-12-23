@@ -140,7 +140,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns), lines: Vec::new(), keys: Vec::new(), metas: Vec::new(),
             drop: dot.falls == Falls::Always, notes: Vec::new(), dead: dot.unrun,
-            identity, contract_mark: None,
+            identity,
             mark: Some(mark.clone()),
         });
     }
