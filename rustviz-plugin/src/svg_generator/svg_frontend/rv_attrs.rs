@@ -773,7 +773,7 @@ mod tests {
             ("s@b3_p0>caller@L2:arrow:move", 1),
         ]);
         let [l, a] = &marks.list[..] else { panic!("{:?}", marks.list) };
-        assert_eq!((l.kind, l.state), (MarkKind::Line { beside: true }, Some(Shown { shows: Shows::ReadOnly, waits: true })));
+        assert_eq!((l.kind, l.state), (MarkKind::Line { beside: true }, Some(Shown { shows: Shows::ReadOnly, waits: true, runs: true })));
         let column = l.column().unwrap();
         assert_eq!((column.label.as_str(), &column.places, l.body), ("s", &columns[&7].1, Some(3)));
         assert_eq!((a.column().map(|c| c.hash), &a.to), (Some(7), &Some(End::Caller)));

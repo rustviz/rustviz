@@ -28,9 +28,7 @@ pub const INVARIANTS: &[&str] = &[
     "arrow-past-later-row",
 ];
 
-// (The arrows' constants and their invariants are the renderer's,
-// `arrow_cost.rs`.)
-// (Its own copy: a judge that shared the arrows' code would share its mistakes.)
+// (The arrows' constants and their invariants.)
 #[path = "arrow_cost.rs"]
 mod arrow_cost;
 use arrow_cost::{ARROW_REACH, SHAFT_HALF, TOL};
@@ -283,6 +281,16 @@ fn ends(n: roxmltree::Node) -> ((f64, f64), (f64, f64)) {
     ((num(n, "x1"), num(n, "y1")), (num(n, "x2"), num(n, "y2")))
 }
 
+/// A piece of a column's line: its hover area runs along its centre, corner by
+/// corner. (What is painted beside it, two lines for one that can only be
+/// read, goes with that.)
+pub(super) fn legs(n: roxmltree::Node) -> Option<Vec<((f64, f64), (f64, f64))>> {
+    let hover = n.children().find(|c| c.has_tag_name("polyline") && c.attribute("style").is_some_and(|s| s.contains("stroke: transparent")))?;
+    let points: Vec<(f64, f64)> = hover.attribute("points")?.split_whitespace()
+        .filter_map(|p| p.split_once(',')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect();
+    Some(points.windows(2).map(|w| (w[0], w[1])).collect())
+}
+
 pub(super) fn is_branch_group(n: roxmltree::Node<'_, '_>) -> bool {
     n.has_tag_name("g")
         && n.attribute("data-rv-kind") == Some("branch_line")
@@ -454,6 +462,16 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     g.coords.push((id.clone(), axis, v));
                 }
             }
+        }
+        if let (Some(kind @ ("line" | "branch_line")), Some(legs)) = (n.attribute("data-rv-kind"), legs(n)) {
+            for (i, (p, q)) in legs.into_iter().enumerate() {
+                g.segs.push(Seg {
+                    id: if i == 0 { id.clone() } else { format!("{id}/leg{i}") }, var: a("data-rv-var"), hash: hash.clone(), main: kind == "line", arm_rows: None,
+                    sites: sites(n), rule: a("data-rv-rule"), leg: a("data-rv-leg"), imaginary: false, exit_stub: false, incoming: false,
+                    state: a("data-rv-state"), a: p, b: q,
+                });
+            }
+            continue;
         }
         match n.attribute("data-rv-kind").unwrap_or("") {
             "dot" => {

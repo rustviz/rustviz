@@ -1,19 +1,13 @@
-//! The arrows' geometric invariants, in one place for the renderer and
-//! the corpus checker (D59, lanerev §3.1). The arrow search
-//! (`timeline_panel::untangle`) accepts a drawing only by its
-//! `ArrowCost`, whose first term is what `findings` reports; the checker
-//! (`rustviz-lib/tests/common/geometry.rs`, which includes this file with
-//! `#[path]`) reports the same `findings` as its `arrows-overlap`,
+//! The arrows' geometric invariants (D59, lanerev §3.1), read from the page:
+//! `geometry.rs` reports them as its `arrows-overlap`,
 //! `heads-or-logos-overlap`, `arrow-along-leg`, `shaft-through-mark`,
 //! `arrow-near-dot`, `arrows-end-to-end`, `arrow-in-gutter` and (for
-//! logos) `marks-on-one-spot` violations. So no accepted step of the
-//! search can add a violation the checker would report, and the two
-//! can't drift apart.
+//! logos) `marks-on-one-spot`. The renderer lays its arrows out by itself
+//! (`arrow_layout.rs`) and doesn't ask this.
 //!
-//! Plain `std`: the checker builds it outside the plugin. A column is
-//! whatever the caller identifies it by (`C`): the renderer's column
-//! hash, the checker's `data-rv-var`.
+//! Plain `std`. A column is whatever the caller identifies it by (`C`).
 
+#![allow(dead_code)]
 /// A point, and a straight piece of a stroke.
 pub type Pt = (f64, f64);
 pub type Piece = (Pt, Pt);
