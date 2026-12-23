@@ -1,0 +1,101 @@
+== foundation-needs.py ==
+new parts 11519 lines; picture layout 7333 ; old foundation 49321 lines in 62 files; rest 8673
+BodyFacts has 47 fields; the new parts read 19 ['activation_sites', 'segment_points', 'row_plan_points', 'bindings', 'returned_operand_loans', 'def_id', 'func', 'kind', 'first_line', 'last_line', 'vars', 'columns', 'switches', 'loans', 'iterators', 'rows', 'dead_blocks', 'floor_exempt', 'dead_arms']
+picture layout reads 1
+public things of the old foundation: 889 ; named in the new parts: 119 {'facts/schema.rs': 30, 'facts/draw_model.rs': 19, 'facts/flow.rs': 6, 'facts/graph.rs': 5, 'facts/control.rs': 4, 'facts/effects.rs': 4, 'facts/exec.rs': 3, 'facts/places.rs': 3, 'facts/rows/points.rs': 3, 'facts/body/setup.rs': 3, 'facts/exits.rs': 2, 'facts/type_parts.rs': 2, 'facts/legs.rs': 2, 'facts/direct_holders.rs': 2, 'facts/nll_uses.rs': 2, 'facts/availability.rs': 2}
+== one-answer.py ==
+who holds a borrow: 45 functions in 17 files: account/keepers.rs 6, facts/body/polonius.rs 6, account/say.rs 5, facts/body/holders.rs 5, account/lent.rs 3, facts/draw_model.rs 3, facts/release_ends.rs 3, facts/nll_uses.rs 2, facts/graph_lines/carried.rs 2
+where does a borrow end: 12 functions in 8 files: facts/draw_model.rs 5, account/say.rs 1, account/index.rs 1, facts/table.rs 1, facts/release_ends.rs 1, facts/legs.rs 1, facts/graph_lines/states.rs 1, facts/body/loans.rs 1
+is it dropped / what is left: 46 functions in 26 files: facts/draw_model.rs 5, facts/body.rs 5, facts/body/holder_ends.rs 4, body_columns.rs 3, facts/body/setup.rs 3, facts/body/temporaries.rs 3, rustc_events.rs 2, expr_visitor_utils.rs 2, svg_generator/svg_frontend/rv_attrs.rs 2
+where does a reference point: 31 functions in 20 files: facts/flow.rs 5, facts/draw_model.rs 4, account/say.rs 3, account/ways.rs 2, facts/draw_model/build.rs 2, expr_visitor_utils.rs 1, loan_flow.rs 1, annotated_source_gen.rs 1, svg_generator/data.rs 1
+own walks through the graph: 237 places in 56 files: facts/body/legs_and_rows.rs 14, facts/draw_model/build.rs 13, facts/control.rs 12, facts/graph_lines/lines.rs 12, facts/nll_uses.rs 11, facts/body/state.rs 11, facts/draw_model.rs 10, facts/body.rs 10, facts/graph_lines/states.rs 10
+lines without tests 76846 {'facts': 27983, 'facts/body': 11308, 'facts/draw_model': 10447, 'top level': 8182, 'svg_generator': 7333, 'account': 7080, 'facts/graph_lines': 3729, 'annotated_source_gen': 299, 'facts/selection': 154, 'facts/rows': 139, 'rustc_events': 94, 'rustviz_library': 75, 'bin': 23}
+== own-reasoning.py ==
+7080 lines, 528 functions, 278 without any own reasoning (52 %)
+   807  reads the program itself: 175 functions
+   168  asks types: 80 functions
+    93  reads the look of the drawing: 14 functions
+    77  searches events by row: 38 functions
+    65  substitute if nothing fits: 40 functions
+    20  repairs finished sentences: 13 functions
+by file: {'say.rs': 360, 'paths.rs': 178, 'make.rs': 171, 'points.rs': 129, 'page.rs': 72, 'names.rs': 69, 'loans.rs': 67, 'ways.rs': 44, 'meets.rs': 36, 'rest.rs': 21, 'lent.rs': 18, 'index.rs': 17, 'keepers.rs': 13, 'notes.rs': 12, 'mod.rs': 9, 'place.rs': 9, 'claim.rs': 4, 'scope.rs': 1}
+   11 in say.rs::borrowed_line (182 lines): reads the program itself 3, asks types 1, searches events by row 1, substitute if nothing fits 1, reads the look of the drawing 5
+   10 in make.rs::dot_text (50 lines): reads the program itself 1, asks types 4, searches events by row 1, substitute if nothing fits 1, repairs finished sentences 3
+   23 in say.rs::borrow_for (147 lines): reads the program itself 9, asks types 3, searches events by row 6, substitute if nothing fits 5
+   17 in make.rs::unnamed_into_result (23 lines): reads the program itself 13, asks types 1, searches events by row 1, substitute if nothing fits 2
+   16 in make.rs::result_text (39 lines): reads the program itself 6, asks types 4, searches events by row 1, substitute if nothing fits 5
+   29 in make.rs::unnamed_into (21 lines): reads the program itself 25, asks types 2, substitute if nothing fits 2
+   27 in say.rs::follow (42 lines): reads the program itself 22, asks types 3, substitute if nothing fits 2
+   18 in say.rs::state (67 lines): reads the program itself 5, asks types 3, reads the look of the drawing 10
+   14 in make.rs::quiet_text (41 lines): reads the program itself 1, searches events by row 2, reads the look of the drawing 11
+   13 in make.rs::element_copied (22 lines): reads the program itself 11, asks types 1, reads the look of the drawing 1
+   12 in names.rs::head_of (44 lines): reads the program itself 8, asks types 3, substitute if nothing fits 1
+   10 in rest.rs::as_drawn (20 lines): reads the program itself 2, asks types 2, reads the look of the drawing 6
+    9 in page.rs::arrow (40 lines): searches events by row 4, substitute if nothing fits 3, reads the look of the drawing 2
+    5 in say.rs::outlived (9 lines): reads the program itself 2, asks types 1, searches events by row 2
+== what-else-stays.py ==
+rest of the plugin: 8673 lines
+   2557 body_columns.rs | 15/66 | used by {'plugin.rs': 1, 'lib.rs': 1, 'utils.rs': 1, 'annotated_source_gen.rs': 1, 'account': 1} | Walk-free column, function-RAP, and `binding_columns` registration for RustViz 3. 
+   1535 rustc_events.rs | 7/22 | used by {'plugin.rs': 1} | Completeness control. This starts from compiler body owners before layout, captions, or any product extraction. The wire format records
+    767 annotated_source_gen.rs | 0/12 | used by {'svg_generator': 2, 'plugin.rs': 1, 'utils.rs': 1, 'body_columns.rs': 1} | In this file we create the 'annotated source' see examples from RustViz1 in the examples library This file is necessary for generating the code panel 
+    699 expr_visitor_utils.rs | 6/35 | used by {'svg_generator': 7, 'account': 3, 'facts/body': 3, 'plugin.rs': 1, 'lib.rs': 1} | 
+    509 plugin.rs | 0/5 | used by {'lib.rs': 1} | 
+    487 lib.rs | 1/24 | used by {} | 
+    475 loan_flow.rs | 1/33 | used by {'facts/body': 2, 'portable.rs': 1, 'rustc_events.rs': 1, 'account': 1, 'facts/nll_uses.rs': 1} | Which loans each lifetime contains, and which variables are live, at every point: the four relations of Polonius's naive analysis that RustViz
+    410 portable.rs | 2/21 | used by {'account': 4, 'plugin.rs': 1, 'rustc_events.rs': 1, 'lib.rs': 1, 'expr_visitor_utils.rs': 1} | Platform-independent analysis. 
+    364 utils.rs | 0/14 | used by {'plugin.rs': 1, 'rustc_events.rs': 1, 'annotated_source_gen.rs': 1, 'rustviz_library': 1, 'facts/draw_model.rs': 1} | 
+    212 annotated_source_gen/occurrences.rs | 0/6 | used by {'annotated_source_gen.rs': 1} | Complete the annotations of written identifiers after all of this drawing's bodies have registered their columns. A path and a binding
+    172 row_space.rs | 0/18 | used by {'account': 10, 'svg_generator': 7, 'facts/graph_lines': 2, 'plugin.rs': 1, 'expr_visitor_utils.rs': 1} | Row spaces (CR59, CR60). A figure numbers its rows in three ways, and mixing them up puts a mark or a line number on the wrong row, so each
+    107 used_mut.rs | 2/7 | used by {'portable.rs': 1, 'lib.rs': 1} | Which `mut` nothing needs, from the borrow checker itself. 
+    100 work.rs | 0/4 | used by {'account': 3, 'facts/draw_model': 2, 'facts/body': 2, 'lib.rs': 1, 'loan_flow.rs': 1} | How much work a function takes, counted while it is done. 
+     94 rustc_events/c9.rs | 3/4 | used by {'rustc_events.rs': 1} | Independent eligibility test for the C9 inventory exception. Re-read the complete instruction, including projection indices.
+     87 annotated_source_gen/words.rs | 0/5 | used by {'svg_generator': 2, 'plugin.rs': 1, 'utils.rs': 1, 'body_columns.rs': 1, 'annotated_source_gen.rs': 1} | The source as the code panel shows it: its lines, and the words in them that stand for a column or a function. The panel's markup is printed
+     75 rustviz_library/rv.rs | 0/1 | used by {'plugin.rs': 1, 'utils.rs': 1} | 
+
+beside the plugin's source:
+    51519 lines  1637 files  rustviz-plugin/tests .rs
+    32078 lines    52 files  rustviz-lib/tests .rs
+    15328 lines   276 files  rustviz-plugin/tests/rv3_issues .toml
+    13816 lines   819 files  rustviz-plugin/tests/learner .rs
+    11381 lines  1095 files  rustviz-plugin/tests/inline .rs
+     6277 lines    13 files  scripts/truth .py
+     5045 lines   192 files  rustviz-plugin/tests/edition2024 .rs
+     3997 lines   103 files  rustviz-plugin/tests/known_bugs .rs
+     3261 lines     8 files  playground/events .rs
+     2974 lines    13 files  playground/frontend .ts
+     2829 lines     3 files  tools/progen .py
+     2557 lines   276 files  rustviz-plugin/tests/rv3_issues .rs
+     2358 lines   138 files  rustviz-plugin/tests/shapes .rs
+     1961 lines     8 files  mdbook-rustviz/test-book .css
+     1927 lines     8 files  mdbook-rustviz/test-book .js
+     1727 lines     2 files  rustviz-lib/src .rs
+     1465 lines     2 files  playground/frontend .js
+     1465 lines     2 files  rustviz-lib/src .js
+     1396 lines     3 files  playground/frontend .tsx
+     1173 lines   127 files  rustviz-plugin/tests/book .rs
+     1165 lines    68 files  rustviz-plugin/tests/geometry_1907 .rs
+     1035 lines     9 files  mdbook-rustviz/test-book .md
+      993 lines     4 files  scripts .py
+      871 lines     4 files  mdbook-rustviz/src .rs
+      855 lines     4 files  .github/workflows .yml
+      818 lines     3 files  playground/frontend .css
+== what-stays.py ==
+
+words (claim.rs): 430 lines, 27 functions, 2 decide or look up facts themselves (7 %)
+   functions that: {'asks types': 2, 'substitute': 1}
+   most of them in: {'claim.rs': 2} | biggest files: {'claim.rs': 430}
+
+other texts (account/): 6650 lines, 501 functions, 277 decide or look up facts themselves (55 %)
+   functions that: {"reads rustc's program": 195, 'asks the old foundation': 93, 'asks types': 73, 'searches events by row': 41, 'substitute': 39, 'undoes or repairs own result': 20}
+   most of them in: {'say.rs': 87, 'paths.rs': 53, 'make.rs': 25, 'names.rs': 16, 'points.rs': 14, 'ways.rs': 14, 'keepers.rs': 14} | biggest files: {'say.rs': 1615, 'paths.rs': 899, 'make.rs': 772, 'ways.rs': 521, 'page.rs': 518, 'points.rs': 391, 'names.rs': 316}
+
+lines and marks: 4439 lines, 179 functions, 68 decide or look up facts themselves (37 %)
+   functions that: {"reads rustc's program": 62, 'asks types': 17, 'substitute': 13, 'undoes or repairs own result': 13, 'asks the old foundation': 4, 'searches events by row': 1}
+   most of them in: {'states.rs': 16, 'left.rs': 15, 'carried.rs': 12, 'through.rs': 9, 'lines.rs': 5, 'collect.rs': 5, 'barred.rs': 3} | biggest files: {'lines.rs': 934, 'states.rs': 582, 'collect.rs': 538, 'left.rs': 394, 'marks.rs': 316, 'carried.rs': 309, 'through.rs': 303}
+
+layout (svg_generator/): 7333 lines, 236 functions, 29 decide or look up facts themselves (12 %)
+   functions that: {'searches events by row': 15, 'substitute': 13, 'asks types': 10, "reads rustc's program": 7, 'undoes or repairs own result': 4, 'asks the old foundation': 3}
+   most of them in: {'timeline_panel.rs': 8, 'data.rs': 4, 'rv_attrs.rs': 4, 'closure_inline.rs': 4, 'single.rs': 3, 'names.rs': 2, 'render.rs': 2} | biggest files: {'timeline_panel.rs': 2154, 'single.rs': 812, 'rv_attrs.rs': 593, 'arrow_layout.rs': 549, 'data.rs': 546, 'svg_generation.rs': 337, 'names.rs': 336}
+account commits 201 first 2026-12-22 last 2026-12-23
+graph_lines commits 101 first 2026-12-22 last 2026-12-23
+svg_generator commits 1110 first 2026-05-06 last 2026-12-23
