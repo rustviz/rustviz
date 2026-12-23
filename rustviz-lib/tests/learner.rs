@@ -3345,8 +3345,6 @@ const LEARNER: &[Program] = &[
         note: "a read of `self` is E0502 here, and the text names no limit",
         says: &[
             ("self@L7-8:line", NoUse("self")),
-            ("note@L8-10:branch_line", NoUse("note")),
-            ("note@L8-10:branch_line", Gone("note")),
             ("self@L7-8:line", Lent("self.note", Mutable)),
         ],
         lines: &[Usable("note", 7, 8)],

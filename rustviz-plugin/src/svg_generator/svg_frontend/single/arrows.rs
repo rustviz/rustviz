@@ -181,9 +181,9 @@ impl<'a> ArrowEmitState<'a> {
 }
 
 /// Where an arrow arrives, and the dots it leaves and arrives at. (None: it
-/// comes from a call's ƒ.)
+/// comes from a call's ƒ.) `loan`: the one it brings or gives back, and where.
 #[derive(Clone, Copy)]
-struct OnItsWay { into: Location, tail: Option<(i64, i64)>, head: (i64, i64) }
+struct OnItsWay { into: Location, tail: Option<(i64, i64)>, head: (i64, i64), loan: Option<(usize, Location)> }
 
 /// Per-body state and lookup tables used while emitting model arrows for one `SingleBody`.
 struct BodyArrowCtx<'b> {
@@ -403,7 +403,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
             How::Shared => Arrow::Borrow { lender: from, holder: to, kind: "shared", row },
             How::Mut => Arrow::Borrow { lender: from, holder: to, kind: "mut", row },
         };
-        bctx.way = Some(OnItsWay { into: w.into, tail: Some(tail.1), head: head.1 });
+        bctx.way = Some(OnItsWay { into: w.into, tail: Some(tail.1), head: head.1, loan: None });
         process_arrow_instance(bctx, st, &arrow, &[], false, None);
         bctx.way = None;
     }
@@ -417,7 +417,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         let Some(call) = body.model.calls.get(&w.out).filter(|c| c.protocol.is_none() && !c.is_macro) else { continue };
         let (Some(head), Some(&row)) = (end(bctx, st, &to, w.into, super::Does::Gets), body.graph.rows.get(&w.out)) else { continue };
         if call.name.is_empty() || body.model.macro_sites.contains_key(&w.out) || signs.contains(&(w.out, head.0)) || !have.insert((0, (w.out.block.as_u32().into(), w.out.statement_index as i64), head.0, head.1)) { continue; }
-        bctx.way = Some(OnItsWay { into: w.into, tail: None, head: head.1 });
+        bctx.way = Some(OnItsWay { into: w.into, tail: None, head: head.1, loan: None });
         process_arrow_instance(bctx, st, &Arrow::Move { from: body.model.call_endpoint(w.out), to, row }, &[], false, None);
         bctx.way = None;
     }
@@ -439,7 +439,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         let Some((from, tail)) = used.and_then(|(ix, tail)| Some((place(body.model.sites.places[ix.0 as usize].typed.first()?), tail))) else { continue };
         let Some(&row) = body.graph.rows.get(at) else { continue };
         if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
-        bctx.way = Some(OnItsWay { into: *at, tail: Some(tail.1), head: head.1 });
+        bctx.way = Some(OnItsWay { into: *at, tail: Some(tail.1), head: head.1, loan: Some((*loan, *at)) });
         process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
         bctx.way = None;
     }
@@ -495,7 +495,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
                     does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && leads(&body.graph.onward, d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.1, p))
                 }).max();
                 let (out, lender) = before.map_or((tail.1, &e.lender), |(y, x, p)| ((x, y), p));
-                bctx.way = Some(OnItsWay { into: into.0, tail: Some(out), head: (into.1, into.2) });
+                bctx.way = Some(OnItsWay { into: into.0, tail: Some(out), head: (into.1, into.2), loan: Some((e.loan, e.made)) });
                 process_arrow_instance(bctx, st, &Arrow::Borrow { lender: place(lender), holder: place(holder), kind: if e.mutable { "mut" } else { "shared" }, row }, &[], false, None);
                 bctx.way = None;
             }
@@ -1683,7 +1683,14 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     }
     let id = *next_id;
     *next_id += 1;
-    identities.insert(id, identity.clone());
+    let mut identity = identity.clone();
+    if let Some((loan, at)) = way.and_then(|w| w.loan) {
+        use crate::facts::effects::{BodyId, EffectId, EffectKind, EffectSlot, LoanId};
+        let of = BodyId::new(rustc_hir::def_id::DefId::local(body.function.body.index), String::new());
+        identity.effects.push(EffectId { body: of.clone(), occurrence: crate::facts::schema::Occurrence { at, exit: None, successor: None },
+            slot: EffectSlot::Loan(LoanId { body: of, loan, origin: "borrowck" }), role: if matches!(arrow, Arrow::Release { .. }) { EffectKind::BorrowEnd } else { EffectKind::Borrow } });
+    }
+    identities.insert(id, identity);
     if let (Arrow::Borrow { kind, .. }, Some(receiver)) = (arrow, &projected_receiver) {
         let callee = styled_name_html(to.name().trim_end_matches("()"));
         let exclusive = LoanKind::from_fact(kind).exclusive();

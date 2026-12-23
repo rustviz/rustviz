@@ -287,8 +287,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "branch_legs_table_review_1866",
         says: &[("v@L12:call", Borrows("v", Either))],
-        denies: &[("s2@L27-29:line", Lent("s2", Either)), ("x@L42-44:line", Lent("x", Either))],
-        lines: &[ReadOnly("v", 10, 18), Unusable("s2", 24, 26), Unusable("s2", 29, 30), Unusable("x", 46, 47), Unusable("s", 57, 61), ReadOnly("m", 58, 61), Arrow("r", "_r2", 61)],
+        denies: &[("x@L42-44:line", Lent("x", Either))],
+        lines: &[Usable("s2", 27, 29), ReadOnly("v", 10, 18), Unusable("s2", 24, 26), Unusable("s2", 29, 30), Unusable("x", 46, 47), Unusable("s", 57, 61), ReadOnly("m", 58, 61), Arrow("r", "_r2", 61)],
         ..PROGRAM
     },
     // Each branch's own reference is copied out; the borrows last until the

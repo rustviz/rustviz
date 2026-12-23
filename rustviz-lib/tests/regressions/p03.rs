@@ -396,7 +396,6 @@ pub const PROGRAMS: &[Program] = &[
         denies: &[("x2@L18:dot", Ends("x2", Either)), ("y3@L25:dot", Ends("s3", Either))],
         absent_marks: &["x2>s2@"],
         lines: &[Unusable("s", 7, 8), Usable("s", 8, 10), Unusable("x2", 16, 21), Unusable("s3", 25, 26), Unusable("t3", 25, 26), Usable("s3", 26, 28), Unusable("o2", 18, 19)],
-        known_wrong_marks: &["x>s@L8"],
         ..PROGRAM
     },
     // The early return comes before s moves to t: s still has its String there

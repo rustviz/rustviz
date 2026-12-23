@@ -427,7 +427,6 @@ pub const PROGRAMS: &[Program] = &[
         says: &[("h.r>x@L6:arrow", Copies("h.r", "")), ("h.r>b@L8:arrow", Ends("b", Shared))],
         denies: &[("a@L7:dot", Ends("a", Either))],
         lines: &[ReadOnly("a", 5, 8), ReadOnly("b", 7, 8), ReadOnly("x", 6, 8), Usable("a", 8, 9), Usable("b", 8, 9)],
-        known_wrong_marks: &["h.r>a@L8"],
         ..PROGRAM
     },
     // set gets a mutable reference to one element of slots, not to slots. The
