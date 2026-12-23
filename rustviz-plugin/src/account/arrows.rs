@@ -30,7 +30,14 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let of_it = |c: &Claim| match c { Claim::BorrowMade { what, .. } if ends[0].is_some_and(|e| !e.places.is_empty()) => what.place.as_ref().is_none_or(|p| p.projection.contains(&crate::facts::EndProjection::Deref) || ends.iter().flatten().any(|c| c.places.iter().any(|q| q.local == p.local))), _ => true };
         let said = |other: &Other<'_>| (0..marks.len()).filter(at_an_end).map(|i| texts[i].iter().filter(|s| other.is_in(&s.claim) && of_it(&s.claim)).cloned().collect::<Text>()).find(|t| !t.is_empty());
         let said = said(&other).or_else(|| Some(vec![a.back_to_lender(m, row.0)?])).or_else(|| said(&Other::Any)).or_else(|| Some(vec![a.passes_on(m)?.into()])).unwrap_or_default();
-        texts[n] = said;
+        // (Of the borrows that end only the one of the variable it leads to.)
+        texts[n] = said.into_iter().map(|mut s| {
+            if let (Claim::BorrowEnds { of, .. } | Claim::NotBorrowedAfter { of } | Claim::MayEnd { of, .. }, Some(to)) = (&mut s.claim, ends[1]) {
+                let its: Vec<Name> = of.iter().filter(|o| o.place.as_ref().is_some_and(|p| to.places.iter().any(|q| q.local == p.local))).cloned().collect();
+                if !its.is_empty() { *of = its; }
+            }
+            s
+        }).collect();
     }
 }
 
@@ -80,6 +87,8 @@ impl Account<'_, '_> {
         let goes = m.events.iter().any(|e| matches!(e.role, EffectKind::Move | EffectKind::Copy)) || self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local)
             && (e.row == row && !m.events.is_empty() || matches!(&e.ev.dest, Some(crate::facts::FactDest::Place(d)) if Some(d.local) == to)));
         let goes = goes || m.events.is_empty() && matches!(m.to.as_ref(), Some(End::Column(c)) if self.gets_one(m, c, row)) && self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local));
+        // (Into a value without a name: what surely is moved or copied out of it.)
+        let goes = goes || matches!(m.to.as_ref(), Some(End::Column(c)) if c.label.starts_with("(temporary")) && self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Move { .. } | crate::facts::Fact::Copy { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local));
         if to.is_some() && !goes && !from.label.starts_with("(temporary") { return None; }
         let (what, copies) = (self.in_words(p, self.told(from)), m.events.iter().any(|e| e.role == EffectKind::Copy));
         match m.to.as_ref()? {
@@ -88,7 +97,8 @@ impl Account<'_, '_> {
                 let to = self.in_words(q, self.told(c));
                 // (`ref x` in a pattern.)
                 if self.is_ref(q) && !self.is_ref(p) && !copies {
-                    let how = if self.noun(q).as_deref() == Some("mutable reference") { How::Mutable } else { How::Shared };
+                    let l = self.loan_between(p.local, q.local)?;
+                    let how = if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable };
                     return Some(Claim::BorrowMade { by: By::Holder(to), what, how, then: Then::Made });
                 }
                 // (Nothing arrives there on this row: the arrow gives a loan back.)

@@ -1,6 +1,6 @@
 //! Marks on one spot: a call's sign covers the dot under it, so the pointer
 //! finds only one of them. Both say what is to be said there.
-use super::claim::{print, Sentence, Text};
+use super::claim::{Sentence, Text};
 use super::Texts;
 
 impl Texts {
@@ -9,7 +9,7 @@ impl Texts {
         for &(dot, sign) in spots {
             let both = together(&self.claims[dot], &self.claims[sign]);
             for n in [dot, sign] {
-                self.of[n] = crate::expr_visitor_utils::display_text(&print(&both));
+                self.of[n] = super::page::words(&both, &self.plain[n]);
                 self.claims[n] = both.clone();
             }
         }
@@ -38,8 +38,8 @@ mod tests {
 
     #[test]
     fn a_sign_and_its_dot_say_the_same() {
-        let s = |line: usize| Sentence::from(Claim::OneSkips { from: line, to: line });
-        let lines = |t: &Text| t.iter().map(|s| match s.claim { Claim::OneSkips { from, .. } => from, _ => 0 }).collect::<Vec<_>>();
+        let s = |line: usize| Sentence::from(Claim::ArmGets { who: "x".into(), what: "y".into(), by: "the match", line });
+        let lines = |t: &Text| t.iter().map(|s| match s.claim { Claim::ArmGets { line, .. } => line, _ => 0 }).collect::<Vec<_>>();
         assert_eq!(lines(&together(&vec![s(1), s(3)], &vec![s(1), s(2)])), [1, 2, 3]);
         assert_eq!(lines(&together(&vec![s(2)], &vec![s(1), s(2)])), [1, 2]);
         assert_eq!(lines(&together(&vec![s(1)], &vec![s(2)])), [1, 2]);

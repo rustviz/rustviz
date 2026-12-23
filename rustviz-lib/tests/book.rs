@@ -263,7 +263,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c6_07_if_let_else_string",
-        says: &[("name:name", MoveType("name")), ("name:name", NotMut("name")), ("n@L5:dot", Sometimes(&Drops("n")))],
+        says: &[("name:name", MoveType("name")), ("name:name", NotMut("name")), ("n@L5:dot", Drops("n"))],
         denies: &[("name@L8:dot", Drops("name"))],
         ..PROGRAM
     },
@@ -287,7 +287,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c6_10_match_guard",
-        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ("n@L4:dot", Borrows("n", Shared)), ("n>x@L4:arrow", Sometimes(&Copies("n", "")))],
+        says: &[("n:name", CopyType("n")), ("n:name", NotMut("n")), ("n>x@L4:arrow", Sometimes(&Copies("n", "")))],
         ..PROGRAM
     },
     Program {

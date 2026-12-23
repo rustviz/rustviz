@@ -80,9 +80,9 @@ fn said<'a>(sentences: &'a Value) -> Vec<Said<'a>> {
             Value::Object(o) => { let (k, v) = o.iter().next().expect("a claim has a kind"); (k.as_str(), v) }
             _ => return,
         };
+        // ("x may move to y": the same claim, on some of the ways.)
+        if kind == "May" { let mut when = when; when.push("may"); return open(of, when, from, out); }
         // (Two forms hold another claim.)
-        // (`x may be copied`: on some way, and none has a name.)
-        if kind == "May" { let mut when = when; when.push("maybe"); return open(of, when, from, out); }
         if let Some(inner) = of.get("claim") {
             let mut when = when;
             when.extend(of.get("when").and_then(Value::as_str));
@@ -100,9 +100,16 @@ fn said<'a>(sentences: &'a Value) -> Vec<Said<'a>> {
 }
 
 /// Every name in a part of a claim.
-fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+fn names(v: &Value, out: &mut Vec<String>) {
     match v {
-        Value::Object(o) if o.contains_key("text") => out.extend(o["text"].as_str()),
+        Value::Object(o) if o.contains_key("text") => {
+            let text = o["text"].as_str().unwrap_or("");
+            // ("the value inside Some": the words don't say whose, the data does: some part of it.)
+            match o.get("var").and_then(Value::as_str) {
+                Some(var) if text.contains(" inside ") => if !text.contains(" points to") && !text.contains(" behind ") { out.push(format!("{var}.?")) },
+                _ => out.push(text.to_owned()),
+            }
+        }
         Value::Object(o) => o.values().for_each(|v| names(v, out)),
         Value::Array(a) => a.iter().for_each(|v| names(v, out)),
         _ => {}
@@ -114,13 +121,15 @@ fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 fn is(name: &str, place: &str) -> bool {
     let bare = |n: &str| {
         // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
-        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
-        let n = n.rsplit(" of ").next().unwrap_or(n);
-        // (`the String behind q`: `*q`.)
-        n.rsplit(" behind ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
+        // (`the Vec behind v`, `what v points to`, `the String in b`: `*v`, `*b`.)
+        let n = [" behind ", " in "].iter().find_map(|w| n.strip_prefix("the ").and_then(|n| n.split_once(w)).map(|x| x.1)).unwrap_or(n);
+        let n = n.strip_prefix("what ").and_then(|n| n.strip_suffix(" points to").or(n.strip_suffix(" holds"))).unwrap_or(n);
+        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
+        n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
     };
     let (name, place) = (bare(&name.replace('’', "'")), bare(place));
+    if let Some(root) = name.strip_suffix(".?") { return place.trim_start_matches('*').split(['.', '[']).next() == Some(root); }
     place.is_empty() || name == place || name.trim_start_matches('*') == place.trim_start_matches('*')
 }
 
@@ -140,7 +149,15 @@ impl Said<'_> {
     }
     /// Where something goes: a place, a function, or the caller.
     fn goes(&self, to: &str) -> bool {
-        let text = self.of["to"].to_string();
+        // (Without the variable the data adds to a name.)
+        fn plain(v: &Value) -> Value {
+            match v {
+                Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| *k != "var").map(|(k, v)| (k.clone(), plain(v))).collect()),
+                Value::Array(a) => a.iter().map(plain).collect(),
+                v => v.clone(),
+            }
+        }
+        let text = plain(&self.of["to"]).to_string();
         to.is_empty() || self.has("to", to) || to == "drop" && matches!(self.variant("to"), "Drop" | "DropHere") || text.contains(&format!("\"{to}\"")) || to == "caller" && (self.variant("to").ends_with("Caller") || self.kind.contains("ToCaller"))
     }
 }
@@ -149,11 +166,23 @@ impl Said<'_> {
 pub fn holds(sentences: &Value, fact: &Fact) -> bool {
     let all = said(sentences);
     if let On(cond, inner) = fact {
-        let on: Vec<&Said> = all.iter().filter(|s| s.when.iter().any(|w| w.replace('’', "'").contains(cond))).collect();
-        return any(&on, inner);
+        // (Behind a guard, and where ways have met again, the text says "may" and no condition.)
+        let on: Vec<&Said> = all.iter().filter(|s| s.when.iter().any(|w| *w == "may" || w.starts_with("In this arm") || w.replace('’', "'").contains(cond))).collect();
+        return any(&on, inner) || perhaps(&all, inner);
     }
-    if let Sometimes(inner) = fact { return any(&all.iter().filter(|s| !s.when.is_empty()).collect::<Vec<_>>(), inner); }
+    if let Sometimes(inner) = fact { return any(&all.iter().filter(|s| !s.when.is_empty()).collect::<Vec<_>>(), inner) || perhaps(&all, inner); }
     any(&all.iter().collect::<Vec<_>>(), fact)
+}
+
+/// The claims that say "may" themselves.
+fn perhaps(all: &[Said], fact: &Fact) -> bool {
+    let all: Vec<&Said> = all.iter().collect();
+    match *fact {
+        Drops(x) => any(&all, &MayDrop(x)),
+        Ends(x, how) => all.iter().any(|s| s.kind == "MayEnd" && s.has("of", x) && s.how(how)),
+        NoUse(x) => any(&all, &MayBeGone(x)),
+        _ => false,
+    }
 }
 
 fn any(all: &[&Said], fact: &Fact) -> bool {
@@ -162,9 +191,11 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
     all.iter().enumerate().any(|(i, s)| match *fact {
         Ends(x, how) => match s.kind {
             "BorrowEnds" => s.has("of", x) && s.how(how),
-            "NotBorrowedAfter" => s.has("of", x),
+            "NotBorrowedAfter" | "MayEnd" => s.has("of", x),
+            // ("value and rest borrow list. Neither is used after this line, so both borrows end here.")
+            "AllEnd" => i > 0 && all[i - 1].kind == "BorrowMade" && all[i - 1].has("what", x) && all[i - 1].how(how),
             // (Made and over on one line.)
-            "BorrowMade" => s.has("what", x) && s.how(how) && matches!(s.variant("then"), "OnlyHere" | "ForLoop"),
+            "BorrowMade" => s.has("what", x) && s.how(how) && matches!(s.variant("then"), "OnlyHere" | "ForLoop" | "ResultKeeps" | "ResultOver"),
             // (Its line says from here on what an owner can do again.)
             "Holds" | "IsReference" | "Is" | "IsBorrowing" | "HoldsBorrowing" | "NotUsedAnyMore" => s.from && s.has("what", x),
             // (The value that held it ends, and with it the reference itself.)
@@ -175,7 +206,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "BorrowMade" | "LoopKeeps" | "ForResult" | "ResultBorrows" | "ResultInto" | "ClosureBorrows" => s.has("what", x) && s.how(how),
             "CallerGetsFrom" => s.has("from", x),
             "CallerGetsRef" => s.has("to", x),
-            "HolderBorrows" | "ItBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
+            "HolderBorrows" | "ItBorrows" | "StillBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
             "HoldsClosure" => s.has("catches", x),
             "ItCatches" | "KeepsBorrowed" | "StaysBorrowed" => s.has("what", x),
             _ => false,
@@ -183,7 +214,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Lent(x, how) => s.kind == "Borrowed" && s.has("what", x) && s.how(how) || s.kind == "Restricted" && s.has("what", x) && matches!(how, Either),
         NoUse(x) => match s.kind {
             "Restricted" => s.has("what", x) && s.variant("limits") == "NoUse" || s.has("limits", x) && s.variant("limits") == "NoUse",
-            "CantUseAfter" | "CantUse" | "MovedOut" | "LacksWhen" | "Unclear" | "NoValue" | "DeadCodeCounts" | "Barred" | "GivenBack" | "NotInScope" => s.has("what", x),
+            "CantUseAfter" | "CantUse" | "MovedOut" | "MayLack" | "NoValue" | "DeadCodeCounts" | "Barred" | "NotInScope" => s.has("what", x),
             "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
             // (What a move means for its source, or for the whole it is a part of.)
             "Moves" => s.has("what", x) || { let mut all = vec![]; names(&s.of["what"], &mut all); all.iter().any(|n| n.starts_with(&format!("{x}."))) },
@@ -210,6 +241,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
+            // ("longest now points to the same text as *word".)
+            "SameReference" => s.has("like", x) && (to.is_empty() || s.has("who", to)),
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == true,
             "Arrives" => s.of["copied"] == true && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
@@ -221,7 +254,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
                 | "Completed" | "ClosureAt" | "Changes" | "ChangesInside" | "ChangesThrough" => s.has("what", x),
             // (What the body of a closure does, told on the variable around it.)
             "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "Changes" | "CanChange"),
-            "OwnsNow" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
+            "OwnsNow" | "SameReference" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
             "BorrowMade" => s.has("by", x) || s.has("then", x),
             "ChangesBehind" => s.has("through", x),
             "Arrives" | "Passed" | "CopiedTo" | "Goes" | "NextMoves" | "WaitsForLet" | "ResultMovesInto" | "CopiedFromInside" | "Moves" => s.has("to", x),
@@ -231,7 +264,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Drops(x) => match s.kind {
             "OutOfScope" => s.variant("drops") != "Nothing" && (s.has("what", x) || s.has("drops", x)),
             "Moves" => s.has("what", x) && matches!(s.variant("to"), "Drop" | "DropHere"),
-            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Rest" | "Value")) && about(i, x),
+            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Then" | "Rest" | "Value")) && about(i, x),
             "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
             // (A new value takes the place of the whole one: the old one is dropped with it.)
             "GetsAsPart" => s.of["new"] == true && s.has("what", x),
@@ -241,7 +274,9 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             _ => false,
         },
         MayDrop(x) => match s.kind {
-            "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "DroppedWhen" | "LeftDroppedWhen" | "RestDropped" | "OnlyBoxes" => about(i, x),
+            "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "RestDropped" => about(i, x),
+            "IfScopeEnds" => s.has("what", x),
+            "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
             // (Told with the way it happens on.)
             "OutOfScope" => !s.when.is_empty() && s.variant("drops") != "Nothing" && s.has("what", x),
             "Old" => matches!(s.of.as_str(), Some("IfAny" | "Rest")) && about(i, x),
@@ -251,19 +286,21 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         NoDrop(x) => match s.kind {
             "OutOfScope" => s.variant("drops") == "Nothing" && s.has("what", x),
             "PartOutOfScope" | "PartMovedBefore" | "BelongsTo" => s.has("what", x),
-            "NothingLeft" | "ItMovedOut" | "OnlyBoxes" => about(i, x),
+            "NothingLeft" | "ItMovedOut" | "MovedBefore" => about(i, x),
             "Old" => matches!(s.of.as_str(), Some("HadNone" | "NoNeed" | "WasEmpty")) || s.variant_of("MovedOut") || s.variant_of("PartsMoved"),
             _ => false,
         },
-        Scope(x) => matches!(s.kind, "OutOfScope" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),
+        Scope(x) => matches!(s.kind, "OutOfScope" | "IfScopeEnds" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),
         Gone(x) => match s.kind {
             "MovedOut" | "PartMovedBefore" => s.has("what", x),
             "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
-            "MovedBefore" | "OnlyBoxes" => s.has("moved", x) || about(i, x),
+            "MovedBefore" => s.has("moved", x) || about(i, x),
             "ItMovedOut" => about(i, x),
+            // (On every way something of it is missing, not the same.)
+            "MayLack" => s.of["surely"] == true && s.has("what", x),
             _ => false,
         },
-        MayBeGone(x) => matches!(s.kind, "LacksWhen" | "Unclear" | "GivenBack") && s.has("what", x) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
+        MayBeGone(x) => s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
         StillUsable(x) => s.kind == "StillUsable" && s.has("what", x),
         CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
         MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "LetMoves") && s.has("what", x),

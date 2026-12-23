@@ -302,7 +302,7 @@ class Moves:
                 if m == "fake": continue
                 whole = any(p == q or index(p) == index(q) for q in ps)
                 part = any(prefix(q, p) and p != q for q in ps)
-                if m == "shared" and any(prefix(q, p) and "*" in p[1][len(q[1]):] and body.locals[q[0]]["ref"] for q in ps): m = "copy" if len(p[1]) == len(ps[0][1]) + 1 else m     # (`&*r`: r handed on)
+                if m == "shared" and any(prefix(q, p) and "*" in p[1][len(q[1]):] and body.locals[q[0]]["ref"] for q in ps) and len(p[1]) == len(ps[0][1]) + 1: m, whole = "copy", True     # (`&*r` of a shared reference: r handed on)
                 if whole or part and inside: (got if m == want or not want and m in ("move", "copy") else others).append((at, st, m, p))
                 elif part: parts.append((at, st, m, p))
                 elif m == "move" and any(prefix(p, q) for q in ps): others.append((at, st, m, p))

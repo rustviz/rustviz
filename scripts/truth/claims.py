@@ -240,6 +240,11 @@ def one(t, v, ctx):
         if u: k["h"] = name(u.get("of") or u.get("what"))
         if w == "LoopOver": k["h"] = "the for loop"
         return q("until", "ends", **k)
+    if t == "OtherPathBeside": return []      # (that the lines beside it are another way's: no claim about the variable)
+    if t == "SameReference":
+        ctx["about"] = n("who")
+        return q("move", "newvalue", y=n("who"))
+    if t == "StillBorrows": return q("holder", "borrows", x=ctx.get("about"), **borrows(v["borrows"]))
     if t == "AllEnd":
         x, how, hs = ctx.get("several") or (None, None, [])
         return sum((q("until", "ends", x=several([{"text": str(x), "place": None}]), how=how, l=None, why="used", h=h) for h in hs), [])

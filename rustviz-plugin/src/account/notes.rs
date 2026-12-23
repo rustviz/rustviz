@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn a_page_warns_only_of_a_mark_that_needs_a_text() {
         let marks = Marks { list: vec![mark(MarkKind::Header, 1), mark(MarkKind::Dot, 2), mark(MarkKind::Dot, 3)], elements: vec![] };
-        let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0 };
+        let texts = |of: [&str; 3]| Texts { of: of.map(str::to_owned).to_vec(), claims: vec![vec![]; 3], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0, vars: Default::default(), plain: vec![Default::default(); 3] };
         assert_eq!(warning(&marks, &texts(["", "a", "b"])), None);
         let said = warning(&marks, &texts(["", "a", ""])).unwrap();
         // A dot between two pieces of a line that show the same is no gap; if they differ, it is.

@@ -166,6 +166,7 @@ impl Account<'_, '_> {
                 let claim = match (&when, claim) {
                     (Some(_), c) => c,
                     (None, Claim::BorrowEnds { how, of, .. }) => Claim::MayEnd { how, of },
+                    (None, c @ (Claim::Reads { .. } | Claim::Indexes { .. } | Claim::Tested { .. })) => c,
                     (None, c) if super::page::can_be(&c) => Claim::May(Box::new(c)),
                     _ => continue,
                 };
@@ -189,6 +190,10 @@ impl Account<'_, '_> {
     }
 
     fn one_event(&self, m: &Mark, e: &Event<'_>) -> Option<Vec<Claim>> {
+        // (On the mark's own row: an arm further down gets what the first line borrowed.)
+        let row = m.rows.map_or(e.row, |r| r.0.0).max(e.row);
+        let to = m.to.as_ref().and_then(End::column).or(m.column()).and_then(|c| self.which(m, c)).map(|p| p.local);
+        let borrow = |loan: usize| self.borrow_for(e, loan, row, to.filter(|_| row > e.row));
         let name = |end: Option<&End>| { let c = end?.column()?; Some(self.column_as(self.which(m, c)?, self.told(c))) };
         let how = |loan: usize| if self.loan(loan).is_some_and(|l| l.kind != FactBorrowKind::Shared) { How::Mutable } else { How::Shared };
         if m.kind == MarkKind::Arrow {
@@ -196,7 +201,7 @@ impl Account<'_, '_> {
             return Some(vec![match &e.ev.fact {
                 Fact::Move { .. } => Claim::Goes { what: from, to, copied: false },
                 Fact::Copy { .. } => Claim::Goes { what: from, to, copied: true },
-                Fact::Borrow { loan, .. } => Claim::BorrowMade { by: By::Holder(to), what: from, how: how(*loan), then: Then::Made },
+                Fact::Borrow { loan, .. } => return borrow(*loan),
                 Fact::BorrowEnd { loan, .. } if self.loan(*loan).and_then(|l| l.lender_place.as_ref()).zip(to.place.as_ref()).is_some_and(|(l, t)| l.local == t.local) => Claim::BorrowEnds { why: None, how: how(*loan), of: vec![to], line: None },
                 _ => return None,
             }]);
@@ -204,9 +209,10 @@ impl Account<'_, '_> {
         let place = e.ev.place.as_ref()?;
         let what = self.named(place, e.ev.occurrence.at);
         if m.kind == MarkKind::Call {
-            return match &e.ev.fact { Fact::Borrow { loan, .. } => Some(vec![Claim::BorrowMade { by: By::ThisCall, what, how: how(*loan), then: Then::Made }]), _ => None };
+return match &e.ev.fact { Fact::Borrow { loan, .. } => borrow(*loan), _ => None };
         }
         if matches!(e.ev.fact, Fact::Drop { .. }) && self.gone_before(e) { return Some(vec![Claim::OutOfScope { what, drops: Drops::Nothing }, Claim::NothingLeft]); }
+        if let Fact::Borrow { loan, .. } = &e.ev.fact { return borrow(*loan); }
         let own = m.column().and_then(|c| self.which(m, c));
         let does = self.next(e, own.filter(|p| p.contains(place) || place.contains(p)).unwrap_or(place))?;
         Some(vec![match does {

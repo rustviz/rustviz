@@ -30,6 +30,7 @@ mod closures;
 mod page;
 mod index;
 mod keepers;
+mod loans;
 mod meets;
 mod names;
 pub(crate) mod notes;
