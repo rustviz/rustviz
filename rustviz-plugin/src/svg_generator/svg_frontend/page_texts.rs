@@ -2,7 +2,7 @@
 use super::rv_attrs::escape;
 use crate::account::Texts;
 use crate::facts::marks::{MarkKind, Marks};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const TEXT: &str = "data-tooltip-text=\"";
 
@@ -38,7 +38,7 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
 pub(crate) fn on_one_spot(svg: &str, marks: &Marks) -> Vec<(usize, usize)> {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     let value = |tag: &str, name: &str| { let from = tag.find(name)? + name.len(); Some(tag[from..from + tag[from..].find('"')?].to_owned()) };
-    let mut spots: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let mut spots: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     // (A dot with the drop's triangle is a group: its circle has the place.)
     let mut group = None;
     let mut rest = svg;
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_sign_lies_on_the_dot_under_it() {
-        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, without: Vec::new(), asked: None, because: Vec::new() };
+        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), without: Vec::new() };
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Call), mark(MarkKind::Dot), mark(MarkKind::Call)],
             elements: vec![("v@L1:dot".into(), 0), ("v@L1:call".into(), 1), ("w@L1:dot".into(), 2), ("w@L2:call".into(), 3)] };
         let svg = "<g data-rv-id=\"v@L1:dot\"><circle cx=\"70\" cy=\"5\"/></g><circle cx=\"90\" cy=\"5\" data-rv-id=\"w@L1:dot\"/><use data-hash=\"1\" x=\"70\" y=\"5\" data-rv-id=\"v@L1:call\"/><use x=\"90\" y=\"25\" data-rv-id=\"w@L2:call\"/>";
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_text_goes_on_its_own_element() {
-        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, without: Vec::new(), asked: None, because: Vec::new() };
+        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), without: Vec::new() };
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Arrow), mark(MarkKind::Header)],
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
         let svg = "<g><circle data-tooltip-text=\"\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";

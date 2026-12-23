@@ -19,8 +19,10 @@ pub(crate) struct Side { pub key: Key, pub dot: P, pub likes: (f64, f64), pub ot
 #[derive(Default)]
 pub(crate) struct Scene {
     pub dots: Vec<P>,
-    /// The dots with a call's ƒ on them.
-    pub signs: Vec<P>,
+    /// The calls' ƒ: on their dots, or so far below them (above, if less than 0).
+    pub signs: Vec<Corner>,
+    /// Whether the rows are as they will be: no arrow gets another one.
+    pub settled: bool,
     /// The arrows from and to the caller: left, top, right, bottom.
     pub fixed: Vec<(f64, f64, f64, f64)>,
     /// The columns' own lines.
@@ -79,7 +81,7 @@ mod cost {
 }
 
 /// A corner: its x, the row it hangs on, and how far below that row.
-type Corner = (f64, f64, f64);
+pub(crate) type Corner = (f64, f64, f64);
 
 /// A way an arrow can take, and the blank row it needs below a row.
 #[derive(Clone)]
@@ -176,10 +178,12 @@ impl Table<'_> {
             if stretches(&route).any(|s| off(q, s) < 9.5 && !(level(s) && s.0.1 == q.1)) { sum += cost::DOT; }
             else if stretches(&route).any(|s| level(s) && s.0.1 == q.1 && q.0 > s.0.0.min(s.1.0) && q.0 < s.0.0.max(s.1.0)) { sum += cost::HOP; }
         }
-        for &q in &self.scene.signs {
-            let q = (q.0, self.at(q.1));
-            if mine(q) { continue; }
-            if stretches(&route).any(|s| !(level(s) && s.0.1 == q.1) && (off((q.0 + 4.0, q.1 - 9.0), s) < 5.0 || off((q.0 - 3.0, q.1 + 6.0), s) < 5.0)) { sum += cost::SIGN; }
+        for &(x, row, d) in &self.scene.signs {
+            let dot = (x, self.at(row));
+            // (On its own dot; one above it is in the way there too.)
+            if d == 0.0 && mine(dot) { continue; }
+            let q = (x, dot.1 + d);
+            if stretches(&route).any(|s| !(level(s) && s.0.1 == dot.1) && [(4.0, -9.0), (0.0, 0.0), (-3.0, 6.0)].iter().any(|&(x, y)| off((q.0 + x, q.1 + y), s) < 5.0)) { sum += cost::SIGN; }
         }
         for &(l, t, r, b) in &self.scene.fixed {
             let mid = self.at((t + b) / 2.0);
@@ -233,8 +237,9 @@ impl Table<'_> {
 struct Placed { key: Key, n: usize, way: Way }
 
 /// The blank rows the ways ask for, by the row above.
-fn need(placed: &[Placed], tails: &BTreeMap<Key, i64>) -> BTreeMap<i64, usize> {
+fn need(scene: &Scene, placed: &[Placed], tails: &BTreeMap<Key, i64>) -> BTreeMap<i64, usize> {
     let mut blank: BTreeMap<i64, usize> = BTreeMap::new();
+    if scene.settled { return blank; }
     for p in placed { if let Some(n) = p.way.blank { let b = blank.entry(tails[&p.key]).or_default(); *b = (*b).max(n as usize); } }
     blank
 }
@@ -255,7 +260,7 @@ impl Table<'_> {
                 let mut best: Option<(f64, Placed)> = None;
                 for (n, way) in ways(a, &self.scene.blank).into_iter().enumerate().filter(|(n, _)| fixed.is_none_or(|t| t == *n)) {
                     chosen.push(Placed { key: a.key, n, way });
-                    self.blank = need(chosen, tails);
+                    self.blank = need(self.scene, chosen, tails);
                     let Some(this) = chosen.pop() else { continue };
                     // (What it has it keeps, unless another is better.)
                     let price = self.price(&this.way) - if had.as_ref().is_some_and(|h| h.n == n) { 1.0 } else { 0.0 };
@@ -271,7 +276,7 @@ impl Table<'_> {
 
     /// What some of them cost together, each among all others.
     fn sum(&mut self, chosen: &[Placed], tails: &BTreeMap<Key, i64>, near: &[Key]) -> f64 {
-        self.blank = need(chosen, tails);
+        self.blank = need(self.scene, chosen, tails);
         (0..chosen.len()).filter(|&i| near.contains(&chosen[i].key)).map(|i| {
             self.placed = chosen.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| c.way.corners.clone()).collect();
             self.price(&chosen[i].way)
@@ -296,7 +301,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
     // takes another of its ways, and those around it settle anew. That stays if
     // it is better for all of them.
     for _ in 0..4 {
-        let routes: Vec<Vec<P>> = { table.blank = need(&chosen, &tails); chosen.iter().map(|c| table.points(&c.way.corners)).collect() };
+        let routes: Vec<Vec<P>> = { table.blank = need(scene, &chosen, &tails); chosen.iter().map(|c| table.points(&c.way.corners)).collect() };
         let crossed: Vec<Key> = (0..chosen.len()).filter(|&i| !taken.contains_key(&chosen[i].key.0) && (0..chosen.len()).any(|j| i != j && stretches(&routes[i]).any(|a| stretches(&routes[j]).any(|b| cross(a, b))))).map(|i| chosen[i].key).collect();
         let mut better = false;
         for key in crossed.into_iter().take(12) {
@@ -318,7 +323,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
         if !better { break; }
     }
     let mut laid = Laid { taken: chosen.iter().map(|c| (c.key.0, c.n)).collect(), ..Laid::default() };
-    table.blank = need(&chosen, &tails);
+    table.blank = need(scene, &chosen, &tails);
     // The signs beside their dots, around the arrows.
     let mut boxes: Vec<(f64, f64, f64, f64)> = scene.fixed.iter().map(|b| { let d = table.at((b.1 + b.3) / 2.0) - (b.1 + b.3) / 2.0; (b.0, b.1 + d, b.2, b.3 + d) }).collect();
     // What an arrow to the caller could seem to go to, and where such arrows
