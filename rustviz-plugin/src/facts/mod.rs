@@ -126,6 +126,17 @@ pub(crate) fn written_bodies(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) 
     owners
 }
 
+/// The functions a macro of this crate writes (`macro_rules! make { () => { fn f() {} } }`),
+/// with the place of its call. They get no place on the page: their code stands in
+/// the macro. (A function handed to a macro is the reader's own.)
+pub(crate) fn written_by_a_macro(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<(rustc_span::def_id::LocalDefId, Span)> {
+    let own = |s: Span| s.macro_backtrace().any(|m| matches!(m.kind, rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, _)) && m.macro_def_id.is_some_and(|d| d.is_local()));
+    let mut all: Vec<_> = tcx.hir_body_owners().filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn))
+        .map(|d| (d, tcx.def_span(d))).filter(|(_, s)| own(*s)).map(|(d, s)| (d, s.source_callsite())).filter(|(_, s)| in_target(*s)).collect();
+    all.sort_by_key(|(_, s)| s.lo());
+    all
+}
+
 /// Whether a function the reader wrote declares a variable through a macro
 /// of its own crate (`macro_rules! make { () => { let x = 0; } }`). Such a
 /// variable gets no column (`places::Names`), nor does one a library macro
