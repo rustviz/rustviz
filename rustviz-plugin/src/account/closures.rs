@@ -102,7 +102,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 Rvalue::Aggregate(_, parts) => match parts.iter().nth(c.field)? { Operand::Move(p) | Operand::Copy(p) => (*p, false), _ => return None },
                 _ => return None,
             };
-            let e = self.events.iter().find(|e| e.ev.occurrence.at == at)?;
+            let e = self.events_at(at).next()?;
             let holder = match &e.ev.dest { Some(FactDest::ClosurePlace(p)) if self.facts.bindings.locals.contains_key(&p.local) => Some(p.clone()), _ => None };
             Some(Captured { place: PlaceId::new(self.tcx, place), field: c.field, by_ref, at, row: e.row, holder })
         }).collect()
@@ -124,7 +124,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// What this body does to one capture.
     fn does(&self, c: &Captured) -> Vec<Doing> {
         let mut found: Vec<(Vec<EndProjection>, Does, Vec<&Event<'_>>)> = vec![];
-        for e in &self.events {
+        for e in self.events_of(rustc_middle::mir::Local::from_usize(1)) {
             let Some(p) = e.ev.place.as_ref().filter(|p| p.local.as_usize() == 1) else { continue };
             // (Through a reference to the closure itself: `(*_1).0`.)
             let steps = p.projection.strip_prefix(&[EndProjection::Deref]).unwrap_or(&p.projection);
