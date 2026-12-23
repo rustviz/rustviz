@@ -46,7 +46,7 @@ function helpers(classname) {
         // leaking attribute fragments into the visible text).
         tooltip.style.cssText = "position: absolute; padding: 0.5em; font-size: 0.75em; border-radius: 8px;" +
                                 "font-family: 'Trebuchet MS', Helvetica, sans-serif;" +
-                                "background: rgb(70, 70, 70, 0.6); color: white; z-index: 100; display: none;" +
+                                "background: rgb(70, 70, 70); color: white; z-index: 100; display: none;" +
                                 "max-width: 360px; overflow-wrap: break-word;" +
                                 // never intercept the mouse: if the tooltip sits under the cursor it would
                                 // steal the hover, hiding itself and flickering
@@ -243,13 +243,13 @@ function isAbout(mark, line, y) {
 // The tooltip lives in the host page, outside the panels' stylesheet, so
 // take its colours from the timeline panel's theme (the plugin's
 // themes.rs: --rv-tooltip-bg/-fg/-border). Panels from before themes
-// don't set them and keep the original translucent grey box.
+// don't set them and get a grey box.
 function themeTooltip(tooltip, svg) {
     let view = svg.ownerDocument && svg.ownerDocument.defaultView;
     if (!view) return;
     let cs = view.getComputedStyle(svg);
     let v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
-    tooltip.style.background = v('--rv-tooltip-bg', 'rgb(70, 70, 70, 0.6)');
+    tooltip.style.background = v('--rv-tooltip-bg', 'rgb(70, 70, 70)');
     tooltip.style.color = v('--rv-tooltip-fg', 'white');
     // an outline that takes no layout space (transparent in light)
     tooltip.style.boxShadow = '0 0 0 1px ' + v('--rv-tooltip-border', 'transparent');
