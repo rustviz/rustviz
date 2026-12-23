@@ -851,6 +851,7 @@ class Judge:
                 l = c.k.get("l")
                 if l and l not in {q for s in never if s[0] == "moved" for m in s[1] for q in self.lines(body, m[1])}: return Answer(NO, f"the move is on another line", cause="place")
                 return Answer(OK)
+            if bare and self.outlived(body, ps, at): return Answer(OPEN, f"{x} has its value, but what it may borrow is gone: rustc would refuse a use (E0597)")
             if bare: return Answer(NO, f"{x} has its value", cause="state")
             if f == "moved" and not any(has(s) for s in never):
                 part = "part" in {self.moves.left(body, p, s) for p in ps for q in at for s in body.fates(p).get(q, ())}
@@ -926,6 +927,23 @@ class Judge:
         st = body.steps(at[0])[at[1]]
         r = body.row(st)
         return range(r[0], r[1] + 1) if r else range(st["s"][0], st["s"][2] + 1)
+
+    def outlived(self, body, ps, at):
+        """By their types these may hold a borrow of a variable whose scope has ended on a way here."""
+        own = {r for p in ps for r in body.locals[p[0]]["regions"]}
+        for l in body.loans:
+            root = l["of"][0]
+            if "*" in l["of"][1] or root in {p[0] for p in ps} or body.flows(l["region"]).isdisjoint(own): continue
+            seen, todo = set(), [(b, i + 1) for b in body.real for i, st in enumerate(body.steps(b)) if st["k"] == "dead" and st["l"] == root]
+            while todo:
+                b, i = todo.pop()
+                if (b, i) in at: return True
+                if (b, i) in seen: continue
+                seen.add((b, i))
+                steps = body.steps(b)
+                if i >= len(steps): todo += [(n, 0) for n in body.edges(b)]
+                elif not (steps[i]["k"] == "live" and steps[i].get("l") == root): todo.append((b, i + 1) if i + 1 < len(steps) else (b, i + 1))
+        return False
 
     # -- asking ------------------------------------------------------------
     USES = {"value": [("read", True)], "change": [("read", True), ("write", True)], "onlyread": [("read", True), ("write", False)], "limit": [("read", False)],

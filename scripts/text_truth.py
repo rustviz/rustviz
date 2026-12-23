@@ -123,13 +123,17 @@ def draw(path, work, keep=None):
     return page
 
 
+def stored(path, pages):
+    """The page of a program as it stands in `pages`, or None."""
+    kept = Path(pages) / (named(path).replace("/", "__") + ".json.gz")
+    if kept.exists(): return gzip.decompress(kept.read_bytes())
+    return kept.with_suffix("").read_bytes() if kept.with_suffix("").exists() else None
+
+
 def load(path, pages, work):
     """The page of a program: from `pages` if it is there, else drawn."""
-    if pages:
-        kept = Path(pages) / (named(path).replace("/", "__") + ".json.gz")
-        if kept.exists(): return json.loads(gzip.decompress(kept.read_bytes()))
-        if kept.with_suffix("").exists(): return json.loads(kept.with_suffix("").read_text())
-    return draw(path, work, pages and kept)
+    page = pages and stored(path, pages)
+    return json.loads(page) if page else draw(path, work, pages and Path(pages) / (named(path).replace("/", "__") + ".json.gz"))
 
 
 MARKS = ("dot", "line", "branch_line", "arrow", "call", "fn", "bracket")
@@ -365,9 +369,29 @@ def check(path, pages=None, asking=True, text=None, extra=None):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def judges():
+    """What a verdict depends on besides the program and its page."""
+    files = [Path(__file__), *sorted((ROOT / "scripts/truth").glob("*.*"))]
+    return hashlib.sha256(b"\0".join([str(ask.home()).encode(), *(f.read_bytes() for f in files if f.is_file())])).hexdigest()
+
+
 def run(job):
-    path, pages, asking = job
-    try: return path, *check(path, pages, asking)
+    """The verdicts, kept from the last run if program, page and check are the same."""
+    path, pages, asking, by = job
+    try:
+        page = asking and pages and not os.environ.get("TRUTH_NO_CACHE") and stored(path, pages)
+        if not page: return path, *check(path, pages, asking)
+        src = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        key, kept = hashlib.sha256((src + by).encode() + page).hexdigest(), CACHE / src[:2] / (src[:32] + ".verdicts.gz")
+        if kept.exists():
+            was = json.loads(gzip.decompress(kept.read_bytes()))
+            if was["key"] == key: return path, [(*r[:4], verdict.Answer(*r[4:])) for r in was["rows"]], was["stats"]
+        rows, stats = check(path, pages, asking)
+        if not stats.get("failed"):
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            new = kept.with_suffix(f".{os.getpid()}")
+            new.write_bytes(gzip.compress(json.dumps({"key": key, "stats": {k: v for k, v in stats.items() if isinstance(v, int)}, "rows": [(*r[:4], r[4].v, r[4].why, r[4].way, r[4].cause) for r in rows]}).encode(), 1)); new.replace(kept)
+        return path, rows, stats
     except Exception as e:
         import traceback
         return path, [], {"failed": 1, "why": traceback.format_exc()[-600:]}
@@ -381,8 +405,12 @@ def main():
     if a.gate and a.no_ask: ap.error("--gate needs rustc's answers: not with --no-ask")
     driver()
     t0 = time.time()
-    jobs = [(p, a.pages, not a.no_ask) for p in a.programs]
-    with ProcessPoolExecutor(a.jobs) as pool: res = list(pool.map(run, jobs))
+    by = judges()
+    jobs = [(p, a.pages, not a.no_ask, by) for p in a.programs]
+    # (The longest first, so that none of them is left over at the end.)
+    first = sorted(range(len(jobs)), key=lambda i: -os.path.getsize(jobs[i][0]))
+    with ProcessPoolExecutor(a.jobs) as pool: done = dict(zip(first, pool.map(run, [jobs[i] for i in first])))
+    res = [done[i] for i in range(len(jobs))]
     count, total, table, stops = collections.defaultdict(collections.Counter), collections.Counter(), [], []
     for path, rows, stats in res:
         if stats.get("failed"): print(f"{named(path)}: NOT CHECKED: {stats['why']}"); total["failed"] += 1; stops.append(("unchecked", named(path), "", "", stats["why"])); continue

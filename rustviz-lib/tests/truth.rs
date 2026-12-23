@@ -100,6 +100,7 @@ fn what_the_pages_say_is_true() {
     set_up();
     let only = std::env::var("RV_TRUTH_ONLY").ok();
     let programs: Vec<String> = programs().into_iter().filter(|p| only.as_ref().is_none_or(|o| o.split(',').any(|x| p.starts_with(x)))).collect();
+    let start = std::time::Instant::now();
     let pages = tempfile::tempdir().unwrap();
     let (next, blank) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     workers::run(programs.len(), || while let Some(p) = programs.get(next.fetch_add(1, Ordering::SeqCst)) {
@@ -110,6 +111,7 @@ fn what_the_pages_say_is_true() {
     });
     let blank = blank.into_inner().unwrap();
     assert!(blank.is_empty(), "these programs don't draw: {blank:?}");
+    let drawn = start.elapsed().as_secs();
     let all = gate(&programs.iter().map(String::as_str).collect::<Vec<_>>(), pages.path(), workers::limit());
     if let Some(file) = std::env::var_os("TRUTH_FINDINGS") { std::fs::write(file, all.iter().map(|f| f.join("\t") + "\n").collect::<String>()).unwrap(); }
     let listed: BTreeSet<_> = known().into_iter().filter(|k| only.is_none() || programs.contains(&k[1])).collect();
@@ -117,7 +119,7 @@ fn what_the_pages_say_is_true() {
     let now: BTreeSet<_> = all.iter().map(key).collect();
     let new: Vec<String> = all.iter().filter(|f| !listed.contains(&key(f))).map(|f| format!("NEW  {}  {}  {}\n       page:  {}\n       rustc: {}", f[0], f[1], f[2], f[3], f[4])).collect();
     let gone: Vec<String> = listed.difference(&now).map(|k| format!("GONE {}", k.join("  "))).collect();
-    eprintln!("{} programs, {} known false claims", programs.len(), listed.len());
+    eprintln!("{} programs, {} known false claims; pages {drawn} s, check {} s", programs.len(), listed.len(), start.elapsed().as_secs() - drawn);
     assert!(new.is_empty() && gone.is_empty(), "what the pages say differs from rustviz-lib/tests/truth_known.tsv. NEW: a false claim \
         this change introduced. GONE: fixed, take its line off the list.\n{} new, {} gone\n{}\n{}", new.len(), gone.len(),
         new.iter().take(40).cloned().collect::<Vec<_>>().join("\n"), gone.iter().take(60).cloned().collect::<Vec<_>>().join("\n"));
