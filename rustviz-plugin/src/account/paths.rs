@@ -263,9 +263,9 @@ impl<'tcx> Account<'_, 'tcx> {
         out
     }
 
-    /// The code of the rows from `line` to before `end`.
+    /// The code of the rows from `line` to `end`.
     pub(super) fn code_between(&self, line: usize, end: usize) -> BTreeMap<usize, &Vec<Location>> {
-        self.points.range(line..end).map(|(r, l)| (*r, l)).collect()
+        self.points.range(line..=end).map(|(r, l)| (*r, l)).collect()
     }
 
     /// The rows on which a `return`, `break` or `continue` stands.
