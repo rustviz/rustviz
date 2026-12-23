@@ -554,6 +554,7 @@ pub(crate) fn texts<'tcx>(
         a.loose.set(false);
     }
     let repaired = super::rest::tell(&accounts, &marks.list, &mut texts);
+    super::scope::keep(&mut texts);
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, repaired, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
