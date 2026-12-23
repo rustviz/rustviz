@@ -17,8 +17,6 @@ use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
-pub(crate) use page::write;
-pub(crate) use page::{texts, Texts};
 
 mod brief;
 mod claim;
@@ -33,7 +31,6 @@ mod points;
 mod say;
 mod ways;
 pub(crate) use page::write;
-#[expect(unused_imports, reason = "for the page of the new lines (j5624, j5967)")]
 pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
