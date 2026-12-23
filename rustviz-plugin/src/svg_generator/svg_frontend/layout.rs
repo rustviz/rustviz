@@ -3,8 +3,8 @@
 //! painting, stop bars and reference brackets.
 //!
 //! Both the default renderer (`timeline_panel.rs`) and the single-source
-//! renderer (`single.rs`) call these functions. Like `titles.rs` for the
-//! text, every input is passed explicitly: nothing here reads
+//! renderer (`single.rs`) call these functions. Every input is
+//! passed explicitly: nothing here reads
 //! `VisualizationData`, a column's walk history or a `RowPlan`. The
 //! default renderer's adapters (`branch_tree`, `fork_input`,
 //! `join_anchor`, `event_anchor`, `render_branches`, `planned_arm` and
@@ -45,19 +45,3 @@ pub(crate) fn get_y_axis_pos(line_number : usize) -> i64 {
 
 /// Horizontal distance between neighbouring arms, per width unit.
 pub(crate) const BRANCH_WEIGHT: i64 = 25;
-
-// ── Fork, join and event anchors ───────────────────────────────────
-
-/// The rows where a borrow of a field of what the `&mut` reference
-/// `rap` points to starts or ends (`self.items` in `for e in
-// ── An arm's geometry and its painted runs ─────────────────────────
-
-// ── Stop bars ──────────────────────────────────────────────────────
-
-// ── Reference brackets ─────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-}

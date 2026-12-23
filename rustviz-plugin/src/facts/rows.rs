@@ -1304,14 +1304,6 @@ impl RowModel {
         specs.iter().enumerate().filter(|(_, s)| s.locs.contains(&l)).min_by_key(|(_, s)| s.locs.len()).map(|(i, _)| i)
     }
 
-    pub fn edge_at(&self, loc: Location) -> Option<super::SwitchEdge> {
-        let arm = self.arm_of(loc)?;
-        let specs = &self.arms[&self.row[&loc]];
-        let edge = specs[arm].edge;
-        // A loan issued in a shared target has no unique incoming edge.
-        (!specs.iter().any(|s| s.edge != edge && s.edge.successor == edge.successor)).then_some(edge)
-    }
-
     /// Evaluation order of a location: (reverse postorder of its block,
     /// statement index).
     pub fn order(&self, l: Location) -> (usize, usize, u8) {

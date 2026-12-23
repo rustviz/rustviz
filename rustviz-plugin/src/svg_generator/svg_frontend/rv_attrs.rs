@@ -21,7 +21,7 @@ use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg};
 use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
 use crate::facts::graph_lines::lines::Falls;
 use crate::facts::PlaceId;
-use crate::svg_generator::data::{AltRuntime, LineState, ResourceAccessPoint, ResourceTy, State};
+use crate::svg_generator::data::{LineState, ResourceAccessPoint, ResourceTy, State};
 use crate::row_space::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -104,8 +104,6 @@ pub const IDENTITY_ATTRS: [&str; 8] =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
     Named(&'static str),
-    /// A stroke no site bounds: the planner's rules that placed it.
-    UnboundStroke(Vec<&'static str>),
 }
 
 /// What a mark stands for in the model: collected while the drawing is
@@ -124,8 +122,7 @@ pub(crate) struct Identity {
     pub rules: Vec<&'static str>,
     /// The line goes around code its path doesn't run.
     pub jump: bool,
-    /// Attributes that only today's text stage and the contract check read
-    /// (`IDENTITY_ATTRS`): their tokens, escaped. The mark list has none
+    /// Further attributes (`IDENTITY_ATTRS`): their tokens, escaped. The mark list has none
     /// of them.
     also: Vec<(&'static str, Vec<String>)>,
 }
@@ -135,18 +132,6 @@ fn add<T: PartialEq + Clone>(to: &mut Vec<T>, from: &[T]) {
 }
 
 impl Identity {
-
-    /// One more attribute for today's text stage or the contract check.
-    pub(crate) fn also(&mut self, name: &'static str, value: impl std::fmt::Display) {
-        debug_assert!(IDENTITY_ATTRS.contains(&name), "{name} is no identity attribute");
-        self.push(name, vec![escape(&value.to_string())]);
-    }
-
-    pub(crate) fn with(mut self, name: &'static str, value: impl std::fmt::Display) -> Self {
-        self.also(name, value);
-        self
-    }
-
     /// (`tokens` are escaped.)
     fn push(&mut self, name: &'static str, tokens: Vec<String>) {
         let tokens = tokens.into_iter().filter(|t| !t.is_empty());
@@ -193,7 +178,6 @@ impl Identity {
             "effect" => escape(&self.effect_tokens()),
             "origin" => self.origins.iter().map(|o| match o {
                 Origin::Named(o) => (*o).to_owned(),
-                Origin::UnboundStroke(rules) => format!("unbound_stroke:{}", rules.join("+")),
             }).collect::<Vec<_>>().join(" "),
             _ => self.also.iter().find(|(n, _)| *n == name).map(|(_, t)| t.join(" ")).unwrap_or_default(),
         }
@@ -202,19 +186,6 @@ impl Identity {
     fn attrs(&self, names: &[&str]) -> String {
         names.iter().map(|n| (n, self.value(n))).filter(|(_, v)| !v.is_empty()).map(|(n, v)| format!(" data-rv-{n}=\"{v}\"")).collect()
     }
-}
-
-/// An arrow's `data-rv-mark`: its body, its model arrow (or, for one the
-/// arrow pass derives, its kind), its record, its ends and whether it draws
-/// a copy. The names are
-/// percent-encoded, so that they hold no separator.
-pub(crate) fn arrow_handle(body: u32, arrow: &str, record: Option<usize>, from: &str, to: &str, copied: bool) -> String {
-    let enc = |s: &str| s.chars().map(|c| match c {
-        '%' | ' ' | ';' | '=' | ',' | '&' | '<' | '>' | '"' | '\'' => format!("%{:02X}", c as u32),
-        c => c.to_string(),
-    }).collect::<String>();
-    let record = record.map_or_else(String::new, |r| format!(";rec={r}"));
-    format!("k=arrow;b={body};a={arrow}{record};f={};t={}{}", enc(from), enc(to), if copied { ";c=1" } else { "" })
 }
 
 impl Rv {
@@ -381,8 +352,6 @@ fn shown(s: &State) -> Shown {
         State::FullPrivilege { s } => (Shows::All, waits(s)),
         State::PartialPrivilege { s } => (Shows::ReadOnly, waits(s)),
         State::RevokedPrivilege => (Shows::Lent, false),
-        State::ManuallyTaken { wrapper } => (Shows::TakenOut {
-            lent: matches!(**wrapper, State::RevokedPrivilege), read: matches!(**wrapper, State::PartialPrivilege { .. }) }, false),
     };
     Shown { shows, waits, runs: true }
 }
@@ -434,17 +403,11 @@ pub(super) fn escape(s: &str) -> String {
 
 pub const MOVE: &str = "move";
 
-/// A note on a transfer belonging to an exit the runtime skips.
-pub const SKIPPED_EXIT: &str = "skipped_exit";
-
 /// `data-rv-event` of an arrow, call icon or function logo: the
 /// `ExternalEvent` variant, in snake_case.
 pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'static str {
     use crate::svg_generator::data::GivenArrow;
     match e {
-        GivenArrow::Move { break_alt, .. } | GivenArrow::Copy { break_alt, .. }
-        | GivenArrow::StaticBorrow { break_alt, .. } | GivenArrow::MutableBorrow { break_alt, .. }
-            if break_alt.as_ref().is_some_and(|alt| alt.runtime == AltRuntime::Skipped) => SKIPPED_EXIT,
         GivenArrow::InitParam { .. } => "init_ref_param",
         GivenArrow::Copy { .. } => "copy",
         GivenArrow::Move { .. } => MOVE,
@@ -465,11 +428,6 @@ pub fn state_name(s: &State) -> String {
         State::FullPrivilege { s } => ("full_privilege", Some(s)),
         State::PartialPrivilege { s } => ("partial_privilege", Some(s)),
         State::RevokedPrivilege => ("revoked_privilege", None),
-        State::ManuallyTaken { wrapper } => return match wrapper.as_ref() {
-            State::PartialPrivilege { .. } => "manually_taken_shared",
-            State::RevokedPrivilege => "manually_taken_mut",
-            _ => "manually_taken",
-        }.to_owned(),
     };
     match ls {
         Some(LineState::Gray) => format!("{}_gray", name),

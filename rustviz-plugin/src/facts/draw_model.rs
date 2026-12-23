@@ -28,7 +28,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use lanes::lane_plan;
 use sites::{EffectIx, FlowRole, Phase, DrawPlace, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, guard_binding_loan};
+pub(crate) use release_ends::{EndEndpoint, EndOccurrence, EndReason, EndWhy, PathId, PathKind, guard_binding_loan};
 
 /// The model's debugging switches, read from the environment once (they
 /// were read inside the per-place loops): `RV3_SITE_CENSUS` and
@@ -121,27 +121,6 @@ pub(crate) fn holes<S: Clone + PartialEq>(points: &[(usize, Option<S>)], has_val
         }
     }
     out.dedup();
-    out
-}
-
-/// The unobserved ranges of one leg: from a point with no cell to the next
-/// point with a value, when an earlier point had a value (the place exists
-/// around the gap). Points must be in leg order.
-pub(crate) fn unobserved<S>(points: &[(usize, Option<S>)], has_value: impl Fn(&S) -> bool) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let (mut seen_value, mut gap_from) = (false, None);
-    for (row, state) in points {
-        match state {
-            None if seen_value => { gap_from.get_or_insert(*row); }
-            None => {}
-            Some(state) => {
-                if has_value(state) {
-                    if let Some(from) = gap_from.take() { if *row > from { out.push((from, *row)); } }
-                    seen_value = true;
-                } else { gap_from = None; seen_value = false; }
-            }
-        }
-    }
     out
 }
 
@@ -257,9 +236,7 @@ fn fill_unobserved_observations(obs: &mut [Observation], dead: &[usize], arena: 
         if points[i].1.is_none() { continue; }
         let of = source.map(|j| obs[j].site);
         let route = arena.get(obs[i].site).route;
-        let home = obs[i].site;
         obs[i].site = arena.derived(place, "fill", of, route, obs[i].row);
-        arena.fill_homes.insert(obs[i].site, home);
         obs[i].state = points[i].1.clone();
     }
 }
@@ -484,29 +461,12 @@ pub(crate) struct ArrowRecord {
     /// A temporary borrow of a reference slot used only to form a coerced
     /// reborrow. The eventual holder receives the referent loan instead.
     pub coercion_input: bool,
-    /// D36: a `Borrow` that is an implicit shared reborrow `&(*y)` of a
-    /// whole shared reference `y`, stored whole in a binding (`x = y;`):
-    /// y's name. It is worded as the copy the student wrote; the loan
-    /// stays the borrow checker's. (y's name, y's local, the holder's local.)
-    #[serde(skip)]
-    pub copied_reference: Option<(String, Local, Local)>,
     /// bkfix 1: a hand-off a macro's expansion makes to its own calls,
     /// named by the enclosing value (`p` for `println!("{}", p.y)`): the
     /// column of the place it refers to (`p.y`), which the renderer draws
     /// instead, or names as the part passed where it has no column.
     #[serde(skip)]
     pub macro_alias: Option<PlaceId>,
-    /// bkfix 15 with lfS (D72.4): a method receiver's borrow drawn at its
-    /// issue row only, whose call runs on a later row (the call's
-    /// terminator, `list.sort_by_key(|r| { … })` closing at L7): that row,
-    /// for the issue row's ƒ to say the reference is made here for the
-    /// call, never that it is passed here.
-    #[serde(skip)]
-    pub receiver_call_row: Option<usize>,
-    /// Execution-order counterpart of `receiver_call_row`: the call terminator's
-    /// MIR location.
-    #[serde(skip)]
-    pub receiver_call_at: Option<Location>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`): the
     /// identity the model compares (S2 keys it by MIR local).
     pub place_label: Option<String>,
@@ -540,10 +500,6 @@ pub(crate) struct ArrowRecord {
     /// txfix19: the value reaches `destination_label`'s aggregate through
     /// a conversion (`bound as i32`), not as the copy itself.
     pub destination_converted: bool,
-    /// Numeric casts along the unique chain of unnamed MIR operands,
-    /// in execution order. Never infer a conversion from display types.
-    #[serde(skip)]
-    pub conversions: Vec<String>,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element). It may still be an entire displayed column;
     /// `BodyModel::source_is_part` compares their canonical identities.
@@ -570,13 +526,6 @@ pub(crate) struct ArrowRecord {
     pub call_result: Option<CallResultOrigin>,
     /// A region constraint alone does not establish pointer provenance.
     pub provenance_known: bool,
-    /// This step takes an Option by value. Its result can preserve
-    /// a lifetime that was already present in the input payload.
-    #[serde(skip)]
-    pub takes_option: bool,
-    /// The normal edge of the library's Option::unwrap extracts T.
-    #[serde(skip)]
-    pub unwrap_reference: bool,
     /// G5: every lender column a call's result is tied to by its signature
     /// alone, when it is more than one (`longest(&a, &b)`): the result can
     /// refer to any of them, and each stays borrowed while it is in use.
@@ -621,11 +570,6 @@ pub(crate) struct ArrowRecord {
     /// replacing source-text `Copy` heuristics).
     pub copy_value: Option<bool>,
     pub value_type: Option<super::semantics::ValueType>,
-    /// txfix7 B: how a text names the transferred value when it is an
-    /// aggregate (`a Part value`, `a tuple`), from its MIR type: a struct
-    /// payload holding a reference is not itself a reference.
-    #[serde(skip)]
-    pub value_noun: Option<place_wording::PlacePhrase>,
     /// D1: true when this arm transfer writes into a conditional's staging
     /// temporary and the visible destination receives the selected value only
     /// at the common MIR assignment after the branches join (`Join::changes`'s
@@ -675,9 +619,6 @@ pub(crate) struct ArrowRecord {
     /// The receiver's MIR place; a shared display name is not its identity.
     #[serde(skip)]
     pub callable_place: Option<PlaceId>,
-    /// The receiver's MIR local; a shared display name is not its identity.
-    #[serde(skip)]
-    pub callable_local: Option<Local>,
     /// D46.4: a capture into a closure the program passes straight to a
     /// call (`thread::spawn(move || …)`): that call's location, the one
     /// call whose arguments move the closure aggregate's temporary. (The
@@ -696,24 +637,6 @@ pub(crate) struct ArrowRecord {
 }
 
 impl ArrowRecord {
-    /// D17: the call occurrence (`bb3[4]`) whose result this record
-    /// carries, for naming it as written: the traced origin's, else the call
-    /// edge the transfer leaves on (a whole result taken out of a temporary
-    /// aggregate keeps no `call_result`), else the record's own location.
-    pub(crate) fn producer_at(&self) -> Option<&Location> {
-        self.from_call.as_ref()?;
-        self.call_result.as_ref().map(|o| &o.at)
-            .or(self.edge.as_ref().map(|e| &e.from))
-            .or(self.at.as_ref())
-    }
-    pub(crate) fn transfer_kind(&self) -> super::semantics::TransferKind {
-        use super::semantics::TransferKind;
-        let kind = TransferKind::from_fact(self.transfer);
-        match kind {
-            TransferKind::Move | TransferKind::Capture | TransferKind::Unknown if self.value_type.map(|t| t.copy).or(self.copy_value) == Some(true) => TransferKind::Copy,
-            _ => kind,
-        }
-    }
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -827,13 +750,13 @@ pub(crate) fn transfer_at<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Locati
 
 /// Normal CFG reachability, excluding cleanup and imaginary edges.
 /// Keep every switch target, including those of literal tests.
-pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
-    running_successors(tcx, body).into_keys().collect()
+pub(crate) fn running_blocks<'tcx>(body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    running_successors(body).into_keys().collect()
 }
 
 /// The blocks that run (`running_blocks`), each with the blocks that run
 /// after it: its runtime successors, no cleanup.
-pub(crate) fn running_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
+pub(crate) fn running_successors<'tcx>(body: &Body<'tcx>)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
     use rustc_middle::mir::START_BLOCK;
@@ -895,8 +818,6 @@ fn payload_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     place_wording::spell_phrase(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
 
-fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> { payload_phrase(tcx, body, facts, place).map(|p| p.to_plain()) }
-
 /// An arrow record's place as the student writes it (`ArrowRecord::place_words`).
 fn record_place_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<place_wording::PlacePhrase> {
     let place = super::resolve_temp_deref(tcx, body, place);
@@ -904,8 +825,6 @@ fn record_place_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyF
     let root = Root::code(facts.bindings.locals.get(&place.local)?.clone());
     place_wording::spell_phrase(tcx, root, body.local_decls[place.local].ty, place.projection, Style::Words)
 }
-
-fn record_place_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> { record_place_phrase(tcx, body, facts, place).map(|p| p.to_plain()) }
 
 /// A field accessed after a trait dereference is spelled on its receiver,
 /// using the returned pointee's type for the remaining MIR projections.
@@ -1060,7 +979,6 @@ pub(crate) struct CallInfo {
     pub operator: bool,
     pub is_macro: bool,
     pub macro_def: Option<rustc_hir::def_id::DefId>,
-    pub callable_place: Option<PlaceId>,
 }
 
 /// Identity of an arrow endpoint within its compiler body. Labels are kept
@@ -1096,18 +1014,8 @@ impl Endpoint {
         matches!(self, Self::Call(_) | Self::CallSite(_) | Self::ClosureCall(_))
     }
 
-    pub(crate) fn is_closure_call(&self) -> bool {
-        matches!(self, Self::ClosureCall(_))
-    }
-
     pub(crate) fn is_caller(&self) -> bool {
         matches!(self, Self::Caller)
-    }
-
-    /// True when this endpoint writes or reads through a written `*` dereference
-    /// (`*r`, `**pp`, `*slot.0`), as opposed to an auto-dereferenced field.
-    pub(crate) fn is_deref(&self) -> bool {
-        matches!(self, Self::Place(p) if p.projection.last() == Some(&EndProjection::Deref))
     }
 
     /// The underlying place beneath trailing/leading `*` dereferences (`*r` -> `r`,
@@ -1186,143 +1094,6 @@ pub(crate) enum Arrow {
     Return { from: Endpoint, row: usize },
 }
 
-/// geo6 (d), D50: one drawn arrow per distinct effect behind an `Arrow`
-/// (D25). Arrows with the same kind, ends and row are one `Arrow`; its
-/// instances are drawn on parallel shafts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct ArrowInstance {
-    /// Index into `BodyModel::arrows`.
-    pub arrow: usize,
-    /// Its records (`BodyModel::arrow_records`), in their order there.
-    pub records: Vec<usize>,
-    /// The effect it draws: its first record's that has one.
-    pub effect: Option<EffectIx>,
-    /// D59 (lanerev §3.2): where it runs in the body, its first record's
-    /// MIR location in execution order (reverse postorder of its block,
-    /// then the statement): a borrow's location, a release's end edge.
-    /// The order its bundle draws it in (`render_given_arrows`).
-    #[serde(skip)]
-    pub exec: Option<(usize, usize)>,
-    /// Its track among its arrow's instances, in execution order.
-    pub slot: u8,
-    pub of: u8,
-    /// It folds alternatives on exclusive paths, transfers that are not
-    /// one (`one_transfer`), into one arrow (D10).
-    pub folded: bool,
-}
-
-/// geo6 (d): whether two arrow records are one transfer: one carries the
-/// value the other reads (its store is among the other's `source_stores`,
-/// a reborrow's `&(*_2)` of `_2 = &x.0`), or stages the other's call
-/// operand (`operand_of`: `_5 = move s` for `take(move _5)`), or they are
-/// the same effect.
-pub(crate) fn one_transfer(x: &ArrowRecord, y: &ArrowRecord) -> bool {
-    let carries = |x: &ArrowRecord, y: &ArrowRecord| x.at.as_ref().is_some_and(|a| y.source_stores.contains(a))
-        || x.effect.as_ref().is_some_and(|e| matches!(e.slot, EffectSlot::Operand(k) if y.operand_of.contains(&(e.occurrence, k))));
-    x.at.is_some() && x.at == y.at && (x.effect == y.effect || x.effect.is_none() || y.effect.is_none())
-        || carries(x, y) || carries(y, x)
-}
-
-/// The transfers of a body's arrow records: each record's component of
-/// `one_transfer`, by the index of its first record.
-pub(crate) fn transfer_components(records: &[ArrowRecord]) -> Vec<usize> {
-    let mut of: Vec<usize> = (0..records.len()).collect();
-    fn root(of: &mut [usize], i: usize) -> usize {
-        let mut r = i;
-        while of[r] != r { r = of[r]; }
-        of[i] = r;
-        r
-    }
-    for i in 0..records.len() {
-        for j in 0..i {
-            if one_transfer(&records[i], &records[j]) {
-                let (a, b) = (root(&mut of, i), root(&mut of, j));
-                of[a.max(b)] = a.min(b);
-            }
-        }
-    }
-    (0..records.len()).map(|i| root(&mut of, i)).collect()
-}
-
-/// geo6 (d): the instances of each arrow. Two records of an arrow are one
-/// instance when they are one transfer (`one_transfer`), or they are alternatives on paths no one pass runs both of
-/// (`Ok(s) | Err(s)`'s moves into `s`, `&t` in two arms), into the same
-/// part of the destination and not calls' results: one arrow states the
-/// transfer for whichever path runs (D10). (MIR decides: an or-pattern's
-/// guard that can run once per alternative, `0 | 0..=1 if { drop(s); ..
-/// }`, runs both of its copies in one pass.) Every other pair is two transfers:
-/// `Self { width: size, height: size }` copies size twice, and two calls'
-/// results on exclusive paths (`if c { s2.len() } else { m2.len() }` into
-/// one `n`) are two values, each instance naming its own call (D25). A
-/// release is one per holder, lender, row and loan kind (arrj1,
-/// `records_of`), and per distinct borrow behind it (D50).
-fn arrow_instances(
-    body: &Body<'_>, arrows: &[Arrow], records: &[ArrowRecord], ends: &[EndOccurrence],
-    effect_ids: &[(EffectId, EdgeKind)], rpo: &[usize],
-) -> Vec<ArrowInstance> {
-    let at = |r: &ArrowRecord| r.at;
-    let order = |r: &ArrowRecord| at(r).map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index));
-    let one = |x: &ArrowRecord, y: &ArrowRecord| {
-        let (Some(a), Some(b)) = (at(x), at(y)) else { return true };
-        // (Alternative transfers between the same two places, on exclusive paths.)
-        let alternatives = a != b && x.from_call.is_none() && y.from_call.is_none() && x.destination_part == y.destination_part
-            && !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a);
-        one_transfer(x, y) || alternatives
-    };
-    // (D50: two releases with the same ends are two instances where their
-    // loans were made by parallel instances of one borrow arrow: `h.r =
-    // &t; h.r = &t;`, into the release's holder. Loans with no borrow
-    // record, borrows drawn as other arrows (into another holder, a
-    // closure's capture), or borrows that are one instance (one transfer, or
-    // alternatives folded, D10), stay one.
-    // Borrows sort before releases, so their instances are made first.)
-    let borrow_of = |loan: usize| records.iter().position(|r| matches!(r.arrow, Arrow::Borrow { .. }) && r.loan == Some(loan));
-    let same_loan = |out: &[ArrowInstance], x: &ArrowRecord, y: &ArrowRecord| match (&x.arrow, &y.arrow) {
-        (Arrow::Release { loan: a, holder, .. }, Arrow::Release { loan: b, .. }) => a == b || match (borrow_of(*a), borrow_of(*b)) {
-            (Some(i), Some(j)) => records[i].arrow != records[j].arrow
-                || !matches!(&records[i].arrow, Arrow::Borrow { .. } if holder.as_ref().and_then(Endpoint::place).is_some_and(|p| records[i].to_places.contains(p)))
-                || out.iter().any(|inst| inst.records.contains(&i) && inst.records.contains(&j)),
-            _ => true,
-        },
-        _ => true,
-    };
-    let mut out: Vec<ArrowInstance> = Vec::new();
-    // (Each record's release kind, once: not per arrow.)
-    let record_kinds: Vec<_> = records.iter().map(|r| release_kind(records, ends, &r.arrow)).collect();
-    for (index, arrow) in arrows.iter().enumerate() {
-        let kind = release_kind(records, ends, arrow);
-        let mine: Vec<usize> = (0..records.len()).filter(|&i| match (&records[i].arrow, arrow) {
-            (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
-                h1 == h2 && l1 == l2 && r1 == r2 && record_kinds[i] == kind,
-            (a, b) => a == b,
-        }).collect();
-        // (Components of the `one` relation; the instances in execution order.)
-        let mut groups: Vec<Vec<usize>> = Vec::new();
-        for &i in &mine {
-            let joined: Vec<usize> = (0..groups.len()).filter(|&g| if matches!(arrow, Arrow::Release { .. }) {
-                groups[g].iter().any(|&j| same_loan(&out, &records[i], &records[j]))
-            } else { groups[g].iter().any(|&j| one(&records[i], &records[j])) }).collect();
-            let mut group = vec![i];
-            for &g in joined.iter().rev() { group.extend(groups.remove(g)); }
-            group.sort_unstable();
-            groups.push(group);
-        }
-        groups.sort_by_key(|g| g.iter().map(|&i| order(&records[i])).min());
-        if groups.is_empty() { groups.push(Vec::new()); }
-        let of = groups.len().min(u8::MAX as usize) as u8;
-        for (slot, group) in groups.into_iter().enumerate() {
-            let effect = group.iter().find_map(|&i| records[i].effect.as_ref())
-                .and_then(|e| effect_ids.iter().position(|(id, _)| id == e)).map(|i| EffectIx(i as u32));
-            // (Some record no other's transfer reaches: an alternative.)
-            let folded = !matches!(arrow, Arrow::Release { .. }) && group.len() > 1
-                && transfer_components(&group.iter().map(|&i| records[i].clone()).collect::<Vec<_>>()).iter().any(|&c| c != 0);
-            let exec = group.iter().filter_map(|&i| order(&records[i])).min();
-            out.push(ArrowInstance { arrow: index, records: group, effect, exec, slot: slot.min(u8::MAX as usize) as u8, of, folded });
-        }
-    }
-    out
-}
-
 /// The kind of the loan a release arrow ends, from its end occurrence.
 fn release_kind(records: &[ArrowRecord], ends: &[EndOccurrence], arrow: &Arrow) -> Option<super::semantics::LoanKind> {
     if !matches!(arrow, Arrow::Release { .. }) { return None; }
@@ -1374,10 +1145,6 @@ pub(crate) enum Lender {
 }
 
 impl Lender {
-    pub(crate) fn is_caller(&self) -> bool {
-        matches!(self, Self::Column(Endpoint::Caller))
-    }
-
     pub(crate) fn place_endpoint(&self) -> Option<&Endpoint> {
         match self {
             Self::Column(e @ Endpoint::Place(_)) | Self::Deref(e @ Endpoint::Place(_)) => Some(e),
@@ -1429,25 +1196,6 @@ pub(crate) fn borrowed_place<'tcx>(
     let Rvalue::Ref(_, _, place) = assign.1 else { return None };
     let place = super::resolve_temp_deref(tcx, body, place);
     (place.local == local).then_some(place)
-}
-
-/// Repeated MIR lowerings of one compiler binding use distinct locals.
-/// Registration keeps the local selected by the binding's HirId. Retain that
-/// bridge for endpoint lookup, without making the display label an identity.
-fn endpoint_columns(
-    tcx: TyCtxt<'_>,
-    body: &Body<'_>,
-    facts: &BodyFacts,
-    binding_cache: &crate::expr_visitor_utils::BindingNameCache,
-) -> BTreeMap<PlaceId, PlaceId> {
-    let bindings = binding_cache.body_binding_names(&tcx, body.source.def_id().expect_local());
-    facts.columns.iter().filter_map(|column| {
-        let (declaration, _) = bindings.local(tcx, body, column.place.local)?;
-        let local = *facts.bindings.declarations.get(&declaration)?;
-        if local == column.place.local { return None; }
-        let registered = PlaceId { local, projection: column.place.projection.clone() };
-        facts.columns.iter().any(|c| c.place == registered).then(|| (column.place.clone(), registered))
-    }).collect()
 }
 
 /// The lender side of a release (the model's form of
@@ -1629,12 +1377,6 @@ pub(crate) struct CondFall {
     pub repoints: Vec<(String, Option<String>, BTreeSet<usize>)>,
 }
 
-/// D82.3: what a test that turned out false had done to one place, for
-/// the place's mark where the false path goes on (`CondFall`).
-#[derive(Clone, Debug, Default)]
-pub struct CondWhy {
-}
-
 /// `CondPath` without its row, for the mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CondPathKind { Guard, Else, NoElse, While }
@@ -1769,22 +1511,6 @@ pub(crate) struct Routes {
     pub continuation_spans: Vec<(SourceArm, rustc_span::Span, rustc_span::Span)>,
     /// The locals that are the program's own bindings (not temporaries).
     pub bindings: BTreeSet<Local>,
-    /// D31 (b): the program's bindings whose storage ends at the end of
-    /// every pass of a loop (nothing but other scope ends follows, up to
-    /// the back edge, and every pass reaches them).
-    pub pass_locals: BTreeSet<Local>,
-    /// D33: the `pass_locals` that some pass doesn't create: a pass can go
-    /// round (`continue`) or leave the loop (`break`, `return`, `?`)
-    /// without passing their `StorageLive`. They go out of scope at the end
-    /// of each pass that gets that far.
-    pub pass_locals_partial: BTreeSet<Local>,
-    /// txfix2: for a location and a binding, whether the binding's
-    /// `StorageDead` that the location falls through to (no branch or call
-    /// between; the location itself, or a scope end's `Drop` before it)
-    /// ends a pass: only scope ends follow it up to the loop's back edge. A
-    /// binding's other storage ends, on an edge that leaves the loop (a
-    /// `while let` chain's later part that turns out false), end no pass.
-    pub pass_deads: BTreeMap<(Location, Local), bool>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
     /// `continue`s, the spans of the loops and blocks they leave.
     pub break_targets: BTreeMap<Leg, Vec<rustc_span::Span>>,
@@ -1860,14 +1586,6 @@ pub(crate) struct Routes {
     /// Each arm's own source rows (`arm_entry_row` to `arm_end_row`), by
     /// branch key and arm index: the rows its code is written on.
     pub arm_rows: BTreeMap<(BranchId, usize), (usize, usize)>,
-    /// vfix14a2 (NC6): a pattern test of a branch drawn on no arm's leg
-    /// because only an arm's false edge reaches it from that arm's entry
-    /// (`[only] =>`'s length test after `[first, .., last]` fails), by
-    /// its sample's location: the branch's key.
-    pub arm_tests: BTreeMap<rustc_middle::mir::Location, BranchId>,
-    /// The arm each later test of a condition is drawn on: `b` of `a && b`
-    /// on the first, of `a || b` on the other.
-    pub test_sides: BTreeMap<rustc_middle::mir::Location, usize>,
     /// The `for` loops' heads with their last line and the arm that runs
     /// the body (`for_loop_heads`), by key.
     pub loop_body: BTreeMap<BranchId, (usize, usize)>,
@@ -2235,19 +1953,6 @@ fn receiver_local<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Location) -> O
     None
 }
 
-/// lfN (D22): whether the call at `at` is a method call whose receiver,
-/// as written, is a chain (`written_chain`), so `written_callee_at` names
-/// it by the bare method.
-pub(crate) fn chained_method_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> bool {
-    let Some(terminator) = body.basic_blocks.get(at.block).and_then(|b| b.terminator.as_ref()) else { return false };
-    let TerminatorKind::Call { fn_span, .. } = &terminator.kind else { return false };
-    let span = terminator.source_info.span;
-    if fn_span.from_expansion() || span.from_expansion() || span.lo() >= fn_span.lo() || span.hi() < fn_span.hi() || span.ctxt() != fn_span.ctxt() { return false; }
-    let Ok(receiver) = tcx.sess.source_map().span_to_snippet(span.with_hi(fn_span.lo())) else { return false };
-    let receiver = crate::utils::one_line(&receiver).replace(" .", ".");
-    receiver.trim_end().strip_suffix('.').is_some_and(|r| written_chain(r.trim_end()))
-}
-
 /// D46.4: whether a method call's written receiver is a call's or a
 /// macro's value (`thread::spawn(..)`, `o.as_mut()`, `vec![1]`,
 /// `Some(&a)`): an argument list or a macro's delimiter outside a literal.
@@ -2268,18 +1973,6 @@ fn written_chain(receiver: &str) -> bool {
         if !c.is_whitespace() { previous = c; }
     }
     false
-}
-
-/// D46.4: a call result's type as a hand-off statement names it ("the
-/// `JoinHandle` returned by `thread::spawn`"): an ADT by its name, a scalar
-/// by its own; `None` for any other type (a reference, a tuple, `()`).
-pub(crate) fn result_type_name<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> {
-    use rustc_middle::ty::TyKind;
-    match ty.kind() {
-        TyKind::Adt(def, _) => Some(tcx.item_name(def.did()).to_string()),
-        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => Some(ty.to_string()),
-        _ => None,
-    }
 }
 
 /// D19: the expression an overloaded operator's call is written as, its
@@ -2371,109 +2064,10 @@ fn index_expression_span<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, brackets: r
     find.found.filter(|span| !span.from_expansion())
 }
 
-/// D19: the operator call a borrow taken at `at` is passed to, named as
-/// `callee` (`deref()`, `eq()`, `index()`) by the facts: the method and the
-/// expression the source writes for it, `None` for the expression when the
-/// compiler inserted the call (a deref coercion). The first call on the path
-/// on from `at` (as `operator_consumer_at` follows it) to an operator
-/// trait's method of that name.
-pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, holder: &Endpoint) -> Option<(String, Option<String>)> {
-    let Endpoint::Call(call) = holder else { return None };
-    let call_at = call.at;
-    let data = body.basic_blocks.get(call_at.block)?;
-    if call_at.statement_index != data.statements.len() { return None; }
-    let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind else { return None };
-    let (def, _) = func.const_fn_def()?;
-    if call_protocol(tcx, func) == Some("closure-call") { return None; }
-    let method = tcx.item_name(def).to_string();
-    let trait_path = tcx.trait_of_assoc(def).map(|t| tcx.def_path_str(t))?;
-    let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
-        .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
-    if !operator { return None; }
-    // (An operator method the source calls by name, `a.eq(&b)`, is
-    // a call the student wrote: its own words name it.)
-    let written_by_name = (call_protocol(tcx, func) == Some("deref") && occurrence_protocol(tcx, body, call_at).is_none())
-        || (!fn_span.from_expansion()
-            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}("))));
-    (!written_by_name).then(|| (method, operator_expression_at(tcx, body, call_at)))
-}
-
-/// D19: the operator expression a value moved at `at` goes into: the
-/// operator call at `at`, or the first call on the path on from `at`
-/// (normal edges with one successor, `goto` or a call's return) whose
-/// method is `callee` as the facts name it (`add()`), when the move fills
-/// its operand first (`_4 = move _1; _5 = deref(…); _3 = add(move _4, …)`).
-pub(crate) fn operator_consumer_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location, callee: &str) -> Option<String> {
-    // (txfix29 C100: the operator call at `at`, or the one ending its block
-    // when the move fills one of its operands, `_4 = move _1; _3 = add(move
-    // _4, …)`; never a call the moved value isn't passed to, the `index_mut`
-    // of `*names[0] = s`, which only finds where s is stored.)
-    let terminator_at = body.terminator_loc(at.block);
-    let operand_of_terminator = at == terminator_at || body[at.block].statements.get(at.statement_index)
-        .and_then(|st| match &st.kind { rustc_middle::mir::StatementKind::Assign(a) => a.0.as_local(), _ => None })
-        .is_some_and(|temp| matches!(&body[at.block].terminator().kind, TerminatorKind::Call { args, .. }
-            if args.iter().any(|a| matches!(&a.node, rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p) if p.local == temp))));
-    if operand_of_terminator {
-        if let Some(expression) = operator_expression_at(tcx, body, at) { return Some(expression); }
-    }
-    // (An indexing that only finds where the value is stored: `v[0] = s`
-    // stores into `*_e`, `_e` the `index_mut` call's result, which is v[0];
-    // `*names[0] = s` with `names: Vec<&mut String>` stores one dereference
-    // further, `(*_96) = move _36` with `_96 = copy (*_e)`: *names[0].)
-    if let (Some(temp), TerminatorKind::Call { destination, .. }) = (body[at.block].statements.get(at.statement_index)
-        .and_then(|st| match &st.kind { rustc_middle::mir::StatementKind::Assign(a) => a.0.as_local(), _ => None }), &body[at.block].terminator().kind) {
-        if let Some(result) = destination.as_local() {
-            let copies_of_result: Vec<rustc_middle::mir::Local> = body.basic_blocks.iter().flat_map(|d| &d.statements).filter_map(|st| match &st.kind {
-                rustc_middle::mir::StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Copy(p)) | rustc_middle::mir::Rvalue::CopyForDeref(p)
-                    if p.local == result && p.projection.as_slice() == [rustc_middle::mir::ProjectionElem::Deref]) => a.0.as_local(),
-                _ => None,
-            }).collect();
-            use rustc_middle::mir::ProjectionElem::Deref;
-            let store = body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
-                rustc_middle::mir::StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p)) if p.as_local() == Some(temp)) => Some(a.0),
-                _ => None,
-            });
-            let expression = || operator_expression_at(tcx, body, terminator_at).filter(|e| e.contains('['));
-            match store.map(|p| (p.local, p.projection.as_slice())) {
-                Some((l, [Deref])) if l == result => return expression(),
-                Some((l, [Deref, Deref])) if l == result => return expression().map(|e| format!("*{e}")),
-                Some((l, [Deref])) if copies_of_result.contains(&l) => return expression().map(|e| format!("*{e}")),
-                _ => {}
-            }
-        }
-    }
-    let method = callee.strip_suffix("()")?;
-    let mut block = at.block;
-    for _ in 0..8 {
-        let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
-        let next = match &terminator.kind {
-            TerminatorKind::Call { func, target, .. } => {
-                if func.const_fn_def().is_some_and(|(def, _)| tcx.item_name(def).as_str() == method) {
-                    return operator_expression_at(tcx, body, body.terminator_loc(block));
-                }
-                (*target)?
-            }
-            TerminatorKind::Goto { target } => *target,
-            _ => return None,
-        };
-        block = next;
-    }
-    None
-}
-
 /// D19: an operator's written name (`written_callee_at`'s "`a + b`"),
 /// without its backticks.
 pub(crate) fn operator_written(written: &str) -> Option<&str> {
     written.strip_prefix('`')?.strip_suffix('`')
-}
-
-/// D17/D19: the words naming a call's result, from its written name:
-/// "the value returned by String::from", and for an operator "the result
-/// of `s1 + &s2`". `style` sets a name in code font (`styled_name_html`
-/// in a tooltip; a fact label, set in code font whole, keeps the
-/// operator's backticks).
-pub(crate) fn result_words(written: &str, style: &dyn Fn(&str) -> String) -> String {
-    result_noun_words("the value", written, style)
 }
 
 /// D21: a macro the student wrote that builds a value has no callee they
@@ -2481,18 +2075,6 @@ pub(crate) fn result_words(written: &str, style: &dyn Fn(&str) -> String) -> Str
 /// keeps D17's wording, as the decision says.)
 pub(crate) fn macro_creates(written: &str) -> bool {
     written == "vec!"
-}
-
-/// D17/D19/D21 with the noun said (`the resource`, `the value`): "the
-/// resource returned by make", "the value created by vec!", "the result of
-/// `a + b`". A written name's call parentheses (`make()`) are dropped.
-pub(crate) fn result_noun_words(noun: &str, written: &str, style: &dyn Fn(&str) -> String) -> String {
-    let written = written.strip_suffix("()").unwrap_or(written);
-    match operator_written(written) {
-        Some(expression) => format!("the result of {}", style(expression)),
-        None if macro_creates(written) => format!("{noun} created by {}", style(written)),
-        None => format!("{noun} returned by {}", style(written)),
-    }
 }
 
 /// D19 for a fact label (`ArrowRecord`/transfer sources, set in code font
@@ -2606,17 +2188,6 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
     None
 }
 
-/// An overloaded operator's method as written in operator syntax
-/// (`s1 + &s2` calls `Add::add`).
-/// The symbol of an operator trait's method, comparisons included.
-pub(crate) fn operator_symbol_of(method: &str) -> Option<&'static str> {
-    match method {
-        "eq" => Some("=="), "ne" => Some("!="), "lt" => Some("<"), "le" => Some("<="), "gt" => Some(">"), "ge" => Some(">="),
-        "deref" | "deref_mut" => Some("*"),
-        other => operator_symbol(other),
-    }
-}
-
 pub(crate) fn operator_symbol(method: &str) -> Option<&'static str> {
     Some(match method {
         "add" => "+", "sub" => "-", "mul" => "*", "div" => "/", "rem" => "%",
@@ -2637,17 +2208,6 @@ pub(crate) fn written_callee(call: &str) -> Option<String> {
     let head = head.as_str();
     let name = match head.rfind('.') { Some(dot) => &head[dot + 1..], None => head };
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then(|| name.to_owned())
-}
-
-/// A model effect as the clause-coverage census keys it (the same kind
-/// names as `annotations::EffectKind`, without mutability).
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct ModelEffect {
-    pub place: String,
-    pub kind: &'static str,
-    pub row: usize,
-    pub hir: String,
-    pub ancestors: Vec<String>,
 }
 
 /// The places a statement's right-hand side uses, with how: moved,
@@ -2732,64 +2292,27 @@ pub(crate) fn lender_columns<'l>(facts: &BodyFacts, lenders: impl Iterator<Item 
     words
 }
 
-/// `OwnerWrite`: a store through `lhs` (`*_t = ..`) where `_t` is no
-/// variable, by the mutable loans every value `_t` holds here carries
-/// (following calls whose signature ties the result to the borrow:
-/// `get_mut`, `unwrap`, `index_mut`) and the drop elaboration of `*_t`.
-fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
-    lhs: Place<'tcx>, at: rustc_middle::mir::Location, row: usize) -> Option<OwnerWrite> {
+/// The columns whose values a store through `lhs` (`*_t = ..`) changes,
+/// where `_t` is no variable: the lenders of the mutable loans every value
+/// `_t` holds here carries (following calls whose signature ties the result
+/// to the borrow: `get_mut`, `unwrap`, `index_mut`). Only for a store the
+/// source writes as an assignment.
+fn owner_columns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    lhs: Place<'tcx>, at: rustc_middle::mir::Location) -> Vec<String> {
+    let id = body.location_to_hir_id(at);
+    let written = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
+        let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
+        match expr.kind {
+            rustc_hir::ExprKind::AssignOp(_, l, _) | rustc_hir::ExprKind::Assign(l, ..) => Some(l.span),
+            _ => None,
+        }
+    });
+    if written.is_none_or(|span| span.from_expansion()) { return Vec::new(); }
     let reference = Place::from(lhs.local);
     let lenders: Vec<&PlaceId> = facts.loans.iter().filter(|l| l.kind == FactBorrowKind::Mut)
         .filter(|l| l.issue.is_some_and(|issue| flow.flow.always_carries(reference, at, issue, super::flow::Stop::Contents)))
         .filter_map(|l| l.lender_place.as_ref()).collect();
-    let columns = lender_columns(facts, lenders.into_iter());
-    if columns.is_empty() { return None; }
-    let id = body.location_to_hir_id(at);
-    let (lhs_span, update, rhs) = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
-        let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
-        match expr.kind {
-            rustc_hir::ExprKind::AssignOp(_, l, _) => Some((l.span, true, None)),
-            rustc_hir::ExprKind::Assign(l, r, _) => Some((l.span, false, Some(r))),
-            _ => None,
-        }
-    })?;
-    // (tr2: the replacement as written: a call's result by its callee, a
-    // variable by its name.)
-    let snippet = |span: rustc_span::Span| (!span.from_expansion()).then(|| tcx.sess.source_map().span_to_snippet(span).ok()).flatten()
-        .map(|s| crate::utils::one_line(&s));
-    let value = rhs.and_then(|r| match r.kind {
-        rustc_hir::ExprKind::Call(func, _) => snippet(func.span).map(|f| format!("the value {f} returns")),
-        rustc_hir::ExprKind::MethodCall(seg, ..) => Some(format!("the value {} returns", seg.ident)),
-        rustc_hir::ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) if matches!(path.res, rustc_hir::def::Res::Local(_)) => snippet(r.span),
-        _ => None,
-    });
-    // (cx-rv3-lfC: else the place the stored value comes from, by MIR, a
-    // copy or a move of a named place: `*z` for `v[0] = *z`.)
-    let stored = || {
-        let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) else { return None };
-        let Rvalue::Use(op) = &a.1 else { return None };
-        let stop: BTreeSet<Local> = facts.bindings.locals.keys().copied().collect();
-        let traced = flow.flow.value(op.place()?, at, super::flow::Stop::At(&stop)).definite()?.clone();
-        let super::flow::Origin::Place(source) = traced.origin else { return None };
-        let copied = traced.copied || matches!(op, rustc_middle::mir::Operand::Copy(_));
-        let label = payload_label(tcx, body, facts, source).or_else(|| record_place_words(tcx, body, facts, source))?;
-        Some(if copied { format!("a copy of {label}") } else { label })
-    };
-    let value = value.or_else(stored);
-    if lhs_span.from_expansion() { return None; }
-    let place = crate::utils::one_line(&tcx.sess.source_map().span_to_snippet(lhs_span).ok()?);
-    let ty = lhs.ty(body, tcx).ty;
-    let drops_old = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx)) && body.basic_blocks.iter().any(|bb| {
-        !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::Drop { place, target, .. }
-            if super::places::same_place(place, lhs) && super::places::replacement_store(body, place, target) == Some(at))
-    });
-    let indexed = flow.flow.value(reference, at, super::flow::Stop::Contents).definite()
-        .and_then(|v| v.origin.call()).is_some_and(|call| matches!(&body[call.block].terminator().kind,
-            TerminatorKind::Call { func, .. } if func.const_fn_def().is_some_and(|(def, _)|
-                tcx.trait_of_assoc(def).is_some_and(|t| tcx.is_lang_item(t, rustc_hir::LangItem::IndexMut)))));
-    let through_stored_ref = lhs.projection.iter().skip(1).any(|p| matches!(p, rustc_middle::mir::ProjectionElem::Deref));
-    let resource = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx));
-    Some(OwnerWrite { row,  columns, place, drops_old, update, indexed, value, through_stored_ref, resource })
+    lender_columns(facts, lenders.into_iter())
 }
 
 /// One body's indexes for the attachment rules.
@@ -2874,54 +2397,6 @@ fn base_dies_holder_keeps<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &Body
         && live.read_later(local, &[], true, Some(successor)))
 }
 
-/// One effect per place, kind and row: the coverage census keys an
-/// annotation to the effects on a row, and two copies of one would make
-/// its key ambiguous.
-fn push_effect(effects: &mut Vec<ModelEffect>, effect: ModelEffect) {
-    if !effects.iter().any(|e| e.place == effect.place && e.kind == effect.kind && e.row == effect.row) {
-        effects.push(effect);
-    }
-}
-
-fn hir_label(hir: rustc_hir::HirId) -> String {
-    format!("{}:{}", hir.owner.def_id.local_def_index.as_u32(), hir.local_id.as_u32())
-}
-
-/// The roles a fact gives its places, in the coverage census's kinds, on
-/// the columns that draw them (`items` for `items[_]`, `r` for `*r`).
-fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
-    let mut slots = Vec::new();
-    let role = match ev.fact {
-        Fact::Init { .. } => "Init", Fact::Move { .. } => "Move", Fact::Copy { .. } => "Copy",
-        Fact::Borrow { .. } => "Lend", Fact::BorrowEnd { .. } => "Release",
-        Fact::HoldEnd { .. } => "HolderEnd", Fact::Repoint { .. } => "Borrow",
-        Fact::Drop { .. } => "Drop", Fact::ScopeEnd { .. } => "ScopeEnd",
-        Fact::TempDrop { .. } => "TempDrop",
-    };
-    if let Some(place) = &ev.place { slots.push((place.clone(), role)); }
-    match ev.fact {
-        Fact::Move { .. } | Fact::Copy { .. } => {
-            if let Some(place) = &ev.destination { slots.push((place.clone(), "Init")); }
-        }
-        Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } => {
-            if let Some(place) = facts.loans.iter().find(|l| l.loan == loan).and_then(|l| l.lender_place.clone()) {
-                slots.push((place, role));
-            }
-            slots.extend(ev.loan_holders.iter().filter(|_| ev.loan_holders.len() == 1).cloned().map(|p| (p, if role == "Lend" { "Borrow" } else { "HolderEnd" })));
-        }
-        Fact::HoldEnd { .. } | Fact::Repoint { .. } => slots.extend(ev.loan_holders.iter().filter(|_| ev.loan_holders.len() == 1).cloned().map(|p| (p, role))),
-        _ => {},
-    }
-    slots.extend(ev.end_places.iter().map(|p| (p.id(), "HolderEnd")));
-    let mut out = Vec::new();
-    for (place, role) in slots {
-        if let Some(column) = facts.drawn_column(&place) { out.push((column.name.clone(), role)); }
-        if let Some(root) = facts.bindings.locals.get(&place.local) { out.push((root.clone(), role)); }
-    }
-    if matches!(ev.fact, Fact::TempDrop { .. }) { out.push(("(temporary)".to_owned(), role)); }
-    out.sort(); out.dedup(); out
-}
-
 // ---------------------------------------------------------------------------
 // The model.
 // ---------------------------------------------------------------------------
@@ -2956,8 +2431,6 @@ pub(crate) struct DropRecord {
     pub route: DropRoute,
     pub place: PlaceId,
     pub label: String,
-    #[serde(skip)]
-    pub label_phrase: Option<place_wording::PlacePhrase>,
     pub column: Option<String>,
     /// txfix19: the drawn column `column` belongs to. A Box's payload
     /// (`*b2`) has a state-table column of its own but is drawn on its
@@ -3056,7 +2529,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         else { referent_place(tcx, body, flow, typed, ev.occurrence.exit.unwrap_or(ev.occurrence.at)) };
     let column = displayed.and_then(|p| column_of_place(tcx, facts, p));
     let drawn_column = displayed.and_then(|p| facts.drawn_column(&PlaceId::new(tcx, p))).map(|c| c.name.clone());
-    let (label, label_phrase) = if let Fact::TempDrop { what, .. } = &ev.fact {
+    let (label, _) = if let Fact::TempDrop { what, .. } = &ev.fact {
         let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
         let p = place_wording::PlacePhrase::lead(format!("{part}the temporary created by "), temporary_source_phrase(what));
         (p.to_plain(), Some(p))
@@ -3105,7 +2578,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let extended = extended && !before_else;
     let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
         && temp_drop_bypassed(body, ev.location, typed.local);
-    Some(DropRecord {id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
+    Some(DropRecord {id, row, route: ev.drop_route, place, label, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, lent_with, iterator_rest, before_else, bypassed })
 }
 
@@ -3226,7 +2699,6 @@ fn tell_temporaries_apart(body: &Body<'_>, facts: &BodyFacts, drops: &mut [DropR
             let named = phrase.to_plain();
             for d in drops.iter_mut().filter(|d| d.temporary && d.row == row && d.label == label && d.place.local == *local) {
                 d.label = named.clone();
-                d.label_phrase = Some(phrase.clone());
             }
         }
     }
@@ -3440,10 +2912,6 @@ pub(crate) struct ModelBoundary {
     /// That call's MIR location, and whether it starts a panic.
     #[serde(skip)]
     pub never_returns: Option<(rustc_middle::mir::Location, bool)>,
-    /// lfQ, D82.3 (`guard_fail`, or a mark already on the row): what a test
-    /// that turned out false before this row did to the place (`CondWhy`).
-    #[serde(skip)]
-    pub cond_why: Option<CondWhy>,
     /// Task A: the boundary's sites in the body's arena, in phase order (a
     /// sample's input, its effects in MIR order, its output; one site for
     /// a structural or control boundary).
@@ -3455,7 +2923,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), lender_ends: Vec::new(), lender_effect: false, last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None,   jumps_to: None, merge: false, entry: false,  looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, jumps_to: None, merge: false, entry: false, looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -3598,16 +3066,8 @@ impl Serialize for CellRef {
 #[derive(Clone, Debug)]
 pub(crate) struct PlaceModel {
     pub name: String,
-    /// geo10: the loop arms the body counts as going on after the loop
-    /// (`continuations`) that are arms for this place (geo9b): a `break`
-    /// written there leaves a loop the place is declared in, before the
-    /// arm's conditional, so its scope ends at that `break`.
-    pub left_arms: BTreeSet<(BranchId, usize)>,
     /// Task A: the place in its body's site arena.
     pub place_ix: PlaceIx,
-    /// The MIR local the place is (its root, for a field column), when the
-    /// place is one binding's: same-name bindings are different places.
-    pub local: Option<usize>,
     /// The MIR locals represented by this place (used to query `StateTable`).
     pub locals: BTreeSet<Local>,
     /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
@@ -3616,28 +3076,10 @@ pub(crate) struct PlaceModel {
     pub cell_before: BTreeMap<(Leg, usize), SegmentPoint>,
     /// Per leg (`leg_label`), its intervals in leg order.
     pub legs: BTreeMap<Leg, Vec<Interval<Permission>>>,
-    /// Rows where the place starts holding a loan (it receives a borrow),
-    /// with the MIR location of that sample.
-    pub borrow_receipts: Vec<(usize, rustc_middle::mir::Location)>,
     pub boundaries: Vec<ModelBoundary>,
     /// D11: per row, the leg that is live for this place and its state after
     /// the row (`live_rows`). The renderer reads this instead of ranking legs.
     pub live: BTreeMap<usize, LiveRow>,
-    /// Display rows carried along a leg with no MIR cell of their own (the
-    /// same-leg propagation rule): per leg, each carried row and the row of
-    /// the MIR cell (on that leg) whose state it carries.
-    pub carried: BTreeMap<Leg, Vec<Carried>>,
-    /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
-    /// the typed referents it can contain there, from the value-flow
-    /// service's complete alternatives (`None`: not known). Loans borrowck
-    /// keeps restricting through a lifetime but that the slot no longer
-    /// holds (`o.inner = other;` replaced the reference) are not in it.
-    pub contents: BTreeMap<(Leg, usize), Option<Vec<ReferenceTarget>>>,
-    /// Narrower, runtime-proven alternatives at a checked join. The
-    /// lifetime covering another loan need not be a use of its referent.
-    pub runtime_targets: BTreeMap<(Leg, usize), Vec<ReferenceTarget>>,
-    pub carried_contents: BTreeMap<(Leg, usize), Vec<StoredReference>>,
-    pub iterator_contents: BTreeMap<(Leg, usize), Vec<ReferenceTarget>>,
     /// M0 item 2: every effect occurrence on this place per `(leg, row)`,
     /// in MIR order, including samples that are no dot of their own.
     pub occurrences: BTreeMap<(Leg, usize), Vec<EffectOccurrence>>,
@@ -3841,21 +3283,6 @@ impl PlaceArm {
         if self.latch_row.is_some() { return self.latch_row; }
         self.leaves_branch().then(|| self.exits.iter().max().or_else(|| self.leaves.iter().min()).copied()).flatten()
     }
-}
-
-/// One stretch of rows a leg owns, with its state and where it came from.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct CoverSpan {
-    pub leg: Leg,
-    pub from: usize,
-    pub to: usize,
-    pub state: Permission,
-    /// The cell the span starts from (`cell_after` at `from`), when there
-    /// is one; `carried` when the row has no MIR of its own (the state is
-    /// carried from `from`'s cell along the leg).
-    #[serde(serialize_with = "debug_opt")]
-    pub origin: Option<CellRef>,
-    pub carried: bool,
 }
 
 fn debug_opt<T: std::fmt::Debug, S: serde::Serializer>(value: &Option<T>, s: S) -> Result<S::Ok, S::Error> {
@@ -4274,43 +3701,6 @@ fn leave_by_nested(out: &mut BTreeMap<BranchId, PlaceBranch>, routes: &Routes) {
     }
 }
 
-/// The cover rule: a leg's intervals, less the rows a dividing branch's
-/// arms own (strictly between its fork and join, for the leg it leaves)
-/// and the unobserved ranges.
-pub(crate) fn cover_spans(
-    legs: &BTreeMap<Leg, Vec<Interval<Permission>>>, branches: &BTreeMap<BranchId, PlaceBranch>,
-    unobserved: &BTreeMap<Leg, Vec<(usize, usize)>>, cell_after: &BTreeMap<(Leg, usize), CellRef>,
-    carried: &BTreeMap<Leg, Vec<Carried>>,
-) -> Vec<CoverSpan> {
-    let mut out = Vec::new();
-    for (leg, ivs) in legs {
-        // (geo7a2: an exit fork's arms that go on are drawn on the lane it
-        // leaves, `arm_drawn_at`: it owns no rows of it.)
-        let mut cuts: Vec<(usize, usize)> = branches.values().filter(|b| b.divides() && b.parent == *leg)
-            .filter_map(|b| Some((b.fork?, b.join?))).filter(|(f, j)| f < j).collect();
-        cuts.extend(unobserved.get(leg).into_iter().flatten().copied());
-        for iv in ivs.iter().filter(|iv| live_value(&iv.state) || iv.state.has_value()) {
-            // (Rows outside every cut, as maximal runs within the interval.)
-            let mut pieces = vec![(iv.from, iv.to)];
-            for &(a, b) in &cuts {
-                pieces = pieces.into_iter().flat_map(|(p, q)| {
-                    if b <= p || a >= q { vec![(p, q)] } else {
-                        let mut v = Vec::new();
-                        if p < a { v.push((p, a)); }
-                        if b < q { v.push((b, q)); }
-                        v
-                    }
-                }).collect();
-            }
-            for (from, to) in pieces {
-                let is_carried = carried.get(leg).is_some_and(|c| c.iter().any(|c| c.row == from));
-                out.push(CoverSpan { leg: leg.clone(), from, to, state: iv.state.clone(), origin: cell_after.get(&(leg.clone(), from)).copied(), carried: is_carried });
-            }
-        }
-    }
-    out
-}
-
 /// One drawn lane of a place (`PlacePlan::lanes`): the trunk, or an arm
 /// of a branch that divides the place, nested under the lanes of the
 /// dividing arms it lies in.
@@ -4347,28 +3737,6 @@ pub(crate) struct LaneSpan {
     /// the row is drawn in), in row order (`lane_plan`).
     #[serde(skip)]
     pub row_sites: Vec<(usize, SiteId)>,
-    /// Retain the planner's actual run on either side of a renderer
-    /// split, including its leg even if adjacent permissions coincide.
-    #[serde(skip)]
-    pub pieces: Vec<(usize, Leg, Option<SiteId>, Option<SiteId>)>,
-    /// cn2 F6: the cell each row's state is drawn from, by the row it
-    /// starts on (`span_cells`, a post-pass over the plan): what the
-    /// stroke's text and the contract's lookup both read.
-    #[serde(skip)]
-    pub cells: Vec<(usize, SpanCell)>,
-    /// An existing cut at the closing brace separates the back
-    /// edge from an exit to the following statement. Preserve the
-    /// original span when the drawing has no such cut.
-    #[serde(skip)]
-    pub before_latch: Option<Box<(usize, Permission)>>,
-}
-
-/// cn2 F6: one cell a stroke is drawn from: its first site's cell (the
-/// site's state after, or before for an entry observation; a join's
-/// snapshot), and the observation key `(leg, row)` the model's contents
-/// of that site are read at.
-#[derive(Clone, Debug)]
-pub(crate) struct SpanCell {
 }
 
 /// The sites one row of a lane is drawn from (`lane_plan`): the
@@ -4536,7 +3904,7 @@ fn at_target<'p>(ps: &'p [Observation], end: usize, after: usize, merge_sites: &
 /// drawn on the lane holds a value in use entering the row, every cell
 /// drawn on the lane between holds one, and no stroke of the place is drawn
 /// between.
-fn scope_end_runs(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBoundary], cells: &cells::PlaceCells,
+fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBoundary], cells: &cells::PlaceCells,
     branches: &BTreeMap<BranchId, PlaceBranch>, points: &BTreeMap<Leg, Vec<Observation>>) {
     // (The rows of the place's scope-end cleanups: a drop, a scope end or a
     // storage end, and nothing else.)
@@ -4563,7 +3931,7 @@ fn scope_end_runs(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>, bound
             let held_at = |f: usize| l.spans.iter().any(|o| o.from < o.to && o.to == f && live_value(&o.state))
                 || branches.values().any(|pb| pb.divides() && pb.lane.as_ref() == Some(lane) && (pb.join == Some(f) || pb.compiler_join == Some(f)))
                 || on_lane(lane, f).iter().any(|c| c.after.as_ref().is_some_and(live_value));
-            let Some((&from, sources)) = joins.range(..row).next_back().filter(|&(&f, _)| held_at(f)) else { continue };
+            let Some((&from, _)) = joins.range(..row).next_back().filter(|&(&f, _)| held_at(f)) else { continue };
             let prev_to = l.spans.iter().filter(|o| o.from < o.to && o.to <= from).max_by_key(|o| o.to).and_then(|o| o.sites.to);
             let entering = on_lane(lane, row).iter().any(|c| c.before.as_ref().is_some_and(live_value));
             let between = (from + 1..row).all(|r| on_lane(lane, r).iter().all(|c| holds(&c.before) && holds(&c.after)));
@@ -4574,37 +3942,13 @@ fn scope_end_runs(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>, bound
             let Some((leg, obs)) = points.iter().flat_map(|(leg, ps)| ps.iter().map(move |o| (leg, o)))
                 .find(|(leg, o)| o.row == row && o.state.as_ref().is_some_and(live_value) && lane_of(branches, leg, row, true) == *lane) else { continue };
             let Some(state) = obs.state.clone() else { continue };
-            // Keep the geometric parent, but start its claim at the
-            // actual join of the cleanup leg. The preceding painted
-            // run can stop before the branch that assigns this value.
-            let inputs: BTreeSet<_> = sources.iter().copied().filter(|&id|
-                matches!(arena.get(id).origin, SiteOrigin::Control { role: "join", point: Some(_), .. })
-            ).collect();
-            let start = match inputs.len() {
-                1 => inputs.first().copied(),
-                0 => l.spans.iter().find(|o| o.from < o.to && o.to == from).and_then(|o| o.sites.to),
-                _ => None,
-            };
-            added.push(LaneSpan { before_latch: None, from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
+            added.push(LaneSpan { from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
                 sites: SpanSites { from: prev_to, to: Some(obs.site), through: Vec::new(), rules: vec!["scope_end"] },
-                jump: false, pieces: vec![(from, leg.clone(), start, Some(obs.site))], row_sites: vec![(from, obs.site)], cells: Vec::new() });
+                jump: false, row_sites: vec![(from, obs.site)] });
         }
         if !added.is_empty() {
             l.spans.extend(added);
             l.spans.sort_by_key(|sp| (sp.from, sp.to));
-        }
-    }
-}
-
-pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>) {
-    for lane in lanes.values_mut() {
-        for span in &mut lane.spans {
-            span.cells = span.row_sites.iter().filter_map(|&(row, site)| {
-                let s = arena.get(site);
-                let cell = s.after().or(s.before())?;
-                let leg = arena.routes.get(s.route.0 as usize).map(|r| r.drawn.clone())?;
-                Some((row, SpanCell {   }))
-            }).collect();
         }
     }
 }
@@ -4618,245 +3962,6 @@ pub(crate) struct Carried {
     #[serde(serialize_with = "serialize_optional_location")]
     pub at: Option<Location>,
     pub to: &'static str,
-}
-
-/// An explicit or indirect write carried into the `DrawModel` (from
-/// `BodyFacts::writes` and MIR writes through `&mut` references).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct ModelWrite {
-    pub row: usize,
-    #[serde(serialize_with = "serialize_location")]
-    pub at: Location,
-    /// The written column (`x`, `p.a`), when the write targets a column directly.
-    pub dest: Option<String>,
-    /// The `&mut` reference column written through (`*r = ...`, `self.n = ...`).
-    pub through_ref: Option<String>,
-    /// Columns whose values are mutated through `through_ref`.
-    pub written_targets: Vec<String>,
-    pub copy: bool,
-    pub direct: bool,
-    pub replacing_how: Option<DropHow>,
-}
-
-/// A store through a reference no variable holds (`*v.get_mut(0).unwrap() = ..`,
-/// `v[0] = ..`: a call's result), into what the columns it mutably borrows
-/// own: the written place as the student wrote it, and, from drop
-/// elaboration, whether the store drops the old value there first.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct OwnerWrite {
-    pub row: usize,
-    /// The columns whose values the reference mutably borrows (the lenders
-    /// of the mutable loans every value of the reference carries).
-    pub columns: Vec<String>,
-    /// The assignment's left side as written (`v[0]`, `*names.get_mut(0).unwrap()`).
-    pub place: String,
-    pub drops_old: bool,
-    /// A compound update (`+=`) rather than a store of a new value.
-    pub update: bool,
-    /// The reference comes from an `IndexMut` call, which panics instead of
-    /// returning for an index out of bounds: the store runs only if it returns.
-    pub indexed: bool,
-    /// tr2: the replacement as the student wrote it, where it is a call's
-    /// result (`the value String::from returns`) or a variable (`s`); else
-    /// the named place MIR copies or moves it from (`a copy of *z`).
-    pub value: Option<String>,
-    /// agg1: the store goes on through a reference read out of the borrowed
-    /// place (`*slots[0] += 1`: MIR `(*(*_t))`), so it changes what that
-    /// stored reference points to, not the columns' own value.
-    pub through_stored_ref: bool,
-    /// Whether the written place's type needs drop ("resource", #484).
-    pub resource: bool,
-}
-
-/// A pattern binding borrows a projected payload at this assignment. Its
-/// parent loan may have started at the match head; that is a different effect.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct PayloadBorrow {
-    #[serde(serialize_with = "serialize_location")]
-    pub at: Location,
-    pub column: String,
-    pub label: place_wording::PlacePhrase,
-    pub mutable: bool,
-}
-
-/// A compiler temporary tracked as a model place (`BodyFacts::temps` and
-/// `Fact::TempDrop`), linking `Lender::Temporary(local)` to its synthetic place.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct TempPlaceModel {
-    pub local: usize,
-    pub name: String,
-    pub row: usize,
-    pub extended: bool,
-    pub held_by: Vec<String>,
-    /// The expression that makes it, as written (`TempInfo::what`).
-    pub what: String,
-    /// The callee whose result it holds from its creation (`TempInfo::returned_by`).
-    pub returned_by: Option<String>,
-    /// The MIR call terminator producing `returned_by`, when unique.
-    #[serde(skip)]
-    pub returned_by_call: Option<rustc_middle::mir::Location>,
-    /// A `for` loop's iterator.
-    pub iterator: bool,
-    /// D22: the call a `for` loop makes (`IntoIterator::into_iter`, which
-    /// the student didn't write) whose result it holds from its creation.
-    #[serde(skip)]
-    pub for_loop_call: Option<rustc_middle::mir::Location>,
-    /// The stores that make that call's operand (`_5 = Range { start: 0,
-    /// end: copy n }`, `_7 = move v`): what the loop takes in.
-    #[serde(skip)]
-    pub for_loop_inputs: Vec<rustc_middle::mir::Location>,
-    /// Dropped where its enclosing statement ends (`TempInfo::statement_scope`).
-    pub statement_scope: bool,
-    /// That statement is a destructuring assignment's desugared `let`
-    /// (`TempInfo::assign_desugar`).
-    pub assign_desugar: bool,
-    /// Its type needs drop (G2: it owns a resource).
-    pub needs_drop: bool,
-    /// The model states its creation (`TempInfo::created_at`): its line
-    /// starts at an `Init` effect there.
-    pub created: bool,
-    /// The moves out of it (`TempInfo::moves`), each its place's `Move` effect.
-    #[serde(skip)]
-    pub moves: Vec<TempMoveModel>,
-    /// vfix5: where it is given its value (`TempInfo::created_at`), for
-    /// the condition of a `&&`/`||` part it is made in.
-    #[serde(skip)]
-    pub created_at: Vec<rustc_middle::mir::Location>,
-}
-
-/// A move out of a temporary, or out of a part of it (`TempMove`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TempMoveModel {
-    /// A downcast projects a payload only on the matching variant.
-    pub variant: bool,
-    pub at: rustc_middle::mir::Location,
-    /// The part moved, as a field suffix of the temporary (`.1`), when
-    /// it is not the whole value.
-    pub part: Option<String>,
-    pub whole: bool,
-    /// Its destination as `Fact::Move` names one (a variable, `f()`).
-    pub to: Option<String>,
-    /// What the temporary still owns after it.
-    pub after: super::schema::TempValue,
-    /// The whole value moves into a larger temporary this move creates
-    /// (`(z, ((pair(), 0), 0))`'s tuples): how a text names that value, and
-    /// whether what stays of it there is dropped with the outermost one
-    /// (no later move takes that one whole).
-    pub staged_in: Option<(String, bool)>,
-    /// rgap (#1884, lfS 7): where `staged_in` stages the value, the later
-    /// moves out of the outermost temporary that take a part of it (`s`
-    /// of `(_, (((s, _), _), _))` takes field 0 of `pair()`'s value): each
-    /// one's location and source row, the part as written (`field 0`,
-    /// `field name`), its destination, and what of this value the
-    /// outermost temporary still holds after it.
-    pub staged_takes: Vec<StagedTake>,
-}
-
-/// `TempMoveModel::staged_takes`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StagedTake {
-    pub at: rustc_middle::mir::Location,
-    pub row: usize,
-    pub part: String,
-    pub to: String,
-    pub destination: Option<PlaceId>,
-    pub rest: super::schema::TempValue,
-}
-
-/// `TempMoveModel::staged_takes`: follows `m`'s value through each
-/// enclosing temporary built around it (as `staged_in`), keeping its field
-/// path there, and reads the outermost one's part moves under that path
-/// (`TempMove::enclosing` gives what each enclosing field keeps).
-fn staged_takes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m: &super::schema::TempMove) -> Vec<StagedTake> {
-    use super::schema::{EndProjection, TempValue};
-    fn staging<'a>(facts: &BodyFacts, m: &'a super::schema::TempMove) -> Option<&'a super::schema::PlaceId> {
-        m.from.projection.is_empty().then_some(m.into.as_ref()).flatten()
-            .filter(|into| facts.temporary(into.local).is_some_and(|c| c.created_at == [m.at]))
-    }
-    let Some(into) = staging(facts, m) else { return Vec::new() };
-    let (mut outer, mut path) = (into.local, into.projection.clone());
-    let mut seen = BTreeSet::from([outer]);
-    while let Some(next) = facts.temporary(outer).and_then(|t| t.moves.iter().find_map(|m| staging(facts, m))) {
-        if !seen.insert(next.local) { break; }
-        let mut p = next.projection.clone();
-        p.extend(path);
-        (outer, path) = (next.local, p);
-    }
-    let Some(container) = facts.temporary(outer) else { return Vec::new() };
-    // (The type at `path` inside the outermost temporary, and the part's
-    // words below it: a tuple's index, a struct's field name.)
-    let mut ty = body.local_decls[outer].ty;
-    let mut variant: Option<rustc_abi::VariantIdx> = None;
-    let step = |ty: rustc_middle::ty::Ty<'tcx>, variant: Option<rustc_abi::VariantIdx>, e: &EndProjection| -> Option<(rustc_middle::ty::Ty<'tcx>, Option<rustc_abi::VariantIdx>, Option<String>)> {
-        match (ty.kind(), e) {
-            (rustc_middle::ty::TyKind::Tuple(fs), EndProjection::Field(i)) => Some((*fs.get(*i)?, None, Some(i.to_string()))),
-            (rustc_middle::ty::TyKind::Adt(def, args), EndProjection::Field(i)) => {
-                let v = if def.is_enum() { def.variant(variant?) } else { def.non_enum_variant() };
-                let f = v.fields.get(rustc_abi::FieldIdx::from_usize(*i))?;
-                Some((crate::facts::type_parts::field_ty(tcx, body, f, args), None, Some(f.name.to_string())))
-            }
-            (rustc_middle::ty::TyKind::Adt(def, _), EndProjection::Downcast(v)) if def.is_enum() => Some((ty, Some(rustc_abi::VariantIdx::from_usize(*v)), None)),
-            _ => None,
-        }
-    };
-    for e in &path {
-        let Some((t, v, _)) = step(ty, variant, e) else { return Vec::new() };
-        (ty, variant) = (t, v);
-    }
-    let sm = tcx.sess.source_map();
-    let mut out = Vec::new();
-    for om in &container.moves {
-        if om.from.projection.len() <= path.len() || !om.from.projection.starts_with(&path) { continue; }
-        let Some(to) = om.to.clone().filter(|t| !t.ends_with("()") && !t.starts_with('<')) else { continue };
-        let (mut t, mut v) = (ty, variant);
-        let mut words = Vec::new();
-        for e in &om.from.projection[path.len()..] {
-            let Some((nt, nv, w)) = step(t, v, e) else { words.clear(); break };
-            (t, v) = (nt, nv);
-            if let Some(w) = w { words.push(w); }
-        }
-        if words.is_empty() { continue; }
-        let rest = om.enclosing.iter().find(|(p, _)| p.local == outer && p.projection == path).map(|(_, r)| *r).unwrap_or(TempValue::Empty);
-        let row = sm.row_of(body.source_info(om.at).span.source_callsite()).0;
-        let part = format!("field {}", words.join("."));
-        out.push(StagedTake { at: om.at, row, part, to, destination: om.into.clone(), rest });
-    }
-    out
-}
-
-/// `TempMoveModel::staged_in`: a whole move into an aggregate temporary
-/// that the move itself creates, followed through each enclosing
-/// temporary built the same way (`TempInfo::created_at`).
-fn staged_in<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m: &super::schema::TempMove) -> Option<(String, bool)> {
-    let staging = |m: &super::schema::TempMove| m.from.projection.is_empty().then_some(m.into.as_ref()).flatten()
-        .and_then(|into| facts.temporary(into.local)).filter(|c| c.created_at == [m.at]);
-    let container = staging(m)?;
-    let noun = aggregate_noun(tcx, body.local_decls[container.local].ty)?;
-    let mut outer = container;
-    let mut seen = BTreeSet::from([outer.local]);
-    while let Some(next) = outer.moves.iter().find_map(|m| staging(m)) {
-        if !seen.insert(next.local) { break; }
-        outer = next;
-    }
-    Some((noun, !outer.moves.iter().any(|m| m.from.projection.is_empty())))
-}
-
-/// A fact effect the model does not place, and why.
-#[derive(Debug, Serialize)]
-pub(crate) struct Unplaced {
-    pub kind: EffectKind,
-    pub row: usize,
-    pub place: String,
-    pub reason: &'static str,
-}
-
-#[derive(Debug, Default, Serialize)]
-pub(crate) struct Coverage {
-    pub effects: usize,
-    pub placed: usize,
-    /// Effects the drawing never shows by design (unwind routes).
-    pub not_drawn: usize,
-    pub unplaced: Vec<Unplaced>,
 }
 
 /// M0's identity census of one body (exported to the contract report):
@@ -4937,11 +4042,6 @@ pub(crate) struct InventoryTransfer {
 #[derive(Debug)]
 pub(crate) struct BodyModel {
     pub(crate) place_words: BTreeMap<PlaceId, String>,
-    pub(crate) place_phrases: BTreeMap<PlaceId, place_wording::PlacePhrase>,
-    /// Static item names keyed by `DefId`.
-    pub(crate) static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String>,
-    /// Exact declaration bridge for repeated MIR lowerings of a binding.
-    pub(crate) endpoint_columns: BTreeMap<PlaceId, PlaceId>,
     /// Metadata for every call occurrence (and macro borrow site) in this body,
     /// keyed by MIR `Location`.
     pub(crate) calls: BTreeMap<Location, CallInfo>,
@@ -4957,7 +4057,6 @@ pub(crate) struct BodyModel {
     /// Task A: every fact effect's identity and edge, indexed by
     /// `EffectIx`.
     pub effect_ids: Vec<(EffectId, EdgeKind)>,
-    pub ends: Vec<EndOccurrence>,
     pub function: String,
     /// Every drop outcome, including hidden projections and unwind routes.
     pub drop_records: Vec<DropRecord>,
@@ -4967,20 +4066,6 @@ pub(crate) struct BodyModel {
     /// the same value (`Rc::clone`, `Rc::downgrade`), from its resolved
     /// callee (#373). Reference counts aren't modelled.
     pub rc_calls: BTreeMap<Location, crate::svg_generator::data::RcCall>,
-    /// D17: each written call's name for its result (`written_callee_at`),
-    /// by call occurrence (`bb3[4]`).
-    pub written_calls: BTreeMap<Location, String>,
-    /// lfN (D22): the written calls whose name there is a bare method,
-    /// because their receiver is a chain (`s.split('l').map`, named `map`):
-    /// an arrow title names their result "the value returned by map",
-    /// never the bare method as a source.
-    pub chained_methods: BTreeSet<Location>,
-    /// D46.4: each call's result type as a hand-off names it
-    /// (`result_type_name`), by call occurrence.
-    pub result_types: BTreeMap<Location, String>,
-    /// D31 (b): bindings that go out of scope at the end of each pass of a
-    /// loop (`Routes::pass_locals`).
-    pub pass_locals: BTreeSet<Local>,
     pub places: PlaceModels,
     /// The places keyed by MIR local and projection: one per binding,
     /// so same-name bindings stay apart. A field column is keyed by its
@@ -4990,122 +4075,13 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
-    /// geo6 (d): each arrow's drawn instances, one per distinct effect
-    /// (`arrow_instances`).
-    pub arrow_instances: Vec<ArrowInstance>,
-    /// Each arrow record's place in execution order (`ArrowInstance::exec`),
-    /// by its index in `arrow_records`.
-    pub record_exec: Vec<Option<(usize, usize)>>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
-    /// txfix3 item 4: the arms of loop tests whose path goes on after the
-    /// loop (`continuations`): `if n == 6 { …; break j; }`. Code written in
-    /// such an arm runs only on the pass that leaves the loop.
-    pub loop_exit_arms: BTreeSet<(BranchId, usize)>,
-    /// Bindings given a newly built aggregate, with its operands.
-    pub constructions: Vec<transfers::Construction>,
-    /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
-    pub transfer_inventory: Vec<InventoryTransfer>,
-    /// Each branch's fork and join rows, keyed as leg labels key branches
-    /// (`{:?}` of the branch's local id). The join row is the table's, or
-    /// where the branch's arms actually end when the table has none: a
-    /// loop's last row, or the exit row of the arm that goes on when its
-    /// siblings leave (`break`, `return`, `let … else`).
-    pub branch_rows: BTreeMap<BranchId, (Option<usize>, Option<usize>)>,
-    /// Each arm's own source rows, first to last (`Routes::arm_rows`), by
-    /// branch key and arm index.
-    pub arm_rows: BTreeMap<(BranchId, usize), (usize, usize)>,
-    /// Whether the body's MIR return type is `()`.
-    pub return_is_unit: bool,
-    pub return_is_ref: bool,
-    /// The caller sees this type after all return coercions/reborrows.
-    pub return_type: super::semantics::ValueType,
-    pub return_paths: Vec<edge_truth::ReturnPath>,
-    /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
-    pub temporaries: BTreeMap<usize, TempPlaceModel>,
-    /// Each compiler temporary's value type (no named fact column).
-    pub synthetic_types: BTreeMap<PlaceId, super::semantics::ValueType>,
-    /// Holders named without their enum variant, with their typed words
-    /// (`BodyFacts::payload_holders`).
-    pub payload_holders: BTreeMap<String, place_wording::PlacePhrase>,
-    /// A vector of shared references can extend a mutable loan without
-    /// providing a mutable reference to the element's referent.
-    pub shared_vectors: BTreeSet<rustc_middle::mir::Local>,
-    /// Each entry is a tuple of shared references. A loan carried
-    /// through an entry can still be exclusive at its origin.
-    pub shared_tuple_vectors: BTreeSet<rustc_middle::mir::Local>,
-    /// Vec of pairs of references with different access. The index
-    /// identifies the shared component, independently of any input loan.
-    pub mixed_pairs: BTreeMap<rustc_middle::mir::Local, usize>,
-    /// K2 (lfG1, D2): (loan, holder column) where the holder is a `&mut`
-    /// argument a call's signature ties the loan to but which receives no
-    /// reference (the call's summary stores nothing into it): the borrow
-    /// checker keeps the lender borrowed while the holder is in use, but
-    /// the holder never refers to it.
-    pub tied_only: BTreeSet<(usize, PlaceId)>,
     /// The places of columns that draw several locals, keyed by their MIR places, where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: PlaceModels,
-    /// The `for` loops' heads (`for_loop_heads`).
-    pub loop_heads: BTreeMap<BranchId, (usize, usize)>,
-    /// S8 (CR50): execution order and CFG dominance/reachability for this body.
-    pub exec_order: exec::ExecOrder,
-    /// MIR locations of each branch's fork switch and join, keyed by `BranchId`.
-    pub branch_forks: BTreeMap<BranchId, rustc_middle::mir::Location>,
-    pub branch_joins: BTreeMap<BranchId, rustc_middle::mir::Location>,
     /// M0: the identity census.
     pub identity: IdentityCensus,
-    /// Each destructuring `let` pattern's bindings, in pattern order
-    /// (`LetPattern`, a `StagedBinding`'s).
-    pub let_patterns: Vec<Vec<String>>,
-    pub binding_rows: BTreeMap<Local, usize>,
-    /// The bindings that share a display name (`same_name_bindings`).
-    pub same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
-}
-
-/// The bindings of a body that share their display name with another
-/// binding (a pattern binding named like the `let` it initializes, a
-/// variable of the same name in another scope), by that name, with where
-/// each is declared (line, column): a clause that names two of them tells
-/// them apart by it.
-pub(crate) fn same_name_bindings<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> BTreeMap<String, Vec<(Local, (usize, usize))>> {
-    let mut out: BTreeMap<String, Vec<(Local, (usize, usize))>> = BTreeMap::new();
-    for v in facts.vars.iter().filter(|v| v.capture.is_none()) {
-        let local = Local::from_usize(v.local);
-        let (row, col) = tcx.start_of(body.local_decls[local].source_info.span.source_callsite());
-        out.entry(crate::expr_visitor_utils::display_text(&v.name)).or_default().push((local, (row.0, col)));
-    }
-    out.retain(|_, bindings| { bindings.sort(); bindings.dedup(); bindings.len() > 1 });
-    out
-}
-
-/// Where a binding named `name` is declared, said so that it tells it
-/// apart from the others of that name (`same_name_bindings`): "on line 27",
-/// or "at L5:C23" beside one on the same line. Of `local`, or (`None`) of
-/// the one binding of the name that isn't among `not`.
-pub(crate) fn told_apart_at(same: &BTreeMap<String, Vec<(Local, (usize, usize))>>, name: &str, local: Option<Local>, not: &BTreeSet<Local>) -> Option<String> {
-    let bindings = same.get(&crate::expr_visitor_utils::display_text(name))?;
-    let (line, col) = match local {
-        Some(local) => bindings.iter().find(|(b, _)| *b == local).map(|(_, at)| *at),
-        None => match bindings.iter().filter(|(b, _)| !not.contains(b)).collect::<Vec<_>>().as_slice() {
-            [(_, at)] => Some(*at),
-            _ => None,
-        },
-    }?;
-    Some(if bindings.iter().filter(|(_, (l, _))| *l == line).count() == 1 { format!("on line {line}") } else { format!("at L{line}:C{col}") })
-}
-
-/// A column belonging to a MIR argument, either the whole or a field.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct ParamPart {
-    pub arg: String,
-    #[serde(skip)]
-    pub name: String,
-    #[serde(skip)]
-    pub place: PlaceId,
-    pub whole: bool,
-    /// Copy-ness of the whole argument, not the field's type.
-    pub copy: bool,
 }
 
 /// The MIR place of a typed projection (`PlaceId`), from the local's
@@ -5135,56 +4111,6 @@ fn static_loan(facts: &BodyFacts, loan: usize, depth: usize) -> bool {
     facts.loans.iter().find(|i| i.loan == loan).is_some_and(|info| info.is_constant()
         || depth < 8 && info.kind == FactBorrowKind::Shared && !info.made_through.is_empty()
         && info.made_through.iter().all(|&l| static_loan(facts, l, depth + 1)))
-}
-
-/// The call whose result the store at `at` puts in its place: the call
-/// itself, or the call whose destination a plain `_t = move _d` moves on
-/// (a `for` loop's `iter = into_iter(..)`).
-fn producing_call(body: &Body<'_>, at: rustc_middle::mir::Location) -> Option<rustc_middle::mir::Location> {
-    let data = &body[at.block];
-    if at.statement_index == data.statements.len() {
-        return matches!(data.terminator().kind, TerminatorKind::Call { .. }).then_some(at);
-    }
-    let StatementKind::Assign(assign) = &data.statements[at.statement_index].kind else { return None };
-    let Rvalue::Use(rustc_middle::mir::Operand::Move(moved) | rustc_middle::mir::Operand::Copy(moved)) = &assign.1 else { return None };
-    let moved = moved.as_local()?;
-    body.basic_blocks.iter_enumerated().find_map(|(block, data)| match &data.terminator().kind {
-        TerminatorKind::Call { destination, .. } if destination.as_local() == Some(moved) =>
-            Some(rustc_middle::mir::Location { block, statement_index: data.statements.len() }),
-        _ => None,
-    })
-}
-
-/// The statements that make the operands of the call at `call`: each
-/// operand temporary's stores, and the stores of the temporaries those
-/// build it from (`_6 = copy n; _5 = Range { start: 0, end: move _6 }`).
-fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Vec<rustc_middle::mir::Location> {
-    use rustc_middle::mir::Operand;
-    let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { return Vec::new() };
-    let temporary = |l: rustc_middle::mir::Local| !body.local_decls[l].is_user_variable();
-    let mut work: Vec<rustc_middle::mir::Local> = args.iter().filter_map(|a| a.node.place()?.as_local()).filter(|&l| temporary(l)).collect();
-    let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
-    while let Some(local) = work.pop() {
-        if !seen.insert(local) { continue; }
-        for (block, data) in body.basic_blocks.iter_enumerated() {
-            for (i, st) in data.statements.iter().enumerate() {
-                let StatementKind::Assign(a) = &st.kind else { continue };
-                if a.0.as_local() != Some(local) { continue; }
-                out.push(rustc_middle::mir::Location { block, statement_index: i });
-                let operands: Vec<&Operand<'_>> = match &a.1 {
-                    Rvalue::Use(op) => vec![op],
-                    Rvalue::Aggregate(_, ops) => ops.iter().collect(),
-                    _ => Vec::new(),
-                };
-                work.extend(operands.into_iter().filter_map(|op| op.place()?.as_local()).filter(|&l| temporary(l)));
-                // (A reborrow of a temporary reference, `_45 = &(*_46)`.)
-                if let Rvalue::Ref(_, _, place) = &a.1 {
-                    if temporary(place.local) { work.push(place.local); }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// Whether control gets from `a` to `b` within one pass of every loop: on
@@ -5263,13 +4189,6 @@ pub(crate) struct ReferenceTarget {
     /// the constant is stored in, named by the constant as written. It is
     /// no place the borrow checker lends: no loan keeps it borrowed.
     pub constant: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct StoredReference {
-    pub component: EndPlace,
-    pub targets: Vec<ReferenceTarget>,
-    pub optional: bool,
 }
 
 /// A reference's target as the student writes it: from a variable, or
@@ -5564,16 +4483,6 @@ fn effect_places<'tcx>(
     out
 }
 
-fn raw_names(ev: &Ev) -> String {
-    match &ev.fact {
-        Fact::Move { path, to, .. } | Fact::Copy { path, to, .. } => format!("{path}->{to}"),
-        Fact::Init { path, .. } | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => path.clone(),
-        Fact::Borrow { holder, lender, .. } | Fact::BorrowEnd { holder, lender, .. } => format!("{holder}<-{lender}"),
-        Fact::HoldEnd { holder, .. } | Fact::Repoint { holder, .. } => holder.clone(),
-        Fact::TempDrop { place, .. } => synthetic_name(place),
-    }
-}
-
 /// The source row where an arm begins: its `then` or `else` block (`} else
 /// {`), its match arm's pattern, its `let … else`'s `else`. A switch edge's
 /// effects (a loan that dies entering the arm) are drawn there, never on
@@ -5736,13 +4645,6 @@ pub(crate) fn hir_arm_count(tcx: TyCtxt<'_>, branch: rustc_hir::HirId) -> usize 
     }
 }
 
-/// The deepest drawn column containing `name` (`s.r` for `s.r`, `v` for
-/// `v[_]`).
-/// A temporary's source in a note: the `for` loop's iterator, which the
-/// facts spell `into_iter(v)`, is "the for loop over v" (D22: the call the
-/// desugaring makes is no name a student wrote).
-pub(crate) fn temporary_source_words(what: &str) -> String { temporary_source_phrase(what).to_plain() }
-
 pub(crate) fn temporary_source_phrase(what: &str) -> place_wording::PlacePhrase {
     use place_wording::PlacePhrase;
     match what.strip_prefix("into_iter(").and_then(|rest| rest.strip_suffix(')')) {
@@ -5870,8 +4772,6 @@ fn aggregate_noun_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>
         _ => None,
     }
 }
-
-fn aggregate_noun<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> { aggregate_noun_phrase(tcx, ty).map(|p| p.to_plain()) }
 
 /// Whether a MIR type carries any non-`'static` lifetime (a reference or a
 /// carrier holding one).
@@ -6426,22 +5326,6 @@ pub(super) fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_
     !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "std" | "core" | "alloc")
 }
 
-/// The MIR type of a compiler place by its typed projection: fields of
-/// tuples and structs, and derefs. `None` past any other step.
-pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> Option<rustc_middle::ty::Ty<'tcx>> {
-    let mut ty = tcx.erase_and_anonymize_regions(body.local_decls.get(place.local)?.ty);
-    for step in &place.projection {
-        ty = match (step, ty.kind()) {
-            (super::schema::EndProjection::Deref, _) => ty.builtin_deref(true)?,
-            (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Tuple(fields)) => *fields.get(*f)?,
-            (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Adt(def, args)) if def.is_struct() =>
-                crate::facts::type_parts::field_ty(tcx, body, def.non_enum_variant().fields.iter().nth(*f)?, args),
-            _ => return None,
-        };
-    }
-    Some(ty)
-}
-
 /// The model's name for a compiler place, by its MIR local alone: `%5`,
 /// `*%5`, `%5.0`. `%` is no identifier character, so no binding the
 /// program declares (`let _5 = …` is one) can share a compiler place's
@@ -6512,148 +5396,14 @@ impl BodyModel {
         })
     }
 
-    pub(crate) fn endpoint_column<'a>(&'a self, endpoint: &'a Endpoint) -> Option<&'a PlaceId> {
-        endpoint.place().map(|p| self.endpoint_columns.get(p).unwrap_or(p))
-    }
-
-    pub(crate) fn endpoint_column_deref(&self, endpoint: &Endpoint) -> Option<PlaceId> {
-        if let Some(p) = self.endpoint_column(endpoint) {
-            if self.column_places.contains(p) || matches!(endpoint, Endpoint::Temporary(_)) {
-                return Some(p.clone());
-            }
-        }
-        if let Some(base) = endpoint.deref_base() {
-            let resolved = self.endpoint_columns.get(&base).unwrap_or(&base);
-            return Some(resolved.clone());
-        }
-        self.endpoint_column(endpoint).cloned()
-    }
-
-    pub(crate) fn call_info(&self, endpoint: &Endpoint) -> Option<&CallInfo> {
-        endpoint.call_at().and_then(|at| self.calls.get(&at))
-    }
-
-    pub(crate) fn call_endpoint(&self, at: Location) -> Endpoint {
-        self.calls.get(&at).and_then(|c| (!c.is_macro).then_some(c.callee).flatten().map(|callee| Endpoint::Call(super::call_relationships::CallId { callee, at })))
-            .unwrap_or(Endpoint::CallSite(at))
-    }
-
-    pub(crate) fn endpoint_wording(&self, endpoint: &Endpoint) -> &str {
-        match endpoint {
-            Endpoint::Place(p) | Endpoint::Temporary(p) => self.place_wording(p).unwrap_or("the value"),
-            Endpoint::Call(c) => self.calls.get(&c.at).map(|c| c.name.as_str()).unwrap_or("the call"),
-            Endpoint::CallSite(at) | Endpoint::ClosureCall(at) => self.calls.get(at).map(|c| c.name.as_str()).unwrap_or("the call"),
-            Endpoint::Static(d) => self.static_words.get(d).map(String::as_str).unwrap_or("the static"),
-            Endpoint::Caller => "the caller",
-            Endpoint::Scrutinee(super::schema::ScrutineeKind::Match) => "the match",
-            Endpoint::Scrutinee(super::schema::ScrutineeKind::IfLet) => "the if let",
-            Endpoint::Scrutinee(super::schema::ScrutineeKind::WhileLet) => "the while let",
-            Endpoint::Holders(_) | Endpoint::Operand(_) => "the value",
-        }
-    }
-
     pub(crate) fn place_wording(&self, place: &PlaceId) -> Option<&str> {
         self.place_words.get(place).map(String::as_str)
-    }
-
-    pub(crate) fn place_phrase(&self, place: &PlaceId) -> Option<&place_wording::PlacePhrase> {
-        self.place_phrases.get(place)
     }
 
     /// Exact compiler-place lookup, independent of display spelling.
     pub(crate) fn place_for(&self, place: &PlaceId) -> Option<&PlaceModel> {
         self.places_by_local.get(std::slice::from_ref(place))
             .or_else(|| self.places.get(std::slice::from_ref(place)))
-    }
-
-    /// Resolve a projected operand to its deepest displayed ancestor.
-    pub(crate) fn column_id(&self, place: &PlaceId) -> Option<&PlaceId> {
-        self.column_places.iter().filter(|column| column.contains(place))
-            .max_by_key(|column| column.projection.len())
-    }
-
-    /// A transfer of an operand and its destination store can be
-    /// separate MIR instructions even for an ordinary single-row move.
-    /// Only defer the receiver when its actual store or binding is later.
-    pub(crate) fn later_store(&self, t: &transfers::Transfer) -> bool {
-        let Some(dest) = &t.proof.store else { return false };
-        self.pending_binding(dest, t.row) || t.proof.final_at.is_some_and(|at|
-            self.place_at(dest).is_some_and(|p| p.boundaries.iter().any(|b| b.at == Some(at) && b.row > t.row)))
-    }
-
-    pub(crate) fn pending_binding(&self, p: &PlaceId, row: usize) -> bool {
-        self.binding_rows.get(&p.local).is_some_and(|&finish| row < finish)
-    }
-
-    pub(crate) fn place_at(&self, place: &PlaceId) -> Option<&PlaceModel> {
-        self.place_for(place)
-    }
-
-    /// Where a MIR location runs among the effects of one row: its block's
-    /// reverse-postorder position, then its statement. Effects on one row
-    /// sort by this into the order they execute in.
-    pub(crate) fn exec_key(&self, at: rustc_middle::mir::Location) -> (usize, usize) {
-        self.exec_order.rpo_key(at)
-    }
-
-    /// Resolve a `ModelBoundary` to its MIR execution position, when it has one
-    /// (from its `point`, `at`, `sites`, or structural role such as `fn_entry` /
-    /// branch `fork` or `join`).
-    pub(crate) fn boundary_pos(&self, b: &ModelBoundary) -> Option<exec::ExecPos> {
-        if let Some(pt) = b.point { return Some(exec::ExecPos::from(pt)); }
-        if let Some(at) = b.at { return Some(exec::ExecPos::from(at)); }
-        if let Some(pt) = b.sites.iter().find_map(|&s| self.sites.resolved_point(s)) {
-            return Some(exec::ExecPos::from(pt));
-        }
-        if b.structure == "fn_entry" {
-            return Some(exec::ExecPos::entry());
-        }
-        if let Some(branch) = b.branch.as_ref() {
-            if b.structure == "join" {
-                if let Some(&loc) = self.branch_joins.get(branch) {
-                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
-                }
-            } else if b.structure == "fork" {
-                if let Some(&loc) = self.branch_forks.get(branch) {
-                    return Some(exec::ExecPos::from(SegmentPoint::Before(loc)));
-                }
-            }
-        }
-        if let Some(lp) = b.looped.as_ref() {
-            if let Some(head) = lp.head_at {
-                return Some(exec::ExecPos::from(SegmentPoint::Before(head)));
-            }
-        }
-        None
-    }
-
-    /// Resolve an `ArrowRecord` to its MIR execution position.
-    pub(crate) fn record_pos(&self, r: &ArrowRecord) -> Option<exec::ExecPos> {
-        r.at.or(r.result_store)
-            .or_else(|| r.effect.as_ref().map(|e| e.occurrence.at))
-            .map(exec::ExecPos::from)
-    }
-
-    /// Is this operand a strict part of the displayed column? Compare MIR
-    /// locals and projections, never spelling (`(*b).0` and `b.0` alias).
-    pub(crate) fn source_is_part(&self, record: &ArrowRecord, columns: &[PlaceId]) -> Option<bool> {
-        let source = record.source_place.as_ref()?;
-        if columns.is_empty() { return None; }
-        if columns.contains(source) { return Some(false); }
-        columns.iter().any(|p| p.local == source.local && source.projection.starts_with(&p.projection))
-            .then_some(true)
-    }
-
-    /// The MIR records behind a drawn arrow. A release is drawn once per
-    /// holder, lender and row (arrj1), so its records are every loan's
-    /// that ends there between the two; any other arrow's are its own.
-    pub(crate) fn records_of<'a>(&'a self, arrow: &'a Arrow) -> impl Iterator<Item = &'a ArrowRecord> + 'a {
-        let kind = release_kind(&self.arrow_records, &self.ends, arrow);
-        self.arrow_records.iter().filter(move |r| match (&r.arrow, arrow) {
-            (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
-                h1 == h2 && l1 == l2 && r1 == r2 && release_kind(&self.arrow_records, &self.ends, &r.arrow) == kind,
-            (a, b) => a == b,
-        })
     }
 
     pub(crate) fn column_place(&self, places: &[PlaceId], synthetic: Option<&PlaceId>)
@@ -6676,9 +5426,8 @@ impl BodyModel {
     pub(crate) fn build<'tcx>(
         tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
         table: &StateTable, function: FunctionStart, shared: &[(String, Vec<PlaceId>)],
-        binding_cache: &crate::expr_visitor_utils::BindingNameCache,
     ) -> Self {
-        build::build(tcx, body, bwf, facts, table, function, shared, binding_cache)
+        build::build(tcx, body, bwf, facts, table, function, shared)
     }
 
     #[expect(clippy::too_many_arguments, reason = "one call site per column kind; the inputs are the body's shared indexes")]
@@ -6716,16 +5465,14 @@ impl BodyModel {
         let all_continuations = continuations;
         let own: Vec<SourceArm> = continuations.iter().copied().filter(|arm| !routes.continuation_spans.iter()
             .any(|(a, left, branch)| a == arm && declared_in(*left) && !declared_in(*branch))).collect();
-        let left_arms = continuations.iter().filter(|arm| !own.contains(arm)).map(|arm| (branch_key(arm.branch), arm.index)).collect();
         let continuations = &own[..];
-        let mut model = place::build_place(place::PlaceInput {
+        let model = place::build_place(place::PlaceInput {
             name, column, locals, samples, by_sample, ctx, fork_rows, extra, terminals, table, function,
             joins_at, continuations, all_continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
             end_rows, nesting, returning_arms, regions, dominates, after_join, dead_points,
             exit_storage_ends, exit_paths, inherited_ends, arm_ends, arm_jumps, let_bindings,
             reinit_fields, routes, emptied,
         }, arena);
-        model.left_arms = left_arms;
         model
     }
 }
@@ -6751,7 +5498,6 @@ mod tests {
                 let mut projected = false;
                 let mut through_slot = false;
                 let mut checked = 0;
-                let mut aliases = 0;
                 for facts in &mut krate.bodies {
                     let bwf = crate::portable::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
                     let endpoints = |facts: &BodyFacts| facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -6761,8 +5507,6 @@ mod tests {
                         Some((loan, ev.occurrence, lender))
                     }).collect::<Vec<_>>();
                     let before = endpoints(facts);
-                    let columns = endpoint_columns(tcx, &bwf.body, facts, &binding_cache);
-                    aliases += columns.len();
                     for (_, _, lender) in &before {
                         match lender {
                             Lender::Column(Endpoint::Place(p)) => projected |= !p.projection.is_empty(),
@@ -6779,14 +5523,11 @@ mod tests {
                             locals: facts.bindings.locals.keys().map(|&local| (local, label.to_owned())).collect(),
                             declarations: facts.bindings.declarations.clone(), columns: facts.bindings.columns.clone(),
                         });
-                        assert_eq!(endpoint_columns(tcx, &bwf.body, facts, &binding_cache), columns);
                         assert_eq!(endpoints(facts), before, "release endpoints changed with wording in {}", facts.func);
                     }
                     checked += before.len();
                 }
-                if self.guard {
-                    assert!(aliases > 0, "fixture must exercise repeated MIR lowerings of one binding");
-                } else {
+                if !self.guard {
                     assert!(checked >= 3, "fixture must exercise several releases");
                     assert!(projected && through_slot, "fixture must exercise field lenders and a dereference through a field");
                 }
@@ -7119,26 +5860,6 @@ mod tests {
         assert!(!head[&BranchId(7)].forks);
     }
 
-    #[test]
-    fn a_dividing_branch_owns_its_rows() {
-        let own = perm(Init::Own, false, None);
-        let legs = BTreeMap::from([
-            (Leg::default(), vec![Interval { from: 1, to: 9, state: own.clone() }]),
-            (Leg(vec![(BranchId(7), 0)]), vec![Interval { from: 3, to: 5, state: own.clone() }]),
-        ]);
-        let branch = |forks| PlaceBranch { forks, why: "", base_why: "", parent: Leg::default(), fork: Some(3), join: Some(6), split: Some(3), deferred: false, arms: Vec::new(), join_cell: None,
-            compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false };
-        let spans = |forks| cover_spans(&legs, &BTreeMap::from([(BranchId(7), branch(forks))]), &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
-            .into_iter().map(|c| (c.leg, c.from, c.to)).collect::<Vec<_>>();
-        assert_eq!(spans(true), vec![(Leg::default(), 1, 3), (Leg::default(), 6, 9), (Leg(vec![(BranchId(7), 0)]), 3, 5)]);
-        assert_eq!(spans(false), vec![(Leg::default(), 1, 9), (Leg(vec![(BranchId(7), 0)]), 3, 5)]);
-        // An unobserved range is never covered.
-        let gaps = BTreeMap::from([(Leg::default(), vec![(4, 7)])]);
-        let cut: Vec<_> = cover_spans(&legs, &BTreeMap::new(), &gaps, &BTreeMap::new(), &BTreeMap::new()).into_iter()
-            .filter(|c| c.leg.is_empty()).map(|c| (c.from, c.to)).collect();
-        assert_eq!(cut, vec![(1, 4), (7, 9)]);
-    }
-
     fn dividing_branch(fork: usize, join: Option<usize>, arms: Vec<PlaceArm>) -> PlaceBranch {
         PlaceBranch { forks: true, why: "", base_why: "", parent: Leg::default(), fork: Some(fork), join, split: Some(fork), deferred: false, arms, join_cell: None,
             compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell: None, live_arm: None, loop_test: false }
@@ -7265,15 +5986,6 @@ mod tests {
         let mut points = vec![(1, Some(Init::Own)), (2, None), (3, Some(Init::Own))];
         fill_unobserved(&mut points, |s| *s == Init::Own, &[2]);
         assert_eq!(points[1], (2, None));
-    }
-
-    #[test]
-    fn a_gap_inside_a_place_is_unobserved() {
-        let value = |s: &char| *s != 'm';
-        assert_eq!(unobserved(&[(1, Some('a')), (2, None), (4, Some('a'))], value), vec![(2, 4)]);
-        // Before the first value, or after the value is gone: no gap.
-        assert_eq!(unobserved(&[(1, None), (2, Some('a'))], value), vec![]);
-        assert_eq!(unobserved(&[(1, Some('a')), (2, Some('m')), (3, None), (4, Some('a'))], value), vec![]);
     }
 
     #[test]

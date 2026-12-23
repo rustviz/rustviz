@@ -4,7 +4,7 @@ use super::*;
 impl<'a, 'tcx> Walk<'a, 'tcx> {
     // Interpret just straight-line stores between reference arguments.
     // Every assignment, and the sole terminator, must be understood.
-    pub(super) fn simple_store(&mut self, id: DefId, at: Location, args: &[Origin], drop: bool) -> Option<()> {
+    pub(super) fn simple_store(&mut self, id: DefId, args: &[Origin]) -> Option<()> {
         if !id.is_local()
             || !matches!(self.tcx.def_kind(id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn)
             || !crate::portable::has_body(self.tcx, id.expect_local())
@@ -64,8 +64,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             }
         }
         let (slot, value) = write?;
-        let how = if drop { Change::Destructor } else { Change::Call() };
-        self.put(at, slot, value, how);
+        self.put(slot, value);
         Some(())
     }
 
@@ -80,13 +79,13 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             let (left, right) = (first.slot()?, values.get(1)?.slot()?);
             let l = self.get(&left).clone();
             let r = self.get(&right).clone();
-            self.put(at, left, r, Change::Swap);
-            self.put(at, right, l, Change::Swap);
+            self.put(left, r);
+            self.put(right, l);
             return Some(Origin::Unknown);
         }
         if id.is_local() {
             if tcx.trait_of_assoc(id).is_none() && args.len() == 2 && args[0].node.ty(body, tcx).is_mutable_ptr() {
-                self.simple_store(id, at, &values, false)?;
+                self.simple_store(id, &values)?;
                 return Some(Origin::Unknown);
             }
             return None;
@@ -110,7 +109,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         if inherent && receiver.is_some_and(|v| string(tcx, v)) {
             let slot = first.slot()?;
             if name.as_str() == "push" && slot.1.is_empty() {
-                self.result.pushes.insert(at, slot.0);
                 self.memory.remove(&slot.0);
                 return Some(Origin::Unknown);
             }

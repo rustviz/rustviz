@@ -50,10 +50,6 @@ pub(crate) struct LoanFlow {
 }
 impl LoanFlow {
   pub(crate) fn loans_in_scope_at(&self, at: Point) -> &[BorrowIndex] { self.loan_live_at.get(&at).map_or(&[], |l| l) }
-  /// Polonius's error: a use that conflicts with a loan while it is live.
-  pub(crate) fn refuses(&self, input: &PoloniusInput, at: Point, loan: BorrowIndex) -> bool {
-    self.loans_in_scope_at(at).contains(&loan) && input.loan_invalidated_at.contains(&(at, loan))
-  }
 }
 
 /// Rows of (key, value) pairs, the values of a key together.
@@ -160,17 +156,6 @@ pub(crate) fn once(input: &mut PoloniusInput) {
   rest.extend(all.into_iter().map(|(a, b)| (a, b, EVERYWHERE)));
   rest.shrink_to_fit();
   input.subset_base = rest;
-}
-
-/// The input as rustc wrote it, for its own engine.
-pub(crate) fn in_full(input: &PoloniusInput) -> PoloniusInput {
-  let n = points(input);
-  let mut full = input.clone();
-  full.subset_base = input.subset_base.iter().flat_map(|&(a, b, at)| {
-    let (first, end) = if at == EVERYWHERE { (0, n) } else { (at.index(), at.index() + 1) };
-    (first..end).map(move |p| (a, b, Point::from_usize(p)))
-  }).collect();
-  full
 }
 
 /// How many points the function has. (Each is on an edge: an instruction has
@@ -440,6 +425,17 @@ impl Initialized {
 mod tests {
   use super::*;
   use polonius_engine::{Algorithm, Output};
+
+  /// The input as rustc wrote it, for its own engine.
+  pub(crate) fn in_full(input: &PoloniusInput) -> PoloniusInput {
+    let n = points(input);
+    let mut full = input.clone();
+    full.subset_base = input.subset_base.iter().flat_map(|&(a, b, at)| {
+      let (first, end) = if at == EVERYWHERE { (0, n) } else { (at.index(), at.index() + 1) };
+      (first..end).map(move |p| (a, b, Point::from_usize(p)))
+    }).collect();
+    full
+  }
 
   /// The same answers as the engine's.
   pub(crate) fn compare(input: &PoloniusInput) {

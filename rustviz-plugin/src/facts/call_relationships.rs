@@ -87,8 +87,6 @@ pub(crate) struct CapturePlace {
 }
 
 impl CapturePlace {
-    /// The enclosing body's local the captured place starts at.
-    pub(crate) fn local(&self) -> rustc_middle::mir::Local { rustc_middle::mir::Local::from_usize(self.local) }
 }
 
 #[derive(Serialize)]
@@ -180,20 +178,10 @@ pub(crate) struct CallRelationship {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub return_payloads: Vec<ReturnPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub enum_holds_reference: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub return_lender: Option<super::EndPlace>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub holders: Option<super::CallHolders>,
     pub capture_fates: Vec<BTreeSet<CaptureFate>>,
-    #[serde(skip)]
-    pub borrowed_captures: BTreeSet<usize>,
-    #[serde(skip)]
-    pub retained_captures: std::collections::HashSet<DefId>,
-    #[serde(skip)]
-    pub receiver_loans: BTreeSet<usize>,
-    #[serde(skip)]
-    pub receiver_borrow_ends: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -205,10 +193,6 @@ pub(crate) struct CallRelationships {
 impl CallRelationships {
     pub fn call(&self, at: Location) -> Option<&CallRelationship> {
         self.calls.binary_search_by_key(&at, |call| call.location).ok().map(|i| &self.calls[i])
-    }
-
-    pub fn captures(&self, closure: DefId, field: usize) -> impl Iterator<Item = &Capture> {
-        self.captures.iter().filter(move |c| c.closure == closure && c.field == field)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -313,7 +297,7 @@ pub(super) fn collect<'tcx>(
             .or_else(|| callee.filter(|def| tcx.trait_of_assoc(*def).is_none()))
             .and_then(DefId::as_local)
             .filter(|id| tcx.hir_maybe_body_owned_by(*id).is_some());
-        let (mut return_sources, mut return_payloads, (capture_fates, borrowed_captures)) = local
+        let (mut return_sources, mut return_payloads, (capture_fates, _)) = local
             .map(|id| {
                 summaries
                     .entry((id, kind == CallKind::FnOnce))
@@ -337,13 +321,6 @@ pub(super) fn collect<'tcx>(
                 index: 0, projection: Vec::new(), string_contents: true, within: false,
             }]));
         }
-        let enum_holds_reference = (!return_payloads.is_empty()).then(|| {
-            let result_ty = destination.ty(&body.local_decls, tcx).ty;
-            let variants_with_reference: BTreeSet<_> = return_payloads.iter()
-                .filter_map(|payload| payload.projection.first()).collect();
-            result_ty.ty_adt_def().is_some_and(|adt| variants_with_reference.len() == adt.variants().len())
-                || return_payloads.iter().any(|payload| payload.always_present())
-        });
         let location = body.terminator_loc(bb);
         let lender = |sources: &BTreeSet<ReturnSource>, result: Place<'tcx>| {
             let mut present = sources.iter().filter(|source| **source != ReturnSource::Absent);
@@ -394,14 +371,9 @@ pub(super) fn collect<'tcx>(
             callee: callee.map(|id| tcx.def_path_str(id)),
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },
-            enum_holds_reference: target.and(enum_holds_reference),
             return_lender: target.and(return_lender),
             holders: None,
             capture_fates,
-            borrowed_captures,
-            retained_captures: Default::default(),
-            receiver_loans: BTreeSet::new(),
-            receiver_borrow_ends: false,
         });
     }
     facts
@@ -775,23 +747,6 @@ fn return_sources<'tcx>(
         }
     }
     (!sources.is_empty()).then_some(sources)
-}
-
-/// Parameter identities for the return on this source edge. The caller
-/// uses this to explain lifetime constraints on the *other* parameters.
-pub(crate) fn return_arguments<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    span: Option<rustc_span::Span>,
-) -> Option<BTreeSet<Option<rustc_middle::mir::Local>>> {
-    return_sources(tcx, body, &normal_blocks(body), span, Place::from(RETURN_PLACE))?
-        .into_iter()
-        .map(|source| match source {
-            ReturnSource::Input { index, .. } => body.args_iter().nth(index).map(Some),
-            ReturnSource::Constant => Some(None),
-            _ => None,
-        })
-        .collect()
 }
 
 #[derive(Default)]

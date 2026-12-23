@@ -18,7 +18,6 @@
 pub type Pt = (f64, f64);
 pub type Piece = (Pt, Pt);
 
-
 pub fn dist(a: Pt, b: Pt) -> f64 {
     (b.0 - a.0).hypot(b.1 - a.1)
 }
@@ -42,13 +41,10 @@ pub struct Arc {
 }
 
 impl Arc {
-    /// A level half-circle of radius `r` over `center`, drawn left to
-    /// right when `right`.
-    pub fn half_circle(center: Pt, up: bool, right: bool) -> Self {
-        let (x, y) = center;
+    /// A level half-circle over `center`.
+    pub fn half_circle(center: Pt, up: bool) -> Self {
         Arc { center, up,
         }
     }
-
 }
 

@@ -47,20 +47,6 @@ pub enum ResourceAccessPoint {
     Struct(Struct),
 }
 
-/// Whether a type can be mutated through a shared reference: it
-/// contains an `UnsafeCell` (`Cell`, `RefCell`, `Mutex`, atomics, ...)
-/// inline or behind a pointer it owns or borrows. `Unknown` when part
-/// of it is opaque (`dyn Trait`, a type parameter, `impl Trait`): such
-/// a part could hold a cell, or not, so neither "it has interior
-/// mutability" nor "it is read-only" may be said (#706).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug, Default)]
-pub enum InteriorMut {
-    #[default]
-    No,
-    Yes,
-    Unknown,
-}
-
 // when something is not a reference
 // A column has one identity even when a later declaration on it has a
 // different type or different elements left at its scope exit.
@@ -77,7 +63,6 @@ pub struct Owner {
     /// Field column tied to the reference through which
     /// it is accessed. It never inherits owner state or drop events.
     pub borrowed_via: Option<u64>,
-    pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,                     // let a = 42; vs let mut a = 42;
@@ -86,23 +71,6 @@ pub struct Owner {
     /// going out of scope reclaims storage but doesn't run any
     /// drop glue; we surface that distinction visually.
     pub is_copy: bool,
-    /// True iff this owner's type is not Copy but has nothing to drop
-    /// (`ExprVisitor::ty_is_plain`): tooltips say "value", not
-    /// "resource" (#484).
-    pub is_plain_value: bool,
-    /// Drop glue can run even though a value like None owns no resource.
-    /// This changes the noun only. Keep the actual drop and move semantics.
-    pub conditional_payload: bool,
-    /// Whether this owner's type can be mutated through a shared
-    /// reference (`Cell`, `RefCell`, `Mutex`, `Rc<RefCell<T>>`, ...);
-    /// see `ExprVisitor::ty_has_interior_mut`. An immutable borrow of
-    /// such an owner doesn't make it read-only.
-    pub interior_mut: InteriorMut,
-    /// True iff this owner binds a closure literal (`let f = || ...`
-    /// or `let f = move || ...`). Routes capture-related events
-    /// (Move/StaticBorrow/MutableBorrow into `f`) and `f`'s scope-end
-    /// to closure-flavoured tooltip text.
-    pub is_closure: bool,
     /// True iff this column is a `static` item the function uses (#690):
     /// it exists before the function runs and is never dropped.
     pub is_static: bool,
@@ -115,26 +83,6 @@ pub struct Owner {
 pub enum RcKind { Rc, Arc, RcWeak, ArcWeak }
 
 impl RcKind {
-    pub fn is_weak(self) -> bool { matches!(self, RcKind::RcWeak | RcKind::ArcWeak) }
-    /// The strong pointer's name: `Rc` or `Arc` (also for their Weaks'
-    /// `upgrade` / `downgrade` counterparts).
-    pub fn strong_name(self) -> &'static str {
-        match self { RcKind::Rc | RcKind::RcWeak => "Rc", RcKind::Arc | RcKind::ArcWeak => "Arc" }
-    }
-}
-
-/// What a drop claims about counts: the dropped place is itself an
-/// `Rc` / `Arc` / `Weak`, or a struct all of whose droppable fields are.
-#[derive(Clone, Copy, Hash, PartialEq, Eq, Debug)]
-pub enum RcDrop {
-    Own(RcKind),
-    Fields(RcKind),
-    /// The type wraps `Rc`s / `Arc`s / `Weak`s of one kind in std
-    /// containers (`Option`, `Box`, tuples, `Vec`, ...) and owns nothing
-    /// else that needs drop. `many`: more than one handle (or a
-    /// collection of them); `buffer`: a `Vec` / `HashMap` / ... that also
-    /// frees its own allocation.
-    Inside { kind: RcKind, many: bool, buffer: bool },
 }
 
 /// A call that makes another owner of the same shared value, recognised
@@ -154,7 +102,6 @@ impl Hash for Struct {
 
 #[derive(Clone, Debug)]
 pub struct Struct {
-    pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
     pub owner: u64,
@@ -163,33 +110,11 @@ pub struct Struct {
     /// Copy-ness of this struct (or member's type). Same role as
     /// Owner::is_copy.
     pub is_copy: bool,
-    /// Same as Owner::is_plain_value.
-    pub is_plain_value: bool,
-    /// Drop glue can run even though a value like None owns no resource.
-    /// This changes the noun only. Keep the actual drop and move semantics.
-    pub conditional_payload: bool,
-    /// Same as Owner::interior_mut.
-    pub interior_mut: InteriorMut,
 }
-
-/// Several sibling declarations can share a drawn column. Keep the MIR
-/// identity on the event without changing that column's equality or hash.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RefBinding {
-    /// The enclosing MIR local of a pictured reference field. Its storage
-    /// ends with that local; the loan it holds still uses its own identity.
-    pub scope_owner: Option<rustc_middle::mir::Local>,
-    pub local: Option<rustc_middle::mir::Local>,
-}
-
-impl PartialEq for RefBinding { fn eq(&self, _: &Self) -> bool { true } }
-impl Eq for RefBinding {}
-impl Hash for RefBinding { fn hash<H: Hasher>(&self, _: &mut H) {} }
 
 // a reference of type &mut T
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct MutRef {         // let (mut) r1 = &mut a;
-    pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
@@ -205,18 +130,9 @@ pub struct MutRef {         // let (mut) r1 = &mut a;
 }
 
 // a reference of type & T
-// Equality groups presentation columns; compiler places travel independently.
-impl PartialEq for MutRef {
-    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of) }
-}
-impl Eq for MutRef {}
-impl Hash for MutRef {
-    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of).hash(state); }
-}
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct StaticRef {                // let (mut) r1 = & a;
-    pub binding: RefBinding,
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
@@ -228,46 +144,20 @@ pub struct StaticRef {                // let (mut) r1 = & a;
     pub member_of: Option<u64>,
 }
 
-// Equality groups presentation columns; compiler places travel independently.
-impl PartialEq for StaticRef {
-    fn eq(&self, other: &Self) -> bool { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of) == (&other.binding, &other.name, &other.hash, &other.is_mut, &other.pointee_copy, &other.member_of) }
-}
-impl Eq for StaticRef {}
-impl Hash for StaticRef {
-    fn hash<H: Hasher>(&self, state: &mut H) { (&self.binding, &self.name, &self.hash, &self.is_mut, &self.pointee_copy, &self.member_of).hash(state); }
-}
-
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct Function {
-    pub(crate) call_kind: Option<crate::facts::semantics::CallKind>,
     /// This endpoint comes from an actual call terminator.
     pub mir_result: bool,
     pub mir_constructor: bool,
     pub(crate) operator: bool,
     /// The call borrows its callable receiver. The flag is its mutability.
     pub(crate) call_receiver: Option<bool>,
-    pub(crate) receiver_has_empty_args: bool,
     pub(crate) inline_closure: bool,
-    pub callable_result: bool,
-    pub(crate) result_path: Vec<crate::facts::value_flow::ReturnPart>,
-    pub(crate) result_is_resource: bool,
-    pub(crate) result_try: Option<TryMove>,
     pub name: String,
     pub hash: u64,
     /// Set only on the copy a call's result event carries, when the
     /// resolved callee clones an `Rc` / `Arc` or downgrades one.
     pub rc_call: Option<RcCall>,
-    /// Set only on the copy a call's result event carries, when the call
-    /// is the operand of an `as` cast to another type (`v.len() as i32`):
-    /// the value the variable gets is the call's result, converted to
-    /// this type.
-    pub cast_to: Option<String>,
-    /// Set only on the copy a call's result event carries, when the
-    /// variable gets a value from INSIDE what the call returns: `Some(m)
-    /// = n.checked_mul(2)` or `parse()?`. "Option" / "Result" (a pattern
-    /// on the return value), "Ok" / "Some" (`?`), or "" when the
-    /// wrapper is not Option / Result.
-    pub inside: Option<String>,
     /// D17 (flagged mode only): the call's callee as the source writes it
     /// (`String::from`, `s.clone`), set on the copy a call's result event
     /// carries. A clause naming the result says "returned by" it, without
@@ -277,9 +167,6 @@ pub struct Function {
     /// where this call is an operator's, in words with the expression in
     /// backticks (`the comparison `a == b``), set on the callee a borrow goes to.
     pub(crate) operator_phrase: Option<String>,
-    /// lfN (D22): the call is a method whose written receiver is a chain,
-    /// so `written` is the bare method (`map`).
-    pub(crate) chained_method: bool,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints
@@ -313,35 +200,11 @@ impl ResourceTy {
         }
     }
 
-    pub fn is_ref(&self) -> bool {
-        matches!(self, ResourceTy::Value(r) if r.is_ref())
-    }
-
-    pub fn is_closure(&self) -> bool {
-        matches!(self, ResourceTy::Value(r) if r.is_closure())
-    }
-
     pub fn extract_rap(&self) -> Option<&ResourceAccessPoint> {
         match self {
             ResourceTy::Anonymous | ResourceTy::Caller => None,
             ResourceTy::Value(r) => Some(r)
         }
-    }
-
-    pub(crate) fn callable_result(&self) -> Option<&Function> {
-        match self {
-            ResourceTy::Value(ResourceAccessPoint::Function(f)) if f.callable_result => Some(f),
-            _ => None,
-        }
-    }
-
-    pub fn is_same_underlying(&self, other: &ResourceTy) -> bool{
-      match (self.extract_rap(), other.extract_rap()) {
-        (Some(r), Some(o)) => {
-          r.hash() == o.hash()
-        }
-        _ => false
-      }
     }
 }
 
@@ -371,127 +234,20 @@ pub fn parameter_label(n: usize) -> String {
     format!("(parameter {n})")
 }
 
-/// bkfix3: what a call that takes a shared borrow of a value with interior
-/// mutability (`Cell`, `RefCell`, `Mutex`, atomics, ...) can do to that
-/// value's contents, decided from the callee (`semantics::interior_access`).
-/// Ordered so that combining the records of one arrow keeps the strongest:
-/// a `RefCell::borrow_mut` anywhere in it keeps its runtime-check wording.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum InteriorAccess {
-    /// The callee only reads the contents (`Cell::get`, `Rc::clone`,
-    /// `Vec::len` on a `Vec<Cell<_>>`): standard-library code that isn't
-    /// one of the interior-mutability types' changing methods.
-    ReadOnly,
-    /// `RefCell::borrow`: a read-only `Ref`, checked at run time.
-    RefCellBorrow,
-    /// The callee may change the contents (`Cell::set`, `Mutex::lock`, a
-    /// function of the student's), or it isn't known.
-    MayChange,
-    /// `RefCell::borrow_mut`: exclusive access checked at run time.
-    RefCellBorrowMut,
-}
-
 /// A model-driven arrow passed from `single::model_arrow_events` directly to
 /// `timeline_panel::render_given_arrows`, decoupled from the 2.x walk's
 /// `ExternalEvent`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GivenArrow {
-    InitParam {
-        param: ResourceAccessPoint,
-        id: usize,
-    },
-    Copy {
-        from: ResourceTy,
-        to: ResourceTy,
-        is_partial: bool,
-        into_closure: bool,
-        closure_value: bool,
-        into_ctor: Option<String>,
-        break_alt: Option<BreakAlt>,
-        id: usize,
-    },
-    Move {
-        carried_with: Option<(String, String)>,
-        from: ResourceTy,
-        to: ResourceTy,
-        is_partial: bool,
-        into_closure: bool,
-        loop_head: LoopHead,
-        via_try: Option<TryMove>,
-        break_alt: Option<BreakAlt>,
-        closure_value: bool,
-        id: usize,
-    },
-    StaticBorrow {
-        from: ResourceTy,
-        to: ResourceTy,
-        is_partial: bool,
-        is_reborrow: bool,
-        break_alt: Option<BreakAlt>,
-        via: Option<BorrowVia>,
-        id: usize,
-    },
-    MutableBorrow {
-        from: ResourceTy,
-        to: ResourceTy,
-        is_partial: bool,
-        is_reborrow: bool,
-        break_alt: Option<BreakAlt>,
-        via: Option<BorrowVia>,
-        id: usize,
-    },
-    PassByStaticReference {
-        from: ResourceTy,
-        to: ResourceTy,
-        implicit: ImplicitRef,
-        /// What the callee can do to the contents of a value with interior
-        /// mutability it borrows (bkfix3; `InteriorAccess`).
-        interior: InteriorAccess,
-        pointee_interior_mut: bool,
-        stored_in: StoredIn,
-        break_alt: Option<BreakAlt>,
-        of_ref_var: bool,
-        deep: Option<DeepPlace>,
-        /// sp1 A3: the part of the column's value the operand borrows
-        /// (`an element of slots`), already styled, when it is a strict
-        /// part with no column of its own: the generic title names it.
-        part: Option<String>,
-        id: usize,
-    },
-    PassByMutableReference {
-        manually_takes: bool,
-        from: ResourceTy,
-        to: ResourceTy,
-        is_reborrow: bool,
-        ends_at_call: bool,
-        repointed_reborrow: bool,
-        /// r57k3 B4: a two-phase reborrow whose arguments run code while
-        /// it is only reserved (`LoanInfo::reserved_uses`): the reference
-        /// can still be read until the call starts.
-        reserved: bool,
-        implicit: ImplicitRef,
-        stored_in: StoredIn,
-        break_alt: Option<BreakAlt>,
-        of_ref_var: bool,
-        deep: Option<DeepPlace>,
-        /// sp1 A3: the part of the column's value the operand borrows
-        /// (`an element of slots`), already styled, when it is a strict
-        /// part with no column of its own: the generic title names it.
-        part: Option<String>,
-        id: usize,
-    },
-    StaticDie {
-        from: ResourceTy,
-        to: ResourceTy,
-        of_ref_var: bool,
-        id: usize,
-    },
-    MutableDie {
-        from: ResourceTy,
-        to: ResourceTy,
-        of_ref_var: bool,
-        id: usize,
-    },
+    InitParam { param: ResourceAccessPoint, id: usize },
+    Copy { from: ResourceTy, to: ResourceTy, id: usize },
+    Move { from: ResourceTy, to: ResourceTy, id: usize },
+    StaticBorrow { from: ResourceTy, to: ResourceTy, id: usize },
+    MutableBorrow { from: ResourceTy, to: ResourceTy, id: usize },
+    PassByStaticReference { from: ResourceTy, to: ResourceTy, id: usize },
+    PassByMutableReference { from: ResourceTy, to: ResourceTy, id: usize },
+    StaticDie { from: ResourceTy, to: ResourceTy, id: usize },
+    MutableDie { from: ResourceTy, to: ResourceTy, id: usize },
 }
 
 impl GivenArrow {
@@ -522,7 +278,6 @@ impl GivenArrow {
             Self::InitParam { .. } => (&ResourceTy::Anonymous, &ResourceTy::Anonymous),
         }
     }
-
 }
 
 /// Is `evs` a line of arrows that all run between a `(parameter)` column
@@ -533,50 +288,6 @@ impl GivenArrow {
 /// the borrows (not the returns) run half a row below the line's row,
 /// clear of the arrow bringing the caller's value into the column (#747).
 impl ResourceAccessPoint {
-    pub(crate) fn ref_local(&self) -> Option<rustc_middle::mir::Local> {
-        match self {
-            Self::StaticRef(r) => r.binding.local,
-            Self::MutRef(r) => r.binding.local,
-            _ => None,
-        }
-    }
-
-    pub(crate) fn owner_local(&self) -> Option<rustc_middle::mir::Local> {
-        match self {
-            Self::Owner(o) => o.local,
-            Self::Struct(s) => s.local,
-            _ => None,
-        }
-    }
-
-    /// The local whose storage this column represents. Temporary columns
-    /// can hold the local for a residual operand without being that binding.
-    pub(crate) fn scope_local(&self) -> Option<rustc_middle::mir::Local> {
-        if self.is_temporary() || self.is_static() { return None; }
-        match self {
-            Self::StaticRef(r) => r.binding.scope_owner.or(r.binding.local),
-            Self::MutRef(r) => r.binding.scope_owner.or(r.binding.local),
-            _ => self.owner_local(),
-        }
-    }
-
-    /// A copy of this function RAP marked as a call that clones or
-    /// downgrades an `Rc` / `Arc`.
-    pub fn with_rc_call(&self, call: RcCall) -> ResourceAccessPoint {
-        let mut rap = self.clone();
-        if let ResourceAccessPoint::Function(f) = &mut rap {
-            f.rc_call = Some(call);
-        }
-        rap
-    }
-
-    /// True iff this RAP is a lifetime-extended temporary (see
-    /// `temporary_label`), not a variable.
-    pub fn is_temporary(&self) -> bool {
-        let n = self.name();
-        n == "(temporary)" || (n.starts_with("(temporary ") && n.ends_with(')'))
-    }
-
     // get the attribute hash
     pub fn hash(&self) -> &u64 {
         match self {
@@ -632,72 +343,9 @@ impl ResourceAccessPoint {
         }
     }
 
-    pub fn is_mutref(&self) -> bool {
-        match self {
-            ResourceAccessPoint::MutRef(_) => true,
-            _ => false
-        }
-    }
-
-    /// True iff this RAP is the binding of a closure literal — used
-    /// by the tooltip layer to swap in capture-flavoured wording for
-    /// events that flow into or out of a closure.
-    pub fn is_closure(&self) -> bool {
-        matches!(self, ResourceAccessPoint::Owner(Owner { is_closure: true, .. }))
-    }
-
     /// True iff this RAP is a `static` item's column (`Owner::is_static`).
     pub fn is_static(&self) -> bool {
         matches!(self, ResourceAccessPoint::Owner(Owner { is_static: true, .. }))
-    }
-
-    /// True iff this RAP is an owner of a Copy type (i32 etc.). The
-    /// "ownership" framing in tooltip text doesn't fit primitives —
-    /// they're values, not heap resources — so this lets the tooltip
-    /// dispatcher pick non-ownership wording where appropriate.
-    pub fn has_interior_mut(&self) -> bool {
-        self.interior_mut() == InteriorMut::Yes
-    }
-
-    fn interior_mut(&self) -> InteriorMut {
-        match self {
-            ResourceAccessPoint::Owner(Owner { interior_mut, .. })
-            | ResourceAccessPoint::Struct(Struct { interior_mut, .. }) => *interior_mut,
-            _ => InteriorMut::No,
-        }
-    }
-
-    /// True iff this is a reference whose referent type is Copy
-    /// (`&i32`, `&mut bool`): what it points to is a "value" (#312).
-    pub fn points_to_copy(&self) -> bool {
-        matches!(self, ResourceAccessPoint::MutRef(MutRef { pointee_copy: true, .. })
-                     | ResourceAccessPoint::StaticRef(StaticRef { pointee_copy: true, .. }))
-    }
-
-    /// True iff this is an owner (or struct / field) whose type isn't
-    /// Copy but has no drop glue (#484).
-    pub fn is_plain_value(&self) -> bool {
-        matches!(self, ResourceAccessPoint::Owner(Owner { is_plain_value: true, .. })
-                     | ResourceAccessPoint::Struct(Struct { is_plain_value: true, .. }))
-    }
-
-    /// True iff what this owner holds is called a "value" in tooltips:
-    /// a Copy type, a plain owner or a type with no guaranteed payload.
-    pub fn holds_value(&self) -> bool {
-        self.is_copy_owner() || self.is_plain_value() || self.conditional_payload()
-    }
-
-    pub fn conditional_payload(&self) -> bool {
-        matches!(self,
-            Self::Owner(Owner { conditional_payload: true, .. })
-            | Self::Struct(Struct { conditional_payload: true, .. }))
-    }
-
-    pub fn is_copy_owner(&self) -> bool {
-        // A Copy struct or Copy field (`p.x: i32`) holds a value like a
-        // Copy owner does (#178).
-        matches!(self, ResourceAccessPoint::Owner(Owner { is_copy: true, .. })
-                     | ResourceAccessPoint::Struct(Struct { is_copy: true, .. }))
     }
 
     /// True if this RAP is part of a struct grouping — either the
@@ -742,400 +390,6 @@ impl ResourceAccessPoint {
     }
 }
 
-// 1. A list of the Branch names (we need these for the diagram)
-//    For example: 
-//      match a {
-//        Some(_) => ...
-//        None => ..
-//      }
-// Would have branch names ["Some", "None"]
-/// The label of an `if let`'s first arm (the one its pattern matched),
-/// in place of "If".
-pub const IF_LET_ARM: &str = "If let";
-/// D71.3: the arm label of an `if` with no `else`: the path where its
-/// condition is false, which no written `else` names. Sentences say "If
-/// the condition is false" (`hover_messages::on_arm_path`), never "On the
-/// Else path".
-pub const NO_ELSE_ARM: &str = "condition false";
-/// D71.3 for an `if let` with no `else`: the path where its pattern
-/// doesn't match ("If the pattern doesn't match"); an `if let` has no
-/// boolean condition to be false.
-pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
-/// sp2: the path where a `let … else`'s pattern matches (its arm 1; its
-/// arm 0, the `else` block, is `NO_ELSE_LET_ARM`'s "If the pattern doesn't
-/// match"). Neither arm is written as a labelled branch, so both are said
-/// by their case: "If the pattern matches".
-pub const LET_ELSE_MATCH_ARM: &str = "pattern matched";
-
-/// fubatch2 item 4: the clause for the implicit-else path of an `if`
-/// whose condition is the literal `false` (or `true`): "false is false"
-/// says nothing, so the path is said by what happens on it. Its label is
-/// `condition false: ` and this clause.
-pub const SKIPPED_BODY_CASE: &str = "the if body is skipped (its condition is false)";
-
-/// The clause an implicit-else arm label (`NO_ELSE_ARM`,
-/// `NO_ELSE_LET_ARM`) is said by ("If {it}", "the path where {it}"), or
-/// None for a written arm.
-pub fn no_else_case(label: &str) -> Option<&str> {
-    match label {
-        NO_ELSE_ARM => Some("the condition is false"),
-        NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
-        LET_ELSE_MATCH_ARM => Some("the pattern matches"),
-        _ => label
-            .strip_prefix("condition false: ")
-            .or_else(|| label.strip_prefix("condition true: ")),
-    }
-}
-
-/// Whether the `&` / `&mut` of a pass-by-reference event was written in
-/// the source or inserted by Rust. Drives the call dot's tooltip: without
-/// a note, `println!("{}", s)` or `s.len()` reads like it moves `s`.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ImplicitRef {
-    /// Borrowed operand(s) inside a by-value aggregate argument: `(source, component, mutable)`
-    /// where `mutable` reflects the final component's MIR reference type.
-    ArgumentParts(Vec<(String, String, bool)>),
-    /// Written (`f(&s)`, `(&s).len()`), or the argument already is a
-    /// reference (`r.len()` with `r: &String`).
-    No,
-    /// A shared or mutable borrow supplied by a macro expansion. `written`:
-    /// the operand the student wrote is itself a borrow expression
-    /// (`assert_eq!(&a, &b)`), its source text and whether it is `&mut`;
-    /// `place` is then the place that expression borrows. `copy`: the
-    /// borrowed operand's type is `Copy` (typeck), so a by-value use would
-    /// copy it and "isn't moved" would teach a move that can't happen.
-    MacroArg { place: Option<String>, written: Option<(String, bool)>, copy: bool },
-    /// The compiler lowered this borrow as a formatting argument (`written`
-    /// as for `MacroArg`: `println!("{}", &s)`).
-    FormatArg { place: Option<String>, written: Option<(String, bool)>, copy: bool },
-    /// A closure argument captures this place by reference.
-    Capture { place: String, unique: bool, interior_mut: bool },
-    /// A method receiver, with or without an implicit borrow: `s.len()` is
-    /// `String::len(&s)`, `s.push_str(t)` is `String::push_str(&mut s, t)`.
-    /// `written`: the receiver is a borrow the student wrote,
-    /// `(&mut s).push_str(..)` (r57k1 F3): not implicit.
-    Receiver { autoref: bool, place: Option<String>, written: bool },
-    /// Both operands of an overloaded comparison are borrowed.
-    Comparison { place: Option<String> },
-    /// An overloaded operator implicitly borrows this operand.
-    Autoref,
-}
-
-/// Where a call may store the reference it is passed, per its
-/// signature: `point(&mut hold, &t)` with
-/// `fn point<'a>(h: &mut H<'a>, t: &'a String)` may store `&t` in
-/// `hold` (#513). The borrow then outlives the call, so the lender's
-/// borrow doesn't end at the call; a separate StaticDie / MutableDie
-/// ends it where the borrow checker does. Holds the place's name, the
-/// variables its value later moves on to while the borrow is live
-/// (`let w = hold;`, #990), which hold the borrow after it, and the
-/// copies of its value (`let w = hold;` with `hold: Option<&String>`,
-/// #997), which hold it as well; true when the moves are in different
-/// arms of an `if` / `match`, so only one of them happens; the clones
-/// of its value (`let w = hold.clone();`, #1003), which hold it as
-/// copies do; true when a move is of a clone's value (`let x = w;`
-/// after `let w = hold.clone();`), so it comes after the clone; and the
-/// other values made from hold's that rustc says hold the borrow too
-/// (`let w: Vec<&String> = hold.iter().copied().collect();`, #1015),
-/// each with the holder it was made from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StoredIn(pub Option<StoreDestination>, pub Vec<String>, pub Vec<String>, pub bool, pub Vec<String>, pub bool, pub Vec<(String, String)>);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoreDestination {
-    pub slot: String,
-    pub holder: String,
-    pub sibling_use: bool,
-}
-
-/// A method call whose receiver r is a reference to a reference
-/// borrows what's `derefs + 1` references away, not what r points to:
-/// `r.len()` with `r: &&String` is `str::len(&***r)` and borrows the
-/// String `**r`, which `*r` points to (#952). `holds_value`: that place
-/// is a "value" (Copy or nothing to drop, #484), not a resource.
-/// The receiver can also be a `Box` holding a reference (`k.push('!')`
-/// with `k: Box<&mut String>` is `String::push(&mut **k, '!')`): the
-/// call borrows what the reference `*k` points to, through k, not k's
-/// Box (#1282). `held_mut` is then that reference's mutability; `None`
-/// for a receiver that is itself a reference.
-/// Or an element of a local array that holds a reference (`k[0].push('!')`
-/// with `k: [&mut String; 1]`, #1319): `elem` is that element as written
-/// (`k[0]`), `derefs` counts the derefs past it, and `held_mut` is set as
-/// for a Box.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeepPlace {
-    pub derefs: usize,
-    pub holds_value: bool,
-    pub held_mut: Option<bool>,
-    pub elem: Option<String>,
-}
-
-impl DeepPlace {
-
-    /// What the call borrows through: the element (`k[0]`), else the
-    /// variable `name` itself.
-    pub fn via(&self, name: &str) -> String {
-        self.elem.clone().unwrap_or_else(|| name.to_owned())
-    }
-}
-/// A by-value capture of an `FnOnce` closure that needs accounting for
-/// at its call: the captured place's name, what happens to it, and
-/// whether its type has drop glue.
-#[derive(Clone, PartialEq, Eq, Debug, Hash)]
-pub struct CapturedFate {
-    pub name: String,
-    pub outcomes: std::collections::BTreeSet<crate::facts::call_relationships::CaptureFate>,
-    pub needs_drop: bool,
-    pub borrowed: bool,
-}
-
-/// A borrow that reaches a variable through the reference a call
-/// returned: `let w = first_word(&s);` makes `w` borrow `s`, and
-/// `let r = longest(&a, &b);` makes `r` borrow both `a` and `b`,
-/// because the signature ties the result's lifetime to both arguments
-/// (#171).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct BorrowVia {
-    /// The call whose result holds the borrow (`first_word`).
-    pub func: String,
-    /// Every variable the result borrows from, in argument order.
-    pub lenders: Vec<String>,
-    /// The signature also ties the result to an argument whose data
-    /// has no column (a string literal, the caller's data behind a
-    /// reference parameter), so it may point there instead.
-    pub also_unnamed: bool,
-    /// Which of the call's arguments the signature ties the result to.
-    pub tie: ArgTie,
-    /// What the call returned that carries the borrow.
-    pub carrier: ViaCarrier,
-    /// Calls chained on `func`'s result that only pass the borrow on
-    /// (`unwrap` in `w.last_mut().unwrap()`, #1266), innermost first.
-    pub passed_on: Vec<String>,
-}
-
-/// Which arguments of a call a returned reference's lifetime is tied
-/// to by the callee's signature. Positions count the receiver of a
-/// method call as position 0; it only shapes the tooltip wording.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct ArgTie {
-    /// The call is a method call (`s.as_str()`): position 0 is the receiver.
-    pub receiver: bool,
-    /// The receiver parameter itself has reference type.
-    pub receiver_is_ref: bool,
-    /// Number of arguments, counting the receiver.
-    pub total: usize,
-    /// Tied positions, in order.
-    pub tied: Vec<usize>,
-    /// How many of the tied arguments have no column to draw (a
-    /// literal, a value that isn't tracked).
-    pub unnamed: usize,
-    /// The one tied argument is a literal aggregate (`Pair { l: &s, r: &t }`,
-    /// `[&s, &t]`): its value holds each of its borrows at once, so the
-    /// result holds all of them; nothing is chosen between them.
-    pub holds_all: bool,
-    /// Tied positions whose parameter is a reference that the result's
-    /// lifetime appears only *inside* (`rows: &Vec<&'a Vec<i32>>` with
-    /// result `&'a i32`): the result has the lifetime of the references
-    /// stored in that argument, not the argument's own, so the caller's
-    /// variable isn't kept borrowed (#1084).
-    pub stored_in: Vec<StoredTie>,
-    /// Some tied argument has a lifetime that only outlives the
-    /// result's (`'a: 'b`, #1125): "the same lifetime" isn't true of it.
-    pub via_outlives: bool,
-    /// The one tied reference operand came from this MIR call.
-    pub reference_source: Option<(String, Option<&'static str>, bool)>,
-    /// Body return assignments directly derive from each tied reference parameter.
-    pub returns_alternatives: bool,
-    /// An input the callee's body always returns and its known caller place.
-    pub proven_lender: Option<String>,
-    /// Return-variant payloads with a single proven lender in each case.
-    pub variant_lenders: Vec<(String, String)>,
-    /// Whether an enum result is known to contain a reference on every return.
-    pub enum_holds_reference: Option<bool>,
-    /// The resolved callee constructs a variant with the argument in it.
-    pub constructs_variant: bool,
-}
-
-/// An argument a call's result is tied to only through the references
-/// stored in what it points to (see `ArgTie::stored_in`).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct StoredTie {
-    /// Its position, counting the receiver.
-    pub index: usize,
-    /// The caller's variable it points to, when the argument is `&rows`
-    /// or an auto-referenced `rows`.
-    pub name: Option<String>,
-    /// What it points to is itself the reference the result copies
-    /// (`first(&t)` with `t: &String`, parameter `&&'a String`).
-    pub referent_is_ref: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ViaCarrier {
-    /// The borrower is the reference the call returned (#171).
-    Reference,
-    /// The borrower isn't a reference but a value that holds one
-    /// (`let it = v.iter();`, an `Iter<'_, i32>`; #336).
-    Value,
-    /// The borrower is a reference field of the struct the call
-    /// returned (`Excerpt::new(&novel)` → `ex.part`; #336).
-    StructField,
-    /// The borrower is a reference element of the tuple the call
-    /// returned (`pair(&s)` → `q.0`; #1341).
-    TupleField,
-    /// The borrower is the receiver a `&mut self` method stored the
-    /// borrow in (`refs.push(&s)`; #392). `func` names the method.
-    StoredBy,
-    /// The borrower is a reference a pattern copied (or, for `&mut`,
-    /// moved) out of a value that holds one (`Some(x)` on `third =
-    /// v.get(2)`; #391). `func` names that value, or the function whose
-    /// result was matched when `from_call`. With `field_of`, the
-    /// borrower is a reference field of a struct the pattern bound
-    /// (`x.part` for `Some(x)` on `o: Option<Part>`; #692), and `moved`
-    /// says how that struct was bound.
-    PatternBinding { from_call: bool, moved: bool, field_of: bool },
-    /// The borrower is a binding by reference into what the reference a
-    /// call returned points to (`Some(s)` on `pick(&a, &b)` returning
-    /// `&Option<String>`; #1368). `func` names the call.
-    PatternRef,
-    /// The borrower is a closure variable bound to the closure a call
-    /// returned (`let g = keep(|| s.len());`; #686), which holds the
-    /// reference its capture made. `func` names the call; `through_ref`
-    /// when the capture reborrows what a reference variable points to.
-    ReturnedClosure { mutable: bool, through_ref: bool },
-    /// The borrower is a binding of a pattern matched against a borrow of
-    /// a whole struct or tuple (`let (a, b) = &mut t;`), which points to
-    /// one part of it (#1130). `func` names the part (`t.0`), `lenders`
-    /// the whole: the one loan is of all of it.
-    Part,
-    /// The borrower is a reference variable a call may have stored the
-    /// borrow in, through a `&mut` to it (`store_s(&mut r, &b)` with
-    /// `dst: &mut &'a String`; #1353). `func` names the call.
-    StoredThrough,
-}
-
-/// Where a condition leads when it turns out false after an effect that
-/// lasts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FailPath {
-    /// The `else` branch of an `if` whose let-chain condition failed
-    /// (#281).
-    Else,
-    /// No `else`: the path that skips the `if`'s body.
-    NoElse,
-    /// The later arms of a `match`, after the guard on this line failed
-    /// (#247, #248): matching goes on with them. The borrow checker
-    /// counts every later arm as one that may run after it, whatever
-    /// its pattern.
-    Guard(usize),
-}
-
-/// What a `for` loop does with a head it moves (`for s in v`, `for s
-/// in it`), when the loop's iterator has drop glue (#482).
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub enum LoopHead {
-    /// Not a `for` loop's head (or its iterator has nothing to drop).
-    #[default]
-    No,
-    /// A collection (`v: Vec<String>`): moved into the iterator
-    /// `IntoIterator::into_iter` builds from it.
-    Collection,
-    /// A collection of Copy elements (`ys: Vec<i32>`, `Vec<&String>`):
-    /// moved into the iterator like `Collection`; each element the loop
-    /// variable gets is a copy (#1372).
-    CollectionCopy,
-    /// One binding of a destructuring pattern in the head (`for (s, k)
-    /// in names`, `for &(a, b) in &pairs`, #1390), drawn like `let (s, k)
-    /// = pair;`: an arrow from the collection per binding. `path` is the
-    /// part of each element the binding gets (`.0`, `.name`, `.0.1`;
-    /// empty for the whole element, `for &y in &v`), `copy` whether it is
-    /// a copy. `moved`: the collection is moved into the loop's iterator
-    /// (each binding's event says so on its column, once); else it is
-    /// borrowed by it (`&pairs`, its loan drawn on its own), and each
-    /// binding copies a value inside it.
-    Part { path: String, copy: bool, moved: bool },
-    /// Already an iterator (`it: vec::IntoIter<String>`):
-    /// `into_iter` returns it unchanged, so it becomes the loop's
-    /// iterator, dropped when the loop ends (`LoopIteratorDrop`).
-    Iterator,
-}
-
-/// A move made by the `?` operator (#652). `r?` is
-/// `match Try::branch(r) { Continue(v) => v, Break(e) => return
-/// FromResidual::from_residual(e) }`: `Try::branch` takes `r` by value,
-/// so a non-`Copy` `r` is moved on both paths. On success the value
-/// inside goes on (to the variable bound to `r?`, if any); on failure
-/// the function returns early, handing the error (converted with
-/// `From`) or the `None` to the caller. Which success / failure the
-/// tooltips name depends on `r`'s type.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum TryMove {
-    Result,
-    Option,
-    /// Another `Try` type (`ControlFlow`, `Poll<Result<..>>`).
-    Other,
-}
-
-/// A value that one of several `break`s carries out of a `loop` to
-/// the loop's receiver (`let r = loop { if c { break a; } else {
-/// break b; } };`, #561). Each is paired with the receiver where the
-/// loop ends (as a single `break` in a branch is, #431), but only the
-/// `break` that ended the loop ran, so the transfer happened only if
-/// it was this one.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct BreakAlt {
-    pub runtime: AltRuntime,
-    /// Loan issued by the MIR reborrow of this break operand, when unique.
-    pub reborrow: Option<usize>,
-    /// The `break` as written (`break a`), or `None` when it is too
-    /// long to quote in a tooltip.
-    pub brk: Option<String>,
-    /// The moved variable is declared inside the loop, so it goes out
-    /// of scope with it: on the paths through the other `break`s it
-    /// was dropped there (#410) or never created, and nothing is left
-    /// for a drop flag at the loop's end.
-    pub in_loop: bool,
-    /// What the value ends: a `loop`, or a labeled block (`let x = 'a:
-    /// { if c { break 'a s; } t };`, #1134), through a `break` or by
-    /// running to its last expression.
-    pub end: AltEnd,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AltRuntime {
-    Possible,
-    Selected,
-    Skipped,
-}
-
-/// See BreakAlt::end.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AltEnd {
-    Loop,
-    Block,
-    BlockTail,
-}
-
-/// A borrow of a variable declared outside an `if` let-chain that the
-/// condition makes in a part before one that fails (#688): it lends the
-/// variable to `to`, a function it calls (`y.take()`) or, with
-/// `binding`, a binding of the chain (`let Some(a) = &x`); `to` is empty
-/// when the borrower has no name. `changes`: a mutable borrow that can
-/// change the variable: by a call, or by a binding that a later part
-/// writes or lends on through.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ChainUse {
-    pub to: String,
-    pub mutable: bool,
-    pub binding: bool,
-    pub changes: bool,
-    pub call_receiver: bool,
-    pub definite: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CallTiming { Direct, AfterArguments, Never }
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LineState {
     Full,
@@ -1164,9 +418,6 @@ pub enum State {
     // temporarily no read or write access right to the resource, but eventually
     // the privilege will come back. Occurs when mutably borrowed
     RevokedPrivilege,
-    // A ManuallyDrop wrapper whose initialized storage may still contain
-    // extracted contents. Its ordinary borrow state supplies the line style.
-    ManuallyTaken { wrapper: Box<State> },
 }
 
 impl std::fmt::Display for State {
@@ -1175,25 +426,8 @@ impl std::fmt::Display for State {
             State::FullPrivilege { .. } => write!(f, "FullPrivilege"),
             State::PartialPrivilege { .. } => write!(f, "PartialPrivilege"),
             State::RevokedPrivilege => write!(f, "RevokedPrivilege"),
-            State::ManuallyTaken { .. } => write!(f, "ManuallyTaken"),
         }
     }
-}
-
-// Whether `rty` is an owner (`i32`, a Copy struct or field, or a non-Copy
-// one with nothing to drop), whose tooltips say "value" rather than
-// "resource" (#274, #484).
-pub(crate) fn holds_copy_value(rty: &ResourceTy) -> bool {
-    lender_holds_value(rty)
-        // A borrow from / returned to a reference r is of
-        // what r points to (#313), a value if that's Copy (#312).
-        || matches!(rty, ResourceTy::Value(r) if r.points_to_copy())
-}
-
-// Whether the lender `rty` of a borrow holds a "value" (#274, #484): an
-// owner of a Copy type or one with nothing to drop.
-pub(crate) fn lender_holds_value(rty: &ResourceTy) -> bool {
-    matches!(rty, ResourceTy::Value(r) if r.holds_value())
 }
 
 impl PartialEq for State {
@@ -1202,8 +436,6 @@ impl PartialEq for State {
             (State::PartialPrivilege { s }, State::PartialPrivilege { s: s2 }) => s == s2,
             (State::FullPrivilege { s }, State::FullPrivilege { s: s2 }) => s == s2,
             (State::RevokedPrivilege, State::RevokedPrivilege) => true,
-            (State::ManuallyTaken { wrapper: a }, State::ManuallyTaken { wrapper: b }) => a == b
-                || matches!((a.as_ref(), b.as_ref()), (State::RevokedPrivilege, State::RevokedPrivilege)),
             _ => false
         }
     }
@@ -1249,10 +481,6 @@ pub struct VisualizationData {
     /// header (`s₂`); only columns whose name is numbered have one.
     pub shadow_notes: HashMap<u64, ShadowNote>,
 
-    /// Notes on dots saying what is simplified (`ApproxNote`), in the
-    /// order the plugin found them.
-    pub approx_notes: Vec<ApproxNote>,
-
     /// Each SVG row's model row and code-panel line (`svg_rows`).
     pub rows: Option<crate::row_space::SvgRows>,
 
@@ -1262,10 +490,6 @@ pub struct VisualizationData {
     /// … { x } else { y } }`) forks a row above it, on the row the headers
     /// sit on (#1342).
     pub raised_headers: HashSet<u64>,
-
-    /// RustViz 3: each column's state on each row, from MIR
-    /// (`crate::facts::table`). Struct columns' line text is drawn from it.
-    pub state_table: crate::facts::table::StateTable,
 
     /// Walk-free column & call RAP index (Layer 2: replaces walk reads of
     /// `row_layout.{column_places, synthetic_places, call_raps, callee_raps, macro_raps}`
@@ -1285,58 +509,6 @@ impl VisualizationData {
     /// without them, so every drawing step has them.
     pub fn svg_rows(&self) -> &crate::row_space::SvgRows {
         self.rows.as_ref().expect("the timeline is drawn after the code panel is laid out")
-    }
-}
-
-/// A note saying that what the figure shows of a construct is a
-/// simplification RustViz makes (a loop drawn as one pass, #853). It is
-/// added to the tooltip of an event dot that is drawn anyway, never
-/// drawn as a dot of its own: a column with no dot where a note would
-/// go gets none.
-#[derive(Debug, Clone)]
-pub enum ApproxNote {
-    /// A compiler-derived display row for an operation or binding that
-    /// has a single pictured dot in this column.
-    SourceRow { hash: u64, line: usize, event: NoteEvent, text: String },
-    /// A compiler-backed operation matched by its MIR location (`at`).
-    Operation { hash: u64, at: Option<rustc_middle::mir::Location>, text: String },
-    /// Retained only for unit tests (`note_review_nested_for_uses_its_own_iterator_binding`).
-    #[cfg(test)]
-    Loop {
-        head: usize,
-        pass: (usize, usize),
-        head_cols: Vec<u64>,
-        nested: Vec<(usize, usize)>,
-    },
-}
-
-/// The pictured operation a source anchor can describe.
-#[derive(Debug, Clone, Copy)]
-pub enum NoteEvent {
-    Access,
-    Parameter,
-    Initialize,
-    Acquire,
-    Borrow,
-    ScopeEnd,
-}
-
-impl ApproxNote {
-    /// The note with its source lines mapped by `f` (lines hidden from
-    /// the figure removed before it).
-    pub fn map_lines(&mut self, f: impl Fn(usize) -> usize) {
-        match self {
-            ApproxNote::Operation { .. } => {}
-            ApproxNote::SourceRow { line, .. } => *line = f(*line),
-            #[cfg(test)]
-            ApproxNote::Loop { head, pass, nested, .. } => {
-                *head = f(*head);
-                *pass = (f(pass.0), f(pass.1));
-                for n in nested.iter_mut() {
-                    *n = (f(n.0), f(n.1));
-                }
-            }
-        }
     }
 }
 
@@ -1361,20 +533,6 @@ pub struct ShadowNote {
     /// declaration of the column has the same mutability, which the
     /// header then states once.
     pub mutability: Vec<(usize, bool)>,
-}
-
-/// `Some` iff `from` is the result of an `Rc` / `Arc` clone or
-/// downgrade call: the new owner shares the value, it doesn't copy it.
-pub fn rc_call_of(from: &ResourceTy) -> Option<RcCall> {
-    match from.extract_rap() {
-        Some(ResourceAccessPoint::Function(f)) => f.rc_call,
-        _ => None,
-    }
-}
-
-/// Whether a borrow is kept by a closure a call returned (#686).
-pub fn returned_closure(via: &Option<BorrowVia>) -> bool {
-    matches!(via, Some(BorrowVia { carrier: ViaCarrier::ReturnedClosure { .. }, .. }))
 }
 
 impl Visualizable for VisualizationData {

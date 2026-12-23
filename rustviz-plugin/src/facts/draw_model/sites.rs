@@ -22,7 +22,7 @@
 //! point) and which are only the leg's row-order adjacency.
 //!
 //! The renderer writes the ids on every mark it paints
-//! (`data-rv-site`, `data-rv-effect`, `data-rv-loan`, `data-rv-from-site`,
+//! (`data-rv-site`, `data-rv-effect`, `data-rv-from-site`,
 //! `data-rv-to-site`), and `RV3_SITE_DUMP=1` prints each body's arena as
 //! JSON on stderr, so a checker binds a mark to its exact sites, effects
 //! and loans. See `rustviz-plugin/docs/element-ids.md`.
@@ -221,20 +221,6 @@ pub(crate) struct Route {
 /// The body's arena.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct SiteArena {
-    /// Provenance for the claim reader only. The arena's public contract
-    /// and ordinals stay independent of whether claims are requested.
-    #[serde(skip)]
-    pub exits: BTreeMap<(rustc_middle::mir::Local, usize), Vec<Location>>,
-    #[serde(skip)]
-    pub arm_edges: BTreeMap<(BranchId, usize), Vec<(Location, Location)>>,
-    #[serde(skip)]
-    pub arrivals: BTreeMap<SiteId, SiteId>,
-    /// Filling an unobserved cell copies a state but keeps the
-    /// destination observation's own compiler point.
-    #[serde(skip)]
-    pub fill_homes: BTreeMap<SiteId, SiteId>,
-    #[serde(skip)]
-    pub exit_inputs: BTreeMap<SiteId, SiteId>,
     pub places: Vec<DrawPlace>,
     pub sites: Vec<Site>,
     pub edges: Vec<FlowEdge>,
@@ -333,11 +319,6 @@ impl SiteArena {
         id
     }
 
-    /// The place's sites, in arena order (as filtering `sites` by place).
-    pub(crate) fn of_place(&self, place: PlaceIx) -> impl Iterator<Item = &Site> + '_ {
-        self.place_sites.get(&place).into_iter().flatten().map(|id| &self.sites[id.0 as usize])
-    }
-
     /// A site the planner derives from `of` (`SiteOrigin::Derived`), with
     /// its edge from `of`.
     pub(crate) fn derived(&mut self, place: PlaceIx, rule: &'static str, of: Option<SiteId>, route: RouteId, row: usize) -> SiteId {
@@ -369,34 +350,6 @@ impl SiteArena {
         }
     }
 
-    /// Resolve a site (including `Control` and `Derived` chains) to its
-    /// underlying MIR `SegmentPoint`, if any.
-    pub(crate) fn resolved_point(&self, mut id: SiteId) -> Option<SegmentPoint> {
-        for _ in 0..8 {
-            match &self.get(id).origin {
-                SiteOrigin::Mir { point, .. }
-                | SiteOrigin::Terminal { point, .. }
-                | SiteOrigin::Point { point, .. } => return Some(*point),
-                SiteOrigin::Control { point: Some(point), .. } => return Some(*point),
-                SiteOrigin::Derived { of: Some(of), .. } => id = *of,
-                _ => return None,
-            }
-        }
-        None
-    }
-}
-
-/// S5: an effect as the contract check finds it in the SVG's
-/// `data-rv-stmt` and in its census item (`stmt`): its body's def index and
-/// its `effect_token`.
-pub(crate) fn effect_stmt(id: &EffectId) -> String {
-    body_stmt(id.body.def_index(), &effect_token(id))
-}
-
-/// S5: a census token of a body with no fact effect (`param:x`, `wild:1`),
-/// tagged with that body's def index.
-pub(crate) fn body_stmt(def_index: u32, token: &str) -> String {
-    format!("{def_index}#{token}")
 }
 
 /// An `EffectId` as an attribute token, without its body (the mark's

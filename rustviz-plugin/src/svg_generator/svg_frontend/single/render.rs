@@ -44,9 +44,8 @@ pub(super) fn render_with(
         });
         return (0, rs.width);
     }
-    let mut logo_notes = BTreeMap::new();
-    graph_page::ways_out(&mut rs, &arrows, &mut logo_notes);
-    finalize_dots_and_render_arrows(rs, arrows, logo_notes)
+    graph_page::ways_out(&mut rs, &arrows);
+    finalize_dots_and_render_arrows(rs, arrows)
 }
 
 /// Shared cross-column and cross-body rendering state and accumulators for `render_with`.
@@ -58,27 +57,17 @@ struct RenderState<'a> {
     registry: &'a Handlebars<'a>,
     width: i32,
     plan_only: bool,
-    svg_rows: &'a SvgRows,
     display: BTreeMap<ModelRow, SvgRow>,
-    source_to_panel: BTreeMap<usize, usize>,
-    layout_cols: BodyColumns<'a>,
     rctx: &'a mut RenderCtx,
     bottom: i64,
     painted: PaintedMarks,
-    col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
-    site_dots: SiteDots,
-    doers: Doers,
-    col_lanes: BTreeMap<u64, BTreeSet<i64>>,
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
     strokes: Vec<((f64, f64), (f64, f64))>,
-    /// d46r1: the marks made for statements whose subject has no column
-    /// and whose call or return the drawing has no mark of
-    /// (`OwnMark`), with what each stands for: its body, its call's
-    /// MIR location (none for a return mark), and the source row for
-    /// line references when another statement shares this mark.
-    own_marks: Vec<(rustc_hir::def_id::DefIndex, Option<Location>, usize, crate::svg_generator::svg_frontend::statement::OwnMark, MarkIdentity)>,
+    /// The ways to the caller that no column shows (`graph_page::ways_out`),
+    /// each with its body, its source row and what it stands for.
+    own_marks: Vec<(rustc_hir::def_id::DefIndex, usize, OwnMark, MarkIdentity)>,
 }
 
 impl<'a> RenderState<'a> {
@@ -95,28 +84,14 @@ impl<'a> RenderState<'a> {
     ) -> Self {
         let svg_rows = vd.svg_rows();
         let display = svg_rows.first_svg_rows();
-        let source_to_panel: BTreeMap<usize, usize> = display.iter()
-            .map(|(line, row)| (line.0, svg_rows.panel_line(*row).0)).collect();
-        let layout_cols = BodyColumns::from_layout(vd, layout);
         Self {
-            bodies, output, vd, layout, registry, width, plan_only,
-             svg_rows, display, source_to_panel, layout_cols, rctx,
+            bodies, output, vd, layout, registry, width, plan_only, display, rctx,
             bottom: 0,
             painted: PaintedMarks::default(),
-            col_dots: BTreeMap::new(),
-            site_dots: BTreeMap::new(),
-            doers: BTreeMap::new(),
-            col_lanes: BTreeMap::new(),
+            tips: BTreeMap::new(),
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
-            tips: BTreeMap::new(),
-            
-            
-            
-            
-            
             strokes: Vec::new(),
-            
             own_marks: Vec::new(),
         }
     }
@@ -130,30 +105,19 @@ impl<'a> RenderState<'a> {
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
     arrows: ModelArrows,
-    logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
 ) -> (i64, i32) {
     let RenderState {
-        bodies, output, vd, layout, registry, width, plan_only: _,
-        svg_rows, source_to_panel, rctx, bottom, mut painted,
-        col_lanes: _, arrow_lanes, mut pending_dots, strokes, own_marks, ..
+        bodies, output, vd, layout, registry, width, plan_only: _, rctx, bottom, mut painted,
+        arrow_lanes, mut pending_dots, strokes, mut own_marks, ..
     } = rs;
-    // A statement about the binding receiving a static reference
-    // belongs on its dot. Other static operations have no local home.
-    let mut marks = BTreeMap::<_, Vec<&str>>::new();
-    let mut note_bodies = BTreeMap::<_, BTreeSet<_>>::new();
+    // A static a binding holds a reference to is said on the binding's dot.
+    // Any other use of one has a label of its own.
+    let mut marks = BTreeSet::new();
     for body in bodies {
-        for s in &body.static_statements {
+        for s in &body.static_uses {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(s.row)) else { continue };
-            if let Some(i) = s.holder.and_then(|l| pending_dots.iter().position(|d|
-                d.body == body.function.body.index && !d.dead && d.row == row && d.locals.contains(&l))) {
-                append_drop_note(&mut pending_dots, i, &s.text, &MarkIdentity::default(), None);
-            } else {
-                let item = (s.item.krate.as_u32(), s.item.index.as_u32());
-                marks.entry((item, &s.name, row)).or_default().push(&s.text);
-                if s.item.is_local() {
-                    note_bodies.entry((item, row)).or_default().insert(body.function.body.index.as_u32());
-                }
-            }
+            if s.holder.is_some_and(|l| pending_dots.iter().any(|d| d.body == body.function.body.index && !d.dead && d.row == row && d.locals.contains(&l))) { continue; }
+            marks.insert(((s.item.krate.as_u32(), s.item.index.as_u32()), &s.name, row));
         }
     }
     // Task C: scope ends of one column that land on one spot (each exit of
@@ -166,26 +130,11 @@ fn finalize_dots_and_render_arrows(
     let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
     for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| terminal(d)) { groups.entry(spot(d)).or_default().push(i); }
     for group in groups.into_values().filter(|g| g.len() > 1) {
-        let (mut lines, mut events): (Vec<String>, Vec<&'static str>) = (Vec::new(), Vec::new());
+        let mut events: Vec<&'static str> = Vec::new();
         for &i in &group {
-            for line in &pending_dots[i].lines { if !lines.contains(line) { lines.push(line.clone()); } }
             for event in &pending_dots[i].events { if !events.contains(event) { events.push(event); } }
         }
-        for &i in &group { pending_dots[i].lines = lines.clone(); pending_dots[i].events = events.clone(); }
-    }
-    // Attach `ApproxNote`s (source-row notes)
-    // via `titles::apply_approx_notes`, then emit SVGs.
-    titles::apply_approx_notes(&mut pending_dots, &vd.approx_notes, svg_rows);
-    // An operation's note goes on its column's dot that states an effect
-    // at the operation's MIR location.
-    for note in &vd.approx_notes {
-        let crate::svg_generator::data::ApproxNote::Operation { hash, at: Some(at), text } = note else { continue };
-        for dot in pending_dots.iter_mut().filter(|d| d.hash == *hash && d.at.contains(at)) {
-            dot.push_note_once(titles::DotNote::Other(text.clone()));
-        }
-    }
-    for body in bodies {
-        body_notes(body, &mut pending_dots, &source_to_panel, svg_rows);
+        for &i in &group { pending_dots[i].events = events.clone(); }
     }
     // A column whose last mark neither moves it nor ends its scope still
     // has its end stated when, by MIR, no scope end of its place runs after
@@ -235,31 +184,7 @@ fn finalize_dots_and_render_arrows(
             }
         }
     }
-    // (A dot split in two has a second disk, which arrows also hop.)
-    let ports: Vec<_> = pending_dots.iter().filter(|d| !d.dead).filter_map(|d| d.exit_junction.filter(|&j| j == (d.x, d.y + 12))).collect();
     for dot in pending_dots {
-        // (D41.1, lfH, Book c13_10: a dot whose every note is about a
-        // macro's own panicking leg, narration that is off by default, adds
-        // no mark: an unwind note is tooltip text, never a dot of its own.
-        // `v1@L4`'s loan end on `assert_eq!`'s failure leg.)
-        if !unwind_notes() && !dot.lines.is_empty()
-            && !dot.metas.is_empty() && dot.metas.iter().all(|m| m.panic_leg) && dot.notes.is_empty()
-        {
-            continue;
-        }
-        let mut dot = dot;
-        let title = {
-            let mut raw: Vec<(String, Option<LineKey>, LineMeta)> = dot.lines.into_iter().enumerate()
-                .map(|(i, l)| (l, dot.keys.get(i).copied().flatten(), dot.metas.get(i).cloned().unwrap_or_default()))
-                .collect();
-            if !unwind_notes() {
-                raw = crate::svg_generator::svg_frontend::statement::filter_panic_legs(raw, !dot.notes.is_empty(), |(_, _, m)| m.panic_leg);
-            }
-            let (raw_lines, (raw_keys, raw_metas)): (Vec<String>, (Vec<Option<LineKey>>, Vec<LineMeta>)) =
-                raw.into_iter().map(|(l, k, m)| (l, (k, m))).unzip();
-            let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
-            merge_single_dot_lines(lines, &dot.notes, dot.dead)
-        };
         let identity = dot.identity.identity(dot.body.as_u32());
         let pale = dot.dead && dot.mark.is_some();
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
@@ -269,71 +194,38 @@ fn finalize_dots_and_render_arrows(
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
+        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
         // (Every dot painted is one the arrows keep clear of, an exit's
         // drop dot too: what the arrow invariants read, `arrow_cost`.)
         painted.dots.push((dot.hash, dot.x, dot.y, dot.row));
-        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key,
-            is_member: dot.is_member, drop: dot.drop, title, rv });
     }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
-    painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).chain(ports).collect();
+    painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    // Place Return OwnMarks ahead of Call OwnMarks on the same row so wide
-    // return L-arrows take the inner gutter slot (bend_x = 44) rather than
-    // being pushed out beside column 1 dots by call `f` icons on that row.
-    let mut own_marks = own_marks;
-    let tokens = &rctx.source_functions;
-    own_marks.retain(|(body, call, _, glyph, id)| {
-        use crate::facts::effects::{EffectKind, EffectSlot};
-        use crate::svg_generator::svg_frontend::statement::OwnMarkKind;
-        // A transfer out of the success binding of a question mark
-        // does not establish a second function invocation. Protect
-        // linked calls and marks with any independent witness.
-        let OwnMarkKind::Call { hash, .. } = &glyph.kind else { return true };
-        let [effect] = id.effects.as_slice() else { return true };
-        let EffectSlot::Place(source) = &effect.slot else { return true };
-        if call.is_none()
-            || !matches!(effect.role, EffectKind::Move | EffectKind::Copy)
-            || !source.projection.is_empty() || !id.loans.is_empty() {
-            return true;
-        }
-        !bodies.iter().any(|b| b.function.body.index == *body
-            && b.try_payloads.contains_key(&source.local)
-            && (!tokens.contains(hash) || call.and_then(|at| b.model.calls.get(&at))
-                .is_some_and(|c| c.protocol == Some("try")))
-            && b.model.arrow_records.iter().any(|r| r.effect.as_ref() == Some(effect)
-                && r.source_place.as_ref() == Some(source)))
-    });
-    own_marks.sort_by_key(|(_, _, row, m, _)| {
-        (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
-    });
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, logo_notes, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, _, _, m, id)| {
-            let identity = id.identity(b.as_u32());
-            crate::svg_generator::svg_frontend::statement::OwnMark { identity, ..m }
-        }).collect());
+    own_marks.sort_by_key(|(_, row, ..)| *row);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
+        own_marks.into_iter().map(|(b, _, m, id)| OwnMark { identity: id.identity(b.as_u32()), ..m }).collect());
     // Statics have no local lifetime column. Give each static its
     // own labelled marks at the MIR operations, beyond the painted
     // lanes and call icons. Never attach a write to a nearby local.
     let mut right = width;
     let mut previous = None;
     let mut x = width;
-    for ((item, name, row), lines) in marks {
+    for (item, name, row) in marks {
         if previous != Some(item) {
             x = right + 8;
             right = x + 12 * name.chars().count() as i32 + 12;
             previous = Some(item);
         }
         let y = get_y_axis_pos(row) + 5;
-        let title = crate::svg_generator::svg_frontend::statement::serialize_plain(&lines.join(". "));
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::STATIC).on(Stands::Static, name).row(row));
         let label = rv_attrs::escape(name);
         ensure_owner_entry(output, -1);
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
-            r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
+            r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text=""{rv} data-underline="none">{label}</text>"#));
     }
     (bottom.max(painted.ceil() as i64), right)
 }

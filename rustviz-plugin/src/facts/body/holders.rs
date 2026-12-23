@@ -81,7 +81,6 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
     let taken_at = |loan: usize| pol_data.taken_at(env, loan);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let published: BTreeSet<usize> = loans.iter().map(|l| l.loan).collect();
-    let _ = (table, held_by_place);
     let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new(), shapes: Default::default(), known: Default::default() };
     for l in loans.iter() {
         let place = if l.loan < base {
@@ -178,7 +177,6 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
             if let Some(holder) = label {
                 if let Some(info) = loans.iter_mut().find(|info| info.loan == loan) {
                     let slot = PlaceId::new(tcx, holder.0);
-                    info.direct_holder_focus.get_or_insert_with(|| slot.clone());
                     info.direct_holders.insert(slot);
                 }
                 holder_columns.entry(loan).or_default().push((holder.0, holder.0, holder.1));
@@ -225,7 +223,6 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
             // The reference slot is distinct from the column that displays
             // its enclosing value (an enum payload has no separate column).
             let slot = PlaceId::new(tcx, if alias.is_some() { install.place } else { shown });
-            loan.direct_holder_focus.get_or_insert_with(|| slot.clone());
             loan.direct_holders.insert(slot);
             let holders = holder_columns.entry(id).or_default();
             if !holders.iter().any(|(_, p, _)| *p == install.place) {
@@ -233,13 +230,7 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
             }
         }
     }
-    for loan in loans.iter_mut() {
-        for (p, _, _) in holder_columns.get(&loan.loan).into_iter().flatten() {
-            loan.direct_locals.insert(p.local);
-        }
-    }
 
-    let _ = opaque;
     let iterators: Vec<_> = body.local_decls.indices().filter(|l| pol_data.for_iter(*l) && !cx.names.locals.contains_key(l)).collect();
     let holders_data = HoldersData {
         returned_reference_loans: BTreeMap::new(),
@@ -283,7 +274,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
     pol_data: &PoloniusData<'tcx>,
     loans_data: &mut LoansData<'_, 'tcx>,
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
-    direct: &DirectHolders<'a, 'tcx>,
     holders_data: &mut HoldersData<'tcx>,
 ) -> Vec<(Location, Place<'tcx>)> {
     let Some(t) = env.bwf.location_table.as_ref() else { return Vec::new() };
@@ -292,7 +282,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
     let body = env.body;
     let cx = env.cx;
     let runs = env.runs;
-    let typing_env = env.typing_env;
     let base = pol_data.base;
     let untracked = &pol_data.untracked;
     let loans = &mut loans_data.loans;
@@ -300,7 +289,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
     let call_holders = &mut holders_data.call_holders;
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
-    let _ = (typing_env, held_in);
     let lmap = bwf.borrow_set.location_map();
     for l in loans.iter_mut() {
         if l.through.is_none() {
@@ -364,7 +352,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
     }
     let mut callees = std::collections::HashMap::new();
     let mut no_indirect_writes = std::collections::HashMap::new();
-    let mut write_sources = Vec::new();
     let mut strong_stores: BTreeMap<_, _> = stores.writes.swaps().into_iter()
         .map(|(at, [left, right])| (at, vec![(left, right), (right, left)]))
         .collect();
@@ -409,15 +396,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 let carried = held_by_place(source, t.start_index(loc));
                 let ids: BTreeSet<_> = kept.intersection(&carried).filter(|id| published.contains(id)).copied().collect();
                 if !ids.is_empty() || swap.is_some() && decl_place_ty(tcx, body, source).is_ref() {
-                    let sibling_use = target.projection.iter().enumerate().skip(skip).any(|(i, elem)| {
-                        if !matches!(elem, ProjectionElem::Field(..)) { return false; }
-                        let prefix = Place { local: target.local, projection: tcx.mk_place_elems(&target.projection[..i]) };
-                        match decl_place_ty(tcx, body, prefix).kind() {
-                            TyKind::Tuple(fields) => fields.len() > 1,
-                            TyKind::Adt(def, _) if def.is_struct() => def.non_enum_variant().fields.len() > 1,
-                            _ => false,
-                        }
-                    });
                     let source_name = cx.names.root(source)
                         .filter(|(_, skip, _)| column_projection(body, source, *skip))
                         .and_then(|_| cx.name(source))
@@ -431,7 +409,6 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                                 && body.local_decls[p.local].ty.is_ref()).then(|| cx.name(p)).flatten()
                         });
                     let stores = &mut call_holders.entry(loc).or_default().stores;
-                    write_sources.push((loc, stores.len(), source, swap.is_some()));
                     stores.push(CallStore {
                         argument: write.source,
                         destination_argument: write.destination,
@@ -440,14 +417,11 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                         destination: EndPlace::new(tcx, target, holder),
                         holder_place: PlaceId::new(tcx, Place { local: target.local, projection: tcx.mk_place_elems(&target.projection[..skip]) }),
                         holder: root,
-                        sibling_use,
                         loans: ids,
                         replaces: write.replaces,
                         guaranteed: write.guaranteed && (!write.iterator || nonempty_extend_input(&cx, loc, source)),
-                        iterator: write.iterator,
                         through_source: write.through_source.is_some(),
                         reference_value: decl_place_ty(tcx, body, source).is_ref(),
-                        effective_loan: None,
                     });
                 }
             }
@@ -548,21 +522,10 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 loans: stored,
                 unchanged,
                 stored_arguments,
-                extends_vec,
                 operands: Vec::new(),
             });
         }
     }
-    for (loc, index, source, swap) in write_sources {
-        if !decl_place_ty(tcx, body, source).is_ref() { continue; }
-        let loan = swap.then(|| direct.before(loc, source).definite_loan()).flatten().or_else(|| {
-            let issue = crate::facts::call_stores::reaching_issue(tcx, body, &runs, loc, source, &strong_stores, &writable_addresses)?;
-            loans.iter().find(|loan| loan.issue == Some(issue)).map(|loan| loan.loan)
-        });
-        let store = &mut call_holders.get_mut(&loc).unwrap().stores[index];
-        store.effective_loan = loan.filter(|loan| swap || store.loans.contains(loan));
-    }
-
     writable_addresses
 }
 
@@ -591,7 +554,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
     let untracked = &pol_data.untracked;
     let pol = &pol_data.pol;
     let spol = &pol_data.spol;
-    let for_loops = &pol_data.for_loops;
     let loans = &mut loans_data.loans;
     let published = &holders_data.published;
     let holder_columns = &mut holders_data.holder_columns;
@@ -601,7 +563,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
-    let _ = (for_loops, stores, columns, synth, pol, spol, held_in);
     if let Some(t) = env.bwf.location_table.as_ref() {
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         if !runs.contains(&bb) { continue; }
@@ -911,8 +872,6 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
             if *k == 0 && !matches!(body.local_decls[*local].ty.kind(), TyKind::Ref(..) | TyKind::Tuple(..) | TyKind::Array(..))
                 && !body.local_decls[*local].ty.ty_adt_def().is_some_and(|def| def.is_struct() && def.did().is_local() || def.is_enum())
             {
-                l.direct_locals.insert(*local);
-                l.direct_holder_focus.get_or_insert_with(|| PlaceId::local(*local));
                 l.direct_holders.insert(PlaceId::local(*local));
                 holder_columns.entry(l.loan).or_default().push((Place::from(*local), Place::from(*local), n.clone()));
             }
@@ -955,9 +914,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
     env: &BodyEnv<'a, 'bwf, 'tcx>,
     cols: &ColumnsData<'tcx>,
     pol_data: &PoloniusData<'tcx>,
-    loans_data: &LoansData<'_, 'tcx>,
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
-    stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     direct: &DirectHolders<'a, 'tcx>,
     holders_data: &HoldersData<'tcx>,
     flow: &mut Flow<'_, '_, 'tcx>,
@@ -980,25 +937,18 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
     let bwf = env.bwf;
     let body = env.body;
     let cx = env.cx;
-    let runs = env.runs;
     let move_data = env.move_data;
     let table = bwf.location_table.as_ref();
     let columns = &cols.columns;
     let synth = &cols.synth;
     let base = pol_data.base;
     let untracked = &pol_data.untracked;
-    let pol = &pol_data.pol;
-    let spol = &pol_data.spol;
-    let unused = &loans_data.unused;
     let holder_columns = &holders_data.holder_columns;
     let iterators = &holders_data.iterators;
     let tracked_children = &holders_data.tracked_children;
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
-    let executes_at = |block| env.executes_at(block);
-    let executed_successors = |loc: Location| env.executed_successors(loc);
-    let _ = (runs, columns, synth, pol, spol, unused, source_slots, stores, out_for, held_in, executes_at, executed_successors);
     let caller_slot = bi.index().checked_sub(base).and_then(|id| untracked[id].param).and_then(|param| {
         // A mutable binding may already contain a different reference.
         if body.local_decls[param].mutability.is_mut() { return None; }
@@ -1249,13 +1199,12 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
     let inscope = &mut cursors.inscope;
     let drops_at_reassign = |place, target| env.drops_at_reassign(place, target);
     let executes_at = |block| env.executes_at(block);
-    let executed_successors = |loc: Location| env.executed_successors(loc);
     let out_for = |loan: BorrowIndex| pol_data.out_for(loan);
     let held_in = |os: &[Origin], p: Point| pol_data.held_in(os, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let collection_place = |loan: usize| pol_data.collection_place(env, loan);
     let mut evs = std::mem::take(&mut loans_data.evs);
-    let (drop_origins, reference_slots_empty_done) = {
+    let (drop_origins, _) = {
         let reference_slots = &loans_data.reference_slots;
         let loans = &mut loans_data.loans;
     // Drop-use includes fields destroyed by drop glue, even when the
@@ -1290,15 +1239,13 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
 
         (drop_origins, ())
     };
-    let _ = reference_slots_empty_done;
     let reference_slots = &loans_data.reference_slots;
     let loans = &loans_data.loans;
     let unused = &loans_data.unused;
     let holder_columns = &holders_data.holder_columns;
     let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>, repoint: bool| {
-        compute_end_provenance(env, cols, pol_data, loans_data, source_slots, stores, direct, holders_data, flow, loc, bi, li, only, repoint)
+        compute_end_provenance(env, cols, pol_data, source_slots, direct, holders_data, flow, loc, bi, li, only, repoint)
     };
-    let _ = (typing_env, columns, synth, untracked, for_loops, call_relationships, executes_at, executed_successors, out_for, collection_place, unused, holder_columns);
     let mut drop_holders = BTreeMap::<usize, BTreeSet<PlaceId>>::new();
     let mut reassign_drop_holders = BTreeMap::<_, BTreeSet<_>>::new();
     let mut moved_call_fields = BTreeMap::new();
@@ -1308,7 +1255,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
-        let (mut places, paths, caller_slot, exact, retained, mut proofs, operands, (inherited, _)) = {
+        let (mut places, _, caller_slot, _, retained, mut proofs, _, (inherited, _)) = {
             let with_repoint = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None, true);
             if let Some(slot) = with_repoint.7 .1.clone().filter(|_| ev.drop_route == DropRoute::Normal) {
                 region_holders.entry(*loan).or_insert(slot);
@@ -1319,7 +1266,6 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
             if with_repoint.0.is_empty() && !region_only { end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None, false) } else { with_repoint }
         };
         if !inherited.is_empty() { inherited_holders.entry(*loan).or_default().extend(inherited); }
-        ev.operand_end_places = operands;
         if places.is_empty() && unused.contains(loan) {
             if let Some(param) = untracked[*loan - base].param {
                 places.push(EndPlace::new(tcx, Place::from(param), cx.names.locals[&param].clone()));
@@ -1395,52 +1341,15 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
             ev.fieldless_operand = source_slots.fieldless_operand(ev.location, to).and_then(|place|
                 Some(EndPlace::new(tcx, place, cx.name(place)?)));
             if ev.drop_route == DropRoute::Normal && !for_loops.is_empty() {
-                if let Some(place) = collection_place(*loan) {
-                    let place = resolve_temp_deref(tcx, body, place);
+                if let Some(_) = collection_place(*loan) {
                     inscope.seek_before_primary_effect(to);
-                    let mut overlaps = false;
-                    let mut shared_holders = BTreeSet::new();
-                    for other in inscope.get().iter() {
-                        let (_, borrow) = bwf.borrow_set.location_map().get_index(other.index()).unwrap();
-                        let borrowed = resolve_temp_deref(tcx, body, borrow.borrowed_place());
-                        overlaps |= places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap);
-                        if borrowed == place && borrow.kind() == BorrowKind::Shared {
-                            shared_holders.extend(holder_columns.get(&other.index()).into_iter().flatten()
-                                .filter(|(holder, _, _)| holder.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
-                                    && direct.before(to, *holder).definite_loan() == Some(other.index()))
-                                .map(|(_, _, name)| name.clone()));
-                        }
-                    }
-                    ev.collection_shared_holder = shared_holders.pop_first().filter(|_| shared_holders.is_empty());
-                    let tracked = match move_data.rev_lookup.find(place.as_ref()) {
-                        LookupResult::Exact(path) => Some((path, true)),
-                        LookupResult::Parent(path) => path.map(|path| (path, false)),
-                    };
-                    ev.collection_released = !overlaps && tracked.is_some_and(|(path, exact)| {
-                        let state = flow.state(&[to], false, path);
-                        // An untracked projection has no tracked descendants.
-                        // A sibling move can leave its ancestor partly moved.
-                        state.may_init && !state.may_uninit && !state.payload_maybe && !state.payload_moved
-                            && (!exact || state.history() == Init::Own)
-                    });
                 }
             }
         }
-        ev.exact_end_places = exact;
-        if let Some((table, to)) = table.zip(ev.occurrence.successor).filter(|(_, to)|
+        if let Some((_, to)) = table.zip(ev.occurrence.successor).filter(|(_, to)|
             ev.drop_route == DropRoute::Normal && env.executes_edge(at, *to))
         {
             inscope.seek_before_primary_effect(to);
-            ev.stopped_references.extend(columns.iter().filter_map(|(_, place, _)| {
-                (decl_place_ty(tcx, body, *place).is_ref()
-                    && places.iter().any(|slot| slot.matches(tcx, *place))
-                    && held_by_place(*place, table.start_index(to)).is_empty()
-                    && !inscope.get().iter().any(|loan| {
-                        let borrowed = bwf.borrow_set[loan].borrowed_place();
-                        place_under(borrowed, *place) || place_under(*place, borrowed)
-                    }))
-                    .then(|| PlaceId::new(tcx, *place))
-            }));
         }
         if li.runs && executes_at(at.block) && ev.drop_route != DropRoute::Unwind {
             let borrowed = bwf.borrow_set.location_map().get_index(*loan).map(|(_, data)| data.borrowed_place());
@@ -1476,23 +1385,18 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
         if let Some((local, successor)) = bwf.borrow_set.location_map().get_index(*loan)
             .and_then(|(_, data)| data.borrowed_place().as_local()).zip(ev.occurrence.successor)
         {
-            if let Some(mpi) = move_data.rev_lookup.find_local(local).filter(|_| body.local_decls[local].mutability.is_mut())
+            if let Some(_) = move_data.rev_lookup.find_local(local).filter(|_| body.local_decls[local].mutability.is_mut())
             {
                 inscope.seek_before_primary_effect(successor);
-                ev.lender_writable = flow.state(&[successor], false, mpi).history() == Init::Own
-                    && !inscope.get().iter().any(|id| bwf.borrow_set.location_map().get_index(id.index())
-                        .is_some_and(|(_, other)| other.borrowed_place().local == local));
             }
         }
         ev.end_places = places;
         proofs.sort();
         proofs.dedup();
         ev.holder_proofs = proofs;
-        ev.transfer_paths = paths;
     }
 
     loans_data.evs = evs;
-    let _ = (&mut flow, inscope);
     holders_data.drop_origins = drop_origins;
     holders_data.drop_holders = drop_holders;
     holders_data.reassign_drop_holders = reassign_drop_holders;

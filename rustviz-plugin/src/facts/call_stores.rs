@@ -1,10 +1,10 @@
 //! An instantiated lifetime can carry a loan past a call even when the
 //! callee never stores the supplied reference. Trace MIR writes separately.
 use rustc_hir::def_id::DefId;
-use rustc_middle::mir::{BasicBlock, Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
+use rustc_middle::mir::{Body, BorrowKind, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
 use rustc_middle::ty::{TyCtxt, TyKind, TypingEnv};
 use rustc_span::Symbol;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use super::rows::real_successor_blocks;
 use super::call_relationships::{Projection, project, projection};
@@ -494,125 +494,3 @@ pub(super) fn writable_addresses<'tcx>(body: &Body<'tcx>) -> Vec<(Location, Plac
     }).collect()
 }
 
-/// Is an address of this slot available on a path to the instruction?
-/// A later borrow made for the swap itself is irrelevant on acyclic paths.
-fn previously_exposed(
-    body: &Body<'_>, runs: &BTreeSet<BasicBlock>, at: Location, place: Place<'_>,
-    addresses: &[(Location, Place<'_>)],
-) -> bool {
-    let sites: Vec<_> = addresses.iter().filter(|(loc, p)| runs.contains(&loc.block) && overlaps(place, *p))
-        .map(|(loc, _)| *loc).collect();
-    if sites.is_empty() { return false; }
-    let mut work = vec![at];
-    let mut seen = BTreeSet::new();
-    while let Some(point) = work.pop() {
-        if !seen.insert(point) { continue; }
-        if sites.iter().any(|loc| loc.block == point.block && loc.statement_index < point.statement_index) {
-            return true;
-        }
-        work.extend(crate::facts::graph::incoming(body, point.block).iter().copied()
-            .filter(|bb| runs.contains(bb) && real_successor_blocks(body, *bb).contains(&point.block))
-            .map(|bb| body.terminator_loc(bb)));
-    }
-    false
-}
-
-fn overlaps(a: Place<'_>, b: Place<'_>) -> bool {
-    a.local == b.local && !a.projection.iter().zip(b.projection.iter()).any(|(a, b)| match (a, b) {
-        (ProjectionElem::Field(a, _), ProjectionElem::Field(b, _)) => a != b,
-        (ProjectionElem::Downcast(_, a), ProjectionElem::Downcast(_, b)) => a != b,
-        _ => false,
-    })
-}
-
-/// Prove a prefix of a place. An index local can hold a different value
-/// at the read and the write, even when both use the same MIR local.
-fn definite_prefix<'tcx>(place: Place<'tcx>, prefix: Place<'tcx>) -> bool {
-    place.local == prefix.local && place.projection.len() >= prefix.projection.len()
-        && place.projection.iter().zip(prefix.projection.iter()).all(|(a, b)| match (a, b) {
-            (ProjectionElem::Field(a, _), ProjectionElem::Field(b, _)) => a == b,
-            (ProjectionElem::Downcast(_, a), ProjectionElem::Downcast(_, b)) => a == b,
-            (ProjectionElem::ConstantIndex { .. }, ProjectionElem::ConstantIndex { .. }) => a == b,
-            _ => false,
-        })
-}
-
-/// Trace a concrete reference back through the caller's assignments and
-/// strong call writes. Borrowck origins can include a loan from a value
-/// that an earlier call replaced. Keep that loan as a constraint, but
-/// never use it to identify the reference stored by this call.
-pub(super) fn reaching_issue<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    runs: &BTreeSet<BasicBlock>,
-    mut at: Location,
-    mut place: Place<'tcx>,
-    stores: &BTreeMap<Location, Vec<(Place<'tcx>, Place<'tcx>)>>,
-    addresses: &[(Location, Place<'tcx>)],
-) -> Option<Location> {
-    let mut seen = HashSet::new();
-    while seen.insert((at, place)) && !place.is_indirect() {
-        let block = &body[at.block];
-        for (index, stmt) in block.statements[..at.statement_index].iter().enumerate().rev() {
-            let StatementKind::Assign(a) = &stmt.kind else {
-                if matches!(stmt.kind, StatementKind::StorageLive(l) | StatementKind::StorageDead(l) if l == place.local) {
-                    return None;
-                }
-                continue;
-            };
-            let destination = super::body::resolve_write_deref(tcx, body, a.0);
-            if destination.is_indirect() { return None; }
-            if !overlaps(place, destination) { continue; }
-            if !definite_prefix(place, destination) {
-                return None;
-            }
-            let suffix = &place.projection[destination.projection.len()..];
-            match &a.1 {
-                Rvalue::Use(operand) => place = operand.place()?.project_deeper(suffix, tcx),
-                Rvalue::Ref(_, _, borrowed) if suffix.is_empty() => {
-                    if borrowed.projection.as_slice() == [ProjectionElem::Deref] && body.local_decls[borrowed.local].ty.is_ref() {
-                        place = Place::from(borrowed.local);
-                    } else {
-                        return Some(Location { statement_index: index, ..at });
-                    }
-                }
-                _ => return None,
-            }
-        }
-        let mut predecessors = crate::facts::graph::incoming(body, at.block).iter().copied()
-            .filter(|&bb| runs.contains(&bb) && real_successor_blocks(body, bb).contains(&at.block));
-        let prev = predecessors.next()?;
-        if predecessors.next().is_some() { return None; }
-        at = body.terminator_loc(prev);
-        let exposed = || previously_exposed(body, runs, at, place, addresses);
-        match &body[prev].terminator().kind {
-            TerminatorKind::Call { destination, args, .. } => {
-                if destination.is_indirect() || overlaps(place, *destination) { return None; }
-                let mut writes = stores.get(&at).into_iter().flatten().filter(|(dest, _)| overlaps(place, *dest));
-                if let Some((dest, source)) = writes.next() {
-                    if writes.next().is_some() || !definite_prefix(place, *dest) { return None; }
-                    place = source.project_deeper(&place.projection[dest.projection.len()..], tcx);
-                } else if (args.is_empty() || args.iter().any(|arg| {
-                    let ty = arg.node.ty(&body.local_decls, tcx);
-                    // A writable pointer can travel inside an aggregate.
-                    // Only a resolved, disjoint top-level pointer rules
-                    // out a write through that operand.
-                    if ty.is_mutable_ptr() && ty.builtin_deref(true).is_some_and(|ty| ty.is_primitive() || ty.is_ref()) {
-                        let Some(arg) = arg.node.place() else { return true };
-                        let written = super::body::resolve_write_deref(tcx, body, tcx.mk_place_deref(arg));
-                        written.is_indirect() || overlaps(place, written)
-                    } else {
-                        !ty.is_primitive()
-                    }
-                })) && exposed() {
-                    return None;
-                }
-            }
-            TerminatorKind::Drop { place: dropped, .. }
-                if overlaps(place, *dropped) || exposed() && dropped.ty(&body.local_decls, tcx).ty.needs_drop(tcx, body.typing_env(tcx)) =>
-                return None,
-            _ => {}
-        }
-    }
-    None
-}

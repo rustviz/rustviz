@@ -22,7 +22,6 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) cx: &'a Cx<'bwf, 'tcx>,
     pub(super) bindings: &'a crate::expr_visitor_utils::BindingNameCache,
     pub(super) switches: &'a [SwitchExit],
-    pub(super) constant_refs: &'a BTreeSet<Local>,
     pub(super) rt_body: &'a Body<'tcx>,
     pub(super) runs: &'a BTreeSet<BasicBlock>,
     pub(super) checked: &'a BTreeSet<BasicBlock>,
@@ -44,8 +43,6 @@ pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
 pub(super) struct CallAndLenderFlags {
     pub(super) exclusive_edges: Vec<(SwitchEdge, BTreeSet<BasicBlock>)>,
     pub(super) entered_together: Vec<(crate::facts::SourceArm, BTreeSet<BasicBlock>)>,
-    pub(super) outlives_call_loans: BTreeSet<usize>,
-    pub(super) lender_reassigned_while_live: BTreeSet<usize>,
 }
 
 /// Column inventory, synthetic field columns, and short-circuit branches.
@@ -250,12 +247,6 @@ pub(super) fn collect_variables<'tcx>(
         TyKind::Ref(..) => VarKind::SharedRef,
         _ => VarKind::Owner,
     };
-    let option_ref_region = |ty: rustc_middle::ty::Ty<'tcx>| {
-        let TyKind::Adt(def, args) = ty.kind() else { return None };
-        if !tcx.is_diagnostic_item(rustc_span::sym::Option, def.did()) { return None; }
-        let TyKind::Ref(region, ..) = args.type_at(0).kind() else { return None };
-        Some(*region)
-    };
     let mut vars: Vec<VarInfo> = Vec::new();
     for (local, name) in &cx.names.locals {
         let decl = &body.local_decls[*local];
@@ -291,7 +282,6 @@ pub(super) fn collect_variables<'tcx>(
         });
     }
 
-    let _ = option_ref_region;
     vars
 }
 
@@ -368,7 +358,6 @@ fn entered_together(tcx: TyCtxt<'_>, rt_body: &Body<'_>, executes: &BTreeSet<Bas
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     tcx: TyCtxt<'tcx>,
-    bwf: &'bwf BodyWithBorrowckFacts<'tcx>,
     body: &'bwf Body<'tcx>,
     rb: &RuntimeBodies<'tcx>,
     switches: &[SwitchExit],
@@ -404,23 +393,11 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
             }).collect();
         (!targets.is_empty()).then_some((edge, targets))
     }).collect();
-
-    let mut outlives_call_loans = BTreeSet::new();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
+    for (_, data) in body.basic_blocks.iter_enumerated() {
         let term = data.terminator();
-        let TerminatorKind::Call { args, target: Some(target), .. } = &term.kind else { continue };
-        let call_loc = body.terminator_loc(bb);
+        let TerminatorKind::Call { target: Some(target), .. } = &term.kind else { continue };
         inscope.seek_before_primary_effect(Location { block: *target, statement_index: 0 });
-        for arg in args {
-            if arg.node.ty(&body.local_decls, tcx).ref_mutability() != Some(rustc_hir::Mutability::Mut) { continue; }
-            let issue = arg.node.place().and_then(|p| crate::facts::call_wording::operand_borrow(body, call_loc, p));
-            let loan_idx = issue.and_then(|(loc, _)| bwf.borrow_set.location_map().get_index_of(&loc));
-            if let Some(idx) = loan_idx.filter(|&idx| inscope.get().contains(BorrowIndex::from_usize(idx))) {
-                outlives_call_loans.insert(idx);
-            }
-        }
     }
-    let mut lender_reassigned_while_live = BTreeSet::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         if !runs.contains(&bb) { continue; }
         for (si, stmt) in data.statements.iter().enumerate() {
@@ -432,28 +409,10 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
             let n = place.projection.len();
             if n > 0 && !place.projection.iter().all(|p| matches!(p, rustc_middle::mir::ProjectionElem::Field(..))) { continue; }
             inscope.seek_before_primary_effect(Location { block: bb, statement_index: si });
-            for idx in inscope.get().iter() {
-                let bp = bwf.borrow_set[idx].borrowed_place();
-                let through = bp.local == place.local && if n == 0 { bp.is_indirect() } else {
-                    // (Field by index: their types carry different regions.)
-                    bp.projection.len() > n && bp.projection[..n].iter().zip(place.projection.iter()).all(|(a, b)| matches!((a, b),
-                        (rustc_middle::mir::ProjectionElem::Field(i, _), rustc_middle::mir::ProjectionElem::Field(j, _)) if *i == j))
-                        && matches!(bp.projection[n], rustc_middle::mir::ProjectionElem::Deref)
-                };
-                if through {
-                    lender_reassigned_while_live.insert(idx.as_usize());
-                }
-            }
         }
         if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
             if destination.projection.is_empty() {
                 inscope.seek_before_primary_effect(body.terminator_loc(bb));
-                for idx in inscope.get().iter() {
-                    let bp = bwf.borrow_set[idx].borrowed_place();
-                    if bp.local == destination.local && bp.is_indirect() {
-                        lender_reassigned_while_live.insert(idx.as_usize());
-                    }
-                }
             }
         }
     }
@@ -461,8 +420,6 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     CallAndLenderFlags {
         exclusive_edges,
         entered_together: entered_together(tcx, rt_body, executes, switches),
-        outlives_call_loans,
-        lender_reassigned_while_live,
     }
 }
 
@@ -620,7 +577,6 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
     for column in &mut column_info {
         column.parent = parents.get(&(column.local, column.name.as_str())).map(|p| (*p).to_owned());
     }
-    let column_name = |mpi: MovePathIndex| columns.iter().find(|(m, _, _)| *m == mpi).map(|(_, _, n)| n.clone());
     let body_root = tcx.hir_body_owned_by(def_id.expect_local()).value.hir_id;
     let mut short_circuit_branches = rustc_data_structures::fx::FxHashSet::default();
     for &block in runs {
@@ -726,7 +682,6 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         }
     }
 
-    let _ = column_name;
     ColumnsData {
         columns,
         column_info,

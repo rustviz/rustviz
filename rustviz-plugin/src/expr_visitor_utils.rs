@@ -4,9 +4,8 @@ use std::collections::HashMap;
 use rustc_hir::Mutability;
 use crate::svg_generator::data::{ShadowNote, RcCall, RcKind};
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
-use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
 use rustc_span::Span;
-use rustc_hir::{Expr, ExprKind, Path, def::{CtorOf, DefKind, Res}, Pat, PatKind, QPath, HirId, UnOp};
+use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId};
 
 /// True iff the path `raw` ends in the whole function `String::from`, not in
 /// a longer name that merely starts with it (`String::from_utf8_lossy`,
@@ -509,11 +508,6 @@ pub fn span_to_line(span:&Span, tcx: &TyCtxt) -> usize{
   tcx.row_of(span.source_callsite()).0
 }
 
-/// Line (in the user's file) where `span` ends; see `span_to_line`.
-pub fn span_end_line(span:&Span, tcx: &TyCtxt) -> usize{
-  tcx.end_row_of(span.source_callsite()).0
-}
-
 // Render an ADT as a single owning column (like a primitive) rather
 // than recursing into its struct fields when the type is defined
 // outside the user's crate. RustViz is a teaching tool against a
@@ -535,23 +529,6 @@ pub fn ty_is_special_owner<'tcx>(t: &Ty<'tcx>) -> bool {
   false
 }
 
-/// Whether `pat` is irrefutable (matches every value of its type).
-pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckResults) -> bool {
-  let is_struct = |qpath: &QPath| matches!(typeck.qpath_res(qpath, pat.hir_id),
-    Res::Def(DefKind::Struct | DefKind::Ctor(CtorOf::Struct, _), _));
-  match pat.kind {
-    PatKind::Wild => true,
-    PatKind::Binding(_, _, _, sub) => sub.is_none_or(|p| pat_is_irrefutable(p, typeck)),
-    PatKind::Tuple(pats, _) => pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
-    PatKind::Box(p) | PatKind::Deref(p) | PatKind::Ref(p, ..) => pat_is_irrefutable(p, typeck),
-    PatKind::Struct(ref qpath, fields, _) =>
-      is_struct(qpath) && fields.iter().all(|f| pat_is_irrefutable(f.pat, typeck)),
-    PatKind::TupleStruct(ref qpath, pats, _) =>
-      is_struct(qpath) && pats.iter().all(|p| pat_is_irrefutable(p, typeck)),
-    _ => false,
-  }
-}
-
 /// Whether what a reference of type `ref_ty` points to is `Copy` or a plain
 /// value needing no drop.
 pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
@@ -571,173 +548,6 @@ pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::Owne
     && !ty.is_closure()
     && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
     && !ty.is_ref()
-}
-
-/// How many references a method call's receiver or a call's argument
-/// `e` goes through before rustc borrows it, if it's a local reference
-/// variable r, possibly behind written `*`s: the built-in derefs of r
-/// (written, then rustc's adjustments) that each deref a reference, and
-/// the type of the place they reach. `r.len()` with `r: &&String`
-/// derefs r twice and borrows the String `**r` (`str::len(&***r)`, the
-/// third deref being `String`'s `Deref`): `(2, String)`; so does
-/// `show_str(r)` with `show_str(s: &String)` (`show_str(&**r)`). Only
-/// when the adjustments end in a borrow. None for anything else.
-pub fn borrowed_deref_depth<'tcx>(e: &Expr<'tcx>, typeck: &TypeckResults<'tcx>) -> Option<(usize, Ty<'tcx>)> {
-  let mut base = e;
-  let mut written = 0;
-  while let ExprKind::Unary(UnOp::Deref, inner) = base.kind {
-    base = inner;
-    written += 1;
-  }
-  if !matches!(base.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. }))) {
-    return None;
-  }
-  let adjs = typeck.expr_adjustments(e);
-  if !matches!(adjs.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..)))) {
-    return None;
-  }
-  let auto = adjs.iter().take_while(|a| matches!(a.kind, Adjust::Deref(DerefAdjustKind::Builtin))).count();
-  let mut ty = typeck.expr_ty(base);
-  let mut n = 0;
-  while n < written + auto && ty.is_ref() {
-    ty = ty.builtin_deref(true)?;
-    n += 1;
-  }
-  Some((n, ty))
-}
-
-/// `borrowed_deref_depth` for a local `Box` (not a reference) that
-/// rustc derefs through the Box(es) and then through a reference it
-/// holds before borrowing: `k.push('!')` / `k.len()` / `(*k).push('!')`
-/// with `k: Box<&mut String>` borrow `**k`, the String the reference
-/// `*k` points to (#1282). `Some((derefs, borrowed place's type, whether
-/// the reference just before it is a `&mut`))`, only when the borrowed
-/// place sits directly behind a reference.
-pub fn boxed_ref_deref_depth<'tcx>(e: &Expr<'tcx>, typeck: &TypeckResults<'tcx>) -> Option<(usize, Ty<'tcx>, bool)> {
-  let mut base = e;
-  let mut written = 0;
-  while let ExprKind::Unary(UnOp::Deref, inner) = base.kind {
-    base = inner;
-    written += 1;
-  }
-  if !matches!(base.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. }))) {
-    return None;
-  }
-  let mut ty = typeck.expr_ty(base);
-  if !ty.is_box() {
-    return None;
-  }
-  let adjs = typeck.expr_adjustments(e);
-  if !matches!(adjs.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..)))) {
-    return None;
-  }
-  let auto = adjs.iter().take_while(|a| matches!(a.kind, Adjust::Deref(DerefAdjustKind::Builtin))).count();
-  let mut n = 0;
-  let mut last_ref: Option<bool> = None;
-  while n < written + auto {
-    if ty.is_box() {
-      ty = ty.boxed_ty()?;
-      last_ref = None;
-    } else if let rustc_middle::ty::TyKind::Ref(_, t, m) = ty.kind() {
-      last_ref = Some(m.is_mut());
-      ty = *t;
-    } else {
-      return None;
-    }
-    n += 1;
-  }
-  let held_mut = last_ref?;
-  (n >= 2).then_some((n, ty, held_mut))
-}
-
-/// `borrowed_deref_depth` for an element of a local array that holds a
-/// reference, which rustc derefs through before borrowing:
-/// `k[0].push('!')` / `takes(k[0])` with `k: [&mut String; 1]` borrow
-/// `*k[0]`, the String the reference `k[0]` points to, not k (#1319).
-/// Array indexing is built in, so only that element is borrowed through,
-/// and k needn't be `mut`. `Some((the indexed element expression, derefs
-/// past it, the borrowed place's type, whether the reference just before
-/// it is a `&mut`))`. Not a `Vec` (its `IndexMut` borrows the Vec
-/// itself) or a slice reached through a reference. Also a written
-/// reborrow, `takes(&mut *k[0])`.
-pub fn array_elem_ref_deref_depth<'tcx, 'a>(e: &'a Expr<'tcx>, typeck: &TypeckResults<'tcx>) -> Option<(&'a Expr<'tcx>, usize, Ty<'tcx>, bool)> {
-  let (mut elem, written_borrow) = match e.kind {
-    ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, _, operand) => (operand, true),
-    _ => (e, false),
-  };
-  let mut written = 0;
-  while let ExprKind::Unary(UnOp::Deref, inner) = elem.kind {
-    elem = inner;
-    written += 1;
-  }
-  let ExprKind::Index(coll, ..) = elem.kind else { return None };
-  if typeck.is_method_call(elem)
-    || !matches!(coll.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. })))
-    || !matches!(typeck.expr_ty(coll).kind(), rustc_middle::ty::TyKind::Array(..))
-  {
-    return None;
-  }
-  let adjs = typeck.expr_adjustments(e);
-  let auto = if written_borrow {
-    0
-  } else if matches!(adjs.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..)))) {
-    adjs.iter().take_while(|a| matches!(a.kind, Adjust::Deref(DerefAdjustKind::Builtin))).count()
-  } else {
-    return None;
-  };
-  let mut ty = typeck.expr_ty(elem);
-  let mut n = 0;
-  let mut last_ref = None;
-  while n < written + auto {
-    let rustc_middle::ty::TyKind::Ref(_, t, m) = ty.kind() else { return None };
-    last_ref = Some(m.is_mut());
-    ty = *t;
-    n += 1;
-  }
-  Some((elem, n.checked_sub(1)?, ty, last_ref?))
-}
-
-/// True iff the method receiver `rcvr` hands the callee a reference to
-/// the local reference variable r itself, not to what r points to:
-/// `r.show()` autoref'd (`fn show(&self)` with Self = `&String`), or
-/// `(&r).show()` / `(&mut r).bump()` written (#938). The receiver
-/// counterpart of `ref_var_borrow`. Not `r.len()`, which derefs
-/// through r and borrows `*r`.
-pub fn ref_var_receiver_borrow(rcvr: &Expr, typeck: &TypeckResults) -> bool {
-  let (inner, written) = match rcvr.kind {
-    ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, _, inner) => (inner, 1),
-    _ => (rcvr, 0),
-  };
-  let adjs = typeck.expr_adjustments(rcvr);
-  matches!(inner.kind, ExprKind::Path(QPath::Resolved(_, Path { res: Res::Local(_), .. })))
-    && typeck.expr_ty(inner).is_ref()
-    && adjs.iter().filter(|a| matches!(a.kind, Adjust::Deref(_))).count() == written
-    && matches!(adjs.last().map(|a| &a.kind), Some(Adjust::Borrow(AutoBorrow::Ref(..))))
-}
-
-/// True iff rustc auto-referenced the method receiver `rcvr` in place:
-/// `s.len()` is `String::len(&s)`, `s.push_str(t)` is
-/// `String::push_str(&mut s, t)`, `v.iter()` is `<[T]>::iter(&*v)`. The
-/// receiver is a place that isn't itself a reference, and its
-/// adjustments include an autoborrow (`Adjust::Borrow(AutoBorrow::Ref)`,
-/// possibly after auto-derefs through `Box` / `Deref` impls).
-///
-/// Not an autoref (returns false):
-/// - `r.len()` / `r.push_str(..)` with `r: &String` / `&mut String`:
-///   rustc derefs and reborrows (`&*r`, `&mut *r`); no new borrow of a
-///   place is created. The `&mut` case has its own reborrow note.
-/// - `(&s).len()`: the `&` is written; the receiver is a reference.
-/// - `(*r).len()`: the place is reached through an explicit `*`, so
-///   the inserted `&` reborrows `*r` rather than borrowing a local.
-pub fn is_method_autoref(rcvr: &Expr, typeck: &TypeckResults) -> bool {
-  let ty = typeck.expr_ty(rcvr);
-  if ty.is_ref() || ty.is_raw_ptr() {
-    return false;
-  }
-  if let ExprKind::Unary(UnOp::Deref, _) = rcvr.kind {
-    return false;
-  }
-  typeck.expr_adjustments(rcvr).iter().any(|a| matches!(a.kind, Adjust::Borrow(AutoBorrow::Ref(..))))
 }
 
 /// `a <op> b` where `<op>` is an overloaded operator whose trait method

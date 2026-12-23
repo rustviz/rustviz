@@ -3,7 +3,6 @@
 //! propagate origins. No data selects a path or determines a payload.
 //! These descriptions are uncredited unless independently checked.
 mod calls;
-mod structural;
 
 use rustc_hir::{def_id::DefId, LangItem};
 use rustc_middle::{
@@ -15,44 +14,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Selection {
-    pub order: BTreeMap<Location, usize>,
-    pub writes: Vec<Write>,
-
     pub closures: Vec<(DefId, Invocation)>,
-    pub reborrows: BTreeMap<Local, Vec<(Location, Local)>>,
-    pub handoff: Vec<(Location, Local, Local)>,
-    pub last_call: BTreeMap<Local, (Location, String)>,
-
-    pub removed: BTreeMap<Local, (Location, Local)>,
-    pub replaced: BTreeSet<(Location, Local)>,
-
-    pub pair: BTreeSet<Local>,
-    pub length_tests: Vec<(Local, Location, Local)>,
-    pub guards: BTreeSet<Location>,
-    pub pushes: BTreeMap<Location, Local>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Invocation {
     pub holder: Local,
     pub error: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum Change {
-    Assign,
-    Via(),
-    Call(),
-    Swap,
-    Destructor,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Write {
-    pub at: Location,
-    pub until: usize,
-    pub holder: Local,
-    pub previous: Option<Local>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,17 +149,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         Some(v)
     }
 
-    fn invalidate(&mut self, l: Local) {
-        if self.named.contains(&l) {
-            for w in self.result.writes.iter_mut().rev().filter(|w| w.holder == l) {
-                if w.until != usize::MAX {
-                    break;
-                }
-                w.until = self.result.order.len() - 1;
-            }
-        }
-    }
-
     // A reference passed to an unknown function or hidden in a
     // destructor may change an exposed place, even inside an ADT.
     // Unexposed stack locals (e.g. a previously computed length)
@@ -201,30 +158,16 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         for &l in &self.exposed {
             self.memory.remove(&l);
         }
-        for w in self.result.writes.iter_mut().rev() {
-            if w.until == usize::MAX && self.exposed.contains(&w.holder) {
-                w.until = self.result.order.len() - 1;
-            }
-        }
     }
 
     fn forget(&mut self) {
         self.memory.clear();
-        for w in self.result.writes.iter_mut().rev() {
-            if w.until == usize::MAX {
-                w.until = self.result.order.len() - 1;
-            }
-        }
     }
 
-    fn put(&mut self, at: Location, slot: Slot, v: Origin, change: Change) {
-        self.invalidate(slot.0);
+    fn put(&mut self, slot: Slot, v: Origin) {
         if v.size() > 64 {
             self.memory.remove(&slot.0);
             return;
-        }
-        if self.named.contains(&slot.0) {
-            self.note(at, &slot, &v, change);
         }
         if slot.1.is_empty() {
             self.memory.insert(slot.0, v);
@@ -248,65 +191,13 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         }
     }
 
-    fn note(&mut self, at: Location, s: &Slot, value: &Origin, change: Change) -> Option<()> {
-        let tcx = self.tcx;
-        let mut t = self.body.local_decls[s.0].ty;
-        let mut suffix = String::new();
-        for (depth, &i) in s.1.iter().enumerate() {
-            match t.kind() {
-                ty::Array(inner, _) | ty::Slice(inner) => {
-                    suffix.push_str(&format!("[{i}]"));
-                    t = *inner;
-                }
-                ty::Adt(d, args) if tcx.is_diagnostic_item(sym::Vec, d.did()) => {
-                    suffix.push_str(&format!("[{i}]"));
-                    t = args.type_at(0);
-                }
-                ty::Adt(d, args) if d.is_struct() => {
-                    let f = d.non_enum_variant().fields.iter().nth(i)?;
-                    suffix.push('.');
-                    suffix.push_str(f.name.as_str());
-                    t = crate::facts::type_parts::field_ty(tcx, self.body, f, args);
-                }
-                ty::Adt(d, args) if d.is_enum() && matches!(change, Change::Swap) => {
-                    let prefix = Slot(s.0, s.1[..depth].to_vec());
-                    let Origin::Fields(Some(tag), ..) = self.get(&prefix) else { return None };
-                    let variant = d.variants().iter().nth(*tag)?;
-                    t = crate::facts::type_parts::field_ty(tcx, self.body, variant.fields.iter().nth(i)?, args);
-                    suffix.push_str(" payload");
-                }
-                _ => return None,
-            }
-        }
-        let some = option(tcx, t) && matches!(value, Origin::Fields(Some(1), ..));
-        let target = if some { value.field(0)? } else { value }.referent()?;
-        if !self.named.contains(&target) || target == s.0 {
-            return None;
-        }
-        self.result.writes.push(Write {
-            at,
-            until: usize::MAX,
-            holder: s.0,
-            
-            
-            
-            
-            
-            previous: self.get(s).referent(),
-            
-        });
-        Some(())
-    }
-
     fn run(&mut self) {
         let mut bb = START_BLOCK;
         let body = self.body;
         let mut seen = BTreeSet::new();
         while seen.insert(bb) {
             let block = &body[bb];
-            for (i, st) in block.statements.iter().enumerate() {
-                let at = Location { block: bb, statement_index: i };
-                self.result.order.insert(at, self.result.order.len());
+            for (_, st) in block.statements.iter().enumerate() {
                 match &st.kind {
                     StatementKind::Assign(a) => {
                         let (dst, rv) = &**a;
@@ -339,7 +230,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                         // A moved-out payload cannot be used to describe a later drop.
                         if let Rvalue::Use(Operand::Move(p)) = rv {
                             if !p.projection.is_empty() && !p.is_indirect() {
-                                self.invalidate(p.local);
                                 self.memory.remove(&p.local);
                             }
                         }
@@ -347,7 +237,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                             for op in ops {
                                 if let Operand::Move(p) = op {
                                     if !p.projection.is_empty() && !p.is_indirect() {
-                                        self.invalidate(p.local);
                                         self.memory.remove(&p.local);
                                     }
                                 }
@@ -361,11 +250,9 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                             }
                             continue;
                         };
-                        let change = if dst.is_indirect() { Change::Via() } else { Change::Assign };
-                        self.put(at, s, v, change);
+                        self.put(s, v);
                     }
                     StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => {
-                        self.invalidate(*l);
                         self.memory.remove(l);
                     }
                     StatementKind::SetDiscriminant { .. } => self.forget(),
@@ -373,7 +260,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                 }
             }
             let at = Location { block: bb, statement_index: block.statements.len() };
-            self.result.order.insert(at, self.result.order.len());
             bb = match &block.terminator().kind {
                 TerminatorKind::Goto { target } | TerminatorKind::Assert { target, .. } => *target,
                 TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => {
@@ -386,7 +272,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                         Origin::Unknown
                     });
                     if let Some(s) = self.resolve(*destination) {
-                        self.put(at, s, v, Change::Assign)
+                        self.put(s, v)
                     } else {
                         self.forget();
                     }
@@ -401,13 +287,12 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                         let plain = matches!(t.kind(), ty::Adt(adt, args)
                             if adt.is_struct() && adt.non_enum_variant().fields.iter().all(|f|
                                 !crate::facts::type_parts::field_ty(self.tcx, body, f, args).needs_drop(self.tcx, body.typing_env(self.tcx))));
-                        if !plain || self.simple_store(d.did, at, &[Origin::Pointer(slot)], true).is_none() {
+                        if !plain || self.simple_store(d.did, &[Origin::Pointer(slot)]).is_none() {
                             self.forget_exposed();
                         }
                     } else if t.needs_drop(self.tcx, body.typing_env(self.tcx)) && !string(self.tcx, t) {
                         self.forget_exposed();
                     }
-                    self.invalidate(place.local);
                     self.memory.remove(&place.local);
                     *target
                 }
@@ -433,14 +318,6 @@ impl Selection {
         let mut w =
             Walk { tcx, body, named, exposed: BTreeSet::new(), memory: BTreeMap::new(), result: Self::default() };
         w.run();
-        // A static tooltip covers every iteration. Do not generalize
-        // an example from the first visit to a repeated site.
-        let mut repeats = BTreeMap::new();
-        let mut once = |at: Location| *repeats.entry(at.block).or_insert_with(|| !structural::cyclic(body, at.block));
-        w.result.writes.retain(|w| once(w.at));
-
-        w.result.pushes.retain(|&at, _| once(at));
-        w.describe();
         w.result
     }
 }

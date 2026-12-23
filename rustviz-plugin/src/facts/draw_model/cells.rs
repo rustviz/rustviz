@@ -123,7 +123,7 @@ pub(crate) struct CellInput {
 impl PlaceCells {
     /// Builds the table from the routed observations of one place (any
     /// order: they are sorted by row, then MIR order).
-    pub(crate) fn build(mut inputs: Vec<CellInput>, exits: &[ExitPoint], loops: Vec<(usize, usize)>) -> Self {
+    pub(crate) fn build(mut inputs: Vec<CellInput>, exits: &[ExitPoint]) -> Self {
         inputs.sort_by_key(|i| (i.row, i.order, i.sample));
         let mut cells: BTreeMap<(PathKey, usize), Cell> = BTreeMap::new();
         for input in inputs {

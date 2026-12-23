@@ -27,7 +27,6 @@ pub fn render_code_panel(
     assert!(handlebars
         .register_template_string("code_line_template", line_template)
         .is_ok());
-    
     // figure out that max length
     let mut total_lines: usize = 0;
     for line in lines {

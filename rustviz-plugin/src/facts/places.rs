@@ -152,9 +152,9 @@ impl<'tcx> Names<'tcx> {
 
     /// The place as the source would write it, if it starts at a user
     /// variable.
-    pub fn name(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
+    pub fn name(&self, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
         let (root, skip, _) = self.root(place)?;
-        let mut ty = place_ty_prefix(tcx, body, place, skip);
+        let mut ty = place_ty_prefix(body, place, skip);
         Some(name_projections(root, &mut ty, &place.projection[skip..]))
     }
 
@@ -165,7 +165,7 @@ impl<'tcx> Names<'tcx> {
         let index = (skip..place.projection.len()).find(|&i| matches!(place.projection[i], ProjectionElem::ConstantIndex { .. }))?;
         let base = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..index]) };
         if !column_projection(body, base, skip) { return None; }
-        let array = self.name(tcx, body, base)?;
+        let array = self.name(body, base)?;
         let mut label = array.clone();
         for step in &place.projection[index..] {
             let ProjectionElem::ConstantIndex { offset, from_end: false, .. } = step else { return None };
@@ -182,68 +182,8 @@ impl<'tcx> Names<'tcx> {
 
     pub(super) fn phrase(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<super::place_wording::PlacePhrase> {
         let (root, skip, _) = self.root(place)?;
-        let ty = place_ty_prefix(tcx, body, place, skip);
+        let ty = place_ty_prefix(body, place, skip);
         super::place_wording::spell_phrase(tcx, super::place_wording::Root::code(root), ty, &place.projection[skip..], super::place_wording::Style::Words)
-    }
-
-    /// Describe projections that cannot be written as a named source place.
-    pub(super) fn projected(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<super::ProjectedPlace> {
-        let (_, skip, _) = self.root(place)?;
-        if !place.projection[skip..].iter().any(|p| matches!(p, ProjectionElem::Index(_) |
-            ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })) {
-            return None;
-        }
-        self.describe_projection(tcx, body, place, skip)
-    }
-
-    pub(super) fn payload(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<super::ProjectedPlace> {
-        let (_, skip, _) = self.root(place)?;
-        place.projection[skip..].iter().any(|p| matches!(p, ProjectionElem::Downcast(..)))
-            .then(|| self.describe_projection(tcx, body, place, skip)).flatten()
-    }
-
-    fn describe_projection(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, skip: usize) -> Option<super::ProjectedPlace> {
-        use super::PlaceStep;
-        let first = (skip..place.projection.len()).find(|&i| matches!(place.projection[i],
-            ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } |
-            ProjectionElem::Subslice { .. } | ProjectionElem::Downcast(..)))?;
-        let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..first]) };
-        let base = self.name(tcx, body, prefix)?;
-        let mut ty = place_ty_prefix(tcx, body, place, first);
-        let mut variant = None;
-        let mut steps = Vec::new();
-        for elem in &place.projection[first..] {
-            let step = match *elem {
-                ProjectionElem::Deref => PlaceStep::Deref,
-                ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => PlaceStep::Element,
-                ProjectionElem::Subslice { .. } => PlaceStep::Subslice,
-                ProjectionElem::Downcast(_, v) => {
-                    variant = Some(v);
-                    continue;
-                }
-                ProjectionElem::Field(field, _) => {
-                    let f = match (ty.kind(), variant.take()) {
-                        (TyKind::Adt(def, _), Some(v)) => {
-                            let fields = &def.variant(v).fields;
-                            if fields.len() == 1 && fields[field].name.as_str() == "0" {
-                                steps.push(PlaceStep::Payload);
-                                ty = project_ty(ty, elem);
-                                continue;
-                            }
-                            fields[field].name.to_string()
-                        }
-                        (TyKind::Adt(def, _), None) if !def.is_enum() => def.non_enum_variant().fields[field].name.to_string(),
-                        (TyKind::Tuple(_), _) => field.index().to_string(),
-                        _ => return None,
-                    };
-                    PlaceStep::Field(f)
-                }
-                _ => return None,
-            };
-            steps.push(step);
-            ty = project_ty(ty, elem);
-        }
-        (!steps.is_empty()).then_some(super::ProjectedPlace { base, steps })
     }
 
     /// A place in a MIR temporary, written from the temporary's source
@@ -259,7 +199,7 @@ impl<'tcx> Names<'tcx> {
     /// of such a place is a reborrow "through" it.
     pub fn through(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
         let (_, skip, _) = self.root(place)?;
-        let mut ty = place_ty_prefix(tcx, body, place, skip);
+        let mut ty = place_ty_prefix(body, place, skip);
         let mut last = None;
         for (i, e) in place.projection.iter().enumerate().skip(skip) {
             if e == ProjectionElem::Deref && ty.is_ref() {
@@ -269,7 +209,7 @@ impl<'tcx> Names<'tcx> {
         }
         let i = last?;
         let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..i]) };
-        self.name(tcx, body, prefix)
+        self.name(body, prefix)
     }
 }
 
@@ -359,7 +299,7 @@ fn capture_kind(kind: rustc_middle::ty::UpvarCapture) -> Capture {
 }
 
 /// The type after the first `n` projections of `place`.
-fn place_ty_prefix<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, n: usize) -> Ty<'tcx> {
+fn place_ty_prefix<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, n: usize) -> Ty<'tcx> {
     let mut ty = body.local_decls[place.local].ty;
     for e in place.projection.iter().take(n) {
         ty = project_ty(ty, &e);
