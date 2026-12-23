@@ -124,8 +124,10 @@ function displayTooltip(tooltip, classname) {
     let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
     let shared = textsOfOneSpot(triggers);
     // The pointer hits a letter's whole box, not its ink: the ƒ above a dot
-    // hid the line behind it from one row to the next. Its circle is enough.
+    // hid the line behind it from one row to the next. A circle about the
+    // size of the letter leaves some of the line, and shows beside an arrow.
     for (const f of tl_svg.querySelectorAll('#functionDot text')) f.style.pointerEvents = 'none';
+    for (const c of tl_svg.querySelectorAll('#functionDot circle')) c.setAttribute('r', 7);
 
     var time_start = null;
 
