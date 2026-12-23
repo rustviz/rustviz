@@ -143,9 +143,11 @@ impl RustcPlugin for RVPlugin {
       .split(' ')
       .map(|s| s.to_owned()),
     );
-    // rustc exposes region membership only in the NLL dump. Use a
-    // private directory for this invocation, removed on drop.
-    let dump = tempfile::tempdir().ok();
+    // rustc exposes region membership only in the NLL dump: all of its MIR
+    // as text, for a large function most of the time. The page doesn't read
+    // it, only the inventory for the tests does. Use a private directory for
+    // this invocation, removed on drop.
+    let dump = env::var_os("RV3_RUSTC_EVENTS").and_then(|_| tempfile::tempdir().ok());
     if let Some(path) = dump.as_ref().and_then(|dir| dir.path().to_str()) {
       compiler_args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
                             format!("-Zdump-mir-dir={path}")]);
