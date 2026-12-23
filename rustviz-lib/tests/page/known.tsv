@@ -32,8 +32,6 @@ arrow-along-line	p4_arm_review	b@b8_p2>r@b8_p1@L21:arrow:mutable_borrow	1	leaves
 arrow-along-line	reassign_branch_value_1010	p>w@L16:arrow:move	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	repoint_review	a@b6_p1>r@b6_p0@L11:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	rtfix1_rt06_match_or_pattern_move_and_ref	code>s@b3_p0@L11:arrow:mutable_borrow	1	leaves or arrives steeply, close beside the line of its own column
-arrow-along-line	rv3_facts_review_1854	a@b42_p2>v@b42_p2@L211:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
-arrow-along-line	rv3_facts_review_1854	b@b42_p4>h@b42_p4@L211:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	rv3_issues/1566_ref_copy_end_later_arm	v>x2@L3:arrow:static_borrow	1	runs steeply past a neighbour's line, close beside it
 arrow-along-line	rv3_issues/1686_c_let_else_unused_index_borrow	v>x3@L6:arrow:static_borrow	1	leaves or arrives steeply, close beside the line of its own column
 arrow-along-line	wt1_destructuring_lets	g>b@b12_p0@L43:arrow:move	1	runs steeply past a neighbour's line, close beside it
@@ -42,7 +40,7 @@ arrow-elsewhere	or_pattern_ref_through_refs	k>n.0@L10:arrow:static_die#2	1	a sec
 arrow-elsewhere	rv3_part_loan_arms	r@b16_p3>p@b16_p4.b@L42:arrow:mutable_die#2	1	a second end of a loan the model lists beside the graph's; goes with the one arrow list
 arrow-elsewhere	straight_display_windows_1966	(temporary)@b33_p4>trace@L146:arrow:static_die#2	1	a second end of a loan the model lists beside the graph's; goes with the one arrow list
 arrow-elsewhere	straight_display_windows_1966	(temporary_2)>trace@L146:arrow:static_die#2	1	a second end of a loan the model lists beside the graph's; goes with the one arrow list
-arrow-over-sign	*	*	51	the shaft runs over a call sign in a column between its ends
+arrow-over-sign	*	*	52	the shaft runs over a call sign in a column between its ends
 arrow-through-dot	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v>x21@L20:arrow:static_borrow	1	its ways around the dot are taken by other arrows
 arrow-through-dot	rtfix1_rt06_match_or_pattern_move_and_ref	s@b3_p0>code@L11:arrow:mutable_die	1	its ways around the dot are taken by other arrows
 arrows-on-one-shaft	field_two_lenders_siblings_1354	d.b>s1@b18_p1@L34:arrow:static_die	1	more arrows between the same columns on one row than there are free tracks
@@ -54,9 +52,9 @@ arrows-on-one-shaft	field_two_lenders_siblings_1354	s3>d.c@L33:arrow:static_borr
 arrows-on-one-shaft	inline/guard_split_tuple_guard_reads_flag_before_either_arm	x>caller@L3:arrow:copy	1	more arrows between the same columns on one row than there are free tracks
 borrow-unsaid	*	a temporary, into a variable	3	an unnamed value is lent, and no arrow leads to the variable that holds the loan
 borrow-unsaid	*	a temporary, nowhere	34	an unnamed value is lent to nobody who has a column (mostly `for x in [..]`)
-borrow-unsaid	*	into a call	54	no call sign where a call borrows
+borrow-unsaid	*	into a call	57	no call sign where a call borrows
 borrow-unsaid	*	into a variable	3	no arrow to the variable that holds the loan
-borrow-unsaid	*	nowhere	149	lent to nobody who keeps it (`let _ = &x`, a raw pointer, a comparison): no sign for that yet
+borrow-unsaid	*	nowhere	150	lent to nobody who keeps it (`let _ = &x`, a raw pointer, a comparison): no sign for that yet
 borrow-unsaid	inline/iterator_holders_vector_loop_only_the_direct_result	a temporary, into a call	1	an unnamed value is lent to a call, and no sign says so
 dot-on-another-row	aggregate_hold_end_1941	a@b20_p10@L157:dot:borrow	1	the dot is on the first row of a call that borrows on a later one
 dot-on-another-row	edition2024/rv3_1955_closure_join	s3@L10:dot:acquire	1	the dot is on the row before the one that gives the value
@@ -78,13 +76,13 @@ goes-unsaid	inline/same_row_tests_an_outer_test_can_precede_testing_the_same_val
 lines-on-one-another	inline_exit_nested_body	flag@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	flag@L9-10:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	s@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
-mark-without-text	*	dot	1834	the texts are being written: this kind of mark has some that say nothing yet
-mark-without-text	*	dot at which nothing shows	7	the way goes past a test here and nothing changes: the dot has no text (does it need to be there?)
-mark-without-text	*	dot of acquire	30	the texts are being written: this kind of mark has some that say nothing yet
+mark-without-text	*	dot	223	the texts are being written: this kind of mark has some that say nothing yet
+mark-without-text	*	dot at which nothing shows	8	the way goes past a test here and nothing changes: the dot has no text (does it need to be there?)
+mark-without-text	*	dot of acquire	31	the texts are being written: this kind of mark has some that say nothing yet
 mark-without-text	*	dot of acquire+borrow	1	the texts are being written: this kind of mark has some that say nothing yet
-mark-without-text	*	dot of borrow	19	the texts are being written: this kind of mark has some that say nothing yet
-mark-without-text	*	dot of duplicate	5	the texts are being written: this kind of mark has some that say nothing yet
-mark-without-text	*	dot of use	24	the texts are being written: this kind of mark has some that say nothing yet
+mark-without-text	*	dot of borrow	20	the texts are being written: this kind of mark has some that say nothing yet
+mark-without-text	*	dot of duplicate	1	the texts are being written: this kind of mark has some that say nothing yet
+mark-without-text	*	dot of use	21	the texts are being written: this kind of mark has some that say nothing yet
 move-unsaid	*	a temporary, nowhere	11	an unnamed value moves to where no column is
 move-unsaid	*	into a call	42	no arrow or call sign where a call takes the value
 move-unsaid	*	into a variable	36	no arrow to the variable that gets the value (mostly the value of a branch: decided, an arrow; not built yet)
