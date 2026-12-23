@@ -93,12 +93,13 @@ impl Account<'_, '_> {
             let (of, by) = (l.lender_place.as_ref()?, b.against?);
             let near = |e: &&Event<'_>| e.ev.occurrence.at == by && !matches!(e.ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) && e.ev.place.as_ref().is_some_and(|x| of.contains(x) || x.contains(of));
             let row = self.events.iter().find(near).map_or_else(|| self.row_at(by), |e| e.row);
-            Some((row, l, self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
+            let hits = self.events.iter().filter(near).find(|e| self.next(e, of).is_some()).and_then(|e| e.ev.place.as_ref()).unwrap_or(of);
+            Some((row, l, self.named(hits, by), self.events.iter().filter(near).find_map(|e| self.next(e, of)).unwrap_or_else(|| self.does_at(by))))
         });
-        let (at, l, does) = done.min_by_key(|d| d.0)?;
+        let (at, l, hits, does) = done.min_by_key(|d| d.0)?;
         let lender = self.named(l.lender_place.as_ref()?, l.issue?);
         let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
-        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if at == row { None } else { Some(self.line(at)?) } })
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, hits, line: if at == row { None } else { Some(self.line(at)?) } })
     }
     /// What one instruction does to the place it is about, by itself.
     fn does_at(&self, at: Location) -> Next {
@@ -127,7 +128,7 @@ impl Account<'_, '_> {
         let (e, l, does) = acts.max_by_key(|(e, ..)| e.row)?;
         let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
         let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
-        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if here { None } else { Some(self.line(e.row)?) } })
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, hits: self.named(e.ev.place.as_ref()?, e.ev.occurrence.at), line: if here { None } else { Some(self.line(e.row)?) } })
     }
 
 

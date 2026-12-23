@@ -36,6 +36,8 @@ impl<'a> Account<'a, '_> {
         let live = groups.iter().any(|g| self.ways_of(&g.1, line) != Ways::Never);
         for (claims, hits) in groups {
             let mut ways = self.ways_of(&hits, line);
+            // (Another arm's line starts at this mark as well: what is gone in this one isn't in that.)
+            if ways == Ways::All && claims.iter().any(Claim::takes_mine) && self.passed_by(&hits) { ways = self.own_arm(&hits, line).map_or(Ways::May, Ways::On); }
             // (A borrow that ends on every way over the row, on each for its own reason, ends here.)
             let mut claims = claims;
             if let (true, Fact::BorrowEnd { loan, .. }, Some(Claim::BorrowEnds { last, .. })) = (ways != Ways::All && ways != Ways::Never, &hits[0].ev.fact, claims.first_mut()) {
@@ -80,7 +82,7 @@ impl<'a> Account<'a, '_> {
         let inside = when.words() == "In this arm, ";
         let noun = |n: &Name| n.place.as_ref().and_then(|p| self.noun(p)).filter(|n| n != "value");
         match c {
-            c if inside && !matches!(c, Claim::BorrowEnds { .. } | Claim::NotBorrowedAfter { .. }) => vec![c.into()],
+            c if inside && !c.takes() && !matches!(c, Claim::BorrowEnds { .. } | Claim::NotBorrowedAfter { .. }) => vec![c.into()],
             Claim::Gets { what, noun, .. } => vec![on(Claim::GetsNew { what, noun })],
             Claim::GetsResult { what, noun, .. } => vec![on(Claim::GetsNew { what, noun: Some(noun) })],
             c @ (Claim::GetsNew { .. } | Claim::ItBorrows { .. } | Claim::CallerGetsThis { .. } | Claim::TemporaryDropped { .. }) => vec![on(c)],
@@ -90,10 +92,8 @@ impl<'a> Account<'a, '_> {
             // (A pattern's variable: that it gets the value says where it comes from, too.)
             Claim::Moves { to: Goal::Place(to), .. } | Claim::CopiedTo { to, into: false, .. } if to.place.is_some() => vec![on(Claim::GetsNew { noun: noun(&to), what: to })],
             Claim::BorrowMade { by: By::Holder(h), what, .. } => vec![on(Claim::GetsNew { noun: noun(&h), what: h.clone() }), on(Claim::ItBorrows { what: vec![what], who: h })],
-            // (It goes there on this way only: what is so on all of them is that one can't use it any more, or
-            // that the caller gets something.)
-            Claim::Moves { what, to: Goal::Place(_) } => { let _ = what; vec![Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).filter(|n| n != "value") }.into()] }
-            Claim::Moves { .. } | Claim::OldDropped => vec![],
+            // (It is gone on this way only: each such sentence says so.)
+            c if c.takes() => vec![on(c)],
             Claim::CopiedTo { what, .. } | Claim::CopiedIntoNew { what, .. } => vec![Claim::Reads { what }.into()],
             c => vec![c.into()],
         }
@@ -552,8 +552,10 @@ impl<'a> Account<'a, '_> {
                 let left: BTreeSet<ToDrop> = hits.iter().filter_map(|e| self.to_drop(place, e.ev.occurrence.at, e.ev.occurrence.exit, e.row)).flat_map(|t| t.any().into_iter().map(|w| w.0).collect::<Vec<_>>()).collect();
                 let made = hits.iter().all(|e| matches!(self.made(place.local, self.point(e.ev).0, e.row), None | Some(Told::One(true))));
                 let some = !made || left.contains(&ToDrop::Nothing) && left.len() > 1 || left.contains(&ToDrop::Perhaps);
-                let ways = self.ways_of(&hits, line);
+                let mut ways = self.ways_of(&hits, line);
                 let some = match triangle.filter(|_| ways == Ways::All) { Some(Falls::Always) => false, Some(Falls::Sometimes) => true, _ => some || left == BTreeSet::from([ToDrop::Nothing]) };
+                // (The closing line of its loop: the way into the next pass goes over it too.)
+                if ways == Ways::All && self.facts.iterators.iter().any(|i| i.storage == place.local) && self.loop_ends(line) { ways = Ways::On(Case::behind_the_loop(hits.iter().all(|e| self.exhausted(e.ev)))); }
                 let sure = Claim::TemporaryDropped { noun: noun.clone() };
                 // (Dropped perhaps, or in part: no plain sentence.)
                 let s: Sentence = match ways { Ways::Never | Ways::May => continue, _ if some || left.contains(&ToDrop::Rest) => continue, Ways::All => sure.into(), Ways::On(when) => if when.after_a_loop() { Sentence { when: Some(when), claim: sure } } else if triangle == Some(Falls::Always) { sure.into() } else { continue } };

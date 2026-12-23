@@ -76,7 +76,9 @@ impl<'tcx> Account<'_, 'tcx> {
     fn hands_on(&self, at: Location, arg: usize) -> bool {
         use rustc_middle::ty::{GenericArgKind, TyKind};
         let TerminatorKind::Call { func, .. } = &self.body[at.block].terminator().kind else { return true };
-        let Some((id, _)) = func.const_fn_def() else { return true };
+        let Some((id, with)) = func.const_fn_def() else { return true };
+        // (`counts[word]`: the trait's own signature leaves open what its result can come from, the type's says it.)
+        let id = self.tcx.trait_of_assoc(id).and_then(|_| rustc_middle::ty::Instance::try_resolve(self.tcx, self.body.typing_env(self.tcx), id, self.tcx.erase_and_anonymize_regions(with)).ok().flatten()).map_or(id, |i| i.def_id());
         let sig = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder();
         let holds = |t: rustc_middle::ty::Ty<'tcx>| t.walk().filter_map(|a| match a.kind() { GenericArgKind::Lifetime(r) => Some(format!("{r:?}")), GenericArgKind::Type(t) if matches!(t.kind(), TyKind::Param(_) | TyKind::Alias(..)) => Some(format!("{t:?}")), _ => None }).collect::<BTreeSet<_>>();
         let Some(from) = sig.inputs().get(arg) else { return true };

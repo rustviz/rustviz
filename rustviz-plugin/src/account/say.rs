@@ -387,7 +387,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 if !own && w.any().into_iter().flatten().any(hits) { continue; }
             }
             // A loop's variable points to one element of what the loop goes over.
-            if self.is_ref(p) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == p.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan)))) && self.can_have_inside(&q, p).0 && self.has_elements(&q) {
+            if self.is_ref(p) && self.facts.iterators.iter().any(|i| (i.direct_items || i.slice_iter) && i.bindings.iter().any(|b| b.local == p.local && (b.loans.contains(&l.loan) || i.loans.contains(&l.loan)))) && self.has_elements(&q) && self.is_element(p, &q) {
                 w.text = format!("an element of {w}");
             }
             out.push((q, w));
@@ -633,9 +633,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     pub(super) fn root(&self, p: &PlaceId) -> Name {
         Name::of(&PlaceId::local(p.local), self.column_name(p.local).map_or("it".into(), |n| self.told_as(p.local, n)))
     }
-    /// The lines on which a part of it can have moved out before this point.
-    pub(super) fn left_on(&self, p: &PlaceId, at: Location) -> Vec<usize> {
-        self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Move { .. }) && e.ev.place.as_ref().is_some_and(|q| p.contains(q) && q != p) && self.slips(e.ev.occurrence.at, at, &self.events_of(p.local).filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.occurrence.at != e.ev.occurrence.at && i.ev.place.as_ref().is_some_and(|q| q.contains(e.ev.place.as_ref().unwrap_or(p)))).map(|i| self.point(i.ev)).collect::<Vec<_>>())).filter_map(|e| self.line(self.row_at(e.ev.occurrence.at))).collect::<BTreeSet<_>>().into_iter().collect()
+    /// The lines on which these parts of it can have moved out before this point.
+    pub(super) fn left_on(&self, p: &PlaceId, parts: &BTreeSet<&PlaceId>, spot: Spot) -> Vec<usize> {
+        // (On an edge: what its own instruction did is done.)
+        let before = |e: &Event<'_>, filled: &[Point]| spot.1.is_some() && Self::site(e.ev) == spot.0 || self.goes_on(self.point(e.ev), spot.0, filled);
+        let filled = |q: &PlaceId, at: Location| self.events_of(p.local).filter(|i| matches!(i.ev.fact, Fact::Init { .. }) && i.ev.occurrence.at != at && i.ev.place.as_ref().is_some_and(|w| w.contains(q))).map(|i| self.point(i.ev)).collect::<Vec<_>>();
+        self.events_of(p.local).filter(|e| matches!(e.ev.fact, Fact::Move { .. })).filter_map(|e| Some((e, e.ev.place.as_ref()?))).filter(|(_, q)| parts.contains(q))
+            .filter(|(e, q)| before(e, &filled(q, e.ev.occurrence.at))).filter_map(|(e, _)| self.line(self.row_at(e.ev.occurrence.at))).collect::<BTreeSet<_>>().into_iter().collect()
     }
     pub(super) fn parts(&self, q: &BTreeSet<(PlaceId, String)>, at: Location) -> Vec<Name> {
         let mut out: Vec<(Name, usize)> = vec![];
@@ -1106,7 +1110,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let into = x.front();
             let out = PlaceId::local(rustc_middle::mir::RETURN_PLACE);
             if !self.is_ref(&out) { return Some(vec![Claim::ResultBorrows { what, how, root }]); }
-            let how = if self.ty(&out).and_then(|t| t.ref_mutability()).is_none_or(|m| m.is_not()) { How::Shared } else { How::Mutable };
+            // (What the caller gets can be read only, `&*x`: the borrow is the loan's kind all the same.)
             return Some(vec![Claim::ResultBorrows { what: into, how, root }]);
         }
         // (An arrow to a variable of an arm further down: that one gets the reference there.)
@@ -1243,6 +1247,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn is_element(&self, p: &PlaceId, of: &PlaceId) -> bool {
         let (Some(to), Some(mut of)) = (self.ty(p).and_then(|t| t.builtin_deref(true)), self.ty(of)) else { return false };
         while let Some(t) = of.builtin_deref(true) { of = t; }
+        // (A map's elements are pairs: neither a key nor a value is one.)
+        if of.ty_adt_def().is_some_and(|d| self.tcx.item_name(d.did()).as_str().ends_with("Map")) { return false; }
         let inside = |t: rustc_middle::ty::Ty<'tcx>| self.tcx.erase_and_anonymize_regions(t) == self.tcx.erase_and_anonymize_regions(to);
         of.builtin_index().is_some_and(inside) || matches!(of.kind(), TyKind::Adt(_, args) if args.types().next().is_some_and(inside))
     }
@@ -1315,14 +1321,20 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let whole = ways.iter().any(|c| matches!(c, Content::Moved(_)));
                 let mut parts: Vec<Name> = vec![];
                 for n in ways.iter().filter_map(|c| match c { Content::Parts(q) => Some(self.parts(q, spot.0)), _ => None }).flatten() { if !parts.contains(&n) { parts.push(n); } }
-                if !parts.is_empty() { moved.extend(self.left_on(p, spot.0)); }
+                // (Each part by its own moves: several lines are several ways, on each of which it left once.)
+                let mut each: Vec<Vec<usize>> = parts.iter().map(|n| {
+                    let of: BTreeSet<&PlaceId> = ways.iter().filter_map(|c| match c { Content::Parts(q) => Some(q), _ => None }).flatten().filter(|(q, path)| self.place(Some(q), path, spot.0) == *n || parts.len() == 1).map(|x| &x.0).collect();
+                    self.left_on(p, &of, spot)
+                }).collect();
+                moved.extend(each.iter().flatten());
+                if each.iter().all(|l| *l == each[0]) || each.iter().any(|l| l.is_empty()) { each.clear(); }
                 moved.sort_unstable();
                 moved.dedup();
                 // (Of a part it is told only if that is so on every way: not one part here, another one there.)
                 let same = |c: &Content| matches!(c, Content::Parts(q) if self.parts(q, spot.0).len() == parts.len());
                 Some(vec![match () {
-                    _ if whole => Claim::MovedOut { what: vec![x], lines: moved, may: !ways.iter().all(|c| matches!(c, Content::Moved(_))), whole: None },
-                    _ if !parts.is_empty() => Claim::MovedOut { what: parts.clone(), lines: moved, may: !ways.iter().all(|c| same(c)), whole: Some(x) },
+                    _ if whole => Claim::MovedOut { what: vec![x], lines: moved, each: vec![], may: !ways.iter().all(|c| matches!(c, Content::Moved(_))), whole: None },
+                    _ if !parts.is_empty() => { let may = !ways.iter().all(|c| same(c)); if may { each.clear(); } Claim::MovedOut { what: parts.clone(), lines: moved, each, may, whole: Some(x) } },
                     // (No value yet, or not on every way.)
                     _ => Claim::cant_use(x),
                 }])
@@ -1386,7 +1398,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             return Some(Some(self.lent_state(p, x, what, how, by, None, true, caught)));
         }
         let live: Vec<usize> = (0..infos.len()).filter(|i| there.contains(&lenders[*i])).collect();
-        if live.iter().all(|i| use_[*i].1 == LentKind::Reserved) { return None; }
+        // (`v.insert(i, v.len())`: rustc has the mutable borrow, and it counts from the call on.)
+        if live.iter().all(|i| use_[*i].1 == LentKind::Reserved) { return Some(Some(vec![Claim::Restricted { what: x, line: None, limits: Limits::Read }])); }
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         // One path's holders. (A value nobody can look into may hold another one.)

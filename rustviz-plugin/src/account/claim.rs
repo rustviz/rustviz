@@ -174,7 +174,8 @@ pub(crate) enum Claim {
     NotInScope { what: Name, line: usize },
     LoopItems,
     /// `lines`: where. `may`: on some of the ways here. `whole`: what these are parts of.
-    MovedOut { what: Vec<Name>, lines: Vec<usize>, may: bool, whole: Option<Name> },
+    /// `each`: the lines of each part, where they aren't the same for all.
+    MovedOut { what: Vec<Name>, lines: Vec<usize>, #[serde(skip_serializing_if = "Vec::is_empty")] each: Vec<Vec<usize>>, may: bool, whole: Option<Name> },
     Borrowed { what: Name, how: How, by: Vec<Name> },
     /// `line`: until there; else only "here".
     Restricted { what: Name, line: Option<usize>, limits: Limits },
@@ -199,7 +200,8 @@ pub(crate) enum Claim {
     OnlyHoldsMut { what: Name },
     // ---- a mark of the page
     /// `lender` is used on this line (`None`: the mark's own), so what still borrows it is lost.
-    Barred { what: Name, how: How, lender: Name, does: Next, line: Option<usize> },
+    /// `hits`: what that use is of, by its own name: the lender, a part of it, or what it is a part of.
+    Barred { what: Name, how: How, lender: Name, does: Next, hits: Name, line: Option<usize> },
     CallerGetsThis { caller: Caller, noun: Option<String> },
     PathsPart { what: Name },
     ResultIsTemporary { of: String, noun: Option<String> },
@@ -295,7 +297,8 @@ impl Claim {
 
             Claim::NotInScope { what, line } => format!("{what} isn’t in scope until its let ends on L{line}"),
             Claim::LoopItems => "The loop takes its items from this iterator".into(),
-            Claim::MovedOut { what, lines, may, whole } => format!("{} {}moved{}, so you can’t use {}", list(what, "and"), if *may { "may have " } else { "" }, on(lines),
+            Claim::MovedOut { what, lines, each, may, whole } => format!("{}, so you can’t use {}",
+                if each.is_empty() { format!("{} {}moved{}", list(what, "and"), if *may { "may have " } else { "" }, on(lines)) } else { list(&what.iter().zip(each).map(|(w, l)| format!("{w} moved{}", on(l))).collect::<Vec<_>>(), "and") },
                 whole.as_ref().map_or_else(|| list(what, "and"), |w| format!("{w} as a whole"))),
             Claim::Borrowed { what, how, by } => format!("{what} is borrowed {}{}", how.adverb(), if by.is_empty() { String::new() } else { format!(" by {}", list(by, "and")) }),
             Claim::Restricted { what, line, limits } => {
@@ -317,11 +320,11 @@ impl Claim {
             Claim::IsntMut { what } => format!("{what} isn’t mut"),
             Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
 
-            Claim::Barred { what, how, lender, does, line } => {
+            Claim::Barred { what, how, lender, does, hits, line } => {
                 let how = how.adjective();
                 let act = match does {
-                    Next::Moves => format!("moves {lender}"), Next::Gets => format!("changes {lender}"), Next::Dropped => format!("drops {lender}"), Next::Read => format!("reads {lender}"),
-                    Next::Borrowed { mutably } => format!("borrows {lender} {}", if *mutably { "mutably" } else { "immutably" }),
+                    Next::Moves => format!("moves {hits}"), Next::Gets => format!("changes {hits}"), Next::Dropped => format!("drops {hits}"), Next::Read => format!("reads {hits}"),
+                    Next::Borrowed { mutably } => format!("borrows {hits} {}", if *mutably { "mutably" } else { "immutably" }),
                 };
                 match line {
                     Some(l) => format!("{what} needs the {how} borrow of {lender}, and L{l} {act}, so you can’t use {what} any more"),
@@ -360,6 +363,12 @@ impl Claim {
             c => matches!(c, Claim::BorrowMade { .. } | Claim::Moves { .. } | Claim::CopiedTo { .. } | Claim::CopiedIntoNew { .. } | Claim::GetsNew { .. } | Claim::Gets { .. } | Claim::GetsResult { .. } | Claim::Changes { .. } | Claim::ChangesThrough { .. }),
         }
     }
+    /// It takes a value away, or says that it is gone: never so on a way that doesn't have the event.
+    pub(super) fn takes(&self) -> bool {
+        matches!(self, Claim::Moves { .. } | Claim::CantUseAfter { .. } | Claim::PartMoves { .. } | Claim::ResultMovesInto { .. } | Claim::OldDropped | Claim::OutOfScope { .. } | Claim::ItsDropped { .. } | Claim::DroppedIfThere | Claim::ItMovedOut { .. } | Claim::PartDropped { .. } | Claim::TemporaryDropped { .. })
+    }
+    /// The same of a value with a name: its column shows it.
+    pub(super) fn takes_mine(&self) -> bool { self.takes() && !matches!(self, Claim::ResultMovesInto { .. }) && !matches!(self, Claim::Moves { what, .. } if what.place.is_none()) }
     /// Both say what one call borrows, each something else.
     fn one_call(&self, other: &Self) -> bool {
         matches!((self, other), (Claim::BorrowMade { by: By::Call(a), how: x, then: Then::OnlyHere, .. }, Claim::BorrowMade { by: By::Call(b), how: y, then: Then::OnlyHere, .. }) if a == b && x == y)

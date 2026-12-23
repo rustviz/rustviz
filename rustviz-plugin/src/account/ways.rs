@@ -25,6 +25,8 @@ impl Case {
     pub fn of_a_test(words: &str) -> Self { Case(words.to_owned()) }
     /// The way of a `?` that leaves the function.
     pub fn early() -> Self { Case("When ? returns early, ".into()) }
+    /// Behind a `for` loop: `all`: it ran to its end, no `break` leaves it.
+    pub fn behind_the_loop(all: bool) -> Self { Case(if all { "After the last pass, " } else { "After the loop, " }.into()) }
     /// Once the loop asks for no more: what ends there ends for good.
     pub fn after_a_loop(&self) -> bool { self.0.starts_with("After the l") }
     /// For the middle of a sentence.
@@ -474,6 +476,19 @@ impl Account<'_, '_> {
             None if hits.iter().all(|e| self.point(e.ev).1.is_none()) && self.whoever_comes(line, &sites) => Ways::All,
             None => { if super::why() { eprintln!("ACCOUNT may {line} {sites:?} points {:?}", self.points.get(&line)); } Ways::May }
         }
+    }
+
+    /// A line goes on from this mark on a way that has none of these events, before it or behind it.
+    pub(super) fn passed_by(&self, hits: &[&Event<'_>]) -> bool {
+        self.through.borrow().iter().any(|s| {
+            let here = s.1.map_or(s.0, |b| b.start_location());
+            !hits.iter().any(|e| { let at = Self::site(e.ev); self.before_next_pass(at, here) || self.before_next_pass(here, at) })
+        })
+    }
+    /// The arm all of them are in, as a reader on this row calls it: "In this arm", where its pattern stands here.
+    pub(super) fn own_arm(&self, hits: &[&Event<'_>], line: usize) -> Option<Case> {
+        let last: Vec<_> = hits.iter().map(|e| self.arm_begun_on(e.ev, line)).collect();
+        (!last.is_empty() && last.iter().all(|s| s.is_some() && *s == last[0])).then(|| Case("In this arm, ".into()))
     }
 
     /// One of the ways over this row leaves the scope there, by the `else` of a

@@ -417,6 +417,12 @@ impl<'tcx> Account<'_, 'tcx> {
             Some(match self.quote(g.span).filter(|_| !matches!(g.kind, ExprKind::Let(_))) { Some(q) => format!("When {q} is true, "), None => "When the guard lets it through, ".into() })
         })
     }
+    /// The arm of a `match` around this event whose pattern stands on this row.
+    pub(super) fn arm_begun_on(&self, ev: &Ev, row: usize) -> Option<Step> {
+        use crate::row_space::RowOf;
+        self.steps_of(ev).into_iter().rev().find(|s| matches!(s, Step::Arm(a) if matches!(self.tcx.hir_node(a.branch), Node::Expr(e)
+            if matches!(e.kind, ExprKind::Match(_, arms, MatchSource::Normal) if arms.get(a.index).is_some_and(|a| self.tcx.row_of(a.span.source_callsite()).0 == row)))))
+    }
     fn live_arms(&self, branch: HirId) -> std::collections::BTreeSet<usize> {
         let dead = self.facts.dead_arms.get(&branch);
         self.facts.switches.iter().filter(|s| s.branch == Some(branch)).filter_map(|s| s.arm)
@@ -485,6 +491,12 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// A loop ends on this row of the source, below the one it begins on.
+    pub(super) fn loop_ends(&self, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.backs().iter().map(|b| self.body.location_to_hir_id(self.body.terminator_loc(b.0))).any(|id| std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1))
+            .any(|n| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && self.tcx.end_row_of(e.span.source_callsite()).0 == row && self.tcx.row_of(e.span.source_callsite()).0 < row)))
+    }
     /// A loop begins on this row of the source.
     pub(super) fn loop_begins(&self, row: usize) -> bool {
         use crate::row_space::RowOf;

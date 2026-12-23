@@ -450,6 +450,9 @@ pub(crate) fn texts<'tcx>(
         let Some((o, a)) = owner.and_then(|o| Some((o, accounts.get(&o)?))) else { unlinked += 1; continue };
         crate::working_on(Some(rustc_hir::def_id::LocalDefId { local_def_index: rustc_hir::def_id::DefIndex::from_u32(o) }));
         let gave_up = a.gave_up.get();
+        // (A dot, or what lies on it, stands for all the ways its column's lines go on from here.)
+        a.through.replace(if matches!(m.kind, MarkKind::Dot | MarkKind::Arrow | MarkKind::Call) { marks.list.iter().filter(|l| matches!(l.kind, MarkKind::Line { .. }) && l.body == m.body && l.rows.is_some_and(|r| r.0.0 == line) && l.column() == m.column())
+            .flat_map(|l| l.path.from.iter().map(|c| a.cut_point(c.at)).collect::<Vec<_>>()).collect() } else { vec![] });
         texts[n] = match (m.kind, m.column()) {
             (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, &dots[&c.hash], c, line),
             (MarkKind::Line { .. }, Some(c)) => {
