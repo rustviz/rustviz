@@ -886,14 +886,10 @@ fn numbered_headers_are_clean_markup() {
     let timeline = rv.timeline_panel_string();
     let tooltips = timeline_tooltips(&timeline);
     for v in ["s", "n", "e", "a", "i", "b"] {
-        let want = format!(
-            "{v}₂, immutable. {v}₂ shadows {v}: it is a new variable named {v}, declared on line {line}",
-            line = match v { "s" => 7, "n" => 9, "e" => 11, "a" => 13, "i" => 15, _ => 17 },
-        );
-        assert!(tooltips.contains(&want), "missing header {:?} in {:#?}", want, tooltips);
-        let old = format!("{want}. While {v}₂ is in scope the name {v} refers to {v}₂, but {v} still exists until its own scope ends");
-        assert!(!tooltips.contains(&old), "old long header still present: {:?}", old);
-        assert!(!tooltips.iter().any(|t| t.contains(&format!("While {v}₂ is in scope"))), "trailing sentence in {:#?}", tooltips);
+        // (The second variable of a name is told by its line.)
+        let line = match v { "s" => 7, "n" => 9, "e" => 11, "a" => 13, "i" => 15, _ => 17 };
+        let want = format!("{v} from L{line} is ");
+        assert!(tooltips.iter().any(|t| t.starts_with(&want)), "missing header {want:?} in {tooltips:#?}");
     }
     // Raw attributes: remove each well-formed name span (as the plugin
     // writes it, entity-escaped) and nothing of the markup may remain.

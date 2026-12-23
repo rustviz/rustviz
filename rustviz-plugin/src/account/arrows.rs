@@ -82,6 +82,13 @@ impl Account<'_, '_> {
                     let how = if self.noun(q).as_deref() == Some("mutable reference") { How::Mutable } else { How::Shared };
                     return Some(Claim::BorrowMade { by: By::Holder(to), what, how, then: Then::Made });
                 }
+                // (Nothing arrives there on this row: the arrow gives a loan back.)
+                let rows = m.rows?;
+                let arrives = self.events.iter().any(|e| (rows.0.0..=rows.1.0).contains(&e.row) && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|x| x.local == q.local));
+                if !arrives && self.is_var(self.told(c)) {
+                    let how = if self.noun(p).as_deref() == Some("immutable reference") { How::Shared } else { How::Mutable };
+                    return self.lent_to(q, how, rows.0.0).map(|how| Claim::BorrowEnds { why: None, how, of: vec![to], line: None });
+                }
                 // (The iterator of a `for` hands out one after the other.)
                 if from.label.starts_with("(temporary") && self.noun(p).is_some_and(|n| n.contains("Iter") || n.starts_with("Range")) {
                     return Some(Claim::GetsNext { what: to, noun: self.noun(q) });
@@ -94,6 +101,14 @@ impl Account<'_, '_> {
             End::Function(f) => Some(if copies || self.is_copy(p) { Claim::CopiedTo { what, to: f.as_str().into(), into: true } } else { Claim::Moves { what, to: super::claim::To::Call(f.clone()) } }),
             _ => None,
         }
+    }
+
+    /// How the borrow of `p` that ends around this row was made.
+    fn lent_to(&self, p: &PlaceId, otherwise: How, row: usize) -> Option<How> {
+        let ends = |l: &LoanInfo| self.events.iter().any(|e| e.row == row && matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan));
+        let mut all = self.facts.loans.iter().filter(|l| l.lender_place.as_ref().is_some_and(|q| q.local == p.local));
+        let mine = all.clone().find(|l| ends(l)).or_else(|| all.next());
+        Some(mine.map_or(otherwise, |l| if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }))
     }
 
     /// An arrow back to what was borrowed: why the borrow ends, if it ends on
